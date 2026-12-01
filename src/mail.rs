@@ -17,9 +17,11 @@
 use std::path::{Path, PathBuf};
 
 use lettre::{
-    message::header::ContentType, transport::smtp::authentication::Credentials, AsyncSmtpTransport,
-    AsyncTransport, Message, Tokio1Executor,
+    message::{header::ContentType, Mailbox},
+    transport::smtp::authentication::Credentials,
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
 };
+use uuid::Uuid;
 
 use crate::config::{Config, SmtpConfig, SmtpTls};
 use crate::error::AppError;
@@ -83,27 +85,7 @@ pub async fn send_templated_email(
     };
 
     let raw = read_template(cfg, template).await?;
-    let parsed = parse_template(&raw)?;
-    let subject = render(parsed.subject, vars)?;
-    let body = render(parsed.body, vars)?;
-    let content_type = match parsed.content_type {
-        Some("text/html") => ContentType::TEXT_HTML,
-        _ => ContentType::TEXT_PLAIN,
-    };
-
-    let message = Message::builder()
-        .from(
-            smtp.from
-                .parse()
-                .map_err(|e| AppError::bad_request(format!("invalid SMTP from address: {e}")))?,
-        )
-        .to(to
-            .parse()
-            .map_err(|e| AppError::bad_request(format!("invalid email address: {e}")))?)
-        .subject(subject.trim())
-        .header(content_type)
-        .body(body)
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("build email: {e}")))?;
+    let message = build_message(smtp, to, &raw, vars)?;
 
     let mailer = build_transport(smtp)?;
     if let Err(err) = mailer.send(message).await {
@@ -123,6 +105,37 @@ pub async fn send_templated_email(
         )));
     }
     Ok(())
+}
+
+fn build_message(
+    smtp: &SmtpConfig,
+    to: &str,
+    raw: &str,
+    vars: &[(&str, &str)],
+) -> Result<Message, AppError> {
+    let parsed = parse_template(raw)?;
+    let subject = render(parsed.subject, vars)?;
+    let body = render(parsed.body, vars)?;
+    let content_type = match parsed.content_type {
+        Some("text/html") => ContentType::TEXT_HTML,
+        _ => ContentType::TEXT_PLAIN,
+    };
+    let from: Mailbox = smtp
+        .from
+        .parse()
+        .map_err(|e| AppError::bad_request(format!("invalid SMTP from address: {e}")))?;
+    let message_id = format!("<{}@{}>", Uuid::new_v4(), from.email.domain());
+
+    Message::builder()
+        .from(from)
+        .to(to
+            .parse()
+            .map_err(|e| AppError::bad_request(format!("invalid email address: {e}")))?)
+        .subject(subject.trim())
+        .message_id(Some(message_id))
+        .header(content_type)
+        .body(body)
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("build email: {e}")))
 }
 
 /// Checks the operator override directory first, then falls back to the
@@ -217,6 +230,88 @@ fn build_transport(smtp: &SmtpConfig) -> Result<AsyncSmtpTransport<Tokio1Executo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_have_unique_message_ids_from_the_sender_domain() {
+        let smtp = SmtpConfig {
+            host: "smtp.example.test".into(),
+            port: 465,
+            username: None,
+            password: None,
+            from: "Sender <noreply@sender.example>".into(),
+            tls: SmtpTls::Tls,
+        };
+        let mut ids = Vec::new();
+
+        for raw in [
+            "Subject: Verify your email\n\nOpen {{ url }}",
+            "Subject: Verify your email\nContent-Type: text/html\n\n<a href=\"{{ url }}\">Verify</a>",
+        ] {
+            let message = build_message(
+                &smtp,
+                "recipient@example.test",
+                raw,
+                &[("url", "https://app.example.test/verify-email?token=private-token")],
+            )
+            .expect("message");
+            let wire = String::from_utf8(message.formatted()).expect("UTF-8 message");
+            let headers = wire.split_once("\r\n\r\n").expect("headers").0;
+            let message_ids: Vec<_> = headers
+                .lines()
+                .filter_map(|line| line.strip_prefix("Message-ID: "))
+                .collect();
+            assert_eq!(message_ids.len(), 1, "every message needs one Message-ID");
+            let id = message_ids[0]
+                .strip_prefix('<')
+                .and_then(|id| id.strip_suffix('>'))
+                .expect("bracketed Message-ID");
+            let (unique, domain) = id.rsplit_once('@').expect("id and domain");
+            assert_eq!(domain, "sender.example");
+            assert_eq!(uuid::Uuid::parse_str(unique).expect("random UUID").get_version_num(), 4);
+            ids.push(id.to_owned());
+        }
+
+        assert_ne!(ids[0], ids[1], "separate emails need distinct IDs");
+    }
+
+    #[test]
+    fn message_builder_preserves_rendered_headers_and_content_type() {
+        let smtp = SmtpConfig {
+            host: "smtp.example.test".into(),
+            port: 465,
+            username: None,
+            password: None,
+            from: "Sender <noreply@sender.example>".into(),
+            tls: SmtpTls::Tls,
+        };
+
+        for (raw, expected_type) in [
+            (
+                "Subject:  Verify {{ name }}  \n\nHello {{ name }}",
+                "text/plain",
+            ),
+            (
+                "Subject:  Verify {{ name }}  \nContent-Type: text/html\n\nHello {{ name }}",
+                "text/html",
+            ),
+        ] {
+            let message = build_message(&smtp, "recipient@example.test", raw, &[("name", "Ada")])
+                .expect("message");
+            let wire = String::from_utf8(message.formatted()).expect("UTF-8 message");
+            let (headers, body) = wire.split_once("\r\n\r\n").expect("headers and body");
+            assert!(headers
+                .lines()
+                .any(|line| line == "From: Sender <noreply@sender.example>"));
+            assert!(headers
+                .lines()
+                .any(|line| line == "To: recipient@example.test"));
+            assert!(headers.lines().any(|line| line == "Subject: Verify Ada"));
+            assert!(headers
+                .lines()
+                .any(|line| line.starts_with(&format!("Content-Type: {expected_type}"))));
+            assert_eq!(body.trim_end(), "Hello Ada");
+        }
+    }
 
     #[tokio::test]
     async fn falls_back_to_default_template_when_no_override_dir_is_set() {
