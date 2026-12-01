@@ -1,0 +1,2604 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-11-19",
+  "repository": "absmach/atom",
+  "title": "Atom universal backend roadmap and backlog",
+  "publication_status": "Local planning drafts; no GitHub issues created or modified",
+  "source_baseline": {
+    "local_main": "75ead4434c99ae04405a5b20f6fa44969debacbf",
+    "reviewed_remote_main": "99672ec2602fb5fae926d9491309c8005bf37e04",
+    "note": "Baseline from the companion source audit. Refresh source, PR and deployed capability evidence before implementation; an open issue does not prove a feature is absent."
+  },
+  "initiative": {
+    "id": "ATOM-I01",
+    "title": "The complete managed backend for AI-generated frontend applications",
+    "outcome": "An AI platform declares and manages an application's backend through Atom; generated web, mobile and desktop frontends use Atom runtime APIs. Atom provides the backend execution without a separately generated backend server per app.",
+    "scope": [
+      "Business apps and CRM",
+      "Headless CMS and content publishing",
+      "Commerce",
+      "IoT and IIoT",
+      "Supervisory SCADA and edge",
+      "Cloud resource control",
+      "Other domains through versioned modules and providers"
+    ],
+    "qualification": "Broad product direction, not a claim of current universal compatibility or a one-week delivery commitment."
+  },
+  "workflow": {
+    "hierarchy": [
+      "Initiative",
+      "Epic",
+      "Story",
+      "Task checklist"
+    ],
+    "board": [
+      "Backlog",
+      "Ready",
+      "In progress",
+      "Verify",
+      "Done"
+    ],
+    "wip_limit": 1,
+    "priorities": {
+      "P0": "Blocks the selected release or a confirmed access-control/data-loss defect",
+      "P1": "Next capability after its prerequisites",
+      "P2": "Later capability, moved earlier for a concrete customer requirement"
+    },
+    "ready": [
+      "A named actor, outcome and explicit exclusions",
+      "Measurable acceptance criteria and known dependencies",
+      "Existing issue and current implementation checked",
+      "Approximately half a day to two days; split larger work before Ready"
+    ],
+    "done": [
+      "Acceptance evidence and relevant positive and negative checks",
+      "API/schema compatibility and documentation updated where affected",
+      "No credentials in browser bundles, logs or Git",
+      "Deployment and isolated recovery evidence when affected",
+      "Record source-complete, deployed and qualified separately"
+    ],
+    "blocked": "Use a flag containing the blocker, owner and next action. Waiting is not progress.",
+    "cadence": "One weekly outcome, short daily triage, one active story, small reviewable PRs. This is lightweight Kanban, not a full Scrum adoption."
+  },
+  "existing_issues": [
+    {
+      "title": "Single-source account email: prevent identity inconsistencies and preserve verified changes",
+      "url": "https://github.com/absmach/atom/issues/110",
+      "number": 110
+    },
+    {
+      "title": "Feature: transactional, tenant-scoped migrations of resource data",
+      "url": "https://github.com/absmach/atom/issues/131",
+      "number": 131
+    },
+    {
+      "title": "Follow-up: file storage multipart cleanup, mutation consistency and observability",
+      "url": "https://github.com/absmach/atom/issues/130",
+      "number": 130
+    },
+    {
+      "title": "Post-#113: object coordination review follow-ups",
+      "url": "https://github.com/absmach/atom/issues/123",
+      "number": 123
+    },
+    {
+      "title": "Invitation resend flag is ignored and existing invitation states reset by upsert",
+      "url": "https://github.com/absmach/atom/issues/121",
+      "number": 121
+    },
+    {
+      "title": "Config-managed service token rotation is additive; retired tokens remain active",
+      "url": "https://github.com/absmach/atom/issues/122",
+      "number": 122
+    },
+    {
+      "title": "Feature: Add Neon serverless PostgreSQL support",
+      "url": "https://github.com/absmach/atom/issues/120",
+      "number": 120
+    },
+    {
+      "title": "Extend profiles to groups and resources with explicit applicability and attribute validation",
+      "url": "https://github.com/absmach/atom/issues/112",
+      "number": 112
+    },
+    {
+      "title": "Feature: tenant-local human identities for app-per-tenant isolation",
+      "url": "https://github.com/absmach/atom/issues/99",
+      "number": 99
+    },
+    {
+      "title": "Feature: Add rotating refresh tokens for session authentication",
+      "url": "https://github.com/absmach/atom/issues/100",
+      "number": 100
+    },
+    {
+      "title": "Bug: Missing GraphQL playground",
+      "url": "https://github.com/absmach/atom/issues/81",
+      "number": 81
+    },
+    {
+      "title": "Atom Certs need some love",
+      "url": "https://github.com/absmach/atom/issues/38",
+      "number": 38
+    },
+    {
+      "title": "Feature: Support Serverless Postgres (Scale-to-Zero) in Atom via sqlx Connection Pool Configuration",
+      "url": "https://github.com/absmach/atom/issues/42",
+      "number": 42
+    }
+  ],
+  "epics": [
+    {
+      "id": "ATOM-E01",
+      "title": "AI control plane, AppSpec and app lifecycle",
+      "wave": "Foundation",
+      "horizon": "Now — selected release stories; the whole epic is not a one-week commitment",
+      "baseline": "Current remote main has MCP and API contracts. A complete versioned app-backend plan/apply lifecycle is not established.",
+      "outcome": "A builder can describe, provision and safely update an app backend without manual per-app backend programming.",
+      "depends_on": [],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E01-S01",
+          "title": "Refresh the capability baseline and existing issues",
+          "actor": "AI app-building platform",
+          "outcome": "Plan against current implementation rather than stale assumptions.",
+          "acceptance": [
+            "Record source revision, deployed versions and implemented/deployed/qualified status for the selected launch path.",
+            "Triage existing issues against current code and PRs; identify actual release blockers and unsupported capabilities."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "qualification",
+          "size": "0.5 day triage; implementation fixes are separate stories",
+          "tasks": [
+            "Pin the intended source and deployed release versions.",
+            "Classify each selected capability as implemented, deployed and qualified.",
+            "Reconcile the existing issue/PR and select concrete release acceptance flows."
+          ]
+        },
+        {
+          "id": "ATOM-E01-S02",
+          "title": "Define AppSpec v0 for one supported application shape",
+          "actor": "AI app-building platform",
+          "outcome": "Describe the supported backend as machine-readable configuration.",
+          "acceptance": [
+            "Define app, tenant, environment, schema, policies, auth options, capability versions and secret references; reject unsupported fields.",
+            "Management authority is scoped to the project/environment and cannot be placed in generated browser code."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E01-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "story",
+          "size": "0.5–1 day for a bounded contract, if existing primitives are adequate",
+          "tasks": [
+            "Write one representative AppSpec and reject unsupported options.",
+            "Define project, tenant and preview/production authority.",
+            "Version the contract and document private secret references."
+          ]
+        },
+        {
+          "id": "ATOM-E01-S03",
+          "title": "Preview an app-backend change without executing it",
+          "actor": "AI app-building platform",
+          "outcome": "Review a precise plan before changing state.",
+          "acceptance": [
+            "Dry-run validates authority and inputs and reports additions, updates, removals and unsupported operations.",
+            "Repeated dry-runs produce no database, identity, file or provider side effects."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E01-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "story",
+          "size": "0.5–1 day for one existing operation path",
+          "tasks": [
+            "Validate schema and delegated authority without writes.",
+            "Report supported changes and conflicts in a machine-readable plan.",
+            "Verify that dry-run leaves both local and provider state unchanged."
+          ]
+        },
+        {
+          "id": "ATOM-E01-S04",
+          "title": "Apply one backend plan idempotently",
+          "actor": "AI app-building platform",
+          "outcome": "Retry provisioning after a lost response without duplicates.",
+          "acceptance": [
+            "One existing provisioning path creates the declared backend and records its version; replaying the same operation is safe.",
+            "Changed input, stale version or partial failure returns a diagnosable conflict/recovery state rather than silent success."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E01-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "story",
+          "size": "About 1 day only if the underlying provisioning path already exists",
+          "tasks": [
+            "Bind the plan to app/environment/version and an operation identity.",
+            "Use current tenant/schema/policy primitives for one supported shape.",
+            "Exercise lost-response retry and partial failure recovery."
+          ]
+        },
+        {
+          "id": "ATOM-E01-S05",
+          "title": "Manage app secrets and lifecycle transitions",
+          "actor": "AI app-building platform",
+          "outcome": "Keep configuration current through promotion, suspension, rotation and deletion.",
+          "acceptance": [
+            "Secret references are private, app-scoped and versioned; rotation has an explicit retirement policy.",
+            "Promotion, suspend and delete have documented data-retention and recovery behavior; split each transition before Ready."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [
+            122
+          ],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E02",
+      "title": "Authentication and tenant-local identity",
+      "wave": "Foundation",
+      "horizon": "Now — selected release stories; the whole epic is not a one-week commitment",
+      "baseline": "Password, OAuth/OIDC, key/certificate and session primitives exist. Tenant-local identity, refresh and invitation trackers require current-source reconciliation.",
+      "outcome": "Each app gets a predictable account, login, recovery and session lifecycle.",
+      "depends_on": [
+        "ATOM-E01"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E02-S01",
+          "title": "Qualify one app's identity boundary",
+          "actor": "app user or app operator",
+          "outcome": "Keep accounts and recovery isolated between independent apps.",
+          "acceptance": [
+            "Using the same email in two app tenants does not implicitly share account, credential, session, role or recovery authority.",
+            "Record the existing #99 implementation state and selected launch behavior; this qualification does not implement all of #99."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [
+            99
+          ],
+          "depends_on": [
+            "ATOM-E01-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "qualification",
+          "size": "0.5–1 day qualification only; full #99 implementation excluded",
+          "tasks": [
+            "Inspect #99 and its integration branch/current main.",
+            "Exercise two app tenants with the same email.",
+            "Record signup/login/recovery/session ownership and open small fixes for failures."
+          ]
+        },
+        {
+          "id": "ATOM-E02-S02",
+          "title": "Make account email, signup, verification and invitations coherent",
+          "actor": "app user or app operator",
+          "outcome": "Complete supported account flows without contradictory identity state.",
+          "acceptance": [
+            "The selected flow uses canonical verified email consistently across password and supported OAuth paths.",
+            "Signup/login/linking/resend/expiry rules are explicit, tested and do not silently reset terminal invitations; split into small stories."
+          ],
+          "priority": "P0",
+          "horizon": "Launch gate if affected",
+          "existing_issue_refs": [
+            110,
+            121
+          ],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E02-S03",
+          "title": "Qualify session refresh, logout and credential retirement",
+          "actor": "app user or app operator",
+          "outcome": "Stop using expired, revoked or retired credentials.",
+          "acceptance": [
+            "Qualify access expiry, rotating refresh behavior and logout/revocation against current implementation.",
+            "Service-token replacement follows an explicit retirement policy; open #100/#122 are triaged rather than assumed absent."
+          ],
+          "priority": "P0",
+          "horizon": "Launch gate if affected",
+          "existing_issue_refs": [
+            100,
+            122
+          ],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E02-S04",
+          "title": "Add MFA with enrollment and recovery",
+          "actor": "app user or app operator",
+          "outcome": "Require an extra factor on selected sensitive flows.",
+          "acceptance": [
+            "Select one factor and define enrollment, challenge, recovery, reset and session assurance before implementation.",
+            "Positive and negative tests cover lockout, replay and bypass across all enabled transports; split design/enrollment/challenge/recovery."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E02-S05",
+          "title": "Add passkeys for a supported client",
+          "actor": "app user or app operator",
+          "outcome": "Authenticate without a password while retaining safe account recovery.",
+          "acceptance": [
+            "Define relying-party/origin binding, enrollment and authentication for one web client.",
+            "Credential removal and recovery cannot bypass the account's required assurance; split enrollment/login/recovery."
+          ],
+          "priority": "P2",
+          "horizon": "Later",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E03",
+      "title": "Application data, queries and migrations",
+      "wave": "Foundation",
+      "horizon": "Now — selected release stories; the whole epic is not a one-week commitment",
+      "baseline": "JSON resources, PostgreSQL/SQLite adapters and bounded conditional batches/revisions exist. Typed resource validation, rich queries and migration scope need extension.",
+      "outcome": "Generated apps have durable, validated data with predictable query and change behavior.",
+      "depends_on": [
+        "ATOM-E01"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E03-S01",
+          "title": "Enforce a resource schema on every write path",
+          "actor": "AI platform and app user",
+          "outcome": "Keep invalid generated or client data out of storage.",
+          "acceptance": [
+            "Resource/profile applicability and attribute validation use a shared contract.",
+            "Single writes, batches and all enabled transports obey the same rules; reconcile existing #112 first."
+          ],
+          "priority": "P0",
+          "horizon": "Launch gate where schema is advertised",
+          "existing_issue_refs": [
+            112
+          ],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E03-S02",
+          "title": "Define indexed queries, references and uniqueness",
+          "actor": "AI platform and app user",
+          "outcome": "Query and relate application records predictably.",
+          "acceptance": [
+            "Specify supported filters, sort order, deterministic pagination, indexes and one reference/uniqueness rule.",
+            "State PostgreSQL/SQLite differences and reject unsupported operations; split query/index/constraint stories."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E03-S03",
+          "title": "Qualify existing transactions and safe retries",
+          "actor": "AI platform and app user",
+          "outcome": "Preserve business data through conflicts and repeated requests.",
+          "acceptance": [
+            "Qualify conditional batches, revisions, idempotency and lease/fencing behavior against current contracts.",
+            "Document operation/retention limits and triage #123; a bounded local batch is not an atomic external-provider transaction."
+          ],
+          "priority": "P0",
+          "horizon": "Launch gate if used",
+          "existing_issue_refs": [
+            123
+          ],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E03-S04",
+          "title": "Migrate and export app data safely",
+          "actor": "AI platform and app user",
+          "outcome": "Evolve an app without losing or crossing tenant data.",
+          "acceptance": [
+            "Use a tenant-scoped, versioned, checksummed migration with dry-run/idempotency; reconcile #131 and transformations beyond the current batch cap.",
+            "Qualify export/restore and compatibility for each supported adapter; split migration design, execution and import/export."
+          ],
+          "priority": "P0",
+          "horizon": "Launch gate for incompatible updates",
+          "existing_issue_refs": [
+            131
+          ],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E04",
+      "title": "Authorization on every backend path",
+      "wave": "Foundation",
+      "horizon": "Now — selected release stories; the whole epic is not a one-week commitment",
+      "baseline": "RBAC/ABAC, deny precedence and token ceilings are strengths. Create/list/query/field and future stream semantics need explicit contracts.",
+      "outcome": "Every supported feature enforces the app's current authority consistently.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E03"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E04-S01",
+          "title": "Qualify a launch permission matrix",
+          "actor": "app owner",
+          "outcome": "Prevent cross-app and unauthorized access through the exposed API.",
+          "acceptance": [
+            "Test owner/member/stranger, another tenant, scoped tokens and explicit deny across selected direct, list, write and batch paths.",
+            "Disabled principals, frozen tenants and revoked authority fail as declared; attach negative evidence and resolve failures before release."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E02-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "qualification",
+          "size": "0.5–1 day qualification; defect repair estimated separately",
+          "tasks": [
+            "List every exposed launch read/write path.",
+            "Run allow/deny, cross-tenant and token-ceiling cases.",
+            "Exercise disable/freeze/revocation and record evidence."
+          ]
+        },
+        {
+          "id": "ATOM-E04-S02",
+          "title": "Define collection-scoped create and conditional-list behavior",
+          "actor": "app owner",
+          "outcome": "Make app policies usable for normal data operations.",
+          "acceptance": [
+            "Choose a scoped create rule for one resource kind rather than a broad tenant-wide grant.",
+            "Specify conditional list/filter/count/pagination semantics before implementation; split the design spike and each supported reader."
+          ],
+          "priority": "P0",
+          "horizon": "Launch gate where needed",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E04-S03",
+          "title": "Add protected fields and safe projections",
+          "actor": "app owner",
+          "outcome": "Avoid exposing or changing protected attributes through broad records.",
+          "acceptance": [
+            "Define read projections and protected writes for one schema.",
+            "Direct/list/batch/derived paths apply the same field rules and do not leak protected values through counts or errors."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E04-S04",
+          "title": "Keep delegated and background authority current",
+          "actor": "app owner",
+          "outcome": "Stop stale authority from persisting in derived execution.",
+          "acceptance": [
+            "Define which principal, tenant, token ceiling and purpose each delegated job/action uses.",
+            "Permission changes, account disablement and tenant freeze invalidate cached or delegated access according to a measured contract."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E05",
+      "title": "Generated frontend runtime and AI-builder integrations",
+      "wave": "Foundation",
+      "horizon": "Now — selected release stories; the whole epic is not a one-week commitment",
+      "baseline": "GraphQL/gRPC/REST, contracts and MCP provide a starting point. Build-time tools and application runtime connectivity are separate.",
+      "outcome": "An AI platform produces a working frontend backed by real Atom services.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E03",
+        "ATOM-E04"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E05-S01",
+          "title": "Connect a generated frontend to real Atom auth and data",
+          "actor": "AI app-building platform",
+          "outcome": "Build an app whose changes persist without a generated backend server.",
+          "acceptance": [
+            "A selected Atomic generation prompt provisions the backend and wires runtime login, query and mutation through supported APIs.",
+            "New records and edits survive full refresh and service restart; preview credentials cannot write production."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E01-S04",
+            "ATOM-E04-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "story",
+          "size": "About 1 day for an existing API/client path; otherwise split",
+          "tasks": [
+            "Wire a selected Atomic generation prompt to Atom runtime auth/data.",
+            "Remove mock-only persistence from this qualified flow.",
+            "Verify full refresh, service restart and preview/production separation."
+          ]
+        },
+        {
+          "id": "ATOM-E05-S02",
+          "title": "Regenerate and publish a compatible change without data loss",
+          "actor": "AI app-building platform",
+          "outcome": "Improve a generated app while preserving its real users' data.",
+          "acceptance": [
+            "A frontend-compatible regeneration and promotion preserve existing records and identity boundaries.",
+            "Incompatible schema changes are blocked until a supported migration exists; failure leaves a known recoverable deployment state."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E05-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "qualification",
+          "size": "0.5–1 day for a frontend-compatible change",
+          "tasks": [
+            "Create real records before regeneration.",
+            "Promote one compatible frontend change and verify old records.",
+            "Demonstrate rejection of unsupported data migration and recovery after failure."
+          ]
+        },
+        {
+          "id": "ATOM-E05-S03",
+          "title": "Provide runtime bindings and repair diagnostics",
+          "actor": "AI app-building platform",
+          "outcome": "Let agents connect and repair applications reliably.",
+          "acceptance": [
+            "Generate a small typed runtime client/template for the supported APIs; ordinary app traffic needs no per-request LLM.",
+            "Return machine-readable capability, validation and operation errors without credentials or sensitive data; split client/contracts/diagnostics."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E05-S04",
+          "title": "Qualify another builder and client target",
+          "actor": "AI app-building platform",
+          "outcome": "Expand beyond Atomic using demonstrated integration paths.",
+          "acceptance": [
+            "Separate management/MCP integration from runtime API integration and qualify one external builder through its supported mechanism.",
+            "Qualify a mobile/desktop client target separately; do not claim a native Lovable/Base44 partnership or backend replacement."
+          ],
+          "priority": "P2",
+          "horizon": "Later",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E05-S05",
+          "title": "Provide a small product CLI and app administration surface",
+          "actor": "AI platform operator",
+          "outcome": "Inspect and operate app backends through a supported repeatable interface.",
+          "acceptance": [
+            "Expose capability inspection, app/environment selection and the existing plan/apply/status operations through a small CLI or equivalent product client.",
+            "Add minimal app-admin diagnostics and credential-safe outputs; split each operator operation and avoid a competing implementation of management rules."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [
+            81
+          ],
+          "depends_on": [
+            "ATOM-E01-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; start with one operation and client target"
+        },
+        {
+          "id": "ATOM-E05-S06",
+          "title": "Qualify MCP transport, authentication and project selection",
+          "actor": "AI app-building platform",
+          "outcome": "Use Atom management tools through the target client without losing authority boundaries.",
+          "acceptance": [
+            "Test the actual supported transport/authentication/client combination and define which project, tenant, environment and operation identity each tool call selects.",
+            "Reject wrong-project, missing-authority and unsafe dry-run calls; document capabilities rather than assuming existing MCP supports every transport or OAuth feature."
+          ],
+          "priority": "P1",
+          "horizon": "Next; required before exposing a new target integration",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E01-S03",
+            "ATOM-E04-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine against current MCP implementation",
+          "type": "qualification",
+          "size": "Estimate after selecting the target MCP client and auth/transport profile"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E06",
+      "title": "Production operations, recovery and customer administration",
+      "wave": "Foundation",
+      "horizon": "Now — selected release stories; the whole epic is not a one-week commitment",
+      "baseline": "Packaging, health, migrations and metrics exist. Complete recovery, managed operations and scale-to-zero are not established guarantees.",
+      "outcome": "Operate the supported product reliably for paying customers.",
+      "depends_on": [
+        "ATOM-E01"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E06-S01",
+          "title": "Restore one app stack in isolation",
+          "actor": "Atom operator",
+          "outcome": "Recover real backend data and its matching authority/configuration.",
+          "acceptance": [
+            "Restore database, files where used, keys, secret references/configuration and compatible version into an isolated target.",
+            "Verify login, reads/writes and selected invariants without touching production; record measured recovery time and data loss window.",
+            "For the supported launch, configure ongoing off-machine backups with retention and failed-backup alerts; verify that restore material is accessible independently of the running host."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E05-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "qualification",
+          "size": "About 1 day for a small selected stack; otherwise split",
+          "tasks": [
+            "Inventory DB, blobs, keys, private configuration and matching versions.",
+            "Restore a private isolated copy.",
+            "Verify access and data invariants and record recovery measurements.",
+            "Check the ongoing backup schedule, retention, off-machine copy and failure notification path."
+          ]
+        },
+        {
+          "id": "ATOM-E06-S02",
+          "title": "Rehearse the complete paid-launch workflow",
+          "actor": "Atom operator",
+          "outcome": "Release only the capabilities that work end to end.",
+          "acceptance": [
+            "Run generation, auth, permissions, persistence, compatible update, publish and recovery on the selected release.",
+            "Record rollout/rollback procedure, redacted diagnostics, operating limits and unresolved qualification gaps; fix release blockers first.",
+            "Name the incident/support owner and publish the supported pilot scope, data-handling/retention/export/deletion information and agreed customer terms; establish an invoice/payment process, which may be manual."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E05-S02",
+            "ATOM-E06-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Refine against current source; estimate is conditional, not a commitment",
+          "type": "qualification",
+          "size": "0.5–1 day rehearsal plus defect contingency",
+          "tasks": [
+            "Execute the full selected customer workflow against the release.",
+            "Check operating limits, redacted diagnostics and rollback compatibility.",
+            "Record passed, failed and unqualified behavior; repair actual blockers.",
+            "Confirm support ownership and the minimal paid-pilot customer/commercial handoff."
+          ]
+        },
+        {
+          "id": "ATOM-E06-S03",
+          "title": "Set limits, observability and incident tools",
+          "actor": "Atom operator",
+          "outcome": "Contain app load and diagnose failures without exposing secrets.",
+          "acceptance": [
+            "Choose per-app request/storage/execution budgets and demonstrate one overload/failure path.",
+            "Expose useful operation history, metrics and redacted errors with an operator incident/recovery procedure; split each surface."
+          ],
+          "priority": "P0",
+          "horizon": "Minimum release limits; expand next",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E06-S04",
+          "title": "Add managed metering, billing and deployment modes",
+          "actor": "Atom operator",
+          "outcome": "Operate hosted service plans and additional qualified topologies.",
+          "acceptance": [
+            "Meter attributable usage and define plan enforcement; Atomic's Stripe setup is not proof of Atom Cloud billing.",
+            "Qualify upgrades, HA and scale-to-zero individually, including durable state/workers; reconcile #42/#120 and split into separate stories."
+          ],
+          "priority": "P2",
+          "horizon": "Later",
+          "existing_issue_refs": [
+            42,
+            120
+          ],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source and refine before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days",
+          "implementation_plan": "atom-serverless-deployment-plan-2026-11-19.md"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E07",
+      "title": "Committed events, replay and transport contracts",
+      "wave": "Delivery",
+      "horizon": "Next — after required foundation paths",
+      "baseline": "Transactional domain-event outbox exists, but is tied to event publishing configuration and is not a client replay/changefeed contract.",
+      "outcome": "Other backend features can depend on committed, replayable changes.",
+      "depends_on": [
+        "ATOM-E02",
+        "ATOM-E03",
+        "ATOM-E04"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E07-S01",
+          "title": "Record committed changes independently of AMQP",
+          "actor": "backend component",
+          "outcome": "Capture changes even without an external broker.",
+          "acceptance": [
+            "Define enabled change capture independently of transport/publisher configuration.",
+            "Rolled-back changes emit no committed event; retry/crash tests preserve the selected mutation-event contract."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E07-S02",
+          "title": "Version one resource-change envelope",
+          "actor": "backend component",
+          "outcome": "Interpret events without depending on audit log structure.",
+          "acceptance": [
+            "Include stable event identity, tenant/resource scope, operation and compatible payload/version semantics.",
+            "Document order, visibility and deletion behavior; consumers reject unsupported versions rather than guessing."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E07-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E07-S03",
+          "title": "Provide a commit-safe replay cursor and resync",
+          "actor": "backend component",
+          "outcome": "Reconnect consumers without claiming incomplete history is complete.",
+          "acceptance": [
+            "Qualify snapshot-to-stream handoff and cursor order under concurrent commits.",
+            "Expired/out-of-scope cursors require explicit resync and cannot disclose another tenant's changes."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E07-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E07-S04",
+          "title": "Publish authority changes and bound retention/lag",
+          "actor": "backend component",
+          "outcome": "Invalidate access and keep backlog growth controlled.",
+          "acceptance": [
+            "Record supported policy, membership, principal status, tenant lifecycle and relevant token changes.",
+            "Define retention, lag monitoring and slow-consumer behavior; an event is not a permanent authorization grant."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E07-S02",
+            "ATOM-E04-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E08",
+      "title": "Authorized realtime and synchronization",
+      "wave": "Delivery",
+      "horizon": "Next — after required foundation paths",
+      "baseline": "No client subscription/reactive query guarantee was found in the audit; broker events alone do not provide it.",
+      "outcome": "App frontends receive current authorized updates with defined reconnect behavior.",
+      "depends_on": [
+        "ATOM-E02",
+        "ATOM-E03",
+        "ATOM-E04",
+        "ATOM-E05",
+        "ATOM-E07"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E08-S01",
+          "title": "Subscribe to one bounded authorized resource stream",
+          "actor": "app user",
+          "outcome": "See current changes without manual refresh.",
+          "acceptance": [
+            "Authenticate/authorize subscription, replay and each delivered event under current tenant/principal authority.",
+            "Two tenants and disallowed records remain isolated; payload and buffering are bounded."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E07-S01",
+            "ATOM-E07-S02",
+            "ATOM-E07-S03",
+            "ATOM-E04-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E08-S02",
+          "title": "Invalidate live data when access changes",
+          "actor": "app user",
+          "outcome": "Stop receiving and displaying protected state after revocation.",
+          "acceptance": [
+            "Define and measure a revocation bound for policy/membership/disable/freeze/token changes.",
+            "Client removes or invalidates no-longer-visible state; reconnect cannot replay forbidden history."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E08-S01",
+            "ATOM-E07-S04",
+            "ATOM-E04-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E08-S03",
+          "title": "Reconnect, resync and maintain one reactive query",
+          "actor": "app user",
+          "outcome": "Keep a visible result correct through disconnects and filter changes.",
+          "acceptance": [
+            "Reconnection handles duplicates, gaps, stale cursors and slow clients explicitly.",
+            "One supported filter/order/page handles entering/leaving results and deletions; split transport recovery from reactive-query implementation."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E08-S01",
+            "ATOM-E03-S02",
+            "ATOM-E07-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E08-S04",
+          "title": "Add presence and later offline conflict handling",
+          "actor": "app user",
+          "outcome": "Support collaborative and disconnected experiences deliberately.",
+          "acceptance": [
+            "Presence has scoped visibility, expiry and tenant boundaries.",
+            "Specify offline write/conflict rules before implementation; presence, collaboration and offline sync are separate refined stories."
+          ],
+          "priority": "P2",
+          "horizon": "Later",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E08-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E09",
+      "title": "Files, resumable upload, media and CDN",
+      "wave": "Delivery",
+      "horizon": "Next — after required foundation paths",
+      "baseline": "Files, multiple storage adapters, signed links, quotas and ranges exist. Resumable upload, image transformation and CDN need new contracts.",
+      "outcome": "Apps can store and deliver large/media files reliably and with appropriate access.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E04",
+        "ATOM-E06"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E09-S01",
+          "title": "Qualify existing file mutation and cleanup behavior",
+          "actor": "app user",
+          "outcome": "Avoid surprising failures on an already exposed file path.",
+          "acceptance": [
+            "Triage #130 against current code, including multipart cancellation/cleanup and post-commit responses.",
+            "Measure relevant failures and preserve DB/blob consistency; fix confirmed launch-path blockers without labelling every follow-up critical."
+          ],
+          "priority": "P0",
+          "horizon": "Immediate if the launch exposes files",
+          "existing_issue_refs": [
+            130
+          ],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E09-S02",
+          "title": "Resume one interrupted upload safely",
+          "actor": "app user",
+          "outcome": "Continue a large transfer without restarting it.",
+          "acceptance": [
+            "Authorize creation, part/offset updates, completion and cancellation within one app-scoped session.",
+            "Enforce quota/size/expiry, idempotent finalization and abandoned-upload cleanup."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E09-S01",
+            "ATOM-E04-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E09-S03",
+          "title": "Define signed delivery, versions and revocation",
+          "actor": "app user",
+          "outcome": "Make file links obey an explicit access and replacement contract.",
+          "acceptance": [
+            "Choose expiry/revocation and file-version binding; current signed URL semantics are qualified rather than assumed.",
+            "Replacement, deletion and cache invalidation cannot serve a wrong tenant or unintended blob version."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E09-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E09-S04",
+          "title": "Add bounded image transforms and public/private CDN delivery",
+          "actor": "app user",
+          "outcome": "Deliver app media efficiently without bypassing permissions.",
+          "acceptance": [
+            "Qualify one image preset with size/format/resource/SSRF limits.",
+            "Define separate public/private cache keys, authorization and invalidation; split transformer and CDN qualification."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E09-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E10",
+      "title": "Durable jobs and schedules",
+      "wave": "Delivery",
+      "horizon": "Next — after required foundation paths",
+      "baseline": "Internal workers/outbox exist; they are not a general app-facing job and scheduling product.",
+      "outcome": "Backend work survives restarts and exposes an understandable result.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E03",
+        "ATOM-E04"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E10-S01",
+          "title": "Enqueue and claim a durable job with a lease",
+          "actor": "app operator",
+          "outcome": "Run requested work after a process failure.",
+          "acceptance": [
+            "Store app, operation identity and invocation authority durably.",
+            "Lease/fencing and recovery prevent a stale worker from committing protected job transitions."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E10-S02",
+          "title": "Retry bounded work and make side effects idempotent",
+          "actor": "app operator",
+          "outcome": "Retry failures without duplicating business effects.",
+          "acceptance": [
+            "Define timeouts, backoff, maximum attempts and an inspectable terminal failure.",
+            "Use provider/business idempotency and reconciliation where needed; local job deduplication does not imply exactly-once external effects."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E10-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E10-S03",
+          "title": "Inspect, cancel and replay jobs with limits",
+          "actor": "app operator",
+          "outcome": "Operate background execution safely.",
+          "acceptance": [
+            "Show redacted run history and explicit cancel/replay semantics.",
+            "Enforce current invocation authority, per-app concurrency and execution budgets."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E10-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E10-S04",
+          "title": "Schedule one recurring operation",
+          "actor": "app operator",
+          "outcome": "Run work on a predictable schedule.",
+          "acceptance": [
+            "Define timezone, daylight-saving behavior, overlap and missed-run policy.",
+            "Restart and clock-boundary tests show the declared schedule and operation idempotency behavior."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E10-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split to approximately half a day to two days before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E11",
+      "title": "Managed actions, business rules and isolated functions",
+      "wave": "Execution",
+      "horizon": "Next — after the required event, job and authority contracts",
+      "baseline": "Saved custom endpoints are not hosted customer code. Deno embedding is a runtime option to evaluate, not an isolation guarantee.",
+      "outcome": "Atom executes authoritative application-specific behavior behind its managed interface.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E03",
+        "ATOM-E04",
+        "ATOM-E06",
+        "ATOM-E10"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E11-S01",
+          "title": "Expose one authoritative built-in business action",
+          "actor": "AI app-building platform",
+          "outcome": "Keep business invariants out of untrusted frontend state.",
+          "acceptance": [
+            "Define one server-validated input, state transition and result under app-scoped authority.",
+            "Concurrency and repeat requests cannot violate the selected action's invariant."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E03-S03",
+            "ATOM-E04-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E11-S02",
+          "title": "Run a versioned reviewed handler or bounded rule",
+          "actor": "AI app-building platform",
+          "outcome": "Extend an app without a separately deployed backend server.",
+          "acceptance": [
+            "Bind invocation to a permitted principal, tenant, purpose and supported capability version.",
+            "No unscoped admin/raw-database escape; reviewed handler and expression-language work are separate implementation stories."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E11-S01",
+            "ATOM-E10-S01",
+            "ATOM-E01-S05"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E11-S03",
+          "title": "Evaluate a Deno runtime provider",
+          "actor": "AI app-building platform",
+          "outcome": "Choose a maintainable execution and isolation contract.",
+          "acceptance": [
+            "Spike documents embedding versus managed worker/provider, deployment overhead, language compatibility and operational cost.",
+            "Specify CPU/memory/time/network/filesystem/secret limits and hostile-code trust boundaries; prototype results do not equal production isolation."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E01-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "spike",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E11-S04",
+          "title": "Qualify one isolated customer-code profile",
+          "actor": "AI app-building platform",
+          "outcome": "Run less-trusted extensions without compromising other apps.",
+          "acceptance": [
+            "Enforce resource/egress/credential boundaries outside code-controlled checks.",
+            "Demonstrate cross-app isolation, crash recovery, cancellation, audit and compatible upgrades; large work must be split before Ready."
+          ],
+          "priority": "P2",
+          "horizon": "Later",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E11-S03",
+            "ATOM-E11-S02",
+            "ATOM-E06-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E12",
+      "title": "Workflows, webhooks and integrations",
+      "wave": "Execution",
+      "horizon": "Next — after the required event, job and authority contracts",
+      "baseline": "No general durable app-workflow runtime was established; engine/provider composition is a product choice.",
+      "outcome": "Apps coordinate asynchronous multi-step behavior through managed workflows.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E04",
+        "ATOM-E07",
+        "ATOM-E10"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E12-S01",
+          "title": "Deliver a signed outbound webhook",
+          "actor": "app operator",
+          "outcome": "Notify an external service reliably.",
+          "acceptance": [
+            "App-scoped signatures, bounded retry/idempotency and inspectable delivery status are defined.",
+            "Validate destinations/egress and redact secrets; retries do not bypass current invocation authority."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E10-S02",
+            "ATOM-E01-S05",
+            "ATOM-E04-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E12-S02",
+          "title": "Receive and reconcile one provider callback",
+          "actor": "app operator",
+          "outcome": "Handle external outcomes despite duplicates or out-of-order delivery.",
+          "acceptance": [
+            "Verify provider signatures and scope; deduplicate expected repeated callbacks.",
+            "Reconcile missing/out-of-order outcomes with provider state and expose final status."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E10-S02",
+            "ATOM-E01-S05"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E12-S03",
+          "title": "Execute a durable two-step workflow",
+          "actor": "app operator",
+          "outcome": "Continue a process across restarts and partial failures.",
+          "acceptance": [
+            "Persist step identity/state and retry-safe effects; define cancellation and compensation for the chosen flow.",
+            "Extend with one timer or approval wait and version/replay rules through separate refined stories."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E12-S02",
+            "ATOM-E10-S02",
+            "ATOM-E04-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E12-S04",
+          "title": "Offer connectors and AI/visual workflow authoring",
+          "actor": "app operator",
+          "outcome": "Let builders configure supported processes.",
+          "acceptance": [
+            "Qualify one connector's capabilities, private credentials, lifecycle and licensing.",
+            "Authoring uses the same versioned workflow contract; evaluate engine embedding/commercial terms before adoption."
+          ],
+          "priority": "P2",
+          "horizon": "Later",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E12-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E13",
+      "title": "Durable notifications and mobile/desktop delivery",
+      "wave": "Execution",
+      "horizon": "Next — after the required event, job and authority contracts",
+      "baseline": "Existing mail/PKI notification paths are not a general app inbox and multi-channel notification product.",
+      "outcome": "Users receive relevant durable notices across supported foreground and background channels.",
+      "depends_on": [
+        "ATOM-E02",
+        "ATOM-E04",
+        "ATOM-E07",
+        "ATOM-E10"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E13-S01",
+          "title": "Store and read an authorized notification inbox",
+          "actor": "app user",
+          "outcome": "See notices after reconnecting or opening another device.",
+          "acceptance": [
+            "Durable app/recipient-scoped records support deduplication and read/unread state.",
+            "All list/count/update operations preserve tenant and recipient authority."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E07-S03",
+            "ATOM-E04-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E13-S02",
+          "title": "Send one transactional email template",
+          "actor": "app user",
+          "outcome": "Receive a supported notification through email.",
+          "acceptance": [
+            "Record provider acceptance, delivery/bounce status where supplied, and retry decisions.",
+            "Use scoped templates/preferences/secret references; provider acceptance does not promise inbox placement or reading."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E13-S01",
+            "ATOM-E10-S02",
+            "ATOM-E01-S05"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E13-S03",
+          "title": "Register one push target and preference policy",
+          "actor": "app user",
+          "outcome": "Receive allowed background notices.",
+          "acceptance": [
+            "Qualify one of Web Push, FCM or APNs with consent, token renewal/removal and per-user/device scope.",
+            "Separate durable inbox state from push signals; minimize payload exposure and enforce preferences/channel budgets."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E13-S01",
+            "ATOM-E10-S02",
+            "ATOM-E01-S05"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E13-S04",
+          "title": "Expand channels, templates and delivery operations",
+          "actor": "app user",
+          "outcome": "Support additional app experiences without bespoke pipelines.",
+          "acceptance": [
+            "Add SMS or another requested channel with provider-specific retry/receipt behavior.",
+            "Define template versioning, quiet hours, retention and operator failure tooling; refine channels separately."
+          ],
+          "priority": "P2",
+          "horizon": "Later",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E13-S01",
+            "ATOM-E13-S02",
+            "ATOM-E13-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E14",
+      "title": "Full-text search, vectors and governed AI",
+      "wave": "Execution",
+      "horizon": "Next — after the required event, job and authority contracts",
+      "baseline": "Basic filtering exists; no native FTS/vector/retrieval engine was established in the audit.",
+      "outcome": "Apps search their permitted information and use AI without crossing authority or spending limits.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E03",
+        "ATOM-E04",
+        "ATOM-E06",
+        "ATOM-E10",
+        "ATOM-E07"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E14-S01",
+          "title": "Search one authorized full-text dataset",
+          "actor": "app user and app operator",
+          "outcome": "Find relevant app records efficiently.",
+          "acceptance": [
+            "Define one index/query/highlight contract; only visible fields/results/counts are returned.",
+            "Publish explicit PostgreSQL/SQLite capabilities and query limits."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E03-S02",
+            "ATOM-E04-S02",
+            "ATOM-E04-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E14-S02",
+          "title": "Rebuild and monitor derived search data",
+          "actor": "app user and app operator",
+          "outcome": "Recover indexes without treating them as the source of truth.",
+          "acceptance": [
+            "Idempotent indexing catches updates/deletes with observable lag and rebuild behavior.",
+            "Permission changes cannot expose stale unauthorized results through snippets, counts or caches."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E14-S01",
+            "ATOM-E07-S03",
+            "ATOM-E07-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E14-S03",
+          "title": "Query one scoped vector dataset",
+          "actor": "app user and app operator",
+          "outcome": "Retrieve permitted semantic context.",
+          "acceptance": [
+            "Start with measurable exact scoped retrieval and embedding/model versioning.",
+            "Evaluate ANN recall and permission/tenant filtering separately; split ingestion, deletion and ranking work."
+          ],
+          "priority": "P1",
+          "horizon": "Next",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E14-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E14-S04",
+          "title": "Govern model calls, retrieval and AI tools",
+          "actor": "app user and app operator",
+          "outcome": "Use supported models and actions under bounded app authority.",
+          "acceptance": [
+            "Provider credentials remain private; attribute costs and enforce budgets before expensive operations.",
+            "Retrieved chunks, citations, memory, caches and tool execution follow current authority; prompt text cannot grant permissions."
+          ],
+          "priority": "P2",
+          "horizon": "Later",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E14-S03",
+            "ATOM-E04-S04",
+            "ATOM-E06-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; refine and split before Ready. A provider/runtime spike is not its production implementation.",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E15",
+      "title": "Enterprise identity federation and directory",
+      "wave": "Expansion",
+      "horizon": "Later — pull forward for an explicit customer requirement",
+      "baseline": "OAuth/OIDC login support is a starting point, not a qualified enterprise federation and directory product.",
+      "outcome": "An organization uses its chosen enterprise identity system for an Atom-backed app.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E04",
+        "ATOM-E05"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E15-S01",
+          "title": "Qualify one inbound enterprise OIDC provider",
+          "actor": "organization administrator",
+          "outcome": "Use organization login in the selected app.",
+          "acceptance": [
+            "Bind issuer/subject and tenant membership explicitly; validate issuer, audience, nonce/state and redirect behavior.",
+            "Account linking and access removal are explicit; the same email alone does not merge independent app identities."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E02-S01",
+            "ATOM-E02-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E15-S02",
+          "title": "Support one SAML provider profile",
+          "actor": "organization administrator",
+          "outcome": "Connect a customer requiring SAML.",
+          "acceptance": [
+            "Select bindings/metadata/assertion validation, clock/replay protection and identity mapping.",
+            "Qualify against one real IdP and negative cases; split protocol and interoperability work."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E02-S01",
+            "ATOM-E02-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E15-S03",
+          "title": "Define JIT and directory provisioning",
+          "actor": "organization administrator",
+          "outcome": "Add and remove organization membership consistently.",
+          "acceptance": [
+            "JIT creation and role/group mapping require explicit tenant policy.",
+            "One SCIM/directory lifecycle is idempotent; deprovisioning removes current session/data authority as declared."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E15-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E15-S04",
+          "title": "Operate enterprise auth policies and key rotation",
+          "actor": "organization administrator",
+          "outcome": "Keep enterprise login reliable through policy changes.",
+          "acceptance": [
+            "Qualify IdP signing-key rotation and one session/factor policy.",
+            "Document recovery, audit and logout boundaries; do not claim global logout without testing the connected IdP behavior."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E15-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E16",
+      "title": "Atom as an identity provider and opt-in multi-app SSO",
+      "wave": "Expansion",
+      "horizon": "Later — pull forward for an explicit customer requirement",
+      "baseline": "Atom's tokens/JWKS and inbound OAuth do not by themselves establish a complete interoperable OIDC issuer.",
+      "outcome": "Customers can explicitly share login among trusted apps while preserving independent-app defaults.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E04",
+        "ATOM-E05"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E16-S01",
+          "title": "Decide the multi-app trust and identity model",
+          "actor": "platform administrator",
+          "outcome": "Offer SSO without breaking tenant-local accounts.",
+          "acceptance": [
+            "Write an opt-in trust model covering identity ownership, tenant mapping, consent and account linking.",
+            "Preserve #99 independent app identities by default; sharing an email is not authorization to link."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [
+            99
+          ],
+          "depends_on": [
+            "ATOM-E02-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "spike",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E16-S02",
+          "title": "Register OIDC clients and issuer metadata",
+          "actor": "platform administrator",
+          "outcome": "Let trusted apps discover a supported identity endpoint.",
+          "acceptance": [
+            "Define exact redirect URIs, client type, issuer/discovery/JWKS, audiences and key rotation.",
+            "Metadata and client registration are one slice; this alone is not a finished OIDC provider."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E16-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E16-S03",
+          "title": "Implement authorization-code and PKCE flow",
+          "actor": "platform administrator",
+          "outcome": "Authenticate an eligible client under a standard protocol.",
+          "acceptance": [
+            "Validate code/client/redirect binding, PKCE, single-use expiry, state/nonce responsibilities and token audience.",
+            "Separate consent, session/logout and refresh scopes into small stories with appropriate negative tests."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E16-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E16-S04",
+          "title": "Qualify interoperability and session boundaries",
+          "actor": "platform administrator",
+          "outcome": "Use SSO across real supported clients.",
+          "acceptance": [
+            "Exercise two client implementations and relevant protocol conformance checks.",
+            "Demonstrate login, consent, unlinking, revocation and declared logout behavior without sharing unrelated app permissions."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E16-S03",
+            "ATOM-E02-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E17",
+      "title": "Commerce module and providers",
+      "wave": "Expansion",
+      "horizon": "Later — pull forward for an explicit customer requirement",
+      "baseline": "Generic records and coordination primitives are not a complete Shopify/Medusa-like commerce backend.",
+      "outcome": "AI platforms generate stores whose backend enforces real commercial invariants.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E03",
+        "ATOM-E04",
+        "ATOM-E06",
+        "ATOM-E10"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E17-S01",
+          "title": "Choose one commerce provider and source-of-truth contract",
+          "actor": "merchant and customer",
+          "outcome": "Deliver a coherent store rather than inconsistent duplicated data.",
+          "acceptance": [
+            "Compare native module and Medusa/Shopify provider paths, versions, merchant isolation, licensing and operating cost.",
+            "Specify ownership of catalog/prices/inventory/orders/payments and plan failure/reconciliation boundaries."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E01-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "spike",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E17-S02",
+          "title": "Expose catalog, pricing and cart operations",
+          "actor": "merchant and customer",
+          "outcome": "Browse and prepare a purchase using authoritative totals.",
+          "acceptance": [
+            "Support one catalog/variant/currency/price and cart contract.",
+            "Calculate permitted prices/discount/tax/shipping totals server-side; split features rather than trust browser totals."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E17-S01",
+            "ATOM-E03-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E17-S03",
+          "title": "Qualify inventory, checkout, payment and order transitions",
+          "actor": "merchant and customer",
+          "outcome": "Sell stock without double allocation or duplicate financial effects.",
+          "acceptance": [
+            "Concurrent buyers, repeat checkout and duplicate/out-of-order provider events preserve the selected inventory/payment/order invariants.",
+            "Split reservations, expiry, checkout, authorization/capture and reconciliation into independent stories before Ready."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E17-S02",
+            "ATOM-E03-S03",
+            "ATOM-E10-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E17-S04",
+          "title": "Add fulfillment, returns, refunds and merchant operations",
+          "actor": "merchant and customer",
+          "outcome": "Operate the complete selected store lifecycle.",
+          "acceptance": [
+            "Model cancellation, fulfillment, physical returns, restocking and financial refunds as distinct reconciled states.",
+            "Qualify merchant/customer isolation and full recovery of the selected domain/provider state; split each transition."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E17-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E18",
+      "title": "Devices, telemetry and IoT/IIoT",
+      "wave": "Expansion",
+      "horizon": "Later — pull forward for an explicit customer requirement",
+      "baseline": "Device/service identity, PKI and broker authorization are useful foundations, not a complete telemetry/historian platform.",
+      "outcome": "AI platforms generate applications connected to real devices and their managed data.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E04",
+        "ATOM-E06",
+        "ATOM-E07"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E18-S01",
+          "title": "Qualify device enrollment, certificate rotation and broker scope",
+          "actor": "device fleet operator",
+          "outcome": "Trust devices and retire access predictably.",
+          "acceptance": [
+            "Qualify current enrollment, renewal, revocation and broker rules; reconcile #38 against current source.",
+            "One device cannot publish or subscribe outside its declared scope."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [
+            38
+          ],
+          "depends_on": [],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E18-S02",
+          "title": "Ingest telemetry through one protocol adapter",
+          "actor": "device fleet operator",
+          "outcome": "Store trustworthy measurements from actual devices.",
+          "acceptance": [
+            "Bind tenant/device identity on the server and preserve timestamp, units/schema and quality where supplied.",
+            "Bound ingest rate, size and replay/deduplication behavior; select MQTT/HTTP/another real adapter explicitly."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E18-S01",
+            "ATOM-E07-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E18-S03",
+          "title": "Query a retained historian and scoped rules",
+          "actor": "device fleet operator",
+          "outcome": "View useful history without mixing device data.",
+          "acceptance": [
+            "Define retention, aggregation/downsampling, query ranges and current device/data authority.",
+            "Qualify one rule/event path and its late/out-of-order data semantics."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E18-S02",
+            "ATOM-E03-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E18-S04",
+          "title": "Reconcile device state and acknowledge commands",
+          "actor": "device fleet operator",
+          "outcome": "Distinguish requested actions from actual equipment outcomes.",
+          "acceptance": [
+            "Maintain desired/reported state with explicit reconciliation and stale-data status.",
+            "Commands require scoped authority, correlation, expiry and device acknowledgement; API acceptance is not proof of execution."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E18-S02",
+            "ATOM-E10-S02",
+            "ATOM-E04-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E19",
+      "title": "Supervisory SCADA, alarms and edge",
+      "wave": "Expansion",
+      "horizon": "Later — pull forward for an explicit customer requirement",
+      "baseline": "These are proposed domain capabilities requiring industrial/edge qualification beyond browser realtime.",
+      "outcome": "AI platforms generate supervisory applications with trustworthy operational state.",
+      "depends_on": [
+        "ATOM-E06",
+        "ATOM-E08",
+        "ATOM-E10",
+        "ATOM-E18"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E19-S01",
+          "title": "Connect one industrial data source",
+          "actor": "site operator",
+          "outcome": "Display measurements with quality and provenance.",
+          "acceptance": [
+            "Qualify one OPC UA/industrial adapter profile with timestamp, quality and source identity.",
+            "Expose disconnection, stale data and reconnect behavior explicitly."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E18-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E19-S02",
+          "title": "Manage a durable alarm and acknowledgement",
+          "actor": "site operator",
+          "outcome": "Track actionable operational conditions across sessions.",
+          "acceptance": [
+            "Define one alarm state machine, severity, activation/clear/ack and history.",
+            "Current site/role authority applies to delivery, acknowledgement and audit; split evaluation from operator UI APIs."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E19-S01",
+            "ATOM-E10-S02",
+            "ATOM-E08-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E19-S03",
+          "title": "Authorize and track one supervisory command",
+          "actor": "site operator",
+          "outcome": "Control permitted equipment through a verified execution path.",
+          "acceptance": [
+            "Validate role/site, command parameters, expiry and acknowledgement.",
+            "Represent timeout/rejection/unknown outcome distinctly; a successful API response cannot stand in for physical execution."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E18-S04",
+            "ATOM-E04-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E19-S04",
+          "title": "Qualify local outage and edge behavior",
+          "actor": "site operator",
+          "outcome": "Keep required local operations functioning during cloud loss.",
+          "acceptance": [
+            "Define local state/control ownership, store-forward/replay and reconnect conflict handling.",
+            "Rehearse site/network failures with the selected hardware; safety and deterministic-control guarantees need their own qualified execution path."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E19-S01",
+            "ATOM-E19-S02",
+            "ATOM-E19-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E20",
+      "title": "Cloud resource providers and reconciled control plane",
+      "wave": "Expansion",
+      "horizon": "Later — pull forward for an explicit customer requirement",
+      "baseline": "App records and permissions do not allocate compute, networks or storage by themselves.",
+      "outcome": "AI platforms generate cloud dashboards backed by actual infrastructure operations.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E03",
+        "ATOM-E04",
+        "ATOM-E06",
+        "ATOM-E10"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E20-S01",
+          "title": "Define one provider's resource and credential contract",
+          "actor": "cloud tenant operator",
+          "outcome": "Map app operations to real provider authority.",
+          "acceptance": [
+            "Select one compute/network/storage resource type and app-scoped provider identity.",
+            "Specify ownership, quotas, source of truth, cost exposure and failure behavior."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E01-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "spike",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E20-S02",
+          "title": "Provision and inspect one real resource",
+          "actor": "cloud tenant operator",
+          "outcome": "Show actual running infrastructure state.",
+          "acceptance": [
+            "Idempotently request one resource and record its provider identity.",
+            "Inspect observed provider state; a local row claiming running is not sufficient."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E20-S01",
+            "ATOM-E01-S04",
+            "ATOM-E10-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E20-S03",
+          "title": "Reconcile desired and observed state",
+          "actor": "cloud tenant operator",
+          "outcome": "Recover partial provisioning, drift and retries.",
+          "acceptance": [
+            "Use retries, leases/fencing and explicit pending/ready/failed states.",
+            "Handle delayed responses, duplicate requests and provider-side drift without cross-tenant changes."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E20-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        },
+        {
+          "id": "ATOM-E20-S04",
+          "title": "Update and delete with retention and usage control",
+          "actor": "cloud tenant operator",
+          "outcome": "Operate resources safely through their full lifecycle.",
+          "acceptance": [
+            "Define finalizers, dependency order and explicit retained/destructive policies for one resource.",
+            "Qualify provider outages, quota/cost limits and usage reconciliation; split resource families and lifecycle transitions."
+          ],
+          "priority": "P2",
+          "horizon": "Later; customer-driven",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E20-S03",
+            "ATOM-E06-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; provider choice, design and small implementation stories required before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split before Ready if larger than two days"
+        }
+      ]
+    },
+    {
+      "id": "ATOM-E21",
+      "title": "Headless CMS and content publishing",
+      "wave": "Delivery",
+      "horizon": "Next — core content models and delivery after shared data/permission contracts; media, editorial and other extensions follow their own prerequisites",
+      "baseline": "Proposed CMS capability. Shared data, authorization and file foundations are planning inputs; this addition does not establish a complete existing CMS implementation.",
+      "outcome": "AI platforms generate content sites and editing interfaces while Atom manages content models, revisions, access and publication.",
+      "depends_on": [
+        "ATOM-E01",
+        "ATOM-E02",
+        "ATOM-E03",
+        "ATOM-E04",
+        "ATOM-E05",
+        "ATOM-E06"
+      ],
+      "optional_depends_on": [
+        "ATOM-E07",
+        "ATOM-E09",
+        "ATOM-E10",
+        "ATOM-E12"
+      ],
+      "status": "Backlog",
+      "stories": [
+        {
+          "id": "ATOM-E21-S01",
+          "title": "Define typed content models, rich text and relationships",
+          "actor": "AI app-building platform",
+          "outcome": "Declare pages, posts and other content through Atom configuration.",
+          "acceptance": [
+            "Version one content-type contract with typed required/optional fields, structured rich text, validations and content relationships; extend existing schema machinery rather than create a parallel validator.",
+            "Apply validation on every supported writer, including batch and management tools; define safe rich-text rendering/markup rules and missing, deleted or unpublished reference behavior.",
+            "Reject incompatible model changes until a supported migration exists; keep app and environment ownership explicit."
+          ],
+          "priority": "P1",
+          "horizon": "Next — after the selected CMS foundation contracts",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E01-S02",
+            "ATOM-E03-S01",
+            "ATOM-E03-S02",
+            "ATOM-E04-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        },
+        {
+          "id": "ATOM-E21-S02",
+          "title": "Manage drafts, revisions, publication and rollback",
+          "actor": "content editor",
+          "outcome": "Edit and publish content without accidentally changing the live version.",
+          "acceptance": [
+            "Store explicit content revisions and a published revision pointer; editing a draft leaves the live snapshot unchanged.",
+            "Publish, unpublish and rollback to an eligible revision use current authority, expected-version concurrency and retry-safe transitions; rollback does not bypass current schema or approval rules.",
+            "Define content and referenced-asset retention/deletion behavior, including what happens when a published entry is removed."
+          ],
+          "priority": "P1",
+          "horizon": "Next — after the selected CMS foundation contracts",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E21-S01",
+            "ATOM-E03-S03",
+            "ATOM-E04-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        },
+        {
+          "id": "ATOM-E21-S03",
+          "title": "Deliver published content and protected previews",
+          "actor": "site visitor and authorized content reviewer",
+          "outcome": "Read live content or review a selected draft through the correct access path.",
+          "acceptance": [
+            "Delivery APIs expose only eligible published revisions and fields; anonymous lists, counts, references and caches cannot disclose drafts or another app's data.",
+            "Draft preview authority is app/environment/revision scoped, expiring and separately authorized; private preview responses cannot populate public caches.",
+            "Define pagination, reference resolution and publication/unpublication cache invalidation. Optional search integrations must apply the same current publication and visibility rules."
+          ],
+          "priority": "P1",
+          "horizon": "Next — after the selected CMS foundation contracts",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E21-S02",
+            "ATOM-E04-S03",
+            "ATOM-E03-S02"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        },
+        {
+          "id": "ATOM-E21-S04",
+          "title": "Apply editorial roles and revision-bound approvals",
+          "actor": "content owner",
+          "outcome": "Control who may write, review and publish each content type.",
+          "acceptance": [
+            "Express author/editor/publisher access through Atom's shared permission engine on management, list, revision, preview and publish paths.",
+            "Approval belongs to a specific revision and locale; edits invalidate the relevant approval, and publishing checks current permissions and app/tenant state.",
+            "Verify that direct API calls, batches or delegated actors cannot bypass required approval; define self-approval and role separation for the selected policy."
+          ],
+          "priority": "P1",
+          "horizon": "Next — after the selected CMS foundation contracts",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E21-S02",
+            "ATOM-E04-S03",
+            "ATOM-E04-S04"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        },
+        {
+          "id": "ATOM-E21-S05",
+          "title": "Schedule one-off publication and unpublication",
+          "actor": "content publisher",
+          "outcome": "Release or withdraw an approved revision at a specified time.",
+          "acceptance": [
+            "Extend the selected job/scheduler contract for one-off publish/unpublish, timezone interpretation, cancellation and rescheduling; existing recurring scheduling alone is not assumed sufficient.",
+            "Persist the target revision and operation identity; retries, downtime and competing immediate edits do not publish an unintended revision.",
+            "Recheck current authority, tenant state and any required approval at execution, and record skipped, failed and completed outcomes."
+          ],
+          "priority": "P2",
+          "horizon": "Later extension; pull forward for a scheduled-content requirement",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E21-S02",
+            "ATOM-E21-S04",
+            "ATOM-E10-S01",
+            "ATOM-E10-S02",
+            "ATOM-E10-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        },
+        {
+          "id": "ATOM-E21-S06",
+          "title": "Localize content and manage slugs and SEO metadata",
+          "actor": "content editor",
+          "outcome": "Publish supported language variants with predictable URLs and metadata.",
+          "acceptance": [
+            "Model locale relationships, allowed locale variants, scoped slug uniqueness, canonical URLs and SEO fields as validated content data.",
+            "Define per-locale revision, approval and publication state plus explicit fallback rules; fallback cannot expose draft, unpublished or restricted content.",
+            "Return structured metadata through delivery APIs for the generated frontend to render; Atom does not need to own page themes or HTML presentation."
+          ],
+          "priority": "P2",
+          "horizon": "Later extension; pull forward for multilingual sites",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E21-S01",
+            "ATOM-E21-S02",
+            "ATOM-E21-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        },
+        {
+          "id": "ATOM-E21-S07",
+          "title": "Organize media and bind content to asset versions",
+          "actor": "content editor",
+          "outcome": "Reuse assets with descriptions and predictable publication behavior.",
+          "acceptance": [
+            "Reuse Atom file identity, permissions, cleanup and delivery contracts for scoped media organization, metadata, alt text and content references.",
+            "Define asset-version replacement, missing/deleted references and publication eligibility; published content cannot accidentally expose private assets or change to an unintended replacement blob.",
+            "Media transforms and CDN support reuse E09 as separately qualified extensions; a basic content/media library does not require the whole CDN subsystem."
+          ],
+          "priority": "P1",
+          "horizon": "Next — after the selected CMS foundation contracts",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E21-S01",
+            "ATOM-E09-S01",
+            "ATOM-E09-S03"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        },
+        {
+          "id": "ATOM-E21-S08",
+          "title": "Emit committed content changes and integrate webhooks",
+          "actor": "connected site or external service",
+          "outcome": "React to actual content publication and withdrawal.",
+          "acceptance": [
+            "Emit versioned app/environment/content/revision/locale events only for committed transitions; define retry, deduplication and ordering behavior.",
+            "Reuse signed webhook delivery and scoped secret references; public events/payloads cannot leak draft bodies or protected fields.",
+            "Specify how consumers invalidate derived caches or rebuild content indexes, including withdrawal and permission changes; event receipt is not a permanent read grant."
+          ],
+          "priority": "P2",
+          "horizon": "Later extension; selected event or webhook consumer",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E21-S02",
+            "ATOM-E07-S02",
+            "ATOM-E12-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        },
+        {
+          "id": "ATOM-E21-S09",
+          "title": "Configure CMS through AI tools and generate the editing interface",
+          "actor": "AI app-building platform",
+          "outcome": "Build a content site and editor using Atom as the managed CMS backend.",
+          "acceptance": [
+            "Extend AppSpec and selected management tools to declare a supported content profile, permissions, publication rules and media options; expose capability versions and unsupported-feature errors.",
+            "The AI platform builds the frontend and editing interface against runtime/management bindings; operator credentials remain private, and routine content reads/writes require no per-request LLM.",
+            "Qualify app/environment selection and dry-run/idempotent updates for the CMS operations; existing MCP capabilities are extended only where the selected client actually requires them."
+          ],
+          "priority": "P1",
+          "horizon": "Next — after the selected CMS foundation contracts",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E21-S03",
+            "ATOM-E01-S04",
+            "ATOM-E05-S03",
+            "ATOM-E05-S06"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "story",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        },
+        {
+          "id": "ATOM-E21-S10",
+          "title": "Qualify a generated content site and CMS recovery",
+          "actor": "site owner and Atom operator",
+          "outcome": "Operate one supported CMS profile with demonstrated data and access guarantees.",
+          "acceptance": [
+            "Exercise a generated blog or documentation site: create content, edit a draft, preview, publish, refresh/restart and update the frontend while preserving its live content; test visitor/editor/other-app access.",
+            "Export and restore the selected profile's models, entries, revisions, publication state, matching configuration/keys and referenced assets in isolation. Preserve locale/approval state and pending job identity/cancellation rules where those features are exposed.",
+            "Declare the supported profile explicitly; qualify editorial, scheduling, localization, webhook, search and CDN extensions separately before offering them as production capabilities."
+          ],
+          "priority": "P1",
+          "horizon": "Next — after the selected CMS foundation contracts",
+          "existing_issue_refs": [],
+          "depends_on": [
+            "ATOM-E21-S03",
+            "ATOM-E21-S07",
+            "ATOM-E21-S09",
+            "ATOM-E06-S01"
+          ],
+          "status": "Backlog",
+          "readiness": "Draft; confirm current source, select one content profile and split before Ready",
+          "type": "qualification",
+          "size": "Unestimated draft; split work larger than two days before Ready"
+        }
+      ]
+    }
+  ],
+  "immediate_order": [
+    "ATOM-E01-S01",
+    "ATOM-E01-S02",
+    "ATOM-E02-S01",
+    "ATOM-E04-S01",
+    "ATOM-E01-S03",
+    "ATOM-E01-S04",
+    "ATOM-E05-S01",
+    "ATOM-E05-S02",
+    "ATOM-E06-S01",
+    "ATOM-E06-S02"
+  ],
+  "sources": [
+    {
+      "title": "Companion research and source audit",
+      "url": "universal-backend-plan-2026-11-19.md"
+    },
+    {
+      "title": "AWS Lambda and Fly Machines deployment plan",
+      "url": "atom-serverless-deployment-plan-2026-11-19.md"
+    },
+    {
+      "title": "Epics, stories and initiatives",
+      "url": "https://www.atlassian.com/agile/project-management/epics-stories-themes/"
+    },
+    {
+      "title": "Kanban WIP limits",
+      "url": "https://www.atlassian.com/agile/kanban/wip-limits/"
+    }
+  ],
+  "release_gates": [
+    "An exposed identity/data boundary must work even if an associated issue is scheduled for broader work later.",
+    "Reconcile #99, #110, #112, #121, #122, #123, #131 and #130 where the launch touches their paths. Open tracker status is not proof of a current defect; fix confirmed blockers before release.",
+    "Pull ATOM-E09-S01 into the immediate queue if files are exposed.",
+    "Do not offer unsupported schema evolution, enterprise SSO, realtime, commerce invariants or other domain guarantees merely because a UI can be generated.",
+    "Operations and authorization are cross-cutting gates for each new capability, not one-time completion at the end.",
+    "Before a paid launch, require ongoing off-machine backup/retention/failure alerts, named incident/support ownership, clear supported scope and data lifecycle information, agreed terms and a working payment/invoice process. A new automated billing subsystem is not a prerequisite."
+  ],
+  "first_week": {
+    "target": "One qualified Atomic-to-Atom prompt-to-published-app path on existing adequate primitives.",
+    "commitment": "Conditional target only. The ten immediate items are an ordered queue, not a promise that all fit this week. If a major prerequisite is absent, fix/refine it and replan the launch.",
+    "slots": [
+      {
+        "window": "Day 1",
+        "focus": "Pin baseline, triage existing issues, bound AppSpec and launch contract."
+      },
+      {
+        "window": "Day 2",
+        "focus": "Qualify selected identity/permission paths and strict dry-run."
+      },
+      {
+        "window": "Days 3–4",
+        "focus": "One existing provisioning path, real frontend persistence and compatible regeneration."
+      },
+      {
+        "window": "Day 5",
+        "focus": "Isolated recovery, ongoing backups, operating limits and customer/support handoff for that path."
+      },
+      {
+        "window": "Days 6–7",
+        "focus": "End-to-end rehearsal, repair and contingency; avoid promising another major subsystem."
+      }
+    ]
+  },
+  "tracker_mapping": {
+    "initiative": "One parent tracking issue containing the outcome and epic links.",
+    "epics": "Reuse existing relevant epic/integration workstreams; create only missing parent issues after deduplication.",
+    "stories": "Create issues when near execution. Existing issues remain authoritative; link them instead of copying them.",
+    "tasks": "Checkboxes inside each story; create a separate issue only when it has independent ownership or lifecycle.",
+    "labels": [
+      "type:epic",
+      "type:story",
+      "type:bug",
+      "type:spike",
+      "type:qualification",
+      "priority:p0",
+      "priority:p1",
+      "priority:p2",
+      "area:identity",
+      "area:data",
+      "area:authz",
+      "area:realtime",
+      "area:files",
+      "area:execution",
+      "area:operations",
+      "area:commerce",
+      "area:devices",
+      "area:cloud",
+      "area:cms"
+    ],
+    "status": "One project field: Backlog, Ready, In progress, Verify, Done. Use blocked as a flag.",
+    "publication_note": "Local ATOM-* IDs are planning handles, not GitHub issue numbers. This JSON is an interchange draft, not a finished GitHub API importer."
+  },
+  "notes": [
+    "Epic dependencies refer to the contracts needed by selected stories, not completion of every story in an entire epic.",
+    "Later domain modules can be pulled earlier using a qualified provider. They do not need every search, SSO or notification feature to finish first.",
+    "Qualify one provider/protocol/client at a time; broad epic stories are deliberately drafts and must split before Ready.",
+    "Preserve the #99 feature/tenant-local-identities integration workflow unless that workstream has changed; reconcile it before creating a duplicate.",
+    "Do not resurrect #110's withdrawn report/remediation deliverables; follow its current canonical-email and verified-change scope.",
+    "Source work can be complete before production deployment; deployment can be complete before a feature has end-to-end qualification.",
+    "Full platform completion has no reliable date until baseline triage, provider decisions and actual delivery throughput are known.",
+    "Explicit story dependencies apply to the selected contract slice. Split compound drafts so an independent provider/model integration is not blocked by unrelated optional work in the same draft.",
+    "E21 core CMS follows the selected shared app/schema/permission contracts. Media uses E09; one-off scheduling extends E10; content events/webhooks use E07/E12. Optional extensions do not make basic CMS wait for all realtime, CDN or workflow work."
+  ]
+}
