@@ -19,7 +19,9 @@ pub mod testing;
 
 pub use codecs::{sqlite_timestamp, TextList, UuidList};
 pub use connection::{ConnectionRef, DbExecutor, IntoTarget, Target};
-pub use sqlite::SqliteDb;
+pub use sqlite::{
+    verify_backup as verify_sqlite_backup, SqliteBackupReport, SqliteDb, SqliteVerifyReport,
+};
 
 /// Identifies which storage backend a [`Database`] is backed by. `DATABASE_URL`'s
 /// scheme selects this at startup (see [`classify_url`]); every backend-specific
@@ -157,13 +159,44 @@ pub enum Database {
 }
 
 impl Database {
-    /// Classifies `url`, then connects and returns the pool wrapped in this
-    /// façade. Fails before any listener serves on an unsupported scheme or a
-    /// connection/timeout error.
     pub async fn connect(url: &str, cfg: &DbPoolConfig) -> anyhow::Result<Self> {
+        Self::connect_with_options(url, cfg, "atom", Duration::ZERO).await
+    }
+
+    /// Connects like [`Database::connect`], passing the caller role and
+    /// bounded lock-wait duration for SQLite single-owner lock acquisition.
+    pub async fn connect_with_options(
+        url: &str,
+        cfg: &DbPoolConfig,
+        role: &str,
+        lock_wait: Duration,
+    ) -> anyhow::Result<Self> {
         match classify_url(url)? {
             DatabaseKind::Postgres => Ok(Database::Postgres(create_pool(url, cfg).await?)),
-            DatabaseKind::Sqlite => Ok(Database::Sqlite(sqlite::connect(url, cfg).await?)),
+            DatabaseKind::Sqlite => Ok(Database::Sqlite(
+                sqlite::connect_with_lock_wait(url, cfg, role, lock_wait).await?,
+            )),
+        }
+    }
+
+    /// Folds and truncates the SQLite WAL file. No-op on PostgreSQL.
+    pub async fn checkpoint_sqlite_truncate(&self) -> anyhow::Result<()> {
+        match self {
+            Database::Postgres(_) => Ok(()),
+            Database::Sqlite(db) => db.checkpoint_truncate().await,
+        }
+    }
+
+    /// Creates a consistent single-file SQLite backup via `VACUUM INTO`.
+    pub async fn backup_sqlite_to(
+        &self,
+        dest: &std::path::Path,
+    ) -> anyhow::Result<SqliteBackupReport> {
+        match self {
+            Database::Postgres(_) => {
+                anyhow::bail!("SQLite backup requires a SQLite DATABASE_URL")
+            }
+            Database::Sqlite(db) => db.backup_to(dest).await,
         }
     }
 

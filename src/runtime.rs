@@ -6,81 +6,92 @@
 mod storage;
 
 use anyhow::Context;
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
-    audit, bootstrap, cache, callout, certs, config, db, events, grpc, http_server, identity, keys,
-    metrics, purge, routes,
+    audit, bootstrap, cache, callout, certs, cli, config, db, events, grpc, http_server, identity,
+    keys, metrics, purge, routes,
     state::{self, AppState, GrpcRuntimeStatus},
 };
 
+/// Selects which Atom runtime surfaces and maintenance loops are active in a
+/// process. `combined()` runs everything; `api(...)` runs listeners without
+/// background maintenance workers; `worker()` runs maintenance workers without
+/// network listeners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuntimeOptions {
+    pub serve_http: bool,
+    pub serve_grpc: bool,
+    pub run_workers: bool,
+}
+
+impl RuntimeOptions {
+    pub const fn combined() -> Self {
+        Self {
+            serve_http: true,
+            serve_grpc: true,
+            run_workers: true,
+        }
+    }
+
+    pub const fn api(serve_grpc: bool) -> Self {
+        Self {
+            serve_http: true,
+            serve_grpc,
+            run_workers: false,
+        }
+    }
+
+    pub const fn worker() -> Self {
+        Self {
+            serve_http: false,
+            serve_grpc: false,
+            run_workers: true,
+        }
+    }
+}
+
+impl Default for RuntimeOptions {
+    fn default() -> Self {
+        Self::combined()
+    }
+}
+
 /// Initializes persisted state; callers own logging and the process runtime.
 pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
+    initialize_with_lock_wait(cfg, "atom", Duration::ZERO).await
+}
+
+/// Initializes persisted state using an explicit SQLite lock role and wait
+/// timeout.
+pub async fn initialize_with_lock_wait(
+    cfg: config::Config,
+    role: &str,
+    lock_wait: Duration,
+) -> anyhow::Result<AppState> {
     metrics::init(cfg.metrics.enabled);
-    let database = db::Database::connect(&cfg.database_url, &cfg.db_pool).await?;
-    match db::location(&cfg.database_url) {
-        Ok(loc) => tracing::info!(backend = %loc.kind, location = %loc, "database connected"),
-        Err(_) => tracing::info!(backend = %database.kind(), "database connected"),
-    }
+    let database =
+        db::Database::connect_with_options(&cfg.database_url, &cfg.db_pool, role, lock_wait)
+            .await?;
+    log_database_connected(&cfg.database_url, &database);
     let pool = database.clone();
     let bootstrap_cfg = match cfg.bootstrap_file.as_deref() {
-        Some(path) => Some(bootstrap::load(std::path::Path::new(path)).await?),
+        Some(path) => Some(bootstrap::load(Path::new(path)).await?),
         None => None,
     };
 
     database.run_migrations().await?;
     tracing::info!("migrations applied");
 
-    certs::authority::key_provider::validate_startup(&pool, &cfg.pki_ca_keys).await?;
-
-    if let Some(ref path) = cfg.pki_root_cert_path {
-        bootstrap_pki_root(&pool, path).await?;
-    }
-
-    match (
-        cfg.pki_platform_intermediate_cert_path.as_deref(),
-        cfg.pki_platform_intermediate_key_path.as_deref(),
-    ) {
-        (Some(cert_path), Some(key_path)) => {
-            bootstrap_platform_intermediate(&pool, &cfg.pki_ca_keys, cert_path, key_path).await?;
-        }
-        (Some(_), None) | (None, Some(_)) => {
-            tracing::warn!(
-                "ATOM_PKI_PLATFORM_INTERMEDIATE_CERT_PATH and \
-                 ATOM_PKI_PLATFORM_INTERMEDIATE_KEY_PATH must be set together; \
-                 skipping platform intermediate bootstrap"
-            );
-        }
-        (None, None) => {}
-    }
-
-    if let Some(ref secret) = cfg.admin_secret {
-        bootstrap_admin_credentials(&pool, cfg.admin_entity_id, secret).await?;
-    }
-    if let Some(ref secret) = cfg.service_secret {
-        bootstrap_password_credentials(&pool, cfg.service_entity_id, secret, "service").await?;
-    }
-
     let cache = init_cache(&cfg.cache).await?;
+    apply_bootstrap_state(&pool, &cfg, bootstrap_cfg.as_ref(), cache.as_ref()).await?;
 
-    if let (Some(path), Some(bootstrap_cfg)) =
-        (cfg.bootstrap_file.as_deref(), bootstrap_cfg.as_ref())
-    {
-        bootstrap::apply_with_cache_and_events(
-            &pool,
-            &cfg.signing_keys,
-            bootstrap_cfg,
-            cache.as_ref(),
-            cfg.events.enabled(),
-        )
-        .await?;
-        tracing::info!("bootstrap file applied: {path}");
-    }
-
-    keys::bootstrap_if_needed(&pool, &cfg.signing_keys).await?;
     let active_keys = keys::load_active_keys(&pool, &cfg.signing_keys).await?;
 
     let callouts_config = callout::CalloutsConfig::load_from_env().await?;
@@ -115,6 +126,111 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     Ok(state)
 }
 
+/// Initializes persisted state for `atom worker` without HTTP/gRPC listeners,
+/// callout clients, or config-file bootstrap.
+pub async fn initialize_worker(
+    cfg: config::Config,
+    lock_wait: Duration,
+) -> anyhow::Result<AppState> {
+    metrics::init(cfg.metrics.enabled);
+    let database =
+        db::Database::connect_with_options(&cfg.database_url, &cfg.db_pool, "worker", lock_wait)
+            .await?;
+    log_database_connected(&cfg.database_url, &database);
+    let pool = database.clone();
+
+    database.run_migrations().await?;
+    tracing::info!("migrations applied");
+
+    certs::authority::key_provider::validate_startup(&pool, &cfg.pki_ca_keys).await?;
+    keys::bootstrap_if_needed(&pool, &cfg.signing_keys).await?;
+    let active_keys = keys::load_active_keys(&pool, &cfg.signing_keys).await?;
+
+    let storage = crate::storage::build(&cfg.storage)
+        .await
+        .context("configure file storage")?;
+    storage
+        .check_writable()
+        .await
+        .context("file storage is not reachable and writable")?;
+
+    let mut state =
+        state::AppState::new(database, cfg.clone(), active_keys, None).with_storage(storage);
+    if cfg.events.enabled() {
+        let publisher = events::publisher::AmqpPublisher::connect(&cfg.events)
+            .await
+            .with_context(|| {
+                "failed to connect to the configured AMQP broker for event publishing"
+            })?;
+        state = state.with_event_publisher(std::sync::Arc::new(publisher));
+        tracing::info!(
+            "event publishing enabled (AMQP exchange {:?}, routing key {})",
+            cfg.events.amqp_exchange,
+            cfg.events.amqp_routing_key
+        );
+    }
+    Ok(state)
+}
+
+fn log_database_connected(url: &str, database: &db::Database) {
+    match db::location(url) {
+        Ok(loc) => tracing::info!(backend = %loc.kind, location = %loc, "database connected"),
+        Err(_) => tracing::info!(backend = %database.kind(), "database connected"),
+    }
+}
+
+async fn apply_bootstrap_state(
+    pool: &db::Database,
+    cfg: &config::Config,
+    bootstrap_cfg: Option<&bootstrap::BootstrapConfig>,
+    cache: Option<&cache::CacheClient>,
+) -> anyhow::Result<()> {
+    certs::authority::key_provider::validate_startup(pool, &cfg.pki_ca_keys).await?;
+
+    if let Some(ref path) = cfg.pki_root_cert_path {
+        bootstrap_pki_root(pool, path).await?;
+    }
+
+    match (
+        cfg.pki_platform_intermediate_cert_path.as_deref(),
+        cfg.pki_platform_intermediate_key_path.as_deref(),
+    ) {
+        (Some(cert_path), Some(key_path)) => {
+            bootstrap_platform_intermediate(pool, &cfg.pki_ca_keys, cert_path, key_path).await?;
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            tracing::warn!(
+                "ATOM_PKI_PLATFORM_INTERMEDIATE_CERT_PATH and \
+                 ATOM_PKI_PLATFORM_INTERMEDIATE_KEY_PATH must be set together; \
+                 skipping platform intermediate bootstrap"
+            );
+        }
+        (None, None) => {}
+    }
+
+    if let Some(ref secret) = cfg.admin_secret {
+        bootstrap_admin_credentials(pool, cfg.admin_entity_id, secret).await?;
+    }
+    if let Some(ref secret) = cfg.service_secret {
+        bootstrap_password_credentials(pool, cfg.service_entity_id, secret, "service").await?;
+    }
+
+    if let (Some(path), Some(bootstrap_cfg)) = (cfg.bootstrap_file.as_deref(), bootstrap_cfg) {
+        bootstrap::apply_with_cache_and_events(
+            pool,
+            &cfg.signing_keys,
+            bootstrap_cfg,
+            cache,
+            cfg.events.enabled(),
+        )
+        .await?;
+        tracing::info!("bootstrap file applied: {path}");
+    }
+
+    keys::bootstrap_if_needed(pool, &cfg.signing_keys).await?;
+    Ok(())
+}
+
 /// Runs all enabled Atom surfaces and drains their database work on shutdown.
 /// A drain timeout is an error, never a successful graceful shutdown.
 pub async fn run(
@@ -122,11 +238,36 @@ pub async fn run(
     shutdown: CancellationToken,
     drain_timeout: Duration,
 ) -> anyhow::Result<()> {
+    run_with_options(
+        cfg,
+        RuntimeOptions::combined(),
+        "atom",
+        Duration::ZERO,
+        shutdown,
+        drain_timeout,
+    )
+    .await
+}
+
+/// Runs the selected Atom runtime surfaces/workers and drains cleanly on
+/// shutdown (checkpointing SQLite WAL before closing the pool).
+pub async fn run_with_options(
+    cfg: config::Config,
+    opts: RuntimeOptions,
+    role: &str,
+    lock_wait: Duration,
+    shutdown: CancellationToken,
+    drain_timeout: Duration,
+) -> anyhow::Result<()> {
     if drain_timeout.is_zero() {
         anyhow::bail!("Atom drain timeout must be positive");
     }
-    let state = initialize(cfg).await?;
-    serve(state, shutdown, drain_timeout).await
+    let state = if !opts.serve_http && !opts.serve_grpc && opts.run_workers {
+        initialize_worker(cfg, lock_wait).await?
+    } else {
+        initialize_with_lock_wait(cfg, role, lock_wait).await?
+    };
+    serve_with_options(state, opts, shutdown, drain_timeout, None).await
 }
 
 pub async fn serve(
@@ -143,102 +284,141 @@ async fn serve_inner(
     drain_timeout: Duration,
     ready: Option<CancellationToken>,
 ) -> anyhow::Result<()> {
+    serve_with_options(
+        state,
+        RuntimeOptions::combined(),
+        shutdown,
+        drain_timeout,
+        ready,
+    )
+    .await
+}
+
+async fn serve_with_options(
+    state: AppState,
+    opts: RuntimeOptions,
+    shutdown: CancellationToken,
+    drain_timeout: Duration,
+    ready: Option<CancellationToken>,
+) -> anyhow::Result<()> {
     if drain_timeout.is_zero() {
         anyhow::bail!("Atom drain timeout must be positive");
     }
+    if !opts.serve_http && !opts.serve_grpc && !opts.run_workers {
+        anyhow::bail!("Atom runtime requires at least one enabled surface or worker");
+    }
     let cfg = state.config.clone();
-    let grpc_addr = cfg.grpc_addr.parse()?;
-    let grpc_listener = grpc::bind_listener(grpc_addr).await?;
-    let grpc_bound_addr = grpc_listener.local_addr()?;
-    let grpc_tls = grpc::load_tls_config(&cfg).await?;
-    let enrollment = certs::enrollment::tls::prepare(&state).await?;
-    let http_listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;
-    state
-        .set_grpc_status(GrpcRuntimeStatus::starting(grpc_bound_addr.to_string()))
-        .await;
+
+    let grpc_parts = if opts.serve_grpc {
+        let grpc_addr = cfg.grpc_addr.parse()?;
+        let grpc_listener = grpc::bind_listener(grpc_addr).await?;
+        let grpc_bound_addr = grpc_listener.local_addr()?;
+        let grpc_tls = grpc::load_tls_config(&cfg).await?;
+        state
+            .set_grpc_status(GrpcRuntimeStatus::starting(grpc_bound_addr.to_string()))
+            .await;
+        Some((grpc_listener, grpc_tls))
+    } else {
+        state.set_grpc_status(GrpcRuntimeStatus::disabled()).await;
+        None
+    };
+
+    let http_parts = if opts.serve_http {
+        let enrollment = certs::enrollment::tls::prepare(&state).await?;
+        let http_listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;
+        Some((enrollment, http_listener))
+    } else {
+        None
+    };
 
     let api_stop = shutdown.child_token();
     let jobs_stop = CancellationToken::new();
     let mut workers = JoinSet::new();
-    for (name, handle) in [
-        (
-            "audit",
-            audit::spawn_retention_cleanup_with_shutdown(state.clone(), jobs_stop.clone()),
-        ),
-        (
-            "purge",
-            purge::spawn_purge_cleanup_with_shutdown(state.clone(), jobs_stop.clone()),
-        ),
-        (
-            "refresh_tokens",
-            purge::spawn_refresh_token_cleanup_with_shutdown(state.clone(), jobs_stop.clone()),
-        ),
-        (
-            "events",
-            events::spawn_event_publisher_with_shutdown(state.clone(), jobs_stop.clone()),
-        ),
-        (
-            "pki",
-            certs::lifecycle::spawn_with_shutdown(state.clone(), jobs_stop.clone()),
-        ),
-        (
-            "blob_deletions",
-            crate::files::worker::spawn_blob_deletion_with_shutdown(
-                state.clone(),
-                jobs_stop.clone(),
+    if opts.run_workers {
+        for (name, handle) in [
+            (
+                "audit",
+                audit::spawn_retention_cleanup_with_shutdown(state.clone(), jobs_stop.clone()),
             ),
-        ),
-    ] {
-        if let Some(handle) = handle {
-            workers.spawn(async move { (name, handle.await) });
+            (
+                "purge",
+                purge::spawn_purge_cleanup_with_shutdown(state.clone(), jobs_stop.clone()),
+            ),
+            (
+                "refresh_tokens",
+                purge::spawn_refresh_token_cleanup_with_shutdown(state.clone(), jobs_stop.clone()),
+            ),
+            (
+                "events",
+                events::spawn_event_publisher_with_shutdown(state.clone(), jobs_stop.clone()),
+            ),
+            (
+                "pki",
+                certs::lifecycle::spawn_with_shutdown(state.clone(), jobs_stop.clone()),
+            ),
+            (
+                "blob_deletions",
+                crate::files::worker::spawn_blob_deletion_with_shutdown(
+                    state.clone(),
+                    jobs_stop.clone(),
+                ),
+            ),
+        ] {
+            if let Some(handle) = handle {
+                workers.spawn(async move { (name, handle.await) });
+            }
         }
     }
 
     let mut servers = JoinSet::new();
-    let grpc_state = state.clone();
-    let grpc_stop = api_stop.clone();
-    servers.spawn(async move {
-        (
-            "grpc",
-            grpc::serve_with_shutdown(
-                grpc_listener,
-                grpc_state,
-                grpc_tls,
-                grpc_stop.cancelled_owned(),
-            )
-            .await,
-        )
-    });
-    if let Some(prepared) = enrollment {
-        let enrollment_state = state.clone();
-        let enrollment_stop = api_stop.clone();
+    if let Some((grpc_listener, grpc_tls)) = grpc_parts {
+        let grpc_state = state.clone();
+        let grpc_stop = api_stop.clone();
         servers.spawn(async move {
             (
-                "enrollment",
-                certs::enrollment::tls::serve_with_shutdown(
-                    prepared,
-                    enrollment_state,
-                    enrollment_stop.cancelled_owned(),
+                "grpc",
+                grpc::serve_with_shutdown(
+                    grpc_listener,
+                    grpc_state,
+                    grpc_tls,
+                    grpc_stop.cancelled_owned(),
                 )
                 .await,
             )
         });
     }
-    let app = routes::create_router(state.clone());
-    let http_stop = api_stop.clone();
-    servers.spawn(async move {
-        (
-            "http",
-            http_server::serve_with_shutdown(
-                http_listener,
-                app,
-                cfg.http_server,
-                cfg.rate_limits.ipv6_prefix_len,
-                http_stop.cancelled_owned(),
+    if let Some((enrollment, http_listener)) = http_parts {
+        if let Some(prepared) = enrollment {
+            let enrollment_state = state.clone();
+            let enrollment_stop = api_stop.clone();
+            servers.spawn(async move {
+                (
+                    "enrollment",
+                    certs::enrollment::tls::serve_with_shutdown(
+                        prepared,
+                        enrollment_state,
+                        enrollment_stop.cancelled_owned(),
+                    )
+                    .await,
+                )
+            });
+        }
+        let app = routes::create_router(state.clone());
+        let http_stop = api_stop.clone();
+        servers.spawn(async move {
+            (
+                "http",
+                http_server::serve_with_shutdown(
+                    http_listener,
+                    app,
+                    cfg.http_server,
+                    cfg.rate_limits.ipv6_prefix_len,
+                    http_stop.cancelled_owned(),
+                )
+                .await,
             )
-            .await,
-        )
-    });
+        });
+    }
 
     if !shutdown.is_cancelled() {
         if let Some(ready) = ready {
@@ -246,21 +426,26 @@ async fn serve_inner(
         }
     }
 
-    let mut outcome = tokio::select! {
-        biased;
-        _ = shutdown.cancelled() => Ok(()),
-        stopped = servers.join_next() => match stopped {
-            Some(Ok((name, Ok(())))) => Err(anyhow::anyhow!("Atom {name} server stopped unexpectedly")),
-            Some(Ok((name, Err(error)))) => Err(error.context(format!("Atom {name} server failed"))),
-            Some(Err(error)) => Err(anyhow::anyhow!("Atom server task failed: {error}")),
-            None => Err(anyhow::anyhow!("Atom has no serving tasks")),
-        },
-        stopped = workers.join_next(), if !workers.is_empty() => match stopped {
-            Some(Ok((name, Ok(())))) => Err(anyhow::anyhow!("Atom {name} worker stopped unexpectedly")),
-            Some(Ok((name, Err(error)))) => Err(anyhow::anyhow!("Atom {name} worker failed: {error}")),
-            Some(Err(error)) => Err(anyhow::anyhow!("Atom worker supervisor failed: {error}")),
-            None => Err(anyhow::anyhow!("Atom worker supervision ended unexpectedly")),
-        },
+    let mut outcome = if servers.is_empty() && workers.is_empty() {
+        shutdown.cancelled().await;
+        Ok(())
+    } else {
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => Ok(()),
+            stopped = servers.join_next(), if !servers.is_empty() => match stopped {
+                Some(Ok((name, Ok(())))) => Err(anyhow::anyhow!("Atom {name} server stopped unexpectedly")),
+                Some(Ok((name, Err(error)))) => Err(error.context(format!("Atom {name} server failed"))),
+                Some(Err(error)) => Err(anyhow::anyhow!("Atom server task failed: {error}")),
+                None => Err(anyhow::anyhow!("Atom has no serving tasks")),
+            },
+            stopped = workers.join_next(), if !workers.is_empty() => match stopped {
+                Some(Ok((name, Ok(())))) => Err(anyhow::anyhow!("Atom {name} worker stopped unexpectedly")),
+                Some(Ok((name, Err(error)))) => Err(anyhow::anyhow!("Atom {name} worker failed: {error}")),
+                Some(Err(error)) => Err(anyhow::anyhow!("Atom worker supervisor failed: {error}")),
+                None => Err(anyhow::anyhow!("Atom worker supervision ended unexpectedly")),
+            },
+        }
     };
     api_stop.cancel();
     jobs_stop.cancel();
@@ -299,17 +484,413 @@ async fn serve_inner(
             }
         }
         certs::authority::key_provider::wait_for_idle().await;
+        if let Err(err) = state.pool().checkpoint_sqlite_truncate().await {
+            tracing::warn!(error = %err, "SQLite WAL checkpoint on shutdown failed");
+        }
         state.pool().close().await;
     };
     if tokio::time::timeout(drain_timeout, drain).await.is_err() {
         // Never wait past the deadline. The executable also bounds Tokio
         // shutdown because a native HSM call cannot be forcibly cancelled.
         servers.abort_all();
+        workers.abort_all();
         anyhow::bail!(
             "Atom drain deadline exceeded; background database or native HSM work may remain"
         );
     }
     outcome
+}
+
+/// Applies database migrations, checkpoints SQLite WAL if applicable, and
+/// closes the database cleanly.
+pub async fn run_migrate(
+    database_url: &str,
+    db_pool: &config::DbPoolConfig,
+    lock_wait: Duration,
+) -> anyhow::Result<()> {
+    let db = db::Database::connect_with_options(database_url, db_pool, "migrate", lock_wait).await?;
+    log_database_connected(database_url, &db);
+    let result = async {
+        db.run_migrations().await?;
+        tracing::info!("migrations applied");
+        db.checkpoint_sqlite_truncate().await?;
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+    db.close().await;
+    result
+}
+
+/// Applies migrations, PKI bootstrap, admin/service credentials, YAML bootstrap,
+/// and signing-key bootstrap idempotently, then exits.
+pub async fn run_bootstrap(
+    mut cfg: config::Config,
+    file_override: Option<PathBuf>,
+    lock_wait: Duration,
+) -> anyhow::Result<()> {
+    if let Some(path) = file_override {
+        cfg.bootstrap_file = Some(path.to_string_lossy().into_owned());
+    }
+    let db = db::Database::connect_with_options(
+        &cfg.database_url,
+        &cfg.db_pool,
+        "bootstrap",
+        lock_wait,
+    )
+    .await?;
+    log_database_connected(&cfg.database_url, &db);
+    let result = async {
+        let bootstrap_cfg = match cfg.bootstrap_file.as_deref() {
+            Some(path) => Some(bootstrap::load(Path::new(path)).await?),
+            None => None,
+        };
+        db.run_migrations().await?;
+        tracing::info!("migrations applied");
+        let cache = init_cache(&cfg.cache).await?;
+        apply_bootstrap_state(&db, &cfg, bootstrap_cfg.as_ref(), cache.as_ref()).await?;
+        db.checkpoint_sqlite_truncate().await?;
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+    db.close().await;
+    result
+}
+
+/// Executes one bounded maintenance job pass and returns a JSON summary.
+pub async fn run_job(
+    cfg: config::Config,
+    kind: cli::JobKind,
+    lock_wait: Duration,
+) -> anyhow::Result<serde_json::Value> {
+    let role = format!("job:{}", kind.as_str());
+    let db =
+        db::Database::connect_with_options(&cfg.database_url, &cfg.db_pool, &role, lock_wait)
+            .await?;
+    let result = async {
+        let summary = match kind {
+            cli::JobKind::AuditRetention => {
+                let outbox_deleted = events::cleanup_expired_outbox(
+                    &db,
+                    cfg.audit_retention.days,
+                    cfg.events.outbox_max_attempts,
+                    cfg.audit_retention.cleanup_batch_size,
+                )
+                .await?;
+                let retention = audit::cleanup_expired(&db, cfg.audit_retention).await?;
+                serde_json::json!({
+                    "job": kind.as_str(),
+                    "deleted_rows": retention.deleted_rows,
+                    "outbox_deleted_rows": outbox_deleted,
+                    "cutoff": retention.cutoff,
+                })
+            }
+            cli::JobKind::Purge => {
+                let summary = purge::purge_expired(&db, cfg.purge).await?;
+                serde_json::json!({
+                    "job": kind.as_str(),
+                    "deleted_rows": summary.deleted_rows,
+                    "cutoff": summary.cutoff,
+                })
+            }
+            cli::JobKind::RefreshTokens => {
+                let deleted_rows =
+                    identity::refresh_tokens::purge_expired(&db, cfg.purge.batch_size).await?;
+                serde_json::json!({
+                    "job": kind.as_str(),
+                    "deleted_rows": deleted_rows,
+                })
+            }
+            cli::JobKind::Events => {
+                if !cfg.events.enabled() {
+                    serde_json::json!({
+                        "job": kind.as_str(),
+                        "enabled": false,
+                        "delivered": 0,
+                    })
+                } else {
+                    let publisher = events::publisher::AmqpPublisher::connect(&cfg.events)
+                        .await
+                        .with_context(|| {
+                            "failed to connect to the configured AMQP broker for event publishing"
+                        })?;
+                    let delivered =
+                        events::deliver_outbox_batch(&db, &publisher, &cfg.events).await?;
+                    serde_json::json!({
+                        "job": kind.as_str(),
+                        "enabled": true,
+                        "delivered": delivered,
+                    })
+                }
+            }
+            cli::JobKind::Pki => {
+                let mut pki_cfg = cfg.pki_lifecycle;
+                pki_cfg.enabled = true;
+                let summary = certs::lifecycle::sweep_once(
+                    &db,
+                    pki_cfg,
+                    cfg.events.enabled(),
+                    chrono::Utc::now(),
+                )
+                .await?;
+                serde_json::json!({
+                    "job": kind.as_str(),
+                    "lock_acquired": summary.lock_acquired,
+                    "certificate_events": summary.certificate_events,
+                    "authority_events": summary.authority_events,
+                })
+            }
+            cli::JobKind::BlobDeletions => {
+                let storage = crate::storage::build(&cfg.storage)
+                    .await
+                    .context("configure file storage")?;
+                if !storage.enabled() {
+                    serde_json::json!({
+                        "job": kind.as_str(),
+                        "enabled": false,
+                        "deleted": 0,
+                        "failed": 0,
+                    })
+                } else {
+                    storage
+                        .check_writable()
+                        .await
+                        .context("file storage is not reachable and writable")?;
+                    let summary =
+                        crate::files::worker::delete_due_with(&db, &cfg.storage, &storage).await?;
+                    serde_json::json!({
+                        "job": kind.as_str(),
+                        "enabled": true,
+                        "deleted": summary.deleted,
+                        "failed": summary.failed,
+                    })
+                }
+            }
+            cli::JobKind::SqliteCheckpoint => {
+                if db.kind() != db::DatabaseKind::Sqlite {
+                    anyhow::bail!("sqlite-checkpoint job requires a SQLite DATABASE_URL");
+                }
+                db.checkpoint_sqlite_truncate().await?;
+                serde_json::json!({
+                    "job": kind.as_str(),
+                    "checkpointed": true,
+                })
+            }
+        };
+        db.checkpoint_sqlite_truncate().await?;
+        Ok::<serde_json::Value, anyhow::Error>(summary)
+    }
+    .await;
+    db.close().await;
+    result
+}
+
+/// Runs `PRAGMA wal_checkpoint(TRUNCATE)` under the SQLite single-owner lock.
+pub async fn run_sqlite_checkpoint(
+    database_url: &str,
+    db_pool: &config::DbPoolConfig,
+    lock_wait: Duration,
+) -> anyhow::Result<serde_json::Value> {
+    if db::classify_url(database_url)? != db::DatabaseKind::Sqlite {
+        anyhow::bail!("`atom sqlite checkpoint` requires a SQLite DATABASE_URL");
+    }
+    let db =
+        db::Database::connect_with_options(database_url, db_pool, "sqlite-checkpoint", lock_wait)
+            .await?;
+    let result = db.checkpoint_sqlite_truncate().await;
+    db.close().await;
+    result?;
+    Ok(serde_json::json!({
+        "status": "ok",
+        "checkpointed": true,
+    }))
+}
+
+/// Creates a self-contained SQLite backup (and optional local blobs snapshot +
+/// manifest) under the SQLite single-owner lock.
+pub async fn run_sqlite_backup(
+    database_url: &str,
+    db_pool: &config::DbPoolConfig,
+    out: &Path,
+    blobs_dir: Option<&Path>,
+    lock_wait: Duration,
+) -> anyhow::Result<serde_json::Value> {
+    if db::classify_url(database_url)? != db::DatabaseKind::Sqlite {
+        anyhow::bail!("`atom sqlite backup` requires a SQLite DATABASE_URL");
+    }
+    let db = db::Database::connect_with_options(database_url, db_pool, "sqlite-backup", lock_wait)
+        .await?;
+    let report = db.backup_sqlite_to(out).await;
+    db.close().await;
+    let report = report?;
+
+    let mut summary = serde_json::to_value(&report)?;
+    if let Some(blobs_src) = blobs_dir {
+        let blobs_dest = append_path_suffix(out, ".blobs");
+        let manifest_path = append_path_suffix(out, ".manifest.json");
+        let blobs_src_owned = blobs_src.to_path_buf();
+        let blobs_dest_owned = blobs_dest.clone();
+        let blob_files = tokio::task::spawn_blocking(move || {
+            copy_dir_snapshot(&blobs_src_owned, &blobs_dest_owned)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("blob backup task failed: {e}"))??;
+
+        let manifest = serde_json::json!({
+            "db_path": report.path,
+            "db_sha256": report.sha256,
+            "size_bytes": report.size_bytes,
+            "migration_count": report.migration_count,
+            "created_at": chrono::Utc::now().to_rfc3339(),
+            "blobs_dir": blobs_dest,
+            "blob_count": blob_files.len(),
+            "blob_files": blob_files,
+        });
+        let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
+        let manifest_tmp = append_path_suffix(&manifest_path, &format!(".tmp.{}", Uuid::new_v4()));
+        tokio::fs::write(&manifest_tmp, &manifest_bytes).await?;
+        tokio::fs::rename(&manifest_tmp, &manifest_path).await?;
+
+        if let Some(obj) = summary.as_object_mut() {
+            obj.insert("blobs_dir".into(), serde_json::to_value(&blobs_dest)?);
+            obj.insert(
+                "manifest_path".into(),
+                serde_json::to_value(&manifest_path)?,
+            );
+            obj.insert("blob_count".into(), serde_json::json!(blob_files.len()));
+            obj.insert("blob_files".into(), serde_json::to_value(&blob_files)?);
+        }
+    }
+    Ok(summary)
+}
+
+/// Verifies a standalone SQLite backup file in an isolated read-only pool
+/// without reading `Config::from_env()` or touching any live `.atom-lock`.
+pub async fn run_sqlite_verify_restore(file: &Path) -> anyhow::Result<db::SqliteVerifyReport> {
+    db::verify_sqlite_backup(file).await
+}
+
+/// Stage 1 AppSpec CLI adapter: validates capability metadata and spec syntax.
+/// Stage 2 wires `get`/`plan`/`apply` directly to `crate::appspec` after
+/// rebasing onto post-M3 `main`.
+pub async fn run_appspec_cli(
+    cfg: config::Config,
+    cmd: cli::AppspecCommand,
+) -> anyhow::Result<serde_json::Value> {
+    match cmd {
+        cli::AppspecCommand::Capabilities { .. } => Ok(serde_json::json!({
+            "schema_version": 1,
+            "kernel_version": "1.0",
+            "object_coordination_version": 1,
+            "configured_oidc_providers": cfg
+                .oidc_providers
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>(),
+            "smtp_configured": cfg.smtp.is_some(),
+            "file_storage_enabled": cfg.storage.backend.is_some(),
+            "events_enabled": cfg.events.enabled(),
+            "stage": "stage1_pre_appspec_rebase",
+        })),
+        cli::AppspecCommand::Get { .. } => {
+            anyhow::bail!(
+                "atom appspec get requires the AppSpec v1 engine (wired in Stage 2 after feat/appspec-v1 rebase)"
+            )
+        }
+        cli::AppspecCommand::Plan { file, .. } => {
+            let _parsed = read_and_parse_spec_file(&file).await?;
+            anyhow::bail!(
+                "atom appspec plan requires the AppSpec v1 engine (wired in Stage 2 after feat/appspec-v1 rebase)"
+            )
+        }
+        cli::AppspecCommand::Apply { file, .. } => {
+            let _parsed = read_and_parse_spec_file(&file).await?;
+            anyhow::bail!(
+                "atom appspec apply requires the AppSpec v1 engine (wired in Stage 2 after feat/appspec-v1 rebase)"
+            )
+        }
+    }
+}
+
+async fn read_and_parse_spec_file(path: &Path) -> anyhow::Result<serde_json::Value> {
+    let raw = tokio::fs::read_to_string(path)
+        .await
+        .with_context(|| format!("failed to read AppSpec file {}", path.display()))?;
+    let is_json = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+    let parsed: serde_json::Value = if is_json {
+        serde_json::from_str(&raw)
+            .with_context(|| format!("invalid JSON AppSpec in {}", path.display()))?
+    } else {
+        serde_yaml::from_str(&raw)
+            .with_context(|| format!("invalid YAML AppSpec in {}", path.display()))?
+    };
+    if !parsed.is_object() {
+        anyhow::bail!("AppSpec file {} must contain a YAML/JSON object", path.display());
+    }
+    Ok(parsed)
+}
+
+fn append_path_suffix(base: &Path, suffix: &str) -> PathBuf {
+    let mut os = base.as_os_str().to_owned();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
+    if !src.is_dir() {
+        anyhow::bail!("blobs directory {} does not exist or is not a directory", src.display());
+    }
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let stage = append_path_suffix(dest, &format!(".tmp.{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&stage)?;
+
+    let mut files = Vec::new();
+    if let Err(err) = copy_dir_recursive(src, src, &stage, &mut files) {
+        let _ = std::fs::remove_dir_all(&stage);
+        return Err(err);
+    }
+    files.sort();
+
+    if dest.exists() {
+        std::fs::remove_dir_all(dest)?;
+    }
+    if let Err(err) = std::fs::rename(&stage, dest) {
+        let _ = std::fs::remove_dir_all(&stage);
+        return Err(err.into());
+    }
+    Ok(files)
+}
+
+fn copy_dir_recursive(
+    root: &Path,
+    current: &Path,
+    dest_root: &Path,
+    files: &mut Vec<String>,
+) -> anyhow::Result<()> {
+    for entry in std::fs::read_dir(current)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let rel = src_path
+            .strip_prefix(root)
+            .map_err(|e| anyhow::anyhow!("strip prefix failed: {e}"))?;
+        let dst_path = dest_root.join(rel);
+        if file_type.is_dir() {
+            std::fs::create_dir_all(&dst_path)?;
+            copy_dir_recursive(root, &src_path, dest_root, files)?;
+        } else if file_type.is_file() {
+            if let Some(parent) = dst_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&src_path, &dst_path)?;
+            files.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    Ok(())
 }
 
 /// Builds the Redis-backed cache in prepare or enabled mode.
@@ -611,5 +1192,75 @@ mod tests {
         .await;
         assert!(result.is_err());
         assert!(!ready.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn api_without_grpc_marks_grpc_disabled_and_skips_workers() {
+        let mut cfg = config::Config::for_tests();
+        cfg.listen_addr = "127.0.0.1:0".into();
+        cfg.grpc_addr = "127.0.0.1:0".into();
+        // Would crash the audit worker if workers were spawned.
+        cfg.audit_retention.cleanup_interval_secs = 0;
+        let state = test_state(cfg);
+        let pool = state.pool().clone();
+        let stop = CancellationToken::new();
+        let ready = CancellationToken::new();
+        let serving = serve_with_options(
+            state.clone(),
+            RuntimeOptions::api(false),
+            stop.clone(),
+            Duration::from_secs(3),
+            Some(ready.clone()),
+        );
+        tokio::pin!(serving);
+        tokio::select! {
+            result = &mut serving => panic!("exited before startup: {result:?}"),
+            _ = tokio::time::timeout(Duration::from_secs(2), ready.cancelled()) => {
+                assert!(ready.is_cancelled());
+            }
+        }
+        assert_eq!(
+            state.grpc_status().await.state,
+            crate::state::GrpcRuntimeState::Disabled
+        );
+        stop.cancel();
+        tokio::time::timeout(Duration::from_secs(3), serving)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(pool.is_closed());
+    }
+
+    #[tokio::test]
+    async fn worker_only_mode_skips_listeners_and_drains_cleanly() {
+        let occupied_http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let occupied_grpc = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut cfg = config::Config::for_tests();
+        cfg.listen_addr = occupied_http.local_addr().unwrap().to_string();
+        cfg.grpc_addr = occupied_grpc.local_addr().unwrap().to_string();
+        let state = test_state(cfg);
+        let pool = state.pool().clone();
+        let stop = CancellationToken::new();
+        let ready = CancellationToken::new();
+        let serving = serve_with_options(
+            state,
+            RuntimeOptions::worker(),
+            stop.clone(),
+            Duration::from_secs(3),
+            Some(ready.clone()),
+        );
+        tokio::pin!(serving);
+        tokio::select! {
+            result = &mut serving => panic!("exited before startup: {result:?}"),
+            _ = tokio::time::timeout(Duration::from_secs(2), ready.cancelled()) => {
+                assert!(ready.is_cancelled());
+            }
+        }
+        stop.cancel();
+        tokio::time::timeout(Duration::from_secs(3), serving)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(pool.is_closed());
     }
 }

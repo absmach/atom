@@ -158,7 +158,10 @@ fn readiness_ok(
     matches!(&database.status, ComponentStatus::Ok)
         && matches!(&migrations.status, ComponentStatus::Ok)
         && matches!(&signing_keys.status, ComponentStatus::Ok)
-        && matches!(&grpc_ready.status, ComponentStatus::Ok)
+        && matches!(
+            &grpc_ready.status,
+            ComponentStatus::Ok | ComponentStatus::Disabled
+        )
         && matches!(
             &certificate_issuer.status,
             ComponentStatus::Ok | ComponentStatus::Disabled
@@ -405,6 +408,10 @@ async fn grpc_check(state: &AppState) -> ComponentCheck {
             status: ComponentStatus::Ok,
             message: status.message,
         },
+        GrpcRuntimeState::Disabled => ComponentCheck {
+            status: ComponentStatus::Disabled,
+            message: status.message,
+        },
         GrpcRuntimeState::Error => ComponentCheck {
             status: ComponentStatus::Error,
             message: status.message,
@@ -544,6 +551,19 @@ mod tests {
             &check(ComponentStatus::Ok),
             &ca,
             &cache,
+        ));
+    }
+
+    #[test]
+    fn readiness_allows_disabled_grpc() {
+        let ok = check(ComponentStatus::Ok);
+        assert!(readiness_ok(
+            &ok,
+            &ok,
+            &ok,
+            &check(ComponentStatus::Disabled),
+            &check(ComponentStatus::Disabled),
+            &check(ComponentStatus::Disabled),
         ));
     }
 

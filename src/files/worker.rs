@@ -6,7 +6,13 @@
 use chrono::Utc;
 
 use super::repo::{self, QueuedBlob};
-use crate::{error::AppError, state::AppState, storage::BlobKey};
+use crate::{
+    config::StorageConfig,
+    db::Database,
+    error::AppError,
+    state::AppState,
+    storage::{BlobKey, StorageResolver},
+};
 
 /// What one pass did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -53,11 +59,20 @@ pub fn spawn_blob_deletion_with_shutdown(
 /// later pass; one whose worker stopped mid-batch is retaken once its lease
 /// expires.
 pub async fn delete_due(state: &AppState) -> Result<DeletionSummary, AppError> {
-    let config = &state.config.storage;
+    delete_due_with(state.pool(), &state.config.storage, &state.storage).await
+}
+
+/// Executes one bounded blob-deletion pass using explicit storage dependencies
+/// so one-shot CLI jobs do not need full HTTP/JWT key initialization.
+pub async fn delete_due_with(
+    pool: &Database,
+    config: &StorageConfig,
+    storage: &StorageResolver,
+) -> Result<DeletionSummary, AppError> {
     let now = Utc::now();
     let ago = |secs: u64| now - chrono::Duration::seconds(i64::try_from(secs).unwrap_or(i64::MAX));
     let claimed = repo::claim_due(
-        state.pool(),
+        pool,
         ago(config.deletion_grace_secs),
         ago(config.deletion_lease_secs),
         config.deletion_batch,
@@ -65,32 +80,36 @@ pub async fn delete_due(state: &AppState) -> Result<DeletionSummary, AppError> {
     .await?;
     let mut summary = DeletionSummary::default();
     for blob in claimed {
-        match delete_one(state, &blob).await {
+        match delete_one(pool, storage, &blob).await {
             Ok(()) => {
-                repo::finish_deletion(state.pool(), &blob).await?;
+                repo::finish_deletion(pool, &blob).await?;
                 summary.deleted += 1;
             }
             Err(err) => {
                 summary.failed += 1;
                 tracing::warn!(key = %blob.storage_key, attempts = blob.attempts + 1, error = %err, "blob deletion failed");
-                repo::release(state.pool(), &blob, &err.to_string()).await?;
+                repo::release(pool, &blob, &err.to_string()).await?;
             }
         }
     }
     Ok(summary)
 }
 
-async fn delete_one(state: &AppState, blob: &QueuedBlob) -> Result<(), AppError> {
+async fn delete_one(
+    pool: &Database,
+    storage: &StorageResolver,
+    blob: &QueuedBlob,
+) -> Result<(), AppError> {
     // Keys are never reused, so a referenced key is one a file still needs;
     // it is acknowledged without deleting its bytes.
-    if repo::referenced(state.pool(), &blob.storage_key).await? {
+    if repo::referenced(pool, &blob.storage_key).await? {
         return Ok(());
     }
     let Ok(key) = BlobKey::parse(blob.storage_key.clone()) else {
         tracing::warn!(key = %blob.storage_key, "dropping an invalid key from the deletion queue");
         return Ok(());
     };
-    let store = state.storage.for_tenant(blob.tenant_id).await?;
+    let store = storage.for_tenant(blob.tenant_id).await?;
     store.delete(&key).await?;
     Ok(())
 }
