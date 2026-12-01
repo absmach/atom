@@ -132,6 +132,11 @@ async fn resolve_and_validate_version_in_tx(
 /// Resolves a new resource's `(kind, profile_id, profile_version_id)` and
 /// validates `attributes` inside `tx`. Shared by single resource creates,
 /// domain helpers (`insert_resource_in_tx`), and `commitObjectChanges`.
+///
+/// Lock order: any enforced-profile advisory lock (`lock_enforced_profile_in_tx`,
+/// global key then tenant key) MUST be acquired before locking `profiles` rows
+/// (`FOR SHARE` / `UPDATE`) so concurrent `createProfile` / `updateProfile`
+/// transactions can never invert advisory and row locks.
 pub(crate) async fn resolve_resource_create_profile_in_tx(
     tx: &mut DbTransaction<'_>,
     tenant_id: Option<Uuid>,
@@ -143,7 +148,10 @@ pub(crate) async fn resolve_resource_create_profile_in_tx(
     let requested_kind = requested_kind.map(str::trim).filter(|k| !k.is_empty());
 
     if let Some(profile_id) = requested_profile_id {
-        let profile = crate::identity::profile_repo::lock_profile_in_tx(tx, profile_id)
+        // Peek immutable `(tenant_id, object_kind, kind)` without `FOR SHARE` so
+        // `lock_enforced_profile_in_tx` acquires its advisory locks before any
+        // `profiles` row lock is held.
+        let profile = crate::identity::profile_repo::peek_profile_in_tx(tx, profile_id)
             .await?
             .ok_or_else(|| AppError::not_found(format!("profile {profile_id} not found")))?;
         if profile.object_kind != "resource" {
@@ -170,6 +178,9 @@ pub(crate) async fn resolve_resource_create_profile_in_tx(
                 )));
             }
         }
+        if profile.kind.is_empty() || profile.kind.len() > 255 {
+            return Err(AppError::bad_request("invalid kind"));
+        }
         let kind = profile.kind;
         if let Some(enforced) = crate::identity::profile_repo::lock_enforced_profile_in_tx(
             tx, tenant_id, "resource", &kind,
@@ -182,6 +193,16 @@ pub(crate) async fn resolve_resource_create_profile_in_tx(
                     enforced.id
                 )));
             }
+        }
+        // Acquire `FOR SHARE` on the target profile row after the advisory lock
+        // and re-verify mutable `status`.
+        let locked_profile = crate::identity::profile_repo::lock_profile_in_tx(tx, profile_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("profile {profile_id} not found")))?;
+        if locked_profile.status != "active" {
+            return Err(AppError::bad_request(format!(
+                "profile {profile_id} is not active"
+            )));
         }
         let version_id = resolve_and_validate_version_in_tx(
             tx,
@@ -202,7 +223,7 @@ pub(crate) async fn resolve_resource_create_profile_in_tx(
     let kind = requested_kind
         .ok_or_else(|| AppError::bad_request("kind is required without profile_id"))?
         .to_string();
-    if kind.len() > 255 {
+    if kind.is_empty() || kind.len() > 255 {
         return Err(AppError::bad_request("invalid kind"));
     }
 
@@ -220,6 +241,9 @@ pub(crate) async fn resolve_resource_create_profile_in_tx(
 
 /// Validates a resource update against its bound or enforced profile inside
 /// `tx`. Shared by `update_resource_with_audit` and `commitObjectChanges`.
+///
+/// Lock order: `lock_enforced_profile_in_tx` acquires its advisory locks before
+/// `lock_profile_in_tx` takes any `profiles` row lock (`FOR SHARE`).
 pub(crate) async fn resolve_resource_update_profile_in_tx(
     tx: &mut DbTransaction<'_>,
     proposed: ProposedResourceProfile<'_>,

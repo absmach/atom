@@ -135,11 +135,35 @@ pub(super) async fn list_profile_versions(
     .await
     .map_err(db_err)
 }
+// SQLite runs transactions under `BEGIN IMMEDIATE`, which serializes writers at
+// transaction start, so advisory locks are a no-op; these counterparts keep the
+// backend interface symmetric with `postgres.rs`.
+async fn lock_enforced_profile_shared(
+    _conn: &mut Connection,
+    _tenant_id: Option<Uuid>,
+    _object_kind: &str,
+    _kind: &str,
+) -> Result<(), AppError> {
+    Ok(())
+}
+
+async fn lock_enforced_profile_exclusive(
+    _conn: &mut Connection,
+    _tenant_id: Option<Uuid>,
+    _object_kind: &str,
+    _kind: &str,
+) -> Result<(), AppError> {
+    Ok(())
+}
+
 pub(super) async fn insert_profile(
     conn: &mut Connection,
     id: Uuid,
     req: CreateProfile,
 ) -> Result<Profile, AppError> {
+    if req.object_kind == "resource" && req.enforced == Some(true) {
+        lock_enforced_profile_exclusive(conn, req.tenant_id, &req.object_kind, &req.kind).await?;
+    }
     sqlx::query_as::<_, Profile>(
         r#"INSERT INTO profiles
            (id, tenant_id, object_kind, kind, key, display_name, description, status, enforced)
@@ -164,8 +188,18 @@ pub(super) async fn insert_profile(
 pub(super) async fn update_profile(
     conn: &mut Connection,
     id: Uuid,
+    existing: &LockedProfile,
     req: UpdateProfile,
 ) -> Result<Profile, AppError> {
+    if existing.object_kind == "resource" && (req.enforced.is_some() || req.status.is_some()) {
+        lock_enforced_profile_exclusive(
+            conn,
+            existing.tenant_id,
+            &existing.object_kind,
+            &existing.kind,
+        )
+        .await?;
+    }
     sqlx::query_as::<_, Profile>(
         r#"UPDATE profiles
            SET display_name = COALESCE($2, display_name),
@@ -265,6 +299,13 @@ pub(super) async fn profile_version_tenant_target(
     .map_err(db_err)
 }
 
+pub(super) async fn peek_profile(
+    conn: &mut Connection,
+    id: Uuid,
+) -> Result<Option<LockedProfile>, AppError> {
+    lock_profile(conn, id).await
+}
+
 pub(super) async fn lock_profile(
     conn: &mut Connection,
     id: Uuid,
@@ -286,6 +327,7 @@ pub(super) async fn lock_enforced_profile(
     object_kind: &str,
     kind: &str,
 ) -> Result<Option<LockedProfile>, AppError> {
+    lock_enforced_profile_shared(conn, tenant_id, object_kind, kind).await?;
     sqlx::query_as::<_, LockedProfile>(
         r#"SELECT id, tenant_id, object_kind, kind, status
            FROM profiles

@@ -26,6 +26,18 @@ pub async fn create_profile_with_audit(
     actor_id: Option<Uuid>,
     req: CreateProfile,
 ) -> Result<Profile, AppError> {
+    if req.enforced == Some(true) && req.object_kind != "resource" {
+        return Err(AppError::bad_request(
+            "enforced profiles are currently supported only for object_kind 'resource'",
+        ));
+    }
+    if req.object_kind == "resource"
+        && (req.kind.is_empty() || req.kind.trim() != req.kind || req.kind.len() > 255)
+    {
+        return Err(AppError::bad_request(
+            "resource profile kind must be non-empty, without leading or trailing whitespace, and at most 255 bytes",
+        ));
+    }
     let id = Uuid::new_v4();
     let mut tx = pool.begin().await.map_err(db_err)?;
     let profile = match &mut tx {
@@ -78,9 +90,24 @@ pub async fn update_profile_with_audit(
     req: UpdateProfile,
 ) -> Result<Profile, AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
+    // Read immutable `(tenant_id, object_kind, kind)` without locking the row so
+    // `postgres::update_profile` can acquire the enforced-profile advisory lock
+    // before taking any `profiles` row lock.
+    let existing = peek_profile_in_tx(&mut tx, id)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("profile {id} not found")))?;
+    if req.enforced == Some(true) && existing.object_kind != "resource" {
+        return Err(AppError::bad_request(
+            "enforced profiles are currently supported only for object_kind 'resource'",
+        ));
+    }
     let profile = match &mut tx {
-        crate::db::DbTransaction::Postgres(conn) => postgres::update_profile(conn, id, req).await?,
-        crate::db::DbTransaction::Sqlite(conn) => sqlite::update_profile(conn, id, req).await?,
+        crate::db::DbTransaction::Postgres(conn) => {
+            postgres::update_profile(conn, id, &existing, req).await?
+        }
+        crate::db::DbTransaction::Sqlite(conn) => {
+            sqlite::update_profile(conn, id, &existing, req).await?
+        }
     };
     crate::audit::commit_with_observation(
         tx,
@@ -115,8 +142,10 @@ pub async fn create_profile_version_with_audit(
     req: CreateProfileVersion,
 ) -> Result<ProfileVersion, AppError> {
     let id = Uuid::new_v4();
+    let json_schema = json_object_or_default(req.json_schema);
+    crate::schema::validate_schema_definition(&json_schema)?;
     let req = CreateProfileVersion {
-        json_schema: json_object_or_default(req.json_schema),
+        json_schema,
         ui_schema: json_object_or_default(req.ui_schema),
         ..req
     };
@@ -257,6 +286,16 @@ pub(crate) struct LockedProfileVersion {
     pub profile_id: Uuid,
     pub status: String,
     pub json_schema: Value,
+}
+
+pub(crate) async fn peek_profile_in_tx(
+    tx: &mut crate::db::DbTransaction<'_>,
+    id: Uuid,
+) -> Result<Option<LockedProfile>, AppError> {
+    match tx {
+        crate::db::DbTransaction::Postgres(conn) => postgres::peek_profile(conn, id).await,
+        crate::db::DbTransaction::Sqlite(conn) => sqlite::peek_profile(conn, id).await,
+    }
 }
 
 pub(crate) async fn lock_profile_in_tx(

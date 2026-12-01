@@ -15,7 +15,7 @@ ALTER TABLE resources ADD COLUMN profile_version_id UUID REFERENCES profile_vers
 CREATE INDEX idx_resources_profile ON resources(profile_id);
 CREATE INDEX idx_resources_profile_version ON resources(profile_version_id);
 
-ALTER TABLE profiles ADD COLUMN enforced BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE profiles ADD COLUMN enforced BOOLEAN NOT NULL DEFAULT false CHECK (enforced = false OR object_kind = 'resource');
 
 CREATE UNIQUE INDEX idx_profiles_enforced_global
     ON profiles(object_kind, kind)
