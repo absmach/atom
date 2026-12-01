@@ -11,7 +11,7 @@ pub(super) async fn delete_orphaned_blocks(
     sqlx::query(
         r#"DELETE FROM permission_blocks pb
            WHERE pb.id = ANY($1)
-             AND pb.managed_by IS DISTINCT FROM 'config'
+             AND pb.managed_by IS NULL
              AND NOT EXISTS (
                  SELECT 1 FROM role_permission_blocks WHERE permission_block_id = pb.id
              )
@@ -449,7 +449,7 @@ pub(super) async fn purge_orphaned_blocks(
     sqlx::query(
         r#"DELETE FROM permission_blocks pb
                WHERE pb.id = ANY($1)
-                 AND pb.managed_by IS DISTINCT FROM 'config'
+                 AND pb.managed_by IS NULL
                  AND NOT EXISTS (
                      SELECT 1 FROM role_permission_blocks WHERE permission_block_id = pb.id
                  )

@@ -1130,7 +1130,7 @@ pub fn validate_spec(spec: &AppSpecV1, config: &Config) -> Vec<PlanDiffItem> {
                         .as_deref()
                         .filter(|v| is_valid_env_var_name(v))
                         .is_some_and(|v| std::env::var_os(v).is_some_and(|val| !val.is_empty()));
-                    if !has_provider && !has_env && config.oidc_providers.is_empty() {
+                    if !has_provider && !has_env {
                         items.push(blocked(
                             "secret",
                             key,
@@ -1879,5 +1879,50 @@ mod tests {
         assert_eq!(item.action, PlanAction::BlockedIncompatible);
         assert_eq!(item.affected_count, Some(2));
         assert_eq!(item.sample_ids, vec![bad1.0, bad2.0]);
+    }
+
+    #[test]
+    fn required_oidc_provider_secret_blocks_when_other_provider_exists() {
+        let tid = Uuid::new_v4();
+        let mut cfg = Config::for_tests();
+        cfg.oidc_providers.push(crate::config::OidcProviderConfig {
+            name: "google".to_string(),
+            issuer: "https://accounts.google.com".to_string(),
+            client_id: "google-client".to_string(),
+            client_secret: "google-secret".to_string(),
+            scopes: vec!["openid".to_string()],
+        });
+
+        let mut missing_spec = minimal_spec(Some(tid));
+        missing_spec.secrets = vec![AppSecretRefSpec {
+            key: "github".to_string(),
+            kind: SecretRefKind::OidcProvider,
+            env_var: Some("ATOM_TEST_APPSPEC_MISSING_OIDC_SECRET_98765".to_string()),
+            description: None,
+            required: true,
+        }];
+        let items = validate_spec(&missing_spec, &cfg);
+        assert!(
+            items.iter().any(|i| {
+                i.resource_kind == "secret"
+                    && i.key == "github"
+                    && i.path.as_deref() == Some("$.secrets[0]")
+            }),
+            "expected missing required OIDC provider 'github' to block even when 'google' is configured, got: {items:?}"
+        );
+
+        let mut matching_spec = minimal_spec(Some(tid));
+        matching_spec.secrets = vec![AppSecretRefSpec {
+            key: "google".to_string(),
+            kind: SecretRefKind::OidcProvider,
+            env_var: None,
+            description: None,
+            required: true,
+        }];
+        let ok_items = validate_spec(&matching_spec, &cfg);
+        assert!(
+            ok_items.is_empty(),
+            "expected matching OIDC provider to pass, got: {ok_items:?}"
+        );
     }
 }

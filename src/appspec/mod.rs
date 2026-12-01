@@ -695,6 +695,16 @@ async fn execute_plan_in_tx(
         .iter()
         .map(|ra| ra.resolved_id(tenant_id))
         .collect();
+    let desired_rule_ids: HashSet<Uuid> = spec
+        .action_assignment_rules
+        .iter()
+        .map(|r| r.resolved_id(tenant_id))
+        .collect();
+    let desired_endpoint_ids: HashSet<Uuid> = spec
+        .api_endpoints
+        .iter()
+        .map(|ep| ep.resolved_id(tenant_id))
+        .collect();
 
     // ─── 1. Collections (profiles + profile_versions) ────────────────────────
     for (idx, collection) in spec.collections.iter().enumerate() {
@@ -1128,6 +1138,7 @@ async fn execute_plan_in_tx(
             }
         }
     }
+    let desired_action_ids: HashSet<Uuid> = resolved_action_ids.values().copied().collect();
 
     // ─── 3. Action Assignment Rules ──────────────────────────────────────────
     for (idx, rule) in spec.action_assignment_rules.iter().enumerate() {
@@ -2072,6 +2083,22 @@ async fn execute_plan_in_tx(
             }
         }
     }
+    let desired_default_role_ids: HashSet<Uuid> = if tenant_id.is_some() {
+        spec.auth
+            .default_member_roles
+            .iter()
+            .filter_map(|role_ref| {
+                let trimmed = role_ref.trim();
+                resolved_role_ids_by_key
+                    .get(trimmed)
+                    .copied()
+                    .or_else(|| resolved_role_ids_by_name.get(trimmed).copied())
+                    .or_else(|| Uuid::parse_str(trimmed).ok())
+            })
+            .collect()
+    } else {
+        HashSet::new()
+    };
 
     // ─── 8. Role Assignments ─────────────────────────────────────────────────
     for (idx, ra) in spec.role_assignments.iter().enumerate() {
@@ -2441,12 +2468,15 @@ async fn execute_plan_in_tx(
         tenant_id,
         allow_destructive,
         &prev_manifest,
-        &mut new_manifest,
         &desired_assignment_ids,
         &desired_role_ids,
         &desired_block_ids,
         &desired_group_ids,
         &desired_profile_ids,
+        &desired_action_ids,
+        &desired_rule_ids,
+        &desired_default_role_ids,
+        &desired_endpoint_ids,
         &mut items,
     )
     .await?;
@@ -2504,17 +2534,19 @@ async fn plan_and_stage_removals(
     tenant_id: Option<Uuid>,
     allow_destructive: bool,
     prev: &ManagedObjectsManifest,
-    new_manifest: &mut ManagedObjectsManifest,
     desired_assignment_ids: &HashSet<Uuid>,
     desired_role_ids: &HashSet<Uuid>,
     desired_block_ids: &HashSet<Uuid>,
     desired_group_ids: &HashSet<Uuid>,
     desired_profile_ids: &HashSet<Uuid>,
+    desired_action_ids: &HashSet<Uuid>,
+    desired_rule_ids: &HashSet<Uuid>,
+    desired_default_role_ids: &HashSet<Uuid>,
+    desired_endpoint_ids: &HashSet<Uuid>,
     items: &mut Vec<PlanDiffItem>,
 ) -> Result<(), AppError> {
-    let new_endpoint_set: HashSet<Uuid> = new_manifest.api_endpoint_ids.iter().copied().collect();
     for &id in &prev.api_endpoint_ids {
-        if new_endpoint_set.contains(&id) {
+        if desired_endpoint_ids.contains(&id) {
             continue;
         }
         let Some(row) = repo::find_api_endpoint_by_id_in_tx(tx, id).await? else {
@@ -2596,15 +2628,10 @@ async fn plan_and_stage_removals(
         ));
     }
 
-    let new_default_role_set: HashSet<Uuid> = new_manifest
-        .default_member_role_ids
-        .iter()
-        .copied()
-        .collect();
-    let mut removed_default_roles_for_tenant = false;
+    let mut removed_default_role_ids: HashSet<Uuid> = HashSet::new();
     if let Some(tid) = tenant_id {
         for &role_id in &prev.default_member_role_ids {
-            if new_default_role_set.contains(&role_id) {
+            if desired_default_role_ids.contains(&role_id) {
                 continue;
             }
             let Some(row) = repo::find_default_member_role_in_tx(tx, tid, role_id).await? else {
@@ -2621,6 +2648,7 @@ async fn plan_and_stage_removals(
                 ));
                 continue;
             }
+            removed_default_role_ids.insert(role_id);
             if !allow_destructive {
                 items.push(blocked_item(
                     "default_member_role",
@@ -2633,7 +2661,6 @@ async fn plan_and_stage_removals(
                 continue;
             }
             repo::delete_appspec_default_member_role_in_tx(tx, tid, role_id).await?;
-            removed_default_roles_for_tenant = true;
             items.push(diff_item(
                 PlanAction::Remove,
                 "default_member_role",
@@ -2670,7 +2697,7 @@ async fn plan_and_stage_removals(
             ));
             continue;
         }
-        let ignored_default_tid = if removed_default_roles_for_tenant {
+        let ignored_default_tid = if removed_default_role_ids.contains(&role_id) {
             tenant_id
         } else {
             None
@@ -2842,13 +2869,8 @@ async fn plan_and_stage_removals(
         ));
     }
 
-    let new_rule_set: HashSet<Uuid> = new_manifest
-        .action_assignment_rule_ids
-        .iter()
-        .copied()
-        .collect();
     for &rule_id in &prev.action_assignment_rule_ids {
-        if new_rule_set.contains(&rule_id) {
+        if desired_rule_ids.contains(&rule_id) {
             continue;
         }
         let Some(row) = repo::find_assignment_rule_by_id_in_tx(tx, rule_id).await? else {
@@ -2887,9 +2909,8 @@ async fn plan_and_stage_removals(
         ));
     }
 
-    let new_action_set: HashSet<Uuid> = new_manifest.action_ids.iter().copied().collect();
     for &action_id in &prev.action_ids {
-        if new_action_set.contains(&action_id) {
+        if desired_action_ids.contains(&action_id) {
             continue;
         }
         let Some(row) = repo::find_action_by_id_in_tx(tx, action_id).await? else {

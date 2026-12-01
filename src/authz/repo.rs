@@ -407,7 +407,12 @@ async fn add_resource_to_object_group_in_tx_impl(
         ));
     }
     if enforce_api_ownership {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "object_groups", group_id).await?;
+        crate::managed_by::ensure_not_config_managed_membership_in_tx(
+            tx,
+            "object_groups",
+            group_id,
+        )
+        .await?;
     }
     // Additive: membership is a set, so re-adding an existing membership is an
     // idempotent no-op rather than a silent move between groups.
@@ -454,8 +459,12 @@ async fn delete_resource_object_groups_in_tx(
     // to a config-managed group, none of the API-managed memberships are
     // removed either.
     for affected_group_id in affected_group_ids {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "object_groups", affected_group_id)
-            .await?;
+        crate::managed_by::ensure_not_config_managed_membership_in_tx(
+            tx,
+            "object_groups",
+            affected_group_id,
+        )
+        .await?;
     }
     let deleted = storage::objects::remove_resource_memberships(tx, &resource_id, &group_id)
         .await
@@ -2760,6 +2769,9 @@ async fn ensure_not_config_managed_applicability_in_tx(
         Some(Some(value)) if value == "config" => Err(AppError::conflict(
             "capability applicability is managed by the bootstrap config file and cannot be modified via the API",
         )),
+        Some(Some(value)) if value == "appspec" => Err(AppError::conflict(
+            "capability applicability is managed by AppSpec and cannot be modified via the API",
+        )),
         _ => Ok(()),
     }
 }
@@ -2799,6 +2811,7 @@ pub async fn add_capability_applicability_with_audit(
             "capability {capability_id} not found"
         )));
     }
+    crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "actions", capability_id).await?;
 
     let insert =
         storage::actions::insert_applicability(&mut tx, &capability_id, &object_kind, &object_type)
@@ -2967,7 +2980,7 @@ async fn replace_capability_applicability_in_tx(
         .map_err(db_err)?;
     if has_managed {
         return Err(AppError::conflict(
-            "capability has applicability rows managed by the bootstrap config file; \
+            "capability has applicability rows managed by the bootstrap config file or AppSpec; \
              use addCapabilityApplicability / removeCapabilityApplicability instead",
         ));
     }
@@ -3015,7 +3028,7 @@ pub async fn delete_capability_with_audit(
         .map_err(db_err)?;
     if config_owned_link {
         return Err(AppError::conflict(
-            "capability is linked to a permission block managed by the bootstrap config file and cannot be deleted via the API",
+            "capability is linked to a permission block managed by the bootstrap config file or AppSpec and cannot be deleted via the API",
         ));
     }
     let result = storage::actions::remove_action(&mut tx, &id)

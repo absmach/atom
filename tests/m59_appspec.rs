@@ -25,19 +25,24 @@ use atom::{
     appspec::{
         compat,
         model::{
-            deterministic_api_endpoint_id, deterministic_profile_id,
-            deterministic_profile_version_id, deterministic_role_id, APPSPEC_SCHEMA_VERSION,
-            KERNEL_VERSION,
+            deterministic_action_id, deterministic_api_endpoint_id,
+            deterministic_object_group_id, deterministic_permission_block_id,
+            deterministic_profile_id, deterministic_profile_version_id, deterministic_role_id,
+            APPSPEC_SCHEMA_VERSION, KERNEL_VERSION,
         },
     },
     auth::AuthContext,
-    config::Config,
+    authz::repo as authz_repo,
+    config::{Config, OidcProviderConfig},
     graphql::build_schema,
     identity::{access_tokens, repo as identity_repo, service as identity_service},
     keys,
     models::{
+        capability::{CapabilityApplicabilityInput, CreateCapability},
         entity::CreateEntity,
-        enums::{CredentialKind, EntityKind},
+        enums::{CredentialKind, Effect, EntityKind},
+        policy::CreatePermissionBlock,
+        role::CreateRole,
         tenant::{CreateTenant, CreateTenantInvitation},
         token::{AccessTokenPermission, CreateAccessToken},
     },
@@ -432,6 +437,38 @@ fn appspec_v1_validation_rejects_unknown_fields_bad_capabilities_slugs_and_secre
     assert!(
         paths.contains(&"$.secrets[2].env_var"),
         "got paths: {paths:?}"
+    );
+}
+
+#[test]
+fn appspec_v1_validation_blocks_missing_required_oidc_provider_when_other_configured() {
+    let mut cfg = Config::for_tests();
+    cfg.oidc_providers.push(OidcProviderConfig {
+        name: "google".into(),
+        issuer: "https://accounts.google.com".into(),
+        client_id: "google-id".into(),
+        client_secret: "google-secret".into(),
+        scopes: vec!["openid".into()],
+    });
+
+    let mut spec_val = sample_spec(Uuid::new_v4(), Some(Uuid::new_v4()), "oidc-test");
+    spec_val["secrets"] = json!([
+        {
+            "key": "github",
+            "kind": "oidc_provider",
+            "env_var": "ATOM_M59_UNSET_OIDC_SECRET_999",
+            "required": true
+        }
+    ]);
+    let parsed = compat::parse_spec(&spec_val).expect("parses structurally");
+    let items = compat::validate_spec(&parsed, &cfg);
+    assert!(
+        items.iter().any(|i| {
+            i.resource_kind == "secret"
+                && i.key == "github"
+                && i.path.as_deref() == Some("$.secrets[0]")
+        }),
+        "expected missing required OIDC provider to block even when another OIDC provider exists: {items:?}"
     );
 }
 
@@ -1379,4 +1416,590 @@ async fn builder_bearer_and_browser_cookie_and_scoped_token_separation() {
     .await;
     assert_eq!(res_status, StatusCode::OK);
     assert_eq!(res_body["errors"][0]["extensions"]["code"], json!("FORBIDDEN"));
+}
+
+#[tokio::test]
+#[ignore]
+async fn appspec_managed_actions_and_blocks_resist_authz_bypasses() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "authz-guard").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("guard-{}", &app_id.to_string()[..8]);
+    let spec = sample_spec(app_id, Some(tenant_id), &app_key);
+
+    let apply_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec } }),
+        ))
+        .await;
+    assert!(apply_resp.errors.is_empty(), "{:?}", apply_resp.errors);
+
+    let appspec_action_name = format!("deal.close.{app_key}");
+    let appspec_action_id = deterministic_action_id(&appspec_action_name);
+    let appspec_block_id = deterministic_permission_block_id(Some(tenant_id), "deal_owner_rw");
+    let appspec_role_id = deterministic_role_id(Some(tenant_id), "member");
+
+    // 1. removeActionApplicability on an appspec-managed applicability row -> CONFLICT.
+    let rm_app = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: RemoveActionApplicabilityInput!) {
+                removeActionApplicability(input: $input)
+            }"#,
+            json!({
+                "input": {
+                    "actionId": appspec_action_id,
+                    "objectKind": "resource",
+                    "objectType": "resource:deal"
+                }
+            }),
+        ))
+        .await;
+    assert_eq!(error_code(&rm_app).as_deref(), Some("CONFLICT"));
+
+    // 2. addActionApplicability on an appspec-managed action -> CONFLICT.
+    let add_app = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: AddActionApplicabilityInput!) {
+                addActionApplicability(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "actionId": appspec_action_id,
+                    "objectKind": "resource",
+                    "objectType": "resource:invoice"
+                }
+            }),
+        ))
+        .await;
+    assert_eq!(error_code(&add_app).as_deref(), Some("CONFLICT"));
+
+    let app_count: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM action_applicability WHERE action_id = $1",
+        "SELECT COUNT(*) FROM action_applicability WHERE action_id = $1",
+    )
+    .bind(appspec_action_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count action_applicability");
+    assert_eq!(app_count, 1);
+
+    // 3. updateAction replacing applicability on an API-managed action that has an
+    //    appspec-managed applicability row -> CONFLICT, and deleteAction on an
+    //    API-managed action linked to an appspec-managed permission_block -> CONFLICT.
+    let custom_action = authz_repo::create_capability(
+        &pool,
+        CreateCapability {
+            name: format!("custom.act.{app_key}"),
+            description: Some("API action".into()),
+            applicability: Some(vec![CapabilityApplicabilityInput {
+                object_kind: "resource".into(),
+                object_type: None,
+            }]),
+        },
+    )
+    .await
+    .expect("create API action");
+    authz_repo::add_capability_applicability(
+        &pool,
+        custom_action.id,
+        "resource".into(),
+        Some("resource:deal".into()),
+    )
+    .await
+    .expect("add deal applicability");
+    common::db::query(
+        "UPDATE action_applicability SET managed_by = 'appspec' WHERE action_id = $1 AND object_kind = 'resource' AND object_type = 'resource:deal'",
+        "UPDATE action_applicability SET managed_by = 'appspec' WHERE action_id = $1 AND object_kind = 'resource' AND object_type = 'resource:deal'",
+    )
+    .bind(custom_action.id)
+    .execute(&pool)
+    .await
+    .expect("mark applicability appspec-managed");
+
+    let upd_act = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!, $input: UpdateActionInput!) {
+                updateAction(id: $id, input: $input) { id }
+            }"#,
+            json!({
+                "id": custom_action.id,
+                "input": {
+                    "applicability": [{ "objectKind": "entity", "objectType": null }]
+                }
+            }),
+        ))
+        .await;
+    assert_eq!(error_code(&upd_act).as_deref(), Some("CONFLICT"));
+
+    let appspec_app_still_exists: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM action_applicability WHERE action_id = $1 AND managed_by = 'appspec'",
+        "SELECT COUNT(*) FROM action_applicability WHERE action_id = $1 AND managed_by = 'appspec'",
+    )
+    .bind(custom_action.id)
+    .fetch_one(&pool)
+    .await
+    .expect("count appspec applicability");
+    assert_eq!(appspec_app_still_exists, 1);
+
+    common::db::query(
+        "INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)",
+        "INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)",
+    )
+    .bind(appspec_block_id)
+    .bind(custom_action.id)
+    .execute(&pool)
+    .await
+    .expect("link custom action to appspec block");
+
+    let del_act = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!) { deleteAction(id: $id) }"#,
+            json!({ "id": custom_action.id }),
+        ))
+        .await;
+    assert_eq!(error_code(&del_act).as_deref(), Some("CONFLICT"));
+
+    let link_count: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM permission_block_actions WHERE permission_block_id = $1 AND action_id = $2",
+        "SELECT COUNT(*) FROM permission_block_actions WHERE permission_block_id = $1 AND action_id = $2",
+    )
+    .bind(appspec_block_id)
+    .bind(custom_action.id)
+    .fetch_one(&pool)
+    .await
+    .expect("count block action link");
+    assert_eq!(link_count, 1);
+
+    // 4. deleteRole on an appspec-managed role -> CONFLICT.
+    let del_appspec_role = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!) { deleteRole(id: $id) }"#,
+            json!({ "id": appspec_role_id }),
+        ))
+        .await;
+    assert_eq!(error_code(&del_appspec_role).as_deref(), Some("CONFLICT"));
+
+    // 5. Unlinking or purging an API-managed role that links a standalone
+    //    appspec-managed permission_block must NEVER garbage-collect the block.
+    let read_id = action_id_by_name(&pool, "read").await;
+    let standalone_block = authz_repo::create_permission_block(
+        &pool,
+        CreatePermissionBlock {
+            tenant_id: Some(tenant_id),
+            scope_mode: "tenant".into(),
+            object_kind: None,
+            object_type: None,
+            object_id: None,
+            group_id: None,
+            effect: Effect::Allow,
+            conditions: json!({}),
+            action_ids: vec![read_id],
+        },
+    )
+    .await
+    .expect("create standalone block");
+    common::db::query(
+        "UPDATE permission_blocks SET managed_by = 'appspec' WHERE id = $1",
+        "UPDATE permission_blocks SET managed_by = 'appspec' WHERE id = $1",
+    )
+    .bind(standalone_block.id)
+    .execute(&pool)
+    .await
+    .expect("mark standalone block appspec-managed");
+
+    let api_role_1 = authz_repo::create_role(
+        &pool,
+        CreateRole {
+            name: format!("api-role-1-{}", Uuid::new_v4()),
+            tenant_id: Some(tenant_id),
+            description: None,
+        },
+    )
+    .await
+    .expect("create api_role_1");
+    common::db::query(
+        "INSERT INTO role_permission_blocks (role_id, permission_block_id) VALUES ($1, $2)",
+        "INSERT INTO role_permission_blocks (role_id, permission_block_id) VALUES ($1, $2)",
+    )
+    .bind(api_role_1.id)
+    .bind(standalone_block.id)
+    .execute(&pool)
+    .await
+    .expect("link standalone block to api_role_1");
+
+    authz_repo::remove_role_capability(&pool, api_role_1.id, read_id)
+        .await
+        .expect("unlink capability from API role");
+
+    let api_role_2 = authz_repo::create_role(
+        &pool,
+        CreateRole {
+            name: format!("api-role-2-{}", Uuid::new_v4()),
+            tenant_id: Some(tenant_id),
+            description: None,
+        },
+    )
+    .await
+    .expect("create api_role_2");
+    common::db::query(
+        "INSERT INTO role_permission_blocks (role_id, permission_block_id) VALUES ($1, $2)",
+        "INSERT INTO role_permission_blocks (role_id, permission_block_id) VALUES ($1, $2)",
+    )
+    .bind(api_role_2.id)
+    .bind(standalone_block.id)
+    .execute(&pool)
+    .await
+    .expect("link standalone block to api_role_2");
+
+    let del_api_role = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!) { deleteRole(id: $id) }"#,
+            json!({ "id": api_role_2.id }),
+        ))
+        .await;
+    assert!(del_api_role.errors.is_empty(), "{:?}", del_api_role.errors);
+
+    let purge_api_role = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!) { purgeRole(id: $id) }"#,
+            json!({ "id": api_role_2.id }),
+        ))
+        .await;
+    assert!(
+        purge_api_role.errors.is_empty(),
+        "{:?}",
+        purge_api_role.errors
+    );
+
+    let block_still_exists: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM permission_blocks WHERE id = $1",
+        "SELECT COUNT(*) FROM permission_blocks WHERE id = $1",
+    )
+    .bind(standalone_block.id)
+    .fetch_one(&pool)
+    .await
+    .expect("count standalone block");
+    assert_eq!(block_still_exists, 1);
+}
+
+#[tokio::test]
+#[ignore]
+async fn appspec_object_groups_allow_runtime_membership_but_block_metadata_mutations() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "group-mem").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("grp-{}", &app_id.to_string()[..8]);
+    let spec = sample_spec(app_id, Some(tenant_id), &app_key);
+
+    let apply_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec } }),
+        ))
+        .await;
+    assert!(apply_resp.errors.is_empty(), "{:?}", apply_resp.errors);
+
+    let appspec_group_id = deterministic_object_group_id(Some(tenant_id), "sales");
+    let create_res = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateResourceInput!) {
+                createResource(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "kind": "deal",
+                    "name": "runtime-deal-for-group",
+                    "attributes": { "amount": 50 }
+                }
+            }),
+        ))
+        .await;
+    assert!(create_res.errors.is_empty(), "{:?}", create_res.errors);
+    let res_id: Uuid = create_res.data.into_json().unwrap()["createResource"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let entity = make_entity(&pool, Some(tenant_id), EntityKind::Service, "grp-ent", None).await;
+
+    // 1. Add and remove runtime resource membership on appspec-managed object_group.
+    let add_res = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($rid: ID!, $gid: ID!) {
+                addResourceToObjectGroup(resourceId: $rid, objectGroupId: $gid) { id }
+            }"#,
+            json!({ "rid": res_id, "gid": appspec_group_id }),
+        ))
+        .await;
+    assert!(add_res.errors.is_empty(), "{:?}", add_res.errors);
+
+    let res_mem_count: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM object_group_resources WHERE group_id = $1 AND resource_id = $2",
+        "SELECT COUNT(*) FROM object_group_resources WHERE group_id = $1 AND resource_id = $2",
+    )
+    .bind(appspec_group_id)
+    .bind(res_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count resource memberships");
+    assert_eq!(res_mem_count, 1);
+
+    let rm_res = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($rid: ID!, $gid: ID!) {
+                removeResourceFromObjectGroup(resourceId: $rid, objectGroupId: $gid) { id }
+            }"#,
+            json!({ "rid": res_id, "gid": appspec_group_id }),
+        ))
+        .await;
+    assert!(rm_res.errors.is_empty(), "{:?}", rm_res.errors);
+
+    // 2. Add and remove runtime entity membership on appspec-managed object_group.
+    let add_ent = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($eid: ID!, $gid: ID!) {
+                addEntityToObjectGroup(entityId: $eid, objectGroupId: $gid) { id }
+            }"#,
+            json!({ "eid": entity.id, "gid": appspec_group_id }),
+        ))
+        .await;
+    assert!(add_ent.errors.is_empty(), "{:?}", add_ent.errors);
+
+    let ent_mem_count: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM object_group_entities WHERE group_id = $1 AND entity_id = $2",
+        "SELECT COUNT(*) FROM object_group_entities WHERE group_id = $1 AND entity_id = $2",
+    )
+    .bind(appspec_group_id)
+    .bind(entity.id)
+    .fetch_one(&pool)
+    .await
+    .expect("count entity memberships");
+    assert_eq!(ent_mem_count, 1);
+
+    let rm_ent = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($eid: ID!, $gid: ID!) {
+                removeEntityFromObjectGroup(entityId: $eid, objectGroupId: $gid) { id }
+            }"#,
+            json!({ "eid": entity.id, "gid": appspec_group_id }),
+        ))
+        .await;
+    assert!(rm_ent.errors.is_empty(), "{:?}", rm_ent.errors);
+
+    // 3. Metadata / delete mutations on appspec-managed object_group remain blocked.
+    let upd_grp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!) {
+                updateGroup(id: $id, input: { description: "Hacked" }) { id }
+            }"#,
+            json!({ "id": appspec_group_id }),
+        ))
+        .await;
+    assert_eq!(error_code(&upd_grp).as_deref(), Some("CONFLICT"));
+
+    let del_grp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!) { deleteGroup(id: $id) }"#,
+            json!({ "id": appspec_group_id }),
+        ))
+        .await;
+    assert_eq!(error_code(&del_grp).as_deref(), Some("CONFLICT"));
+
+    // 4. Config-managed object_group still blocks runtime membership mutations.
+    let cfg_grp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateGroupInput!) {
+                createGroup(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "groupType": "object",
+                    "name": format!("cfg-grp-{}", Uuid::new_v4())
+                }
+            }),
+        ))
+        .await;
+    assert!(cfg_grp.errors.is_empty(), "{:?}", cfg_grp.errors);
+    let cfg_grp_id: Uuid = cfg_grp.data.into_json().unwrap()["createGroup"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    common::db::query(
+        "UPDATE object_groups SET managed_by = 'config' WHERE id = $1",
+        "UPDATE object_groups SET managed_by = 'config' WHERE id = $1",
+    )
+    .bind(cfg_grp_id)
+    .execute(&pool)
+    .await
+    .expect("mark group config-managed");
+
+    let cfg_add_res = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($rid: ID!, $gid: ID!) {
+                addResourceToObjectGroup(resourceId: $rid, objectGroupId: $gid) { id }
+            }"#,
+            json!({ "rid": res_id, "gid": cfg_grp_id }),
+        ))
+        .await;
+    assert_eq!(error_code(&cfg_add_res).as_deref(), Some("CONFLICT"));
+
+    let cfg_add_ent = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($eid: ID!, $gid: ID!) {
+                addEntityToObjectGroup(entityId: $eid, objectGroupId: $gid) { id }
+            }"#,
+            json!({ "eid": entity.id, "gid": cfg_grp_id }),
+        ))
+        .await;
+    assert_eq!(error_code(&cfg_add_ent).as_deref(), Some("CONFLICT"));
+}
+
+#[tokio::test]
+#[ignore]
+async fn appspec_planner_handles_invalid_updates_and_role_default_removal() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "plan-bugs").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("pbg-{}", &app_id.to_string()[..8]);
+    let spec_v1 = sample_spec(app_id, Some(tenant_id), &app_key);
+
+    let apply_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_v1 } }),
+        ))
+        .await;
+    assert!(apply_resp.errors.is_empty(), "{:?}", apply_resp.errors);
+
+    // 1. Invalid updates on an existing api_endpoint and action with allowDestructive=true
+    //    must report BlockedIncompatible without staging spurious Remove diffs.
+    let mut invalid_upd = spec_v1.clone();
+    invalid_upd["api_endpoints"][0]["method"] = json!("TRACE");
+    invalid_upd["actions"][0]["applicability"] =
+        json!([{ "object_kind": "resource", "object_type": "invalid:deal" }]);
+
+    let invalid_plan_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": invalid_upd,
+                    "expectedRevision": 1,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(
+        invalid_plan_resp.errors.is_empty(),
+        "{:?}",
+        invalid_plan_resp.errors
+    );
+    let invalid_plan = &invalid_plan_resp.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(invalid_plan["compatible"], false);
+    assert_eq!(invalid_plan["removes"], 0);
+    let invalid_items = invalid_plan["items"].as_array().unwrap();
+    assert!(
+        !invalid_items.iter().any(|i| i["action"] == "remove"),
+        "expected no spurious removals for invalid updated items: {invalid_items:?}"
+    );
+    assert!(invalid_items
+        .iter()
+        .any(|i| i["action"] == "blocked_incompatible" && i["resourceKind"] == "api_endpoint"));
+    assert!(invalid_items
+        .iter()
+        .any(|i| i["action"] == "blocked_incompatible" && i["resourceKind"] == "action"));
+
+    // 2. Simultaneously removing a role and its default_member_role with allowDestructive=false
+    //    must report "removal requires allowDestructive: true" for BOTH (not "live assignments exist").
+    let mut remove_role_spec = spec_v1.clone();
+    remove_role_spec["auth"]["default_member_roles"] = json!([]);
+    remove_role_spec["roles"] = json!([]);
+
+    let rm_blocked_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": remove_role_spec,
+                    "expectedRevision": 1,
+                    "allowDestructive": false
+                }
+            }),
+        ))
+        .await;
+    assert!(
+        rm_blocked_resp.errors.is_empty(),
+        "{:?}",
+        rm_blocked_resp.errors
+    );
+    let rm_blocked = &rm_blocked_resp.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(rm_blocked["compatible"], false);
+    let role_item = rm_blocked["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["resourceKind"] == "role" && i["action"] == "blocked_incompatible")
+        .expect("blocked role item");
+    assert_eq!(
+        role_item["reason"],
+        json!("removal requires allowDestructive: true")
+    );
+    let default_role_item = rm_blocked["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| {
+            i["resourceKind"] == "default_member_role" && i["action"] == "blocked_incompatible"
+        })
+        .expect("blocked default_member_role item");
+    assert_eq!(
+        default_role_item["reason"],
+        json!("removal requires allowDestructive: true")
+    );
+
+    // 3. With allowDestructive=true, both remove cleanly.
+    let rm_ok_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": remove_role_spec,
+                    "expectedRevision": 1,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(rm_ok_resp.errors.is_empty(), "{:?}", rm_ok_resp.errors);
+    let rm_ok = &rm_ok_resp.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(rm_ok["compatible"], true);
+    assert_eq!(rm_ok["removes"], 2);
 }
