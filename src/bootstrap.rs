@@ -208,6 +208,9 @@ pub enum BootstrapCredential {
         name: String,
         #[serde(default)]
         description: Option<String>,
+        /// Explicitly retire this config-managed access token.
+        #[serde(default)]
+        retired: bool,
     },
 }
 
@@ -312,6 +315,9 @@ pub enum ScopeMode {
     GroupChildGroups,
     /// Descendant groups of the object group.
     GroupDescendantGroups,
+    /// Resources owned by the authenticated subject (`owner_id == subject_id`).
+    #[serde(rename = "owner")]
+    Owner,
 }
 
 impl ScopeMode {
@@ -326,6 +332,7 @@ impl ScopeMode {
             ScopeMode::GroupDescendantObjects => "group_descendant_objects",
             ScopeMode::GroupChildGroups => "group_child_groups",
             ScopeMode::GroupDescendantGroups => "group_descendant_groups",
+            ScopeMode::Owner => "owner",
         }
     }
 
@@ -448,6 +455,26 @@ impl BootstrapScope {
                 )?;
                 require(!has_object, "group object scopes take no object_id")?;
             }
+            ScopeMode::Owner => {
+                require(!has_object, "owner scope takes no object_id")?;
+                if let Some(kind) = self.object_kind.as_deref() {
+                    require(
+                        kind == "resource",
+                        "owner scope object_kind must be 'resource'",
+                    )?;
+                }
+                if let Some(object_type) = self.object_type.as_deref() {
+                    require(
+                        self.object_kind.as_deref() == Some("resource"),
+                        "owner scope object_type requires object_kind = 'resource'",
+                    )?;
+                    let suffix = object_type.strip_prefix("resource:").unwrap_or("");
+                    require(
+                        object_type.starts_with("resource:") && !suffix.trim().is_empty(),
+                        "owner scope object_type must be 'resource:<kind>' with a non-empty kind",
+                    )?;
+                }
+            }
         }
         Ok(())
     }
@@ -564,8 +591,20 @@ impl BootstrapConfig {
             }
             check_object_attributes(&tenant.attributes, "tenant", tenant.id)?;
         }
+        let mut seen_access_tokens = HashSet::new();
         for entity in &self.entities {
             entity.validate()?;
+            for cred in &entity.credentials {
+                if let BootstrapCredential::AccessToken { token, .. } = cred {
+                    if let Some((cred_id, _)) = crate::auth::parse_api_key(token.trim()) {
+                        if !seen_access_tokens.insert(cred_id) {
+                            bail!(
+                                "duplicate bootstrap access token credential id {cred_id} across entities"
+                            );
+                        }
+                    }
+                }
+            }
         }
         for resource in &self.resources {
             if resource.kind.trim().is_empty() {
@@ -806,7 +845,7 @@ pub async fn apply(
     signing_keys: &SigningKeyConfig,
     cfg: &BootstrapConfig,
 ) -> Result<()> {
-    apply_with_cache(pool, signing_keys, cfg, None).await
+    apply_with_cache_and_events(pool, signing_keys, cfg, None, false).await
 }
 
 pub async fn apply_with_cache(
@@ -814,6 +853,16 @@ pub async fn apply_with_cache(
     signing_keys: &SigningKeyConfig,
     cfg: &BootstrapConfig,
     cache: Option<&crate::cache::CacheClient>,
+) -> Result<()> {
+    apply_with_cache_and_events(pool, signing_keys, cfg, cache, false).await
+}
+
+pub async fn apply_with_cache_and_events(
+    pool: &Database,
+    signing_keys: &SigningKeyConfig,
+    cfg: &BootstrapConfig,
+    cache: Option<&crate::cache::CacheClient>,
+    events_enabled: bool,
 ) -> Result<()> {
     let mut tx = pool
         .begin()
@@ -836,12 +885,48 @@ pub async fn apply_with_cache(
         .into_iter()
         .map(crate::cache::keys::grants)
         .collect::<Vec<_>>();
-    let lease = match cache {
-        Some(cache) => match cache
-            .begin(crate::cache::CacheCategory::Grants, &grants_keys)
-            .await
+
+    let mut cfg_entity_ids: Vec<Uuid> = cfg.entities.iter().map(|entity| entity.id).collect();
+    cfg_entity_ids.sort_unstable();
+    cfg_entity_ids.dedup();
+    let mut cred_ids = if cfg_entity_ids.is_empty() {
+        Vec::new()
+    } else {
+        storage::active_config_access_token_ids_for_entities(
+            &mut tx,
+            &cfg_entity_ids,
+            MANAGED_BY_CONFIG,
+        )
+        .await
+        .context("failed to enumerate bootstrap credential-cache keys")?
+    };
+    for entity in &cfg.entities {
+        for cred in &entity.credentials {
+            if let BootstrapCredential::AccessToken { token, .. } = cred {
+                if let Some((cred_id, _)) = crate::auth::parse_api_key(token.trim()) {
+                    cred_ids.push(cred_id);
+                }
+            }
+        }
+    }
+    cred_ids.sort_unstable();
+    cred_ids.dedup();
+    let cred_keys = cred_ids
+        .into_iter()
+        .map(crate::cache::keys::credential)
+        .collect::<Vec<_>>();
+
+    let leases = match cache {
+        Some(cache) => match crate::cache::invalidate::begin_all(
+            cache,
+            &[
+                (crate::cache::CacheCategory::Grants, &grants_keys),
+                (crate::cache::CacheCategory::Credential, &cred_keys),
+            ],
+        )
+        .await
         {
-            Ok(lease) => Some(lease),
+            Ok(leases) => leases,
             Err(err) => {
                 tx.rollback()
                     .await
@@ -849,15 +934,16 @@ pub async fn apply_with_cache(
                 return Err(anyhow!("bootstrap cache barrier failed: {err}"));
             }
         },
-        None => None,
+        None => Vec::new(),
     };
 
-    let result = apply_in_tx(&mut tx, signing_keys, cfg).await;
+    let result = apply_in_tx(&mut tx, signing_keys, cfg, events_enabled).await;
     let result = match result {
-        Ok(()) => tx
+        Ok(retired_audits) => tx
             .commit()
             .await
-            .context("failed to commit bootstrap transaction"),
+            .context("failed to commit bootstrap transaction")
+            .map(|()| retired_audits),
         Err(err) => match tx.rollback().await {
             Ok(()) => Err(err),
             Err(rollback_err) => {
@@ -865,25 +951,75 @@ pub async fn apply_with_cache(
             }
         },
     };
-    if let (Some(cache), Some(lease)) = (cache, lease) {
-        cache.end(lease).await;
+    if let Some(cache) = cache {
+        crate::cache::invalidate::end_all(cache, leases).await;
     }
-    result
+    let retired_audits = result?;
+    for item in retired_audits {
+        crate::audit::write(
+            pool,
+            false,
+            crate::audit::AuditEvent {
+                actor_entity_id: None,
+                tenant_id: item.tenant_id,
+                target_kind: Some("credential"),
+                target_id: Some(item.credential_id),
+                event: "credential.revoke",
+                outcome: crate::models::enums::AuditOutcome::Allow,
+                details: item.details,
+            },
+        )
+        .await;
+    }
+    Ok(())
 }
 
 async fn apply_in_tx(
     tx: &mut DbTransaction<'_>,
     signing_keys: &SigningKeyConfig,
     cfg: &BootstrapConfig,
-) -> Result<()> {
+    events_enabled: bool,
+) -> Result<Vec<RetiredAccessTokenAudit>> {
+    let mut retired_audits = Vec::new();
     for tenant in &cfg.tenants {
         ensure_tenant(tx, tenant).await?;
     }
     for entity in &cfg.entities {
         ensure_entity(tx, entity).await?;
+        let mut declared_active_access_token_ids = HashSet::new();
         for cred in &entity.credentials {
-            ensure_credential(tx, signing_keys, entity, cred).await?;
+            if let BootstrapCredential::AccessToken {
+                token,
+                retired: false,
+                ..
+            } = cred
+            {
+                let (cred_id, _) = crate::auth::parse_api_key(token.trim()).ok_or_else(|| {
+                    anyhow!(
+                        "bootstrap access token for entity {} is not a valid atom_<id>_<secret> string",
+                        entity.id
+                    )
+                })?;
+                declared_active_access_token_ids.insert(cred_id);
+            }
+            ensure_credential(
+                tx,
+                signing_keys,
+                entity,
+                cred,
+                events_enabled,
+                &mut retired_audits,
+            )
+            .await?;
         }
+        retire_omitted_config_access_tokens(
+            tx,
+            entity,
+            &declared_active_access_token_ids,
+            events_enabled,
+            &mut retired_audits,
+        )
+        .await?;
     }
     for resource in &cfg.resources {
         ensure_resource(tx, resource).await?;
@@ -916,7 +1052,7 @@ async fn apply_in_tx(
     for policy in &cfg.direct_policies {
         ensure_direct_policy(tx, policy).await?;
     }
-    Ok(())
+    Ok(retired_audits)
 }
 
 async fn reconcile_tenant_admin_defaults(
@@ -1152,6 +1288,8 @@ async fn ensure_credential(
     signing_keys: &SigningKeyConfig,
     entity: &BootstrapEntity,
     cred: &BootstrapCredential,
+    events_enabled: bool,
+    retired_audits: &mut Vec<RetiredAccessTokenAudit>,
 ) -> Result<()> {
     match cred {
         BootstrapCredential::Password { secret } => {
@@ -1256,9 +1394,15 @@ async fn ensure_credential(
             token,
             name,
             description,
+            retired,
         } => {
-            ensure_bootstrap_access_token(tx, signing_keys, entity, token, name, description)
-                .await?;
+            if *retired {
+                retire_bootstrap_access_token(tx, entity, token, events_enabled, retired_audits)
+                    .await?;
+            } else {
+                ensure_bootstrap_access_token(tx, signing_keys, entity, token, name, description)
+                    .await?;
+            }
         }
     }
     Ok(())
@@ -1348,7 +1492,10 @@ async fn ensure_bootstrap_access_token(
 
     let row = storage::access_token_state(tx, cred_id)
         .await
-        .with_context(|| format!("failed to reconcile bootstrap access token {cred_id}"))?;
+        .with_context(|| format!("failed to reconcile bootstrap access token {cred_id}"))?
+        .ok_or_else(|| {
+            anyhow!("bootstrap access token {cred_id} disappeared during reconciliation")
+        })?;
     let owner: Uuid = row.entity_id;
     let kind: CredentialKind = row.kind;
     let status: CredentialStatus = row.status.clone();
@@ -1385,6 +1532,134 @@ async fn ensure_bootstrap_access_token(
         .await
         .with_context(|| format!("failed to stamp bootstrap access token {cred_id}"))?;
     let _ = inserted;
+    Ok(())
+}
+
+async fn retire_bootstrap_access_token(
+    tx: &mut DbTransaction<'_>,
+    entity: &BootstrapEntity,
+    token: &str,
+    events_enabled: bool,
+    retired_audits: &mut Vec<RetiredAccessTokenAudit>,
+) -> Result<()> {
+    let (cred_id, _) = crate::auth::parse_api_key(token.trim()).ok_or_else(|| {
+        anyhow!(
+            "bootstrap access token for entity {} is not a valid atom_<id>_<secret> string",
+            entity.id
+        )
+    })?;
+    if storage::lock_entity(tx, entity.id)
+        .await
+        .with_context(|| format!("failed to lock entity {} for token retirement", entity.id))?
+        .is_none()
+    {
+        bail!("bootstrap access-token entity {} does not exist", entity.id);
+    }
+    let Some(state) = storage::access_token_state(tx, cred_id)
+        .await
+        .with_context(|| format!("failed to inspect bootstrap access token {cred_id}"))?
+    else {
+        return Ok(());
+    };
+    if state.entity_id != entity.id
+        || state.kind != CredentialKind::AccessToken
+        || state.managed_by.as_deref() != Some(MANAGED_BY_CONFIG)
+    {
+        bail!(
+            "bootstrap retired access token {cred_id} does not match a config-managed access token owned by entity {}",
+            entity.id
+        );
+    }
+    match state.status {
+        CredentialStatus::Active => {
+            revoke_config_access_token_in_tx(
+                tx,
+                cred_id,
+                entity,
+                "explicit",
+                events_enabled,
+                retired_audits,
+            )
+            .await?;
+        }
+        CredentialStatus::Revoked => {}
+        CredentialStatus::RevocationPending => {
+            bail!(
+                "bootstrap retired access token {cred_id} is in unexpected revocation_pending state"
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn retire_omitted_config_access_tokens(
+    tx: &mut DbTransaction<'_>,
+    entity: &BootstrapEntity,
+    declared_active_ids: &HashSet<Uuid>,
+    events_enabled: bool,
+    retired_audits: &mut Vec<RetiredAccessTokenAudit>,
+) -> Result<()> {
+    let active_ids = storage::active_config_access_token_ids(tx, entity.id, MANAGED_BY_CONFIG)
+        .await
+        .with_context(|| {
+            format!(
+                "failed to list active config-managed access tokens for entity {}",
+                entity.id
+            )
+        })?;
+    for cred_id in active_ids {
+        if !declared_active_ids.contains(&cred_id) {
+            revoke_config_access_token_in_tx(
+                tx,
+                cred_id,
+                entity,
+                "omitted",
+                events_enabled,
+                retired_audits,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn revoke_config_access_token_in_tx(
+    tx: &mut DbTransaction<'_>,
+    cred_id: Uuid,
+    entity: &BootstrapEntity,
+    retirement_mode: &str,
+    events_enabled: bool,
+    retired_audits: &mut Vec<RetiredAccessTokenAudit>,
+) -> Result<()> {
+    let updated = storage::retire_config_access_token(tx, cred_id, entity.id, MANAGED_BY_CONFIG)
+        .await
+        .with_context(|| format!("failed to retire bootstrap access token {cred_id}"))?;
+    if updated != 1 {
+        bail!("bootstrap access token {cred_id} disappeared before it could be retired");
+    }
+    let details = serde_json::json!({
+        "entity_id": entity.id,
+        "kind": "access_token",
+        "credential_id": cred_id,
+        "managed_by": MANAGED_BY_CONFIG,
+        "revocation_reason": "config_retired",
+        "retirement_mode": retirement_mode,
+    });
+    let meta = crate::audit::AuditMeta {
+        actor_entity_id: None,
+        tenant_id: entity.tenant_id,
+        target_kind: "credential",
+        target_id: Some(cred_id),
+        event: "credential.revoke",
+    };
+    crate::audit::observe_in_tx(tx, events_enabled, &meta, &details)
+        .await
+        .map_err(|e| anyhow!("failed to enqueue credential.revoke event for {cred_id}: {e}"))?;
+    retired_audits.push(RetiredAccessTokenAudit {
+        credential_id: cred_id,
+        tenant_id: entity.tenant_id,
+        details,
+    });
     Ok(())
 }
 
@@ -2462,6 +2737,13 @@ struct AccessTokenState {
     scoped: bool,
     no_expiry: bool,
     metadata: Value,
+    managed_by: Option<String>,
+}
+
+struct RetiredAccessTokenAudit {
+    credential_id: Uuid,
+    tenant_id: Option<Uuid>,
+    details: Value,
 }
 
 #[derive(sqlx::FromRow)]
@@ -3023,7 +3305,8 @@ entities:
                 | ScopeMode::GroupDirectObjects
                 | ScopeMode::GroupDescendantObjects
                 | ScopeMode::GroupChildGroups
-                | ScopeMode::GroupDescendantGroups => mode.as_str(),
+                | ScopeMode::GroupDescendantGroups
+                | ScopeMode::Owner => mode.as_str(),
             }
         }
 
@@ -3037,6 +3320,7 @@ entities:
             ScopeMode::GroupDescendantObjects,
             ScopeMode::GroupChildGroups,
             ScopeMode::GroupDescendantGroups,
+            ScopeMode::Owner,
         ]
         .map(spelling);
         let contract: Value =
@@ -3049,5 +3333,116 @@ entities:
             .map(|value| value.as_str().expect("scope-mode string"))
             .collect::<Vec<_>>();
         assert_eq!(runtime.as_slice(), frozen);
+    }
+
+    #[test]
+    fn owner_scope_validation_accepts_valid_shapes_and_rejects_invalid_shapes() {
+        let valid = r#"
+permission_blocks:
+  - id: 44444444-4444-4444-4444-444444444444
+    scope:
+      mode: owner
+    actions: [read]
+  - id: 44444444-4444-4444-4444-444444444445
+    scope:
+      mode: owner
+      tenant_id: 33333333-3333-3333-3333-333333333333
+      object_kind: resource
+    actions: [read]
+  - id: 44444444-4444-4444-4444-444444444446
+    scope:
+      mode: owner
+      tenant_id: 33333333-3333-3333-3333-333333333333
+      object_kind: resource
+      object_type: resource:posts
+    actions: [read, write, delete]
+"#;
+        let cfg = parse(valid).expect("valid owner scopes");
+        assert_eq!(cfg.permission_blocks.len(), 3);
+        assert_eq!(cfg.permission_blocks[0].scope.mode, ScopeMode::Owner);
+
+        for invalid in [
+            r#"
+permission_blocks:
+  - id: 44444444-4444-4444-4444-444444444444
+    scope:
+      mode: owner
+      object_kind: entity
+    actions: [read]
+"#,
+            r#"
+permission_blocks:
+  - id: 44444444-4444-4444-4444-444444444444
+    scope:
+      mode: owner
+      object_type: resource:posts
+    actions: [read]
+"#,
+            r#"
+permission_blocks:
+  - id: 44444444-4444-4444-4444-444444444444
+    scope:
+      mode: owner
+      object_kind: resource
+      object_type: "resource:"
+    actions: [read]
+"#,
+            r#"
+permission_blocks:
+  - id: 44444444-4444-4444-4444-444444444444
+    scope:
+      mode: owner
+      object_id: 99999999-9999-9999-9999-999999999999
+    actions: [read]
+"#,
+            r#"
+permission_blocks:
+  - id: 44444444-4444-4444-4444-444444444444
+    scope:
+      mode: owner
+      group_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+    actions: [read]
+"#,
+        ] {
+            assert!(
+                parse(invalid).is_err(),
+                "invalid owner scope should fail: {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn duplicate_access_token_id_across_entities_is_rejected() {
+        let token = format!(
+            "atom_{}_{}",
+            Uuid::parse_str("12345678-1234-1234-1234-1234567890ab")
+                .unwrap()
+                .simple(),
+            "a".repeat(64)
+        );
+        let yaml = format!(
+            r#"
+entities:
+  - id: 11111111-1111-1111-1111-111111111111
+    kind: service
+    name: svc-a
+    credentials:
+      - kind: access_token
+        token: {token}
+        name: tok-a
+  - id: 22222222-2222-2222-2222-222222222222
+    kind: service
+    name: svc-b
+    credentials:
+      - kind: access_token
+        token: {token}
+        name: tok-b
+        retired: true
+"#
+        );
+        let err = parse(&yaml).expect_err("duplicate access token across entities");
+        assert!(err
+            .to_string()
+            .contains("duplicate bootstrap access token credential id"));
     }
 }
