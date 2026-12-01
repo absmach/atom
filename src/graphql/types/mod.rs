@@ -242,6 +242,10 @@ impl Profile {
         &self.0.status
     }
 
+    async fn enforced(&self) -> bool {
+        self.0.enforced
+    }
+
     async fn created_at(&self) -> String {
         timestamp(self.0.created_at)
     }
@@ -631,6 +635,14 @@ impl Resource {
 
     async fn kind(&self) -> &str {
         &self.0.kind
+    }
+
+    async fn profile_id(&self) -> Option<ID> {
+        self.0.profile_id.map(id)
+    }
+
+    async fn profile_version_id(&self) -> Option<ID> {
+        self.0.profile_version_id.map(id)
     }
 
     async fn name(&self) -> Option<&str> {
@@ -1916,6 +1928,7 @@ pub struct CreateProfileInput {
     pub display_name: String,
     pub description: Option<String>,
     pub status: Option<String>,
+    pub enforced: Option<bool>,
 }
 
 #[derive(InputObject)]
@@ -1931,6 +1944,7 @@ pub struct UpdateProfileInput {
     pub display_name: Option<String>,
     pub description: Option<String>,
     pub status: Option<String>,
+    pub enforced: Option<bool>,
 }
 
 // Status only — jsonSchema/uiSchema stay immutable once a version is created,
@@ -2006,7 +2020,9 @@ pub struct InvitationTokenInput {
 #[derive(InputObject)]
 pub struct CreateResourceInput {
     pub id: Option<ID>,
-    pub kind: String,
+    pub kind: Option<String>,
+    pub profile_id: Option<ID>,
+    pub profile_version_id: Option<ID>,
     pub name: Option<String>,
     pub alias: Option<String>,
     pub tenant_id: Option<ID>,
@@ -2018,6 +2034,8 @@ pub struct CreateResourceInput {
 pub struct UpdateResourceInput {
     pub name: Option<String>,
     pub alias: MaybeUndefined<String>,
+    pub profile_id: Option<ID>,
+    pub profile_version_id: Option<ID>,
     pub attributes: Option<Value>,
 }
 

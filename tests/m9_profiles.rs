@@ -38,6 +38,7 @@ async fn profile_with_schema(pool: &atom::db::Database, json_schema: Value) -> U
             display_name: "Serial Device".into(),
             description: None,
             status: None,
+            enforced: None,
         },
     )
     .await

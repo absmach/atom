@@ -276,6 +276,8 @@ pub async fn upload(
         CreateResource {
             id: Some(id),
             kind: FILE_KIND.to_string(),
+            profile_id: None,
+            profile_version_id: None,
             name: req.name,
             alias: req.alias,
             tenant_id: req.tenant_id,

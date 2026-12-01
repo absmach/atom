@@ -102,6 +102,7 @@ async fn profile_with_schema(pool: &Database, json_schema: Value) -> Uuid {
             display_name: "GraphQL Primitive Device".into(),
             description: None,
             status: None,
+            enforced: None,
         },
     )
     .await

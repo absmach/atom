@@ -11,10 +11,12 @@ use crate::{
     },
 };
 
+use super::{LockedProfile, LockedProfileVersion};
+
 pub(super) async fn get_profile(pool: &Database, id: Uuid) -> Result<Profile, AppError> {
     sqlx::query_as::<_, Profile>(
         r#"SELECT id, tenant_id, object_kind, kind, key, display_name, description,
-                  status, created_at, updated_at
+                  status, enforced, created_at, updated_at
            FROM profiles
            WHERE id = $1"#,
     )
@@ -41,7 +43,7 @@ pub(super) async fn list_profiles(
 
     let items = sqlx::query_as::<_, Profile>(
         r#"SELECT id, tenant_id, object_kind, kind, key, display_name, description,
-                  status, created_at, updated_at
+                  status, enforced, created_at, updated_at
            FROM profiles
            WHERE ($1::uuid IS NULL OR tenant_id = $1)
              AND ($2::text IS NULL OR object_kind = $2)
@@ -133,17 +135,70 @@ pub(super) async fn list_profile_versions(
     .await
     .map_err(db_err)
 }
+/// Lock order for enforced resource profiles:
+/// 1. `pg_advisory_xact_lock[_shared]` on `enforced_profile:global:resource:<kind>`
+/// 2. `pg_advisory_xact_lock[_shared]` on `enforced_profile:<tenant_id>:resource:<kind>` (if tenant-scoped)
+/// 3. `profiles` row locks (`FOR SHARE` / `UPDATE`)
+/// 4. `profile_versions` row locks (`FOR SHARE`)
+///
+/// Advisory locks MUST always precede `profiles` row locks so concurrent
+/// profile writes and resource writes can never invert lock order.
+fn enforced_profile_lock_key(tenant_id: Option<Uuid>, object_kind: &str, kind: &str) -> String {
+    match tenant_id {
+        Some(tid) => format!("enforced_profile:{tid}:{object_kind}:{kind}"),
+        None => format!("enforced_profile:global:{object_kind}:{kind}"),
+    }
+}
+
+async fn lock_enforced_profile_shared(
+    conn: &mut Connection,
+    tenant_id: Option<Uuid>,
+    object_kind: &str,
+    kind: &str,
+) -> Result<(), AppError> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
+        .bind(enforced_profile_lock_key(None, object_kind, kind))
+        .execute(&mut *conn)
+        .await
+        .map_err(db_err)?;
+    if let Some(tid) = tenant_id {
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
+            .bind(enforced_profile_lock_key(Some(tid), object_kind, kind))
+            .execute(&mut *conn)
+            .await
+            .map_err(db_err)?;
+    }
+    Ok(())
+}
+
+async fn lock_enforced_profile_exclusive(
+    conn: &mut Connection,
+    tenant_id: Option<Uuid>,
+    object_kind: &str,
+    kind: &str,
+) -> Result<(), AppError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(enforced_profile_lock_key(tenant_id, object_kind, kind))
+        .execute(conn)
+        .await
+        .map_err(db_err)?;
+    Ok(())
+}
+
 pub(super) async fn insert_profile(
     conn: &mut Connection,
     id: Uuid,
     req: CreateProfile,
 ) -> Result<Profile, AppError> {
+    if req.object_kind == "resource" && req.enforced == Some(true) {
+        lock_enforced_profile_exclusive(conn, req.tenant_id, &req.object_kind, &req.kind).await?;
+    }
     sqlx::query_as::<_, Profile>(
         r#"INSERT INTO profiles
-           (id, tenant_id, object_kind, kind, key, display_name, description, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, 'active'))
+           (id, tenant_id, object_kind, kind, key, display_name, description, status, enforced)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, 'active'), COALESCE($9, false))
            RETURNING id, tenant_id, object_kind, kind, key, display_name, description,
-                     status, created_at, updated_at"#,
+                     status, enforced, created_at, updated_at"#,
     )
     .bind(id)
     .bind(req.tenant_id)
@@ -153,6 +208,7 @@ pub(super) async fn insert_profile(
     .bind(req.display_name)
     .bind(req.description)
     .bind(req.status)
+    .bind(req.enforced)
     .fetch_one(conn)
     .await
     .map_err(db_err)
@@ -161,22 +217,34 @@ pub(super) async fn insert_profile(
 pub(super) async fn update_profile(
     conn: &mut Connection,
     id: Uuid,
+    existing: &LockedProfile,
     req: UpdateProfile,
 ) -> Result<Profile, AppError> {
+    if existing.object_kind == "resource" && (req.enforced.is_some() || req.status.is_some()) {
+        lock_enforced_profile_exclusive(
+            conn,
+            existing.tenant_id,
+            &existing.object_kind,
+            &existing.kind,
+        )
+        .await?;
+    }
     sqlx::query_as::<_, Profile>(
         r#"UPDATE profiles
            SET display_name = COALESCE($2, display_name),
                description  = COALESCE($3, description),
                status       = COALESCE($4, status),
+               enforced     = COALESCE($5, enforced),
                updated_at   = now()
            WHERE id = $1
            RETURNING id, tenant_id, object_kind, kind, key, display_name, description,
-                     status, created_at, updated_at"#,
+                     status, enforced, created_at, updated_at"#,
     )
     .bind(id)
     .bind(req.display_name)
     .bind(req.description)
     .bind(req.status)
+    .bind(req.enforced)
     .fetch_one(conn)
     .await
     .map_err(|e| match e {
@@ -256,6 +324,100 @@ pub(super) async fn profile_version_tenant_target(
     )
     .bind(id)
     .fetch_optional(pool)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn peek_profile(
+    conn: &mut Connection,
+    id: Uuid,
+) -> Result<Option<LockedProfile>, AppError> {
+    sqlx::query_as::<_, LockedProfile>(
+        r#"SELECT id, tenant_id, object_kind, kind, status
+           FROM profiles
+           WHERE id = $1"#,
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn lock_profile(
+    conn: &mut Connection,
+    id: Uuid,
+) -> Result<Option<LockedProfile>, AppError> {
+    sqlx::query_as::<_, LockedProfile>(
+        r#"SELECT id, tenant_id, object_kind, kind, status
+           FROM profiles
+           WHERE id = $1
+           FOR SHARE"#,
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn lock_enforced_profile(
+    conn: &mut Connection,
+    tenant_id: Option<Uuid>,
+    object_kind: &str,
+    kind: &str,
+) -> Result<Option<LockedProfile>, AppError> {
+    lock_enforced_profile_shared(conn, tenant_id, object_kind, kind).await?;
+    sqlx::query_as::<_, LockedProfile>(
+        r#"SELECT id, tenant_id, object_kind, kind, status
+           FROM profiles
+           WHERE object_kind = $2
+             AND kind = $3
+             AND status = 'active'
+             AND enforced = true
+             AND (($1::uuid IS NOT NULL AND (tenant_id = $1 OR tenant_id IS NULL))
+                  OR ($1::uuid IS NULL AND tenant_id IS NULL))
+           ORDER BY (tenant_id IS NULL) ASC
+           LIMIT 1
+           FOR SHARE"#,
+    )
+    .bind(tenant_id)
+    .bind(object_kind)
+    .bind(kind)
+    .fetch_optional(conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn lock_profile_version(
+    conn: &mut Connection,
+    id: Uuid,
+) -> Result<Option<LockedProfileVersion>, AppError> {
+    sqlx::query_as::<_, LockedProfileVersion>(
+        r#"SELECT id, profile_id, status, json_schema
+           FROM profile_versions
+           WHERE id = $1
+           FOR SHARE"#,
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn lock_latest_active_profile_version(
+    conn: &mut Connection,
+    profile_id: Uuid,
+) -> Result<Option<LockedProfileVersion>, AppError> {
+    sqlx::query_as::<_, LockedProfileVersion>(
+        r#"SELECT id, profile_id, status, json_schema
+           FROM profile_versions
+           WHERE profile_id = $1
+             AND status = 'active'
+           ORDER BY version DESC
+           LIMIT 1
+           FOR SHARE"#,
+    )
+    .bind(profile_id)
+    .fetch_optional(conn)
     .await
     .map_err(db_err)
 }

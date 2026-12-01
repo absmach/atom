@@ -315,6 +315,8 @@ async fn row_updates_recheck_config_ownership_inside_the_write_transaction() {
             UpdateResource {
                 name: Some("must-not-land".into()),
                 alias: None,
+                profile_id: None,
+                profile_version_id: None,
                 attributes: None,
             },
         )

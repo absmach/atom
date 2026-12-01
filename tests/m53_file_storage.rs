@@ -642,6 +642,8 @@ async fn replaced_and_purged_bytes_are_deleted_by_the_worker() {
         UpdateResource {
             name: None,
             alias: None,
+            profile_id: None,
+            profile_version_id: None,
             attributes: Some(json!({ "storage_key": "_platform/elsewhere" })),
         },
     )

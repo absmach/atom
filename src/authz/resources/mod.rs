@@ -49,15 +49,299 @@ fn search_pattern(q: Option<String>) -> Option<String> {
 }
 
 /// The validated fields of a new resource row, bundled so each backend's
-/// `insert` takes one argument instead of seven.
+/// `insert` takes one argument instead of nine.
 pub(super) struct NewResource<'a> {
     pub id: Uuid,
     pub kind: &'a str,
+    pub profile_id: Option<Uuid>,
+    pub profile_version_id: Option<Uuid>,
     pub name: Option<&'a str>,
     pub alias: Option<&'a str>,
     pub tenant_id: Option<Uuid>,
     pub owner_id: Option<Uuid>,
     pub attributes: &'a Value,
+}
+
+#[derive(sqlx::FromRow)]
+pub(super) struct LockedResourceRow {
+    pub kind: String,
+    pub profile_id: Option<Uuid>,
+    pub profile_version_id: Option<Uuid>,
+    pub attributes: Value,
+}
+
+pub(super) struct ResourceUpdate<'a> {
+    pub id: Uuid,
+    pub name: Option<String>,
+    pub profile_id: Option<Uuid>,
+    pub profile_version_id: Option<Uuid>,
+    pub attributes: Option<&'a Value>,
+    pub alias_is_set: bool,
+    pub alias: Option<String>,
+}
+
+pub(crate) struct ProposedResourceProfile<'a> {
+    pub tenant_id: Option<Uuid>,
+    pub current_kind: &'a str,
+    pub current_profile_id: Option<Uuid>,
+    pub current_profile_version_id: Option<Uuid>,
+    pub current_attributes: &'a Value,
+    pub req_profile_id: Option<Uuid>,
+    pub req_profile_version_id: Option<Uuid>,
+    pub new_attributes: Option<&'a Value>,
+}
+
+async fn resolve_and_validate_version_in_tx(
+    tx: &mut DbTransaction<'_>,
+    profile_id: Uuid,
+    requested_version_id: Option<Uuid>,
+    require_non_disabled: bool,
+    attributes: &Value,
+) -> Result<Uuid, AppError> {
+    let version = match requested_version_id {
+        Some(version_id) => {
+            let version = crate::identity::profile_repo::lock_profile_version_in_tx(tx, version_id)
+                .await?
+                .ok_or_else(|| {
+                    AppError::not_found(format!("profile version {version_id} not found"))
+                })?;
+            if version.profile_id != profile_id {
+                return Err(AppError::bad_request(format!(
+                    "profile_version_id {version_id} does not belong to profile_id {profile_id}"
+                )));
+            }
+            if require_non_disabled && version.status == "disabled" {
+                return Err(AppError::bad_request(format!(
+                    "profile version {version_id} is disabled"
+                )));
+            }
+            version
+        }
+        None => {
+            crate::identity::profile_repo::lock_latest_active_profile_version_in_tx(tx, profile_id)
+                .await?
+                .ok_or_else(|| {
+                    AppError::bad_request(format!("profile {profile_id} has no active version"))
+                })?
+        }
+    };
+    crate::schema::validate_json_schema(&version.json_schema, attributes)?;
+    Ok(version.id)
+}
+
+/// Resolves a new resource's `(kind, profile_id, profile_version_id)` and
+/// validates `attributes` inside `tx`. Shared by single resource creates,
+/// domain helpers (`insert_resource_in_tx`), and `commitObjectChanges`.
+///
+/// Lock order: any enforced-profile advisory lock (`lock_enforced_profile_in_tx`,
+/// global key then tenant key) MUST be acquired before locking `profiles` rows
+/// (`FOR SHARE` / `UPDATE`) so concurrent `createProfile` / `updateProfile`
+/// transactions can never invert advisory and row locks.
+pub(crate) async fn resolve_resource_create_profile_in_tx(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Option<Uuid>,
+    requested_kind: Option<&str>,
+    requested_profile_id: Option<Uuid>,
+    requested_profile_version_id: Option<Uuid>,
+    attributes: &Value,
+) -> Result<(String, Option<Uuid>, Option<Uuid>), AppError> {
+    let requested_kind = requested_kind.map(str::trim).filter(|k| !k.is_empty());
+
+    if let Some(profile_id) = requested_profile_id {
+        // Peek immutable `(tenant_id, object_kind, kind)` without `FOR SHARE` so
+        // `lock_enforced_profile_in_tx` acquires its advisory locks before any
+        // `profiles` row lock is held.
+        let profile = crate::identity::profile_repo::peek_profile_in_tx(tx, profile_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("profile {profile_id} not found")))?;
+        if profile.object_kind != "resource" {
+            return Err(AppError::bad_request(format!(
+                "profile {profile_id} is for object_kind '{}', not 'resource'",
+                profile.object_kind
+            )));
+        }
+        if profile.tenant_id.is_some() && profile.tenant_id != tenant_id {
+            return Err(AppError::bad_request(format!(
+                "profile {profile_id} belongs to a different tenant"
+            )));
+        }
+        if profile.status != "active" {
+            return Err(AppError::bad_request(format!(
+                "profile {profile_id} is not active"
+            )));
+        }
+        if let Some(rk) = requested_kind {
+            if rk != profile.kind {
+                return Err(AppError::bad_request(format!(
+                    "profile kind '{}' conflicts with requested resource kind '{rk}'",
+                    profile.kind
+                )));
+            }
+        }
+        if profile.kind.is_empty() || profile.kind.len() > 255 {
+            return Err(AppError::bad_request("invalid kind"));
+        }
+        let kind = profile.kind;
+        if let Some(enforced) = crate::identity::profile_repo::lock_enforced_profile_in_tx(
+            tx, tenant_id, "resource", &kind,
+        )
+        .await?
+        {
+            if enforced.id != profile_id {
+                return Err(AppError::bad_request(format!(
+                    "resource kind '{kind}' requires enforced profile {}",
+                    enforced.id
+                )));
+            }
+        }
+        // Acquire `FOR SHARE` on the target profile row after the advisory lock
+        // and re-verify mutable `status`.
+        let locked_profile = crate::identity::profile_repo::lock_profile_in_tx(tx, profile_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("profile {profile_id} not found")))?;
+        if locked_profile.status != "active" {
+            return Err(AppError::bad_request(format!(
+                "profile {profile_id} is not active"
+            )));
+        }
+        let version_id = resolve_and_validate_version_in_tx(
+            tx,
+            profile_id,
+            requested_profile_version_id,
+            true,
+            attributes,
+        )
+        .await?;
+        return Ok((kind, Some(profile_id), Some(version_id)));
+    }
+
+    if requested_profile_version_id.is_some() {
+        return Err(AppError::bad_request(
+            "profile_version_id requires profile_id",
+        ));
+    }
+    let kind = requested_kind
+        .ok_or_else(|| AppError::bad_request("kind is required without profile_id"))?
+        .to_string();
+    if kind.is_empty() || kind.len() > 255 {
+        return Err(AppError::bad_request("invalid kind"));
+    }
+
+    if let Some(enforced) =
+        crate::identity::profile_repo::lock_enforced_profile_in_tx(tx, tenant_id, "resource", &kind)
+            .await?
+    {
+        let version_id =
+            resolve_and_validate_version_in_tx(tx, enforced.id, None, true, attributes).await?;
+        return Ok((kind, Some(enforced.id), Some(version_id)));
+    }
+
+    Ok((kind, None, None))
+}
+
+/// Validates a resource update against its bound or enforced profile inside
+/// `tx`. Shared by `update_resource_with_audit` and `commitObjectChanges`.
+///
+/// Lock order: `lock_enforced_profile_in_tx` acquires its advisory locks before
+/// `lock_profile_in_tx` takes any `profiles` row lock (`FOR SHARE`).
+pub(crate) async fn resolve_resource_update_profile_in_tx(
+    tx: &mut DbTransaction<'_>,
+    proposed: ProposedResourceProfile<'_>,
+) -> Result<(Option<Uuid>, Option<Uuid>), AppError> {
+    if proposed.req_profile_id.is_none()
+        && proposed.req_profile_version_id.is_none()
+        && proposed.new_attributes.is_none()
+    {
+        return Ok((
+            proposed.current_profile_id,
+            proposed.current_profile_version_id,
+        ));
+    }
+    if proposed.current_profile_id.is_none()
+        && proposed.req_profile_id.is_none()
+        && proposed.req_profile_version_id.is_some()
+    {
+        return Err(AppError::bad_request(
+            "profile_version_id requires profile_id",
+        ));
+    }
+
+    let enforced = crate::identity::profile_repo::lock_enforced_profile_in_tx(
+        tx,
+        proposed.tenant_id,
+        "resource",
+        proposed.current_kind,
+    )
+    .await?;
+
+    let target_profile_id = if let Some(enforced) = &enforced {
+        if let Some(req_pid) = proposed.req_profile_id {
+            if req_pid != enforced.id {
+                return Err(AppError::bad_request(format!(
+                    "resource kind '{}' requires enforced profile {}",
+                    proposed.current_kind, enforced.id
+                )));
+            }
+        }
+        Some(enforced.id)
+    } else {
+        proposed.req_profile_id.or(proposed.current_profile_id)
+    };
+
+    let Some(profile_id) = target_profile_id else {
+        return Ok((None, None));
+    };
+
+    let profile = crate::identity::profile_repo::lock_profile_in_tx(tx, profile_id)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("profile {profile_id} not found")))?;
+    if profile.object_kind != "resource" {
+        return Err(AppError::bad_request(format!(
+            "profile {profile_id} is for object_kind '{}', not 'resource'",
+            profile.object_kind
+        )));
+    }
+    if profile.tenant_id.is_some() && profile.tenant_id != proposed.tenant_id {
+        return Err(AppError::bad_request(format!(
+            "profile {profile_id} belongs to a different tenant"
+        )));
+    }
+    let profile_changed = Some(profile_id) != proposed.current_profile_id;
+    if profile_changed && profile.status != "active" {
+        return Err(AppError::bad_request(format!(
+            "profile {profile_id} is not active"
+        )));
+    }
+    if profile.kind != proposed.current_kind {
+        return Err(AppError::bad_request(format!(
+            "profile kind '{}' conflicts with resource kind '{}'",
+            profile.kind, proposed.current_kind
+        )));
+    }
+
+    let requested_version_id = if proposed.req_profile_version_id.is_some() {
+        proposed.req_profile_version_id
+    } else if profile_changed {
+        None
+    } else {
+        proposed.current_profile_version_id
+    };
+    let require_non_disabled = profile_changed
+        || proposed.req_profile_version_id.is_some()
+        || proposed.current_profile_version_id.is_none();
+    let effective_attrs = proposed
+        .new_attributes
+        .unwrap_or(proposed.current_attributes);
+    let version_id = resolve_and_validate_version_in_tx(
+        tx,
+        profile_id,
+        requested_version_id,
+        require_non_disabled,
+        effective_attrs,
+    )
+    .await?;
+
+    Ok((Some(profile_id), Some(version_id)))
 }
 
 /// Creates a resource and atomically commits its `resource.create` outbox
@@ -81,10 +365,21 @@ pub async fn create_resource_with_audit(
 
     let mut tx = pool.begin().await.map_err(db_err)?;
     crate::tenants::repo::lock_optional_active_tenant(&mut tx, req.tenant_id).await?;
+    let (kind, profile_id, profile_version_id) = resolve_resource_create_profile_in_tx(
+        &mut tx,
+        req.tenant_id,
+        Some(&req.kind),
+        req.profile_id,
+        req.profile_version_id,
+        &attrs,
+    )
+    .await?;
 
     let new = NewResource {
         id,
-        kind: &req.kind,
+        kind: &kind,
+        profile_id,
+        profile_version_id,
         name: req.name.as_deref(),
         alias: alias.as_deref(),
         tenant_id: req.tenant_id,
@@ -130,9 +425,20 @@ pub(crate) async fn insert_resource_in_tx(
     reject_parent_group_attribute(&attrs)?;
     let alias = crate::models::alias::validate_alias_opt(req.alias)?;
     crate::tenants::repo::lock_optional_active_tenant(tx, req.tenant_id).await?;
+    let (kind, profile_id, profile_version_id) = resolve_resource_create_profile_in_tx(
+        tx,
+        req.tenant_id,
+        Some(&req.kind),
+        req.profile_id,
+        req.profile_version_id,
+        &attrs,
+    )
+    .await?;
     let new = NewResource {
         id,
-        kind: &req.kind,
+        kind: &kind,
+        profile_id,
+        profile_version_id,
         name: req.name.as_deref(),
         alias: alias.as_deref(),
         tenant_id: req.tenant_id,
@@ -164,7 +470,7 @@ pub(crate) async fn lock_live_resource_in_tx(
         DbTransaction::Postgres(pg_tx) => postgres::lock_live_row(pg_tx, id, tenant_id).await?,
         DbTransaction::Sqlite(lite_tx) => sqlite::lock_live_row(lite_tx, id, tenant_id).await?,
     };
-    if !locked {
+    if locked.is_none() {
         return Err(AppError::not_found(format!("resource {id} not found")));
     }
     crate::managed_by::ensure_not_config_managed_in_tx(tx, "resources", id).await?;
@@ -226,7 +532,14 @@ pub async fn update_resource_with_audit(
     req: UpdateResource,
     updated_fields: Vec<&'static str>,
 ) -> Result<Resource, AppError> {
-    if let Some(attrs) = req.attributes.as_ref() {
+    let replacement_attributes = req.attributes.map(|attrs| {
+        if attrs.is_null() {
+            serde_json::json!({})
+        } else {
+            attrs
+        }
+    });
+    if let Some(attrs) = replacement_attributes.as_ref() {
         reject_parent_group_attribute(attrs)?;
     }
     let alias = crate::models::alias::validate_alias_update(req.alias)?;
@@ -246,17 +559,38 @@ pub async fn update_resource_with_audit(
         DbTransaction::Postgres(pg_tx) => postgres::lock_live_row(pg_tx, id, tenant_id).await?,
         DbTransaction::Sqlite(lite_tx) => sqlite::lock_live_row(lite_tx, id, tenant_id).await?,
     };
-    if !locked {
+    let Some(locked) = locked else {
         return Err(AppError::not_found(format!("resource {id} not found")));
-    }
+    };
     crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "resources", id).await?;
+
+    let (profile_id, profile_version_id) = resolve_resource_update_profile_in_tx(
+        &mut tx,
+        ProposedResourceProfile {
+            tenant_id,
+            current_kind: &locked.kind,
+            current_profile_id: locked.profile_id,
+            current_profile_version_id: locked.profile_version_id,
+            current_attributes: &locked.attributes,
+            req_profile_id: req.profile_id,
+            req_profile_version_id: req.profile_version_id,
+            new_attributes: replacement_attributes.as_ref(),
+        },
+    )
+    .await?;
+
+    let update = ResourceUpdate {
+        id,
+        name: req.name,
+        profile_id,
+        profile_version_id,
+        attributes: replacement_attributes.as_ref(),
+        alias_is_set,
+        alias,
+    };
     let resource = match &mut tx {
-        DbTransaction::Postgres(pg_tx) => {
-            postgres::apply_update(pg_tx, id, req.name, req.attributes, alias_is_set, alias).await?
-        }
-        DbTransaction::Sqlite(lite_tx) => {
-            sqlite::apply_update(lite_tx, id, req.name, req.attributes, alias_is_set, alias).await?
-        }
+        DbTransaction::Postgres(pg_tx) => postgres::apply_update(pg_tx, update).await?,
+        DbTransaction::Sqlite(lite_tx) => sqlite::apply_update(lite_tx, update).await?,
     };
 
     let event = audit::AuditEvent {

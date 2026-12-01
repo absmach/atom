@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Enum, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Enum, Serialize, Deserialize)]
 #[graphql(rename_items = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectKind {
@@ -58,6 +58,10 @@ pub struct ObjectChangeInput {
     pub id: ID,
     pub tenant_id: Option<ID>,
     pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<ID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_version_id: Option<ID>,
     pub name: Option<String>,
     pub alias: Option<String>,
     pub attributes: Option<Value>,
@@ -80,8 +84,8 @@ pub struct ObjectLeaseGuardInput {
 }
 
 /// The fields of an entity/resource row this module reads: its revision and
-/// the facts the batch rules check. Resources have no profile or external id;
-/// both adapters select `NULL` for those.
+/// the facts the batch rules check. Resources have no external id; both
+/// adapters select `NULL` for it.
 #[derive(sqlx::FromRow)]
 pub(super) struct ObjectRow {
     pub revision: i64,
@@ -89,6 +93,8 @@ pub(super) struct ObjectRow {
     pub kind: String,
     pub managed_by: Option<String>,
     pub profile_id: Option<Uuid>,
+    pub profile_version_id: Option<Uuid>,
+    pub attributes: Value,
     pub external_id: Option<String>,
 }
 
@@ -98,6 +104,8 @@ pub(super) struct NewObject<'a> {
     pub object_kind: ObjectKind,
     pub id: Uuid,
     pub kind: &'a str,
+    pub profile_id: Option<Uuid>,
+    pub profile_version_id: Option<Uuid>,
     pub name: Option<String>,
     pub alias: Option<String>,
     pub tenant_id: Option<Uuid>,
@@ -354,6 +362,8 @@ async fn commit_inner(
         if change.operation != ChangeOperation::Create
             && (change.tenant_id.is_some()
                 || change.kind.is_some()
+                || change.profile_id.is_some()
+                || change.profile_version_id.is_some()
                 || change.name.is_some()
                 || change.alias.is_some())
         {
@@ -417,6 +427,7 @@ async fn commit_inner(
     // the object row locks. Preserve input order for execution and results.
     let mut ordered = planned.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|(id, _, c)| (c.object_kind.label(), *id));
+    let mut locked_rows = std::collections::HashMap::with_capacity(ordered.len());
     for (id, tenant, change) in ordered {
         if change.operation != ChangeOperation::Create {
             let existing = locked_object(&mut tx, change.object_kind, *id, *tenant).await?;
@@ -452,6 +463,7 @@ async fn commit_inner(
                     }
                 }
             }
+            locked_rows.insert((change.object_kind, *id), existing);
         }
     }
     for (id, tenant, change) in &planned {
@@ -462,15 +474,39 @@ async fn commit_inner(
                 crate::tenants::repo::lock_optional_active_tenant(&mut tx, tenant).await?;
                 let alias = crate::models::alias::validate_alias_opt(change.alias.clone())?;
                 let attrs = change.attributes.clone().unwrap_or_else(|| json!({}));
-                let kind = change
-                    .kind
-                    .as_deref()
-                    .ok_or_else(|| AppError::bad_request("kind required"))?;
-                if change.object_kind == ObjectKind::Entity && kind != "application" {
-                    return Err(AppError::bad_request(
-                        "use identity API for other entity kinds",
-                    ));
-                }
+                let req_profile_id = change.profile_id.as_ref().map(uuid).transpose()?;
+                let req_profile_version_id =
+                    change.profile_version_id.as_ref().map(uuid).transpose()?;
+                let (kind, profile_id, profile_version_id) = match change.object_kind {
+                    ObjectKind::Entity => {
+                        if req_profile_id.is_some() || req_profile_version_id.is_some() {
+                            return Err(AppError::bad_request(
+                                "batch entity changes support application metadata without profiles only",
+                            ));
+                        }
+                        let kind = change
+                            .kind
+                            .as_deref()
+                            .ok_or_else(|| AppError::bad_request("kind required"))?;
+                        if kind != "application" {
+                            return Err(AppError::bad_request(
+                                "use identity API for other entity kinds",
+                            ));
+                        }
+                        (kind.to_string(), None, None)
+                    }
+                    ObjectKind::Resource => {
+                        crate::authz::resources::resolve_resource_create_profile_in_tx(
+                            &mut tx,
+                            tenant,
+                            change.kind.as_deref(),
+                            req_profile_id,
+                            req_profile_version_id,
+                            &attrs,
+                        )
+                        .await?
+                    }
+                };
                 if kind.is_empty() || kind.len() > 255 {
                     return Err(AppError::bad_request("invalid kind"));
                 }
@@ -484,7 +520,9 @@ async fn commit_inner(
                 let new = NewObject {
                     object_kind: change.object_kind,
                     id,
-                    kind,
+                    kind: &kind,
+                    profile_id,
+                    profile_version_id,
                     name,
                     alias,
                     tenant_id: tenant,
@@ -500,12 +538,50 @@ async fn commit_inner(
                     .attributes
                     .as_ref()
                     .ok_or_else(|| AppError::bad_request("attributes required"))?;
+                let (profile_id, profile_version_id) = match change.object_kind {
+                    ObjectKind::Entity => (None, None),
+                    ObjectKind::Resource => {
+                        let existing = locked_rows
+                            .get(&(change.object_kind, id))
+                            .ok_or_else(|| AppError::not_found("resource not found"))?;
+                        crate::authz::resources::resolve_resource_update_profile_in_tx(
+                            &mut tx,
+                            crate::authz::resources::ProposedResourceProfile {
+                                tenant_id: tenant,
+                                current_kind: &existing.kind,
+                                current_profile_id: existing.profile_id,
+                                current_profile_version_id: existing.profile_version_id,
+                                current_attributes: &existing.attributes,
+                                req_profile_id: None,
+                                req_profile_version_id: None,
+                                new_attributes: Some(attrs),
+                            },
+                        )
+                        .await?
+                    }
+                };
                 match &mut tx {
                     DbTransaction::Postgres(tx) => {
-                        postgres::update_attributes(tx, change.object_kind, id, attrs).await?
+                        postgres::update_attributes(
+                            tx,
+                            change.object_kind,
+                            id,
+                            profile_id,
+                            profile_version_id,
+                            attrs,
+                        )
+                        .await?
                     }
                     DbTransaction::Sqlite(tx) => {
-                        sqlite::update_attributes(tx, change.object_kind, id, attrs).await?
+                        sqlite::update_attributes(
+                            tx,
+                            change.object_kind,
+                            id,
+                            profile_id,
+                            profile_version_id,
+                            attrs,
+                        )
+                        .await?
                     }
                 }
             }
@@ -517,9 +593,9 @@ async fn commit_inner(
                     sqlite::soft_delete(tx, change.object_kind, id, auth.entity_id).await?
                 }
             },
-            ChangeOperation::Check => {
-                locked_object(&mut tx, change.object_kind, id, tenant).await?
-            }
+            ChangeOperation::Check => locked_rows
+                .remove(&(change.object_kind, id))
+                .ok_or_else(|| AppError::not_found("object not found"))?,
         };
         if change.operation != ChangeOperation::Check {
             let event = match (change.object_kind, change.operation) {

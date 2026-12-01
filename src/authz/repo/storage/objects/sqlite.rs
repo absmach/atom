@@ -5,7 +5,7 @@ pub(super) async fn fetch_resource<'e, E: sqlx::Executor<'e, Database = sqlx::Sq
     id: Uuid,
 ) -> Result<Resource, AppError> {
     sqlx::query_as::<_, Resource>(
-        r#"SELECT id, kind, name, alias, tenant_id, owner_id, attributes, deleted_at, deleted_by, created_at, updated_at, managed_by, revision FROM resources WHERE id = $1 AND deleted_at IS NULL"#,
+        r#"SELECT id, kind, profile_id, profile_version_id, name, alias, tenant_id, owner_id, attributes, deleted_at, deleted_by, created_at, updated_at, managed_by, revision FROM resources WHERE id = $1 AND deleted_at IS NULL"#,
     )
     .bind(id)
     .fetch_one(executor)

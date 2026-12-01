@@ -637,6 +637,8 @@ async fn soft_deleted_objects_are_read_only() {
             UpdateResource {
                 name: Some("mutated".to_string()),
                 alias: None,
+                profile_id: None,
+                profile_version_id: None,
                 attributes: None,
             },
         )

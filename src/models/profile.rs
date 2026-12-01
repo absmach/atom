@@ -13,6 +13,7 @@ pub struct Profile {
     pub display_name: String,
     pub description: Option<String>,
     pub status: String,
+    pub enforced: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
 }
@@ -37,6 +38,8 @@ pub struct CreateProfile {
     pub display_name: String,
     pub description: Option<String>,
     pub status: Option<String>,
+    #[serde(default)]
+    pub enforced: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,6 +47,8 @@ pub struct UpdateProfile {
     pub display_name: Option<String>,
     pub description: Option<String>,
     pub status: Option<String>,
+    #[serde(default)]
+    pub enforced: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
