@@ -121,6 +121,33 @@ async fn create_email_invitation(
     )
 }
 
+async fn resend_email_invitation(
+    pool: &Database,
+    tenant_id: Uuid,
+    inviter_id: Uuid,
+    email: &str,
+) -> (Uuid, String) {
+    let created = tenant_repo::create_invitation(
+        pool,
+        tenant_id,
+        inviter_id,
+        CreateTenantInvitation {
+            invitee_user_id: None,
+            invitee_email: Some(email.to_string()),
+            role_id: None,
+            resend: true,
+            redirect_url: None,
+        },
+        3600,
+    )
+    .await
+    .expect("resend invitation");
+    (
+        created.invitation.id,
+        created.token.expect("email invitation token"),
+    )
+}
+
 async fn set_invitation_state(pool: &Database, invitation_id: Uuid, state: &str) {
     let query = match state {
         "accepted" => "UPDATE tenant_invitations SET accepted_at = now() WHERE id = $1",
@@ -436,13 +463,31 @@ async fn reinviting_existing_invitee_keeps_the_emailed_token_valid() {
     let tenant = make_tenant(&pool, &format!("reinvite-tenant-{}", Uuid::new_v4())).await;
 
     let (first_id, _first_token) = create_email_invitation(&pool, tenant, inviter, &email).await;
-    // Inviting the same person again for the same tenant hits create_invitation's
-    // UPDATE branch (there's already a row matching on invitee_email), reusing
-    // that row's id rather than inserting a new one.
-    let (second_id, second_token) = create_email_invitation(&pool, tenant, inviter, &email).await;
+    // Duplicate invite without resend=true must be rejected as 409 Conflict.
+    assert_err_contains(
+        tenant_repo::create_invitation(
+            &pool,
+            tenant,
+            inviter,
+            CreateTenantInvitation {
+                invitee_user_id: None,
+                invitee_email: Some(email.clone()),
+                role_id: None,
+                resend: false,
+                redirect_url: None,
+            },
+            3600,
+        )
+        .await,
+        "pending invitation already exists",
+    );
+
+    // Resending the pending invitation with resend=true reuses that row's id
+    // and rotates its secret.
+    let (second_id, second_token) = resend_email_invitation(&pool, tenant, inviter, &email).await;
     assert_eq!(
         first_id, second_id,
-        "re-inviting the same person should reuse their existing invitation row"
+        "resending a pending invitation should reuse their existing invitation row"
     );
 
     // The freshly emailed (second) token must resolve to that row.
@@ -461,7 +506,7 @@ async fn reinviting_existing_invitee_keeps_the_emailed_token_valid() {
     add_email(&pool, invitee2, &email2).await;
     let tenant2 = make_tenant(&pool, &format!("reinvite-tenant2-{}", Uuid::new_v4())).await;
     let (_, stale_token) = create_email_invitation(&pool, tenant2, inviter2, &email2).await;
-    let (_, _fresh_token) = create_email_invitation(&pool, tenant2, inviter2, &email2).await;
+    let (_, _fresh_token) = resend_email_invitation(&pool, tenant2, inviter2, &email2).await;
     assert_err_contains(
         tenant_repo::accept_invitation_token(&pool, &stale_token, invitee2).await,
         "invalid invitation token",

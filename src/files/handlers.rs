@@ -122,26 +122,58 @@ async fn upload(
     headers: HeaderMap,
     body: Body,
 ) -> Result<impl IntoResponse, AppError> {
-    check_length(&state, &headers)?;
-    let req = NewUpload {
-        tenant_id: query.tenant_id.or(auth.tenant_id),
-        name: query.name,
-        alias: query.alias,
-        owner_id: query.owner_id,
-        public: query.public,
+    let tenant_id = query.tenant_id.or(auth.tenant_id);
+    let meta = crate::audit::AuditMeta {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id,
+        target_kind: "resource",
+        target_id: None,
+        event: "resource.create",
     };
-    let (resource, file) = super::upload(
-        &state,
-        &auth,
-        req,
-        declared_type(&headers),
-        body_stream(body),
-    )
-    .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(FileResponse::new(&state, resource, file)),
-    ))
+    let details = serde_json::json!({
+        "kind": super::FILE_KIND,
+        "name": query.name,
+        "alias": query.alias,
+        "public": query.public,
+        "transport": "rest",
+    });
+
+    let result = async {
+        check_length(&state, &headers)?;
+        let req = NewUpload {
+            tenant_id,
+            name: query.name,
+            alias: query.alias,
+            owner_id: query.owner_id,
+            public: query.public,
+        };
+        let (resource, file) = super::upload(
+            &state,
+            &auth,
+            req,
+            declared_type(&headers),
+            body_stream(body),
+        )
+        .await?;
+        Ok::<_, AppError>((
+            StatusCode::CREATED,
+            Json(FileResponse::new(&state, resource, file)),
+        ))
+    }
+    .await;
+
+    if let Err(ref err) = result {
+        crate::audit::observe_error(
+            state.pool(),
+            state.config.events.enabled(),
+            &meta,
+            &details,
+            err,
+        )
+        .await;
+    }
+
+    result
 }
 
 async fn replace(
@@ -151,16 +183,45 @@ async fn replace(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<FileResponse>, AppError> {
-    check_length(&state, &headers)?;
-    let (resource, file) = super::replace(
-        &state,
-        &auth,
-        id,
-        declared_type(&headers),
-        body_stream(body),
-    )
-    .await?;
-    Ok(Json(FileResponse::new(&state, resource, file)))
+    let meta = crate::audit::AuditMeta {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: None,
+        target_kind: "resource",
+        target_id: Some(id),
+        event: "resource.update",
+    };
+    let details = serde_json::json!({
+        "kind": super::FILE_KIND,
+        "updated_fields": ["content"],
+        "transport": "rest",
+    });
+
+    let result = async {
+        check_length(&state, &headers)?;
+        let (resource, file) = super::replace(
+            &state,
+            &auth,
+            id,
+            declared_type(&headers),
+            body_stream(body),
+        )
+        .await?;
+        Ok::<_, AppError>(Json(FileResponse::new(&state, resource, file)))
+    }
+    .await;
+
+    if let Err(ref err) = result {
+        crate::audit::observe_error(
+            state.pool(),
+            state.config.events.enabled(),
+            &meta,
+            &details,
+            err,
+        )
+        .await;
+    }
+
+    result
 }
 
 async fn delete(
@@ -168,8 +229,36 @@ async fn delete(
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    super::delete(&state, &auth, id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let meta = crate::audit::AuditMeta {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: None,
+        target_kind: "resource",
+        target_id: Some(id),
+        event: "resource.delete",
+    };
+    let details = serde_json::json!({
+        "kind": super::FILE_KIND,
+        "transport": "rest",
+    });
+
+    let result = async {
+        super::delete(&state, &auth, id).await?;
+        Ok::<_, AppError>(StatusCode::NO_CONTENT)
+    }
+    .await;
+
+    if let Err(ref err) = result {
+        crate::audit::observe_error(
+            state.pool(),
+            state.config.events.enabled(),
+            &meta,
+            &details,
+            err,
+        )
+        .await;
+    }
+
+    result
 }
 
 async fn signed_url(

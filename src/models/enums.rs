@@ -111,6 +111,9 @@ pub enum ScopeKind {
     GroupChildKind,
     /// Matches descendant groups of the group UUID embedded in `scope_ref`.
     GroupDescendantKind,
+    /// Matches resources whose `owner_id` equals the checked subject id,
+    /// optionally narrowed to `resource` or `resource:<kind>` in `scope_ref`.
+    Owner,
 }
 
 /// Canonical set of protected object kinds. Used for `object_kind` columns in

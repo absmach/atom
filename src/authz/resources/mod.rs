@@ -478,14 +478,15 @@ pub(crate) async fn lock_live_resource_in_tx(
 }
 
 /// Marks a resource updated (which also advances its revision) when
-/// something it owns changed, as a file's bytes do on replacement.
-pub(crate) async fn touch_resource_in_tx(
+/// something it owns changed, as a file's bytes do on replacement, and
+/// returns the updated row from the same transaction.
+pub(crate) async fn touch_and_fetch_resource_in_tx(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
-) -> Result<(), AppError> {
+) -> Result<Resource, AppError> {
     match tx {
-        DbTransaction::Postgres(pg_tx) => postgres::touch(pg_tx, id).await,
-        DbTransaction::Sqlite(lite_tx) => sqlite::touch(lite_tx, id).await,
+        DbTransaction::Postgres(pg_tx) => postgres::touch_and_fetch(pg_tx, id).await,
+        DbTransaction::Sqlite(lite_tx) => sqlite::touch_and_fetch(lite_tx, id).await,
     }
 }
 

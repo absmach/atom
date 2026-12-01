@@ -208,13 +208,22 @@ pub(super) async fn live_tenant_id(
     .map_err(db_err)
 }
 
-pub(super) async fn touch(tx: &mut PgConnection, id: Uuid) -> Result<(), AppError> {
-    sqlx::query("UPDATE resources SET updated_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(tx)
-        .await
-        .map(|_| ())
-        .map_err(db_err)
+pub(super) async fn touch_and_fetch(
+    tx: &mut PgConnection,
+    id: Uuid,
+) -> Result<Resource, AppError> {
+    sqlx::query_as::<_, Resource>(
+        r#"UPDATE resources
+           SET updated_at = now()
+           WHERE id = $1 AND deleted_at IS NULL
+           RETURNING id, kind, profile_id, profile_version_id, name, alias, tenant_id, owner_id,
+                     attributes, deleted_at, deleted_by, created_at, updated_at, managed_by, revision"#,
+    )
+    .bind(id)
+    .fetch_optional(tx)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| AppError::not_found(format!("resource {id} not found")))
 }
 
 pub(super) async fn lock_live_row(

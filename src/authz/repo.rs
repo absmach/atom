@@ -999,6 +999,14 @@ fn permission_block_scope_columns(
             None,
             block.group_id,
         ),
+        "owner" => (
+            "owner",
+            block.tenant_id,
+            block.object_kind.as_deref(),
+            block.object_type.as_deref(),
+            None,
+            None,
+        ),
         _ => ("platform", None, None, None, None, None),
     }
 }
@@ -1145,6 +1153,33 @@ fn permission_block_from_legacy_scope(
             object_id: None,
             group_id: Some(parse_group_id(scope_ref)?),
         }),
+        ScopeKind::Owner => {
+            let (object_kind, object_type) = match scope_ref {
+                None => (None, None),
+                Some("resource") => (Some("resource".to_string()), None),
+                Some(raw) => {
+                    let (kind, sub) = raw.split_once(':').ok_or_else(|| {
+                        AppError::bad_request(
+                            "owner scope_ref must be 'resource' or 'resource:<kind>'",
+                        )
+                    })?;
+                    if kind != "resource" || sub.is_empty() {
+                        return Err(AppError::bad_request(
+                            "owner scope_ref only supports 'resource' or 'resource:<kind>'",
+                        ));
+                    }
+                    (Some(kind.to_string()), Some(raw.to_string()))
+                }
+            };
+            Ok(PermissionBlockInsert {
+                scope_mode: "owner",
+                tenant_id,
+                object_kind,
+                object_type,
+                object_id: None,
+                group_id: None,
+            })
+        }
     }
 }
 
@@ -1201,6 +1236,25 @@ fn validate_permission_block_shape(block: &CreateRolePermissionBlock) -> Result<
                 )),
             }
         }
+        "owner" => {
+            if block.object_id.is_some() || block.group_id.is_some() {
+                return Err(AppError::bad_request(
+                    "owner permission block cannot include objectId or groupId",
+                ));
+            }
+            match (block.object_kind.as_deref(), block.object_type.as_deref()) {
+                (None, None) | (Some("resource"), None) => Ok(()),
+                (Some("resource"), Some(object_type))
+                    if object_type.starts_with("resource:")
+                        && object_type.len() > "resource:".len() =>
+                {
+                    Ok(())
+                }
+                _ => Err(AppError::bad_request(
+                    "owner permission block only supports objectKind='resource' and optional 'resource:<kind>' objectType",
+                )),
+            }
+        }
         other => Err(AppError::bad_request(format!(
             "unsupported permission block appliesTo '{other}'"
         ))),
@@ -1246,6 +1300,13 @@ async fn permission_block_target(
                 object_type: None,
             }))
         }
+        "owner" => Ok(Some(CapabilityValidationTarget {
+            object_kind: block
+                .object_kind
+                .clone()
+                .unwrap_or_else(|| "resource".to_string()),
+            object_type: block.object_type.clone(),
+        })),
         _ => Ok(None),
     }
 }
@@ -1520,6 +1581,31 @@ async fn permission_block_input_target_on_connection(
                 object_type: None,
             }))
         }
+        "owner" => {
+            if req.object_id.is_some() || req.group_id.is_some() {
+                return Err(AppError::bad_request(
+                    "owner permission block cannot include objectId or groupId",
+                ));
+            }
+            match (req.object_kind.as_deref(), req.object_type.as_deref()) {
+                (None, None) | (Some("resource"), None) => Ok(Some(CapabilityValidationTarget {
+                    object_kind: "resource".to_string(),
+                    object_type: None,
+                })),
+                (Some("resource"), Some(object_type))
+                    if object_type.starts_with("resource:")
+                        && object_type.len() > "resource:".len() =>
+                {
+                    Ok(Some(CapabilityValidationTarget {
+                        object_kind: "resource".to_string(),
+                        object_type: Some(object_type.to_string()),
+                    }))
+                }
+                _ => Err(AppError::bad_request(
+                    "owner permission block only supports objectKind='resource' and optional 'resource:<kind>' objectType",
+                )),
+            }
+        }
         other => Err(AppError::bad_request(format!(
             "unsupported permission block scopeMode '{other}'"
         ))),
@@ -1685,7 +1771,7 @@ async fn validate_composite_children(
 fn parse_scope_kind_text(value: &str) -> Result<ScopeKind, AppError> {
     serde_json::from_value(serde_json::Value::String(value.to_string())).map_err(|_| {
         AppError::bad_request(format!(
-            "invalid scope_kind '{value}' (expected one of platform, tenant, object_kind, object_type, object, group_object_type, group_tree_object_type, group_child_kind, group_descendant_kind)"
+            "invalid scope_kind '{value}' (expected one of platform, tenant, object_kind, object_type, object, owner, group_object_type, group_tree_object_type, group_child_kind, group_descendant_kind)"
         ))
     })
 }
@@ -1734,6 +1820,13 @@ async fn validate_role_scope(
                 .map(|_| ())
                 .map_err(|_| AppError::bad_request("object scope_ref must be a UUID"))
         }
+        ScopeKind::Owner => match scope_ref {
+            None | Some("resource") => Ok(()),
+            Some(r) if r.starts_with("resource:") && r.len() > "resource:".len() => Ok(()),
+            Some(_) => Err(AppError::bad_request(
+                "owner scope_ref must be omitted, 'resource', or 'resource:<kind>'",
+            )),
+        },
         ScopeKind::GroupObjectType
         | ScopeKind::GroupTreeObjectType
         | ScopeKind::GroupChildKind
@@ -1758,7 +1851,8 @@ async fn validate_role_scope(
                 | ScopeKind::Tenant
                 | ScopeKind::ObjectKind
                 | ScopeKind::ObjectType
-                | ScopeKind::Object => {}
+                | ScopeKind::Object
+                | ScopeKind::Owner => {}
             }
             let group_tenant_id: Option<Uuid> =
                 storage::objects::group_tenant_optional(pool, &group_id)
@@ -1862,6 +1956,24 @@ async fn role_scope_capability_target(
             Ok(Some(CapabilityValidationTarget {
                 object_kind: "group".to_string(),
                 object_type: None,
+            }))
+        }
+        ScopeKind::Owner => {
+            let object_type = match scope_ref {
+                None | Some("resource") => None,
+                Some(r) => {
+                    let (object_kind, object_type) = parse_namespaced_object_type(Some(r))?;
+                    if object_kind != "resource" {
+                        return Err(AppError::bad_request(
+                            "owner scope_ref only supports 'resource' or 'resource:<kind>'",
+                        ));
+                    }
+                    Some(object_type)
+                }
+            };
+            Ok(Some(CapabilityValidationTarget {
+                object_kind: "resource".to_string(),
+                object_type,
             }))
         }
     }
@@ -4044,6 +4156,7 @@ fn ceiling_covers_tenant(
                 ScopeKind::ObjectKind => entry.scope_ref.as_deref() == Some(object_kind),
                 ScopeKind::ObjectType
                 | ScopeKind::Object
+                | ScopeKind::Owner
                 | ScopeKind::GroupObjectType
                 | ScopeKind::GroupTreeObjectType
                 | ScopeKind::GroupChildKind
@@ -4093,6 +4206,7 @@ pub(crate) struct AuthzObjectRecord {
     pub(crate) kind: String,
     pub(crate) name: Option<String>,
     pub(crate) tenant_id: Option<Uuid>,
+    pub(crate) owner_id: Option<Uuid>,
     pub(crate) attributes: Value,
     /// Every object group the object belongs to. Object group membership is
     /// many-to-many, so this is loaded as an aggregate on the object's own row —

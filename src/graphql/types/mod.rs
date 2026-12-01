@@ -162,6 +162,7 @@ pub enum GqlScopeKind {
     GroupTreeObjectType,
     GroupChildKind,
     GroupDescendantKind,
+    Owner,
 }
 
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
@@ -3215,6 +3216,7 @@ impl From<GqlScopeKind> for ScopeKind {
             GqlScopeKind::GroupTreeObjectType => ScopeKind::GroupTreeObjectType,
             GqlScopeKind::GroupChildKind => ScopeKind::GroupChildKind,
             GqlScopeKind::GroupDescendantKind => ScopeKind::GroupDescendantKind,
+            GqlScopeKind::Owner => ScopeKind::Owner,
         }
     }
 }
@@ -3231,6 +3233,7 @@ impl From<&ScopeKind> for GqlScopeKind {
             ScopeKind::GroupTreeObjectType => GqlScopeKind::GroupTreeObjectType,
             ScopeKind::GroupChildKind => GqlScopeKind::GroupChildKind,
             ScopeKind::GroupDescendantKind => GqlScopeKind::GroupDescendantKind,
+            ScopeKind::Owner => GqlScopeKind::Owner,
         }
     }
 }

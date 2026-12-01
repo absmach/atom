@@ -11,9 +11,9 @@ use std::{ops::Range, sync::Arc};
 
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
-use futures_util::{StreamExt, TryStreamExt};
+use futures_util::{stream::FuturesUnordered, StreamExt, TryStreamExt};
 use object_store::{
-    path::Path, GetOptions, GetRange, ObjectStore, ObjectStoreExt, PutPayload, WriteMultipart,
+    path::Path, GetOptions, GetRange, MultipartUpload, ObjectStore, ObjectStoreExt, PutPayload,
 };
 
 use super::{BlobError, BlobKey, BlobMeta, BlobStore, ByteStream, PutMeta};
@@ -36,14 +36,20 @@ impl ObjectStoreBlobStore {
 }
 
 /// Builds the adapter for `ATOM_STORAGE_BACKEND=<backend>`.
-pub fn from_env(backend: &str) -> anyhow::Result<Arc<dyn BlobStore>> {
+pub async fn from_env(backend: &str) -> anyhow::Result<Arc<dyn BlobStore>> {
     let adapter = match backend {
         "local" => {
             let path = required("ATOM_STORAGE_LOCAL_PATH")?;
-            std::fs::create_dir_all(&path)
+            tokio::fs::create_dir_all(&path)
+                .await
                 .map_err(|err| anyhow::anyhow!("ATOM_STORAGE_LOCAL_PATH {path}: {err}"))?;
-            let store = object_store::local::LocalFileSystem::new_with_prefix(&path)
-                .map_err(|err| anyhow::anyhow!("ATOM_STORAGE_LOCAL_PATH {path}: {err}"))?;
+            let store_path = path.clone();
+            let store = tokio::task::spawn_blocking(move || {
+                object_store::local::LocalFileSystem::new_with_prefix(&store_path)
+            })
+            .await
+            .map_err(|err| anyhow::anyhow!("ATOM_STORAGE_LOCAL_PATH {path}: {err}"))?
+            .map_err(|err| anyhow::anyhow!("ATOM_STORAGE_LOCAL_PATH {path}: {err}"))?;
             ObjectStoreBlobStore::new("local", Arc::new(store))
         }
         #[cfg(feature = "storage-s3")]
@@ -149,6 +155,129 @@ fn meta(key: &BlobKey, object: &object_store::ObjectMeta) -> BlobMeta {
     }
 }
 
+struct MultipartAbortGuard {
+    upload: Option<Box<dyn MultipartUpload>>,
+}
+
+impl MultipartAbortGuard {
+    fn new(upload: Box<dyn MultipartUpload>) -> Self {
+        Self {
+            upload: Some(upload),
+        }
+    }
+
+    fn as_mut(&mut self) -> &mut dyn MultipartUpload {
+        self.upload
+            .as_deref_mut()
+            .expect("multipart upload already finalized")
+    }
+
+    fn disarm(&mut self) {
+        self.upload = None;
+    }
+
+    async fn abort(&mut self) {
+        if let Some(mut upload) = self.upload.take() {
+            let _ = upload.abort().await;
+        }
+    }
+}
+
+impl Drop for MultipartAbortGuard {
+    fn drop(&mut self) {
+        if let Some(mut upload) = self.upload.take() {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    let _ = upload.abort().await;
+                });
+            }
+        }
+    }
+}
+
+async fn put_multipart_with_upload(
+    key: &BlobKey,
+    upload: Box<dyn MultipartUpload>,
+    mut buf: BytesMut,
+    mut body: ByteStream,
+) -> Result<BlobMeta, BlobError> {
+    let mut guard = MultipartAbortGuard::new(upload);
+    let mut in_flight = FuturesUnordered::new();
+    let mut size = buf.len() as u64;
+
+    while buf.len() >= PART_BYTES {
+        while in_flight.len() >= PARTS_IN_FLIGHT {
+            if let Some(Err(err)) = in_flight.next().await {
+                drop(in_flight);
+                guard.abort().await;
+                return Err(backend(err));
+            }
+        }
+        let part = buf.split_to(PART_BYTES).freeze();
+        in_flight.push(guard.as_mut().put_part(PutPayload::from(part)));
+    }
+
+    while let Some(chunk) = body.next().await {
+        let chunk: Bytes = match chunk {
+            Ok(chunk) => chunk,
+            Err(err) => {
+                // Abort so no partial object is ever completed.
+                drop(in_flight);
+                guard.abort().await;
+                return Err(err);
+            }
+        };
+        size += chunk.len() as u64;
+        buf.extend_from_slice(&chunk);
+        while buf.len() >= PART_BYTES {
+            while in_flight.len() >= PARTS_IN_FLIGHT {
+                if let Some(Err(err)) = in_flight.next().await {
+                    drop(in_flight);
+                    guard.abort().await;
+                    return Err(backend(err));
+                }
+            }
+            let part = buf.split_to(PART_BYTES).freeze();
+            in_flight.push(guard.as_mut().put_part(PutPayload::from(part)));
+        }
+    }
+
+    if !buf.is_empty() {
+        while in_flight.len() >= PARTS_IN_FLIGHT {
+            if let Some(Err(err)) = in_flight.next().await {
+                drop(in_flight);
+                guard.abort().await;
+                return Err(backend(err));
+            }
+        }
+        let part = buf.freeze();
+        in_flight.push(guard.as_mut().put_part(PutPayload::from(part)));
+    }
+
+    while let Some(res) = in_flight.next().await {
+        if let Err(err) = res {
+            drop(in_flight);
+            guard.abort().await;
+            return Err(backend(err));
+        }
+    }
+
+    match guard.as_mut().complete().await {
+        Ok(_) => {
+            guard.disarm();
+            Ok(BlobMeta {
+                key: key.clone(),
+                size,
+                last_modified: None,
+            })
+        }
+        Err(err) => {
+            guard.abort().await;
+            Err(backend(err))
+        }
+    }
+}
+
 #[async_trait]
 impl BlobStore for ObjectStoreBlobStore {
     fn name(&self) -> &'static str {
@@ -190,32 +319,7 @@ impl BlobStore for ObjectStoreBlobStore {
         }
 
         let upload = self.store.put_multipart(&location).await.map_err(backend)?;
-        let mut writer = WriteMultipart::new_with_chunk_size(upload, PART_BYTES);
-        let mut size = head.len() as u64;
-        writer.write(&head);
-        drop(head);
-        while let Some(chunk) = body.next().await {
-            let chunk: Bytes = match chunk {
-                Ok(chunk) => chunk,
-                Err(err) => {
-                    // Abort so no partial object is ever completed.
-                    let _ = writer.abort().await;
-                    return Err(err);
-                }
-            };
-            if let Err(err) = writer.wait_for_capacity(PARTS_IN_FLIGHT).await {
-                let _ = writer.abort().await;
-                return Err(backend(err));
-            }
-            size += chunk.len() as u64;
-            writer.write(&chunk);
-        }
-        writer.finish().await.map_err(backend)?;
-        Ok(BlobMeta {
-            key: key.clone(),
-            size,
-            last_modified: None,
-        })
+        put_multipart_with_upload(key, upload, head, body).await
     }
 
     async fn get(
@@ -275,6 +379,114 @@ impl BlobStore for ObjectStoreBlobStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Notify;
+
+    #[derive(Debug)]
+    struct MockMultipartUpload {
+        fail_complete: bool,
+        aborted: Arc<AtomicUsize>,
+        abort_notify: Arc<Notify>,
+    }
+
+    #[async_trait]
+    impl MultipartUpload for MockMultipartUpload {
+        fn put_part(&mut self, _data: PutPayload) -> object_store::UploadPart {
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        async fn complete(&mut self) -> object_store::Result<object_store::PutResult> {
+            if self.fail_complete {
+                return Err(object_store::Error::Generic {
+                    store: "mock",
+                    source: "mock complete failure".into(),
+                });
+            }
+            unreachable!("mock complete should only be reached when fail_complete is true")
+        }
+
+        async fn abort(&mut self) -> object_store::Result<()> {
+            self.aborted.fetch_add(1, Ordering::SeqCst);
+            self.abort_notify.notify_one();
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn multipart_upload_aborts_when_complete_fails() {
+        let key = BlobKey::parse("files/multipart-complete-fail").unwrap();
+        let aborted = Arc::new(AtomicUsize::new(0));
+        let abort_notify = Arc::new(Notify::new());
+        let upload = Box::new(MockMultipartUpload {
+            fail_complete: true,
+            aborted: Arc::clone(&aborted),
+            abort_notify,
+        });
+        let head = BytesMut::from(&vec![1u8; PART_BYTES][..]);
+        let body: ByteStream = Box::pin(futures_util::stream::once(std::future::ready(Ok(
+            Bytes::from_static(b"tail"),
+        ))));
+
+        let err = put_multipart_with_upload(&key, upload, head, body)
+            .await
+            .expect_err("complete failure should fail put");
+        assert!(matches!(err, BlobError::Backend(_)), "unexpected {err:?}");
+        assert_eq!(aborted.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn multipart_upload_aborts_when_body_stream_errors() {
+        let key = BlobKey::parse("files/multipart-body-error").unwrap();
+        let aborted = Arc::new(AtomicUsize::new(0));
+        let abort_notify = Arc::new(Notify::new());
+        let upload = Box::new(MockMultipartUpload {
+            fail_complete: false,
+            aborted: Arc::clone(&aborted),
+            abort_notify,
+        });
+        let head = BytesMut::from(&vec![2u8; PART_BYTES][..]);
+        let body: ByteStream = Box::pin(futures_util::stream::once(std::future::ready(Err(
+            BlobError::Body("stream interrupted".into()),
+        ))));
+
+        let err = put_multipart_with_upload(&key, upload, head, body)
+            .await
+            .expect_err("body error should fail put");
+        assert!(matches!(err, BlobError::Body(_)), "unexpected {err:?}");
+        assert_eq!(aborted.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn multipart_upload_aborts_when_future_is_dropped() {
+        let key = BlobKey::parse("files/multipart-drop").unwrap();
+        let aborted = Arc::new(AtomicUsize::new(0));
+        let abort_notify = Arc::new(Notify::new());
+        let upload = Box::new(MockMultipartUpload {
+            fail_complete: false,
+            aborted: Arc::clone(&aborted),
+            abort_notify: Arc::clone(&abort_notify),
+        });
+        let head = BytesMut::from(&vec![3u8; PART_BYTES][..]);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let body: ByteStream = Box::pin(futures_util::stream::once(async move {
+            let _ = started_tx.send(());
+            std::future::pending::<Result<Bytes, BlobError>>().await
+        }));
+
+        {
+            let fut = put_multipart_with_upload(&key, upload, head, body);
+            tokio::pin!(fut);
+            tokio::select! {
+                res = &mut fut => panic!("upload should remain pending, got {res:?}"),
+                res = started_rx => res.expect("stream should start"),
+            }
+        }
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), abort_notify.notified())
+            .await
+            .expect("dropping multipart upload future must spawn abort");
+        assert_eq!(aborted.load(Ordering::SeqCst), 1);
+    }
 
     #[tokio::test]
     async fn the_local_adapter_passes_the_conformance_suite() {
@@ -311,7 +523,7 @@ mod tests {
             return;
         };
         std::env::set_var("ATOM_STORAGE_S3_BUCKET", bucket);
-        let store = from_env("s3").expect("configure s3");
+        let store = from_env("s3").await.expect("configure s3");
         super::super::conformance::run(store.as_ref()).await;
     }
 }

@@ -88,7 +88,14 @@ pub(super) async fn invitation_for_invitee(
                       WHERE ee.entity_id = $2 AND lower(ee.email) = lower(ti.invitee_email)
                         AND ee.verified_at IS NOT NULL AND ee.deleted_at IS NULL
                   ))
-           ORDER BY ti.created_at DESC
+           ORDER BY CASE
+                        WHEN ti.accepted_at IS NULL
+                         AND ti.rejected_at IS NULL
+                         AND ti.revoked_at IS NULL
+                        THEN 0 ELSE 1
+                    END ASC,
+                    ti.created_at DESC,
+                    ti.id DESC
            LIMIT 1"#,
     )
     .bind(tenant_id)
@@ -543,50 +550,88 @@ pub(super) async fn tenant_invitations(
            LIMIT $2 OFFSET $3"#).bind(tenant_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
 }
 
-/// Runs the update-or-insert and final projection inside one SQLite write
-/// transaction; the returned invitation is loaded before committing.
+pub(super) async fn is_active_tenant_member(
+    conn: &mut sqlx::SqliteConnection,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM tenant_memberships
+               WHERE tenant_id = $1
+                 AND entity_id = $2
+                 AND status = 'active'
+           )"#,
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+pub(super) async fn matching_invitations(
+    conn: &mut sqlx::SqliteConnection,
+    tenant_id: Uuid,
+    invitee_user_id: Option<Uuid>,
+    email: Option<&str>,
+) -> Result<Vec<InvitationRecord>, sqlx::Error> {
+    sqlx::query_as::<_, InvitationRecord>(
+        r#"SELECT id, tenant_id, invitee_user_id, invitee_email, role_id,
+                  secret_hash, expires_at, accepted_at, rejected_at, revoked_at
+           FROM tenant_invitations
+           WHERE tenant_id = $1
+             AND (($2 IS NOT NULL AND invitee_user_id = $2)
+                  OR ($3 IS NOT NULL AND lower(invitee_email) = lower($3)))
+           ORDER BY created_at DESC, id ASC"#,
+    )
+    .bind(tenant_id)
+    .bind(invitee_user_id)
+    .bind(email)
+    .fetch_all(&mut *conn)
+    .await
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn upsert_invitation(
-    pool: &sqlx::SqlitePool,
+pub(super) async fn resend_invitation(
+    conn: &mut sqlx::SqliteConnection,
+    invitation_id: Uuid,
     tenant_id: Uuid,
     invitee_user_id: Option<Uuid>,
     email: Option<String>,
     invited_by: Uuid,
-    req_role_id: Option<Uuid>,
+    role_id: Option<Uuid>,
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<TenantInvitation, sqlx::Error> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let updated = update_invitation(
-        &mut tx,
-        tenant_id,
-        invitee_user_id,
-        email.clone(),
-        invited_by,
-        req_role_id,
-        token_hash.clone(),
-        expires_at,
+    let updated_id = sqlx::query_scalar::<_, Uuid>(
+        r#"UPDATE tenant_invitations
+           SET invitee_user_id = COALESCE($3, invitee_user_id),
+               invitee_email = COALESCE($4, invitee_email),
+               invited_by = $5,
+               role_id = $6,
+               secret_hash = $7,
+               expires_at = $8,
+               updated_at = now()
+           WHERE id = $1
+             AND tenant_id = $2
+             AND accepted_at IS NULL
+             AND rejected_at IS NULL
+             AND revoked_at IS NULL
+           RETURNING id"#,
     )
+    .bind(invitation_id)
+    .bind(tenant_id)
+    .bind(invitee_user_id)
+    .bind(email)
+    .bind(invited_by)
+    .bind(role_id)
+    .bind(token_hash)
+    .bind(expires_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+    .fetch_one(&mut *conn)
     .await?;
-    let id = match updated {
-        Some(id) => id,
-        None => {
-            insert_invitation(
-                &mut tx,
-                tenant_id,
-                invitee_user_id,
-                email,
-                invited_by,
-                req_role_id,
-                token_hash,
-                expires_at,
-            )
-            .await?
-        }
-    };
-    let invitation = sqlx::query_as::<_, TenantInvitation>(&format!("SELECT {INVITATION_COLS} FROM tenant_invitations ti LEFT JOIN roles r ON r.id = ti.role_id LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL WHERE ti.id = $1")).bind(id).fetch_one(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(invitation)
+
+    fetch_invitation(&mut *conn, updated_id).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -599,8 +644,8 @@ pub(super) async fn insert_invitation(
     role_id: Option<Uuid>,
     token_hash: String,
     expires_at: DateTime<Utc>,
-) -> Result<Uuid, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(
+) -> Result<TenantInvitation, sqlx::Error> {
+    let id = sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO tenant_invitations
                        (tenant_id, invitee_user_id, invitee_email, invited_by, role_id,
                         secret_hash, expires_at, rejected_at, revoked_at, updated_at)
@@ -615,46 +660,24 @@ pub(super) async fn insert_invitation(
     .bind(token_hash)
     .bind(expires_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
     .fetch_one(&mut *conn)
-    .await
+    .await?;
+
+    fetch_invitation(&mut *conn, id).await
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn update_invitation(
+async fn fetch_invitation(
     conn: &mut sqlx::SqliteConnection,
-    tenant_id: Uuid,
-    invitee_user_id: Option<Uuid>,
-    email: Option<String>,
-    invited_by: Uuid,
-    role_id: Option<Uuid>,
-    token_hash: String,
-    expires_at: DateTime<Utc>,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(
-        r#"UPDATE tenant_invitations
-           SET invitee_user_id = COALESCE($2, invitee_user_id),
-               invitee_email = COALESCE($3, invitee_email),
-               invited_by = $4,
-               role_id = $5,
-               secret_hash = $6,
-               expires_at = $7,
-               rejected_at = NULL,
-               revoked_at = NULL,
-               accepted_at = NULL,
-               accepted_by = NULL,
-               updated_at = now()
-           WHERE tenant_id = $1
-             AND (($2 IS NOT NULL AND invitee_user_id = $2)
-                  OR ($3 IS NOT NULL AND lower(invitee_email) = lower($3)))
-           RETURNING id"#,
-    )
-    .bind(tenant_id)
-    .bind(invitee_user_id)
-    .bind(email)
-    .bind(invited_by)
-    .bind(role_id)
-    .bind(token_hash)
-    .bind(expires_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
-    .fetch_optional(&mut *conn)
+    id: Uuid,
+) -> Result<TenantInvitation, sqlx::Error> {
+    sqlx::query_as::<_, TenantInvitation>(&format!(
+        "SELECT {INVITATION_COLS} \
+         FROM tenant_invitations ti \
+         LEFT JOIN roles r ON r.id = ti.role_id \
+         LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL \
+         WHERE ti.id = $1"
+    ))
+    .bind(id)
+    .fetch_one(&mut *conn)
     .await
 }
 

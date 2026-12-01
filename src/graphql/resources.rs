@@ -215,15 +215,19 @@ impl ResourceMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_optional_id(input.tenant_id, "tenantId")?;
-        let id = parse_optional_id(input.id, "id")?;
+        let id = parse_optional_id(input.id, "id")?.unwrap_or_else(uuid::Uuid::new_v4);
         let profile_id = parse_optional_id(input.profile_id, "profileId")?;
         let profile_version_id = parse_optional_id(input.profile_version_id, "profileVersionId")?;
-        let owner_id = parse_optional_id(input.owner_id, "ownerId")?;
+        let requested_owner_id = parse_optional_id(input.owner_id, "ownerId")?;
+        let attrs = match input.attributes {
+            Some(value) if !value.is_null() => value,
+            _ => serde_json::json!({}),
+        };
         let meta = audit::AuditMeta {
             actor_entity_id: Some(auth.entity_id),
             tenant_id,
             target_kind: "resource",
-            target_id: id,
+            target_id: Some(id),
             event: "resource.create",
         };
         let details = serde_json::json!({
@@ -233,30 +237,114 @@ impl ResourceMutation {
         });
 
         let result = async {
-            crate::auth::require_any_capability(
+            let trimmed_kind = input
+                .kind
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .map(ToOwned::to_owned);
+            let effective_kind = match trimmed_kind {
+                Some(k) => Some(k),
+                None => match profile_id {
+                    Some(pid) => {
+                        match crate::identity::profile_repo::get_profile(state.pool(), pid).await {
+                            Ok(profile)
+                                if profile.object_kind == "resource"
+                                    && profile.status == "active"
+                                    && (profile.tenant_id.is_none()
+                                        || profile.tenant_id == tenant_id) =>
+                            {
+                                Some(profile.kind)
+                            }
+                            Ok(_) | Err(AppError::NotFound(_)) => None,
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    None => None,
+                },
+            };
+
+            let is_tenant_admin = crate::auth::has_capability_in_scope(
                 state.pool(),
                 &auth,
-                &[
-                    ("manage", scope_for_tenant(tenant_id)),
-                    ("write", scope_for_tenant(tenant_id)),
-                ],
+                "manage",
+                scope_for_tenant(tenant_id),
             )
             .await?;
+            let effective_owner_id = match requested_owner_id {
+                Some(explicit) => Some(explicit),
+                None if is_tenant_admin => None,
+                None => Some(auth.entity_id),
+            };
+
+            if let Some(explicit_owner) = requested_owner_id {
+                if explicit_owner != auth.entity_id {
+                    let mut owner_scopes = vec![
+                        ("manage", scope_for_tenant(tenant_id)),
+                        ("write", scope_for_tenant(tenant_id)),
+                    ];
+                    if let Some(ref kind) = effective_kind {
+                        owner_scopes.push((
+                            "manage",
+                            crate::auth::scope_for_resource_type(tenant_id, kind),
+                        ));
+                        owner_scopes.push((
+                            "write",
+                            crate::auth::scope_for_resource_type(tenant_id, kind),
+                        ));
+                    }
+                    crate::auth::require_any_capability(state.pool(), &auth, &owner_scopes).await?;
+                }
+            }
+
+            if let Some(ref kind) = effective_kind {
+                let allowed = engine::allows_any_candidate(
+                    state.pool(),
+                    &auth,
+                    auth.entity_id,
+                    engine::ProtectedObject {
+                        id,
+                        coarse_kind: "resource".to_string(),
+                        kind: kind.clone(),
+                        name: input.name.clone(),
+                        tenant_id,
+                        owner_id: effective_owner_id,
+                        attributes: attrs.clone(),
+                        parent_group_ids: Vec::new(),
+                        ancestor_group_ids: Vec::new(),
+                    },
+                    &["manage", "write", "create"],
+                )
+                .await?;
+                if !allowed {
+                    return Err(AppError::Forbidden);
+                }
+            } else {
+                crate::auth::require_any_capability(
+                    state.pool(),
+                    &auth,
+                    &[
+                        ("manage", scope_for_tenant(tenant_id)),
+                        ("write", scope_for_tenant(tenant_id)),
+                    ],
+                )
+                .await?;
+            }
 
             resource_repo::create_resource_with_audit(
                 state.pool(),
                 state.config.events.enabled(),
                 Some(auth.entity_id),
                 CreateResource {
-                    id,
+                    id: Some(id),
                     kind: input.kind.unwrap_or_default(),
                     profile_id,
                     profile_version_id,
                     name: input.name,
                     alias: input.alias,
                     tenant_id,
-                    owner_id,
-                    attributes: input.attributes.unwrap_or(serde_json::Value::Null),
+                    owner_id: effective_owner_id,
+                    attributes: attrs,
                 },
             )
             .await

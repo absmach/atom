@@ -263,7 +263,7 @@ pub async fn upload(
     require_any_capability(
         state.pool(),
         auth,
-        &[("manage", tenant_scope), ("write", tenant_scope)],
+        &[("manage", tenant_scope.clone()), ("write", tenant_scope)],
     )
     .await?;
 
@@ -385,7 +385,7 @@ pub async fn replace(
         },
     )
     .await?;
-    resource_repo::touch_resource_in_tx(&mut tx, id).await?;
+    let resource = resource_repo::touch_and_fetch_resource_in_tx(&mut tx, id).await?;
 
     let mut details = file_details(&file);
     details["updated_fields"] = serde_json::json!(["content"]);
@@ -399,7 +399,6 @@ pub async fn replace(
         details,
     };
     audit::commit_with_audit(state.pool(), tx, state.config.events.enabled(), &event).await?;
-    let resource = resource_repo::get_resource(state.pool(), id).await?;
     Ok((resource, file))
 }
 

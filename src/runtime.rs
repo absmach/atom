@@ -81,7 +81,9 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     let callout_service = callout::CalloutService::build(callouts_config).await?;
     // Storage is built and checked before serving so a misconfigured or
     // unreachable backend fails startup, not the first upload.
-    let storage = crate::storage::build(&cfg.storage).context("configure file storage")?;
+    let storage = crate::storage::build(&cfg.storage)
+        .await
+        .context("configure file storage")?;
     storage
         .check_writable()
         .await

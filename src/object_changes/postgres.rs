@@ -126,23 +126,41 @@ pub(super) async fn insert_object(
     tx: &mut PgConnection,
     new: NewObject<'_>,
 ) -> Result<ObjectRow, AppError> {
-    sqlx::query_as::<_, ObjectRow>(&format!(
-        "INSERT INTO {}(id,kind,profile_id,profile_version_id,name,alias,tenant_id,attributes) \
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING {}",
-        new.object_kind.table(),
-        object_columns(new.object_kind)
-    ))
-    .bind(new.id)
-    .bind(new.kind)
-    .bind(new.profile_id)
-    .bind(new.profile_version_id)
-    .bind(new.name)
-    .bind(new.alias)
-    .bind(new.tenant_id)
-    .bind(new.attributes)
-    .fetch_one(tx)
-    .await
-    .map_err(db_err)
+    match new.object_kind {
+        ObjectKind::Entity => sqlx::query_as::<_, ObjectRow>(&format!(
+            "INSERT INTO entities(id,kind,profile_id,profile_version_id,name,alias,tenant_id,attributes) \
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING {}",
+            object_columns(ObjectKind::Entity)
+        ))
+        .bind(new.id)
+        .bind(new.kind)
+        .bind(new.profile_id)
+        .bind(new.profile_version_id)
+        .bind(new.name)
+        .bind(new.alias)
+        .bind(new.tenant_id)
+        .bind(new.attributes)
+        .fetch_one(tx)
+        .await
+        .map_err(db_err),
+        ObjectKind::Resource => sqlx::query_as::<_, ObjectRow>(&format!(
+            "INSERT INTO resources(id,kind,profile_id,profile_version_id,name,alias,tenant_id,owner_id,attributes) \
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING {}",
+            object_columns(ObjectKind::Resource)
+        ))
+        .bind(new.id)
+        .bind(new.kind)
+        .bind(new.profile_id)
+        .bind(new.profile_version_id)
+        .bind(new.name)
+        .bind(new.alias)
+        .bind(new.tenant_id)
+        .bind(new.owner_id)
+        .bind(new.attributes)
+        .fetch_one(tx)
+        .await
+        .map_err(db_err),
+    }
 }
 
 pub(super) async fn update_attributes(

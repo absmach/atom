@@ -1021,7 +1021,7 @@ fn check_allowed_origin(origin: &str, allowed_origins: &[String]) -> Result<(), 
 
 /// Scope an authorisation gate evaluates against. M4 introduces tenant and
 /// object-scoped gates so endpoints can check the protected object they mutate.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     /// Platform layer (the top of the hierarchy). Matches a binding with
     /// `scope_kind = 'platform'`.
@@ -1029,6 +1029,15 @@ pub enum Scope {
     /// Tenant layer. Matches a binding with `scope_kind = 'tenant'` and
     /// `scope_ref = <tenant>`, or a `platform` binding (which inherits).
     Tenant(Uuid),
+    /// Collection / object-type layer (e.g. `resource:posts`). Matches a binding
+    /// with `scope_kind = 'object_type'` and `scope_ref = <object_type>`,
+    /// `scope_kind = 'object_kind'` and `scope_ref = <object_kind>`, or
+    /// `tenant` / `platform` bindings.
+    ObjectType {
+        tenant_id: Option<Uuid>,
+        object_kind: String,
+        object_type: String,
+    },
     /// Exact object layer. Matches a binding with `scope_kind = 'object'` and
     /// `scope_ref = <object>`, or a `platform` binding (which inherits).
     Object(Uuid),
@@ -1053,8 +1062,13 @@ pub async fn has_capability_in_scope(
     if !actor_is_active(pool, entity_id).await? {
         return Ok(false);
     }
-    if let Scope::Tenant(tenant_id) = scope {
-        if !tenant_is_active(pool, tenant_id).await? {
+    if let Scope::Tenant(tenant_id)
+    | Scope::ObjectType {
+        tenant_id: Some(tenant_id),
+        ..
+    } = &scope
+    {
+        if !tenant_is_active(pool, *tenant_id).await? {
             return Ok(false);
         }
     }
@@ -1062,7 +1076,7 @@ pub async fn has_capability_in_scope(
         return Ok(false);
     };
     let grants = auth.effective_grants(pool).await?;
-    let gate_tenant = gate_tenant_context(pool, scope).await?;
+    let gate_tenant = gate_tenant_context(pool, &scope).await?;
     let scopes = [(scope, gate_tenant)];
     // A scoped access token can never exceed its ceiling, even when the owner's
     // own grants would allow the action.
@@ -1075,11 +1089,12 @@ pub async fn has_capability_in_scope(
 /// platform gate has no tenant; a tenant gate is that tenant; an object gate is
 /// the object's owning tenant, resolved here exactly as the PDP resolves it.
 /// A missing object and a platform/global object both resolve to `None`.
-async fn gate_tenant_context(pool: &Database, scope: Scope) -> Result<Option<Uuid>, AppError> {
+async fn gate_tenant_context(pool: &Database, scope: &Scope) -> Result<Option<Uuid>, AppError> {
     Ok(match scope {
         Scope::Platform => None,
-        Scope::Tenant(tenant_id) => Some(tenant_id),
-        Scope::Object(object_id) => crate::authz::repo::object_tenant_id_by_id(pool, object_id)
+        Scope::Tenant(tenant_id) => Some(*tenant_id),
+        Scope::ObjectType { tenant_id, .. } => *tenant_id,
+        Scope::Object(object_id) => crate::authz::repo::object_tenant_id_by_id(pool, *object_id)
             .await?
             .flatten(),
     })
@@ -1133,7 +1148,7 @@ fn gate_action_allows(
         // assignment tenant boundary. A tenant-bounded grant only applies to that
         // tenant's objects, matching the PDP.
         let applies = scopes.iter().any(|(scope, gate_tenant)| {
-            gate_scope_satisfied(grant, *scope)
+            gate_scope_satisfied(grant, scope)
                 && grant
                     .tenant_boundary
                     .is_none_or(|boundary| Some(boundary) == *gate_tenant)
@@ -1150,13 +1165,28 @@ fn gate_action_allows(
     allow
 }
 
-fn gate_scope_satisfied(grant: &crate::authz::repo::EffectiveGrant, scope: Scope) -> bool {
+fn gate_scope_satisfied(grant: &crate::authz::repo::EffectiveGrant, scope: &Scope) -> bool {
     match scope {
         Scope::Platform => grant.scope_kind == ScopeKind::Platform,
         Scope::Tenant(tenant_id) => {
             grant.scope_kind == ScopeKind::Platform
                 || (grant.scope_kind == ScopeKind::Tenant
                     && grant.scope_ref.as_deref() == Some(tenant_id.to_string().as_str()))
+        }
+        Scope::ObjectType {
+            tenant_id,
+            object_kind,
+            object_type,
+        } => {
+            grant.scope_kind == ScopeKind::Platform
+                || (grant.scope_kind == ScopeKind::Tenant
+                    && tenant_id.is_some_and(|tid| {
+                        grant.scope_ref.as_deref() == Some(tid.to_string().as_str())
+                    }))
+                || (grant.scope_kind == ScopeKind::ObjectKind
+                    && grant.scope_ref.as_deref() == Some(object_kind.as_str()))
+                || (grant.scope_kind == ScopeKind::ObjectType
+                    && grant.scope_ref.as_deref() == Some(object_type.as_str()))
         }
         Scope::Object(object_id) => {
             grant.scope_kind == ScopeKind::Platform
@@ -1213,7 +1243,12 @@ pub async fn require_any_capability(
         let Some(&action_id) = action_ids.get(*capability_name) else {
             continue;
         };
-        if let Scope::Tenant(tenant_id) = scope {
+        if let Scope::Tenant(tenant_id)
+        | Scope::ObjectType {
+            tenant_id: Some(tenant_id),
+            ..
+        } = scope
+        {
             let active = match tenant_active.get(tenant_id) {
                 Some(&active) => active,
                 None => {
@@ -1230,18 +1265,19 @@ pub async fn require_any_capability(
         let gate_tenant = match scope {
             Scope::Platform => None,
             Scope::Tenant(tenant_id) => Some(*tenant_id),
+            Scope::ObjectType { tenant_id, .. } => *tenant_id,
             Scope::Object(object_id) => match object_tenant.get(object_id) {
                 Some(&tenant) => tenant,
                 None => {
-                    let tenant = gate_tenant_context(pool, *scope).await?;
+                    let tenant = gate_tenant_context(pool, scope).await?;
                     object_tenant.insert(*object_id, tenant);
                     tenant
                 }
             },
         };
         match by_action.iter_mut().find(|(id, _)| *id == action_id) {
-            Some((_, action_scopes)) => action_scopes.push((*scope, gate_tenant)),
-            None => by_action.push((action_id, vec![(*scope, gate_tenant)])),
+            Some((_, action_scopes)) => action_scopes.push((scope.clone(), gate_tenant)),
+            None => by_action.push((action_id, vec![(scope.clone(), gate_tenant)])),
         }
     }
 
@@ -1272,13 +1308,21 @@ pub fn scope_for_tenant(tenant_id: Option<Uuid>) -> Scope {
     }
 }
 
+pub fn scope_for_resource_type(tenant_id: Option<Uuid>, kind: &str) -> Scope {
+    Scope::ObjectType {
+        tenant_id,
+        object_kind: "resource".to_string(),
+        object_type: format!("resource:{kind}"),
+    }
+}
+
 pub async fn require_list_access(
     pool: &Database,
     auth: &AuthContext,
     tenant_id: Option<Uuid>,
 ) -> Result<(), AppError> {
     let scope = scope_for_tenant(tenant_id);
-    require_any_capability(pool, auth, &[("read", scope), ("manage", scope)]).await
+    require_any_capability(pool, auth, &[("read", scope.clone()), ("manage", scope)]).await
 }
 
 pub async fn require_read_access(
@@ -1294,7 +1338,7 @@ pub async fn require_read_access(
         &[
             ("read", Scope::Object(object_id)),
             ("manage", Scope::Object(object_id)),
-            ("read", tenant_scope),
+            ("read", tenant_scope.clone()),
             ("manage", tenant_scope),
         ],
     )
@@ -1307,7 +1351,12 @@ pub async fn require_role_read(
     tenant_id: Option<Uuid>,
 ) -> Result<(), AppError> {
     let scope = scope_for_tenant(tenant_id);
-    require_any_capability(pool, auth, &[("role.manage", scope), ("read", scope)]).await
+    require_any_capability(
+        pool,
+        auth,
+        &[("role.manage", scope.clone()), ("read", scope)],
+    )
+    .await
 }
 
 /// Gate for reading policy records in a tenant (or platform when `tenant_id` is
@@ -1321,7 +1370,11 @@ pub async fn require_policy_read(
     require_any_capability(
         pool,
         auth,
-        &[("policy.manage", scope), ("read", scope), ("manage", scope)],
+        &[
+            ("policy.manage", scope.clone()),
+            ("read", scope.clone()),
+            ("manage", scope),
+        ],
     )
     .await
 }

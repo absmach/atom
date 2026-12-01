@@ -283,7 +283,7 @@ pub(super) async fn load_authz_resource(
     resource_id: Uuid,
 ) -> Result<Option<AuthzObjectRecord>, AppError> {
     sqlx::query_as::<_, AuthzObjectRecord>(
-        r#"SELECT r.id, r.kind, r.name, r.tenant_id, r.attributes,
+        r#"SELECT r.id, r.kind, r.name, r.tenant_id, r.owner_id, r.attributes,
                   COALESCE((SELECT array_agg(grp.group_id)
                             FROM group_resource_parents grp
                             WHERE grp.resource_id = r.id), '{}'::uuid[]) AS parent_group_ids
@@ -301,7 +301,7 @@ pub(super) async fn load_authz_entity_object(
     entity_id: Uuid,
 ) -> Result<Option<AuthzObjectRecord>, AppError> {
     sqlx::query_as::<_, AuthzObjectRecord>(
-        r#"SELECT e.id, e.kind, e.name, e.tenant_id, e.attributes,
+        r#"SELECT e.id, e.kind, e.name, e.tenant_id, NULL::uuid AS owner_id, e.attributes,
                   COALESCE((SELECT array_agg(gep.group_id)
                             FROM group_entity_parents gep
                             WHERE gep.entity_id = e.id), '{}'::uuid[]) AS parent_group_ids
@@ -322,7 +322,8 @@ pub(super) async fn load_authz_group_object(
     // or 1 parent — carried as an array only so every protected object presents
     // the same shape to the scope predicate.
     sqlx::query_as::<_, AuthzObjectRecord>(
-        r#"SELECT g.id, 'group'::text AS kind, g.name, g.tenant_id, g.attributes,
+        r#"SELECT g.id, 'group'::text AS kind, g.name, g.tenant_id, NULL::uuid AS owner_id,
+                  g.attributes,
                   CASE WHEN gh.parent_id IS NULL THEN '{}'::uuid[] ELSE ARRAY[gh.parent_id] END
                       AS parent_group_ids
            FROM groups g
@@ -340,7 +341,7 @@ pub(super) async fn load_authz_credential_object(
     credential_id: Uuid,
 ) -> Result<Option<AuthzObjectRecord>, AppError> {
     sqlx::query_as::<_, AuthzObjectRecord>(
-        r#"SELECT c.id, c.kind, c.identifier AS name, e.tenant_id,
+        r#"SELECT c.id, c.kind, c.identifier AS name, e.tenant_id, NULL::uuid AS owner_id,
                   c.metadata AS attributes, '{}'::uuid[] AS parent_group_ids
            FROM credentials c
            JOIN entities e ON e.id = c.entity_id
@@ -417,7 +418,7 @@ pub(super) async fn load_authz_role_object(
     role_id: Uuid,
 ) -> Result<Option<AuthzObjectRecord>, AppError> {
     sqlx::query_as::<_, AuthzObjectRecord>(
-        r#"SELECT r.id, 'role'::text AS kind, r.name, r.tenant_id,
+        r#"SELECT r.id, 'role'::text AS kind, r.name, r.tenant_id, NULL::uuid AS owner_id,
                   '{}'::jsonb AS attributes, '{}'::uuid[] AS parent_group_ids
            FROM roles r
            JOIN protected_object_ids registry
@@ -438,7 +439,7 @@ pub(super) async fn load_authz_policy_object(
 ) -> Result<Option<AuthzObjectRecord>, AppError> {
     sqlx::query_as::<_, AuthzObjectRecord>(
         r#"SELECT registry.id, 'policy'::text AS kind, NULL::text AS name,
-                  policy.tenant_id, '{}'::jsonb AS attributes,
+                  policy.tenant_id, NULL::uuid AS owner_id, '{}'::jsonb AS attributes,
                   '{}'::uuid[] AS parent_group_ids
            FROM protected_object_ids registry
            JOIN LATERAL (
@@ -464,7 +465,7 @@ pub(super) async fn load_authz_api_endpoint_object(
 ) -> Result<Option<AuthzObjectRecord>, AppError> {
     sqlx::query_as::<_, AuthzObjectRecord>(
         r#"SELECT endpoint.id, 'api_endpoint'::text AS kind, endpoint.name,
-                  endpoint.tenant_id, '{}'::jsonb AS attributes,
+                  endpoint.tenant_id, NULL::uuid AS owner_id, '{}'::jsonb AS attributes,
                   '{}'::uuid[] AS parent_group_ids
            FROM api_endpoints endpoint
            JOIN protected_object_ids registry
@@ -561,7 +562,8 @@ pub(super) async fn authorized_entity_ids(
                          )
                          AND grant_scope_matches(g.scope_kind, g.scope_ref, 'entity', c.sub_kind,
                                                  c.id, c.tenant_id, c.parent_group_ids,
-                                                 COALESCE(ca.ancestors, '{}'::uuid[]))
+                                                 COALESCE(ca.ancestors, '{}'::uuid[]),
+                                                 NULL::uuid, $1)
                    )
                    AND NOT EXISTS (
                        SELECT 1 FROM grants g
@@ -574,7 +576,8 @@ pub(super) async fn authorized_entity_ids(
                          )
                          AND grant_scope_matches(g.scope_kind, g.scope_ref, 'entity', c.sub_kind,
                                                  c.id, c.tenant_id, c.parent_group_ids,
-                                                 COALESCE(ca.ancestors, '{}'::uuid[]))
+                                                 COALESCE(ca.ancestors, '{}'::uuid[]),
+                                                 NULL::uuid, $1)
                    )
                    AND ($12::uuid IS NULL OR EXISTS (
                        SELECT 1 FROM ceiling cl
@@ -586,7 +589,8 @@ pub(super) async fn authorized_entity_ids(
                          )
                          AND grant_scope_matches(cl.scope_kind, cl.scope_ref, 'entity', c.sub_kind,
                                                  c.id, c.tenant_id, c.parent_group_ids,
-                                                 COALESCE(ca.ancestors, '{}'::uuid[]))
+                                                 COALESCE(ca.ancestors, '{}'::uuid[]),
+                                                 NULL::uuid, $1)
                    ))
                )
                SELECT id, COUNT(*) OVER() AS total
@@ -707,7 +711,8 @@ pub(super) async fn authorized_group_ids(
                          )
                          AND grant_scope_matches(g.scope_kind, g.scope_ref, 'group', c.sub_kind,
                                                  c.id, c.tenant_id, c.parent_group_ids,
-                                                 COALESCE(ca.ancestors, '{}'::uuid[]))
+                                                 COALESCE(ca.ancestors, '{}'::uuid[]),
+                                                 NULL::uuid, $1)
                    )
                    AND NOT EXISTS (
                        SELECT 1 FROM grants g
@@ -720,7 +725,8 @@ pub(super) async fn authorized_group_ids(
                          )
                          AND grant_scope_matches(g.scope_kind, g.scope_ref, 'group', c.sub_kind,
                                                  c.id, c.tenant_id, c.parent_group_ids,
-                                                 COALESCE(ca.ancestors, '{}'::uuid[]))
+                                                 COALESCE(ca.ancestors, '{}'::uuid[]),
+                                                 NULL::uuid, $1)
                    )
                    AND ($11::uuid IS NULL OR EXISTS (
                        SELECT 1 FROM ceiling cl
@@ -732,7 +738,8 @@ pub(super) async fn authorized_group_ids(
                          )
                          AND grant_scope_matches(cl.scope_kind, cl.scope_ref, 'group', c.sub_kind,
                                                  c.id, c.tenant_id, c.parent_group_ids,
-                                                 COALESCE(ca.ancestors, '{}'::uuid[]))
+                                                 COALESCE(ca.ancestors, '{}'::uuid[]),
+                                                 NULL::uuid, $1)
                    ))
                )
                SELECT id, COUNT(*) OVER() AS total
@@ -824,7 +831,7 @@ pub(super) async fn authorized_resource_rows(
                    WHERE a.name = $2 AND aa.object_kind = 'resource'
                ),
                candidates AS (
-                   SELECT r.id, r.kind AS sub_kind, r.tenant_id, r.created_at, r.updated_at,
+                   SELECT r.id, r.kind AS sub_kind, r.tenant_id, r.owner_id, r.created_at, r.updated_at,
                           r.name, r.attributes,
                           COALESCE((SELECT array_agg(grp.group_id)
                                     FROM group_resource_parents grp
@@ -871,7 +878,8 @@ pub(super) async fn authorized_resource_rows(
                          )
                          AND grant_scope_matches(g.scope_kind, g.scope_ref, 'resource', c.sub_kind,
                                                  c.id, c.tenant_id, c.parent_group_ids,
-                                                 COALESCE(ca.ancestors, '{}'::uuid[]))
+                                                 COALESCE(ca.ancestors, '{}'::uuid[]),
+                                                 c.owner_id, $1)
                    )
                    AND NOT EXISTS (
                        SELECT 1 FROM grants g
@@ -884,7 +892,8 @@ pub(super) async fn authorized_resource_rows(
                          )
                          AND grant_scope_matches(g.scope_kind, g.scope_ref, 'resource', c.sub_kind,
                                                  c.id, c.tenant_id, c.parent_group_ids,
-                                                 COALESCE(ca.ancestors, '{}'::uuid[]))
+                                                 COALESCE(ca.ancestors, '{}'::uuid[]),
+                                                 c.owner_id, $1)
                    )
                    AND ($11::uuid IS NULL OR EXISTS (
                        SELECT 1 FROM ceiling cl
@@ -896,7 +905,8 @@ pub(super) async fn authorized_resource_rows(
                          )
                          AND grant_scope_matches(cl.scope_kind, cl.scope_ref, 'resource', c.sub_kind,
                                                  c.id, c.tenant_id, c.parent_group_ids,
-                                                 COALESCE(ca.ancestors, '{}'::uuid[]))
+                                                 COALESCE(ca.ancestors, '{}'::uuid[]),
+                                                 c.owner_id, $1)
                    ))
                )
                __SELECT__"#
@@ -1027,7 +1037,7 @@ pub(super) async fn authorize_flat_candidate_query(
                          AND grant_scope_matches(
                                effective_grant.scope_kind, effective_grant.scope_ref, $3, $3,
                                candidate.id, candidate.tenant_id,
-                               '{}'::uuid[], '{}'::uuid[])
+                               '{}'::uuid[], '{}'::uuid[], NULL::uuid, $1)
                    )
                    AND NOT EXISTS (
                        SELECT 1 FROM grants effective_grant
@@ -1037,7 +1047,7 @@ pub(super) async fn authorize_flat_candidate_query(
                          AND grant_scope_matches(
                                effective_grant.scope_kind, effective_grant.scope_ref, $3, $3,
                                candidate.id, candidate.tenant_id,
-                               '{}'::uuid[], '{}'::uuid[])
+                               '{}'::uuid[], '{}'::uuid[], NULL::uuid, $1)
                    )
                    AND ($4::uuid IS NULL OR EXISTS (
                        SELECT 1 FROM ceiling token_scope
@@ -1046,7 +1056,7 @@ pub(super) async fn authorize_flat_candidate_query(
                          AND grant_scope_matches(
                                token_scope.scope_kind, token_scope.scope_ref, $3, $3,
                                candidate.id, candidate.tenant_id,
-                               '{}'::uuid[], '{}'::uuid[])
+                               '{}'::uuid[], '{}'::uuid[], NULL::uuid, $1)
                    ))
                )
            ),
