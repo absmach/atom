@@ -181,3 +181,17 @@ CREATE UNIQUE INDEX idx_tenant_invitations_tenant_invitee_email
       AND (accepted_at IS NULL)
       AND (rejected_at IS NULL)
       AND (revoked_at IS NULL);
+
+-- 6. Narrow the seeded `domain-creator` permission block to `object_kind = 'tenant'`
+--    (matching migrations/008_collection_authz.sql).
+UPDATE permission_blocks
+SET scope_mode = 'object_kind',
+    object_kind = 'tenant',
+    updated_at = (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')
+WHERE id = x'00000000000000000000000000000009'
+  AND scope_mode = 'platform'
+  AND tenant_id IS NULL
+  AND object_kind IS NULL
+  AND object_type IS NULL
+  AND object_id IS NULL
+  AND group_id IS NULL;

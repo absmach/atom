@@ -19,9 +19,11 @@ fn error(err: crate::error::AppError) -> async_graphql::Error {
         "CONFIG_MANAGED",
     ]
     .into_iter()
-    .find(|c| message.contains(c))
-    .unwrap_or("OBJECT_CHANGE_FAILED");
-    gql_error(err).extend_with(|_, extensions| extensions.set("code", code))
+    .find(|c| message.contains(c));
+    match code {
+        Some(code) => gql_error(err).extend_with(|_, extensions| extensions.set("code", code)),
+        None => gql_error(err),
+    }
 }
 #[Object]
 impl ObjectChangesMutation {

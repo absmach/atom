@@ -238,10 +238,8 @@ async fn authorize_change(
                         ("write", crate::auth::scope_for_tenant(tenant)),
                     ];
                     if let Some(ref kind) = effective_kind {
-                        owner_scopes.push((
-                            "manage",
-                            crate::auth::scope_for_resource_type(tenant, kind),
-                        ));
+                        owner_scopes
+                            .push(("manage", crate::auth::scope_for_resource_type(tenant, kind)));
                         owner_scopes
                             .push(("write", crate::auth::scope_for_resource_type(tenant, kind)));
                     }
@@ -517,7 +515,7 @@ async fn commit_inner(
     // Tenant locks precede object locks, including tenants of create targets.
     // Disjoint object sets can otherwise acquire the same tenants in reverse.
     let mut planned = Vec::with_capacity(changes.len());
-    for (change, owner_id) in changes.iter().zip(resolved_create_owners.into_iter()) {
+    for (change, owner_id) in changes.iter().zip(resolved_create_owners) {
         let id = uuid(&change.id)?;
         let tenant = if change.operation == ChangeOperation::Create {
             change.tenant_id.as_ref().map(uuid).transpose()?

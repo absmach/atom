@@ -753,7 +753,9 @@ fn f_grant_scope_matches(args: &[Arg<'_>]) -> Result<Ret, String> {
         Some("owner") => match (caller_entity_id.as_deref(), target_owner_id.as_deref()) {
             (Some(caller), Some(owner)) if caller == owner => match sr {
                 None => Some(true),
-                Some(r) => Some(r == coarse.as_deref().unwrap_or("") || Some(r) == object_type.as_deref()),
+                Some(r) => {
+                    Some(r == coarse.as_deref().unwrap_or("") || Some(r) == object_type.as_deref())
+                }
             },
             _ => Some(false),
         },
@@ -942,33 +944,53 @@ mod tests {
             Some("0")
         );
         assert_eq!(
-            scalar(&owner_query("NULL", &format!("'{owner}'"), &format!("'{owner}'")))
-                .await
-                .as_deref(),
+            scalar(&owner_query(
+                "NULL",
+                &format!("'{owner}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
             Some("1")
         );
         assert_eq!(
-            scalar(&owner_query("'resource'", &format!("'{owner}'"), &format!("'{owner}'")))
-                .await
-                .as_deref(),
+            scalar(&owner_query(
+                "'resource'",
+                &format!("'{owner}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
             Some("1")
         );
         assert_eq!(
-            scalar(&owner_query("'resource:sensor'", &format!("'{owner}'"), &format!("'{owner}'")))
-                .await
-                .as_deref(),
+            scalar(&owner_query(
+                "'resource:sensor'",
+                &format!("'{owner}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
             Some("1")
         );
         assert_eq!(
-            scalar(&owner_query("'resource:other'", &format!("'{owner}'"), &format!("'{owner}'")))
-                .await
-                .as_deref(),
+            scalar(&owner_query(
+                "'resource:other'",
+                &format!("'{owner}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
             Some("0")
         );
         assert_eq!(
-            scalar(&owner_query("NULL", &format!("'{other}'"), &format!("'{owner}'")))
-                .await
-                .as_deref(),
+            scalar(&owner_query(
+                "NULL",
+                &format!("'{other}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
             Some("0")
         );
         assert_eq!(

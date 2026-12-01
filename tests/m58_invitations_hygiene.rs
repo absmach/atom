@@ -190,10 +190,20 @@ async fn pending_invitation_requires_resend_flag_and_resend_preserves_row_id() {
     // resend=true when no invitation exists at all inserts cleanly (idempotent send-or-resend).
     let fresh_tenant = make_tenant(&pool, &format!("w2b-resend-missing-{}", Uuid::new_v4())).await;
     let fresh_invitee = make_entity(&pool, &format!("w2b-fresh-invitee-{}", Uuid::new_v4())).await;
-    let fresh_created = invite(&pool, fresh_tenant, inviter1, Some(fresh_invitee), None, true)
-        .await
-        .expect("resend=true on missing invitation inserts cleanly");
-    assert_eq!(fresh_created.invitation.invitee_user_id, Some(fresh_invitee));
+    let fresh_created = invite(
+        &pool,
+        fresh_tenant,
+        inviter1,
+        Some(fresh_invitee),
+        None,
+        true,
+    )
+    .await
+    .expect("resend=true on missing invitation inserts cleanly");
+    assert_eq!(
+        fresh_created.invitation.invitee_user_id,
+        Some(fresh_invitee)
+    );
 }
 
 #[tokio::test]
@@ -208,16 +218,31 @@ async fn resend_never_resurrects_terminal_invitations() {
     let accepted_email = format!("w2b-acc-{}@example.test", Uuid::new_v4());
     add_verified_email(&pool, accepted_user, &accepted_email).await;
     let accepted_tenant = make_tenant(&pool, &format!("w2b-acc-tenant-{}", Uuid::new_v4())).await;
-    let acc_created = invite(&pool, accepted_tenant, inviter, None, Some(&accepted_email), false)
-        .await
-        .expect("create accepted candidate");
+    let acc_created = invite(
+        &pool,
+        accepted_tenant,
+        inviter,
+        None,
+        Some(&accepted_email),
+        false,
+    )
+    .await
+    .expect("create accepted candidate");
     let acc_token = acc_created.token.expect("token");
     tenant_repo::accept_invitation_token(&pool, &acc_token, accepted_user)
         .await
         .expect("accept invitation");
     // Active member check rejects resend=true as 409 Conflict.
     assert_conflict(
-        invite(&pool, accepted_tenant, inviter, None, Some(&accepted_email), true).await,
+        invite(
+            &pool,
+            accepted_tenant,
+            inviter,
+            None,
+            Some(&accepted_email),
+            true,
+        )
+        .await,
         "already an active member",
     );
     // Remove membership; historical accepted invitation must still reject resend=true.
@@ -225,7 +250,15 @@ async fn resend_never_resurrects_terminal_invitations() {
         .await
         .expect("remove member");
     assert_conflict(
-        invite(&pool, accepted_tenant, inviter, None, Some(&accepted_email), true).await,
+        invite(
+            &pool,
+            accepted_tenant,
+            inviter,
+            None,
+            Some(&accepted_email),
+            true,
+        )
+        .await,
         "invitation already accepted",
     );
     let accepted_at: Option<DateTime<Utc>> = crate::common::db::query_scalar(
@@ -243,14 +276,29 @@ async fn resend_never_resurrects_terminal_invitations() {
     let rejected_email = format!("w2b-rej-{}@example.test", Uuid::new_v4());
     add_verified_email(&pool, rejected_user, &rejected_email).await;
     let rejected_tenant = make_tenant(&pool, &format!("w2b-rej-tenant-{}", Uuid::new_v4())).await;
-    let rej_created = invite(&pool, rejected_tenant, inviter, None, Some(&rejected_email), false)
-        .await
-        .expect("create rejected candidate");
+    let rej_created = invite(
+        &pool,
+        rejected_tenant,
+        inviter,
+        None,
+        Some(&rejected_email),
+        false,
+    )
+    .await
+    .expect("create rejected candidate");
     tenant_repo::reject_invitation(&pool, rejected_tenant, rejected_user)
         .await
         .expect("reject invitation");
     assert_conflict(
-        invite(&pool, rejected_tenant, inviter, None, Some(&rejected_email), true).await,
+        invite(
+            &pool,
+            rejected_tenant,
+            inviter,
+            None,
+            Some(&rejected_email),
+            true,
+        )
+        .await,
         "invitation already rejected",
     );
     let rejected_at: Option<DateTime<Utc>> = crate::common::db::query_scalar(
@@ -268,14 +316,29 @@ async fn resend_never_resurrects_terminal_invitations() {
     let revoked_email = format!("w2b-rev-{}@example.test", Uuid::new_v4());
     add_verified_email(&pool, revoked_user, &revoked_email).await;
     let revoked_tenant = make_tenant(&pool, &format!("w2b-rev-tenant-{}", Uuid::new_v4())).await;
-    let rev_created = invite(&pool, revoked_tenant, inviter, None, Some(&revoked_email), false)
-        .await
-        .expect("create revoked candidate");
+    let rev_created = invite(
+        &pool,
+        revoked_tenant,
+        inviter,
+        None,
+        Some(&revoked_email),
+        false,
+    )
+    .await
+    .expect("create revoked candidate");
     tenant_repo::revoke_invitation_by_id(&pool, revoked_tenant, rev_created.invitation.id)
         .await
         .expect("revoke invitation");
     assert_conflict(
-        invite(&pool, revoked_tenant, inviter, None, Some(&revoked_email), true).await,
+        invite(
+            &pool,
+            revoked_tenant,
+            inviter,
+            None,
+            Some(&revoked_email),
+            true,
+        )
+        .await,
         "invitation already revoked",
     );
     let revoked_at: Option<DateTime<Utc>> = crate::common::db::query_scalar(
@@ -452,16 +515,34 @@ async fn mismatched_invitee_user_id_and_email_returns_bad_request() {
         "invitee_user_id or invitee_email is required",
     );
     assert_bad_request(
-        invite(&pool, tenant, inviter, Some(invitee), Some(&wrong_email), false).await,
+        invite(
+            &pool,
+            tenant,
+            inviter,
+            Some(invitee),
+            Some(&wrong_email),
+            false,
+        )
+        .await,
         "invitee_email does not match",
     );
 
     let upper_canonical = canonical.to_ascii_uppercase();
-    let ok = invite(&pool, tenant, inviter, Some(invitee), Some(&upper_canonical), false)
-        .await
-        .expect("case-insensitive matching email must succeed");
+    let ok = invite(
+        &pool,
+        tenant,
+        inviter,
+        Some(invitee),
+        Some(&upper_canonical),
+        false,
+    )
+    .await
+    .expect("case-insensitive matching email must succeed");
     assert_eq!(ok.invitation.invitee_user_id, Some(invitee));
-    assert_eq!(ok.invitation.invitee_email.as_deref(), Some(canonical.as_str()));
+    assert_eq!(
+        ok.invitation.invitee_email.as_deref(),
+        Some(canonical.as_str())
+    );
 }
 
 #[tokio::test]

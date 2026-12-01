@@ -663,9 +663,13 @@ pub(crate) async fn allows_any_candidate(
     );
 
     for action in actions {
-        let cap_ids =
-            repo::find_capability_ids_by_name(pool, action, &candidate.coarse_kind, &candidate.kind)
-                .await?;
+        let cap_ids = repo::find_capability_ids_by_name(
+            pool,
+            action,
+            &candidate.coarse_kind,
+            &candidate.kind,
+        )
+        .await?;
         if cap_ids.is_empty() {
             continue;
         }
@@ -2304,8 +2308,8 @@ mod db_tests {
             .bind(case.sub)
             .bind(object)
             .bind(Some(tenant))
-            .bind(&Vec::<Uuid>::new())
-            .bind(&Vec::<Uuid>::new())
+            .bind(Vec::<Uuid>::new())
+            .bind(Vec::<Uuid>::new())
             .bind(case.owner)
             .bind(subject_id)
             .fetch_one(&pool)

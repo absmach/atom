@@ -215,3 +215,18 @@ CREATE UNIQUE INDEX idx_tenant_invitations_tenant_invitee_email
       AND accepted_at IS NULL
       AND rejected_at IS NULL
       AND revoked_at IS NULL;
+
+-- 6. Narrow the seeded `domain-creator` permission block to `object_kind = 'tenant'`.
+--    Enabling `create` on `resource` above would otherwise let a platform-scoped
+--    `create` grant on `authenticated-users` create resources in every tenant.
+UPDATE permission_blocks
+SET scope_mode = 'object_kind',
+    object_kind = 'tenant',
+    updated_at = now()
+WHERE id = '00000000-0000-0000-0000-000000000009'
+  AND scope_mode = 'platform'
+  AND tenant_id IS NULL
+  AND object_kind IS NULL
+  AND object_type IS NULL
+  AND object_id IS NULL
+  AND group_id IS NULL;

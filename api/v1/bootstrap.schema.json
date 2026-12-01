@@ -159,6 +159,11 @@
               "description": "Human label for the token, surfaced in audit logs.",
               "type": "string"
             },
+            "retired": {
+              "default": false,
+              "description": "Explicitly retire this config-managed access token.",
+              "type": "boolean"
+            },
             "token": {
               "description": "Full `atom_<id_hex>_<secret_hex>` token string.",
               "type": "string"
@@ -719,6 +724,11 @@
         {
           "const": "group_descendant_groups",
           "description": "Descendant groups of the object group.",
+          "type": "string"
+        },
+        {
+          "const": "owner",
+          "description": "Resources owned by the authenticated subject (`owner_id == subject_id`).",
           "type": "string"
         }
       ]

@@ -456,7 +456,10 @@ async fn collection_scoped_create_pdp_owner_defaulting_and_anti_spoofing() {
             }),
         ))
         .await;
-    assert_eq!(error_code(&replay_conflict).as_deref(), Some("CONFLICT"));
+    assert_eq!(
+        error_code(&replay_conflict).as_deref(),
+        Some("IDEMPOTENCY_CONFLICT")
+    );
 
     // Batch anti-spoofing and entity/non-create ownerId rejection.
     let batch_spoof = schema

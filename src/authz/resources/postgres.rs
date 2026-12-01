@@ -208,10 +208,7 @@ pub(super) async fn live_tenant_id(
     .map_err(db_err)
 }
 
-pub(super) async fn touch_and_fetch(
-    tx: &mut PgConnection,
-    id: Uuid,
-) -> Result<Resource, AppError> {
+pub(super) async fn touch_and_fetch(tx: &mut PgConnection, id: Uuid) -> Result<Resource, AppError> {
     sqlx::query_as::<_, Resource>(
         r#"UPDATE resources
            SET updated_at = now()
