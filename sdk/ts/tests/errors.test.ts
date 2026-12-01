@@ -506,4 +506,76 @@ describe("AtomError & transport error decoding", () => {
     ).resolves.toEqual({ ok: true });
     expect(calls).toBe(2);
   });
+
+  it("rejects HTTP >= 400 GraphQL payloads lacking an errors array while allowing 200 envelopes", async () => {
+    const errorPayloads = [
+      { data: null },
+      { data: null, errors: null },
+      { data: { partial: 1 }, errors: null },
+    ];
+    const errorStatuses = [
+      { status: 429, code: "RATE_LIMITED", retryable: true, retryAfter: "14" },
+      { status: 500, code: "INTERNAL", retryable: false },
+      { status: 400, code: "BAD_REQUEST", retryable: false },
+    ] as const;
+
+    for (const statusInfo of errorStatuses) {
+      for (const payload of errorPayloads) {
+        const headers: Record<string, string> = {
+          "x-request-id": `req-${statusInfo.status}`,
+        };
+        if ("retryAfter" in statusInfo) {
+          headers["retry-after"] = statusInfo.retryAfter;
+        }
+        const fetchMock = vi.fn<FetchLike>(async () =>
+          jsonResponse(payload, { status: statusInfo.status, headers }),
+        );
+        const client = new AtomClient({
+          baseUrl: "https://atom.example.test",
+          fetch: fetchMock,
+        });
+
+        const err = await expectAtomError(
+          client.graphql({ query: "{ ping }" }),
+        );
+        expect(err.code).toBe(statusInfo.code);
+        expect(err.status).toBe(statusInfo.status);
+        expect(err.retryable).toBe(statusInfo.retryable);
+        expect(err.requestId).toBe(`req-${statusInfo.status}`);
+        if ("retryAfter" in statusInfo) {
+          expect(err.retryAfterSeconds).toBe(14);
+        }
+        if (payload.data !== null) {
+          expect(err.partialData).toEqual({ partial: 1 });
+        } else {
+          expect(err.partialData).toBeUndefined();
+        }
+      }
+    }
+
+    const okFetchMock = vi
+      .fn<FetchLike>()
+      .mockResolvedValueOnce(jsonResponse({ data: { ping: true } }))
+      .mockResolvedValueOnce(
+        jsonResponse({ data: { ping: true }, errors: null }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ data: { ping: true }, errors: [] }),
+      );
+
+    const okClient = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      fetch: okFetchMock,
+    });
+
+    await expect(
+      okClient.graphql<{ ping: boolean }>({ query: "{ ping }" }),
+    ).resolves.toEqual({ ping: true });
+    await expect(
+      okClient.graphql<{ ping: boolean }>({ query: "{ ping }" }),
+    ).resolves.toEqual({ ping: true });
+    await expect(
+      okClient.graphql<{ ping: boolean }>({ query: "{ ping }" }),
+    ).resolves.toEqual({ ping: true });
+  });
 });

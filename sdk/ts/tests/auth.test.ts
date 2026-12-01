@@ -626,4 +626,69 @@ describe("AuthClient & TokenStore", () => {
     expect(refreshCount).toBe(1);
     expect(store.get()?.accessToken).toBe("fresh-jwt");
   });
+
+  it("triggers single-flight refresh and retries on HTTP 401 with { data: null } or { data: null, errors: null }", async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+
+    for (const stalePayload of [{ data: null }, { data: null, errors: null }]) {
+      let refreshCount = 0;
+      const fetchMock = vi.fn<FetchLike>(async (_input, init) => {
+        const headers = new Headers(init?.headers);
+        const auth = headers.get("authorization");
+        const body = JSON.parse(String(init?.body)) as { query: string };
+        if (body.query.includes("RefreshToken")) {
+          refreshCount += 1;
+          expect(auth).toBeNull();
+          await new Promise((r) => setTimeout(r, 10));
+          return jsonResponse({
+            data: {
+              refreshToken: {
+                token: "fresh-jwt",
+                accessToken: "fresh-jwt",
+                refreshToken: "atom_rt_new",
+                accessTokenExpiresAt: future,
+                refreshTokenExpiresAt: future,
+                entityId: "ent-1",
+                sessionId: "sess-1",
+              },
+            },
+          });
+        }
+        if (auth === "Bearer stale-jwt") {
+          return jsonResponse(stalePayload, {
+            status: 401,
+            headers: { "x-request-id": "req-401-json" },
+          });
+        }
+        expect(auth).toBe("Bearer fresh-jwt");
+        return jsonResponse({ data: { ping: true } });
+      });
+
+      const store = new MemoryTokenStore({
+        accessToken: "stale-jwt",
+        accessTokenExpiresAt: future,
+        refreshToken: "atom_rt_old",
+        refreshTokenExpiresAt: future,
+        entityId: "ent-1",
+        sessionId: "sess-1",
+        tenantId: null,
+      });
+
+      const client = new AtomClient({
+        baseUrl: "https://atom.example.test",
+        tokenStore: store,
+        fetch: fetchMock,
+      });
+
+      const results = await Promise.all([
+        client.graphql<{ ping: boolean }>({ query: "{ ping }" }),
+        client.graphql<{ ping: boolean }>({ query: "{ ping }" }),
+        client.graphql<{ ping: boolean }>({ query: "{ ping }" }),
+      ]);
+
+      expect(results).toEqual([{ ping: true }, { ping: true }, { ping: true }]);
+      expect(refreshCount).toBe(1);
+      expect(store.get()?.accessToken).toBe("fresh-jwt");
+    }
+  });
 });

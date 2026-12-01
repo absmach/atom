@@ -232,38 +232,49 @@ export function parseGraphqlEnvelope<TData>(
   status?: number,
   retryAfterHeader?: string | null,
 ): GraphqlRawResult<TData> {
-  const hasDataKey = isRecord(payload) && "data" in payload;
+  const payloadRecord = isRecord(payload) ? payload : null;
+  const hasDataKey = payloadRecord !== null && "data" in payloadRecord;
   const hasValidData =
     !hasDataKey ||
-    payload.data === null ||
-    payload.data === undefined ||
-    isRecord(payload.data);
-  const hasErrorsKey = isRecord(payload) && "errors" in payload;
-  const hasValidErrorsField =
-    !hasErrorsKey ||
-    payload.errors === undefined ||
-    payload.errors === null ||
-    (Array.isArray(payload.errors) &&
-      payload.errors.every(isGraphqlErrorItem) &&
-      (payload.errors.length > 0 ||
-        (hasDataKey && !(status !== undefined && status >= 400))));
+    payloadRecord.data === null ||
+    payloadRecord.data === undefined ||
+    isRecord(payloadRecord.data);
+  const hasErrorsKey = payloadRecord !== null && "errors" in payloadRecord;
+  const isHttpError = status !== undefined && status >= 400;
+  const hasValidErrorsField = isHttpError
+    ? hasErrorsKey &&
+      Array.isArray(payloadRecord.errors) &&
+      payloadRecord.errors.length > 0 &&
+      payloadRecord.errors.every(isGraphqlErrorItem)
+    : !hasErrorsKey ||
+      payloadRecord.errors === undefined ||
+      payloadRecord.errors === null ||
+      (Array.isArray(payloadRecord.errors) &&
+        payloadRecord.errors.every(isGraphqlErrorItem) &&
+        (payloadRecord.errors.length > 0 || hasDataKey));
 
   if (
-    !isRecord(payload) ||
+    payloadRecord === null ||
     (!hasDataKey && !hasErrorsKey) ||
     !hasValidData ||
     !hasValidErrorsField
   ) {
-    const meta =
-      status !== undefined && status >= 400
-        ? mapHttpStatusToErrorMeta(status, retryAfterHeader)
-        : {
-            code: "INTERNAL" as const,
-            retryable: false,
-            retryAfterSeconds: undefined,
-          };
+    const meta = isHttpError
+      ? mapHttpStatusToErrorMeta(status, retryAfterHeader)
+      : {
+          code: "INTERNAL" as const,
+          retryable: false,
+          retryAfterSeconds: undefined,
+        };
+    const preservedData =
+      payloadRecord !== null &&
+      hasDataKey &&
+      hasValidData &&
+      payloadRecord.data !== undefined
+        ? (payloadRecord.data as TData | null)
+        : null;
     return {
-      data: null,
+      data: preservedData,
       errors: [
         {
           message:
