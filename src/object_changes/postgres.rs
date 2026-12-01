@@ -12,9 +12,11 @@ use crate::error::{db_err, AppError};
 
 fn object_columns(kind: ObjectKind) -> &'static str {
     match kind {
-        ObjectKind::Entity => "revision, tenant_id, kind, managed_by, profile_id, external_id",
+        ObjectKind::Entity => {
+            "revision, tenant_id, kind, managed_by, profile_id, profile_version_id, attributes, external_id"
+        }
         ObjectKind::Resource => {
-            "revision, tenant_id, kind, managed_by, NULL::uuid AS profile_id, \
+            "revision, tenant_id, kind, managed_by, profile_id, profile_version_id, attributes, \
              NULL::text AS external_id"
         }
     }
@@ -125,13 +127,15 @@ pub(super) async fn insert_object(
     new: NewObject<'_>,
 ) -> Result<ObjectRow, AppError> {
     sqlx::query_as::<_, ObjectRow>(&format!(
-        "INSERT INTO {}(id,kind,name,alias,tenant_id,attributes) VALUES($1,$2,$3,$4,$5,$6) \
-         RETURNING {}",
+        "INSERT INTO {}(id,kind,profile_id,profile_version_id,name,alias,tenant_id,attributes) \
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING {}",
         new.object_kind.table(),
         object_columns(new.object_kind)
     ))
     .bind(new.id)
     .bind(new.kind)
+    .bind(new.profile_id)
+    .bind(new.profile_version_id)
     .bind(new.name)
     .bind(new.alias)
     .bind(new.tenant_id)
@@ -145,15 +149,21 @@ pub(super) async fn update_attributes(
     tx: &mut PgConnection,
     kind: ObjectKind,
     id: Uuid,
+    profile_id: Option<Uuid>,
+    profile_version_id: Option<Uuid>,
     attributes: &Value,
 ) -> Result<ObjectRow, AppError> {
     sqlx::query_as::<_, ObjectRow>(&format!(
-        "UPDATE {} SET attributes=$2,updated_at=clock_timestamp() WHERE id=$1 RETURNING {}",
+        "UPDATE {} SET attributes=$2,profile_id=COALESCE($3,profile_id),\
+         profile_version_id=COALESCE($4,profile_version_id),updated_at=clock_timestamp() \
+         WHERE id=$1 RETURNING {}",
         kind.table(),
         object_columns(kind)
     ))
     .bind(id)
     .bind(attributes)
+    .bind(profile_id)
+    .bind(profile_version_id)
     .fetch_one(tx)
     .await
     .map_err(db_err)

@@ -349,6 +349,8 @@ async fn resource_repository_rolls_back_when_outbox_insert_fails() {
         atom::models::resource::CreateResource {
             id: Some(id),
             kind: "channel".into(),
+            profile_id: None,
+            profile_version_id: None,
             name: Some(format!("m26-rollback-{id}")),
             alias: None,
             tenant_id: None,

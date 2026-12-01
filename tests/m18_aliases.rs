@@ -51,6 +51,8 @@ fn resource_req(tenant_id: Uuid, alias: &str) -> CreateResource {
     CreateResource {
         id: None,
         kind: "resource:channel".to_string(),
+        profile_id: None,
+        profile_version_id: None,
         name: Some("chan".to_string()),
         alias: Some(alias.to_string()),
         tenant_id: Some(tenant_id),
@@ -216,6 +218,8 @@ async fn resolve_alias_supports_explicit_global_scope() {
         CreateResource {
             id: None,
             kind: "resource:global".to_string(),
+            profile_id: None,
+            profile_version_id: None,
             name: Some("global".to_string()),
             alias: Some(object_alias.clone()),
             tenant_id: None,
@@ -289,6 +293,8 @@ async fn alias_updates_can_clear_existing_values() {
         UpdateResource {
             name: None,
             alias: Some(None),
+            profile_id: None,
+            profile_version_id: None,
             attributes: None,
         },
     )

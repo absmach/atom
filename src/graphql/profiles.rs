@@ -146,6 +146,7 @@ impl ProfileMutation {
                     display_name: input.display_name,
                     description: input.description,
                     status: input.status,
+                    enforced: input.enforced,
                 },
             )
             .await
@@ -266,6 +267,7 @@ impl ProfileMutation {
                     display_name: input.display_name,
                     description: input.description,
                     status: input.status,
+                    enforced: input.enforced,
                 },
             )
             .await

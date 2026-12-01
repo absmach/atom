@@ -193,6 +193,11 @@ fn resource_update_fields(input: &UpdateResourceInput) -> Vec<&'static str> {
     [
         input.name.is_some().then_some("name"),
         (!matches!(input.alias, async_graphql::MaybeUndefined::Undefined)).then_some("alias"),
+        input.profile_id.is_some().then_some("profile_id"),
+        input
+            .profile_version_id
+            .is_some()
+            .then_some("profile_version_id"),
         input.attributes.is_some().then_some("attributes"),
     ]
     .into_iter()
@@ -211,6 +216,8 @@ impl ResourceMutation {
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_optional_id(input.tenant_id, "tenantId")?;
         let id = parse_optional_id(input.id, "id")?;
+        let profile_id = parse_optional_id(input.profile_id, "profileId")?;
+        let profile_version_id = parse_optional_id(input.profile_version_id, "profileVersionId")?;
         let owner_id = parse_optional_id(input.owner_id, "ownerId")?;
         let meta = audit::AuditMeta {
             actor_entity_id: Some(auth.entity_id),
@@ -242,7 +249,9 @@ impl ResourceMutation {
                 Some(auth.entity_id),
                 CreateResource {
                     id,
-                    kind: input.kind,
+                    kind: input.kind.unwrap_or_default(),
+                    profile_id,
+                    profile_version_id,
                     name: input.name,
                     alias: input.alias,
                     tenant_id,
@@ -277,6 +286,9 @@ impl ResourceMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let id = parse_id(id, "id")?;
+        let profile_id = parse_optional_id(input.profile_id.clone(), "profileId")?;
+        let profile_version_id =
+            parse_optional_id(input.profile_version_id.clone(), "profileVersionId")?;
         let updated_fields = resource_update_fields(&input);
         let meta = audit::AuditMeta {
             actor_entity_id: Some(auth.entity_id),
@@ -307,6 +319,8 @@ impl ResourceMutation {
                 UpdateResource {
                     name: input.name,
                     alias: input.alias.into(),
+                    profile_id,
+                    profile_version_id,
                     attributes: input.attributes,
                 },
                 updated_fields,

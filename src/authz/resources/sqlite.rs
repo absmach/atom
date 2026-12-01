@@ -9,7 +9,6 @@
 //! is the jsonb `@>` equivalent, registered on every connection
 //! (`crate::db::sqlite_functions`).
 
-use serde_json::Value;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
@@ -42,13 +41,16 @@ pub(super) async fn insert(
     new: super::NewResource<'_>,
 ) -> Result<Resource, AppError> {
     sqlx::query_as::<_, Resource>(
-        r#"INSERT INTO resources (id, kind, name, alias, tenant_id, owner_id, attributes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
-           RETURNING id, kind, name, alias, tenant_id, owner_id, attributes,
-                     deleted_at, deleted_by, created_at, updated_at, revision"#,
+        r#"INSERT INTO resources
+               (id, kind, profile_id, profile_version_id, name, alias, tenant_id, owner_id, attributes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           RETURNING id, kind, profile_id, profile_version_id, name, alias, tenant_id, owner_id,
+                     attributes, deleted_at, deleted_by, created_at, updated_at, revision"#,
     )
     .bind(new.id)
     .bind(new.kind)
+    .bind(new.profile_id)
+    .bind(new.profile_version_id)
     .bind(new.name)
     .bind(new.alias)
     .bind(new.tenant_id)
@@ -61,8 +63,8 @@ pub(super) async fn insert(
 
 pub(super) async fn get(pool: &SqlitePool, id: Uuid) -> Result<Resource, AppError> {
     sqlx::query_as::<_, Resource>(
-        "SELECT id, kind, name, alias, tenant_id, owner_id, attributes, deleted_at, deleted_by, \
-         created_at, updated_at, managed_by, revision \
+        "SELECT id, kind, profile_id, profile_version_id, name, alias, tenant_id, owner_id, \
+         attributes, deleted_at, deleted_by, created_at, updated_at, managed_by, revision \
          FROM resources WHERE id = $1 AND deleted_at IS NULL",
     )
     .bind(id)
@@ -83,8 +85,8 @@ pub(super) async fn list_by_ids(
     }
     let ids_json = uuid_array_json(ids);
     sqlx::query_as::<_, Resource>(
-        r#"SELECT id, kind, name, alias, tenant_id, owner_id, attributes, deleted_at, deleted_by,
-                  created_at, updated_at, managed_by, revision
+        r#"SELECT id, kind, profile_id, profile_version_id, name, alias, tenant_id, owner_id,
+                  attributes, deleted_at, deleted_by, created_at, updated_at, managed_by, revision
            FROM resources
            WHERE id IN (SELECT unhex(value) FROM json_each($1)) AND deleted_at IS NULL
            ORDER BY NULLIF(instr($1, lower(hex(id))), 0)"#,
@@ -142,8 +144,9 @@ pub(super) async fn list(
                JOIN target_groups tg ON tg.id = gh.parent_id
                WHERE $5
            )
-           SELECT r.id, r.kind, r.name, r.alias, r.tenant_id, r.owner_id, r.attributes,
-                  r.deleted_at, r.deleted_by, r.created_at, r.updated_at, r.managed_by, r.revision
+           SELECT r.id, r.kind, r.profile_id, r.profile_version_id, r.name, r.alias, r.tenant_id,
+                  r.owner_id, r.attributes, r.deleted_at, r.deleted_by, r.created_at, r.updated_at,
+                  r.managed_by, r.revision
            FROM resources r
            WHERE ($1 IS NULL OR r.kind = $1)
              AND ($2 IS NULL OR r.tenant_id = $2)
@@ -242,12 +245,13 @@ pub(super) async fn lock_live_row(
     tx: &mut SqliteConnection,
     id: Uuid,
     tenant_id: Option<Uuid>,
-) -> Result<bool, AppError> {
+) -> Result<Option<super::LockedResourceRow>, AppError> {
     // No FOR UPDATE: SQLite has no row locks — the write transaction
     // (BEGIN IMMEDIATE) already serialises every mutation. `IS` is SQLite's
     // NULL-safe equality, i.e. PostgreSQL's IS NOT DISTINCT FROM.
-    sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT id FROM resources
+    sqlx::query_as::<_, super::LockedResourceRow>(
+        r#"SELECT kind, profile_id, profile_version_id, attributes
+           FROM resources
            WHERE id = $1
              AND tenant_id IS $2
              AND deleted_at IS NULL"#,
@@ -256,37 +260,37 @@ pub(super) async fn lock_live_row(
     .bind(tenant_id)
     .fetch_optional(tx)
     .await
-    .map(|row| row.is_some())
     .map_err(db_err)
 }
 
 pub(super) async fn apply_update(
     tx: &mut SqliteConnection,
-    id: Uuid,
-    name: Option<String>,
-    attributes: Option<Value>,
-    alias_is_set: bool,
-    alias: Option<String>,
+    update: super::ResourceUpdate<'_>,
 ) -> Result<Resource, AppError> {
+    let id = update.id;
     sqlx::query_as::<_, Resource>(
         r#"UPDATE resources
-           SET name       = COALESCE($2, name),
-               attributes = COALESCE($3, attributes),
-               alias      = CASE WHEN $4 THEN $5 ELSE alias END,
-               updated_at = now(),
+           SET name               = COALESCE($2, name),
+               profile_id         = COALESCE($3, profile_id),
+               profile_version_id = COALESCE($4, profile_version_id),
+               attributes         = COALESCE($5, attributes),
+               alias              = CASE WHEN $6 THEN $7 ELSE alias END,
+               updated_at         = now(),
                -- The revision trigger runs AFTER the update, which RETURNING
                -- cannot see; bumping here returns the new revision (the
                -- trigger's WHEN guard then skips its own bump).
-               revision   = revision + 1
+               revision           = revision + 1
            WHERE id = $1 AND deleted_at IS NULL
-           RETURNING id, kind, name, alias, tenant_id, owner_id, attributes,
-                     deleted_at, deleted_by, created_at, updated_at, revision"#,
+           RETURNING id, kind, profile_id, profile_version_id, name, alias, tenant_id, owner_id,
+                     attributes, deleted_at, deleted_by, created_at, updated_at, revision"#,
     )
     .bind(id)
-    .bind(name)
-    .bind(attributes.map(|attrs| attrs.to_string()))
-    .bind(alias_is_set)
-    .bind(alias)
+    .bind(update.name)
+    .bind(update.profile_id)
+    .bind(update.profile_version_id)
+    .bind(update.attributes.map(|attrs| attrs.to_string()))
+    .bind(update.alias_is_set)
+    .bind(update.alias)
     .fetch_one(tx)
     .await
     .map_err(|e| match e {

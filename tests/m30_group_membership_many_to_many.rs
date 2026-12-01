@@ -69,6 +69,8 @@ async fn make_resource(pool: &atom::db::Database, tenant_id: Uuid, name: &str) -
         CreateResource {
             id: None,
             kind: "channel".to_string(),
+            profile_id: None,
+            profile_version_id: None,
             name: Some(format!("m30-{name}-{}", Uuid::new_v4())),
             alias: None,
             tenant_id: Some(tenant_id),
@@ -988,6 +990,8 @@ async fn parent_group_id_attribute_is_rejected_on_create_and_update() {
         CreateResource {
             id: None,
             kind: "channel".to_string(),
+            profile_id: None,
+            profile_version_id: None,
             name: Some(format!("m30-attr-{}", Uuid::new_v4())),
             alias: None,
             tenant_id: Some(tenant_id),

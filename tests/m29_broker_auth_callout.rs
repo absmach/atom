@@ -220,6 +220,8 @@ async fn make_channel(pool: &Database, tenant_id: Option<Uuid>) -> (Uuid, String
         CreateResource {
             id: None,
             kind: "channel".to_string(),
+            profile_id: None,
+            profile_version_id: None,
             name: Some(slug("channel")),
             alias: Some(alias.clone()),
             tenant_id,

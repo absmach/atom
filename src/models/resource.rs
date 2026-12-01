@@ -13,6 +13,8 @@ pub struct Resource {
     /// Revision from the same database snapshot as the object attributes.
     pub revision: i64,
     pub kind: String,
+    pub profile_id: Option<Uuid>,
+    pub profile_version_id: Option<Uuid>,
     pub name: Option<String>,
     pub alias: Option<String>,
     pub tenant_id: Option<Uuid>,
@@ -30,7 +32,12 @@ pub struct Resource {
 #[derive(Debug, Deserialize)]
 pub struct CreateResource {
     pub id: Option<Uuid>,
+    #[serde(default)]
     pub kind: String,
+    #[serde(default)]
+    pub profile_id: Option<Uuid>,
+    #[serde(default)]
+    pub profile_version_id: Option<Uuid>,
     pub name: Option<String>,
     pub alias: Option<String>,
     pub tenant_id: Option<Uuid>,
@@ -47,6 +54,10 @@ pub struct UpdateResource {
         deserialize_with = "crate::models::alias::deserialize_alias_update"
     )]
     pub alias: Option<Option<String>>,
+    #[serde(default)]
+    pub profile_id: Option<Uuid>,
+    #[serde(default)]
+    pub profile_version_id: Option<Uuid>,
     pub attributes: Option<Value>,
 }
 

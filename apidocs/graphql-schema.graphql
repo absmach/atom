@@ -499,6 +499,7 @@ input CreateProfileInput {
 	displayName: String!
 	description: String
 	status: String
+	enforced: Boolean
 }
 
 input CreateProfileVersionInput {
@@ -510,7 +511,9 @@ input CreateProfileVersionInput {
 
 input CreateResourceInput {
 	id: ID
-	kind: String!
+	kind: String
+	profileId: ID
+	profileVersionId: ID
 	name: String
 	alias: String
 	tenantId: ID
@@ -1020,6 +1023,8 @@ input ObjectChangeInput {
 	id: ID!
 	tenantId: ID
 	kind: String
+	profileId: ID
+	profileVersionId: ID
 	name: String
 	alias: String
 	attributes: JSON
@@ -1100,6 +1105,7 @@ type Profile {
 	displayName: String!
 	description: String
 	status: String!
+	enforced: Boolean!
 	createdAt: String!
 	updatedAt: String
 }
@@ -1258,6 +1264,8 @@ type Resource {
 	revision: Int!
 	id: ID!
 	kind: String!
+	profileId: ID
+	profileVersionId: ID
 	name: String
 	alias: String
 	tenantId: ID
@@ -1554,6 +1562,7 @@ input UpdateProfileInput {
 	displayName: String
 	description: String
 	status: String
+	enforced: Boolean
 }
 
 input UpdateProfileVersionInput {
@@ -1563,6 +1572,8 @@ input UpdateProfileVersionInput {
 input UpdateResourceInput {
 	name: String
 	alias: String
+	profileId: ID
+	profileVersionId: ID
 	attributes: JSON
 }
 

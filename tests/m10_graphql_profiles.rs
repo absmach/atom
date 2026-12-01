@@ -40,6 +40,7 @@ async fn profile_with_schema(pool: &Database, json_schema: Value) -> Uuid {
             display_name: "GraphQL Schema Device".into(),
             description: None,
             status: None,
+            enforced: None,
         },
     )
     .await
