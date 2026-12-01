@@ -242,5 +242,71 @@ describe("CollectionClient & ResourcesClient", () => {
     expect(
       validateResourceAttributeQuery({ attributesIn: {} }),
     ).toBeUndefined();
+
+    // Runtime null orderAttribute with orderAttributeType and non-string orderAttribute must reject
+    expect(() =>
+      validateResourceAttributeQuery({
+        orderAttribute: null as unknown as string,
+        orderAttributeType: "NUMBER",
+      }),
+    ).toThrow(AtomError);
+    expect(() =>
+      validateResourceAttributeQuery({
+        orderAttribute: 123 as unknown as string,
+      }),
+    ).toThrow(AtomError);
+  });
+
+  it("allows explicit null profileId and profileVersionId to override collection defaults", async () => {
+    const capturedInputs: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn<FetchLike>(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        variables: { input: Record<string, unknown> };
+      };
+      capturedInputs.push(body.variables.input);
+      return jsonResponse({
+        data: {
+          createResource: {
+            revision: 1,
+            id: "res-1",
+            kind: "invoice",
+            name: "INV",
+            alias: null,
+            tenantId: "tenant-1",
+            ownerId: null,
+            objectGroupIds: [],
+            attributes: {},
+            deletedAt: null,
+            deletedBy: null,
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: null,
+            managedBy: null,
+          },
+        },
+      });
+    });
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      accessToken: "jwt",
+      fetch: fetchMock,
+    });
+    const invoices = client.collection("invoice", {
+      tenantId: "tenant-1",
+      profileId: "default-prof",
+      profileVersionId: "default-ver",
+    });
+
+    await invoices.create({ name: "Uses defaults" });
+    await invoices.create({
+      name: "Overrides defaults",
+      profileId: null,
+      profileVersionId: null,
+    });
+
+    expect(capturedInputs[0]?.profileId).toBe("default-prof");
+    expect(capturedInputs[0]?.profileVersionId).toBe("default-ver");
+    expect(capturedInputs[1]?.profileId).toBeNull();
+    expect(capturedInputs[1]?.profileVersionId).toBeNull();
   });
 });

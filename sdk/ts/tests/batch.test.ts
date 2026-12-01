@@ -145,7 +145,17 @@ describe("BatchClient & collection.batch", () => {
       }
       if (body.query.includes("ReleaseObjectLease")) {
         return jsonResponse({
-          data: { releaseObjectLease: { released: true } },
+          data: {
+            releaseObjectLease: {
+              object_kind: "resource",
+              object_id: "res-1",
+              actor_id: "ent-1",
+              holder_id: "worker-1",
+              operation: "sync",
+              fence: 7,
+              expires_at: "2026-01-01T00:00:00Z",
+            },
+          },
         });
       }
       if (body.query.includes("CommitObjectChanges")) {
@@ -189,7 +199,17 @@ describe("BatchClient & collection.batch", () => {
     };
     await client.batch.renewLease(guard, 120);
     expect(await client.batch.validateLease(guard)).toBe(true);
-    expect(await client.batch.releaseLease(guard)).toEqual({ released: true });
+    expect(await client.batch.releaseLease(guard)).toEqual({
+      released: true,
+      lease: {
+        objectKind: "resource",
+        objectId: "res-1",
+        holderId: "worker-1",
+        fence: 7,
+        operation: "sync",
+        expiresAt: "2026-01-01T00:00:00Z",
+      },
+    });
 
     let conflictErr: unknown;
     try {
@@ -211,5 +231,42 @@ describe("BatchClient & collection.batch", () => {
     expect(conflictErr).toBeInstanceOf(AtomError);
     expect((conflictErr as AtomError).code).toBe("REVISION_CONFLICT");
     expect((conflictErr as AtomError).isConflict()).toBe(true);
+  });
+
+  it("handles legacy releaseLease shapes and rejects malformed lease payloads", async () => {
+    let mode: "boolean" | "releasedObj" | "malformed" = "boolean";
+    const fetchMock = vi.fn<FetchLike>(async () => {
+      if (mode === "boolean") {
+        return jsonResponse({ data: { releaseObjectLease: true } });
+      }
+      if (mode === "releasedObj") {
+        return jsonResponse({
+          data: { releaseObjectLease: { released: false } },
+        });
+      }
+      return jsonResponse({ data: { releaseObjectLease: { unexpected: 1 } } });
+    });
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      accessToken: "jwt",
+      fetch: fetchMock,
+    });
+    const guard = {
+      objectKind: "resource" as const,
+      objectId: "res-1",
+      holderId: "worker-1",
+      fence: 1,
+    };
+
+    expect(await client.batch.releaseLease(guard)).toEqual({ released: true });
+
+    mode = "releasedObj";
+    expect(await client.batch.releaseLease(guard)).toEqual({ released: false });
+
+    mode = "malformed";
+    await expect(client.batch.releaseLease(guard)).rejects.toMatchObject({
+      code: "INTERNAL",
+    });
   });
 });

@@ -59,4 +59,5 @@ export interface ObjectLeaseResult {
 
 export interface LeaseReleaseResult {
   released: boolean;
+  lease?: ObjectLeaseResult | undefined;
 }

@@ -225,6 +225,14 @@ describe("AtomError & transport error decoding", () => {
           "Expected request with `Content-Type: application/json`",
       },
       {
+        status: 416,
+        body: "Range Not Satisfiable",
+        contentType: "text/plain",
+        expectedCode: "BAD_REQUEST",
+        expectedRetryable: false,
+        expectedMessage: "Range Not Satisfiable",
+      },
+      {
         status: 422,
         body: "Failed to deserialize JSON",
         contentType: "text/plain",
@@ -363,6 +371,139 @@ describe("AtomError & transport error decoding", () => {
 
     const cfg = await client.auth.getPublicConfig();
     expect(cfg.signupEnabled).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it("propagates Retry-After and HTTP status on GraphQL 429/502/503 responses and accepts empty errors array", async () => {
+    const fetchMock = vi
+      .fn<FetchLike>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { error: "Too Many Requests" },
+          {
+            status: 429,
+            headers: { "retry-after": "7", "x-request-id": "r1" },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response("Service Unavailable", {
+          status: 503,
+          headers: { "retry-after": "9", "x-request-id": "r2" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            data: null,
+            errors: [
+              {
+                message: "rate limited",
+                extensions: { code: "RATE_LIMITED", retryable: true },
+              },
+            ],
+          },
+          {
+            status: 429,
+            headers: { "retry-after": "11", "x-request-id": "r3" },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response("<html>502 Bad Gateway</html>", {
+          status: 502,
+          headers: { "content-type": "text/html" },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ data: { ping: true }, errors: [] }))
+      .mockResolvedValueOnce(
+        jsonResponse({ data: { ping: true }, errors: null }),
+      );
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      fetch: fetchMock,
+    });
+
+    const err1 = await expectAtomError(client.graphql({ query: "{ ping }" }));
+    expect(err1.code).toBe("RATE_LIMITED");
+    expect(err1.retryAfterSeconds).toBe(7);
+    expect(err1.status).toBe(429);
+
+    const err2 = await expectAtomError(client.graphql({ query: "{ ping }" }));
+    expect(err2.code).toBe("SERVICE_UNAVAILABLE");
+    expect(err2.retryAfterSeconds).toBe(9);
+    expect(err2.status).toBe(503);
+
+    const err3 = await expectAtomError(client.graphql({ query: "{ ping }" }));
+    expect(err3.code).toBe("RATE_LIMITED");
+    expect(err3.retryAfterSeconds).toBe(11);
+    expect(err3.status).toBe(429);
+
+    const err4 = await expectAtomError(client.graphql({ query: "{ ping }" }));
+    expect(err4.code).toBe("INTERNAL");
+    expect(err4.status).toBe(502);
+
+    await expect(
+      client.graphql<{ ping: boolean }>({ query: "{ ping }" }),
+    ).resolves.toEqual({ ping: true });
+    await expect(
+      client.graphql<{ ping: boolean }>({ query: "{ ping }" }),
+    ).resolves.toEqual({ ping: true });
+  });
+
+  it("does not auto-retry fragment-prefixed or named mutations while retrying fragment-prefixed queries", async () => {
+    let calls = 0;
+    const fetchMock = vi.fn<FetchLike>(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response("Unavailable", { status: 503 });
+      }
+      return jsonResponse({ data: { ok: true } });
+    });
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      fetch: fetchMock,
+      retry: { maxRetries: 2, baseDelayMs: 1 },
+    });
+
+    await expectAtomError(
+      client.graphql({
+        query: `
+          # comment mentioning query { x }
+          fragment F on Resource {
+            id
+            alias
+          }
+          mutation Mut($x: String = "query { y }") {
+            deleteResource(id: "1")
+          }
+        `,
+      }),
+    );
+    expect(calls).toBe(1);
+
+    calls = 0;
+    const multiDoc = `
+      fragment F on Resource { id }
+      query GetOne { resource(id: "1") { ...F } }
+      mutation MutOne { deleteResource(id: "1") }
+    `;
+    await expectAtomError(
+      client.graphql({ query: multiDoc, operationName: "MutOne" }),
+    );
+    expect(calls).toBe(1);
+
+    calls = 0;
+    await expect(
+      client.graphql<{ ok: boolean }>({
+        query: `
+          fragment F on Resource { id }
+          query GetOne { ok }
+        `,
+      }),
+    ).resolves.toEqual({ ok: true });
     expect(calls).toBe(2);
   });
 });

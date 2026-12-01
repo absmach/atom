@@ -118,15 +118,18 @@ export function validateResourceAttributeQuery(options: {
 }): AttributesInFilter | undefined {
   const { orderAttribute, orderAttributeType, attributesIn } = options;
 
-  if (orderAttribute !== undefined) {
-    if (!ATTRIBUTE_KEY_RE.test(orderAttribute)) {
+  if (orderAttribute !== undefined && orderAttribute !== null) {
+    if (
+      typeof orderAttribute !== "string" ||
+      !ATTRIBUTE_KEY_RE.test(orderAttribute)
+    ) {
       throw new AtomError({
         code: "BAD_REQUEST",
         message:
           "orderAttribute must be a plain key: letters, digits and underscores, starting with a letter or underscore, at most 64 characters",
       });
     }
-  } else if (orderAttributeType !== undefined) {
+  } else if (orderAttributeType !== undefined && orderAttributeType !== null) {
     throw new AtomError({
       code: "BAD_REQUEST",
       message: "orderAttributeType requires orderAttribute",
@@ -258,10 +261,16 @@ export class ResourcesClient {
     }
     if (options.deleted !== undefined) variables.deleted = options.deleted;
     if (options.order !== undefined) variables.order = options.order;
-    if (options.orderAttribute !== undefined) {
+    if (
+      options.orderAttribute !== undefined &&
+      options.orderAttribute !== null
+    ) {
       variables.orderAttribute = options.orderAttribute;
     }
-    if (options.orderAttributeType !== undefined) {
+    if (
+      options.orderAttributeType !== undefined &&
+      options.orderAttributeType !== null
+    ) {
       variables.orderAttributeType = options.orderAttributeType;
     }
     if (options.dir !== undefined) variables.dir = options.dir;
@@ -355,8 +364,8 @@ export class ResourcesClient {
 
 export interface CollectionDefaults {
   tenantId?: string | null | undefined;
-  profileId?: string | undefined;
-  profileVersionId?: string | undefined;
+  profileId?: string | null | undefined;
+  profileVersionId?: string | null | undefined;
 }
 
 export type CollectionBatchChange<
@@ -405,9 +414,12 @@ export class CollectionClient<
   create(input: CreateCollectionItemInput<TAttrs>): Promise<Resource<TAttrs>> {
     const tenantId =
       input.tenantId !== undefined ? input.tenantId : this.defaults.tenantId;
-    const profileId = input.profileId ?? this.defaults.profileId;
+    const profileId =
+      input.profileId !== undefined ? input.profileId : this.defaults.profileId;
     const profileVersionId =
-      input.profileVersionId ?? this.defaults.profileVersionId;
+      input.profileVersionId !== undefined
+        ? input.profileVersionId
+        : this.defaults.profileVersionId;
 
     return this.resources.create<TAttrs>({
       ...input,

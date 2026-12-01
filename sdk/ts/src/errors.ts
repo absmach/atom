@@ -58,6 +58,7 @@ export interface GraphqlRawResult<TData> {
   data: TData | null;
   errors: GraphqlErrorItem[];
   requestId?: string | undefined;
+  status?: number | undefined;
 }
 
 export interface AtomErrorInit {
@@ -194,6 +195,7 @@ export function mapHttpStatusToErrorMeta(
   switch (status) {
     case 400:
     case 415:
+    case 416:
     case 422:
       return { code: "BAD_REQUEST", retryable: false };
     case 401:
@@ -228,24 +230,38 @@ export function parseGraphqlEnvelope<TData>(
   payload: unknown,
   responseRequestId?: string,
   status?: number,
+  retryAfterHeader?: string | null,
 ): GraphqlRawResult<TData> {
+  const hasDataKey = isRecord(payload) && "data" in payload;
+  const hasValidData =
+    !hasDataKey ||
+    payload.data === null ||
+    payload.data === undefined ||
+    isRecord(payload.data);
+  const hasErrorsKey = isRecord(payload) && "errors" in payload;
+  const hasValidErrorsField =
+    !hasErrorsKey ||
+    payload.errors === undefined ||
+    payload.errors === null ||
+    (Array.isArray(payload.errors) &&
+      payload.errors.every(isGraphqlErrorItem) &&
+      (payload.errors.length > 0 ||
+        (hasDataKey && !(status !== undefined && status >= 400))));
+
   if (
     !isRecord(payload) ||
-    (!("data" in payload) && !("errors" in payload)) ||
-    ("data" in payload &&
-      payload.data !== null &&
-      payload.data !== undefined &&
-      !isRecord(payload.data)) ||
-    ("errors" in payload &&
-      payload.errors !== undefined &&
-      (!Array.isArray(payload.errors) ||
-        payload.errors.length === 0 ||
-        !payload.errors.every(isGraphqlErrorItem)))
+    (!hasDataKey && !hasErrorsKey) ||
+    !hasValidData ||
+    !hasValidErrorsField
   ) {
     const meta =
       status !== undefined && status >= 400
-        ? mapHttpStatusToErrorMeta(status)
-        : { code: "INTERNAL" as const, retryable: false };
+        ? mapHttpStatusToErrorMeta(status, retryAfterHeader)
+        : {
+            code: "INTERNAL" as const,
+            retryable: false,
+            retryAfterSeconds: undefined,
+          };
     return {
       data: null,
       errors: [
@@ -258,18 +274,37 @@ export function parseGraphqlEnvelope<TData>(
             code: meta.code,
             retryable: meta.retryable,
             requestId: responseRequestId,
+            ...(meta.retryAfterSeconds !== undefined
+              ? { retryAfterSeconds: meta.retryAfterSeconds }
+              : {}),
           },
         },
       ],
       requestId: responseRequestId,
+      status,
     };
   }
 
   const record = payload as {
     data?: TData | null;
-    errors?: GraphqlErrorItem[];
+    errors?: GraphqlErrorItem[] | null;
   };
-  const errors = record.errors ?? [];
+  const headerRetryAfterSeconds = parseRetryAfterSeconds(retryAfterHeader);
+  const rawErrors = record.errors ?? [];
+  const errors =
+    headerRetryAfterSeconds !== undefined && rawErrors.length > 0
+      ? rawErrors.map((entry) =>
+          entry.extensions?.retryAfterSeconds !== undefined
+            ? entry
+            : {
+                ...entry,
+                extensions: {
+                  ...entry.extensions,
+                  retryAfterSeconds: headerRetryAfterSeconds,
+                },
+              },
+        )
+      : rawErrors;
   const requestId =
     errors.find((entry) => entry.extensions?.requestId)?.extensions
       ?.requestId ?? responseRequestId;
@@ -277,6 +312,7 @@ export function parseGraphqlEnvelope<TData>(
     data: record.data ?? null,
     errors,
     requestId,
+    status,
   };
 }
 
@@ -301,7 +337,7 @@ export function atomErrorFromGraphql<TData>(
     retryable,
     retryAfterSeconds: ext?.retryAfterSeconds,
     requestId,
-    status,
+    status: status ?? result.status,
     errors: result.errors,
     partialData: result.data ?? undefined,
   });

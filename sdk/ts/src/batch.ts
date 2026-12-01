@@ -88,13 +88,36 @@ function normalizeLeaseResult(raw: unknown): ObjectLeaseResult {
       message: "Unexpected object lease response shape",
     });
   }
+
+  const objectKind = raw.object_kind ?? raw.objectKind;
+  const objectId = raw.object_id ?? raw.objectId;
+  const holderId = raw.holder_id ?? raw.holderId;
+  const fence = raw.fence;
+  const operation = raw.operation;
+  const expiresAt = raw.expires_at ?? raw.expiresAt;
+
+  if (
+    (objectKind !== "entity" && objectKind !== "resource") ||
+    typeof objectId !== "string" ||
+    typeof holderId !== "string" ||
+    typeof fence !== "number" ||
+    !Number.isFinite(fence) ||
+    typeof operation !== "string" ||
+    typeof expiresAt !== "string"
+  ) {
+    throw new AtomError({
+      code: "INTERNAL",
+      message: "Unexpected object lease response shape",
+    });
+  }
+
   return {
-    objectKind: (raw.object_kind ?? raw.objectKind) as ObjectKind,
-    objectId: String(raw.object_id ?? raw.objectId),
-    holderId: String(raw.holder_id ?? raw.holderId),
-    fence: Number(raw.fence),
-    operation: String(raw.operation),
-    expiresAt: String(raw.expires_at ?? raw.expiresAt),
+    objectKind,
+    objectId,
+    holderId,
+    fence,
+    operation,
+    expiresAt,
   };
 }
 
@@ -209,15 +232,20 @@ export class BatchClient {
     guard: ObjectLeaseGuardInput,
   ): Promise<LeaseReleaseResult> {
     const data = await this.transport.graphql<{
-      releaseObjectLease: { released?: boolean } | boolean;
+      releaseObjectLease: unknown;
     }>({
       query: RELEASE_OBJECT_LEASE_MUTATION,
       variables: { guard },
     });
-    if (typeof data.releaseObjectLease === "boolean") {
-      return { released: data.releaseObjectLease };
+    const raw = data.releaseObjectLease;
+    if (typeof raw === "boolean") {
+      return { released: raw };
     }
-    return { released: Boolean(data.releaseObjectLease?.released) };
+    if (isRecord(raw) && typeof raw.released === "boolean") {
+      return { released: raw.released };
+    }
+    const lease = normalizeLeaseResult(raw);
+    return { released: true, lease };
   }
 
   async validateLease(guard: ObjectLeaseGuardInput): Promise<boolean> {

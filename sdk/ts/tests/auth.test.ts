@@ -568,4 +568,62 @@ describe("AuthClient & TokenStore", () => {
     expect(store.get()).toBeNull();
     expect(map.has("test.tokens")).toBe(false);
   });
+
+  it("auto-refreshes and retries once when /graphql returns a non-JSON HTTP 401", async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+    let refreshCount = 0;
+    const fetchMock = vi.fn<FetchLike>(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      const auth = headers.get("authorization");
+      const body = JSON.parse(String(init?.body)) as { query: string };
+      if (body.query.includes("RefreshToken")) {
+        refreshCount += 1;
+        expect(auth).toBeNull();
+        return jsonResponse({
+          data: {
+            refreshToken: {
+              token: "fresh-jwt",
+              accessToken: "fresh-jwt",
+              refreshToken: "atom_rt_new",
+              accessTokenExpiresAt: future,
+              refreshTokenExpiresAt: future,
+              entityId: "ent-1",
+              sessionId: "sess-1",
+            },
+          },
+        });
+      }
+      if (auth === "Bearer stale-jwt") {
+        return new Response("Unauthorized", {
+          status: 401,
+          headers: { "content-type": "text/plain" },
+        });
+      }
+      expect(auth).toBe("Bearer fresh-jwt");
+      return jsonResponse({ data: { health: "ok" } });
+    });
+
+    const store = new MemoryTokenStore({
+      accessToken: "stale-jwt",
+      accessTokenExpiresAt: future,
+      refreshToken: "atom_rt_old",
+      refreshTokenExpiresAt: future,
+      entityId: "ent-1",
+      sessionId: "sess-1",
+      tenantId: null,
+    });
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      tokenStore: store,
+      fetch: fetchMock,
+    });
+
+    const res = await client.graphql<{ health: string }>({
+      query: "{ health }",
+    });
+    expect(res).toEqual({ health: "ok" });
+    expect(refreshCount).toBe(1);
+    expect(store.get()?.accessToken).toBe("fresh-jwt");
+  });
 });

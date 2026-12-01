@@ -11,6 +11,7 @@ import {
   atomErrorFromGraphql,
   decodeRestError,
   type GraphqlRawResult,
+  mapHttpStatusToErrorMeta,
   parseGraphqlEnvelope,
 } from "./errors.js";
 import { MemoryTokenStore, type TokenStore } from "./token-store.js";
@@ -40,15 +41,234 @@ export interface RestRequestOptions {
   idempotent?: boolean | undefined;
 }
 
-function isGraphqlQueryOperation(query: string): boolean {
-  const withoutComments = query.replace(/#[^\n]*/g, "").trimStart();
-  if (withoutComments.startsWith("mutation")) {
+type GraphqlOperationType = "query" | "mutation" | "subscription";
+
+function isGraphqlQueryOperation(
+  query: string,
+  operationName?: string,
+): boolean {
+  const len = query.length;
+  let pos = 0;
+
+  const skipIgnored = () => {
+    while (pos < len) {
+      const ch = query[pos];
+      if (
+        ch === " " ||
+        ch === "\t" ||
+        ch === "\r" ||
+        ch === "\n" ||
+        ch === "," ||
+        ch === "\ufeff"
+      ) {
+        pos += 1;
+        continue;
+      }
+      if (ch === "#") {
+        pos += 1;
+        while (pos < len && query[pos] !== "\n" && query[pos] !== "\r") {
+          pos += 1;
+        }
+        continue;
+      }
+      break;
+    }
+  };
+
+  const skipString = () => {
+    if (query.startsWith('"""', pos)) {
+      pos += 3;
+      while (pos < len) {
+        if (query.startsWith('\\"""', pos)) {
+          pos += 4;
+          continue;
+        }
+        if (query.startsWith('"""', pos)) {
+          pos += 3;
+          return;
+        }
+        pos += 1;
+      }
+      return;
+    }
+    pos += 1;
+    while (pos < len) {
+      const ch = query[pos];
+      if (ch === "\\") {
+        pos += 2;
+        continue;
+      }
+      if (ch === '"') {
+        pos += 1;
+        return;
+      }
+      if (ch === "\n" || ch === "\r") {
+        return;
+      }
+      pos += 1;
+    }
+  };
+
+  const skipBalanced = (openChar: string, closeChar: string): boolean => {
+    let depth = 0;
+    while (pos < len) {
+      const ch = query[pos];
+      if (ch === "#") {
+        pos += 1;
+        while (pos < len && query[pos] !== "\n" && query[pos] !== "\r") {
+          pos += 1;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        skipString();
+        continue;
+      }
+      if (ch === openChar) {
+        depth += 1;
+        pos += 1;
+        continue;
+      }
+      if (ch === closeChar) {
+        depth -= 1;
+        pos += 1;
+        if (depth === 0) {
+          return true;
+        }
+        continue;
+      }
+      pos += 1;
+    }
+    return false;
+  };
+
+  const readName = (): string | null => {
+    const slice = query.slice(pos);
+    const match = /^[_A-Za-z][_0-9A-Za-z]*/.exec(slice);
+    if (!match) {
+      return null;
+    }
+    pos += match[0].length;
+    return match[0];
+  };
+
+  const skipDirectives = (): boolean => {
+    for (;;) {
+      skipIgnored();
+      if (query[pos] !== "@") {
+        return true;
+      }
+      pos += 1;
+      if (!readName()) {
+        return false;
+      }
+      skipIgnored();
+      if (query[pos] === "(" && !skipBalanced("(", ")")) {
+        return false;
+      }
+    }
+  };
+
+  const operations: Array<{
+    type: GraphqlOperationType;
+    name: string | null;
+  }> = [];
+
+  while (pos < len) {
+    skipIgnored();
+    if (pos >= len) {
+      break;
+    }
+
+    if (query[pos] === "{") {
+      if (!skipBalanced("{", "}")) {
+        return false;
+      }
+      operations.push({ type: "query", name: null });
+      continue;
+    }
+
+    const keyword = readName();
+    if (!keyword) {
+      return false;
+    }
+
+    if (keyword === "fragment") {
+      skipIgnored();
+      if (!readName()) {
+        return false;
+      }
+      skipIgnored();
+      if (readName() !== "on") {
+        return false;
+      }
+      skipIgnored();
+      if (!readName()) {
+        return false;
+      }
+      if (!skipDirectives()) {
+        return false;
+      }
+      skipIgnored();
+      if (query[pos] !== "{" || !skipBalanced("{", "}")) {
+        return false;
+      }
+      continue;
+    }
+
+    if (
+      keyword === "query" ||
+      keyword === "mutation" ||
+      keyword === "subscription"
+    ) {
+      skipIgnored();
+      const opName = readName();
+      for (;;) {
+        skipIgnored();
+        if (query[pos] === "(") {
+          if (!skipBalanced("(", ")")) {
+            return false;
+          }
+          continue;
+        }
+        if (query[pos] === "@") {
+          if (!skipDirectives()) {
+            return false;
+          }
+          continue;
+        }
+        break;
+      }
+      skipIgnored();
+      if (query[pos] !== "{" || !skipBalanced("{", "}")) {
+        return false;
+      }
+      operations.push({ type: keyword, name: opName });
+      continue;
+    }
+
     return false;
   }
-  if (withoutComments.startsWith("subscription")) {
+
+  if (operations.length === 0) {
     return false;
   }
-  return true;
+  if (operations.length === 1) {
+    const [only] = operations;
+    if (!only) {
+      return false;
+    }
+    if (operationName !== undefined) {
+      return only.name === operationName && only.type === "query";
+    }
+    return only.type === "query";
+  }
+
+  if (operationName === undefined) {
+    return false;
+  }
+  const matching = operations.filter((op) => op.name === operationName);
+  return matching.length === 1 && matching[0]?.type === "query";
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -340,7 +560,8 @@ export class Transport {
     request: GraphqlRequestOptions,
   ): Promise<GraphqlRawResult<TData>> {
     const isIdempotent =
-      request.idempotent ?? isGraphqlQueryOperation(request.query);
+      request.idempotent ??
+      isGraphqlQueryOperation(request.query, request.operationName);
     const url = this.buildUrl("/graphql");
 
     let retryAttempt = 0;
@@ -399,70 +620,52 @@ export class Transport {
 
           const responseRequestId =
             response.headers.get("x-request-id") ?? requestId;
+          const retryAfterHeader = response.headers.get("retry-after");
 
-          let rawPayload: unknown;
+          let parsed: GraphqlRawResult<TData>;
           try {
-            rawPayload = await response.json();
+            const rawPayload: unknown = await response.json();
+            parsed = parseGraphqlEnvelope<TData>(
+              rawPayload,
+              responseRequestId,
+              response.status,
+              retryAfterHeader,
+            );
           } catch (cause) {
             if (!response.ok) {
-              const fallbackResult: GraphqlRawResult<TData> = {
+              const meta = mapHttpStatusToErrorMeta(
+                response.status,
+                retryAfterHeader,
+              );
+              parsed = {
                 data: null,
                 errors: [
                   {
                     message: `GraphQL request failed with status ${response.status}`,
                     extensions: {
-                      code:
-                        response.status === 429
-                          ? "RATE_LIMITED"
-                          : response.status === 503 || response.status === 408
-                            ? "SERVICE_UNAVAILABLE"
-                            : response.status === 401
-                              ? "UNAUTHENTICATED"
-                              : "INTERNAL",
-                      retryable:
-                        response.status === 429 ||
-                        response.status === 503 ||
-                        response.status === 408,
+                      code: meta.code,
+                      retryable: meta.retryable,
                       requestId: responseRequestId,
+                      ...(meta.retryAfterSeconds !== undefined
+                        ? { retryAfterSeconds: meta.retryAfterSeconds }
+                        : {}),
                     },
                   },
                 ],
                 requestId: responseRequestId,
+                status: response.status,
               };
-              const fallbackErr = atomErrorFromGraphql(
-                fallbackResult,
-                response.status,
-              );
-              if (
-                fallbackErr.retryable &&
-                isIdempotent &&
-                retryAttempt < this.retryPolicy.maxRetries
-              ) {
-                const delayMs = this.computeRetryDelayMs(
-                  fallbackErr,
-                  retryAttempt,
-                );
-                retryAttempt += 1;
-                await sleep(delayMs, request.signal);
-                break;
-              }
-              return fallbackResult;
+            } else {
+              throw new AtomError({
+                code: "INTERNAL",
+                message: "GraphQL response body was not valid JSON",
+                retryable: false,
+                requestId: responseRequestId,
+                status: response.status,
+                cause,
+              });
             }
-            throw new AtomError({
-              code: "INTERNAL",
-              message: "GraphQL response body was not valid JSON",
-              retryable: false,
-              requestId: responseRequestId,
-              status: response.status,
-              cause,
-            });
           }
-
-          const parsed = parseGraphqlEnvelope<TData>(
-            rawPayload,
-            responseRequestId,
-            response.status,
-          );
 
           const hasAuthError = parsed.errors.some(
             (entry) => entry.extensions?.code === "UNAUTHENTICATED",
@@ -514,7 +717,7 @@ export class Transport {
   async graphql<TData>(request: GraphqlRequestOptions): Promise<TData> {
     const result = await this.graphqlRaw<TData>(request);
     if (result.errors.length > 0) {
-      throw atomErrorFromGraphql(result);
+      throw atomErrorFromGraphql(result, result.status);
     }
     return result.data as TData;
   }
