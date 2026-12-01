@@ -1,0 +1,50 @@
+name: TypeScript SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sdk/ts/**"
+      - "apidocs/**"
+      - "api/v1/graphql-error-contract.md"
+      - ".github/workflows/sdk-ts.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "sdk/ts/**"
+      - "apidocs/**"
+      - "api/v1/graphql-error-contract.md"
+      - ".github/workflows/sdk-ts.yml"
+
+jobs:
+  sdk-ts:
+    name: Lint, Typecheck, Build & Test (@absmach/atom-sdk)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@a7487c7e89a18df2991f7f222e4898b00d66ddda # v4.1.0
+        with:
+          version: 10.33.2
+
+      - uses: actions/setup-node@395ad3262231945c25e84722fd6b8509de52b82b # v6.1.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: sdk/ts/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm --dir sdk/ts install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm --dir sdk/ts lint
+
+      - name: Typecheck
+        run: pnpm --dir sdk/ts typecheck
+
+      - name: Build
+        run: pnpm --dir sdk/ts build
+
+      - name: Test
+        run: pnpm --dir sdk/ts test
