@@ -257,9 +257,10 @@ pub async fn oauth_callback(
         &state.config,
         &keys.primary,
         &provider,
-        query.code,
-        query.state,
-        query.error,
+        OAuthCallbackQuery {
+            user: None,
+            ..query
+        },
     )
     .await;
     Ok(Redirect::temporary(&url))
@@ -278,16 +279,8 @@ pub async fn oauth_callback_post(
         ));
     }
     let keys = state.keys.read().await;
-    let url = service::oauth_callback(
-        state.pool(),
-        &state.config,
-        &keys.primary,
-        &provider,
-        query.code,
-        query.state,
-        query.error,
-    )
-    .await;
+    let url =
+        service::oauth_callback(state.pool(), &state.config, &keys.primary, &provider, query).await;
     // A 303 turns Apple's POST into a GET on the frontend. A 307 would replay
     // the provider form to the frontend, which is not a provider callback.
     Ok(Redirect::to(&url))

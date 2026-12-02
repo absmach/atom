@@ -29,9 +29,9 @@ use crate::{
         enums::{AuditOutcome, CredentialKind, CredentialStatus, EntityKind, EntityStatus},
         refresh_token::TokenPairResponse,
         session::{
-            EmailChangeConfirmRequest, EmailChangeRequest, LoginResponse, OAuthLoginResponse,
-            OAuthVerificationResponse, PasswordResetConfirmRequest, PasswordResetRequest,
-            SignupRequest, SignupResponse,
+            EmailChangeConfirmRequest, EmailChangeRequest, LoginResponse, OAuthCallbackQuery,
+            OAuthLoginResponse, OAuthVerificationResponse, PasswordResetConfirmRequest,
+            PasswordResetRequest, SignupRequest, SignupResponse,
         },
         token::{CreateSharedKey, SharedKeyResponse},
     },
@@ -1234,11 +1234,9 @@ pub async fn oauth_callback(
     cfg: &Config,
     primary_key: &LoadedKey,
     provider_name: &str,
-    code: Option<String>,
-    state: Option<String>,
-    error: Option<String>,
+    query: OAuthCallbackQuery,
 ) -> String {
-    match oauth_callback_inner(pool, cfg, primary_key, provider_name, code, state, error).await {
+    match oauth_callback_inner(pool, cfg, primary_key, provider_name, query).await {
         Ok(url) => url,
         Err(_) => redirect_with_error(cfg, "Sign-in failed. Please try again."),
     }
@@ -1249,10 +1247,14 @@ async fn oauth_callback_inner(
     cfg: &Config,
     _primary_key: &LoadedKey,
     provider_name: &str,
-    code: Option<String>,
-    state: Option<String>,
-    error: Option<String>,
+    query: OAuthCallbackQuery,
 ) -> Result<String, AppError> {
+    let OAuthCallbackQuery {
+        code,
+        state,
+        error,
+        user,
+    } = query;
     if let Some(error) = error {
         return Err(AppError::unauthorized(format!(
             "oauth provider error: {error}"
@@ -1266,42 +1268,52 @@ async fn oauth_callback_inner(
         subject,
         email,
         picture,
+        name,
     } = if github_provider(provider) {
         super::oauth_github::exchange(cfg, provider, &code, &state_row.pkce_verifier).await?
     } else {
-        oidc_identity(cfg, provider, code, &state_row).await?
+        oidc_identity(cfg, provider, code, &state_row, user.as_deref()).await?
     };
     let profile = serde_json::json!({
         "subject": subject,
         "email": email,
         "email_verified": true,
-        "picture": picture
+        "picture": picture,
+        "name": name
     });
-    let entity_id =
-        match upsert_oauth_identity(pool, &provider.name, &subject, &email, profile).await? {
-            OAuthIdentityOutcome::Linked(entity_id) => entity_id,
-            OAuthIdentityOutcome::EmailVerificationRequired(entity_id) => {
-                let verification_code = match state_row.client_state.as_deref() {
-                    Some(binding) => Some(
-                        create_exchange_code_with_prefix(
-                            pool,
-                            entity_id,
-                            cfg.auth_exchange_code_expiry_secs,
-                            Some(binding),
-                            Some(&email),
-                            "atomv",
-                        )
-                        .await?,
-                    ),
-                    None => None,
-                };
-                return Ok(redirect_for_oauth_verification(
-                    cfg,
-                    state_row.client_state.as_deref(),
-                    verification_code.as_deref(),
-                ));
-            }
-        };
+    let entity_id = match upsert_oauth_identity(
+        pool,
+        &provider.name,
+        &subject,
+        &email,
+        name.as_deref(),
+        profile,
+    )
+    .await?
+    {
+        OAuthIdentityOutcome::Linked(entity_id) => entity_id,
+        OAuthIdentityOutcome::EmailVerificationRequired(entity_id) => {
+            let verification_code = match state_row.client_state.as_deref() {
+                Some(binding) => Some(
+                    create_exchange_code_with_prefix(
+                        pool,
+                        entity_id,
+                        cfg.auth_exchange_code_expiry_secs,
+                        Some(binding),
+                        Some(&email),
+                        "atomv",
+                    )
+                    .await?,
+                ),
+                None => None,
+            };
+            return Ok(redirect_for_oauth_verification(
+                cfg,
+                state_row.client_state.as_deref(),
+                verification_code.as_deref(),
+            ));
+        }
+    };
     let code = create_exchange_code(
         pool,
         entity_id,
@@ -1319,12 +1331,51 @@ async fn oauth_callback_inner(
 }
 
 /// Who a provider says signed in: its stable subject, the verified email, and
-/// the profile picture it offers, if any.
+/// the profile picture and display name it offers, if any.
 #[derive(Debug, PartialEq)]
 pub(super) struct ProviderIdentity {
     pub(super) subject: String,
     pub(super) email: String,
     pub(super) picture: Option<String>,
+    pub(super) name: Option<String>,
+}
+
+/// A provider's display name as Atom keeps it: cleaned by the entity-name
+/// rules, or nothing, so a bad value falls back to the email instead of
+/// failing the sign-in.
+pub(super) fn provider_name(name: Option<&str>) -> Option<String> {
+    validate_entity_name(name?).ok()
+}
+
+/// The OIDC display name: the `name` claim, else the given and family names
+/// together, else the given name alone.
+fn oidc_display_name(
+    name: Option<&str>,
+    given: Option<&str>,
+    family: Option<&str>,
+) -> Option<String> {
+    fn present(value: Option<&str>) -> Option<&str> {
+        value.map(str::trim).filter(|v| !v.is_empty())
+    }
+    provider_name(present(name)).or_else(|| match (present(given), present(family)) {
+        (Some(given), Some(family)) => {
+            provider_name(Some(&format!("{given} {family}"))).or_else(|| provider_name(Some(given)))
+        }
+        (given, _) => provider_name(given),
+    })
+}
+
+/// The name in the `user` form field Apple posts on the first authorization.
+fn apple_display_name(user: Option<&str>) -> Option<String> {
+    let user: Value = serde_json::from_str(user?).ok()?;
+    let part = |key: &str| user["name"][key].as_str();
+    oidc_display_name(None, part("firstName"), part("lastName"))
+}
+
+/// The name a new entity is created with: the provider's, else the email's
+/// local part.
+fn new_entity_name<'a>(display_name: Option<&'a str>, email: &'a str) -> &'a str {
+    display_name.unwrap_or_else(|| email.split('@').next().unwrap_or("human"))
 }
 
 const MAX_PICTURE_URL_LEN: usize = 2048;
@@ -1350,15 +1401,18 @@ async fn oidc_identity(
     provider: &OidcProviderConfig,
     code: String,
     state: &OAuthStateRow,
+    apple_user: Option<&str>,
 ) -> Result<ProviderIdentity, AppError> {
     if provider.name == "apple" {
-        // Apple's ID token carries no picture.
+        // Apple's ID token carries no picture or name; the name arrives in the
+        // callback's `user` field on the first authorization only.
         let (subject, email) =
             super::oauth_apple::exchange(cfg, provider, &code, &state.nonce).await?;
         return Ok(ProviderIdentity {
             subject,
             email,
             picture: None,
+            name: apple_display_name(apple_user),
         });
     }
     let client = oidc_client(cfg, provider).await?;
@@ -1397,10 +1451,22 @@ async fn oidc_identity(
             .and_then(|picture| picture.get(None))
             .map(|picture| picture.as_str()),
     );
+    let name = oidc_display_name(
+        claims.name().and_then(|v| v.get(None)).map(|v| v.as_str()),
+        claims
+            .given_name()
+            .and_then(|v| v.get(None))
+            .map(|v| v.as_str()),
+        claims
+            .family_name()
+            .and_then(|v| v.get(None))
+            .map(|v| v.as_str()),
+    );
     Ok(ProviderIdentity {
         subject,
         email,
         picture,
+        name,
     })
 }
 
@@ -2356,6 +2422,7 @@ async fn upsert_oauth_identity(
     provider: &str,
     subject: &str,
     email: &str,
+    display_name: Option<&str>,
     profile: Value,
 ) -> Result<OAuthIdentityOutcome, AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
@@ -2410,7 +2477,7 @@ async fn upsert_oauth_identity(
         }
         None => {
             let entity_id = Uuid::new_v4();
-            let name = email.split('@').next().unwrap_or("human");
+            let name = new_entity_name(display_name, email);
             storage::insert_oauth_entity(&mut tx, entity_id, EntityKind::Human, name)
                 .await
                 .map_err(db_err)?;
@@ -3442,6 +3509,7 @@ mod tests {
             "test-provider",
             &format!("subject-{entity_id}"),
             &email,
+            None,
             serde_json::json!({}),
         )
         .await;
@@ -3594,6 +3662,7 @@ mod tests {
             "test-provider",
             &format!("subject-{entity_id}"),
             &email,
+            None,
             serde_json::json!({}),
         )
         .await
@@ -3611,6 +3680,7 @@ mod tests {
             "test",
             &Uuid::new_v4().to_string(),
             &email,
+            None,
             serde_json::json!({"picture": "https://avatars.githubusercontent.com/u/42?v=4"}),
         )
         .await
@@ -3772,6 +3842,7 @@ mod tests {
                         "nonce":if code.contains("nonce") {"wrong-nonce"} else {"nonce"},
                         "email":"verified@example.test",
                         "picture":"https://lh3.googleusercontent.com/a/photo",
+                        "name":"Ada Lovelace",
                         "email_verified":if code.contains("unverified") {Value::Bool(false)} else if apple {Value::String("true".into())} else {Value::Bool(true)}
                     });
                     let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
@@ -3805,7 +3876,7 @@ mod tests {
                 client_secret: "client-secret".into(),
                 scopes: vec!["openid".into(), "email".into()],
             };
-            let identity = oidc_identity(&cfg, &provider, format!("{name}-valid"), &state)
+            let identity = oidc_identity(&cfg, &provider, format!("{name}-valid"), &state, None)
                 .await
                 .expect("valid OIDC identity");
             assert_eq!(
@@ -3816,11 +3887,12 @@ mod tests {
                     // Apple's ID token is read without its picture.
                     picture: (name == "google")
                         .then(|| "https://lh3.googleusercontent.com/a/photo".into()),
+                    name: (name == "google").then(|| "Ada Lovelace".into()),
                 }
             );
             for invalid in ["nonce", "audience", "expired", "unverified", "signature"] {
                 assert!(
-                    oidc_identity(&cfg, &provider, format!("{name}-{invalid}"), &state)
+                    oidc_identity(&cfg, &provider, format!("{name}-{invalid}"), &state, None)
                         .await
                         .is_err(),
                     "{name}: {invalid}"
@@ -3828,6 +3900,135 @@ mod tests {
             }
         }
         server.abort();
+    }
+
+    #[test]
+    fn oidc_display_name_prefers_name_then_given_and_family() {
+        let some = |v: &str| Some(v.to_string());
+        assert_eq!(
+            oidc_display_name(Some(" Ada L "), Some("A"), Some("B")),
+            some("Ada L")
+        );
+        assert_eq!(
+            oidc_display_name(None, Some("Ada"), Some("Lovelace")),
+            some("Ada Lovelace")
+        );
+        assert_eq!(
+            oidc_display_name(Some("  "), Some("Ada"), None),
+            some("Ada")
+        );
+        assert_eq!(oidc_display_name(None, None, Some("Lovelace")), None);
+        assert_eq!(oidc_display_name(None, None, None), None);
+        let long = "a".repeat(crate::models::entity::MAX_ENTITY_NAME_CHARS + 1);
+        assert_eq!(
+            oidc_display_name(Some(&long), Some("Ada"), Some("Lovelace")),
+            some("Ada Lovelace")
+        );
+        assert_eq!(oidc_display_name(Some("Ada\nAdmin"), None, None), None);
+        assert_eq!(provider_name(Some("\u{7}")), None);
+        assert_eq!(provider_name(None), None);
+    }
+
+    #[test]
+    fn apple_display_name_reads_the_first_authorization_user_field() {
+        let user = r#"{"name":{"firstName":"Ada","lastName":"Lovelace"},"email":"a@b.test"}"#;
+        assert_eq!(
+            apple_display_name(Some(user)).as_deref(),
+            Some("Ada Lovelace")
+        );
+        assert_eq!(
+            apple_display_name(Some(r#"{"name":{"firstName":"Ada"}}"#)).as_deref(),
+            Some("Ada")
+        );
+        for unusable in [
+            None,
+            Some(""),
+            Some("not json"),
+            Some("{}"),
+            Some(r#"{"name":"Ada"}"#),
+        ] {
+            assert_eq!(apple_display_name(unusable), None, "{unusable:?}");
+        }
+    }
+
+    #[test]
+    fn new_entity_name_falls_back_to_the_email_local_part() {
+        assert_eq!(
+            new_entity_name(Some("Ada Lovelace"), "ada.l@example.test"),
+            "Ada Lovelace"
+        );
+        assert_eq!(new_entity_name(None, "ada.l@example.test"), "ada.l");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn new_oauth_entity_gets_the_provider_name_and_a_linked_one_keeps_its_own() {
+        let pool = crate::db::testing::database().await;
+        let id = Uuid::new_v4();
+        let subject = format!("subject-{id}");
+        let email = format!("ada.l-{id}@example.test");
+        let name_of = |entity: Uuid| {
+            let pool = pool.clone();
+            async move {
+                crate::test_db::query_scalar::<String>(
+                    "SELECT name FROM entities WHERE id = $1",
+                    "SELECT name FROM entities WHERE id = $1",
+                )
+                .bind(entity)
+                .fetch_one(&pool)
+                .await
+                .expect("entity name")
+            }
+        };
+        let OAuthIdentityOutcome::Linked(entity) = upsert_oauth_identity(
+            &pool,
+            "test-provider",
+            &subject,
+            &email,
+            Some("Ada Lovelace"),
+            serde_json::json!({"name": "Ada Lovelace"}),
+        )
+        .await
+        .expect("new identity") else {
+            panic!("a new verified provider identity must not require local verification");
+        };
+        assert_eq!(name_of(entity).await, "Ada Lovelace");
+
+        crate::test_db::query(
+            "UPDATE entities SET name = 'Ada Renamed' WHERE id = $1",
+            "UPDATE entities SET name = 'Ada Renamed' WHERE id = $1",
+        )
+        .bind(entity)
+        .execute(&pool)
+        .await
+        .expect("rename");
+        let again = upsert_oauth_identity(
+            &pool,
+            "test-provider",
+            &subject,
+            &email,
+            Some("Someone Else"),
+            serde_json::json!({"name": "Someone Else"}),
+        )
+        .await
+        .expect("repeat login");
+        assert_eq!(again, OAuthIdentityOutcome::Linked(entity));
+        assert_eq!(name_of(entity).await, "Ada Renamed");
+
+        let other = format!("fallback-{id}@example.test");
+        let OAuthIdentityOutcome::Linked(fallback) = upsert_oauth_identity(
+            &pool,
+            "test-provider",
+            &format!("subject-fallback-{id}"),
+            &other,
+            None,
+            serde_json::json!({}),
+        )
+        .await
+        .expect("fallback identity") else {
+            panic!("new identity");
+        };
+        assert_eq!(name_of(fallback).await, format!("fallback-{id}"));
     }
 
     #[test]

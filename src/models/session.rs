@@ -124,6 +124,8 @@ pub struct OAuthCallbackQuery {
     pub code: Option<String>,
     pub state: Option<String>,
     pub error: Option<String>,
+    /// Apple posts the user's name here on the first authorization only.
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
