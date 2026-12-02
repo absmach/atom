@@ -257,10 +257,7 @@ pub async fn oauth_callback(
         &state.config,
         &keys.primary,
         &provider,
-        OAuthCallbackQuery {
-            user: None,
-            ..query
-        },
+        query.without_user(),
     )
     .await;
     Ok(Redirect::temporary(&url))

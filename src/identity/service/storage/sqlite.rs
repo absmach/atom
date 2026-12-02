@@ -952,7 +952,11 @@ pub(super) async fn update_oauth_identity(
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
         r#"UPDATE oauth_identities
-               SET email = $3, email_verified = true, profile = $4, updated_at = now()
+               SET email = $3, email_verified = true,
+                   profile = CASE WHEN json_extract($4, '$.name') IS NULL
+                       THEN json_set($4, '$.name', json_extract(profile, '$.name'))
+                       ELSE $4 END,
+                   updated_at = now()
                WHERE provider = $1 AND subject = $2"#,
     )
     .bind(provider)

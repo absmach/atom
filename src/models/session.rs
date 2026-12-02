@@ -128,6 +128,14 @@ pub struct OAuthCallbackQuery {
     pub user: Option<String>,
 }
 
+impl OAuthCallbackQuery {
+    /// The query with the Apple-only `user` field dropped, for callbacks that
+    /// are not Apple's form POST.
+    pub fn without_user(self) -> Self {
+        Self { user: None, ..self }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct OAuthExchangeRequest {
     pub code: String,
@@ -144,7 +152,21 @@ fn is_false(value: &bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::PasswordResetRequest;
+    use super::{OAuthCallbackQuery, PasswordResetRequest};
+
+    #[test]
+    fn get_callbacks_drop_the_apple_user_field() {
+        let query = OAuthCallbackQuery {
+            code: Some("code".into()),
+            state: Some("state".into()),
+            error: None,
+            user: Some(r#"{"name":{"firstName":"Mallory"}}"#.into()),
+        }
+        .without_user();
+        assert_eq!(query.user, None);
+        assert_eq!(query.code.as_deref(), Some("code"));
+        assert_eq!(query.state.as_deref(), Some("state"));
+    }
 
     #[test]
     fn password_reset_request_rejects_client_redirects() {

@@ -269,4 +269,59 @@ mod tests {
             }
         );
     }
+
+    #[tokio::test]
+    async fn github_name_falls_back_to_login_when_blank_or_missing() {
+        use axum::{
+            routing::{get, post},
+            Json, Router,
+        };
+        for user in [
+            serde_json::json!({"id": 42, "name": "", "login": "ada"}),
+            serde_json::json!({"id": 42, "name": null, "login": "ada"}),
+            serde_json::json!({"id": 42, "login": "ada"}),
+        ] {
+            let app = Router::new()
+                .route(
+                    "/token",
+                    post(|| async {
+                        Json(serde_json::json!({"access_token":"t", "token_type":"bearer"}))
+                    }),
+                )
+                .route("/user", get(move || async move { Json(user) }))
+                .route(
+                    "/user/emails",
+                    get(|| async {
+                        Json(serde_json::json!([{"email":"a@example.test","primary":true,"verified":true}]))
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("listen");
+            let base = format!("http://{}", listener.local_addr().expect("address"));
+            let server = tokio::spawn(async move {
+                axum::serve(listener, app).await.expect("server");
+            });
+            let provider = OidcProviderConfig {
+                name: "github".into(),
+                issuer: "https://github.com".into(),
+                client_id: "client".into(),
+                client_secret: "secret".into(),
+                scopes: vec![],
+            };
+            let identity = exchange_at(
+                &super::super::service::oidc_http_client().expect("client"),
+                &Config::for_tests(),
+                &provider,
+                "code",
+                "verifier",
+                &format!("{base}/token"),
+                &base,
+            )
+            .await
+            .expect("GitHub identity");
+            server.abort();
+            assert_eq!(identity.name.as_deref(), Some("ada"));
+        }
+    }
 }
