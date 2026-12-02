@@ -1342,29 +1342,45 @@ pub(super) struct ProviderIdentity {
 
 /// A provider's display name as Atom keeps it: cleaned by the entity-name
 /// rules, or nothing, so a bad value falls back to the email instead of
-/// failing the sign-in. Names with invisible or direction-changing format
-/// characters, or without a letter or digit, are refused too, since they
-/// can pose as another name.
+/// failing the sign-in. Direction marks are dropped. Names with other
+/// invisible or direction-changing characters, a joiner that does not sit
+/// between two letters or digits, or no letter or digit are refused, since
+/// they can pose as another name.
 pub(super) fn provider_name(name: Option<&str>) -> Option<String> {
-    let name = validate_entity_name(name?).ok()?;
-    let spoofable = name.chars().any(is_format_char) || !name.chars().any(char::is_alphanumeric);
-    (!spoofable).then_some(name)
+    let name: String = name?
+        .chars()
+        .filter(|c| !matches!(c, '\u{61C}' | '\u{200E}' | '\u{200F}'))
+        .collect();
+    let name = validate_entity_name(&name).ok()?;
+    let chars: Vec<char> = name.chars().collect();
+    let joiners_between_letters = chars.iter().enumerate().all(|(i, c)| {
+        !matches!(c, '\u{200C}' | '\u{200D}')
+            || (i > 0
+                && chars[i - 1].is_alphanumeric()
+                && chars.get(i + 1).is_some_and(|next| next.is_alphanumeric()))
+    });
+    let spoofable = chars.iter().any(|c| is_invisible_char(*c)) || !joiners_between_letters;
+    (!spoofable && chars.iter().any(|c| c.is_alphanumeric())).then_some(name)
 }
 
-/// Unicode format (Cf) characters that are invisible or reorder text.
-fn is_format_char(c: char) -> bool {
+/// Characters that are invisible or reorder text, or that render as blanks
+/// although Unicode counts them as letters.
+fn is_invisible_char(c: char) -> bool {
     matches!(
         c,
         '\u{AD}'
             | '\u{600}'..='\u{605}'
-            | '\u{61C}'
             | '\u{6DD}'
             | '\u{70F}'
+            | '\u{115F}'
+            | '\u{1160}'
             | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
+            | '\u{200B}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
             | '\u{FEFF}'
+            | '\u{FFA0}'
             | '\u{FFF9}'..='\u{FFFB}'
             | '\u{E0000}'..='\u{E007F}'
     )
@@ -2494,8 +2510,8 @@ async fn upsert_oauth_identity(
         }
         None => {
             let entity_id = Uuid::new_v4();
-            let name = display_name.unwrap_or_else(|| email.split('@').next().unwrap_or("human"));
-            storage::insert_oauth_entity(&mut tx, entity_id, EntityKind::Human, name)
+            let name = free_entity_name(&mut tx, display_name, email).await?;
+            storage::insert_oauth_entity(&mut tx, entity_id, EntityKind::Human, &name)
                 .await
                 .map_err(db_err)?;
             super::repo::add_authenticated_user_membership_in_tx(&mut tx, entity_id).await?;
@@ -2521,6 +2537,35 @@ async fn upsert_oauth_identity(
     .map_err(db_err)?;
     tx.commit().await.map_err(db_err)?;
     Ok(OAuthIdentityOutcome::Linked(entity_id))
+}
+
+/// The first name no other tenant-less entity holds: the provider's, the
+/// email's local part, then the local part with a number and finally a random
+/// suffix. Entity names are unique among tenant-less entities, so taking an
+/// existing one would fail the sign-in.
+async fn free_entity_name(
+    tx: &mut DbTransaction<'_>,
+    display_name: Option<&str>,
+    email: &str,
+) -> Result<String, AppError> {
+    let local = email.split('@').next().unwrap_or("human");
+    let numbered = (2..10).map(|n| format!("{local}-{n}"));
+    let candidates = display_name
+        .map(str::to_owned)
+        .into_iter()
+        .chain(std::iter::once(local.to_owned()))
+        .chain(numbered);
+    for name in candidates {
+        if !storage::oauth_entity_name_taken(tx, &name)
+            .await
+            .map_err(db_err)?
+        {
+            return Ok(name);
+        }
+    }
+    let mut suffix = [0u8; 4];
+    OsRng.fill_bytes(&mut suffix);
+    Ok(format!("{local}-{}", hex::encode(suffix)))
 }
 
 async fn create_exchange_code(
@@ -3951,12 +3996,24 @@ mod tests {
             "Ada\u{2066}",
             "\u{200B}",
             "\u{FEFF}\u{2060}",
-            "Ad\u{200D}a",
+            "Ad\u{200D}",
+            "\u{200D}Ada",
+            "A\u{200C} b",
+            "\u{3164}",
+            "\u{115F}\u{1160}",
+            "\u{FFA0}Ada",
             "...",
         ] {
             assert_eq!(provider_name(Some(spoof)), None, "{spoof:?}");
         }
         assert_eq!(provider_name(Some("Zoë 李")).as_deref(), Some("Zoë 李"));
+        let persian = "محمد\u{200C}رضا";
+        assert_eq!(provider_name(Some(persian)).as_deref(), Some(persian));
+        assert_eq!(
+            provider_name(Some("\u{200F}محمد\u{200E}رضا\u{61C}")).as_deref(),
+            Some("محمدرضا")
+        );
+        assert_eq!(provider_name(Some("\u{200F}")), None);
         assert_eq!(provider_name(None), None);
     }
 
@@ -4097,6 +4154,41 @@ mod tests {
         );
         assert_eq!(name_of(entity).await, "Ada Renamed");
 
+        // A profile stored before names were kept has no `name` key.
+        crate::test_db::query(
+            "UPDATE oauth_identities SET profile = '{}' WHERE subject = $1",
+            "UPDATE oauth_identities SET profile = '{}' WHERE subject = $1",
+        )
+        .bind(&subject)
+        .execute(&pool)
+        .await
+        .expect("strip stored name");
+        upsert_oauth_identity(
+            &pool,
+            "test-provider",
+            &subject,
+            &email,
+            None,
+            serde_json::json!({"name": null}),
+        )
+        .await
+        .expect("repeat login without a name on an old profile");
+        assert_eq!(stored_name(subject.clone()).await, None);
+        upsert_oauth_identity(
+            &pool,
+            "test-provider",
+            &subject,
+            &email,
+            Some("Ada Back"),
+            serde_json::json!({"name": "Ada Back"}),
+        )
+        .await
+        .expect("repeat login with a name on an old profile");
+        assert_eq!(
+            stored_name(subject.clone()).await.as_deref(),
+            Some("Ada Back")
+        );
+
         // Linking a verified existing account by email keeps its own name.
         let existing = Uuid::new_v4();
         let existing_email = format!("existing-{id}@example.test");
@@ -4132,6 +4224,44 @@ mod tests {
         .expect("link by verified email");
         assert_eq!(linked, OAuthIdentityOutcome::Linked(existing));
         assert_eq!(name_of(existing).await, "Existing Name");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn new_oauth_entities_with_taken_names_get_free_ones() {
+        let pool = crate::db::testing::database().await;
+        let id = Uuid::new_v4();
+        let provider_name = format!("John Smith {id}");
+        let mut names = Vec::new();
+        for (n, domain) in ["x.test", "y.test", "z.test"].into_iter().enumerate() {
+            let email = format!("john-{id}@{domain}");
+            let OAuthIdentityOutcome::Linked(entity) = upsert_oauth_identity(
+                &pool,
+                "test-provider",
+                &format!("subject-{n}-{id}"),
+                &email,
+                Some(&provider_name),
+                serde_json::json!({}),
+            )
+            .await
+            .expect("sign-up must not fail on a taken name") else {
+                panic!("new identity");
+            };
+            names.push(
+                crate::test_db::query_scalar::<String>(
+                    "SELECT name FROM entities WHERE id = $1",
+                    "SELECT name FROM entities WHERE id = $1",
+                )
+                .bind(entity)
+                .fetch_one(&pool)
+                .await
+                .expect("entity name"),
+            );
+        }
+        assert_eq!(
+            names,
+            [provider_name, format!("john-{id}"), format!("john-{id}-2")]
+        );
     }
 
     #[test]

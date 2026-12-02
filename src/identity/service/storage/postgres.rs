@@ -979,6 +979,20 @@ pub(super) async fn lock_oauth_email(
     .await
 }
 
+pub(super) async fn oauth_entity_name_taken(
+    conn: &mut sqlx::PgConnection,
+    name: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        r#"SELECT COUNT(*) FROM entities
+           WHERE name = $1 AND tenant_id IS NULL AND deleted_at IS NULL"#,
+    )
+    .bind(name)
+    .fetch_one(&mut *conn)
+    .await
+    .map(|count| count > 0)
+}
+
 pub(super) async fn insert_oauth_entity(
     conn: &mut sqlx::PgConnection,
     entity_id: Uuid,

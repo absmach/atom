@@ -906,6 +906,16 @@ pub(super) async fn lock_oauth_email(
     }
 }
 
+pub(super) async fn oauth_entity_name_taken(
+    conn: &mut DbTransaction<'_>,
+    name: &str,
+) -> Result<bool, sqlx::Error> {
+    match conn {
+        DbTransaction::Postgres(c) => postgres::oauth_entity_name_taken(c, name).await,
+        DbTransaction::Sqlite(c) => sqlite::oauth_entity_name_taken(c, name).await,
+    }
+}
+
 pub(super) async fn insert_oauth_entity(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
