@@ -2615,7 +2615,11 @@ fn email_local_name(email: &str) -> String {
         .chars()
         .take(MAX_ENTITY_NAME_CHARS - 16)
         .collect();
-    validate_entity_name(&local).unwrap_or_else(|_| "human".to_string())
+    let usable = !local.chars().any(is_invisible_char) && local.chars().any(char::is_alphanumeric);
+    validate_entity_name(&local)
+        .ok()
+        .filter(|_| usable)
+        .unwrap_or_else(|| "human".to_string())
 }
 
 async fn create_exchange_code(
@@ -4287,13 +4291,12 @@ mod tests {
             "@example.test",
             "\u{7}b@example.test",
             "\u{200B}@x.test",
+            "\u{202E}@x.test",
+            "...@x.test",
             "",
         ] {
-            let name = email_local_name(unusable);
-            assert!(validate_entity_name(&name).is_ok(), "{unusable:?}");
+            assert_eq!(email_local_name(unusable), "human", "{unusable:?}");
         }
-        assert_eq!(email_local_name("@example.test"), "human");
-        assert_eq!(email_local_name("\u{7}b@example.test"), "human");
         let long = format!("{}@example.test", "a".repeat(400));
         let name = email_local_name(&long);
         assert!(validate_entity_name(&format!("{name}-ffffffff")).is_ok());
