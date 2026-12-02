@@ -21,11 +21,11 @@ use crate::{
     config::{Config, OidcProviderConfig, SigningKeyConfig},
     crypto,
     db::DbTransaction,
-    error::{db_err, entity_write_conflict, AppError},
+    error::{db_err, entity_write_conflict, unique_violation_constraint, AppError},
     keys::LoadedKey,
     mail,
     models::{
-        entity::{validate_entity_name, Entity, UpdateEntity},
+        entity::{validate_entity_name, Entity, UpdateEntity, MAX_ENTITY_NAME_CHARS},
         enums::{AuditOutcome, CredentialKind, CredentialStatus, EntityKind, EntityStatus},
         refresh_token::TokenPairResponse,
         session::{
@@ -1344,7 +1344,7 @@ pub(super) struct ProviderIdentity {
 /// rules, or nothing, so a bad value falls back to the email instead of
 /// failing the sign-in. Direction marks are dropped. Names with other
 /// invisible or direction-changing characters, a joiner that does not sit
-/// between two letters or digits, or no letter or digit are refused, since
+/// between two visible characters, or no letter or digit are refused, since
 /// they can pose as another name.
 pub(super) fn provider_name(name: Option<&str>) -> Option<String> {
     let name: String = name?
@@ -1356,11 +1356,17 @@ pub(super) fn provider_name(name: Option<&str>) -> Option<String> {
     let joiners_between_letters = chars.iter().enumerate().all(|(i, c)| {
         !matches!(c, '\u{200C}' | '\u{200D}')
             || (i > 0
-                && chars[i - 1].is_alphanumeric()
-                && chars.get(i + 1).is_some_and(|next| next.is_alphanumeric()))
+                && is_joinable(chars[i - 1])
+                && chars.get(i + 1).is_some_and(|next| is_joinable(*next)))
     });
     let spoofable = chars.iter().any(|c| is_invisible_char(*c)) || !joiners_between_letters;
     (!spoofable && chars.iter().any(|c| c.is_alphanumeric())).then_some(name)
+}
+
+/// A character a ZWNJ or ZWJ may sit next to: visible, not whitespace, and
+/// not another joiner.
+fn is_joinable(c: char) -> bool {
+    !c.is_whitespace() && !is_invisible_char(c) && !matches!(c, '\u{200C}' | '\u{200D}')
 }
 
 /// Characters that are invisible or reorder text, or that render as blanks
@@ -2450,6 +2456,9 @@ enum OAuthIdentityOutcome {
     EmailVerificationRequired(Uuid),
 }
 
+/// The unique index on tenant-less entity names.
+const ENTITY_NAME_INDEX: &str = "idx_entities_name_tenant";
+
 async fn upsert_oauth_identity(
     pool: &Database,
     provider: &str,
@@ -2458,6 +2467,30 @@ async fn upsert_oauth_identity(
     display_name: Option<&str>,
     profile: Value,
 ) -> Result<OAuthIdentityOutcome, AppError> {
+    // Two first sign-ins can pick the same free name; the loser rolls back
+    // and picks again.
+    for _ in 0..2 {
+        if let Some(outcome) =
+            upsert_oauth_identity_once(pool, provider, subject, email, display_name, &profile)
+                .await?
+        {
+            return Ok(outcome);
+        }
+    }
+    Err(AppError::Internal(anyhow::anyhow!(
+        "oauth entity name kept colliding"
+    )))
+}
+
+/// `None` when another sign-in took the chosen entity name first.
+async fn upsert_oauth_identity_once(
+    pool: &Database,
+    provider: &str,
+    subject: &str,
+    email: &str,
+    display_name: Option<&str>,
+    profile: &Value,
+) -> Result<Option<OAuthIdentityOutcome>, AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
     if let Some(row) = storage::linked_oauth_entity(&mut tx, provider, subject)
         .await
@@ -2470,11 +2503,11 @@ async fn upsert_oauth_identity(
         {
             return Err(AppError::unauthorized("entity is not active"));
         }
-        storage::update_oauth_identity(&mut tx, provider, subject, email, profile)
+        storage::update_oauth_identity(&mut tx, provider, subject, email, profile.clone())
             .await
             .map_err(db_err)?;
         tx.commit().await.map_err(db_err)?;
-        return Ok(OAuthIdentityOutcome::Linked(entity_id));
+        return Ok(Some(OAuthIdentityOutcome::Linked(entity_id)));
     }
 
     // Locks both the matched `entity_emails` row and its `entities` row.
@@ -2494,9 +2527,9 @@ async fn upsert_oauth_identity(
         Some(row) => {
             let verified_at: Option<DateTime<Utc>> = row.verified_at;
             if verified_at.is_none() {
-                return Ok(OAuthIdentityOutcome::EmailVerificationRequired(
+                return Ok(Some(OAuthIdentityOutcome::EmailVerificationRequired(
                     row.entity_id,
-                ));
+                )));
             }
             let entity_id = row.entity_id;
             if super::repo::lock_active_entity(&mut tx, entity_id)
@@ -2511,9 +2544,12 @@ async fn upsert_oauth_identity(
         None => {
             let entity_id = Uuid::new_v4();
             let name = free_entity_name(&mut tx, display_name, email).await?;
-            storage::insert_oauth_entity(&mut tx, entity_id, EntityKind::Human, &name)
-                .await
-                .map_err(db_err)?;
+            match storage::insert_oauth_entity(&mut tx, entity_id, EntityKind::Human, &name).await {
+                Err(e) if unique_violation_constraint(&e) == Some(ENTITY_NAME_INDEX) => {
+                    return Ok(None);
+                }
+                inserted => inserted.map_err(db_err)?,
+            };
             super::repo::add_authenticated_user_membership_in_tx(&mut tx, entity_id).await?;
             storage::insert_verified_oauth_email(&mut tx, Uuid::new_v4(), entity_id, email)
                 .await
@@ -2530,13 +2566,13 @@ async fn upsert_oauth_identity(
             provider,
             subject,
             email,
-            profile,
+            profile: profile.clone(),
         },
     )
     .await
     .map_err(db_err)?;
     tx.commit().await.map_err(db_err)?;
-    Ok(OAuthIdentityOutcome::Linked(entity_id))
+    Ok(Some(OAuthIdentityOutcome::Linked(entity_id)))
 }
 
 /// The first name no other tenant-less entity holds: the provider's, the
@@ -2548,14 +2584,14 @@ async fn free_entity_name(
     display_name: Option<&str>,
     email: &str,
 ) -> Result<String, AppError> {
-    let local = email.split('@').next().unwrap_or("human");
+    let local = email_local_name(email);
     let numbered = (2..10).map(|n| format!("{local}-{n}"));
     let candidates = display_name
         .map(str::to_owned)
         .into_iter()
-        .chain(std::iter::once(local.to_owned()))
+        .chain(std::iter::once(local.clone()))
         .chain(numbered);
-    for name in candidates {
+    for name in candidates.filter(|name| validate_entity_name(name).is_ok()) {
         if !storage::oauth_entity_name_taken(tx, &name)
             .await
             .map_err(db_err)?
@@ -2566,6 +2602,20 @@ async fn free_entity_name(
     let mut suffix = [0u8; 4];
     OsRng.fill_bytes(&mut suffix);
     Ok(format!("{local}-{}", hex::encode(suffix)))
+}
+
+/// The email's local part as a base for an entity name: valid under the
+/// entity-name rules and short enough to take a numeric or random suffix, or
+/// "human" when the local part is unusable.
+fn email_local_name(email: &str) -> String {
+    let local: String = email
+        .split('@')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_ENTITY_NAME_CHARS - 16)
+        .collect();
+    validate_entity_name(&local).unwrap_or_else(|_| "human".to_string())
 }
 
 async fn create_exchange_code(
@@ -4007,6 +4057,10 @@ mod tests {
             assert_eq!(provider_name(Some(spoof)), None, "{spoof:?}");
         }
         assert_eq!(provider_name(Some("Zoë 李")).as_deref(), Some("Zoë 李"));
+        assert_eq!(
+            provider_name(Some("Ada 👩\u{200D}💻")).as_deref(),
+            Some("Ada 👩\u{200D}💻")
+        );
         let persian = "محمد\u{200C}رضا";
         assert_eq!(provider_name(Some(persian)).as_deref(), Some(persian));
         assert_eq!(
@@ -4226,6 +4280,26 @@ mod tests {
         assert_eq!(name_of(existing).await, "Existing Name");
     }
 
+    #[test]
+    fn email_local_name_is_always_a_valid_entity_name() {
+        assert_eq!(email_local_name("ada.l@example.test"), "ada.l");
+        for unusable in [
+            "@example.test",
+            "\u{7}b@example.test",
+            "\u{200B}@x.test",
+            "",
+        ] {
+            let name = email_local_name(unusable);
+            assert!(validate_entity_name(&name).is_ok(), "{unusable:?}");
+        }
+        assert_eq!(email_local_name("@example.test"), "human");
+        assert_eq!(email_local_name("\u{7}b@example.test"), "human");
+        let long = format!("{}@example.test", "a".repeat(400));
+        let name = email_local_name(&long);
+        assert!(validate_entity_name(&format!("{name}-ffffffff")).is_ok());
+        assert!(name.starts_with("aaaa"));
+    }
+
     #[tokio::test]
     #[ignore]
     async fn new_oauth_entities_with_taken_names_get_free_ones() {
@@ -4260,8 +4334,43 @@ mod tests {
         }
         assert_eq!(
             names,
-            [provider_name, format!("john-{id}"), format!("john-{id}-2")]
+            [
+                provider_name.clone(),
+                format!("john-{id}"),
+                format!("john-{id}-2")
+            ]
         );
+
+        // A soft-deleted holder frees its name again.
+        crate::test_db::query(
+            "UPDATE entities SET deleted_at = now() WHERE name = $1",
+            "UPDATE entities SET deleted_at = now() WHERE name = $1",
+        )
+        .bind(&provider_name)
+        .execute(&pool)
+        .await
+        .expect("soft-delete holder");
+        let OAuthIdentityOutcome::Linked(reused) = upsert_oauth_identity(
+            &pool,
+            "test-provider",
+            &format!("subject-3-{id}"),
+            &format!("john-{id}@w.test"),
+            Some(&provider_name),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("sign-up reuses a freed name") else {
+            panic!("new identity");
+        };
+        let reused_name: String = crate::test_db::query_scalar(
+            "SELECT name FROM entities WHERE id = $1",
+            "SELECT name FROM entities WHERE id = $1",
+        )
+        .bind(reused)
+        .fetch_one(&pool)
+        .await
+        .expect("entity name");
+        assert_eq!(reused_name, provider_name);
     }
 
     #[test]
