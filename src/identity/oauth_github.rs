@@ -1,5 +1,5 @@
 //! GitHub OAuth uses a verified email from the API rather than an OIDC ID token.
-use super::service::{provider_picture, ProviderIdentity};
+use super::service::{provider_name, provider_picture, ProviderIdentity};
 use crate::{
     config::{Config, OidcProviderConfig},
     error::AppError,
@@ -42,6 +42,10 @@ struct User {
     id: u64,
     #[serde(default)]
     avatar_url: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    login: Option<String>,
 }
 #[derive(Deserialize)]
 struct Email {
@@ -143,6 +147,7 @@ async fn exchange_at(
         subject: user.id.to_string(),
         email: verified_email(emails)?,
         picture: provider_picture(user.avatar_url.as_deref()),
+        name: provider_name(user.name.as_deref()).or_else(|| provider_name(user.login.as_deref())),
     })
 }
 
@@ -220,6 +225,8 @@ mod tests {
                 Json(serde_json::json!({
                     "id": 42,
                     "email": null,
+                    "name": "Ada Lovelace",
+                    "login": "ada",
                     "avatar_url": "https://avatars.githubusercontent.com/u/42?v=4"
                 }))
             }))
@@ -258,7 +265,63 @@ mod tests {
                 subject: "42".into(),
                 email: "private@example.test".into(),
                 picture: Some("https://avatars.githubusercontent.com/u/42?v=4".into()),
+                name: Some("Ada Lovelace".into()),
             }
         );
+    }
+
+    #[tokio::test]
+    async fn github_name_falls_back_to_login_when_blank_or_missing() {
+        use axum::{
+            routing::{get, post},
+            Json, Router,
+        };
+        for user in [
+            serde_json::json!({"id": 42, "name": "", "login": "ada"}),
+            serde_json::json!({"id": 42, "name": null, "login": "ada"}),
+            serde_json::json!({"id": 42, "login": "ada"}),
+        ] {
+            let app = Router::new()
+                .route(
+                    "/token",
+                    post(|| async {
+                        Json(serde_json::json!({"access_token":"t", "token_type":"bearer"}))
+                    }),
+                )
+                .route("/user", get(move || async move { Json(user) }))
+                .route(
+                    "/user/emails",
+                    get(|| async {
+                        Json(serde_json::json!([{"email":"a@example.test","primary":true,"verified":true}]))
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("listen");
+            let base = format!("http://{}", listener.local_addr().expect("address"));
+            let server = tokio::spawn(async move {
+                axum::serve(listener, app).await.expect("server");
+            });
+            let provider = OidcProviderConfig {
+                name: "github".into(),
+                issuer: "https://github.com".into(),
+                client_id: "client".into(),
+                client_secret: "secret".into(),
+                scopes: vec![],
+            };
+            let identity = exchange_at(
+                &super::super::service::oidc_http_client().expect("client"),
+                &Config::for_tests(),
+                &provider,
+                "code",
+                "verifier",
+                &format!("{base}/token"),
+                &base,
+            )
+            .await
+            .expect("GitHub identity");
+            server.abort();
+            assert_eq!(identity.name.as_deref(), Some("ada"));
+        }
     }
 }

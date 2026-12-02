@@ -947,7 +947,11 @@ pub(super) async fn update_oauth_identity(
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
         r#"UPDATE oauth_identities
-               SET email = $3, email_verified = true, profile = $4, updated_at = now()
+               SET email = $3, email_verified = true,
+                   profile = CASE WHEN $4::jsonb->>'name' IS NULL
+                       THEN jsonb_set($4::jsonb, '{name}', COALESCE(profile->'name', 'null'::jsonb))
+                       ELSE $4::jsonb END,
+                   updated_at = now()
                WHERE provider = $1 AND subject = $2"#,
     )
     .bind(provider)
@@ -973,6 +977,20 @@ pub(super) async fn lock_oauth_email(
     .bind(email)
     .fetch_optional(&mut *conn)
     .await
+}
+
+pub(super) async fn oauth_entity_name_taken(
+    conn: &mut sqlx::PgConnection,
+    name: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        r#"SELECT COUNT(*) FROM entities
+           WHERE name = $1 AND tenant_id IS NULL AND deleted_at IS NULL"#,
+    )
+    .bind(name)
+    .fetch_one(&mut *conn)
+    .await
+    .map(|count| count > 0)
 }
 
 pub(super) async fn insert_oauth_entity(
