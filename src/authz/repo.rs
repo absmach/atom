@@ -3060,17 +3060,39 @@ async fn read_live_subject_tenant_id(
     storage::assignments::read_live_subject_tenant_id(tx, subject_kind, subject_id).await
 }
 
-async fn lock_active_tenant_ids<const N: usize>(
+pub(crate) async fn live_role_tenant_optional_in_tx(
+    tx: &mut DbTransaction<'_>,
+    role_id: Uuid,
+) -> Result<Option<Uuid>, AppError> {
+    Ok(storage::roles::live_role_tenant_optional(tx, &role_id)
+        .await
+        .map_err(db_err)?
+        .flatten())
+}
+
+pub(crate) async fn live_active_entity_tenant_optional_in_tx(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+) -> Result<Option<Uuid>, AppError> {
+    Ok(
+        storage::assignments::live_active_entity_tenant_optional(tx, &entity_id)
+            .await
+            .map_err(db_err)?
+            .flatten(),
+    )
+}
+
+pub(crate) async fn lock_active_tenant_ids<const N: usize>(
     tx: &mut DbTransaction<'_>,
     tenant_ids: [Option<Uuid>; N],
-) -> Result<(), AppError> {
+) -> Result<Vec<Uuid>, AppError> {
     let mut tenant_ids = tenant_ids.into_iter().flatten().collect::<Vec<_>>();
     tenant_ids.sort_unstable();
     tenant_ids.dedup();
-    for tenant_id in tenant_ids {
+    for &tenant_id in &tenant_ids {
         crate::tenants::repo::lock_active_tenant(tx, tenant_id).await?;
     }
-    Ok(())
+    Ok(tenant_ids)
 }
 
 async fn lock_live_subject_row(
@@ -3081,6 +3103,53 @@ async fn lock_live_subject_row(
 ) -> Result<(), AppError> {
     storage::assignments::lock_live_subject_row(tx, subject_kind, subject_id, expected_tenant_id)
         .await
+}
+
+/// Prepare an entity role assignment when the caller has already locked all
+/// expected active tenants in canonical ascending UUID order (`locked_tenants`).
+///
+/// Re-reads the live role and entity tenant ownership and returns a retryable
+/// `Conflict` if either row now belongs to an active tenant outside
+/// `locked_tenants` (for example, if a concurrent resend or restore changed
+/// the target role or subject after the caller's unlocked pre-read), preventing
+/// any out-of-order `tenants` lock acquisition.
+pub(crate) async fn prepare_entity_role_assignment_with_locked_tenants_in_tx(
+    tx: &mut DbTransaction<'_>,
+    locked_tenants: &[Uuid],
+    req: &CreateRoleAssignment,
+) -> Result<(), AppError> {
+    debug_assert_eq!(req.subject_kind, SubjectKind::Entity);
+    let role_tenant_id = read_live_role_tenant_id(tx, req.role_id).await?;
+    let subject_tenant_id =
+        read_live_subject_tenant_id(tx, &SubjectKind::Entity, req.subject_id).await?;
+    if req
+        .tenant_id
+        .is_some_and(|tid| !locked_tenants.contains(&tid))
+        || role_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
+        || subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
+    {
+        return Err(AppError::conflict("invitation changed; retry acceptance"));
+    }
+    lock_live_role_row(tx, req.role_id, role_tenant_id).await?;
+    lock_live_subject_row(tx, &SubjectKind::Entity, req.subject_id, subject_tenant_id).await
+}
+
+/// Lock a live entity subject row when the caller has already locked
+/// `locked_tenants` in canonical ascending UUID order.
+pub(crate) async fn lock_live_entity_subject_with_locked_tenants_in_tx(
+    tx: &mut DbTransaction<'_>,
+    locked_tenants: &[Uuid],
+    assignment_tenant_id: Option<Uuid>,
+    entity_id: Uuid,
+) -> Result<(), AppError> {
+    let subject_tenant_id =
+        read_live_subject_tenant_id(tx, &SubjectKind::Entity, entity_id).await?;
+    if assignment_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
+        || subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
+    {
+        return Err(AppError::conflict("invitation changed; retry acceptance"));
+    }
+    lock_live_subject_row(tx, &SubjectKind::Entity, entity_id, subject_tenant_id).await
 }
 
 /// Prepare a role-assignment mutation under the canonical lock order.
@@ -3309,14 +3378,15 @@ pub async fn create_role_assignment(
     create_role_assignment_with_audit(pool, false, None, req).await
 }
 
-/// Returns `true` when a new assignment row was actually inserted, so callers
-/// can tell a real state change from an idempotent no-op and decide whether the
-/// operation is worth publishing as a domain event.
-pub(crate) async fn create_role_assignment_if_missing_in_tx(
+/// Validate and idempotently insert a role assignment when the caller has
+/// already prepared and locked the tenant, role, and subject rows in the
+/// current transaction. Returns `true` when a new assignment row was actually
+/// inserted, so callers can tell a real state change from an idempotent no-op
+/// and decide whether the operation is worth publishing as a domain event.
+pub(crate) async fn insert_validated_role_assignment_if_missing_in_tx(
     tx: &mut DbTransaction<'_>,
     req: &CreateRoleAssignment,
 ) -> Result<bool, AppError> {
-    prepare_role_assignment_in_tx(tx, req).await?;
     validate_role_assignment_in_tx(tx, req).await?;
     let inserted = storage::assignments::insert_missing_role_assignment(
         tx,

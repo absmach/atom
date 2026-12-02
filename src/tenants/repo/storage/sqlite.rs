@@ -104,6 +104,37 @@ pub(super) async fn invitation_for_invitee(
     .await
 }
 
+pub(super) async fn invitation_role_for_invitee(
+    conn: &mut sqlx::SqliteConnection,
+    tenant_id: Uuid,
+    invitee_user_id: Uuid,
+) -> Result<Option<Option<Uuid>>, sqlx::Error> {
+    sqlx::query_scalar::<_, Option<Uuid>>(
+        r#"SELECT ti.role_id
+           FROM tenant_invitations ti
+           WHERE ti.tenant_id = $1
+             AND (ti.invitee_user_id = $2
+                  OR EXISTS (
+                      SELECT 1 FROM entity_emails ee
+                      WHERE ee.entity_id = $2 AND lower(ee.email) = lower(ti.invitee_email)
+                        AND ee.verified_at IS NOT NULL AND ee.deleted_at IS NULL
+                  ))
+           ORDER BY CASE
+                        WHEN ti.accepted_at IS NULL
+                         AND ti.rejected_at IS NULL
+                         AND ti.revoked_at IS NULL
+                        THEN 0 ELSE 1
+                    END ASC,
+                    ti.created_at DESC,
+                    ti.id DESC
+           LIMIT 1"#,
+    )
+    .bind(tenant_id)
+    .bind(invitee_user_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
 pub(super) async fn revoke_invitation_by_id(
     conn: &mut sqlx::SqliteConnection,
     tenant_id: Uuid,
@@ -209,6 +240,20 @@ pub(super) async fn accept_token(
     )
     .bind(invitation_id)
     .bind(actor_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+pub(super) async fn invitation_lock_targets(
+    conn: &mut sqlx::SqliteConnection,
+    token_id: Uuid,
+) -> Result<(Uuid, Option<Uuid>), sqlx::Error> {
+    sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+        r#"SELECT tenant_id, role_id
+           FROM tenant_invitations
+           WHERE id = $1"#,
+    )
+    .bind(token_id)
     .fetch_one(&mut *conn)
     .await
 }

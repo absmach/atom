@@ -827,8 +827,6 @@ pub async fn explain(
         eval_ctx,
     } = *ctx;
 
-    let subject_id_str = object.id;
-    let _ = subject_id_str;
     let subject_str = subject.id.to_string();
     let object_id_str = object.id.to_string();
     let object_tenant_id_str = object.tenant_id.map(|t| t.to_string());

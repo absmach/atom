@@ -68,6 +68,21 @@ pub(super) async fn invitation_for_invitee(
     }
 }
 
+pub(super) async fn invitation_role_for_invitee(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Uuid,
+    invitee_user_id: Uuid,
+) -> Result<Option<Option<Uuid>>, sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::invitation_role_for_invitee(conn, tenant_id, invitee_user_id).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::invitation_role_for_invitee(conn, tenant_id, invitee_user_id).await
+        }
+    }
+}
+
 pub(super) async fn revoke_invitation_by_id(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
@@ -143,6 +158,16 @@ pub(super) async fn accept_token(
             postgres::accept_token(conn, invitation_id, actor_id).await
         }
         DbTransaction::Sqlite(conn) => sqlite::accept_token(conn, invitation_id, actor_id).await,
+    }
+}
+
+pub(super) async fn invitation_lock_targets(
+    tx: &mut DbTransaction<'_>,
+    token_id: Uuid,
+) -> Result<(Uuid, Option<Uuid>), sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::invitation_lock_targets(conn, token_id).await,
+        DbTransaction::Sqlite(conn) => sqlite::invitation_lock_targets(conn, token_id).await,
     }
 }
 

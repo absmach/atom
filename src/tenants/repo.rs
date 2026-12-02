@@ -1136,8 +1136,18 @@ pub async fn add_tenant_member_with_audit(
     role_id: Option<Uuid>,
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
-    lock_active_tenant(&mut tx, tenant_id).await?;
-    crate::authz::repo::lock_live_entity_subject_in_tx(&mut tx, Some(tenant_id), entity_id).await?;
+    let assignment = role_id.map(|role_id| CreateRoleAssignment {
+        tenant_id: Some(tenant_id),
+        subject_kind: SubjectKind::Entity,
+        subject_id: entity_id,
+        role_id,
+    });
+    if let Some(assignment) = assignment.as_ref() {
+        crate::authz::repo::prepare_role_assignment_in_tx(&mut tx, assignment).await?;
+    } else {
+        crate::authz::repo::lock_live_entity_subject_in_tx(&mut tx, Some(tenant_id), entity_id)
+            .await?;
+    }
 
     // The `WHERE` on the conflict branch keeps `rows_affected` honest: without
     // it a `DO UPDATE` reports one row even when it rewrote 'active' as
@@ -1148,15 +1158,9 @@ pub async fn add_tenant_member_with_audit(
         > 0;
 
     let mut role_assigned = false;
-    if let Some(role_id) = role_id {
-        role_assigned = crate::authz::repo::create_role_assignment_if_missing_in_tx(
-            &mut tx,
-            &CreateRoleAssignment {
-                tenant_id: Some(tenant_id),
-                subject_kind: SubjectKind::Entity,
-                subject_id: entity_id,
-                role_id,
-            },
+    if let Some(assignment) = assignment.as_ref() {
+        role_assigned = crate::authz::repo::insert_validated_role_assignment_if_missing_in_tx(
+            &mut tx, assignment,
         )
         .await?;
     }
@@ -1194,8 +1198,44 @@ pub async fn accept_invitation(
     invitee_user_id: Uuid,
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
+    let initial_role_id = storage::invitation_role_for_invitee(&mut tx, tenant_id, invitee_user_id)
+        .await
+        .map_err(db_err)?;
+    let (initial_role_tenant_id, initial_subject_tenant_id) = match initial_role_id {
+        Some(role_id) => {
+            let role_tenant_id = match role_id {
+                Some(role_id) => {
+                    crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, role_id).await?
+                }
+                None => None,
+            };
+            let subject_tenant_id = crate::authz::repo::live_active_entity_tenant_optional_in_tx(
+                &mut tx,
+                invitee_user_id,
+            )
+            .await?;
+            (role_tenant_id, subject_tenant_id)
+        }
+        None => (None, None),
+    };
+    let locked_tenants = crate::authz::repo::lock_active_tenant_ids(
+        &mut tx,
+        [
+            Some(tenant_id),
+            initial_role_tenant_id,
+            initial_subject_tenant_id,
+        ],
+    )
+    .await?;
     let role_id = accept_invitation_row(&mut tx, tenant_id, invitee_user_id).await?;
-    grant_invitation_role(&mut tx, tenant_id, invitee_user_id, role_id).await?;
+    grant_invitation_role_locked(
+        &mut tx,
+        &locked_tenants,
+        tenant_id,
+        invitee_user_id,
+        role_id,
+    )
+    .await?;
     tx.commit().await.map_err(db_err)?;
     Ok(())
 }
@@ -1209,12 +1249,38 @@ pub async fn accept_invitation_token(
         .ok_or_else(|| AppError::bad_request("invalid invitation token"))?;
 
     let mut tx = pool.begin().await.map_err(db_err)?;
+    let (tenant_id, initial_role_id) = storage::invitation_lock_targets(&mut tx, token_id)
+        .await
+        .map_err(|e| match e {
+            sqlx::Error::RowNotFound => AppError::not_found("invitation not found"),
+            other => AppError::Database(other),
+        })?;
+    let initial_role_tenant_id = match initial_role_id {
+        Some(role_id) => {
+            crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, role_id).await?
+        }
+        None => None,
+    };
+    let initial_subject_tenant_id =
+        crate::authz::repo::live_active_entity_tenant_optional_in_tx(&mut tx, actor_id).await?;
+    let locked_tenants = crate::authz::repo::lock_active_tenant_ids(
+        &mut tx,
+        [
+            Some(tenant_id),
+            initial_role_tenant_id,
+            initial_subject_tenant_id,
+        ],
+    )
+    .await?;
     let row = storage::lock_invitation(&mut tx, token_id)
         .await
         .map_err(|e| match e {
             sqlx::Error::RowNotFound => AppError::not_found("invitation not found"),
             other => AppError::Database(other),
         })?;
+    if row.tenant_id != tenant_id {
+        return Err(AppError::not_found("invitation not found"));
+    }
 
     let secret_hash: Option<String> = row.secret_hash.clone();
     let Some(secret_hash) = secret_hash else {
@@ -1225,20 +1291,49 @@ pub async fn accept_invitation_token(
     }
     ensure_invitation_pending(&row)?;
 
-    let tenant_id: Uuid = row.tenant_id;
     let invitee_user_id: Option<Uuid> = row.invitee_user_id;
     if let Some(invitee_user_id) = invitee_user_id {
         if invitee_user_id != actor_id {
             return Err(invitation_wrong_user());
         }
-    } else if let Some(email) = row.invitee_email.clone() {
-        // The secret was verified before this point. Because email invitations
-        // are delivered to this address and the token is never returned by the
-        // public mutation, presenting it is proof of mailbox control. Record
-        // that proof atomically with acceptance so local-development accounts
-        // with an unverified address can redeem their invitation safely.
-        if !verify_entity_email_from_invitation(&mut tx, actor_id, &email).await? {
-            return Err(invitation_wrong_user());
+    }
+
+    // Acquire role -> entity locks before updating `entity_emails` so this path
+    // agrees with `identity::service` (`entities -> entity_emails`) and
+    // `authz::repo::prepare_role_assignment_in_tx` (`tenants (sorted) -> roles -> entities`).
+    let assignment = row.role_id.map(|role_id| CreateRoleAssignment {
+        tenant_id: Some(tenant_id),
+        subject_kind: SubjectKind::Entity,
+        subject_id: actor_id,
+        role_id,
+    });
+    if let Some(assignment) = assignment.as_ref() {
+        crate::authz::repo::prepare_entity_role_assignment_with_locked_tenants_in_tx(
+            &mut tx,
+            &locked_tenants,
+            assignment,
+        )
+        .await?;
+    } else {
+        crate::authz::repo::lock_live_entity_subject_with_locked_tenants_in_tx(
+            &mut tx,
+            &locked_tenants,
+            Some(tenant_id),
+            actor_id,
+        )
+        .await?;
+    }
+
+    if invitee_user_id.is_none() {
+        if let Some(email) = row.invitee_email.clone() {
+            // The secret was verified before this point. Because email invitations
+            // are delivered to this address and the token is never returned by the
+            // public mutation, presenting it is proof of mailbox control. Record
+            // that proof atomically with acceptance so local-development accounts
+            // with an unverified address can redeem their invitation safely.
+            if !verify_entity_email_from_invitation(&mut tx, actor_id, &email).await? {
+                return Err(invitation_wrong_user());
+            }
         }
     }
 
@@ -1246,8 +1341,11 @@ pub async fn accept_invitation_token(
     let role_id: Option<Uuid> = storage::accept_token(&mut tx, invitation_id, actor_id)
         .await
         .map_err(db_err)?;
+    if role_id != row.role_id {
+        return Err(AppError::conflict("invitation changed; retry acceptance"));
+    }
 
-    grant_invitation_role(&mut tx, tenant_id, actor_id, role_id).await?;
+    grant_invitation_role_after_locks(&mut tx, tenant_id, actor_id, role_id).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(tenant_id)
 }
@@ -1268,15 +1366,44 @@ async fn accept_invitation_row(
         .map_err(db_err)
 }
 
-async fn grant_invitation_role(
+async fn grant_invitation_role_locked(
+    tx: &mut DbTransaction<'_>,
+    locked_tenants: &[Uuid],
+    tenant_id: Uuid,
+    invitee_user_id: Uuid,
+    role_id: Option<Uuid>,
+) -> Result<(), AppError> {
+    if let Some(role_id) = role_id {
+        let assignment = CreateRoleAssignment {
+            tenant_id: Some(tenant_id),
+            subject_kind: SubjectKind::Entity,
+            subject_id: invitee_user_id,
+            role_id,
+        };
+        crate::authz::repo::prepare_entity_role_assignment_with_locked_tenants_in_tx(
+            tx,
+            locked_tenants,
+            &assignment,
+        )
+        .await?;
+    } else {
+        crate::authz::repo::lock_live_entity_subject_with_locked_tenants_in_tx(
+            tx,
+            locked_tenants,
+            Some(tenant_id),
+            invitee_user_id,
+        )
+        .await?;
+    }
+    grant_invitation_role_after_locks(tx, tenant_id, invitee_user_id, role_id).await
+}
+
+async fn grant_invitation_role_after_locks(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
     invitee_user_id: Uuid,
     role_id: Option<Uuid>,
 ) -> Result<(), AppError> {
-    lock_active_tenant(tx, tenant_id).await?;
-    crate::authz::repo::lock_live_entity_subject_in_tx(tx, Some(tenant_id), invitee_user_id)
-        .await?;
     storage::add_invited_member(tx, tenant_id, invitee_user_id)
         .await
         .map_err(db_err)?;
@@ -1284,17 +1411,13 @@ async fn grant_invitation_role(
     let Some(role_id) = role_id else {
         return Ok(());
     };
-
-    crate::authz::repo::create_role_assignment_if_missing_in_tx(
-        tx,
-        &CreateRoleAssignment {
-            tenant_id: Some(tenant_id),
-            subject_kind: SubjectKind::Entity,
-            subject_id: invitee_user_id,
-            role_id,
-        },
-    )
-    .await?;
+    let assignment = CreateRoleAssignment {
+        tenant_id: Some(tenant_id),
+        subject_kind: SubjectKind::Entity,
+        subject_id: invitee_user_id,
+        role_id,
+    };
+    crate::authz::repo::insert_validated_role_assignment_if_missing_in_tx(tx, &assignment).await?;
     Ok(())
 }
 
@@ -1464,6 +1587,7 @@ struct InvitationRecord {
     tenant_id: Uuid,
     invitee_user_id: Option<Uuid>,
     invitee_email: Option<String>,
+    role_id: Option<Uuid>,
     secret_hash: Option<String>,
     expires_at: Option<DateTime<Utc>>,
     accepted_at: Option<DateTime<Utc>>,
