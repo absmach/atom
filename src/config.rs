@@ -2163,6 +2163,9 @@ fn parse_cors_allowed_origins(public_base_url: &str) -> Vec<String> {
         .unwrap_or_else(|| vec![public_base_url.trim_end_matches('/').to_string()])
 }
 
+/// Apple only posts the user's name when the `name` scope is requested.
+pub(crate) const APPLE_SCOPES: [&str; 3] = ["openid", "email", "name"];
+
 fn parse_oidc_providers() -> Result<Vec<OidcProviderConfig>> {
     let mut providers: Vec<OidcProviderConfig> = match std::env::var("ATOM_OIDC_PROVIDERS") {
         Ok(value) if !value.trim().is_empty() => {
@@ -2183,11 +2186,7 @@ fn parse_oidc_providers() -> Result<Vec<OidcProviderConfig>> {
             "https://github.com",
             vec!["read:user", "user:email"],
         ),
-        (
-            "apple",
-            "https://appleid.apple.com",
-            vec!["openid", "email"],
-        ),
+        ("apple", "https://appleid.apple.com", APPLE_SCOPES.to_vec()),
     ] {
         let prefix = format!("ATOM_{}", name.to_ascii_uppercase());
         let id = nonempty_env(&format!("{prefix}_CLIENT_ID"));
@@ -2306,7 +2305,7 @@ mod tests {
         let providers = super::parse_oidc_providers().expect("all providers");
         assert_eq!(providers.len(), 3);
         assert_eq!(providers[1].scopes, ["read:user", "user:email"]);
-        assert_eq!(providers[2].scopes, ["openid", "email"]);
+        assert_eq!(providers[2].scopes, ["openid", "email", "name"]);
         let _duplicate = EnvVarGuard::set(
             "ATOM_OIDC_PROVIDERS",
             r#"[{"name":"google","issuer":"https://accounts.google.com","client_id":"client","client_secret":"secret"}]"#,

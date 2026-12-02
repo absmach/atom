@@ -3877,6 +3877,69 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn apple_authorization_requests_the_name_scope_with_form_post() {
+        use axum::{routing::get, Json, Router};
+        let pool = crate::db::testing::database().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listen");
+        let issuer = format!("http://{}", listener.local_addr().expect("address"));
+        let discovery_issuer = issuer.clone();
+        let app = Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move || {
+                    let issuer = discovery_issuer.clone();
+                    async move {
+                        Json(serde_json::json!({
+                            "issuer": issuer,
+                            "authorization_endpoint": format!("{issuer}/authorize"),
+                            "token_endpoint": format!("{issuer}/token"),
+                            "jwks_uri": format!("{issuer}/keys"),
+                            "response_types_supported": ["code"],
+                            "subject_types_supported": ["public"],
+                            "id_token_signing_alg_values_supported": ["RS256"]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/keys",
+                get(|| async {
+                    Json(
+                        serde_json::from_str::<Value>(include_str!("testdata/oidc-test-jwks.json"))
+                            .expect("JWKS"),
+                    )
+                }),
+            );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("server");
+        });
+        let mut cfg = Config::for_tests();
+        cfg.oidc_providers.push(OidcProviderConfig {
+            name: "apple".into(),
+            issuer,
+            client_id: "client".into(),
+            client_secret: "secret".into(),
+            scopes: crate::config::APPLE_SCOPES.map(String::from).to_vec(),
+        });
+        let url = oauth_start(&pool, &cfg, "apple", None, None)
+            .await
+            .expect("start");
+        server.abort();
+        let url = Url::parse(&url).expect("URL");
+        let param = |key: &str| {
+            url.query_pairs()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.into_owned())
+        };
+        let scopes = param("scope").expect("scope");
+        assert!(scopes.split(' ').any(|scope| scope == "name"), "{scopes}");
+        assert_eq!(param("response_mode").as_deref(), Some("form_post"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn github_state_is_provider_bound_and_single_use() {
         let pool = crate::db::testing::database().await;
         let mut cfg = Config::for_tests();
