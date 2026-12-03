@@ -21,7 +21,7 @@ on:
       - "buf.gen.yaml"
       - ".github/workflows/apidocs.yml"
   pull_request:
-    branches: [main, certificates]
+    branches: [main, certificates, feat/universal-backend]
 
 jobs:
   proto:
