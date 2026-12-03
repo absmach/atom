@@ -1118,6 +1118,15 @@ pub async fn remove_tenant_member_with_audit(
     Ok(())
 }
 
+pub(crate) async fn list_default_member_role_ids_in_tx(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Uuid,
+) -> Result<Vec<Uuid>, AppError> {
+    storage::default_member_role_ids(tx, tenant_id)
+        .await
+        .map_err(db_err)
+}
+
 pub async fn add_tenant_member(
     pool: &Database,
     tenant_id: Uuid,
@@ -1142,12 +1151,35 @@ pub async fn add_tenant_member_with_audit(
         subject_id: entity_id,
         role_id,
     });
-    if let Some(assignment) = assignment.as_ref() {
+    let default_role_ids = if let Some(assignment) = assignment.as_ref() {
         crate::authz::repo::prepare_role_assignment_in_tx(&mut tx, assignment).await?;
+        Vec::new()
     } else {
-        crate::authz::repo::lock_live_entity_subject_in_tx(&mut tx, Some(tenant_id), entity_id)
-            .await?;
-    }
+        let initial_default_role_ids = list_default_member_role_ids_in_tx(&mut tx, tenant_id).await?;
+        let mut tenant_ids_to_lock = Vec::with_capacity(initial_default_role_ids.len() + 2);
+        tenant_ids_to_lock.push(Some(tenant_id));
+        tenant_ids_to_lock.push(
+            crate::authz::repo::live_active_entity_tenant_optional_in_tx(&mut tx, entity_id).await?,
+        );
+        for &default_role_id in &initial_default_role_ids {
+            tenant_ids_to_lock.push(
+                crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, default_role_id)
+                    .await?,
+            );
+        }
+        let locked_tenants =
+            crate::authz::repo::lock_active_tenant_ids_slice(&mut tx, &tenant_ids_to_lock).await?;
+        let default_role_ids = list_default_member_role_ids_in_tx(&mut tx, tenant_id).await?;
+        crate::authz::repo::prepare_entity_role_assignments_with_locked_tenants_in_tx(
+            &mut tx,
+            &locked_tenants,
+            Some(tenant_id),
+            entity_id,
+            &default_role_ids,
+        )
+        .await?;
+        default_role_ids
+    };
 
     // The `WHERE` on the conflict branch keeps `rows_affected` honest: without
     // it a `DO UPDATE` reports one row even when it rewrote 'active' as
@@ -1163,6 +1195,20 @@ pub async fn add_tenant_member_with_audit(
             &mut tx, assignment,
         )
         .await?;
+    } else {
+        for default_role_id in default_role_ids {
+            let inserted = crate::authz::repo::insert_validated_role_assignment_if_missing_in_tx(
+                &mut tx,
+                &CreateRoleAssignment {
+                    tenant_id: Some(tenant_id),
+                    subject_kind: SubjectKind::Entity,
+                    subject_id: entity_id,
+                    role_id: default_role_id,
+                },
+            )
+            .await?;
+            role_assigned |= inserted;
+        }
     }
 
     // Re-adding an already-active member with no new role assignment changed
@@ -1201,32 +1247,27 @@ pub async fn accept_invitation(
     let initial_role_id = storage::invitation_role_for_invitee(&mut tx, tenant_id, invitee_user_id)
         .await
         .map_err(db_err)?;
-    let (initial_role_tenant_id, initial_subject_tenant_id) = match initial_role_id {
-        Some(role_id) => {
-            let role_tenant_id = match role_id {
-                Some(role_id) => {
-                    crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, role_id).await?
-                }
-                None => None,
-            };
-            let subject_tenant_id = crate::authz::repo::live_active_entity_tenant_optional_in_tx(
+    let mut tenant_ids_to_lock = vec![Some(tenant_id)];
+    if let Some(role_id) = initial_role_id {
+        let role_ids = match role_id {
+            Some(role_id) => vec![role_id],
+            None => list_default_member_role_ids_in_tx(&mut tx, tenant_id).await?,
+        };
+        for role_id in role_ids {
+            tenant_ids_to_lock.push(
+                crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, role_id).await?,
+            );
+        }
+        tenant_ids_to_lock.push(
+            crate::authz::repo::live_active_entity_tenant_optional_in_tx(
                 &mut tx,
                 invitee_user_id,
             )
-            .await?;
-            (role_tenant_id, subject_tenant_id)
-        }
-        None => (None, None),
-    };
-    let locked_tenants = crate::authz::repo::lock_active_tenant_ids(
-        &mut tx,
-        [
-            Some(tenant_id),
-            initial_role_tenant_id,
-            initial_subject_tenant_id,
-        ],
-    )
-    .await?;
+            .await?,
+        );
+    }
+    let locked_tenants =
+        crate::authz::repo::lock_active_tenant_ids_slice(&mut tx, &tenant_ids_to_lock).await?;
     let role_id = accept_invitation_row(&mut tx, tenant_id, invitee_user_id).await?;
     grant_invitation_role_locked(
         &mut tx,
@@ -1255,23 +1296,20 @@ pub async fn accept_invitation_token(
             sqlx::Error::RowNotFound => AppError::not_found("invitation not found"),
             other => AppError::Database(other),
         })?;
-    let initial_role_tenant_id = match initial_role_id {
-        Some(role_id) => {
-            crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, role_id).await?
-        }
-        None => None,
+    let initial_role_ids = match initial_role_id {
+        Some(role_id) => vec![role_id],
+        None => list_default_member_role_ids_in_tx(&mut tx, tenant_id).await?,
     };
-    let initial_subject_tenant_id =
-        crate::authz::repo::live_active_entity_tenant_optional_in_tx(&mut tx, actor_id).await?;
-    let locked_tenants = crate::authz::repo::lock_active_tenant_ids(
-        &mut tx,
-        [
-            Some(tenant_id),
-            initial_role_tenant_id,
-            initial_subject_tenant_id,
-        ],
-    )
-    .await?;
+    let mut tenant_ids_to_lock = Vec::with_capacity(initial_role_ids.len() + 2);
+    tenant_ids_to_lock.push(Some(tenant_id));
+    for role_id in initial_role_ids {
+        tenant_ids_to_lock
+            .push(crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, role_id).await?);
+    }
+    tenant_ids_to_lock
+        .push(crate::authz::repo::live_active_entity_tenant_optional_in_tx(&mut tx, actor_id).await?);
+    let locked_tenants =
+        crate::authz::repo::lock_active_tenant_ids_slice(&mut tx, &tenant_ids_to_lock).await?;
     let row = storage::lock_invitation(&mut tx, token_id)
         .await
         .map_err(|e| match e {
@@ -1301,28 +1339,18 @@ pub async fn accept_invitation_token(
     // Acquire role -> entity locks before updating `entity_emails` so this path
     // agrees with `identity::service` (`entities -> entity_emails`) and
     // `authz::repo::prepare_role_assignment_in_tx` (`tenants (sorted) -> roles -> entities`).
-    let assignment = row.role_id.map(|role_id| CreateRoleAssignment {
-        tenant_id: Some(tenant_id),
-        subject_kind: SubjectKind::Entity,
-        subject_id: actor_id,
-        role_id,
-    });
-    if let Some(assignment) = assignment.as_ref() {
-        crate::authz::repo::prepare_entity_role_assignment_with_locked_tenants_in_tx(
-            &mut tx,
-            &locked_tenants,
-            assignment,
-        )
-        .await?;
-    } else {
-        crate::authz::repo::lock_live_entity_subject_with_locked_tenants_in_tx(
-            &mut tx,
-            &locked_tenants,
-            Some(tenant_id),
-            actor_id,
-        )
-        .await?;
-    }
+    let target_role_ids = match row.role_id {
+        Some(role_id) => vec![role_id],
+        None => list_default_member_role_ids_in_tx(&mut tx, tenant_id).await?,
+    };
+    crate::authz::repo::prepare_entity_role_assignments_with_locked_tenants_in_tx(
+        &mut tx,
+        &locked_tenants,
+        Some(tenant_id),
+        actor_id,
+        &target_role_ids,
+    )
+    .await?;
 
     if invitee_user_id.is_none() {
         if let Some(email) = row.invitee_email.clone() {
@@ -1345,7 +1373,7 @@ pub async fn accept_invitation_token(
         return Err(AppError::conflict("invitation changed; retry acceptance"));
     }
 
-    grant_invitation_role_after_locks(&mut tx, tenant_id, actor_id, role_id).await?;
+    grant_invitation_role_after_locks(&mut tx, tenant_id, actor_id, &target_role_ids).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(tenant_id)
 }
@@ -1373,51 +1401,41 @@ async fn grant_invitation_role_locked(
     invitee_user_id: Uuid,
     role_id: Option<Uuid>,
 ) -> Result<(), AppError> {
-    if let Some(role_id) = role_id {
-        let assignment = CreateRoleAssignment {
-            tenant_id: Some(tenant_id),
-            subject_kind: SubjectKind::Entity,
-            subject_id: invitee_user_id,
-            role_id,
-        };
-        crate::authz::repo::prepare_entity_role_assignment_with_locked_tenants_in_tx(
-            tx,
-            locked_tenants,
-            &assignment,
-        )
-        .await?;
-    } else {
-        crate::authz::repo::lock_live_entity_subject_with_locked_tenants_in_tx(
-            tx,
-            locked_tenants,
-            Some(tenant_id),
-            invitee_user_id,
-        )
-        .await?;
-    }
-    grant_invitation_role_after_locks(tx, tenant_id, invitee_user_id, role_id).await
+    let role_ids = match role_id {
+        Some(role_id) => vec![role_id],
+        None => list_default_member_role_ids_in_tx(tx, tenant_id).await?,
+    };
+    crate::authz::repo::prepare_entity_role_assignments_with_locked_tenants_in_tx(
+        tx,
+        locked_tenants,
+        Some(tenant_id),
+        invitee_user_id,
+        &role_ids,
+    )
+    .await?;
+    grant_invitation_role_after_locks(tx, tenant_id, invitee_user_id, &role_ids).await
 }
 
 async fn grant_invitation_role_after_locks(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
     invitee_user_id: Uuid,
-    role_id: Option<Uuid>,
+    role_ids: &[Uuid],
 ) -> Result<(), AppError> {
     storage::add_invited_member(tx, tenant_id, invitee_user_id)
         .await
         .map_err(db_err)?;
 
-    let Some(role_id) = role_id else {
-        return Ok(());
-    };
-    let assignment = CreateRoleAssignment {
-        tenant_id: Some(tenant_id),
-        subject_kind: SubjectKind::Entity,
-        subject_id: invitee_user_id,
-        role_id,
-    };
-    crate::authz::repo::insert_validated_role_assignment_if_missing_in_tx(tx, &assignment).await?;
+    for &role_id in role_ids {
+        let assignment = CreateRoleAssignment {
+            tenant_id: Some(tenant_id),
+            subject_kind: SubjectKind::Entity,
+            subject_id: invitee_user_id,
+            role_id,
+        };
+        crate::authz::repo::insert_validated_role_assignment_if_missing_in_tx(tx, &assignment)
+            .await?;
+    }
     Ok(())
 }
 

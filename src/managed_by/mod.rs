@@ -31,17 +31,7 @@ pub async fn ensure_not_config_managed(
         Database::Postgres(pool) => postgres::marker(pool, table, id).await?,
         Database::Sqlite(db) => sqlite::marker(&db.pool, table, id).await?,
     };
-    match managed_by {
-        None => Err(AppError::not_found(format!(
-            "{singular} {id} not found",
-            singular = singular(table),
-        ))),
-        Some(Some(value)) if value == "config" => Err(AppError::conflict(format!(
-            "{singular} is managed by the bootstrap config file and cannot be modified via the API",
-            singular = singular(table),
-        ))),
-        _ => Ok(()),
-    }
+    reject_config_managed(table, id, managed_by)
 }
 
 /// Transactional form of [`ensure_not_config_managed`]. The owner row is
@@ -81,6 +71,10 @@ fn reject_config_managed(
             "{singular} is managed by the bootstrap config file and cannot be modified via the API",
             singular = singular(table),
         ))),
+        Some(Some(value)) if value == "appspec" => Err(AppError::conflict(format!(
+            "{singular} is managed by AppSpec and cannot be modified via the API",
+            singular = singular(table),
+        ))),
         _ => Ok(()),
     }
 }
@@ -98,6 +92,9 @@ fn singular(table: &str) -> &'static str {
         "permission_blocks" => "permission block",
         "role_assignments" => "role assignment",
         "direct_policies" => "direct policy",
+        "profiles" => "profile",
+        "profile_versions" => "profile version",
+        "api_endpoints" => "api endpoint",
         _ => "row",
     }
 }

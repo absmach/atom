@@ -540,10 +540,12 @@ async fn commit_inner(
             if Some(existing.revision) != change.expected_revision {
                 return Err(conflict("REVISION_CONFLICT"));
             }
-            if existing.managed_by.as_deref() == Some("config")
-                && change.operation != ChangeOperation::Check
-            {
-                return Err(conflict("CONFIG_MANAGED"));
+            if change.operation != ChangeOperation::Check {
+                match existing.managed_by.as_deref() {
+                    Some("config") => return Err(conflict("CONFIG_MANAGED")),
+                    Some("appspec") => return Err(conflict("APPSPEC_MANAGED")),
+                    _ => {}
+                }
             }
             if change.object_kind == ObjectKind::Entity
                 && change.operation != ChangeOperation::Check

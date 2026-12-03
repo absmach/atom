@@ -61,6 +61,10 @@ pub struct AuthContext {
     /// The loaded permission ceiling for a scoped access token; `None` for
     /// unscoped tokens and JWT/session auth (no cap).
     pub ceiling: Option<std::sync::Arc<crate::authz::repo::CredentialCeiling>>,
+    /// Where the authenticating token came from (`Authorization: Bearer` vs
+    /// `atom_token` cookie). `None` in synthetic/test contexts or non-HTTP
+    /// transports.
+    pub token_source: Option<AuthTokenSource>,
     /// The cache backing this request's grant-expansion lookups (see
     /// `src/cache/mod.rs`). Carried here — rather than threaded as an extra
     /// parameter through every capability gate (`has_capability_in_scope`,
@@ -671,6 +675,7 @@ async fn finish_api_key_auth(
         credential_id: Some(cred_id),
         scoped: snapshot.scoped,
         ceiling,
+        token_source: None,
         cache: state.cache.clone(),
     })
 }
@@ -919,6 +924,29 @@ impl AuthContext {
             _ => Err(AppError::Forbidden),
         }
     }
+
+    /// Rejects ambient browser cookies (`AuthTokenSource::Cookie`).
+    ///
+    /// Builder endpoints (`appSpec`, `planAppSpec`, `applyAppSpec`, and MCP)
+    /// must only be invoked with an explicit Bearer credential (or internal
+    /// non-HTTP/test contexts where `token_source` is `None`), never via an
+    /// ambient browser cookie.
+    pub fn require_builder_bearer(&self) -> Result<(), AppError> {
+        if self.token_source == Some(AuthTokenSource::Cookie) {
+            return Err(AppError::Forbidden);
+        }
+        Ok(())
+    }
+
+    /// Rejects both ambient cookies and interactive JWT sessions, requiring an
+    /// explicit access-token credential (`credential_id.is_some()`, `session_id.is_none()`).
+    pub fn require_builder_token_credential(&self) -> Result<(), AppError> {
+        self.require_builder_bearer()?;
+        if self.session_id.is_some() || self.credential_id.is_none() {
+            return Err(AppError::Forbidden);
+        }
+        Ok(())
+    }
 }
 
 /// Whether a scoped token's `ceiling` permits `action_id` at `scopes`. `None`
@@ -942,6 +970,18 @@ fn ceiling_permits_gate(
 /// Used by the gRPC layer, which bypasses the Axum extractor.
 pub async fn authenticate_token(state: &AppState, token: &str) -> Result<AuthContext, AppError> {
     auth_from_token(state, token).await
+}
+
+/// Validate a token and record the HTTP [`AuthTokenSource`] it was extracted
+/// from on the returned [`AuthContext`].
+pub async fn authenticate_token_with_source(
+    state: &AppState,
+    token: &str,
+    source: AuthTokenSource,
+) -> Result<AuthContext, AppError> {
+    let mut auth = auth_from_token(state, token).await?;
+    auth.token_source = Some(source);
+    Ok(auth)
 }
 
 pub fn token_from_headers(
@@ -1432,7 +1472,9 @@ where
             require_trusted_origin(&parts.headers, &app_state.config.cors_allowed_origins)?;
         }
 
-        auth_from_token(&app_state, token).await
+        let mut auth = auth_from_token(&app_state, token).await?;
+        auth.token_source = Some(source);
+        Ok(auth)
     }
 }
 
@@ -1621,5 +1663,53 @@ mod tests {
         // (a DB-gated end-to-end check of the full `authenticate_token` path
         // lives in `tests/m51_refresh_tokens.rs`).
         assert!(encoded.starts_with(super::REFRESH_TOKEN_PREFIX));
+    }
+
+    #[test]
+    fn require_builder_bearer_rejects_cookies_and_allows_bearer_or_internal() {
+        use super::{AuthContext, AuthTokenSource};
+
+        let cookie_auth = AuthContext {
+            entity_id: Uuid::new_v4(),
+            token_source: Some(AuthTokenSource::Cookie),
+            ..Default::default()
+        };
+        assert!(matches!(
+            cookie_auth.require_builder_bearer(),
+            Err(crate::error::AppError::Forbidden)
+        ));
+
+        let bearer_auth = AuthContext {
+            entity_id: Uuid::new_v4(),
+            token_source: Some(AuthTokenSource::Authorization),
+            ..Default::default()
+        };
+        assert!(bearer_auth.require_builder_bearer().is_ok());
+
+        let internal_auth = AuthContext {
+            entity_id: Uuid::new_v4(),
+            ..Default::default()
+        };
+        assert!(internal_auth.require_builder_bearer().is_ok());
+
+        let session_bearer_auth = AuthContext {
+            entity_id: Uuid::new_v4(),
+            session_id: Some(Uuid::new_v4()),
+            token_source: Some(AuthTokenSource::Authorization),
+            ..Default::default()
+        };
+        assert!(session_bearer_auth.require_builder_bearer().is_ok());
+        assert!(matches!(
+            session_bearer_auth.require_builder_token_credential(),
+            Err(crate::error::AppError::Forbidden)
+        ));
+
+        let token_bearer_auth = AuthContext {
+            entity_id: Uuid::new_v4(),
+            credential_id: Some(Uuid::new_v4()),
+            token_source: Some(AuthTokenSource::Authorization),
+            ..Default::default()
+        };
+        assert!(token_bearer_auth.require_builder_token_credential().is_ok());
     }
 }

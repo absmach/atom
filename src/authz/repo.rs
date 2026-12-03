@@ -3082,17 +3082,24 @@ pub(crate) async fn live_active_entity_tenant_optional_in_tx(
     )
 }
 
-pub(crate) async fn lock_active_tenant_ids<const N: usize>(
+pub(crate) async fn lock_active_tenant_ids_slice(
     tx: &mut DbTransaction<'_>,
-    tenant_ids: [Option<Uuid>; N],
+    tenant_ids: &[Option<Uuid>],
 ) -> Result<Vec<Uuid>, AppError> {
-    let mut tenant_ids = tenant_ids.into_iter().flatten().collect::<Vec<_>>();
+    let mut tenant_ids = tenant_ids.iter().copied().flatten().collect::<Vec<_>>();
     tenant_ids.sort_unstable();
     tenant_ids.dedup();
     for &tenant_id in &tenant_ids {
         crate::tenants::repo::lock_active_tenant(tx, tenant_id).await?;
     }
     Ok(tenant_ids)
+}
+
+pub(crate) async fn lock_active_tenant_ids<const N: usize>(
+    tx: &mut DbTransaction<'_>,
+    tenant_ids: [Option<Uuid>; N],
+) -> Result<Vec<Uuid>, AppError> {
+    lock_active_tenant_ids_slice(tx, &tenant_ids).await
 }
 
 async fn lock_live_subject_row(
@@ -3103,6 +3110,41 @@ async fn lock_live_subject_row(
 ) -> Result<(), AppError> {
     storage::assignments::lock_live_subject_row(tx, subject_kind, subject_id, expected_tenant_id)
         .await
+}
+
+/// Prepare zero or more entity role assignments when the caller has already
+/// locked all expected active tenants in canonical ascending UUID order
+/// (`locked_tenants`).
+///
+/// Acquires all role locks in ascending UUID order before locking the target
+/// entity row, matching the canonical `tenants (sorted) -> roles (sorted) ->
+/// entities` lock order.
+pub(crate) async fn prepare_entity_role_assignments_with_locked_tenants_in_tx(
+    tx: &mut DbTransaction<'_>,
+    locked_tenants: &[Uuid],
+    assignment_tenant_id: Option<Uuid>,
+    entity_id: Uuid,
+    role_ids: &[Uuid],
+) -> Result<(), AppError> {
+    if assignment_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid)) {
+        return Err(AppError::conflict("invitation changed; retry acceptance"));
+    }
+    let mut sorted_role_ids = role_ids.to_vec();
+    sorted_role_ids.sort_unstable();
+    sorted_role_ids.dedup();
+    for role_id in sorted_role_ids {
+        let role_tenant_id = read_live_role_tenant_id(tx, role_id).await?;
+        if role_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid)) {
+            return Err(AppError::conflict("invitation changed; retry acceptance"));
+        }
+        lock_live_role_row(tx, role_id, role_tenant_id).await?;
+    }
+    let subject_tenant_id =
+        read_live_subject_tenant_id(tx, &SubjectKind::Entity, entity_id).await?;
+    if subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid)) {
+        return Err(AppError::conflict("invitation changed; retry acceptance"));
+    }
+    lock_live_subject_row(tx, &SubjectKind::Entity, entity_id, subject_tenant_id).await
 }
 
 /// Prepare an entity role assignment when the caller has already locked all
@@ -3119,19 +3161,14 @@ pub(crate) async fn prepare_entity_role_assignment_with_locked_tenants_in_tx(
     req: &CreateRoleAssignment,
 ) -> Result<(), AppError> {
     debug_assert_eq!(req.subject_kind, SubjectKind::Entity);
-    let role_tenant_id = read_live_role_tenant_id(tx, req.role_id).await?;
-    let subject_tenant_id =
-        read_live_subject_tenant_id(tx, &SubjectKind::Entity, req.subject_id).await?;
-    if req
-        .tenant_id
-        .is_some_and(|tid| !locked_tenants.contains(&tid))
-        || role_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
-        || subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
-    {
-        return Err(AppError::conflict("invitation changed; retry acceptance"));
-    }
-    lock_live_role_row(tx, req.role_id, role_tenant_id).await?;
-    lock_live_subject_row(tx, &SubjectKind::Entity, req.subject_id, subject_tenant_id).await
+    prepare_entity_role_assignments_with_locked_tenants_in_tx(
+        tx,
+        locked_tenants,
+        req.tenant_id,
+        req.subject_id,
+        std::slice::from_ref(&req.role_id),
+    )
+    .await
 }
 
 /// Lock a live entity subject row when the caller has already locked
@@ -3142,14 +3179,14 @@ pub(crate) async fn lock_live_entity_subject_with_locked_tenants_in_tx(
     assignment_tenant_id: Option<Uuid>,
     entity_id: Uuid,
 ) -> Result<(), AppError> {
-    let subject_tenant_id =
-        read_live_subject_tenant_id(tx, &SubjectKind::Entity, entity_id).await?;
-    if assignment_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
-        || subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
-    {
-        return Err(AppError::conflict("invitation changed; retry acceptance"));
-    }
-    lock_live_subject_row(tx, &SubjectKind::Entity, entity_id, subject_tenant_id).await
+    prepare_entity_role_assignments_with_locked_tenants_in_tx(
+        tx,
+        locked_tenants,
+        assignment_tenant_id,
+        entity_id,
+        &[],
+    )
+    .await
 }
 
 /// Prepare a role-assignment mutation under the canonical lock order.

@@ -4,6 +4,7 @@ set -euo pipefail
 readonly candidate_manifest="api/v1/contracts-v1.0.0.sha384"
 readonly migration_manifest="api/v1/migrations-v1.0.0.sha384"
 readonly contract_paths=(
+  api/v1/appspec.schema.json
   api/v1/bootstrap.schema.json
   api/v1/cache-contract.md
   api/v1/cache-wire-v1.json
