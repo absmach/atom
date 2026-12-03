@@ -1,0 +1,741 @@
+{
+  "$defs": {
+    "AppActionApplicabilitySpec": {
+      "additionalProperties": false,
+      "properties": {
+        "object_kind": {
+          "$ref": "#/$defs/ObjectKind"
+        },
+        "object_type": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "object_kind"
+      ],
+      "type": "object"
+    },
+    "AppActionSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "applicability": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AppActionApplicabilitySpec"
+          },
+          "type": "array"
+        },
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "AppApiEndpointSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "auth_mode": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "graphql": {
+          "type": "string"
+        },
+        "id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "operation_kind": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "request_schema": {
+          "default": null
+        },
+        "response_mapping": {
+          "default": null
+        },
+        "service_entity_id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variables_mapping": {
+          "default": null
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "method",
+        "path",
+        "operation_kind",
+        "graphql"
+      ],
+      "type": "object"
+    },
+    "AppAssignmentRuleSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "action_name": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string"
+        },
+        "entity_kind": {
+          "$ref": "#/$defs/EntityKind"
+        },
+        "id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_absolute": {
+          "default": false,
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "object_kind": {
+          "$ref": "#/$defs/ObjectKind"
+        },
+        "object_type": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "entity_kind",
+        "action_name",
+        "object_kind",
+        "decision"
+      ],
+      "type": "object"
+    },
+    "AppAuthSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "default_member_roles": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "required_oauth_providers": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "AppCollectionSchemaSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "json_schema": true,
+        "status": {
+          "default": "active",
+          "type": "string"
+        },
+        "ui_schema": {
+          "default": null
+        },
+        "version": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "json_schema"
+      ],
+      "type": "object"
+    },
+    "AppCollectionSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "enforced": {
+          "default": true,
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "profile_id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile_key": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema": {
+          "$ref": "#/$defs/AppCollectionSchemaSpec"
+        },
+        "status": {
+          "default": "active",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "display_name",
+        "schema"
+      ],
+      "type": "object"
+    },
+    "AppEnvironment": {
+      "enum": [
+        "development",
+        "preview",
+        "staging",
+        "production"
+      ],
+      "type": "string"
+    },
+    "AppMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/AppEnvironment"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "tenant_id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "name",
+        "environment"
+      ],
+      "type": "object"
+    },
+    "AppObjectGroupSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "default": null
+        },
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent_key": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "type": "object"
+    },
+    "AppPermissionBlockSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "conditions": {
+          "default": null
+        },
+        "effect": {
+          "$ref": "#/$defs/Effect",
+          "default": "allow"
+        },
+        "id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/AppScopeSpec"
+        }
+      },
+      "required": [
+        "key",
+        "scope",
+        "actions"
+      ],
+      "type": "object"
+    },
+    "AppRoleAssignmentSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "subject_id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "subject_kind": {
+          "$ref": "#/$defs/SubjectKind"
+        }
+      },
+      "required": [
+        "key",
+        "subject_kind",
+        "subject_id",
+        "role"
+      ],
+      "type": "object"
+    },
+    "AppRoleSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "permission_blocks": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "type": "object"
+    },
+    "AppScopeSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "group_id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group_key": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/ScopeMode"
+        },
+        "object_id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "object_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "object_type": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tenant_id": {
+          "default": null,
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "AppSecretRefSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "env_var": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SecretRefKind"
+        },
+        "required": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "CapabilityRequirements": {
+      "additionalProperties": false,
+      "properties": {
+        "kernel_version": {
+          "default": "1.0",
+          "type": "string"
+        },
+        "min_object_coordination_version": {
+          "default": null,
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "required": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Effect": {
+      "enum": [
+        "allow",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "EntityKind": {
+      "enum": [
+        "human",
+        "device",
+        "service",
+        "workload",
+        "application"
+      ],
+      "type": "string"
+    },
+    "ObjectKind": {
+      "description": "Canonical set of protected object kinds. Used for `object_kind` columns in\npolicy scopes, guardrail rules, and authorization checks.",
+      "enum": [
+        "entity",
+        "resource",
+        "group",
+        "tenant",
+        "role",
+        "policy",
+        "credential",
+        "api_endpoint",
+        "audit_log",
+        "signing_key"
+      ],
+      "type": "string"
+    },
+    "ScopeMode": {
+      "description": "Permission-block scope modes aligned with `bootstrap::ScopeMode`,\n`Scope::ObjectType` (`resource:<kind>`), and `ScopeKind::Owner`.",
+      "enum": [
+        "platform",
+        "tenant",
+        "object_kind",
+        "object_type",
+        "object",
+        "group",
+        "group_direct_objects",
+        "group_descendant_objects",
+        "group_child_groups",
+        "group_descendant_groups",
+        "owner"
+      ],
+      "type": "string"
+    },
+    "SecretRefKind": {
+      "enum": [
+        "env",
+        "oidc_provider",
+        "smtp",
+        "signing_key"
+      ],
+      "type": "string"
+    },
+    "SubjectKind": {
+      "enum": [
+        "entity",
+        "group"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Declarative backend specification (`AppSpec v1`) for AI-built applications\nrunning on Atom. Unknown fields are strictly rejected so unsupported\ndeclarations never fall back silently.",
+  "properties": {
+    "action_assignment_rules": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppAssignmentRuleSpec"
+      },
+      "type": "array"
+    },
+    "actions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppActionSpec"
+      },
+      "type": "array"
+    },
+    "api_endpoints": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppApiEndpointSpec"
+      },
+      "type": "array"
+    },
+    "app": {
+      "$ref": "#/$defs/AppMetadata"
+    },
+    "auth": {
+      "$ref": "#/$defs/AppAuthSpec",
+      "default": {
+        "default_member_roles": [],
+        "required_oauth_providers": []
+      }
+    },
+    "capabilities": {
+      "$ref": "#/$defs/CapabilityRequirements",
+      "default": {
+        "kernel_version": "1.0",
+        "min_object_coordination_version": null,
+        "required": []
+      }
+    },
+    "collections": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppCollectionSpec"
+      },
+      "type": "array"
+    },
+    "object_groups": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppObjectGroupSpec"
+      },
+      "type": "array"
+    },
+    "permission_blocks": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppPermissionBlockSpec"
+      },
+      "type": "array"
+    },
+    "role_assignments": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppRoleAssignmentSpec"
+      },
+      "type": "array"
+    },
+    "roles": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppRoleSpec"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "secrets": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppSecretRefSpec"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "app"
+  ],
+  "title": "AppSpecV1",
+  "type": "object"
+}

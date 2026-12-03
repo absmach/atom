@@ -6,10 +6,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    config::Config,
-    error::AppError,
-    models::enums::ObjectKind,
-    schema::validate_json_schema,
+    config::Config, error::AppError, models::enums::ObjectKind, schema::validate_json_schema,
 };
 
 use super::model::{
@@ -110,7 +107,9 @@ fn contains_raw_secret(value: &str) -> Option<&'static str> {
     if value.contains("-----BEGIN") {
         return Some("-----BEGIN");
     }
-    for token in value.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '=')) {
+    for token in
+        value.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '='))
+    {
         let trimmed = token.trim();
         if trimmed.is_empty() {
             continue;
@@ -519,10 +518,7 @@ pub fn validate_spec(spec: &AppSpecV1, config: &Config) -> Vec<PlanDiffItem> {
                     .filter(|s| !s.is_empty())
                     .map(ToOwned::to_owned),
             );
-            resolved_group_ids.insert(
-                key.to_string(),
-                group.resolved_id(spec.app.tenant_id),
-            );
+            resolved_group_ids.insert(key.to_string(), group.resolved_id(spec.app.tenant_id));
         }
 
         if let Some(id) = group.id {
@@ -1070,7 +1066,9 @@ pub fn validate_spec(spec: &AppSpecV1, config: &Config) -> Vec<PlanDiffItem> {
                     key,
                     format!("$.secrets[{idx}].env_var"),
                     "raw secret value detected in env_var",
-                    format!("env_var must be a variable name, not a raw secret (matched '{prefix}')"),
+                    format!(
+                        "env_var must be a variable name, not a raw secret (matched '{prefix}')"
+                    ),
                 ));
             } else if !is_valid_env_var_name(env_var) {
                 items.push(blocked(
@@ -1204,7 +1202,10 @@ fn validate_scope(
             "permission_block",
             block_key,
             path_prefix.clone(),
-            format!("non-group scope '{}' cannot set group_id or group_key", scope.mode.as_str()),
+            format!(
+                "non-group scope '{}' cannot set group_id or group_key",
+                scope.mode.as_str()
+            ),
             "only group* scope modes accept group_id / group_key",
         ));
     }
@@ -1874,8 +1875,12 @@ mod tests {
 
         assert!(validate_live_resources_against_schema("deal", &schema, &[good.clone()]).is_none());
 
-        let item = validate_live_resources_against_schema("deal", &schema, &[good, bad1.clone(), bad2.clone()])
-            .expect("incompatible live resources");
+        let item = validate_live_resources_against_schema(
+            "deal",
+            &schema,
+            &[good, bad1.clone(), bad2.clone()],
+        )
+        .expect("incompatible live resources");
         assert_eq!(item.action, PlanAction::BlockedIncompatible);
         assert_eq!(item.affected_count, Some(2));
         assert_eq!(item.sample_ids, vec![bad1.0, bad2.0]);

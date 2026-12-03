@@ -2811,7 +2811,7 @@ pub async fn add_capability_applicability_with_audit(
             "capability {capability_id} not found"
         )));
     }
-    crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "actions", capability_id).await?;
+    crate::managed_by::ensure_not_appspec_managed_in_tx(&mut tx, "actions", capability_id).await?;
 
     let insert =
         storage::actions::insert_applicability(&mut tx, &capability_id, &object_kind, &object_type)

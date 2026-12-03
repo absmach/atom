@@ -25,10 +25,10 @@ use atom::{
     appspec::{
         compat,
         model::{
-            deterministic_action_id, deterministic_api_endpoint_id,
-            deterministic_object_group_id, deterministic_permission_block_id,
-            deterministic_profile_id, deterministic_profile_version_id, deterministic_role_id,
-            APPSPEC_SCHEMA_VERSION, KERNEL_VERSION,
+            deterministic_action_id, deterministic_api_endpoint_id, deterministic_object_group_id,
+            deterministic_permission_block_id, deterministic_profile_id,
+            deterministic_profile_version_id, deterministic_role_id, APPSPEC_SCHEMA_VERSION,
+            KERNEL_VERSION,
         },
     },
     auth::AuthContext,
@@ -240,7 +240,7 @@ fn sample_spec(app_id: Uuid, tenant_id: Option<Uuid>, app_key: &str) -> Value {
                     "object_kind": "resource",
                     "object_type": "resource:deal"
                 },
-                "actions": ["read", "update", "delete"],
+                "actions": ["read", "write", "delete"],
                 "effect": "allow"
             }
         ],
@@ -573,7 +573,8 @@ async fn plan_appspec_is_zero_side_effect_and_reports_create_noop_update_blocked
         .as_array()
         .unwrap()
         .iter()
-        .any(|item| item["action"] == "blocked_incompatible" && item["resourceKind"] == "api_endpoint"));
+        .any(|item| item["action"] == "blocked_incompatible"
+            && item["resourceKind"] == "api_endpoint"));
 
     let remove_resp = schema
         .execute(gql(
@@ -773,7 +774,9 @@ async fn compatibility_immutability_config_conflict_and_destructive_collection_g
         ))
         .await;
     assert_eq!(error_code(&cfg_conflict).as_deref(), Some("CONFLICT"));
-    assert!(cfg_conflict.errors[0].message.contains("APPSPEC_INCOMPATIBLE"));
+    assert!(cfg_conflict.errors[0]
+        .message
+        .contains("APPSPEC_INCOMPATIBLE"));
 }
 
 #[tokio::test]
@@ -945,7 +948,11 @@ async fn apply_idempotency_revision_conflict_write_protection_and_resource_mutab
             }),
         ))
         .await;
-    assert!(commit_create.errors.is_empty(), "{:?}", commit_create.errors);
+    assert!(
+        commit_create.errors.is_empty(),
+        "{:?}",
+        commit_create.errors
+    );
 
     // Compatible AppSpec regeneration to schema.version = 2 (optional `priority` added).
     let mut spec_v2 = spec_v1.clone();
@@ -979,7 +986,8 @@ async fn apply_idempotency_revision_conflict_write_protection_and_resource_mutab
         2
     );
 
-    // Existing runtime resource can still be updated via updateResource and commitObjectChanges.
+    // Existing runtime resource can still be updated on its bound v1 version, upgraded to v2,
+    // and then updated via commitObjectChanges with v2 fields.
     let upd_res = schema
         .execute(gql(
             common::admin_id(),
@@ -992,10 +1000,29 @@ async fn apply_idempotency_revision_conflict_write_protection_and_resource_mutab
         ))
         .await;
     assert!(upd_res.errors.is_empty(), "{:?}", upd_res.errors);
-    let rev_after_upd = upd_res.data.into_json().unwrap()["updateResource"]["revision"]
+
+    let deal_profile_id = deterministic_profile_id(Some(tenant_id), "deal", "deal");
+    let deal_v2_id = deterministic_profile_version_id(deal_profile_id, 2);
+    let upgrade_res = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!, $ver: ID!) {
+                updateResource(id: $id, input: {
+                    profileVersionId: $ver,
+                    attributes: { amount: 400, stage: "won", priority: 2 }
+                }) {
+                    id revision profileVersionId attributes
+                }
+            }"#,
+            json!({ "id": deal_id, "ver": deal_v2_id }),
+        ))
+        .await;
+    assert!(upgrade_res.errors.is_empty(), "{:?}", upgrade_res.errors);
+    let rev_after_upd = upgrade_res.data.into_json().unwrap()["updateResource"]["revision"]
         .as_i64()
         .unwrap();
 
+    let deal_v2_new_id = Uuid::new_v4();
     let commit_upd = schema
         .execute(gql(
             common::admin_id(),
@@ -1004,13 +1031,24 @@ async fn apply_idempotency_revision_conflict_write_protection_and_resource_mutab
             }"#,
             json!({
                 "req": Uuid::new_v4(),
-                "changes": [{
-                    "objectKind": "resource",
-                    "operation": "update",
-                    "id": deal_id,
-                    "expectedRevision": rev_after_upd,
-                    "attributes": { "amount": 500, "stage": "closed", "priority": 1 }
-                }]
+                "changes": [
+                    {
+                        "objectKind": "resource",
+                        "operation": "update",
+                        "id": deal_id,
+                        "expectedRevision": rev_after_upd,
+                        "attributes": { "amount": 500, "stage": "closed", "priority": 1 }
+                    },
+                    {
+                        "objectKind": "resource",
+                        "operation": "create",
+                        "id": deal_v2_new_id,
+                        "tenantId": tenant_id,
+                        "kind": "deal",
+                        "name": "runtime-deal-v2",
+                        "attributes": { "amount": 750, "stage": "open", "priority": 3 }
+                    }
+                ]
             }),
         ))
         .await;
@@ -1415,7 +1453,10 @@ async fn builder_bearer_and_browser_cookie_and_scoped_token_separation() {
     )
     .await;
     assert_eq!(res_status, StatusCode::OK);
-    assert_eq!(res_body["errors"][0]["extensions"]["code"], json!("FORBIDDEN"));
+    assert_eq!(
+        res_body["errors"][0]["extensions"]["code"],
+        json!("FORBIDDEN")
+    );
 }
 
 #[tokio::test]

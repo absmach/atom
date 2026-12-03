@@ -291,13 +291,9 @@ pub async fn apply_appspec(
         }),
     };
 
-    let commit_res = crate::audit::commit_with_audit(
-        state.pool(),
-        tx,
-        state.config.events.enabled(),
-        &event,
-    )
-    .await;
+    let commit_res =
+        crate::audit::commit_with_audit(state.pool(), tx, state.config.events.enabled(), &event)
+            .await;
 
     if let Some(cache) = state.cache.as_deref() {
         crate::cache::invalidate::end_all(cache, leases).await;
@@ -376,7 +372,9 @@ async fn apply_inner_in_tx(
             })
             .collect::<Vec<_>>()
             .join("; ");
-        return Err(AppError::conflict(format!("APPSPEC_INCOMPATIBLE: {reasons}")));
+        return Err(AppError::conflict(format!(
+            "APPSPEC_INCOMPATIBLE: {reasons}"
+        )));
     }
 
     let manifest_json = serde_json::to_value(&manifest)
@@ -453,9 +451,10 @@ fn replay_or_conflict(
     if receipt.request_sha256 != request_sha256 {
         return Err(AppError::conflict("IDEMPOTENCY_CONFLICT"));
     }
-    let mut result = serde_json::from_value::<AppSpecApplyResult>(receipt.response).map_err(|e| {
-        AppError::Internal(anyhow::anyhow!("stored appspec receipt is invalid: {e}"))
-    })?;
+    let mut result =
+        serde_json::from_value::<AppSpecApplyResult>(receipt.response).map_err(|e| {
+            AppError::Internal(anyhow::anyhow!("stored appspec receipt is invalid: {e}"))
+        })?;
     result.idempotent_replay = true;
     Ok(result)
 }
@@ -562,7 +561,10 @@ async fn check_protected_table_id(
                 key,
                 Some(id),
                 Some(path),
-                format!("{resource_kind} id {id} collides with existing {}", identity.object_kind),
+                format!(
+                    "{resource_kind} id {id} collides with existing {}",
+                    identity.object_kind
+                ),
                 format!(
                     "UUID {id} is already registered in '{}' as '{}'",
                     identity.source_table, identity.object_kind
@@ -727,14 +729,21 @@ async fn execute_plan_in_tx(
                     kind,
                     Some(row.id),
                     Some(format!("{collection_path}.profile_key")),
-                    format!("profile key '{profile_key}' for '{kind}' already exists with id {}", row.id),
+                    format!(
+                        "profile key '{profile_key}' for '{kind}' already exists with id {}",
+                        row.id
+                    ),
                     "existing profile has a different ID",
                 ));
                 profile_conflict = true;
             }
         }
         if let Some(ref row) = by_id {
-            if row.tenant_id != tenant_id || row.object_kind != "resource" || row.kind != kind || row.key != profile_key {
+            if row.tenant_id != tenant_id
+                || row.object_kind != "resource"
+                || row.kind != kind
+                || row.key != profile_key
+            {
                 items.push(blocked_item(
                     "collection",
                     kind,
@@ -743,7 +752,13 @@ async fn execute_plan_in_tx(
                     format!("profile_id {profile_id} exists with different identity"),
                     format!(
                         "persisted ({:?}, {}, {}, {}) != declared ({:?}, resource, {}, {})",
-                        row.tenant_id, row.object_kind, row.kind, row.key, tenant_id, kind, profile_key
+                        row.tenant_id,
+                        row.object_kind,
+                        row.kind,
+                        row.key,
+                        tenant_id,
+                        kind,
+                        profile_key
                     ),
                 ));
                 profile_conflict = true;
@@ -765,7 +780,10 @@ async fn execute_plan_in_tx(
                         kind,
                         Some(other.id),
                         Some(format!("{collection_path}.enforced")),
-                        format!("another active enforced profile {} already exists for resource:{kind}", other.id),
+                        format!(
+                            "another active enforced profile {} already exists for resource:{kind}",
+                            other.id
+                        ),
                         "only one active enforced profile may exist per (tenant, resource kind)",
                     ));
                     profile_conflict = true;
@@ -782,7 +800,10 @@ async fn execute_plan_in_tx(
                         kind,
                         Some(profile_id),
                         Some(collection_path.clone()),
-                        format!("profile '{kind}' is protected (managed_by = {:?})", row.managed_by),
+                        format!(
+                            "profile '{kind}' is protected (managed_by = {:?})",
+                            row.managed_by
+                        ),
                         "cannot modify config- or system-managed profile",
                     ));
                 }
@@ -807,7 +828,9 @@ async fn execute_plan_in_tx(
                             kind,
                             Some(profile_id),
                             Some(collection_path.clone()),
-                            format!("collection profile '{kind}' is API-managed and differs from spec"),
+                            format!(
+                                "collection profile '{kind}' is API-managed and differs from spec"
+                            ),
                             "will not overwrite profile with managed_by = null",
                         ));
                     }
@@ -938,7 +961,10 @@ async fn execute_plan_in_tx(
                         format!("{kind}:v{}", collection.schema.version),
                         Some(row.id),
                         Some(format!("{collection_path}.schema")),
-                        format!("profile version {} for '{kind}' unchanged", collection.schema.version),
+                        format!(
+                            "profile version {} for '{kind}' unchanged",
+                            collection.schema.version
+                        ),
                     ));
                 } else if row.managed_by.as_deref() == Some(MANAGED_BY_APPSPEC) {
                     new_manifest.profile_version_ids.push(row.id);
@@ -1357,7 +1383,10 @@ async fn execute_plan_in_tx(
                     key,
                     Some(row.id),
                     Some(format!("{group_path}.name")),
-                    format!("object_group name '{}' already exists with id {}", group.name, row.id),
+                    format!(
+                        "object_group name '{}' already exists with id {}",
+                        group.name, row.id
+                    ),
                     "existing object_group has a different ID",
                 ));
                 group_states.push((idx, group_id, false, false, by_id));
@@ -1496,7 +1525,9 @@ async fn execute_plan_in_tx(
                                 key,
                                 Some(group_id),
                                 Some(format!("{group_path}.parent_key")),
-                                format!("object_group '{key}' hierarchy creates a cycle in database"),
+                                format!(
+                                    "object_group '{key}' hierarchy creates a cycle in database"
+                                ),
                                 "parent link would create a cycle",
                             ));
                             continue;
@@ -1672,7 +1703,9 @@ async fn execute_plan_in_tx(
                             key,
                             Some(block_id),
                             Some(block_path),
-                            format!("permission_block '{key}' is API-managed and differs from spec"),
+                            format!(
+                                "permission_block '{key}' is API-managed and differs from spec"
+                            ),
                             "will not overwrite permission_block with managed_by = null",
                         ));
                     }
@@ -2026,7 +2059,9 @@ async fn execute_plan_in_tx(
                         trimmed,
                         Some(rid),
                         Some(path),
-                        format!("default_member_role {rid} belongs to another tenant or is deleted"),
+                        format!(
+                            "default_member_role {rid} belongs to another tenant or is deleted"
+                        ),
                         "default member role must be live and belong to app.tenant_id",
                     ));
                     continue;
@@ -2147,7 +2182,8 @@ async fn execute_plan_in_tx(
             subject_id: ra.subject_id,
             role_id: rid,
         };
-        if let Err(err) = crate::authz::repo::validate_role_assignment_in_tx(tx, &validate_req).await
+        if let Err(err) =
+            crate::authz::repo::validate_role_assignment_in_tx(tx, &validate_req).await
         {
             match err {
                 AppError::Database(_) | AppError::Internal(_) => return Err(err),
@@ -2842,7 +2878,10 @@ async fn plan_and_stage_removals(
                 &row.name,
                 Some(group_id),
                 None,
-                format!("cannot remove object_group '{}': live references exist", row.name),
+                format!(
+                    "cannot remove object_group '{}': live references exist",
+                    row.name
+                ),
                 "object_group still has members, child groups, or permission blocks",
             ));
             continue;
@@ -2993,7 +3032,9 @@ async fn plan_and_stage_removals(
                     "cannot remove collection '{}': {live_count} live resource(s) exist",
                     row.kind
                 ),
-                reason: Some("delete or migrate live resources before removing collection".to_string()),
+                reason: Some(
+                    "delete or migrate live resources before removing collection".to_string(),
+                ),
                 affected_count: Some(live_count),
                 sample_ids: Vec::new(),
             });
@@ -3060,5 +3101,20 @@ fn dedup_manifest(m: &mut ManagedObjectsManifest) {
     ] {
         vec.sort_unstable();
         vec.dedup();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_v1_schema_matches_the_frozen_artifact_and_compiles() {
+        let generated = v1_json_schema().expect("generate appspec schema");
+        let committed: Value =
+            serde_json::from_str(include_str!("../../api/v1/appspec.schema.json"))
+                .expect("committed appspec schema");
+        assert_eq!(generated, committed);
+        jsonschema::JSONSchema::compile(&committed).expect("compile appspec schema");
     }
 }

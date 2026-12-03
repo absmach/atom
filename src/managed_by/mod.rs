@@ -74,6 +74,32 @@ pub(crate) async fn ensure_not_config_managed_membership_in_tx(
     reject_config_managed_membership(table, id, managed_by)
 }
 
+/// Transactional ownership guard for mutations that allow additive API
+/// extensions on `'config'`-managed rows (such as `add_capability_applicability`
+/// per `m26_config_managed_capabilities`) while forbidding mutations on
+/// `'appspec'`-managed rows.
+pub(crate) async fn ensure_not_appspec_managed_in_tx(
+    tx: &mut DbTransaction<'_>,
+    table: &'static str,
+    id: Uuid,
+) -> Result<(), AppError> {
+    let managed_by = match tx {
+        DbTransaction::Postgres(conn) => postgres::locked_marker(conn, table, id).await?,
+        DbTransaction::Sqlite(conn) => sqlite::locked_marker(conn, table, id).await?,
+    };
+    match managed_by {
+        None => Err(AppError::not_found(format!(
+            "{singular} {id} not found",
+            singular = singular(table),
+        ))),
+        Some(Some(value)) if value == "appspec" => Err(AppError::conflict(format!(
+            "{singular} is managed by AppSpec and cannot be modified via the API",
+            singular = singular(table),
+        ))),
+        _ => Ok(()),
+    }
+}
+
 fn reject_config_managed(
     table: &'static str,
     id: Uuid,

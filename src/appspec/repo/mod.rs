@@ -36,12 +36,14 @@ pub(super) struct AppSpecRow {
 
 impl AppSpecRow {
     pub(super) fn into_state(self) -> Result<AppSpecState, AppError> {
-        let managed_objects =
-            serde_json::from_value::<ManagedObjectsManifest>(self.managed_objects).map_err(|e| {
-                AppError::Internal(anyhow::anyhow!(
-                    "stored appspecs.managed_objects is invalid: {e}"
-                ))
-            })?;
+        let managed_objects = serde_json::from_value::<ManagedObjectsManifest>(
+            self.managed_objects,
+        )
+        .map_err(|e| {
+            AppError::Internal(anyhow::anyhow!(
+                "stored appspecs.managed_objects is invalid: {e}"
+            ))
+        })?;
         Ok(AppSpecState {
             app_id: self.app_id,
             tenant_id: self.tenant_id,
@@ -136,6 +138,7 @@ pub(super) struct ObjectGroupRow {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(super) struct PermissionBlockRow {
+    #[allow(dead_code)]
     pub id: Uuid,
     pub tenant_id: Option<Uuid>,
     pub scope_mode: String,
@@ -160,6 +163,7 @@ pub(super) struct RoleRow {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(super) struct RoleAssignmentRow {
+    #[allow(dead_code)]
     pub id: Uuid,
     pub tenant_id: Option<Uuid>,
     pub subject_kind: SubjectKind,
@@ -292,8 +296,12 @@ pub(super) async fn find_receipt_in_tx(
     request_id: Uuid,
 ) -> Result<Option<AppSpecReceiptRow>, AppError> {
     match tx {
-        DbTransaction::Postgres(conn) => postgres::find_receipt(conn, actor_id, request_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::find_receipt(conn, actor_id, request_id).await,
+        DbTransaction::Postgres(conn) => {
+            postgres::find_receipt(&mut **conn, actor_id, request_id).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::find_receipt(&mut **conn, actor_id, request_id).await
+        }
     }
 }
 
@@ -345,7 +353,7 @@ pub(super) async fn get_appspec_by_app_id_in_tx(
 ) -> Result<Option<AppSpecState>, AppError> {
     let row = match tx {
         DbTransaction::Postgres(conn) => postgres::lock_appspec_by_app_id(conn, app_id).await?,
-        DbTransaction::Sqlite(conn) => sqlite::get_appspec_by_app_id(conn, app_id).await?,
+        DbTransaction::Sqlite(conn) => sqlite::get_appspec_by_app_id(&mut **conn, app_id).await?,
     };
     row.map(AppSpecRow::into_state).transpose()
 }
@@ -356,7 +364,9 @@ pub(super) async fn get_appspec_by_tenant_in_tx(
 ) -> Result<Option<AppSpecState>, AppError> {
     let row = match tx {
         DbTransaction::Postgres(conn) => postgres::lock_appspec_by_tenant(conn, tenant_id).await?,
-        DbTransaction::Sqlite(conn) => sqlite::get_appspec_by_tenant(conn, tenant_id).await?,
+        DbTransaction::Sqlite(conn) => {
+            sqlite::get_appspec_by_tenant(&mut **conn, tenant_id).await?
+        }
     };
     row.map(AppSpecRow::into_state).transpose()
 }
@@ -421,9 +431,7 @@ pub(super) async fn tenant_exists_and_active_in_tx(
     tenant_id: Uuid,
 ) -> Result<bool, AppError> {
     match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::tenant_exists_and_active(conn, tenant_id).await
-        }
+        DbTransaction::Postgres(conn) => postgres::tenant_exists_and_active(conn, tenant_id).await,
         DbTransaction::Sqlite(conn) => sqlite::tenant_exists_and_active(conn, tenant_id).await,
     }
 }

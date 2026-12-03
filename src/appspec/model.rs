@@ -568,7 +568,13 @@ fn deterministic_uuid(tenant_id: Option<Uuid>, tag: &str, key: &str) -> Uuid {
     let scope = tenant_id
         .map(|id| id.to_string())
         .unwrap_or_else(|| "platform".to_string());
-    let payload = format!("{}{}:{}:{}", std::str::from_utf8(ATOM_APPSPEC_NAMESPACE).unwrap_or("atom:appspec:v1:"), scope, tag, key);
+    let payload = format!(
+        "{}{}:{}:{}",
+        std::str::from_utf8(ATOM_APPSPEC_NAMESPACE).unwrap_or("atom:appspec:v1:"),
+        scope,
+        tag,
+        key
+    );
     let digest = ring::digest::digest(&ring::digest::SHA256, payload.as_bytes());
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&digest.as_ref()[..16]);
@@ -587,11 +593,7 @@ pub fn deterministic_profile_id(tenant_id: Option<Uuid>, kind: &str, profile_key
 }
 
 pub fn deterministic_profile_version_id(profile_id: Uuid, version: i32) -> Uuid {
-    deterministic_uuid(
-        None,
-        "profile_version",
-        &format!("{profile_id}:v{version}"),
-    )
+    deterministic_uuid(None, "profile_version", &format!("{profile_id}:v{version}"))
 }
 
 pub fn deterministic_action_id(name: &str) -> Uuid {

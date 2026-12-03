@@ -53,7 +53,7 @@ fn authed_scoped(
         credential_id: Some(credential_id),
         scoped: true,
         ceiling: Some(Arc::new(ceiling)),
-        cache: None,
+        ..Default::default()
     })
 }
 

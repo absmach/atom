@@ -268,11 +268,17 @@ impl AppSpecQuery {
             scopes.push(Scope::Tenant(tid));
         } else {
             scopes.push(Scope::Platform);
-            let grants = auth.effective_grants(state.pool()).await.map_err(gql_error)?;
+            let grants = auth
+                .effective_grants(state.pool())
+                .await
+                .map_err(gql_error)?;
             let mut tenant_ids = BTreeSet::new();
             for grant in grants.iter() {
                 if grant.scope_kind == ScopeKind::Tenant {
-                    if let Some(tid) = grant.scope_ref.as_deref().and_then(|s| Uuid::parse_str(s).ok())
+                    if let Some(tid) = grant
+                        .scope_ref
+                        .as_deref()
+                        .and_then(|s| Uuid::parse_str(s).ok())
                     {
                         tenant_ids.insert(tid);
                     }
@@ -284,8 +290,10 @@ impl AppSpecQuery {
             if let Some(ceiling) = auth.ceiling_for(auth.entity_id) {
                 for entry in &ceiling.entries {
                     if entry.scope_kind == ScopeKind::Tenant {
-                        if let Some(tid) =
-                            entry.scope_ref.as_deref().and_then(|s| Uuid::parse_str(s).ok())
+                        if let Some(tid) = entry
+                            .scope_ref
+                            .as_deref()
+                            .and_then(|s| Uuid::parse_str(s).ok())
                         {
                             tenant_ids.insert(tid);
                         }

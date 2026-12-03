@@ -6,15 +6,15 @@ use uuid::Uuid;
 
 use crate::{
     error::{db_err, AppError},
-    models::enums::{Effect, EntityKind, ObjectKind, SubjectKind},
+    models::enums::{EntityKind, ObjectKind, SubjectKind},
 };
 
 use super::{
     ActionApplicabilityRow, ActionRow, ApiEndpointRow, AppSpecReceiptRow, AppSpecRow,
-    AssignmentRuleRow, DefaultMemberRoleRow, LiveResourceRow, ObjectGroupRow,
-    PermissionBlockRow, ProfileRow, ProfileVersionRow, RoleAssignmentRow, RoleRow,
-    UpsertApiEndpointParams, UpsertAppSpecParams, UpsertAssignmentRuleParams,
-    UpsertPermissionBlockParams, UpsertProfileParams, UpsertProfileVersionParams,
+    AssignmentRuleRow, DefaultMemberRoleRow, LiveResourceRow, ObjectGroupRow, PermissionBlockRow,
+    ProfileRow, ProfileVersionRow, RoleAssignmentRow, RoleRow, UpsertApiEndpointParams,
+    UpsertAppSpecParams, UpsertAssignmentRuleParams, UpsertPermissionBlockParams,
+    UpsertProfileParams, UpsertProfileVersionParams,
 };
 
 const APPSPEC_COLS: &str = "app_id, tenant_id, app_key, environment, current_revision, current_spec, spec_sha256, managed_objects, created_by, updated_by, created_at, updated_at";
