@@ -111,6 +111,9 @@ pub enum ScopeKind {
     GroupChildKind,
     /// Matches descendant groups of the group UUID embedded in `scope_ref`.
     GroupDescendantKind,
+    /// Matches resources whose `owner_id` equals the checked subject id,
+    /// optionally narrowed to `resource` or `resource:<kind>` in `scope_ref`.
+    Owner,
 }
 
 /// Canonical set of protected object kinds. Used for `object_kind` columns in
@@ -508,6 +511,7 @@ mod contract_tests {
                 ScopeKind::GroupTreeObjectType,
                 ScopeKind::GroupChildKind,
                 ScopeKind::GroupDescendantKind,
+                ScopeKind::Owner,
             ]),
             expected("scopeKind")
         );
@@ -694,6 +698,7 @@ mod contract_tests {
                 "group_descendant_objects",
                 "group_child_groups",
                 "group_descendant_groups",
+                "owner",
             ]
         );
         assert_eq!(
@@ -1013,9 +1018,8 @@ mod contract_tests {
         assert!(authority_migration.contains("'\"legacy_unmanaged\"'::jsonb"));
         assert!(authority_migration
             .contains("metadata->>'issuer_migration' IS NOT DISTINCT FROM 'legacy_unmanaged'"));
-        for migration in [include_str!("../../migrations/001_initial.sql")] {
-            assert!(migration.contains("metadata->>'issuer_migration' = 'legacy_unmanaged'"));
-        }
+        let migration = include_str!("../../migrations/001_initial.sql");
+        assert!(migration.contains("metadata->>'issuer_migration' = 'legacy_unmanaged'"));
 
         let profile_sql = include_str!("../../migrations/001_initial.sql");
         for value in contract_strings(&profile["keyUsage"])
@@ -1122,7 +1126,15 @@ mod contract_tests {
 
         let provenance =
             contract_strings(&contract["persistedStrings"]["credentialRevocationProvenance"]);
-        assert_eq!(provenance, ["tenant_deleted", "entity_deleted", "manual"]);
+        assert_eq!(
+            provenance,
+            [
+                "tenant_deleted",
+                "entity_deleted",
+                "manual",
+                "config_retired"
+            ]
+        );
         let credential_metadata = &contract["credentialMetadata"];
         assert_eq!(
             contract_strings(&credential_metadata["accessTokenKeys"]),
@@ -2026,7 +2038,7 @@ callouts:
             "(\"manage\", AuthScope::Object(id))",
             "(\"manage\", scope_for_tenant(existing.tenant_id))",
             "(\"write\", scope_for_tenant(existing.tenant_id))",
-            "(\"manage\", destination_scope)",
+            "(\"manage\", destination_scope.clone())",
             "(\"write\", destination_scope)",
         ] {
             assert!(update_service.contains(gate), "missing update gate {gate}");

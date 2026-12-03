@@ -654,7 +654,7 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
     assert_eq!(updated["status"], "suspended");
     assert_eq!(updated["attributes"]["marker"], "authorized");
 
-    let persisted: (
+    type PersistedEntityRow = (
         String,
         String,
         Option<String>,
@@ -663,7 +663,8 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
         Option<Uuid>,
         String,
         Value,
-    ) = crate::common::db::query_as("SELECT name, kind, alias, external_id, profile_id, profile_version_id, status, attributes \
+    );
+    let persisted: PersistedEntityRow = crate::common::db::query_as("SELECT name, kind, alias, external_id, profile_id, profile_version_id, status, attributes \
          FROM entities WHERE id = $1", r#"SELECT name, kind, alias, external_id, profile_id, profile_version_id, status, attributes FROM entities WHERE id = $1"#)
     .bind(target)
     .fetch_one(&pool)

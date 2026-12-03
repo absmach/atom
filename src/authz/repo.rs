@@ -999,6 +999,14 @@ fn permission_block_scope_columns(
             None,
             block.group_id,
         ),
+        "owner" => (
+            "owner",
+            block.tenant_id,
+            block.object_kind.as_deref(),
+            block.object_type.as_deref(),
+            None,
+            None,
+        ),
         _ => ("platform", None, None, None, None, None),
     }
 }
@@ -1145,6 +1153,33 @@ fn permission_block_from_legacy_scope(
             object_id: None,
             group_id: Some(parse_group_id(scope_ref)?),
         }),
+        ScopeKind::Owner => {
+            let (object_kind, object_type) = match scope_ref {
+                None => (None, None),
+                Some("resource") => (Some("resource".to_string()), None),
+                Some(raw) => {
+                    let (kind, sub) = raw.split_once(':').ok_or_else(|| {
+                        AppError::bad_request(
+                            "owner scope_ref must be 'resource' or 'resource:<kind>'",
+                        )
+                    })?;
+                    if kind != "resource" || sub.is_empty() {
+                        return Err(AppError::bad_request(
+                            "owner scope_ref only supports 'resource' or 'resource:<kind>'",
+                        ));
+                    }
+                    (Some(kind.to_string()), Some(raw.to_string()))
+                }
+            };
+            Ok(PermissionBlockInsert {
+                scope_mode: "owner",
+                tenant_id,
+                object_kind,
+                object_type,
+                object_id: None,
+                group_id: None,
+            })
+        }
     }
 }
 
@@ -1201,6 +1236,25 @@ fn validate_permission_block_shape(block: &CreateRolePermissionBlock) -> Result<
                 )),
             }
         }
+        "owner" => {
+            if block.object_id.is_some() || block.group_id.is_some() {
+                return Err(AppError::bad_request(
+                    "owner permission block cannot include objectId or groupId",
+                ));
+            }
+            match (block.object_kind.as_deref(), block.object_type.as_deref()) {
+                (None, None) | (Some("resource"), None) => Ok(()),
+                (Some("resource"), Some(object_type))
+                    if object_type.starts_with("resource:")
+                        && object_type.len() > "resource:".len() =>
+                {
+                    Ok(())
+                }
+                _ => Err(AppError::bad_request(
+                    "owner permission block only supports objectKind='resource' and optional 'resource:<kind>' objectType",
+                )),
+            }
+        }
         other => Err(AppError::bad_request(format!(
             "unsupported permission block appliesTo '{other}'"
         ))),
@@ -1246,6 +1300,13 @@ async fn permission_block_target(
                 object_type: None,
             }))
         }
+        "owner" => Ok(Some(CapabilityValidationTarget {
+            object_kind: block
+                .object_kind
+                .clone()
+                .unwrap_or_else(|| "resource".to_string()),
+            object_type: block.object_type.clone(),
+        })),
         _ => Ok(None),
     }
 }
@@ -1520,6 +1581,31 @@ async fn permission_block_input_target_on_connection(
                 object_type: None,
             }))
         }
+        "owner" => {
+            if req.object_id.is_some() || req.group_id.is_some() {
+                return Err(AppError::bad_request(
+                    "owner permission block cannot include objectId or groupId",
+                ));
+            }
+            match (req.object_kind.as_deref(), req.object_type.as_deref()) {
+                (None, None) | (Some("resource"), None) => Ok(Some(CapabilityValidationTarget {
+                    object_kind: "resource".to_string(),
+                    object_type: None,
+                })),
+                (Some("resource"), Some(object_type))
+                    if object_type.starts_with("resource:")
+                        && object_type.len() > "resource:".len() =>
+                {
+                    Ok(Some(CapabilityValidationTarget {
+                        object_kind: "resource".to_string(),
+                        object_type: Some(object_type.to_string()),
+                    }))
+                }
+                _ => Err(AppError::bad_request(
+                    "owner permission block only supports objectKind='resource' and optional 'resource:<kind>' objectType",
+                )),
+            }
+        }
         other => Err(AppError::bad_request(format!(
             "unsupported permission block scopeMode '{other}'"
         ))),
@@ -1685,7 +1771,7 @@ async fn validate_composite_children(
 fn parse_scope_kind_text(value: &str) -> Result<ScopeKind, AppError> {
     serde_json::from_value(serde_json::Value::String(value.to_string())).map_err(|_| {
         AppError::bad_request(format!(
-            "invalid scope_kind '{value}' (expected one of platform, tenant, object_kind, object_type, object, group_object_type, group_tree_object_type, group_child_kind, group_descendant_kind)"
+            "invalid scope_kind '{value}' (expected one of platform, tenant, object_kind, object_type, object, owner, group_object_type, group_tree_object_type, group_child_kind, group_descendant_kind)"
         ))
     })
 }
@@ -1734,6 +1820,13 @@ async fn validate_role_scope(
                 .map(|_| ())
                 .map_err(|_| AppError::bad_request("object scope_ref must be a UUID"))
         }
+        ScopeKind::Owner => match scope_ref {
+            None | Some("resource") => Ok(()),
+            Some(r) if r.starts_with("resource:") && r.len() > "resource:".len() => Ok(()),
+            Some(_) => Err(AppError::bad_request(
+                "owner scope_ref must be omitted, 'resource', or 'resource:<kind>'",
+            )),
+        },
         ScopeKind::GroupObjectType
         | ScopeKind::GroupTreeObjectType
         | ScopeKind::GroupChildKind
@@ -1758,7 +1851,8 @@ async fn validate_role_scope(
                 | ScopeKind::Tenant
                 | ScopeKind::ObjectKind
                 | ScopeKind::ObjectType
-                | ScopeKind::Object => {}
+                | ScopeKind::Object
+                | ScopeKind::Owner => {}
             }
             let group_tenant_id: Option<Uuid> =
                 storage::objects::group_tenant_optional(pool, &group_id)
@@ -1862,6 +1956,24 @@ async fn role_scope_capability_target(
             Ok(Some(CapabilityValidationTarget {
                 object_kind: "group".to_string(),
                 object_type: None,
+            }))
+        }
+        ScopeKind::Owner => {
+            let object_type = match scope_ref {
+                None | Some("resource") => None,
+                Some(r) => {
+                    let (object_kind, object_type) = parse_namespaced_object_type(Some(r))?;
+                    if object_kind != "resource" {
+                        return Err(AppError::bad_request(
+                            "owner scope_ref only supports 'resource' or 'resource:<kind>'",
+                        ));
+                    }
+                    Some(object_type)
+                }
+            };
+            Ok(Some(CapabilityValidationTarget {
+                object_kind: "resource".to_string(),
+                object_type,
             }))
         }
     }
@@ -2948,17 +3060,39 @@ async fn read_live_subject_tenant_id(
     storage::assignments::read_live_subject_tenant_id(tx, subject_kind, subject_id).await
 }
 
-async fn lock_active_tenant_ids<const N: usize>(
+pub(crate) async fn live_role_tenant_optional_in_tx(
+    tx: &mut DbTransaction<'_>,
+    role_id: Uuid,
+) -> Result<Option<Uuid>, AppError> {
+    Ok(storage::roles::live_role_tenant_optional(tx, &role_id)
+        .await
+        .map_err(db_err)?
+        .flatten())
+}
+
+pub(crate) async fn live_active_entity_tenant_optional_in_tx(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+) -> Result<Option<Uuid>, AppError> {
+    Ok(
+        storage::assignments::live_active_entity_tenant_optional(tx, &entity_id)
+            .await
+            .map_err(db_err)?
+            .flatten(),
+    )
+}
+
+pub(crate) async fn lock_active_tenant_ids<const N: usize>(
     tx: &mut DbTransaction<'_>,
     tenant_ids: [Option<Uuid>; N],
-) -> Result<(), AppError> {
+) -> Result<Vec<Uuid>, AppError> {
     let mut tenant_ids = tenant_ids.into_iter().flatten().collect::<Vec<_>>();
     tenant_ids.sort_unstable();
     tenant_ids.dedup();
-    for tenant_id in tenant_ids {
+    for &tenant_id in &tenant_ids {
         crate::tenants::repo::lock_active_tenant(tx, tenant_id).await?;
     }
-    Ok(())
+    Ok(tenant_ids)
 }
 
 async fn lock_live_subject_row(
@@ -2969,6 +3103,53 @@ async fn lock_live_subject_row(
 ) -> Result<(), AppError> {
     storage::assignments::lock_live_subject_row(tx, subject_kind, subject_id, expected_tenant_id)
         .await
+}
+
+/// Prepare an entity role assignment when the caller has already locked all
+/// expected active tenants in canonical ascending UUID order (`locked_tenants`).
+///
+/// Re-reads the live role and entity tenant ownership and returns a retryable
+/// `Conflict` if either row now belongs to an active tenant outside
+/// `locked_tenants` (for example, if a concurrent resend or restore changed
+/// the target role or subject after the caller's unlocked pre-read), preventing
+/// any out-of-order `tenants` lock acquisition.
+pub(crate) async fn prepare_entity_role_assignment_with_locked_tenants_in_tx(
+    tx: &mut DbTransaction<'_>,
+    locked_tenants: &[Uuid],
+    req: &CreateRoleAssignment,
+) -> Result<(), AppError> {
+    debug_assert_eq!(req.subject_kind, SubjectKind::Entity);
+    let role_tenant_id = read_live_role_tenant_id(tx, req.role_id).await?;
+    let subject_tenant_id =
+        read_live_subject_tenant_id(tx, &SubjectKind::Entity, req.subject_id).await?;
+    if req
+        .tenant_id
+        .is_some_and(|tid| !locked_tenants.contains(&tid))
+        || role_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
+        || subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
+    {
+        return Err(AppError::conflict("invitation changed; retry acceptance"));
+    }
+    lock_live_role_row(tx, req.role_id, role_tenant_id).await?;
+    lock_live_subject_row(tx, &SubjectKind::Entity, req.subject_id, subject_tenant_id).await
+}
+
+/// Lock a live entity subject row when the caller has already locked
+/// `locked_tenants` in canonical ascending UUID order.
+pub(crate) async fn lock_live_entity_subject_with_locked_tenants_in_tx(
+    tx: &mut DbTransaction<'_>,
+    locked_tenants: &[Uuid],
+    assignment_tenant_id: Option<Uuid>,
+    entity_id: Uuid,
+) -> Result<(), AppError> {
+    let subject_tenant_id =
+        read_live_subject_tenant_id(tx, &SubjectKind::Entity, entity_id).await?;
+    if assignment_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
+        || subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
+    {
+        return Err(AppError::conflict("invitation changed; retry acceptance"));
+    }
+    lock_live_subject_row(tx, &SubjectKind::Entity, entity_id, subject_tenant_id).await
 }
 
 /// Prepare a role-assignment mutation under the canonical lock order.
@@ -3197,14 +3378,15 @@ pub async fn create_role_assignment(
     create_role_assignment_with_audit(pool, false, None, req).await
 }
 
-/// Returns `true` when a new assignment row was actually inserted, so callers
-/// can tell a real state change from an idempotent no-op and decide whether the
-/// operation is worth publishing as a domain event.
-pub(crate) async fn create_role_assignment_if_missing_in_tx(
+/// Validate and idempotently insert a role assignment when the caller has
+/// already prepared and locked the tenant, role, and subject rows in the
+/// current transaction. Returns `true` when a new assignment row was actually
+/// inserted, so callers can tell a real state change from an idempotent no-op
+/// and decide whether the operation is worth publishing as a domain event.
+pub(crate) async fn insert_validated_role_assignment_if_missing_in_tx(
     tx: &mut DbTransaction<'_>,
     req: &CreateRoleAssignment,
 ) -> Result<bool, AppError> {
-    prepare_role_assignment_in_tx(tx, req).await?;
     validate_role_assignment_in_tx(tx, req).await?;
     let inserted = storage::assignments::insert_missing_role_assignment(
         tx,
@@ -4044,6 +4226,7 @@ fn ceiling_covers_tenant(
                 ScopeKind::ObjectKind => entry.scope_ref.as_deref() == Some(object_kind),
                 ScopeKind::ObjectType
                 | ScopeKind::Object
+                | ScopeKind::Owner
                 | ScopeKind::GroupObjectType
                 | ScopeKind::GroupTreeObjectType
                 | ScopeKind::GroupChildKind
@@ -4093,6 +4276,7 @@ pub(crate) struct AuthzObjectRecord {
     pub(crate) kind: String,
     pub(crate) name: Option<String>,
     pub(crate) tenant_id: Option<Uuid>,
+    pub(crate) owner_id: Option<Uuid>,
     pub(crate) attributes: Value,
     /// Every object group the object belongs to. Object group membership is
     /// many-to-many, so this is loaded as an aggregate on the object's own row —

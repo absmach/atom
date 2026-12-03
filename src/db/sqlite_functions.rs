@@ -201,6 +201,12 @@ const FUNCTIONS: &[Spec] = &[
         deterministic: true,
         func: f_grant_scope_matches,
     },
+    Spec {
+        name: "grant_scope_matches",
+        args: 10,
+        deterministic: true,
+        func: f_grant_scope_matches,
+    },
 ];
 
 /// Installs every function on `conn`.
@@ -723,6 +729,8 @@ fn f_grant_scope_matches(args: &[Arg<'_>]) -> Result<Ret, String> {
     let object_tenant = text_of(&args[5]);
     let parents = uuid_list_of(&args[6]);
     let ancestors = uuid_list_of(&args[7]);
+    let target_owner_id = args.get(8).and_then(text_of);
+    let caller_entity_id = args.get(9).and_then(text_of);
 
     let sr = scope_ref.as_deref();
     let object_type = match (coarse.as_deref(), sub.as_deref()) {
@@ -742,6 +750,15 @@ fn f_grant_scope_matches(args: &[Arg<'_>]) -> Result<Ret, String> {
         Some("object_kind") => eq3(sr, coarse.as_deref()),
         Some("object_type") => eq3(sr, object_type.as_deref()),
         Some("object") => eq3(sr, object_id.as_deref()),
+        Some("owner") => match (caller_entity_id.as_deref(), target_owner_id.as_deref()) {
+            (Some(caller), Some(owner)) if caller == owner => match sr {
+                None => Some(true),
+                Some(r) => {
+                    Some(r == coarse.as_deref().unwrap_or("") || Some(r) == object_type.as_deref())
+                }
+            },
+            _ => Some(false),
+        },
         Some("group_object_type") => and3(eq3(tail, object_type.as_deref()), || {
             in3(head_uuid, &parents)
         }),
@@ -876,10 +893,18 @@ mod tests {
     #[tokio::test]
     async fn grant_scope_matches_follows_the_sql_contract() {
         let g = "00000000-0000-0000-0000-0000000000aa";
+        let owner = "00000000-0000-0000-0000-0000000000bb";
+        let other = "00000000-0000-0000-0000-0000000000cc";
         let query = |kind: &str, scope_ref: &str, parents: &str, ancestors: &str| {
             format!(
                 "SELECT CAST(grant_scope_matches('{kind}', '{scope_ref}', 'resource', 'sensor', \
                  x'00000000000000000000000000000001', NULL, '{parents}', '{ancestors}') AS TEXT)"
+            )
+        };
+        let owner_query = |scope_ref_sql: &str, target_owner_sql: &str, caller_sql: &str| {
+            format!(
+                "SELECT CAST(grant_scope_matches('owner', {scope_ref_sql}, 'resource', 'sensor', \
+                 x'00000000000000000000000000000001', NULL, '{{}}', '{{}}', {target_owner_sql}, {caller_sql}) AS TEXT)"
             )
         };
         assert_eq!(
@@ -916,6 +941,62 @@ mod tests {
         );
         assert_eq!(
             scalar(&query("tenant", "x", "{}", "{}")).await.as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            scalar(&owner_query(
+                "NULL",
+                &format!("'{owner}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            scalar(&owner_query(
+                "'resource'",
+                &format!("'{owner}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            scalar(&owner_query(
+                "'resource:sensor'",
+                &format!("'{owner}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            scalar(&owner_query(
+                "'resource:other'",
+                &format!("'{owner}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            scalar(&owner_query(
+                "NULL",
+                &format!("'{other}'"),
+                &format!("'{owner}'")
+            ))
+            .await
+            .as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            scalar(&owner_query("NULL", "NULL", &format!("'{owner}'")))
+                .await
+                .as_deref(),
             Some("0")
         );
     }

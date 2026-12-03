@@ -61,7 +61,8 @@
       "group_object_type",
       "group_tree_object_type",
       "group_child_kind",
-      "group_descendant_kind"
+      "group_descendant_kind",
+      "owner"
     ],
     "sortDir": ["asc", "desc"],
     "subjectKind": ["entity", "group"],
@@ -77,7 +78,8 @@
     "group_direct_objects",
     "group_descendant_objects",
     "group_child_groups",
-    "group_descendant_groups"
+    "group_descendant_groups",
+    "owner"
   ],
   "protectedObjectIdentity": {
     "registryTable": "protected_object_ids",
@@ -174,7 +176,12 @@
     "groupType": ["object", "principal"],
     "signingKeyAlgorithm": ["ES256"],
     "signingKeyStatus": ["primary", "standby", "retired"],
-    "credentialRevocationProvenance": ["tenant_deleted", "entity_deleted", "manual"],
+    "credentialRevocationProvenance": [
+      "tenant_deleted",
+      "entity_deleted",
+      "manual",
+      "config_retired"
+    ],
     "permissionBlockScopeMode": [
       "platform",
       "tenant",
@@ -185,7 +192,8 @@
       "group_direct_objects",
       "group_descendant_objects",
       "group_child_groups",
-      "group_descendant_groups"
+      "group_descendant_groups",
+      "owner"
     ],
     "accessTokenCeilingScopeMode": [
       "platform",
@@ -202,7 +210,12 @@
     "sharedKeyKeys": ["description"],
     "revocationKeys": ["revoked_at", "revocation_reason", "revoked_by_entity_id"],
     "tenantRestoreClears": ["revoked_at", "revocation_reason"],
-    "revocationReasonValues": ["tenant_deleted", "entity_deleted", "manual"],
+    "revocationReasonValues": [
+      "tenant_deleted",
+      "entity_deleted",
+      "manual",
+      "config_retired"
+    ],
     "manualRevocationOverwritesPriorProvenance": true
   },
   "pki": {

@@ -660,6 +660,18 @@ pub(super) async fn live_entity_tenant_optional(
         .await
 }
 
+pub(super) async fn live_active_entity_tenant_optional(
+    conn: &mut sqlx::PgConnection,
+    subject_id: &Uuid,
+) -> Result<Option<Option<Uuid>>, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT tenant_id FROM entities WHERE id = $1 AND status = 'active' AND deleted_at IS NULL"#,
+    )
+    .bind(subject_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
 pub(super) async fn active_membership(
     conn: &mut sqlx::PgConnection,
     tenant_id: &Uuid,

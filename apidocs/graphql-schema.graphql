@@ -1025,6 +1025,7 @@ input ObjectChangeInput {
 	kind: String
 	profileId: ID
 	profileVersionId: ID
+	ownerId: ID
 	name: String
 	alias: String
 	attributes: JSON

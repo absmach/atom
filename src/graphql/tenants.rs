@@ -307,7 +307,17 @@ impl TenantMutation {
             crate::auth::require_any_capability(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform), ("create", Scope::Platform)],
+                &[
+                    ("manage", Scope::Platform),
+                    (
+                        "create",
+                        Scope::ObjectType {
+                            tenant_id: None,
+                            object_kind: "tenant".to_string(),
+                            object_type: "tenant:tenant".to_string(),
+                        },
+                    ),
+                ],
             )
             .await?;
             // `create_tenant` bootstraps a tenant-admin role, role assignment

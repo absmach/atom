@@ -342,6 +342,20 @@ pub(in crate::authz::repo) async fn live_entity_tenant_optional(
     }
 }
 
+pub(in crate::authz::repo) async fn live_active_entity_tenant_optional(
+    conn: &mut impl DbExecutor,
+    subject_id: &Uuid,
+) -> Result<Option<Option<Uuid>>, sqlx::Error> {
+    match conn.connection() {
+        crate::db::ConnectionRef::Postgres(conn) => {
+            postgres::live_active_entity_tenant_optional(conn, subject_id).await
+        }
+        crate::db::ConnectionRef::Sqlite(conn) => {
+            sqlite::live_active_entity_tenant_optional(conn, subject_id).await
+        }
+    }
+}
+
 pub(in crate::authz::repo) async fn active_membership(
     conn: &mut impl DbExecutor,
     tenant_id: &Uuid,

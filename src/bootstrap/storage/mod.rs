@@ -1017,10 +1017,76 @@ pub(super) async fn stamp_access_token(
 pub(super) async fn access_token_state(
     tx: &mut DbTransaction<'_>,
     cred_id: Uuid,
-) -> Result<AccessTokenState, sqlx::Error> {
+) -> Result<Option<AccessTokenState>, sqlx::Error> {
     match tx {
         DbTransaction::Postgres(conn) => postgres::access_token_state(conn, cred_id).await,
         DbTransaction::Sqlite(conn) => sqlite::access_token_state(conn, cred_id).await,
+    }
+}
+
+pub(super) async fn lock_entity(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::lock_entity(conn, entity_id).await,
+        DbTransaction::Sqlite(conn) => sqlite::lock_entity(conn, entity_id).await,
+    }
+}
+
+pub(super) async fn retirable_config_access_token_ids_for_entities(
+    tx: &mut DbTransaction<'_>,
+    entity_ids: &[Uuid],
+    managed_by_config: &str,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::retirable_config_access_token_ids_for_entities(
+                conn,
+                entity_ids,
+                managed_by_config,
+            )
+            .await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::retirable_config_access_token_ids_for_entities(
+                conn,
+                entity_ids,
+                managed_by_config,
+            )
+            .await
+        }
+    }
+}
+
+pub(super) async fn retirable_config_access_token_ids(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+    managed_by_config: &str,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::retirable_config_access_token_ids(conn, entity_id, managed_by_config).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::retirable_config_access_token_ids(conn, entity_id, managed_by_config).await
+        }
+    }
+}
+
+pub(super) async fn retire_config_access_token(
+    tx: &mut DbTransaction<'_>,
+    cred_id: Uuid,
+    entity_id: Uuid,
+    managed_by_config: &str,
+) -> Result<u64, sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::retire_config_access_token(conn, cred_id, entity_id, managed_by_config).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::retire_config_access_token(conn, cred_id, entity_id, managed_by_config).await
+        }
     }
 }
 

@@ -24,12 +24,15 @@ use atom::db::Database;
 use atom::{
     auth::{self, AuthContext},
     authz::{engine, repo as authz_repo},
+    bootstrap::{
+        apply_with_cache_and_events, BootstrapConfig, BootstrapCredential, BootstrapEntity,
+    },
     cache::CacheClient,
     config::Config,
     graphql::build_schema,
     identity::{access_tokens, repo as identity_repo},
     models::{
-        enums::{Effect, SubjectKind},
+        enums::{Effect, EntityKind, EntityStatus, SubjectKind},
         group::CreateGroup,
         policy::{AuthzRequest, CreateDirectPolicy, CreatePermissionBlock, CreateRoleAssignment},
         role::CreateRole,
@@ -1146,6 +1149,135 @@ async fn tenant_restore_clears_reactivated_credential_cache_entries() {
     assert_ne!(
         after.0, before.0,
         "the credential key's version must have been bumped by restoreTenant's barrier"
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn bootstrap_omitted_tenant_deleted_token_invalidates_credential_cache_before_tenant_restore()
+{
+    let p = pool().await;
+    let (state, cache) = state_with_cache(p.clone()).await;
+    let tenant_id = tenant(&p).await;
+    let entity_id = Uuid::new_v4();
+    let cred_id = Uuid::new_v4();
+    let token = format!("atom_{}_{}", cred_id.simple(), "d".repeat(64));
+
+    let active_cfg = BootstrapConfig {
+        entities: vec![BootstrapEntity {
+            id: entity_id,
+            kind: EntityKind::Service,
+            name: format!("cache-test-cfg-svc-{entity_id}"),
+            alias: None,
+            status: EntityStatus::Active,
+            attributes: None,
+            tenant_id: Some(tenant_id),
+            credentials: vec![BootstrapCredential::AccessToken {
+                token: token.clone(),
+                name: "cache-test-cfg-token".into(),
+                description: None,
+                retired: false,
+            }],
+        }],
+        ..Default::default()
+    };
+    apply_with_cache_and_events(
+        &p,
+        &state.config.signing_keys,
+        &active_cfg,
+        Some(&cache),
+        true,
+    )
+    .await
+    .expect("provision config entity and token");
+
+    // Warm credential, entity_status, and tenant_status caches with Active hits.
+    auth::authenticate_token(&state, &token)
+        .await
+        .expect("initial auth must succeed and warm caches");
+
+    let cred_key = atom::cache::keys::credential(cred_id);
+    let warmed = hmget_raw(&cred_key).await;
+    assert!(
+        warmed.2.is_some(),
+        "expected credential cache entry to be populated: {warmed:?}"
+    );
+
+    // Soft-delete the API-managed tenant; deleteTenant intentionally leaves
+    // Credential cache entries populated while marking the DB row tenant_deleted.
+    let schema = build_schema(state.clone());
+    let del = schema
+        .execute(authed(
+            common::admin_id(),
+            cache.clone(),
+            format!(r#"mutation {{ deleteTenant(id: "{tenant_id}") }}"#),
+        ))
+        .await;
+    assert!(del.errors.is_empty(), "delete failed: {:?}", del.errors);
+
+    let before_omit = hmget_raw(&cred_key).await;
+    assert!(
+        before_omit.2.is_some(),
+        "credential cache entry remains populated across deleteTenant: {before_omit:?}"
+    );
+
+    // Omitting the token while the tenant is deleted must retire it to
+    // config_retired AND include it in bootstrap's Credential cache barrier.
+    let omitted_cfg = BootstrapConfig {
+        entities: vec![BootstrapEntity {
+            id: entity_id,
+            kind: EntityKind::Service,
+            name: format!("cache-test-cfg-svc-{entity_id}"),
+            alias: None,
+            status: EntityStatus::Active,
+            attributes: None,
+            tenant_id: Some(tenant_id),
+            credentials: vec![],
+        }],
+        ..Default::default()
+    };
+    apply_with_cache_and_events(
+        &p,
+        &state.config.signing_keys,
+        &omitted_cfg,
+        Some(&cache),
+        true,
+    )
+    .await
+    .expect("omission retirement with cache barrier");
+
+    let after_omit = hmget_raw(&cred_key).await;
+    assert!(
+        after_omit.2.is_none(),
+        "bootstrap omission must clear the credential's cache payload even when prior status was revoked(tenant_deleted): {after_omit:?}"
+    );
+    assert_ne!(
+        after_omit.0, before_omit.0,
+        "credential cache key version must advance on omission retirement"
+    );
+
+    let restore = schema
+        .execute(authed(
+            common::admin_id(),
+            cache.clone(),
+            format!(r#"mutation {{ restoreTenant(id: "{tenant_id}") {{ id }} }}"#),
+        ))
+        .await;
+    assert!(
+        restore.errors.is_empty(),
+        "restore failed: {:?}",
+        restore.errors
+    );
+
+    // Both the initial cold-cache load and a second hit (once tenant_status is
+    // warm again) must fail closed.
+    assert!(
+        auth::authenticate_token(&state, &token).await.is_err(),
+        "retired config token must remain rejected after tenant restore (first attempt)"
+    );
+    assert!(
+        auth::authenticate_token(&state, &token).await.is_err(),
+        "retired config token must remain rejected after tenant restore (warm tenant_status)"
     );
 }
 

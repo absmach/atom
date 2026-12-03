@@ -167,6 +167,7 @@ async fn concurrent_identical_bootstrap_reconciles_each_credential_once() {
             token: access_token,
             name: "concurrent-bootstrap-token".to_string(),
             description: Some("concurrent bootstrap test".to_string()),
+            retired: false,
         });
 
     let (first, second) = tokio::join!(
@@ -1303,6 +1304,7 @@ async fn bootstrap_access_token_same_id_with_changed_secret_fails_closed() {
                 token,
                 name: "stable-token".to_string(),
                 description: Some("bootstrap test".to_string()),
+                retired: false,
             }],
         }],
         ..Default::default()

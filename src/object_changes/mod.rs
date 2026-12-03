@@ -62,6 +62,8 @@ pub struct ObjectChangeInput {
     pub profile_id: Option<ID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_version_id: Option<ID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<ID>,
     pub name: Option<String>,
     pub alias: Option<String>,
     pub attributes: Option<Value>,
@@ -109,6 +111,7 @@ pub(super) struct NewObject<'a> {
     pub name: Option<String>,
     pub alias: Option<String>,
     pub tenant_id: Option<Uuid>,
+    pub owner_id: Option<Uuid>,
     pub attributes: &'a Value,
 }
 
@@ -128,36 +131,159 @@ pub fn uuid(id: &ID) -> Result<Uuid, AppError> {
 fn conflict(code: &str) -> AppError {
     AppError::conflict(code)
 }
-async fn authorize(
+async fn authorize_existing(
     pool: &Database,
     auth: &AuthContext,
     kind: ObjectKind,
     id: Uuid,
-    create: Option<Option<Uuid>>,
     read: bool,
 ) -> Result<(), AppError> {
-    if let Some(tenant) = create {
-        let scope = tenant.map(Scope::Tenant).unwrap_or(Scope::Platform);
-        crate::auth::require_any_capability(pool, auth, &[("manage", scope), ("write", scope)])
-            .await
+    let allowed = crate::authz::engine::allows_any(
+        pool,
+        auth,
+        auth.entity_id,
+        kind.label(),
+        id,
+        if read {
+            &["read", "manage"]
+        } else {
+            &["manage"]
+        },
+    )
+    .await?;
+    if allowed {
+        Ok(())
     } else {
-        let allowed = crate::authz::engine::allows_any(
+        Err(AppError::Forbidden)
+    }
+}
+
+async fn authorize_change(
+    pool: &Database,
+    auth: &AuthContext,
+    change: &ObjectChangeInput,
+) -> Result<Option<Uuid>, AppError> {
+    let id = uuid(&change.id)?;
+    if change.operation != ChangeOperation::Create {
+        authorize_existing(
             pool,
             auth,
-            auth.entity_id,
-            kind.label(),
+            change.object_kind,
             id,
-            if read {
-                &["read", "manage"]
-            } else {
-                &["manage"]
-            },
+            change.operation == ChangeOperation::Check,
         )
         .await?;
-        if allowed {
-            Ok(())
-        } else {
-            Err(AppError::Forbidden)
+        return Ok(None);
+    }
+
+    let tenant = change.tenant_id.as_ref().map(uuid).transpose()?;
+    match change.object_kind {
+        ObjectKind::Entity => {
+            let scope = tenant.map(Scope::Tenant).unwrap_or(Scope::Platform);
+            crate::auth::require_any_capability(
+                pool,
+                auth,
+                &[("manage", scope.clone()), ("write", scope)],
+            )
+            .await?;
+            Ok(None)
+        }
+        ObjectKind::Resource => {
+            let trimmed_kind = change
+                .kind
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .map(ToOwned::to_owned);
+            let effective_kind = match trimmed_kind {
+                Some(k) => Some(k),
+                None => match change.profile_id.as_ref() {
+                    Some(pid_raw) => {
+                        let pid = uuid(pid_raw)?;
+                        match crate::identity::profile_repo::get_profile(pool, pid).await {
+                            Ok(profile)
+                                if profile.object_kind == "resource"
+                                    && profile.status == "active"
+                                    && (profile.tenant_id.is_none()
+                                        || profile.tenant_id == tenant) =>
+                            {
+                                Some(profile.kind)
+                            }
+                            Ok(_) | Err(AppError::NotFound(_)) => None,
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    None => None,
+                },
+            };
+
+            let requested_owner_id = change.owner_id.as_ref().map(uuid).transpose()?;
+            let is_tenant_admin = crate::auth::has_capability_in_scope(
+                pool,
+                auth,
+                "manage",
+                crate::auth::scope_for_tenant(tenant),
+            )
+            .await?;
+            let effective_owner_id = match requested_owner_id {
+                Some(explicit) => Some(explicit),
+                None if is_tenant_admin => None,
+                None => Some(auth.entity_id),
+            };
+
+            if let Some(explicit_owner) = requested_owner_id {
+                if explicit_owner != auth.entity_id {
+                    let mut owner_scopes = vec![
+                        ("manage", crate::auth::scope_for_tenant(tenant)),
+                        ("write", crate::auth::scope_for_tenant(tenant)),
+                    ];
+                    if let Some(ref kind) = effective_kind {
+                        owner_scopes
+                            .push(("manage", crate::auth::scope_for_resource_type(tenant, kind)));
+                        owner_scopes
+                            .push(("write", crate::auth::scope_for_resource_type(tenant, kind)));
+                    }
+                    crate::auth::require_any_capability(pool, auth, &owner_scopes).await?;
+                }
+            }
+
+            let attrs = match change.attributes.as_ref() {
+                Some(value) if value.is_object() => value.clone(),
+                _ => json!({}),
+            };
+
+            if let Some(kind) = effective_kind {
+                let allowed = crate::authz::engine::allows_any_candidate(
+                    pool,
+                    auth,
+                    auth.entity_id,
+                    crate::authz::engine::ProtectedObject {
+                        id,
+                        coarse_kind: "resource".to_string(),
+                        kind,
+                        name: change.name.clone(),
+                        tenant_id: tenant,
+                        owner_id: effective_owner_id,
+                        attributes: attrs,
+                        parent_group_ids: Vec::new(),
+                        ancestor_group_ids: Vec::new(),
+                    },
+                    &["manage", "write", "create"],
+                )
+                .await?;
+                if !allowed {
+                    return Err(AppError::Forbidden);
+                }
+            } else {
+                let scope = tenant.map(Scope::Tenant).unwrap_or(Scope::Platform);
+                crate::auth::require_any_capability(
+                    pool,
+                    auth,
+                    &[("manage", scope.clone()), ("write", scope)],
+                )
+                .await?;
+            }
+            Ok(effective_owner_id)
         }
     }
 }
@@ -272,19 +398,7 @@ pub async fn commit(
     let mut entity_ids = Vec::new();
     for c in &changes {
         let id = uuid(&c.id)?;
-        authorize(
-            state.pool(),
-            auth,
-            c.object_kind,
-            id,
-            if c.operation == ChangeOperation::Create {
-                Some(c.tenant_id.as_ref().map(uuid).transpose()?)
-            } else {
-                None
-            },
-            c.operation == ChangeOperation::Check,
-        )
-        .await?;
+        authorize_change(state.pool(), auth, c).await?;
         if c.object_kind == ObjectKind::Entity && c.operation != ChangeOperation::Check {
             entity_ids.push(id);
         }
@@ -328,25 +442,14 @@ async fn commit_inner(
     }
     let request = json!({"changes": changes, "guards":guards});
     let mut seen = std::collections::HashSet::new();
+    let mut resolved_create_owners = Vec::with_capacity(changes.len());
     for change in &changes {
         let id = uuid(&change.id)?;
         if !seen.insert((change.object_kind.label(), id)) {
             return Err(AppError::bad_request("duplicate object in transaction"));
         }
-        let tenant = change.tenant_id.as_ref().map(uuid).transpose()?;
-        authorize(
-            state.pool(),
-            auth,
-            change.object_kind,
-            id,
-            if change.operation == ChangeOperation::Create {
-                Some(tenant)
-            } else {
-                None
-            },
-            change.operation == ChangeOperation::Check,
-        )
-        .await?;
+        let owner_id = authorize_change(state.pool(), auth, change).await?;
+        resolved_create_owners.push(owner_id);
         if change.operation != ChangeOperation::Create && change.expected_revision.is_none() {
             return Err(AppError::bad_request("expectedRevision required"));
         }
@@ -359,11 +462,15 @@ async fn commit_inner(
                 "attributes must be an object; groups use membership APIs",
             ));
         }
+        if change.object_kind == ObjectKind::Entity && change.owner_id.is_some() {
+            return Err(AppError::bad_request("entities do not support ownerId"));
+        }
         if change.operation != ChangeOperation::Create
             && (change.tenant_id.is_some()
                 || change.kind.is_some()
                 || change.profile_id.is_some()
                 || change.profile_version_id.is_some()
+                || change.owner_id.is_some()
                 || change.name.is_some()
                 || change.alias.is_some())
         {
@@ -373,12 +480,11 @@ async fn commit_inner(
         }
     }
     for guard in &guards {
-        authorize(
+        authorize_existing(
             state.pool(),
             auth,
             guard.object_kind,
             uuid(&guard.object_id)?,
-            None,
             false,
         )
         .await?;
@@ -409,26 +515,26 @@ async fn commit_inner(
     // Tenant locks precede object locks, including tenants of create targets.
     // Disjoint object sets can otherwise acquire the same tenants in reverse.
     let mut planned = Vec::with_capacity(changes.len());
-    for change in &changes {
+    for (change, owner_id) in changes.iter().zip(resolved_create_owners) {
         let id = uuid(&change.id)?;
         let tenant = if change.operation == ChangeOperation::Create {
             change.tenant_id.as_ref().map(uuid).transpose()?
         } else {
             object_tenant(&mut tx, change.object_kind, id).await?
         };
-        planned.push((id, tenant, change));
+        planned.push((id, tenant, owner_id, change));
     }
     let tenant_ids = planned
         .iter()
-        .map(|(_, tenant, _)| *tenant)
+        .map(|(_, tenant, _, _)| *tenant)
         .collect::<Vec<_>>();
     crate::tenants::repo::lock_tenant_rows_in_order(&mut tx, &tenant_ids).await?;
     // Canonical UUID ordering also prevents alternate spellings from inverting
     // the object row locks. Preserve input order for execution and results.
     let mut ordered = planned.iter().collect::<Vec<_>>();
-    ordered.sort_by_key(|(id, _, c)| (c.object_kind.label(), *id));
+    ordered.sort_by_key(|(id, _, _, c)| (c.object_kind.label(), *id));
     let mut locked_rows = std::collections::HashMap::with_capacity(ordered.len());
-    for (id, tenant, change) in ordered {
+    for (id, tenant, _, change) in ordered {
         if change.operation != ChangeOperation::Create {
             let existing = locked_object(&mut tx, change.object_kind, *id, *tenant).await?;
             if Some(existing.revision) != change.expected_revision {
@@ -466,9 +572,10 @@ async fn commit_inner(
             locked_rows.insert((change.object_kind, *id), existing);
         }
     }
-    for (id, tenant, change) in &planned {
+    for (id, tenant, owner_id, change) in &planned {
         let id = *id;
         let tenant = *tenant;
+        let owner_id = *owner_id;
         let row = match change.operation {
             ChangeOperation::Create => {
                 crate::tenants::repo::lock_optional_active_tenant(&mut tx, tenant).await?;
@@ -526,6 +633,7 @@ async fn commit_inner(
                     name,
                     alias,
                     tenant_id: tenant,
+                    owner_id,
                     attributes: &attrs,
                 };
                 match &mut tx {
@@ -698,7 +806,7 @@ pub async fn acquire(
     }
     let id = uuid(&input.object_id)?;
     let holder = uuid(&input.holder_id)?;
-    authorize(state.pool(), auth, input.object_kind, id, None, false).await?;
+    authorize_existing(state.pool(), auth, input.object_kind, id, false).await?;
     let mut tx = state.pool().begin().await.map_err(db_err)?;
     lock_key(&mut tx, &lease_lock_key(input.object_kind, id)).await?;
     let tenant = object_tenant(&mut tx, input.object_kind, id).await?;
@@ -747,7 +855,7 @@ pub async fn finish_lease(
     }
     let id = uuid(&guard.object_id)?;
     let holder = uuid(&guard.holder_id)?;
-    authorize(state.pool(), auth, guard.object_kind, id, None, false).await?;
+    authorize_existing(state.pool(), auth, guard.object_kind, id, false).await?;
     let mut tx = state.pool().begin().await.map_err(db_err)?;
     lock_key(&mut tx, &lease_lock_key(guard.object_kind, id)).await?;
     lease_guard(&mut tx, auth.entity_id, &guard).await?;
@@ -802,7 +910,7 @@ pub async fn validate_lease(
 ) -> Result<bool, AppError> {
     let id = uuid(&guard.object_id)?;
     let holder = uuid(&guard.holder_id)?;
-    authorize(state.pool(), auth, guard.object_kind, id, None, false).await?;
+    authorize_existing(state.pool(), auth, guard.object_kind, id, false).await?;
     match state.pool() {
         Database::Postgres(pool) => {
             postgres::lease_is_live(

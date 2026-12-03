@@ -453,6 +453,14 @@ fn scope_to_object(scope_kind: ScopeKind, scope_ref: Option<&str>) -> (String, O
             })
             .unwrap_or_else(|| ("unknown".to_string(), None)),
         ScopeKind::GroupChildKind | ScopeKind::GroupDescendantKind => ("group".to_string(), None),
+        ScopeKind::Owner => match scope_ref {
+            Some(value) if value.contains(':') => value
+                .split_once(':')
+                .map(|(kind, _)| (kind.to_string(), Some(value.to_string())))
+                .unwrap_or_else(|| ("resource".to_string(), None)),
+            Some(kind) => (kind.to_string(), None),
+            None => ("resource".to_string(), None),
+        },
     }
 }
 

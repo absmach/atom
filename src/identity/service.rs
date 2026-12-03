@@ -3266,7 +3266,10 @@ pub async fn update_entity_authorized(
         require_any_capability(
             pool,
             auth,
-            &[("manage", destination_scope), ("write", destination_scope)],
+            &[
+                ("manage", destination_scope.clone()),
+                ("write", destination_scope),
+            ],
         )
         .await?;
     }

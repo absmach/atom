@@ -906,17 +906,122 @@ pub(super) async fn stamp_access_token(
 pub(super) async fn access_token_state(
     conn: &mut sqlx::SqliteConnection,
     cred_id: Uuid,
-) -> Result<AccessTokenState, sqlx::Error> {
+) -> Result<Option<AccessTokenState>, sqlx::Error> {
     sqlx::query_as::<_, AccessTokenState>(
         r#"SELECT entity_id, kind, status, identifier, secret_hash,
                   secret_lookup_hash, scoped, expires_at IS NULL AS no_expiry,
-                  metadata
+                  metadata, managed_by
            FROM credentials
            WHERE id = $1"#,
     )
     .bind(cred_id)
-    .fetch_one(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await
+}
+
+pub(super) async fn lock_entity(
+    conn: &mut sqlx::SqliteConnection,
+    entity_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id
+           FROM entities
+           WHERE id = $1 AND deleted_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+pub(super) async fn retirable_config_access_token_ids_for_entities(
+    conn: &mut sqlx::SqliteConnection,
+    entity_ids: &[Uuid],
+    managed_by_config: &str,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id
+           FROM credentials
+           WHERE entity_id IN (SELECT unhex(value) FROM json_each($1))
+             AND kind = 'access_token'
+             AND (
+                 status = 'active'
+                 OR (
+                     status = 'revoked'
+                     AND metadata->>'revocation_reason' IS DISTINCT FROM 'config_retired'
+                 )
+             )
+             AND managed_by = $2
+           ORDER BY id"#,
+    )
+    .bind(crate::db::native::uuid_array_json(entity_ids))
+    .bind(managed_by_config)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+pub(super) async fn retirable_config_access_token_ids(
+    conn: &mut sqlx::SqliteConnection,
+    entity_id: Uuid,
+    managed_by_config: &str,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id
+           FROM credentials
+           WHERE entity_id = $1
+             AND kind = 'access_token'
+             AND (
+                 status = 'active'
+                 OR (
+                     status = 'revoked'
+                     AND metadata->>'revocation_reason' IS DISTINCT FROM 'config_retired'
+                 )
+             )
+             AND managed_by = $2
+           ORDER BY id"#,
+    )
+    .bind(entity_id)
+    .bind(managed_by_config)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+pub(super) async fn retire_config_access_token(
+    conn: &mut sqlx::SqliteConnection,
+    cred_id: Uuid,
+    entity_id: Uuid,
+    managed_by_config: &str,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE credentials
+           SET status = 'revoked',
+               metadata = atom_json_merge(
+                   atom_json_remove(
+                       atom_json_remove(
+                           atom_json_remove(metadata, 'revoked_at'),
+                           'revocation_reason'
+                       ),
+                       'revoked_by_entity_id'
+                   ),
+                   json_object('revoked_at', now(), 'revocation_reason', 'config_retired')
+               )
+           WHERE id = $1
+             AND entity_id = $2
+             AND kind = 'access_token'
+             AND (
+                 status = 'active'
+                 OR (
+                     status = 'revoked'
+                     AND metadata->>'revocation_reason' IS DISTINCT FROM 'config_retired'
+                 )
+             )
+             AND managed_by = $3"#,
+    )
+    .bind(cred_id)
+    .bind(entity_id)
+    .bind(managed_by_config)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
 }
 
 #[allow(clippy::too_many_arguments)]

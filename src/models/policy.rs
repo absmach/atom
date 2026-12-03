@@ -228,6 +228,18 @@ impl CreatePolicyBinding {
                 Some(r) => validate_group_kind_scope_ref(r),
                 None => Err("group kind scope requires scope_ref".to_string()),
             },
+            ScopeKind::Owner => match &self.scope_ref {
+                None => Ok(()),
+                Some(r)
+                    if r == "resource"
+                        || (r.starts_with("resource:") && r.len() > "resource:".len()) =>
+                {
+                    Ok(())
+                }
+                Some(r) => Err(format!(
+                    "owner scope_ref must be omitted, 'resource', or 'resource:<kind>', got '{r}'"
+                )),
+            },
         }
     }
 }

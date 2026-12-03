@@ -69,8 +69,14 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     if let (Some(path), Some(bootstrap_cfg)) =
         (cfg.bootstrap_file.as_deref(), bootstrap_cfg.as_ref())
     {
-        bootstrap::apply_with_cache(&pool, &cfg.signing_keys, bootstrap_cfg, cache.as_ref())
-            .await?;
+        bootstrap::apply_with_cache_and_events(
+            &pool,
+            &cfg.signing_keys,
+            bootstrap_cfg,
+            cache.as_ref(),
+            cfg.events.enabled(),
+        )
+        .await?;
         tracing::info!("bootstrap file applied: {path}");
     }
 
@@ -81,7 +87,9 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     let callout_service = callout::CalloutService::build(callouts_config).await?;
     // Storage is built and checked before serving so a misconfigured or
     // unreachable backend fails startup, not the first upload.
-    let storage = crate::storage::build(&cfg.storage).context("configure file storage")?;
+    let storage = crate::storage::build(&cfg.storage)
+        .await
+        .context("configure file storage")?;
     storage
         .check_writable()
         .await

@@ -371,7 +371,7 @@ async fn require_profile_target_access(
     let scope = scope_for_tenant(tenant_id);
     let checks = actions
         .iter()
-        .map(|action| (*action, scope))
+        .map(|action| (*action, scope.clone()))
         .collect::<Vec<_>>();
     crate::auth::require_any_capability(pool, auth, &checks).await?;
     if target.is_none() {

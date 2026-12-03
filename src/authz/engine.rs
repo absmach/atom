@@ -51,6 +51,7 @@ pub(crate) struct ProtectedObject {
     pub kind: String,
     pub name: Option<String>,
     pub tenant_id: Option<Uuid>,
+    pub owner_id: Option<Uuid>,
     pub attributes: Value,
     /// Every object group the object belongs to directly. Membership is
     /// many-to-many, so a group scope must be matched against the whole set —
@@ -83,6 +84,7 @@ pub(crate) async fn resolve_object(
             kind: "platform".to_string(),
             name: Some("platform".to_string()),
             tenant_id: None,
+            owner_id: None,
             attributes: Value::Object(Default::default()),
             parent_group_ids: Vec::new(),
             ancestor_group_ids: Vec::new(),
@@ -230,6 +232,7 @@ fn protected_object_from_record(
         kind: record.kind,
         name: record.name,
         tenant_id: record.tenant_id,
+        owner_id: record.owner_id,
         attributes: record.attributes,
         parent_group_ids: record.parent_group_ids,
         ancestor_group_ids,
@@ -243,6 +246,7 @@ fn tenant_object_from_record(tenant: repo::AuthzTenantRecord) -> ProtectedObject
         kind: "tenant".to_string(),
         name: Some(tenant.name),
         tenant_id: Some(tenant.id),
+        owner_id: None,
         attributes: tenant.attributes,
         parent_group_ids: Vec::new(),
         ancestor_group_ids: Vec::new(),
@@ -416,14 +420,18 @@ async fn load_decision_context(
 /// strings must outlive the returned borrow, so they are passed in by the caller.
 fn scope_target<'a>(
     object: &'a ProtectedObject,
+    subject_id_str: &'a str,
     object_id_str: &'a str,
     object_tenant_id_str: Option<&'a str>,
+    object_owner_id_str: Option<&'a str>,
 ) -> ScopeMatchObject<'a> {
     ScopeMatchObject {
+        subject_id: subject_id_str,
         object_id: object_id_str,
         coarse_kind: &object.coarse_kind,
         sub_kind: &object.kind,
         tenant_id: object_tenant_id_str,
+        owner_id: object_owner_id_str,
         parent_group_ids: &object.parent_group_ids,
         ancestor_group_ids: &object.ancestor_group_ids,
     }
@@ -499,9 +507,17 @@ async fn evaluate_inner(
         DecisionContext::Ready(ctx) => ctx,
     };
 
+    let subject_id_str = ctx.subject.id.to_string();
     let object_id_str = ctx.object.id.to_string();
     let object_tenant_id_str = ctx.object.tenant_id.map(|t| t.to_string());
-    let target = scope_target(&ctx.object, &object_id_str, object_tenant_id_str.as_deref());
+    let object_owner_id_str = ctx.object.owner_id.map(|o| o.to_string());
+    let target = scope_target(
+        &ctx.object,
+        &subject_id_str,
+        &object_id_str,
+        object_tenant_id_str.as_deref(),
+        object_owner_id_str.as_deref(),
+    );
 
     let mut has_allow = false;
     for grant in ctx.grants.iter() {
@@ -576,6 +592,114 @@ pub async fn allows_any(
         if resp.allowed {
             return Ok(true);
         }
+    }
+    Ok(false)
+}
+
+/// Evaluate whether `subject_id` is allowed any of `actions` on an as-yet-unpersisted
+/// candidate [`ProtectedObject`] (e.g. during `createResource` or batch `create`).
+/// Reuses the PDP's subject/tenant/action/grants/ABAC/ceiling pipeline, explicitly
+/// denying both inactive and non-existent tenants when `candidate.tenant_id` is `Some`.
+pub(crate) async fn allows_any_candidate(
+    pool: &Database,
+    auth: &crate::auth::AuthContext,
+    subject_id: Uuid,
+    candidate: ProtectedObject,
+    actions: &[&str],
+) -> Result<bool, AppError> {
+    if actions.is_empty() {
+        return Ok(false);
+    }
+    let Some(entity) = repo::load_authz_subject(pool, subject_id).await? else {
+        return Ok(false);
+    };
+    if entity.status != EntityStatus::Active {
+        return Ok(false);
+    }
+    let entity_ctx = EntityEvalContext {
+        id: entity.id,
+        kind: entity.kind,
+        tenant_id: entity.tenant_id,
+        status: entity.status,
+        attributes: entity.attributes,
+    };
+
+    let tenant_ctx = if candidate.tenant_id.is_some() {
+        match load_tenant(pool, candidate.tenant_id).await? {
+            TenantLoad::Active(ctx) => Some(ctx),
+            TenantLoad::Inactive(_) | TenantLoad::None => return Ok(false),
+        }
+    } else {
+        None
+    };
+
+    let grants = if subject_id == auth.entity_id {
+        auth.effective_grants(pool).await?
+    } else {
+        let cache = auth.cache.as_deref();
+        std::sync::Arc::new(
+            crate::cache::cached_or_load(
+                cache,
+                CacheCategory::Grants,
+                &crate::cache::keys::grants(subject_id),
+                || repo::effective_grants_for_subject(pool, subject_id),
+            )
+            .await?,
+        )
+    };
+    let ceiling = auth.ceiling_for(subject_id);
+    let eval_ctx = build_context(&entity_ctx, &candidate, tenant_ctx.as_ref(), &Value::Null);
+
+    let subject_id_str = subject_id.to_string();
+    let object_id_str = candidate.id.to_string();
+    let object_tenant_id_str = candidate.tenant_id.map(|t| t.to_string());
+    let object_owner_id_str = candidate.owner_id.map(|o| o.to_string());
+    let target = scope_target(
+        &candidate,
+        &subject_id_str,
+        &object_id_str,
+        object_tenant_id_str.as_deref(),
+        object_owner_id_str.as_deref(),
+    );
+
+    for action in actions {
+        let cap_ids = repo::find_capability_ids_by_name(
+            pool,
+            action,
+            &candidate.coarse_kind,
+            &candidate.kind,
+        )
+        .await?;
+        if cap_ids.is_empty() {
+            continue;
+        }
+        let capability_ids = cap_ids
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
+
+        let mut has_allow = false;
+        let mut denied = false;
+        for grant in grants.iter() {
+            if match_grant(grant, &target, &capability_ids, &eval_ctx).is_some() {
+                continue;
+            }
+            match grant.effect {
+                Effect::Deny => {
+                    denied = true;
+                    break;
+                }
+                Effect::Allow => has_allow = true,
+            }
+        }
+        if denied || !has_allow {
+            continue;
+        }
+        if let Some(ceiling) = ceiling {
+            if !ceiling_permits(ceiling, &target, &capability_ids, &eval_ctx) {
+                continue;
+            }
+        }
+        return Ok(true);
     }
     Ok(false)
 }
@@ -703,9 +827,17 @@ pub async fn explain(
         eval_ctx,
     } = *ctx;
 
+    let subject_str = subject.id.to_string();
     let object_id_str = object.id.to_string();
     let object_tenant_id_str = object.tenant_id.map(|t| t.to_string());
-    let target = scope_target(&object, &object_id_str, object_tenant_id_str.as_deref());
+    let object_owner_id_str = object.owner_id.map(|o| o.to_string());
+    let target = scope_target(
+        &object,
+        &subject_str,
+        &object_id_str,
+        object_tenant_id_str.as_deref(),
+        object_owner_id_str.as_deref(),
+    );
     let mut evaluated = Vec::new();
     let mut allow_match = None;
 
@@ -912,10 +1044,12 @@ fn scope_matches_with_groups(
     }
 
     let target = ScopeMatchObject {
+        subject_id: "",
         object_id,
         coarse_kind,
         sub_kind,
         tenant_id: object_tenant_id,
+        owner_id: None,
         parent_group_ids,
         ancestor_group_ids,
     };
@@ -923,10 +1057,12 @@ fn scope_matches_with_groups(
 }
 
 struct ScopeMatchObject<'a> {
+    subject_id: &'a str,
     object_id: &'a str,
     coarse_kind: &'a str,
     sub_kind: &'a str,
     tenant_id: Option<&'a str>,
+    owner_id: Option<&'a str>,
     parent_group_ids: &'a [Uuid],
     ancestor_group_ids: &'a [Uuid],
 }
@@ -948,6 +1084,16 @@ fn scope_values_match(
             .map(|(prefix, sub)| prefix == target.coarse_kind && sub == target.sub_kind)
             .unwrap_or(false),
         ScopeKind::Object => scope_ref.map(|r| r == target.object_id).unwrap_or(false),
+        ScopeKind::Owner => match target.owner_id {
+            Some(owner) if owner == target.subject_id => match scope_ref {
+                None => true,
+                Some(r) => {
+                    r == target.coarse_kind
+                        || r == format!("{}:{}", target.coarse_kind, target.sub_kind)
+                }
+            },
+            _ => false,
+        },
         ScopeKind::GroupObjectType => group_object_scope_matches(
             scope_ref,
             target.coarse_kind,
@@ -1051,6 +1197,7 @@ fn build_context(
             "id": object.id,
             "kind": object.kind,
             "tenant_id": object.tenant_id,
+            "owner_id": object.owner_id,
             "attributes": object.attributes,
             "parent_group_ids": object.parent_group_ids,
             "ancestor_group_ids": object.ancestor_group_ids,
@@ -1060,6 +1207,7 @@ fn build_context(
             "kind": object.coarse_kind,
             "type": object_type,
             "tenant_id": object.tenant_id,
+            "owner_id": object.owner_id,
             "attributes": object.attributes,
             "parent_group_ids": object.parent_group_ids,
             "ancestor_group_ids": object.ancestor_group_ids,
@@ -1200,12 +1348,14 @@ mod tests {
             status: EntityStatus::Active,
             attributes: json!({"department": "ops"}),
         };
+        let owner_id = Uuid::new_v4();
         let object = ProtectedObject {
             id: object_id,
             coarse_kind: "resource".into(),
             kind: "channel".into(),
             name: Some("telemetry".into()),
             tenant_id: Some(tenant_id),
+            owner_id: Some(owner_id),
             attributes: json!({"tags": ["production"]}),
             parent_group_ids: Vec::new(),
             ancestor_group_ids: Vec::new(),
@@ -1227,7 +1377,9 @@ mod tests {
         assert_eq!(ctx["entity"]["kind"], "human");
         assert_eq!(ctx["object"]["kind"], "resource");
         assert_eq!(ctx["object"]["type"], "resource:channel");
+        assert_eq!(ctx["object"]["owner_id"], json!(owner_id));
         assert_eq!(ctx["resource"]["kind"], "channel");
+        assert_eq!(ctx["resource"]["owner_id"], json!(owner_id));
         assert_eq!(ctx["tenant"]["id"], json!(tenant_id));
         assert_eq!(ctx["tenant"]["status"], "active");
         assert_eq!(ctx["context"]["mfa_verified"], true);
@@ -1249,6 +1401,7 @@ mod tests {
     fn protected_object_mapping_preserves_repo_record_and_ancestors() {
         let object_id = Uuid::new_v4();
         let tenant_id = Uuid::new_v4();
+        let owner_id = Uuid::new_v4();
         let parent_group_id = Uuid::new_v4();
         let ancestor_group_id = Uuid::new_v4();
         let object = protected_object_from_record(
@@ -1258,6 +1411,7 @@ mod tests {
                 kind: "channel".into(),
                 name: Some("telemetry".into()),
                 tenant_id: Some(tenant_id),
+                owner_id: Some(owner_id),
                 attributes: json!({"region": "eu"}),
                 parent_group_ids: vec![parent_group_id],
             },
@@ -1265,6 +1419,7 @@ mod tests {
         );
 
         assert_eq!(object.id, object_id);
+        assert_eq!(object.owner_id, Some(owner_id));
         assert_eq!(object.coarse_kind, "resource");
         assert_eq!(object.kind, "channel");
         assert_eq!(object.name.as_deref(), Some("telemetry"));
@@ -1688,6 +1843,7 @@ mod tests {
             (ScopeKind::GroupTreeObjectType, "group_tree_object_type"),
             (ScopeKind::GroupChildKind, "group_child_kind"),
             (ScopeKind::GroupDescendantKind, "group_descendant_kind"),
+            (ScopeKind::Owner, "owner"),
         ] {
             let v = serde_json::to_value(&variant).unwrap();
             assert_eq!(v, serde_json::json!(canonical));
@@ -2021,22 +2177,26 @@ mod db_tests {
             },
         ];
 
+        let subject_id = Uuid::new_v4();
+        let subject_str = subject_id.to_string();
         let object_str = object.to_string();
         for case in cases {
             let tenant_str = case.object_tenant.map(|t| t.to_string());
             let target = ScopeMatchObject {
+                subject_id: &subject_str,
                 object_id: &object_str,
                 coarse_kind: case.coarse,
                 sub_kind: case.sub,
                 tenant_id: tenant_str.as_deref(),
+                owner_id: None,
                 parent_group_ids: &case.parent_groups,
                 ancestor_group_ids: &case.ancestors,
             };
             let rust = scope_values_match(&case.kind, case.scope_ref.as_deref(), &target);
 
             let sql: bool = crate::test_db::query_scalar(
-                "SELECT grant_scope_matches($1, $2, $3, $4, $5, $6, $7, $8)",
-                r#"SELECT grant_scope_matches($1, $2, $3, $4, $5, $6, $7, $8)"#,
+                "SELECT grant_scope_matches($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                r#"SELECT grant_scope_matches($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"#,
             )
             .bind(case.text)
             .bind(case.scope_ref.as_deref())
@@ -2046,6 +2206,8 @@ mod db_tests {
             .bind(case.object_tenant)
             .bind(&case.parent_groups)
             .bind(&case.ancestors)
+            .bind(None::<Uuid>)
+            .bind(subject_id)
             .fetch_one(&pool)
             .await
             .expect("grant_scope_matches");
@@ -2059,6 +2221,108 @@ mod db_tests {
                 rust, case.expected,
                 "unexpected match result for {} ref={:?}",
                 case.text, case.scope_ref
+            );
+        }
+
+        struct OwnerCase {
+            scope_ref: Option<&'static str>,
+            coarse: &'static str,
+            sub: &'static str,
+            owner: Option<Uuid>,
+            expected: bool,
+        }
+        let owner_cases = [
+            OwnerCase {
+                scope_ref: None,
+                coarse: "resource",
+                sub: "posts",
+                owner: Some(subject_id),
+                expected: true,
+            },
+            OwnerCase {
+                scope_ref: Some("resource"),
+                coarse: "resource",
+                sub: "posts",
+                owner: Some(subject_id),
+                expected: true,
+            },
+            OwnerCase {
+                scope_ref: Some("resource:posts"),
+                coarse: "resource",
+                sub: "posts",
+                owner: Some(subject_id),
+                expected: true,
+            },
+            OwnerCase {
+                scope_ref: Some("resource:orders"),
+                coarse: "resource",
+                sub: "posts",
+                owner: Some(subject_id),
+                expected: false,
+            },
+            OwnerCase {
+                scope_ref: None,
+                coarse: "resource",
+                sub: "posts",
+                owner: Some(other),
+                expected: false,
+            },
+            OwnerCase {
+                scope_ref: None,
+                coarse: "resource",
+                sub: "posts",
+                owner: None,
+                expected: false,
+            },
+            OwnerCase {
+                scope_ref: Some("resource"),
+                coarse: "entity",
+                sub: "human",
+                owner: None,
+                expected: false,
+            },
+        ];
+        let tenant_str = tenant.to_string();
+        for case in owner_cases {
+            let owner_str = case.owner.map(|o| o.to_string());
+            let target = ScopeMatchObject {
+                subject_id: &subject_str,
+                object_id: &object_str,
+                coarse_kind: case.coarse,
+                sub_kind: case.sub,
+                tenant_id: Some(&tenant_str),
+                owner_id: owner_str.as_deref(),
+                parent_group_ids: &[],
+                ancestor_group_ids: &[],
+            };
+            let rust = scope_values_match(&ScopeKind::Owner, case.scope_ref, &target);
+
+            let sql: bool = crate::test_db::query_scalar(
+                "SELECT grant_scope_matches('owner', $1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                r#"SELECT grant_scope_matches('owner', $1, $2, $3, $4, $5, $6, $7, $8, $9)"#,
+            )
+            .bind(case.scope_ref)
+            .bind(case.coarse)
+            .bind(case.sub)
+            .bind(object)
+            .bind(Some(tenant))
+            .bind(Vec::<Uuid>::new())
+            .bind(Vec::<Uuid>::new())
+            .bind(case.owner)
+            .bind(subject_id)
+            .fetch_one(&pool)
+            .await
+            .expect("grant_scope_matches owner");
+
+            assert_eq!(
+                rust, sql,
+                "Rust/SQL owner scope match disagree for ref={:?} owner={:?}",
+                case.scope_ref, case.owner
+            );
+            assert_eq!(
+                rust, case.expected,
+                "unexpected owner match result for ref={:?} owner={:?}",
+                case.scope_ref, case.owner
             );
         }
     }

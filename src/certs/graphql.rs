@@ -508,8 +508,12 @@ impl CertificateMutation {
             .await
             .map_err(gql_error)?;
         let scope = scope_for_tenant(selector_tenant);
-        require_any_capability(state.pool(), &auth, &[("revoke", scope), ("manage", scope)])
-            .await?;
+        require_any_capability(
+            state.pool(),
+            &auth,
+            &[("revoke", scope.clone()), ("manage", scope)],
+        )
+        .await?;
         let after = input
             .after_credential_id
             .map(|id| parse_id(id, "afterCredentialId"))

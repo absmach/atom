@@ -282,7 +282,7 @@ impl StorageResolver {
 /// Builds the deployment's storage from configuration. `None` when storage is
 /// off. Provider settings are read by the adapter that owns them, so they
 /// never sit in [`crate::config::Config`] where `Debug` could print them.
-pub fn build(config: &StorageConfig) -> anyhow::Result<StorageResolver> {
+pub async fn build(config: &StorageConfig) -> anyhow::Result<StorageResolver> {
     let Some(backend) = config.backend.as_deref() else {
         return Ok(StorageResolver::disabled());
     };
@@ -295,7 +295,7 @@ pub fn build(config: &StorageConfig) -> anyhow::Result<StorageResolver> {
     let store: Arc<dyn BlobStore> = match backend {
         "memory" => Arc::new(memory::MemoryBlobStore::default()),
         #[cfg(feature = "storage-object-store")]
-        other => object_store_adapter::from_env(other)?,
+        other => object_store_adapter::from_env(other).await?,
         #[cfg(not(feature = "storage-object-store"))]
         other => anyhow::bail!(
             "ATOM_STORAGE_BACKEND={other} needs an adapter this build does not include; \

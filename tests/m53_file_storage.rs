@@ -14,10 +14,11 @@ mod common;
 use std::sync::Arc;
 
 use atom::{
-    auth::encode_jwt,
+    auth::{encode_jwt, AuthContext},
     authz::{repo as authz_repo, resources as resource_repo},
     config::{Config, SecretBytes},
     db::Database,
+    error::AppError,
     files::worker,
     identity::repo as identity_repo,
     keys::{self, ActiveKeys},
@@ -30,8 +31,8 @@ use atom::{
     routes::create_router,
     state::AppState,
     storage::{
-        memory::MemoryBlobStore, BlobError, BlobKey, BlobMeta, BlobStore, ByteStream, PutMeta,
-        StorageResolver,
+        memory::MemoryBlobStore, once, BlobError, BlobKey, BlobMeta, BlobStore, ByteStream,
+        PutMeta, StorageResolver,
     },
 };
 use axum::{
@@ -1006,4 +1007,236 @@ async fn an_interrupted_deletion_pass_loses_no_work() {
     let summary = worker::delete_due(&expired).await.expect("deletion pass");
     assert_eq!(summary.deleted, 2);
     assert_eq!((h.store.len(), h.queued().await), (0, 0));
+}
+
+#[tokio::test]
+#[ignore]
+async fn replace_returns_updated_resource_revision_from_tx() {
+    let h = Harness::new(|config| {
+        config.events.amqp_url = Some("amqp://unused:5672".into());
+    })
+    .await;
+    crate::common::db::query("DELETE FROM event_outbox", "DELETE FROM event_outbox")
+        .execute(&h.pool)
+        .await
+        .expect("clear outbox");
+
+    let token = h.admin().await;
+    let uploaded = h.uploaded(&token, "", PNG).await;
+    let id = id_of(&uploaded);
+
+    let before = resource_repo::get_resource(&h.pool, id)
+        .await
+        .expect("get initial resource");
+    assert_eq!(before.revision, 1);
+
+    let auth = AuthContext {
+        entity_id: common::admin_id(),
+        ..AuthContext::default()
+    };
+    let next_bytes = [PNG, b"-tx-v2"].concat();
+    let (updated_resource, updated_file) = atom::files::replace(
+        &h.state,
+        &auth,
+        id,
+        Some("image/png"),
+        once(next_bytes.clone()),
+    )
+    .await
+    .expect("replace succeeds");
+    assert_eq!(updated_resource.id, id);
+    assert_eq!(updated_resource.revision, 2);
+    assert!(updated_resource.updated_at.is_some());
+    assert_eq!(updated_file.size_bytes, next_bytes.len() as i64);
+
+    let payload: Value = crate::common::db::query_scalar(
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.update' AND (payload->>'target_id')::uuid = $1
+           ORDER BY created_at DESC LIMIT 1"#,
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.update' AND atom_uuid((payload->>'target_id')) = $1
+           ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .bind(id)
+    .fetch_one(&h.pool)
+    .await
+    .expect("resource.update outbox row");
+    assert_eq!(payload["outcome"], "allow");
+
+    let err = atom::files::replace(
+        &h.state,
+        &auth,
+        Uuid::new_v4(),
+        Some("image/png"),
+        once(PNG),
+    )
+    .await
+    .expect_err("missing resource should return NotFound");
+    assert!(matches!(err, AppError::NotFound(_)), "unexpected {err:?}");
+}
+
+#[tokio::test]
+#[ignore]
+async fn rest_file_handlers_observe_errors_with_rest_transport() {
+    let h = Harness::new(|config| {
+        config.events.amqp_url = Some("amqp://unused:5672".into());
+        config.storage.max_file_bytes = 64;
+    })
+    .await;
+    crate::common::db::query("DELETE FROM event_outbox", "DELETE FROM event_outbox")
+        .execute(&h.pool)
+        .await
+        .expect("clear outbox");
+
+    let (tenant_id, writer) = tenant_member(&h.pool, &["write", "read"]).await;
+    let (outsider_tenant, outsider) = tenant_member(&h.pool, &[]).await;
+    let writer_token = h.token(writer, Some(tenant_id)).await;
+    let outsider_token = h.token(outsider, Some(outsider_tenant)).await;
+
+    let file = h.uploaded(&writer_token, "?name=doc.png", PNG).await;
+    let id = id_of(&file);
+    let path = format!("/files/{id}");
+
+    // 1. Forbidden upload -> resource.create deny with transport=rest.
+    let response = h
+        .upload(
+            &outsider_token,
+            &format!("?tenant_id={tenant_id}&name=nope.png"),
+            "image/png",
+            PNG,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let create_err: Value = crate::common::db::query_scalar(
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.create' AND payload->>'outcome' = 'deny'
+           ORDER BY created_at DESC LIMIT 1"#,
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.create' AND json_extract(payload, '$.outcome') = 'deny'
+           ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .fetch_one(&h.pool)
+    .await
+    .expect("create deny outbox row");
+    assert_eq!(create_err["actor_entity_id"], outsider.to_string());
+    assert_eq!(create_err["details"]["transport"], "rest");
+
+    // 2. Forbidden replace -> resource.update deny with transport=rest.
+    let response = h
+        .send(
+            Request::put(&path)
+                .header(header::AUTHORIZATION, format!("Bearer {outsider_token}"))
+                .body(Body::from(PNG.to_vec()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let update_deny: Value = crate::common::db::query_scalar(
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.update' AND payload->>'outcome' = 'deny' AND (payload->>'target_id')::uuid = $1
+           ORDER BY created_at DESC LIMIT 1"#,
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.update' AND json_extract(payload, '$.outcome') = 'deny'
+             AND atom_uuid((payload->>'target_id')) = $1
+           ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .bind(id)
+    .fetch_one(&h.pool)
+    .await
+    .expect("update deny outbox row");
+    assert_eq!(update_deny["actor_entity_id"], outsider.to_string());
+    assert_eq!(update_deny["details"]["transport"], "rest");
+
+    // 3. Oversized Content-Length on replace -> resource.update error with transport=rest.
+    let big = vec![0u8; 128];
+    let response = h
+        .send(
+            Request::put(&path)
+                .header(header::AUTHORIZATION, format!("Bearer {writer_token}"))
+                .header(header::CONTENT_LENGTH, big.len())
+                .body(Body::from(big))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let update_err: Value = crate::common::db::query_scalar(
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.update' AND payload->>'outcome' = 'error' AND (payload->>'target_id')::uuid = $1
+           ORDER BY created_at DESC LIMIT 1"#,
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.update' AND json_extract(payload, '$.outcome') = 'error'
+             AND atom_uuid((payload->>'target_id')) = $1
+           ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .bind(id)
+    .fetch_one(&h.pool)
+    .await
+    .expect("update error outbox row");
+    assert_eq!(update_err["actor_entity_id"], writer.to_string());
+    assert_eq!(update_err["details"]["transport"], "rest");
+
+    // 4. Forbidden delete -> resource.delete deny with transport=rest.
+    let response = h
+        .send(
+            Request::delete(&path)
+                .header(header::AUTHORIZATION, format!("Bearer {writer_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let delete_err: Value = crate::common::db::query_scalar(
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.delete' AND payload->>'outcome' = 'deny' AND (payload->>'target_id')::uuid = $1
+           ORDER BY created_at DESC LIMIT 1"#,
+        r#"SELECT payload FROM event_outbox
+           WHERE event = 'resource.delete' AND json_extract(payload, '$.outcome') = 'deny'
+             AND atom_uuid((payload->>'target_id')) = $1
+           ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .bind(id)
+    .fetch_one(&h.pool)
+    .await
+    .expect("delete deny outbox row");
+    assert_eq!(delete_err["actor_entity_id"], writer.to_string());
+    assert_eq!(delete_err["details"]["transport"], "rest");
+}
+
+#[cfg(feature = "storage-object-store")]
+#[tokio::test]
+async fn async_local_storage_build_creates_directory_and_probes() {
+    struct LocalPathGuard {
+        prev: Option<std::ffi::OsString>,
+        root: std::path::PathBuf,
+    }
+    impl Drop for LocalPathGuard {
+        fn drop(&mut self) {
+            match self.prev.take() {
+                Some(v) => std::env::set_var("ATOM_STORAGE_LOCAL_PATH", v),
+                None => std::env::remove_var("ATOM_STORAGE_LOCAL_PATH"),
+            }
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("atom-local-build-{}", Uuid::new_v4().simple()));
+    let store_dir = root.join("nested");
+    let _guard = LocalPathGuard {
+        prev: std::env::var_os("ATOM_STORAGE_LOCAL_PATH"),
+        root: root.clone(),
+    };
+    std::env::set_var("ATOM_STORAGE_LOCAL_PATH", &store_dir);
+
+    let mut cfg = Config::for_tests().storage;
+    cfg.backend = Some("local".into());
+    cfg.prefix = Some("atom-test".into());
+
+    let resolver = atom::storage::build(&cfg)
+        .await
+        .expect("build local storage");
+    assert!(store_dir.is_dir(), "build should create local storage dir");
+    resolver
+        .check_writable()
+        .await
+        .expect("local storage probe should succeed");
 }

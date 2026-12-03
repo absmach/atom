@@ -1620,7 +1620,8 @@ mod tests {
             .validate_topology()
             .expect("supported topology");
 
-        let unsafe_cases: &[(&str, fn(&mut RedisSafetySnapshot))] = &[
+        type UnsafeCase = (&'static str, fn(&mut RedisSafetySnapshot));
+        let unsafe_cases: &[UnsafeCase] = &[
             ("RDB snapshots", |snapshot: &mut RedisSafetySnapshot| {
                 snapshot.save = Some("3600 1".into())
             }),
@@ -1742,15 +1743,17 @@ mod tests {
             rmp_serde::from_slice(&rmp_serde::to_vec(&tenant).expect("tenant"))
                 .expect("tenant positions");
         assert_eq!(tenant_wire, (TenantStatus::Inactive,));
-        let credential_wire: (
+        type CredentialWire = (
             Uuid,
             CredentialStatus,
             Option<String>,
             Option<Vec<u8>>,
             Option<chrono::DateTime<Utc>>,
             bool,
-        ) = rmp_serde::from_slice(&rmp_serde::to_vec(&credential).expect("credential"))
-            .expect("credential positions");
+        );
+        let credential_wire: CredentialWire =
+            rmp_serde::from_slice(&rmp_serde::to_vec(&credential).expect("credential"))
+                .expect("credential positions");
         assert_eq!(
             credential_wire,
             (
