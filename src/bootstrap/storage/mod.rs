@@ -1034,14 +1034,14 @@ pub(super) async fn lock_entity(
     }
 }
 
-pub(super) async fn active_config_access_token_ids_for_entities(
+pub(super) async fn retirable_config_access_token_ids_for_entities(
     tx: &mut DbTransaction<'_>,
     entity_ids: &[Uuid],
     managed_by_config: &str,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     match tx {
         DbTransaction::Postgres(conn) => {
-            postgres::active_config_access_token_ids_for_entities(
+            postgres::retirable_config_access_token_ids_for_entities(
                 conn,
                 entity_ids,
                 managed_by_config,
@@ -1049,23 +1049,27 @@ pub(super) async fn active_config_access_token_ids_for_entities(
             .await
         }
         DbTransaction::Sqlite(conn) => {
-            sqlite::active_config_access_token_ids_for_entities(conn, entity_ids, managed_by_config)
-                .await
+            sqlite::retirable_config_access_token_ids_for_entities(
+                conn,
+                entity_ids,
+                managed_by_config,
+            )
+            .await
         }
     }
 }
 
-pub(super) async fn active_config_access_token_ids(
+pub(super) async fn retirable_config_access_token_ids(
     tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
     managed_by_config: &str,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     match tx {
         DbTransaction::Postgres(conn) => {
-            postgres::active_config_access_token_ids(conn, entity_id, managed_by_config).await
+            postgres::retirable_config_access_token_ids(conn, entity_id, managed_by_config).await
         }
         DbTransaction::Sqlite(conn) => {
-            sqlite::active_config_access_token_ids(conn, entity_id, managed_by_config).await
+            sqlite::retirable_config_access_token_ids(conn, entity_id, managed_by_config).await
         }
     }
 }

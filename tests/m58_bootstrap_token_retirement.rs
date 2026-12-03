@@ -19,11 +19,13 @@ use atom::{
     identity::access_tokens,
     models::{
         enums::{EntityKind, EntityStatus},
+        tenant::CreateTenant,
         token::CreateAccessToken,
     },
+    tenants::repo as tenant_repo,
 };
 use common::pool;
-use serde_json::Value;
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 fn make_bootstrap_token(cred_id: Uuid, secret_char: &str) -> String {
@@ -40,6 +42,26 @@ fn service_entity_cfg(entity_id: Uuid, credentials: Vec<BootstrapCredential>) ->
             status: EntityStatus::Active,
             attributes: None,
             tenant_id: None,
+            credentials,
+        }],
+        ..Default::default()
+    }
+}
+
+fn tenant_service_entity_cfg(
+    tenant_id: Uuid,
+    entity_id: Uuid,
+    credentials: Vec<BootstrapCredential>,
+) -> BootstrapConfig {
+    BootstrapConfig {
+        entities: vec![BootstrapEntity {
+            id: entity_id,
+            kind: EntityKind::Service,
+            name: format!("m58-svc-{entity_id}"),
+            alias: None,
+            status: EntityStatus::Active,
+            attributes: None,
+            tenant_id: Some(tenant_id),
             credentials,
         }],
         ..Default::default()
@@ -538,4 +560,339 @@ async fn bootstrap_omission_retires_removed_config_token_while_preserving_undecl
         .await
         .expect("tok_b1 exists");
     assert_eq!(status_b1, "active");
+}
+
+#[tokio::test]
+#[ignore]
+async fn bootstrap_retired_true_overwrites_tenant_deleted_and_prevents_tenant_restore_resurrection()
+{
+    let p = pool().await;
+    let signing_keys = Config::for_tests().signing_keys;
+    let tenant = tenant_repo::create_tenant(
+        &p,
+        CreateTenant {
+            id: None,
+            name: format!("m58-tenant-explicit-{}", Uuid::new_v4()),
+            alias: None,
+            tags: vec![],
+            attributes: json!({}),
+        },
+        None,
+    )
+    .await
+    .expect("create api-managed tenant");
+    let entity_id = Uuid::new_v4();
+    let cred_id = Uuid::new_v4();
+    let token = make_bootstrap_token(cred_id, "d");
+
+    let active_cfg = tenant_service_entity_cfg(
+        tenant.id,
+        entity_id,
+        vec![BootstrapCredential::AccessToken {
+            token: token.clone(),
+            name: "service-token".to_string(),
+            description: Some("active".to_string()),
+            retired: false,
+        }],
+    );
+    apply(&p, &signing_keys, &active_cfg)
+        .await
+        .expect("provision config token inside api-managed tenant");
+
+    tenant_repo::soft_delete_tenant_with_audit(
+        &p,
+        false,
+        Some(common::admin_id()),
+        tenant.id,
+        Some(common::admin_id()),
+    )
+    .await
+    .expect("soft-delete api-managed tenant");
+    let (status, metadata) = credential_status_and_metadata(&p, cred_id)
+        .await
+        .expect("credential after tenant soft delete");
+    assert_eq!(status, "revoked");
+    assert_eq!(metadata["revocation_reason"], "tenant_deleted");
+    assert_eq!(
+        metadata["revoked_by_entity_id"],
+        common::admin_id().to_string()
+    );
+
+    let retired_cfg = tenant_service_entity_cfg(
+        tenant.id,
+        entity_id,
+        vec![BootstrapCredential::AccessToken {
+            token,
+            name: "service-token".to_string(),
+            description: Some("active".to_string()),
+            retired: true,
+        }],
+    );
+    apply_with_cache_and_events(&p, &signing_keys, &retired_cfg, None, true)
+        .await
+        .expect("explicit retirement overwrites tenant_deleted provenance");
+
+    let (status, metadata) = credential_status_and_metadata(&p, cred_id)
+        .await
+        .expect("credential after explicit retirement");
+    assert_eq!(status, "revoked");
+    assert_eq!(metadata["revocation_reason"], "config_retired");
+    assert!(
+        metadata.get("revoked_by_entity_id").is_none(),
+        "stale tenant_deleted actor must be stripped: {metadata}"
+    );
+    let retired_revoked_at = metadata["revoked_at"]
+        .as_str()
+        .expect("revoked_at stamped")
+        .to_string();
+    assert_eq!(outbox_revoke_count(&p, cred_id).await, 1);
+    let outbox_details = outbox_revoke_details(&p, cred_id).await;
+    assert_eq!(outbox_details["revocation_reason"], "config_retired");
+    assert_eq!(outbox_details["retirement_mode"], "explicit");
+    assert_eq!(audit_revoke_count(&p, cred_id).await, 1);
+    assert_eq!(
+        audit_revoke_details(&p, cred_id).await["revocation_reason"],
+        "config_retired"
+    );
+
+    tenant_repo::restore_tenant(&p, tenant.id, Some(common::admin_id()))
+        .await
+        .expect("restore api-managed tenant");
+    let (status, metadata) = credential_status_and_metadata(&p, cred_id)
+        .await
+        .expect("credential after tenant restore");
+    assert_eq!(
+        status, "revoked",
+        "tenant restore must not resurrect a config_retired token"
+    );
+    assert_eq!(metadata["revocation_reason"], "config_retired");
+    assert!(metadata.get("revoked_by_entity_id").is_none());
+
+    // Idempotent re-run must not emit duplicate events or overwrite revoked_at.
+    apply_with_cache_and_events(&p, &signing_keys, &retired_cfg, None, true)
+        .await
+        .expect("idempotent re-run of explicit retirement");
+    assert_eq!(outbox_revoke_count(&p, cred_id).await, 1);
+    assert_eq!(audit_revoke_count(&p, cred_id).await, 1);
+    let (_, rerun_metadata) = credential_status_and_metadata(&p, cred_id)
+        .await
+        .expect("credential after idempotent re-run");
+    assert_eq!(rerun_metadata["revoked_at"], retired_revoked_at);
+}
+
+#[tokio::test]
+#[ignore]
+async fn bootstrap_omission_overwrites_tenant_deleted_and_prevents_tenant_restore_resurrection() {
+    let p = pool().await;
+    let signing_keys = Config::for_tests().signing_keys;
+    let tenant = tenant_repo::create_tenant(
+        &p,
+        CreateTenant {
+            id: None,
+            name: format!("m58-tenant-omitted-{}", Uuid::new_v4()),
+            alias: None,
+            tags: vec![],
+            attributes: json!({}),
+        },
+        None,
+    )
+    .await
+    .expect("create api-managed tenant");
+    let entity_id = Uuid::new_v4();
+    let cred_id = Uuid::new_v4();
+    let token = make_bootstrap_token(cred_id, "e");
+
+    let active_cfg = tenant_service_entity_cfg(
+        tenant.id,
+        entity_id,
+        vec![BootstrapCredential::AccessToken {
+            token,
+            name: "omitted-token".to_string(),
+            description: None,
+            retired: false,
+        }],
+    );
+    apply(&p, &signing_keys, &active_cfg)
+        .await
+        .expect("provision config token inside api-managed tenant");
+
+    tenant_repo::soft_delete_tenant_with_audit(
+        &p,
+        false,
+        Some(common::admin_id()),
+        tenant.id,
+        Some(common::admin_id()),
+    )
+    .await
+    .expect("soft-delete api-managed tenant");
+    let (status, metadata) = credential_status_and_metadata(&p, cred_id)
+        .await
+        .expect("credential after tenant soft delete");
+    assert_eq!(status, "revoked");
+    assert_eq!(metadata["revocation_reason"], "tenant_deleted");
+    assert_eq!(
+        metadata["revoked_by_entity_id"],
+        common::admin_id().to_string()
+    );
+
+    let omitted_cfg = tenant_service_entity_cfg(tenant.id, entity_id, vec![]);
+    apply_with_cache_and_events(&p, &signing_keys, &omitted_cfg, None, true)
+        .await
+        .expect("omission retirement overwrites tenant_deleted provenance");
+
+    let (status, metadata) = credential_status_and_metadata(&p, cred_id)
+        .await
+        .expect("credential after omission retirement");
+    assert_eq!(status, "revoked");
+    assert_eq!(metadata["revocation_reason"], "config_retired");
+    assert!(
+        metadata.get("revoked_by_entity_id").is_none(),
+        "stale tenant_deleted actor must be stripped: {metadata}"
+    );
+    let retired_revoked_at = metadata["revoked_at"]
+        .as_str()
+        .expect("revoked_at stamped")
+        .to_string();
+    assert_eq!(outbox_revoke_count(&p, cred_id).await, 1);
+    let outbox_details = outbox_revoke_details(&p, cred_id).await;
+    assert_eq!(outbox_details["revocation_reason"], "config_retired");
+    assert_eq!(outbox_details["retirement_mode"], "omitted");
+    assert_eq!(audit_revoke_count(&p, cred_id).await, 1);
+    assert_eq!(
+        audit_revoke_details(&p, cred_id).await["revocation_reason"],
+        "config_retired"
+    );
+
+    tenant_repo::restore_tenant(&p, tenant.id, Some(common::admin_id()))
+        .await
+        .expect("restore api-managed tenant");
+    let (status, metadata) = credential_status_and_metadata(&p, cred_id)
+        .await
+        .expect("credential after tenant restore");
+    assert_eq!(
+        status, "revoked",
+        "tenant restore must not resurrect an omitted config_retired token"
+    );
+    assert_eq!(metadata["revocation_reason"], "config_retired");
+    assert!(metadata.get("revoked_by_entity_id").is_none());
+
+    // Idempotent re-run must not emit duplicate events or overwrite revoked_at.
+    apply_with_cache_and_events(&p, &signing_keys, &omitted_cfg, None, true)
+        .await
+        .expect("idempotent re-run of omission retirement");
+    assert_eq!(outbox_revoke_count(&p, cred_id).await, 1);
+    assert_eq!(audit_revoke_count(&p, cred_id).await, 1);
+    let (_, rerun_metadata) = credential_status_and_metadata(&p, cred_id)
+        .await
+        .expect("credential after idempotent re-run");
+    assert_eq!(rerun_metadata["revoked_at"], retired_revoked_at);
+}
+
+#[tokio::test]
+#[ignore]
+async fn bootstrap_retired_true_overwrites_missing_or_non_config_revocation_reason_idempotently() {
+    let p = pool().await;
+    let signing_keys = Config::for_tests().signing_keys;
+    let entity_id = Uuid::new_v4();
+    let missing_reason_cred_id = Uuid::new_v4();
+    let manual_reason_cred_id = Uuid::new_v4();
+    let missing_reason_tok = make_bootstrap_token(missing_reason_cred_id, "f");
+    let manual_reason_tok = make_bootstrap_token(manual_reason_cred_id, "9");
+
+    let active_cfg = service_entity_cfg(
+        entity_id,
+        vec![
+            BootstrapCredential::AccessToken {
+                token: missing_reason_tok.clone(),
+                name: "missing-reason".to_string(),
+                description: None,
+                retired: false,
+            },
+            BootstrapCredential::AccessToken {
+                token: manual_reason_tok.clone(),
+                name: "manual-reason".to_string(),
+                description: None,
+                retired: false,
+            },
+        ],
+    );
+    apply(&p, &signing_keys, &active_cfg)
+        .await
+        .expect("seed config tokens");
+
+    crate::common::db::query(
+        "UPDATE credentials SET status = 'revoked', metadata = $2 WHERE id = $1",
+        r#"UPDATE credentials SET status = 'revoked', metadata = $2 WHERE id = $1"#,
+    )
+    .bind(missing_reason_cred_id)
+    .bind(json!({ "name": "missing-reason", "description": null }))
+    .execute(&p)
+    .await
+    .expect("set missing revocation_reason");
+
+    crate::common::db::query(
+        "UPDATE credentials SET status = 'revoked', metadata = $2 WHERE id = $1",
+        r#"UPDATE credentials SET status = 'revoked', metadata = $2 WHERE id = $1"#,
+    )
+    .bind(manual_reason_cred_id)
+    .bind(json!({
+        "name": "manual-reason",
+        "description": null,
+        "revocation_reason": "manual",
+        "revoked_by_entity_id": common::admin_id().to_string(),
+    }))
+    .execute(&p)
+    .await
+    .expect("set non-config revocation_reason");
+
+    let retired_cfg = service_entity_cfg(
+        entity_id,
+        vec![
+            BootstrapCredential::AccessToken {
+                token: missing_reason_tok,
+                name: "missing-reason".to_string(),
+                description: None,
+                retired: true,
+            },
+            BootstrapCredential::AccessToken {
+                token: manual_reason_tok,
+                name: "manual-reason".to_string(),
+                description: None,
+                retired: true,
+            },
+        ],
+    );
+    apply_with_cache_and_events(&p, &signing_keys, &retired_cfg, None, true)
+        .await
+        .expect("retired: true stamps config_retired on non-config revoked tokens");
+
+    let mut revoked_ats = Vec::new();
+    for cred_id in [missing_reason_cred_id, manual_reason_cred_id] {
+        let (status, metadata) = credential_status_and_metadata(&p, cred_id)
+            .await
+            .expect("retired credential exists");
+        assert_eq!(status, "revoked");
+        assert_eq!(metadata["revocation_reason"], "config_retired");
+        assert!(metadata.get("revoked_by_entity_id").is_none());
+        let revoked_at = metadata["revoked_at"]
+            .as_str()
+            .expect("revoked_at stamped")
+            .to_string();
+        revoked_ats.push((cred_id, revoked_at));
+        assert_eq!(outbox_revoke_count(&p, cred_id).await, 1);
+        assert_eq!(audit_revoke_count(&p, cred_id).await, 1);
+    }
+
+    // Re-run must be an idempotent no-op for both tokens.
+    apply_with_cache_and_events(&p, &signing_keys, &retired_cfg, None, true)
+        .await
+        .expect("idempotent re-run");
+    for (cred_id, prev_revoked_at) in revoked_ats {
+        assert_eq!(outbox_revoke_count(&p, cred_id).await, 1);
+        assert_eq!(audit_revoke_count(&p, cred_id).await, 1);
+        let (_, metadata) = credential_status_and_metadata(&p, cred_id)
+            .await
+            .expect("credential still exists");
+        assert_eq!(metadata["revoked_at"], prev_revoked_at);
+    }
 }

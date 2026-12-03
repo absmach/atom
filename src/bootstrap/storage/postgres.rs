@@ -948,7 +948,7 @@ pub(super) async fn lock_entity(
     .await
 }
 
-pub(super) async fn active_config_access_token_ids_for_entities(
+pub(super) async fn retirable_config_access_token_ids_for_entities(
     conn: &mut sqlx::PgConnection,
     entity_ids: &[Uuid],
     managed_by_config: &str,
@@ -958,7 +958,13 @@ pub(super) async fn active_config_access_token_ids_for_entities(
            FROM credentials
            WHERE entity_id = ANY($1)
              AND kind = 'access_token'
-             AND status = 'active'
+             AND (
+                 status = 'active'
+                 OR (
+                     status = 'revoked'
+                     AND metadata->>'revocation_reason' IS DISTINCT FROM 'config_retired'
+                 )
+             )
              AND managed_by = $2
            ORDER BY id"#,
     )
@@ -968,7 +974,7 @@ pub(super) async fn active_config_access_token_ids_for_entities(
     .await
 }
 
-pub(super) async fn active_config_access_token_ids(
+pub(super) async fn retirable_config_access_token_ids(
     conn: &mut sqlx::PgConnection,
     entity_id: Uuid,
     managed_by_config: &str,
@@ -978,7 +984,13 @@ pub(super) async fn active_config_access_token_ids(
            FROM credentials
            WHERE entity_id = $1
              AND kind = 'access_token'
-             AND status = 'active'
+             AND (
+                 status = 'active'
+                 OR (
+                     status = 'revoked'
+                     AND metadata->>'revocation_reason' IS DISTINCT FROM 'config_retired'
+                 )
+             )
              AND managed_by = $2
            ORDER BY id
            FOR UPDATE"#,
@@ -998,12 +1010,18 @@ pub(super) async fn retire_config_access_token(
     sqlx::query(
         r#"UPDATE credentials
            SET status = 'revoked',
-               metadata = metadata - 'revoked_at' - 'revocation_reason'
+               metadata = metadata - 'revoked_at' - 'revocation_reason' - 'revoked_by_entity_id'
                    || jsonb_build_object('revoked_at', now(), 'revocation_reason', 'config_retired')
            WHERE id = $1
              AND entity_id = $2
              AND kind = 'access_token'
-             AND status = 'active'
+             AND (
+                 status = 'active'
+                 OR (
+                     status = 'revoked'
+                     AND metadata->>'revocation_reason' IS DISTINCT FROM 'config_retired'
+                 )
+             )
              AND managed_by = $3"#,
     )
     .bind(cred_id)

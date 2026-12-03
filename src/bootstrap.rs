@@ -892,7 +892,7 @@ pub async fn apply_with_cache_and_events(
     let mut cred_ids = if cfg_entity_ids.is_empty() {
         Vec::new()
     } else {
-        storage::active_config_access_token_ids_for_entities(
+        storage::retirable_config_access_token_ids_for_entities(
             &mut tx,
             &cfg_entity_ids,
             MANAGED_BY_CONFIG,
@@ -1582,7 +1582,24 @@ async fn retire_bootstrap_access_token(
             )
             .await?;
         }
-        CredentialStatus::Revoked => {}
+        CredentialStatus::Revoked => {
+            if state
+                .metadata
+                .get("revocation_reason")
+                .and_then(Value::as_str)
+                != Some("config_retired")
+            {
+                revoke_config_access_token_in_tx(
+                    tx,
+                    cred_id,
+                    entity,
+                    "explicit",
+                    events_enabled,
+                    retired_audits,
+                )
+                .await?;
+            }
+        }
         CredentialStatus::RevocationPending => {
             bail!(
                 "bootstrap retired access token {cred_id} is in unexpected revocation_pending state"
@@ -1599,15 +1616,16 @@ async fn retire_omitted_config_access_tokens(
     events_enabled: bool,
     retired_audits: &mut Vec<RetiredAccessTokenAudit>,
 ) -> Result<()> {
-    let active_ids = storage::active_config_access_token_ids(tx, entity.id, MANAGED_BY_CONFIG)
-        .await
-        .with_context(|| {
-            format!(
-                "failed to list active config-managed access tokens for entity {}",
-                entity.id
-            )
-        })?;
-    for cred_id in active_ids {
+    let retirable_ids =
+        storage::retirable_config_access_token_ids(tx, entity.id, MANAGED_BY_CONFIG)
+            .await
+            .with_context(|| {
+                format!(
+                    "failed to list retirable config-managed access tokens for entity {}",
+                    entity.id
+                )
+            })?;
+    for cred_id in retirable_ids {
         if !declared_active_ids.contains(&cred_id) {
             revoke_config_access_token_in_tx(
                 tx,
