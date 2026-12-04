@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod api_endpoints;
+pub mod appspec;
 pub mod auth;
 pub mod authz;
 pub mod callout_ext;
@@ -30,7 +31,9 @@ use axum::{extract::State, http::HeaderMap, Extension, Json};
 use serde::Deserialize;
 
 use crate::{
-    auth::{authenticate_token, require_trusted_origin, token_from_headers, AuthTokenSource},
+    auth::{
+        authenticate_token_with_source, require_trusted_origin, token_from_headers, AuthTokenSource,
+    },
     error::AppError,
     request_id::RequestId,
     state::AppState,
@@ -66,7 +69,7 @@ pub async fn graphql_handler(
                     return graphql_error(err, &request_id);
                 }
             }
-            match authenticate_token(&state, token).await {
+            match authenticate_token_with_source(&state, token, source).await {
                 Ok(auth) => Some(auth),
                 Err(err) => {
                     // Many GraphQL clients attach a stored bearer token to every

@@ -33,6 +33,7 @@
     {"name":"api_endpoint.disable","targetKinds":["api_endpoint"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"api_endpoint.enable","targetKinds":["api_endpoint"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"api_endpoint.update","targetKinds":["api_endpoint"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"appspec.apply","targetKinds":["tenant",null],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"audit.retention_cleanup","targetKinds":[null],"outcomeProfile":"allow_only","publicationProfile":"cleanup"},
     {"name":"auth.credential_authenticate","targetKinds":["credential",null],"outcomeProfile":"decision","publicationProfile":"hot_path"},
     {"name":"auth.login","targetKinds":["entity",null],"outcomeProfile":"decision","publicationProfile":"hot_path"},

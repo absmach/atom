@@ -407,7 +407,12 @@ async fn add_resource_to_object_group_in_tx_impl(
         ));
     }
     if enforce_api_ownership {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "object_groups", group_id).await?;
+        crate::managed_by::ensure_not_config_managed_membership_in_tx(
+            tx,
+            "object_groups",
+            group_id,
+        )
+        .await?;
     }
     // Additive: membership is a set, so re-adding an existing membership is an
     // idempotent no-op rather than a silent move between groups.
@@ -454,8 +459,12 @@ async fn delete_resource_object_groups_in_tx(
     // to a config-managed group, none of the API-managed memberships are
     // removed either.
     for affected_group_id in affected_group_ids {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "object_groups", affected_group_id)
-            .await?;
+        crate::managed_by::ensure_not_config_managed_membership_in_tx(
+            tx,
+            "object_groups",
+            affected_group_id,
+        )
+        .await?;
     }
     let deleted = storage::objects::remove_resource_memberships(tx, &resource_id, &group_id)
         .await
@@ -2760,6 +2769,9 @@ async fn ensure_not_config_managed_applicability_in_tx(
         Some(Some(value)) if value == "config" => Err(AppError::conflict(
             "capability applicability is managed by the bootstrap config file and cannot be modified via the API",
         )),
+        Some(Some(value)) if value == "appspec" => Err(AppError::conflict(
+            "capability applicability is managed by AppSpec and cannot be modified via the API",
+        )),
         _ => Ok(()),
     }
 }
@@ -2799,6 +2811,7 @@ pub async fn add_capability_applicability_with_audit(
             "capability {capability_id} not found"
         )));
     }
+    crate::managed_by::ensure_not_appspec_managed_in_tx(&mut tx, "actions", capability_id).await?;
 
     let insert =
         storage::actions::insert_applicability(&mut tx, &capability_id, &object_kind, &object_type)
@@ -2967,7 +2980,7 @@ async fn replace_capability_applicability_in_tx(
         .map_err(db_err)?;
     if has_managed {
         return Err(AppError::conflict(
-            "capability has applicability rows managed by the bootstrap config file; \
+            "capability has applicability rows managed by the bootstrap config file or AppSpec; \
              use addCapabilityApplicability / removeCapabilityApplicability instead",
         ));
     }
@@ -3015,7 +3028,7 @@ pub async fn delete_capability_with_audit(
         .map_err(db_err)?;
     if config_owned_link {
         return Err(AppError::conflict(
-            "capability is linked to a permission block managed by the bootstrap config file and cannot be deleted via the API",
+            "capability is linked to a permission block managed by the bootstrap config file or AppSpec and cannot be deleted via the API",
         ));
     }
     let result = storage::actions::remove_action(&mut tx, &id)
@@ -3082,17 +3095,24 @@ pub(crate) async fn live_active_entity_tenant_optional_in_tx(
     )
 }
 
-pub(crate) async fn lock_active_tenant_ids<const N: usize>(
+pub(crate) async fn lock_active_tenant_ids_slice(
     tx: &mut DbTransaction<'_>,
-    tenant_ids: [Option<Uuid>; N],
+    tenant_ids: &[Option<Uuid>],
 ) -> Result<Vec<Uuid>, AppError> {
-    let mut tenant_ids = tenant_ids.into_iter().flatten().collect::<Vec<_>>();
+    let mut tenant_ids = tenant_ids.iter().copied().flatten().collect::<Vec<_>>();
     tenant_ids.sort_unstable();
     tenant_ids.dedup();
     for &tenant_id in &tenant_ids {
         crate::tenants::repo::lock_active_tenant(tx, tenant_id).await?;
     }
     Ok(tenant_ids)
+}
+
+pub(crate) async fn lock_active_tenant_ids<const N: usize>(
+    tx: &mut DbTransaction<'_>,
+    tenant_ids: [Option<Uuid>; N],
+) -> Result<Vec<Uuid>, AppError> {
+    lock_active_tenant_ids_slice(tx, &tenant_ids).await
 }
 
 async fn lock_live_subject_row(
@@ -3105,48 +3125,36 @@ async fn lock_live_subject_row(
         .await
 }
 
-/// Prepare an entity role assignment when the caller has already locked all
-/// expected active tenants in canonical ascending UUID order (`locked_tenants`).
+/// Prepare zero or more entity role assignments when the caller has already
+/// locked all expected active tenants in canonical ascending UUID order
+/// (`locked_tenants`).
 ///
-/// Re-reads the live role and entity tenant ownership and returns a retryable
-/// `Conflict` if either row now belongs to an active tenant outside
-/// `locked_tenants` (for example, if a concurrent resend or restore changed
-/// the target role or subject after the caller's unlocked pre-read), preventing
-/// any out-of-order `tenants` lock acquisition.
-pub(crate) async fn prepare_entity_role_assignment_with_locked_tenants_in_tx(
-    tx: &mut DbTransaction<'_>,
-    locked_tenants: &[Uuid],
-    req: &CreateRoleAssignment,
-) -> Result<(), AppError> {
-    debug_assert_eq!(req.subject_kind, SubjectKind::Entity);
-    let role_tenant_id = read_live_role_tenant_id(tx, req.role_id).await?;
-    let subject_tenant_id =
-        read_live_subject_tenant_id(tx, &SubjectKind::Entity, req.subject_id).await?;
-    if req
-        .tenant_id
-        .is_some_and(|tid| !locked_tenants.contains(&tid))
-        || role_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
-        || subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
-    {
-        return Err(AppError::conflict("invitation changed; retry acceptance"));
-    }
-    lock_live_role_row(tx, req.role_id, role_tenant_id).await?;
-    lock_live_subject_row(tx, &SubjectKind::Entity, req.subject_id, subject_tenant_id).await
-}
-
-/// Lock a live entity subject row when the caller has already locked
-/// `locked_tenants` in canonical ascending UUID order.
-pub(crate) async fn lock_live_entity_subject_with_locked_tenants_in_tx(
+/// Acquires all role locks in ascending UUID order before locking the target
+/// entity row, matching the canonical `tenants (sorted) -> roles (sorted) ->
+/// entities` lock order.
+pub(crate) async fn prepare_entity_role_assignments_with_locked_tenants_in_tx(
     tx: &mut DbTransaction<'_>,
     locked_tenants: &[Uuid],
     assignment_tenant_id: Option<Uuid>,
     entity_id: Uuid,
+    role_ids: &[Uuid],
 ) -> Result<(), AppError> {
+    if assignment_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid)) {
+        return Err(AppError::conflict("invitation changed; retry acceptance"));
+    }
+    let mut sorted_role_ids = role_ids.to_vec();
+    sorted_role_ids.sort_unstable();
+    sorted_role_ids.dedup();
+    for role_id in sorted_role_ids {
+        let role_tenant_id = read_live_role_tenant_id(tx, role_id).await?;
+        if role_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid)) {
+            return Err(AppError::conflict("invitation changed; retry acceptance"));
+        }
+        lock_live_role_row(tx, role_id, role_tenant_id).await?;
+    }
     let subject_tenant_id =
         read_live_subject_tenant_id(tx, &SubjectKind::Entity, entity_id).await?;
-    if assignment_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
-        || subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid))
-    {
+    if subject_tenant_id.is_some_and(|tid| !locked_tenants.contains(&tid)) {
         return Err(AppError::conflict("invitation changed; retry acceptance"));
     }
     lock_live_subject_row(tx, &SubjectKind::Entity, entity_id, subject_tenant_id).await
@@ -3398,14 +3406,6 @@ pub(crate) async fn insert_validated_role_assignment_if_missing_in_tx(
     .await
     .map_err(db_err)?;
     Ok(inserted > 0)
-}
-
-pub(crate) async fn lock_live_entity_subject_in_tx(
-    tx: &mut DbTransaction<'_>,
-    assignment_tenant_id: Option<Uuid>,
-    entity_id: Uuid,
-) -> Result<(), AppError> {
-    lock_live_subject(tx, assignment_tenant_id, &SubjectKind::Entity, entity_id).await
 }
 
 pub async fn list_role_assignments(

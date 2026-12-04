@@ -192,6 +192,16 @@ pub(super) async fn add_member(
     }
 }
 
+pub(super) async fn default_member_role_ids(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::default_member_role_ids(conn, tenant_id).await,
+        DbTransaction::Sqlite(conn) => sqlite::default_member_role_ids(conn, tenant_id).await,
+    }
+}
+
 pub(super) async fn remove_member(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,

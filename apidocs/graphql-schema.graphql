@@ -176,6 +176,91 @@ type ApiEndpointList {
 	total: Int!
 }
 
+type AppSpecApplyResult {
+	appId: ID!
+	appKey: String!
+	tenantId: ID
+	environment: String!
+	revision: Int!
+	requestId: ID!
+	idempotentReplay: Boolean!
+	specSha256: String!
+	plan: AppSpecPlan!
+	appliedAt: String!
+}
+
+type AppSpecPlan {
+	appId: ID!
+	appKey: String!
+	tenantId: ID
+	environment: String!
+	currentRevision: Int!
+	targetRevision: Int!
+	revisionMatches: Boolean!
+	compatible: Boolean!
+	hasChanges: Boolean!
+	creates: Int!
+	updates: Int!
+	noops: Int!
+	removes: Int!
+	blocked: Int!
+	items: [AppSpecPlanDiffItem!]!
+	specSha256: String!
+}
+
+enum AppSpecPlanAction {
+	create
+	update
+	noop
+	remove
+	blocked_incompatible
+}
+
+type AppSpecPlanDiffItem {
+	action: AppSpecPlanAction!
+	resourceKind: String!
+	key: String!
+	targetId: ID
+	path: String
+	summary: String!
+	reason: String
+	affectedCount: Int
+	sampleIds: [ID!]!
+}
+
+type AppSpecState {
+	appId: ID!
+	tenantId: ID
+	appKey: String!
+	environment: String!
+	currentRevision: Int!
+	spec: JSON!
+	specSha256: String!
+	managedObjects: ManagedObjectsManifest!
+	createdBy: ID
+	updatedBy: ID
+	createdAt: String!
+	updatedAt: String!
+}
+
+input ApplyAppSpecInput {
+	requestId: ID!
+	spec: JSON!
+	expectedRevision: Int
+	allowDestructive: Boolean
+}
+
+type AtomCapabilities {
+	schemaVersion: Int!
+	kernelVersion: String!
+	objectCoordinationVersion: Int!
+	supportedCapabilities: [String!]!
+	configuredOidcProviders: [String!]!
+	smtpConfigured: Boolean!
+	fileStorageEnabled: Boolean!
+	eventsEnabled: Boolean!
+}
+
 """
 How `orderAttribute` values are compared.
 """
@@ -802,6 +887,19 @@ type LoginResponse {
 	refreshTokenExpiresAt: String
 }
 
+type ManagedObjectsManifest {
+	profileIds: [ID!]!
+	profileVersionIds: [ID!]!
+	actionIds: [ID!]!
+	actionAssignmentRuleIds: [ID!]!
+	objectGroupIds: [ID!]!
+	permissionBlockIds: [ID!]!
+	roleIds: [ID!]!
+	roleAssignmentIds: [ID!]!
+	defaultMemberRoleIds: [ID!]!
+	apiEndpointIds: [ID!]!
+}
+
 type MutationRoot {
 	login(input: LoginInput!): LoginResponse!
 	signup(input: SignupInput!): SignupResponse!
@@ -1015,6 +1113,7 @@ type MutationRoot {
 	authzExplain(input: AuthzCheckInput!): AuthzExplainResponse!
 	authzBulkCheck(input: [AuthzCheckInput!]!): [AuthzResponse!]!
 	rotateSigningKeys: Boolean!
+	applyAppSpec(input: ApplyAppSpecInput!): AppSpecApplyResult!
 }
 
 input ObjectChangeInput {
@@ -1095,6 +1194,12 @@ type PermissionBlock {
 type PermissionBlockList {
 	items: [PermissionBlock!]!
 	total: Int!
+}
+
+input PlanAppSpecInput {
+	spec: JSON!
+	expectedRevision: Int
+	allowDestructive: Boolean
 }
 
 type Profile {
@@ -1219,6 +1324,9 @@ type QueryRoot {
 	expiringCredentials(days: Int, entityId: ID, kind: CredentialKind, limit: Int, offset: Int): [Credential!]!
 	systemStatus: SystemStatus!
 	signingKeys: [SigningKey!]!
+	atomCapabilities: AtomCapabilities!
+	appSpec(tenantId: ID, appId: ID): AppSpecState
+	planAppSpec(input: PlanAppSpecInput!): AppSpecPlan!
 }
 
 type RateLimitPolicyStatus {

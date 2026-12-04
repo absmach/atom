@@ -637,7 +637,12 @@ async fn add_entity_to_object_group_in_tx_impl(
         ));
     }
     if enforce_api_ownership {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "object_groups", group_id).await?;
+        crate::managed_by::ensure_not_config_managed_membership_in_tx(
+            tx,
+            "object_groups",
+            group_id,
+        )
+        .await?;
     }
     // Additive: membership is a set, so re-adding an existing membership is an
     // idempotent no-op rather than a silent move between groups.
@@ -668,8 +673,12 @@ async fn delete_entity_object_groups_in_tx(
     // clear-all, then reject the whole operation if even one is declarative;
     // no API-managed edge is partially removed on conflict.
     for affected_group_id in affected_group_ids {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "object_groups", affected_group_id)
-            .await?;
+        crate::managed_by::ensure_not_config_managed_membership_in_tx(
+            tx,
+            "object_groups",
+            affected_group_id,
+        )
+        .await?;
     }
     storage::remove_entity_memberships(tx, entity_id, group_id).await
 }

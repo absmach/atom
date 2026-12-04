@@ -17,4 +17,5 @@ pub struct QueryRoot(
     super::policies::PolicyQuery,
     super::admin::AdminQuery,
     super::operations::OperationsQuery,
+    super::appspec::AppSpecQuery,
 );

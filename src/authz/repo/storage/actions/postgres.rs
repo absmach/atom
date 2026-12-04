@@ -474,7 +474,7 @@ pub(super) async fn action_has_config_applicability(
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         r#"SELECT EXISTS (SELECT 1 FROM action_applicability
-                        WHERE action_id = $1 AND managed_by = 'config')"#,
+                        WHERE action_id = $1 AND managed_by IN ('config', 'appspec'))"#,
     )
     .bind(capability_id)
     .fetch_one(&mut *conn)
@@ -501,7 +501,7 @@ pub(super) async fn action_has_config_links(
                SELECT 1
                FROM permission_block_actions pba
                JOIN permission_blocks pb ON pb.id = pba.permission_block_id
-               WHERE pba.action_id = $1 AND pb.managed_by = 'config'
+               WHERE pba.action_id = $1 AND pb.managed_by IN ('config', 'appspec')
            )"#,
     )
     .bind(id)

@@ -104,6 +104,20 @@ pub(super) async fn assignment_recipients(
         }
     }
 }
+pub(super) async fn permission_block_recipients(
+    conn: &mut impl DbExecutor,
+    block_id: Uuid,
+    ignored_role_ids: &[Uuid],
+) -> Result<Vec<AssignmentRecipients>, AppError> {
+    match conn.connection() {
+        crate::db::ConnectionRef::Postgres(conn) => {
+            postgres::permission_block_recipients(conn, block_id, ignored_role_ids).await
+        }
+        crate::db::ConnectionRef::Sqlite(conn) => {
+            sqlite::permission_block_recipients(conn, block_id, ignored_role_ids).await
+        }
+    }
+}
 pub(super) async fn entity_kinds(
     conn: &mut impl DbExecutor,
     ids: &[Uuid],

@@ -10,7 +10,7 @@ pub(super) async fn delete_orphaned_blocks(
     }
     sqlx::query(
         r#"DELETE FROM permission_blocks AS pb WHERE pb.id IN (SELECT unhex(value) FROM json_each($1))
-             AND pb.managed_by IS DISTINCT FROM 'config'
+             AND pb.managed_by IS NULL
              AND NOT EXISTS (
                  SELECT 1 FROM role_permission_blocks WHERE permission_block_id = pb.id
              )
@@ -448,7 +448,7 @@ pub(super) async fn purge_orphaned_blocks(
     candidate_block_ids: &[Uuid],
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(r#"DELETE FROM permission_blocks AS pb WHERE pb.id IN (SELECT unhex(value) FROM json_each($1))
-                 AND pb.managed_by IS DISTINCT FROM 'config'
+                 AND pb.managed_by IS NULL
                  AND NOT EXISTS (
                      SELECT 1 FROM role_permission_blocks WHERE permission_block_id = pb.id
                  )

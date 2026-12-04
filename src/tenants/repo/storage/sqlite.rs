@@ -292,6 +292,21 @@ pub(super) async fn add_member(
     .map(|result| result.rows_affected())
 }
 
+pub(super) async fn default_member_role_ids(
+    conn: &mut sqlx::SqliteConnection,
+    tenant_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT role_id
+           FROM tenant_default_member_roles
+           WHERE tenant_id = $1
+           ORDER BY role_id"#,
+    )
+    .bind(tenant_id)
+    .fetch_all(&mut *conn)
+    .await
+}
+
 pub(super) async fn remove_member(
     conn: &mut sqlx::SqliteConnection,
     tenant_id: Uuid,

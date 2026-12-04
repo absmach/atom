@@ -91,8 +91,8 @@ pub async fn update_profile_with_audit(
 ) -> Result<Profile, AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
     // Read immutable `(tenant_id, object_kind, kind)` without locking the row so
-    // `postgres::update_profile` can acquire the enforced-profile advisory lock
-    // before taking any `profiles` row lock.
+    // the enforced-profile advisory lock is acquired before any `profiles` row lock
+    // (including `ensure_not_config_managed_in_tx`).
     let existing = peek_profile_in_tx(&mut tx, id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("profile {id} not found")))?;
@@ -101,6 +101,18 @@ pub async fn update_profile_with_audit(
             "enforced profiles are currently supported only for object_kind 'resource'",
         ));
     }
+    if existing.object_kind == "resource" && (req.enforced.is_some() || req.status.is_some()) {
+        if let crate::db::DbTransaction::Postgres(conn) = &mut tx {
+            postgres::lock_enforced_profile_exclusive(
+                conn,
+                existing.tenant_id,
+                &existing.object_kind,
+                &existing.kind,
+            )
+            .await?;
+        }
+    }
+    crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "profiles", id).await?;
     let profile = match &mut tx {
         crate::db::DbTransaction::Postgres(conn) => {
             postgres::update_profile(conn, id, &existing, req).await?
@@ -151,6 +163,7 @@ pub async fn create_profile_version_with_audit(
     };
 
     let mut tx = pool.begin().await.map_err(db_err)?;
+    crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "profiles", profile_id).await?;
     let version = match &mut tx {
         crate::db::DbTransaction::Postgres(conn) => {
             postgres::insert_profile_version(conn, id, profile_id, req).await?
@@ -192,6 +205,13 @@ pub async fn update_profile_version_with_audit(
     req: UpdateProfileVersion,
 ) -> Result<ProfileVersion, AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
+    let profile_id = match &mut tx {
+        crate::db::DbTransaction::Postgres(conn) => postgres::version_profile_id(conn, id).await?,
+        crate::db::DbTransaction::Sqlite(conn) => sqlite::version_profile_id(conn, id).await?,
+    }
+    .ok_or_else(|| AppError::not_found(format!("profile version {id} not found")))?;
+    crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "profiles", profile_id).await?;
+    crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "profile_versions", id).await?;
     let version = match &mut tx {
         crate::db::DbTransaction::Postgres(conn) => {
             postgres::update_profile_version(conn, id, req).await?
