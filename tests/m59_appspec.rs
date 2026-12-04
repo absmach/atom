@@ -2789,10 +2789,22 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
     let app_id = Uuid::new_v4();
     let app_key = format!("pbg-{}", &app_id.to_string()[..8]);
 
-    let dev_direct =
-        make_entity(&pool, Some(tenant_id), EntityKind::Device, "dev-direct", None).await;
-    let dev_nested =
-        make_entity(&pool, Some(tenant_id), EntityKind::Device, "dev-nested", None).await;
+    let dev_direct = make_entity(
+        &pool,
+        Some(tenant_id),
+        EntityKind::Device,
+        "dev-direct",
+        None,
+    )
+    .await;
+    let dev_nested = make_entity(
+        &pool,
+        Some(tenant_id),
+        EntityKind::Device,
+        "dev-nested",
+        None,
+    )
+    .await;
     let human_ent = make_entity(&pool, Some(tenant_id), EntityKind::Human, "human-ent", None).await;
 
     let mut spec_v1 = sample_spec(app_id, Some(tenant_id), &app_key);
@@ -2809,21 +2821,18 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             "actions": ["read"],
             "effect": "allow"
         }));
-    spec_v1["roles"]
-        .as_array_mut()
-        .unwrap()
-        .extend([
-            json!({
-                "key": "device_role",
-                "name": format!("device-role-{app_key}"),
-                "permission_blocks": ["deal_read_block"]
-            }),
-            json!({
-                "key": "human_role",
-                "name": format!("human-role-{app_key}"),
-                "permission_blocks": []
-            }),
-        ]);
+    spec_v1["roles"].as_array_mut().unwrap().extend([
+        json!({
+            "key": "device_role",
+            "name": format!("device-role-{app_key}"),
+            "permission_blocks": ["deal_read_block"]
+        }),
+        json!({
+            "key": "human_role",
+            "name": format!("human-role-{app_key}"),
+            "permission_blocks": []
+        }),
+    ]);
     spec_v1["role_assignments"] = json!([
         {
             "key": "dev_role_assign",
@@ -2890,7 +2899,11 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             }),
         ))
         .await;
-    assert!(parent_grp_resp.errors.is_empty(), "{:?}", parent_grp_resp.errors);
+    assert!(
+        parent_grp_resp.errors.is_empty(),
+        "{:?}",
+        parent_grp_resp.errors
+    );
     let parent_grp_id: Uuid = parent_grp_resp.data.into_json().unwrap()["createGroup"]["id"]
         .as_str()
         .unwrap()
@@ -2910,7 +2923,11 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             }),
         ))
         .await;
-    assert!(child_grp_resp.errors.is_empty(), "{:?}", child_grp_resp.errors);
+    assert!(
+        child_grp_resp.errors.is_empty(),
+        "{:?}",
+        child_grp_resp.errors
+    );
     let child_grp_id: Uuid = child_grp_resp.data.into_json().unwrap()["createGroup"]["id"]
         .as_str()
         .unwrap()
@@ -2924,7 +2941,11 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             json!({ "id": child_grp_id, "pid": parent_grp_id }),
         ))
         .await;
-    assert!(reparent_resp.errors.is_empty(), "{:?}", reparent_resp.errors);
+    assert!(
+        reparent_resp.errors.is_empty(),
+        "{:?}",
+        reparent_resp.errors
+    );
 
     let add_member_resp = schema
         .execute(gql(
@@ -2933,7 +2954,11 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             json!({ "gid": child_grp_id, "eid": dev_nested.id }),
         ))
         .await;
-    assert!(add_member_resp.errors.is_empty(), "{:?}", add_member_resp.errors);
+    assert!(
+        add_member_resp.errors.is_empty(),
+        "{:?}",
+        add_member_resp.errors
+    );
 
     let ext_role_resp = schema
         .execute(gql(
@@ -2947,7 +2972,11 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             }),
         ))
         .await;
-    assert!(ext_role_resp.errors.is_empty(), "{:?}", ext_role_resp.errors);
+    assert!(
+        ext_role_resp.errors.is_empty(),
+        "{:?}",
+        ext_role_resp.errors
+    );
     let ext_role_id: Uuid = ext_role_resp.data.into_json().unwrap()["createRole"]["id"]
         .as_str()
         .unwrap()
@@ -2963,7 +2992,11 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             json!({ "rid": ext_role_id, "bids": [block_id] }),
         ))
         .await;
-    assert!(link_ext_resp.errors.is_empty(), "{:?}", link_ext_resp.errors);
+    assert!(
+        link_ext_resp.errors.is_empty(),
+        "{:?}",
+        link_ext_resp.errors
+    );
 
     let assign_ext_resp = schema
         .execute(gql(
@@ -2981,7 +3014,11 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             }),
         ))
         .await;
-    assert!(assign_ext_resp.errors.is_empty(), "{:?}", assign_ext_resp.errors);
+    assert!(
+        assign_ext_resp.errors.is_empty(),
+        "{:?}",
+        assign_ext_resp.errors
+    );
 
     // 3. Updating deal_read_block to ["manage"] (while moving AppSpec role links off
     //    device_role onto human_role) must STILL be blocked by the direct_policy and
@@ -3092,7 +3129,11 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             json!({ "rid": ext_role_id, "bids": [] }),
         ))
         .await;
-    assert!(unlink_ext_resp.errors.is_empty(), "{:?}", unlink_ext_resp.errors);
+    assert!(
+        unlink_ext_resp.errors.is_empty(),
+        "{:?}",
+        unlink_ext_resp.errors
+    );
 
     let ok_plan_resp = schema
         .execute(gql(
@@ -3120,7 +3161,11 @@ async fn appspec_permission_block_update_revalidates_direct_policy_and_external_
             }),
         ))
         .await;
-    assert!(ok_apply_resp.errors.is_empty(), "{:?}", ok_apply_resp.errors);
+    assert!(
+        ok_apply_resp.errors.is_empty(),
+        "{:?}",
+        ok_apply_resp.errors
+    );
     assert_eq!(
         ok_apply_resp.data.into_json().unwrap()["applyAppSpec"]["revision"],
         2
@@ -3154,14 +3199,11 @@ async fn appspec_destructive_removal_purges_object_scoped_grants_on_roles_groups
             "key": "temp_group",
             "name": format!("temp-group-{app_key}")
         }));
-    spec_v1["roles"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({
-            "key": "temp_role",
-            "name": format!("temp-role-{app_key}"),
-            "permission_blocks": ["deal_create"]
-        }));
+    spec_v1["roles"].as_array_mut().unwrap().push(json!({
+        "key": "temp_role",
+        "name": format!("temp-role-{app_key}"),
+        "permission_blocks": ["deal_create"]
+    }));
     spec_v1["api_endpoints"]
         .as_array_mut()
         .unwrap()
