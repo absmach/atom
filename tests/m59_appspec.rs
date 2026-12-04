@@ -2044,3 +2044,739 @@ async fn appspec_planner_handles_invalid_updates_and_role_default_removal() {
     assert_eq!(rm_ok["compatible"], true);
     assert_eq!(rm_ok["removes"], 2);
 }
+
+#[tokio::test]
+#[ignore]
+async fn service_context_custom_endpoint_validates_service_entity_tenant_and_liveness() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_a = make_tenant(&pool, "svc-a").await;
+    let tenant_b = make_tenant(&pool, "svc-b").await;
+
+    let svc_a = make_entity(&pool, Some(tenant_a), EntityKind::Service, "svc-a", None).await;
+    let svc_b = make_entity(&pool, Some(tenant_b), EntityKind::Service, "svc-b", None).await;
+    let svc_deleted =
+        make_entity(&pool, Some(tenant_a), EntityKind::Service, "svc-del", None).await;
+    let del_ent = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!) { deleteEntity(id: $id) }"#,
+            json!({ "id": svc_deleted.id }),
+        ))
+        .await;
+    assert!(del_ent.errors.is_empty(), "{:?}", del_ent.errors);
+
+    let app_id = Uuid::new_v4();
+    let app_key = format!("svc-{}", &app_id.to_string()[..8]);
+
+    let make_ep_spec = |sid: Uuid| {
+        let mut spec = sample_spec(app_id, Some(tenant_a), &app_key);
+        spec["api_endpoints"] = json!([
+            {
+                "key": "svc_deals",
+                "name": "Service Deals",
+                "method": "GET",
+                "path": format!("/api/custom/{app_key}/svc-deals"),
+                "operation_kind": "query",
+                "graphql": "query { resources(kind: \"deal\") { total } }",
+                "auth_mode": "service_context",
+                "service_entity_id": sid,
+                "status": "active"
+            }
+        ]);
+        spec
+    };
+
+    for (label, bad_sid) in [
+        ("atom-admin", common::admin_id()),
+        ("cross-tenant", svc_b.id),
+        ("deleted", svc_deleted.id),
+        ("unknown", Uuid::new_v4()),
+    ] {
+        let bad_spec = make_ep_spec(bad_sid);
+        let plan_resp = schema
+            .execute(gql(
+                common::admin_id(),
+                PLAN_MUT,
+                json!({ "input": { "spec": bad_spec } }),
+            ))
+            .await;
+        assert!(
+            plan_resp.errors.is_empty(),
+            "{label}: {:?}",
+            plan_resp.errors
+        );
+        let plan = &plan_resp.data.into_json().unwrap()["planAppSpec"];
+        assert_eq!(plan["compatible"], false, "{label} should be incompatible");
+        assert!(
+            plan["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["action"] == "blocked_incompatible"
+                    && i["resourceKind"] == "api_endpoint"),
+            "{label} missing blocked api_endpoint item: {plan}"
+        );
+
+        let apply_resp = schema
+            .execute(gql(
+                common::admin_id(),
+                APPLY_MUT,
+                json!({ "input": { "requestId": Uuid::new_v4(), "spec": bad_spec } }),
+            ))
+            .await;
+        assert_eq!(
+            error_code(&apply_resp).as_deref(),
+            Some("CONFLICT"),
+            "{label} apply should fail with CONFLICT"
+        );
+    }
+
+    // Active service entity in the same tenant succeeds.
+    let valid_spec = make_ep_spec(svc_a.id);
+    let ok_plan = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": valid_spec } }),
+        ))
+        .await;
+    assert!(ok_plan.errors.is_empty(), "{:?}", ok_plan.errors);
+    assert_eq!(
+        ok_plan.data.into_json().unwrap()["planAppSpec"]["compatible"],
+        true
+    );
+
+    let ok_apply = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": valid_spec } }),
+        ))
+        .await;
+    assert!(ok_apply.errors.is_empty(), "{:?}", ok_apply.errors);
+}
+
+#[tokio::test]
+#[ignore]
+async fn cross_tenant_explicit_id_and_object_scope_collisions_are_blocked() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_a = make_tenant(&pool, "iso-a").await;
+    let tenant_b = make_tenant(&pool, "iso-b").await;
+    let svc_a = make_entity(&pool, Some(tenant_a), EntityKind::Service, "ent-a", None).await;
+    let svc_b = make_entity(&pool, Some(tenant_b), EntityKind::Service, "ent-b", None).await;
+
+    let app_a = Uuid::new_v4();
+    let key_a = format!("isoa-{}", &app_a.to_string()[..8]);
+    let block_a_id = Uuid::new_v4();
+    let role_a_id = Uuid::new_v4();
+    let ra_a_id = Uuid::new_v4();
+
+    let mut spec_a = sample_spec(app_a, Some(tenant_a), &key_a);
+    spec_a["permission_blocks"][0]["id"] = json!(block_a_id);
+    spec_a["roles"][0]["id"] = json!(role_a_id);
+    spec_a["role_assignments"] = json!([
+        {
+            "id": ra_a_id,
+            "key": "svc_a_member",
+            "subject_kind": "entity",
+            "subject_id": svc_a.id,
+            "role": "member"
+        }
+    ]);
+
+    let apply_a = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_a } }),
+        ))
+        .await;
+    assert!(apply_a.errors.is_empty(), "{:?}", apply_a.errors);
+
+    // Create a live resource in Tenant A to test scope.mode = "object" cross-tenant probe.
+    let create_res_a = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateResourceInput!) { createResource(input: $input) { id } }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_a,
+                    "kind": "deal",
+                    "name": "tenant-a-deal",
+                    "attributes": { "amount": 100 }
+                }
+            }),
+        ))
+        .await;
+    assert!(create_res_a.errors.is_empty(), "{:?}", create_res_a.errors);
+    let res_a_id: Uuid = create_res_a.data.into_json().unwrap()["createResource"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    // 1. Cross-tenant explicit permission_block.id + object scope collision.
+    let app_b = Uuid::new_v4();
+    let key_b = format!("isob-{}", &app_b.to_string()[..8]);
+    let mut spec_b_block = sample_spec(app_b, Some(tenant_b), &key_b);
+    spec_b_block["permission_blocks"][0]["id"] = json!(block_a_id);
+    spec_b_block["permission_blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "key": "cross_tenant_obj",
+            "scope": {
+                "mode": "object",
+                "object_id": res_a_id
+            },
+            "actions": ["read"],
+            "effect": "allow"
+        }));
+
+    let plan_b_block = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_b_block } }),
+        ))
+        .await;
+    assert!(plan_b_block.errors.is_empty(), "{:?}", plan_b_block.errors);
+    let plan_b_block_data = &plan_b_block.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_b_block_data["compatible"], false);
+    let items_b_block = plan_b_block_data["items"].as_array().unwrap();
+    assert!(
+        items_b_block
+            .iter()
+            .any(|i| i["action"] == "blocked_incompatible"
+                && i["resourceKind"] == "permission_block"
+                && i["reason"] == "cross-tenant permission_block ID collision"),
+        "expected cross-tenant permission_block ID collision: {items_b_block:?}"
+    );
+    assert!(
+        items_b_block
+            .iter()
+            .any(|i| i["action"] == "blocked_incompatible"
+                && i["resourceKind"] == "permission_block"
+                && i["reason"] == "cross-tenant object scope is forbidden"),
+        "expected cross-tenant object scope rejection: {items_b_block:?}"
+    );
+
+    let apply_b_block = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_b_block } }),
+        ))
+        .await;
+    assert_eq!(error_code(&apply_b_block).as_deref(), Some("CONFLICT"));
+
+    // 2. Cross-tenant explicit role_assignment.id collision (with valid Tenant B role).
+    let mut spec_b_ra = sample_spec(app_b, Some(tenant_b), &key_b);
+    spec_b_ra["role_assignments"] = json!([
+        {
+            "id": ra_a_id,
+            "key": "hijack_ra",
+            "subject_kind": "entity",
+            "subject_id": svc_b.id,
+            "role": "member"
+        }
+    ]);
+
+    let plan_b_ra = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_b_ra } }),
+        ))
+        .await;
+    assert!(plan_b_ra.errors.is_empty(), "{:?}", plan_b_ra.errors);
+    let plan_b_ra_data = &plan_b_ra.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_b_ra_data["compatible"], false);
+    let items_b_ra = plan_b_ra_data["items"].as_array().unwrap();
+    assert!(
+        items_b_ra
+            .iter()
+            .any(|i| i["action"] == "blocked_incompatible"
+                && i["resourceKind"] == "role_assignment"
+                && i["reason"] == "cross-tenant role_assignment ID collision"),
+        "expected cross-tenant role_assignment ID collision: {items_b_ra:?}"
+    );
+
+    let apply_b_ra = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_b_ra } }),
+        ))
+        .await;
+    assert_eq!(error_code(&apply_b_ra).as_deref(), Some("CONFLICT"));
+
+    // Verify Tenant A's rows remain owned by Tenant A.
+    let block_owner: Option<Uuid> = common::db::query_scalar(
+        "SELECT tenant_id FROM permission_blocks WHERE id = $1",
+        "SELECT tenant_id FROM permission_blocks WHERE id = $1",
+    )
+    .bind(block_a_id)
+    .fetch_one(&pool)
+    .await
+    .expect("block owner");
+    assert_eq!(block_owner, Some(tenant_a));
+
+    let ra_owner: Option<Uuid> = common::db::query_scalar(
+        "SELECT tenant_id FROM role_assignments WHERE id = $1",
+        "SELECT tenant_id FROM role_assignments WHERE id = $1",
+    )
+    .bind(ra_a_id)
+    .fetch_one(&pool)
+    .await
+    .expect("ra owner");
+    assert_eq!(ra_owner, Some(tenant_a));
+
+    // 3. permission_blocks[].id colliding with a role UUID in protected_object_ids is blocked.
+    let mut role_id_collision_spec = sample_spec(app_b, Some(tenant_b), &key_b);
+    role_id_collision_spec["permission_blocks"][0]["id"] = json!(role_a_id);
+    let collision_plan = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": role_id_collision_spec } }),
+        ))
+        .await;
+    assert!(
+        collision_plan.errors.is_empty(),
+        "{:?}",
+        collision_plan.errors
+    );
+    let collision_data = &collision_plan.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(collision_data["compatible"], false);
+    assert!(
+        collision_data["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["action"] == "blocked_incompatible"
+                && i["resourceKind"] == "permission_block"
+                && i["targetId"] == role_a_id.to_string()),
+        "expected role UUID collision on permission_block: {collision_data}"
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn cross_tenant_actions_cannot_be_overwritten_adopted_or_deleted() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_a = make_tenant(&pool, "act-a").await;
+    let tenant_b = make_tenant(&pool, "act-b").await;
+    let shared_action_name = format!("deal.export.{}", &Uuid::new_v4().to_string()[..8]);
+
+    let app_a = Uuid::new_v4();
+    let key_a = format!("acta-{}", &app_a.to_string()[..8]);
+    let mut spec_a = sample_spec(app_a, Some(tenant_a), &key_a);
+    spec_a["actions"] = json!([
+        {
+            "name": shared_action_name,
+            "description": "Tenant A action",
+            "applicability": [
+                { "object_kind": "resource", "object_type": "resource:deal" }
+            ]
+        }
+    ]);
+
+    let apply_a = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_a } }),
+        ))
+        .await;
+    assert!(apply_a.errors.is_empty(), "{:?}", apply_a.errors);
+
+    // Tenant B declaring the same action name is blocked and cannot overwrite or adopt it.
+    let app_b = Uuid::new_v4();
+    let key_b = format!("actb-{}", &app_b.to_string()[..8]);
+    let mut spec_b = sample_spec(app_b, Some(tenant_b), &key_b);
+    spec_b["actions"] = json!([
+        {
+            "name": shared_action_name,
+            "description": "Hijacked by Tenant B",
+            "applicability": [
+                { "object_kind": "entity" }
+            ]
+        }
+    ]);
+
+    let plan_b = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_b } }),
+        ))
+        .await;
+    assert!(plan_b.errors.is_empty(), "{:?}", plan_b.errors);
+    let plan_b_data = &plan_b.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_b_data["compatible"], false);
+    assert!(plan_b_data["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["action"] == "blocked_incompatible"
+            && i["resourceKind"] == "action"
+            && i["key"] == shared_action_name));
+
+    let apply_b = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_b } }),
+        ))
+        .await;
+    assert_eq!(error_code(&apply_b).as_deref(), Some("CONFLICT"));
+
+    let desc_in_db: Option<String> = common::db::query_scalar(
+        "SELECT description FROM actions WHERE name = $1",
+        "SELECT description FROM actions WHERE name = $1",
+    )
+    .bind(&shared_action_name)
+    .fetch_one(&pool)
+    .await
+    .expect("action description");
+    assert_eq!(desc_in_db.as_deref(), Some("Tenant A action"));
+
+    // Tenant B references the global action via an action_assignment_rule; Tenant A
+    // cannot delete the action even with allowDestructive = true while that rule exists.
+    let mut spec_b_rule = sample_spec(app_b, Some(tenant_b), &key_b);
+    spec_b_rule["actions"] = json!([]);
+    spec_b_rule["action_assignment_rules"] = json!([
+        {
+            "key": "allow_export_service",
+            "entity_kind": "service",
+            "action_name": shared_action_name,
+            "object_kind": "resource",
+            "object_type": "resource:deal",
+            "decision": "allow",
+            "is_absolute": false
+        }
+    ]);
+    let apply_b_rule = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_b_rule } }),
+        ))
+        .await;
+    assert!(apply_b_rule.errors.is_empty(), "{:?}", apply_b_rule.errors);
+
+    let mut spec_a_remove = spec_a.clone();
+    spec_a_remove["actions"] = json!([]);
+    let plan_rm_a = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": spec_a_remove,
+                    "expectedRevision": 1,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(plan_rm_a.errors.is_empty(), "{:?}", plan_rm_a.errors);
+    let plan_rm_a_data = &plan_rm_a.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_rm_a_data["compatible"], false);
+    assert!(plan_rm_a_data["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["action"] == "blocked_incompatible"
+            && i["resourceKind"] == "action"
+            && i["key"] == shared_action_name));
+}
+
+#[tokio::test]
+#[ignore]
+async fn destructive_replacement_of_enforced_collection_profile_key_succeeds_when_empty() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "enf-repl").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("enf-{}", &app_id.to_string()[..8]);
+
+    let mut spec_v1 = sample_spec(app_id, Some(tenant_id), &app_key);
+    spec_v1["collections"][0]["profile_key"] = json!("deal_v1");
+
+    let apply_v1 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_v1 } }),
+        ))
+        .await;
+    assert!(apply_v1.errors.is_empty(), "{:?}", apply_v1.errors);
+
+    let deal_v1_id = deterministic_profile_id(Some(tenant_id), "deal", "deal_v1");
+    let deal_v2_id = deterministic_profile_id(Some(tenant_id), "deal", "deal_v2");
+
+    // Replace profile_key "deal_v1" -> "deal_v2" (both enforced: true, status: "active") with 0 live resources.
+    let mut spec_v2 = spec_v1.clone();
+    spec_v2["collections"][0]["profile_key"] = json!("deal_v2");
+
+    // 1. Without allowDestructive: blocked cleanly.
+    let plan_no_flag = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": spec_v2,
+                    "expectedRevision": 1,
+                    "allowDestructive": false
+                }
+            }),
+        ))
+        .await;
+    assert!(plan_no_flag.errors.is_empty(), "{:?}", plan_no_flag.errors);
+    assert_eq!(
+        plan_no_flag.data.into_json().unwrap()["planAppSpec"]["compatible"],
+        false
+    );
+
+    // 2. With allowDestructive: true -> plan succeeds with Remove + Create (not CONFLICT: already exists).
+    let plan_ok = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": spec_v2,
+                    "expectedRevision": 1,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(plan_ok.errors.is_empty(), "{:?}", plan_ok.errors);
+    let plan_ok_data = &plan_ok.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_ok_data["compatible"], true, "{plan_ok_data}");
+    assert_eq!(plan_ok_data["removes"], 1, "{plan_ok_data}");
+    assert!(plan_ok_data["creates"].as_u64().unwrap() >= 2);
+    assert!(plan_ok_data["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["action"] == "remove"
+            && i["resourceKind"] == "collection"
+            && i["targetId"] == deal_v1_id.to_string()));
+
+    // 3. Apply succeeds, old deal_v1 removed, deal_v2 active + enforced.
+    let apply_v2 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v2,
+                    "expectedRevision": 1,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(apply_v2.errors.is_empty(), "{:?}", apply_v2.errors);
+    assert_eq!(
+        apply_v2.data.into_json().unwrap()["applyAppSpec"]["revision"],
+        2
+    );
+
+    let old_count: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM profiles WHERE id = $1",
+        "SELECT COUNT(*) FROM profiles WHERE id = $1",
+    )
+    .bind(deal_v1_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count deal_v1");
+    assert_eq!(old_count, 0);
+
+    let new_enforced: bool = common::db::query_scalar(
+        "SELECT enforced FROM profiles WHERE id = $1 AND status = 'active'",
+        "SELECT enforced FROM profiles WHERE id = $1 AND status = 'active'",
+    )
+    .bind(deal_v2_id)
+    .fetch_one(&pool)
+    .await
+    .expect("deal_v2 enforced");
+    assert!(new_enforced);
+
+    // 4. With a live resource present, replacing deal_v2 -> deal_v3 with allowDestructive: true
+    //    returns a clean plan with blocked_incompatible (never a DB CONFLICT crash).
+    let create_deal = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateResourceInput!) { createResource(input: $input) { id } }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "kind": "deal",
+                    "name": "blocking-deal",
+                    "attributes": { "amount": 99 }
+                }
+            }),
+        ))
+        .await;
+    assert!(create_deal.errors.is_empty(), "{:?}", create_deal.errors);
+
+    let mut spec_v3 = spec_v2.clone();
+    spec_v3["collections"][0]["profile_key"] = json!("deal_v3");
+    let plan_blocked_live = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": spec_v3,
+                    "expectedRevision": 2,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(
+        plan_blocked_live.errors.is_empty(),
+        "{:?}",
+        plan_blocked_live.errors
+    );
+    let plan_blocked_data = &plan_blocked_live.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_blocked_data["compatible"], false);
+    assert!(plan_blocked_data["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["action"] == "blocked_incompatible"
+            && i["resourceKind"] == "collection"
+            && i["affectedCount"] == 1));
+}
+
+#[tokio::test]
+#[ignore]
+async fn acyclic_object_groups_parent_child_swap_succeeds_in_both_orders() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "grp-swap").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("swap-{}", &app_id.to_string()[..8]);
+
+    let mut spec_1 = sample_spec(app_id, Some(tenant_id), &app_key);
+    spec_1["object_groups"] = json!([
+        { "key": "sales", "name": format!("sales-{app_key}") },
+        { "key": "west", "name": format!("west-{app_key}"), "parent_key": "sales" }
+    ]);
+
+    let apply_1 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_1 } }),
+        ))
+        .await;
+    assert!(apply_1.errors.is_empty(), "{:?}", apply_1.errors);
+
+    let sales_id = deterministic_object_group_id(Some(tenant_id), "sales");
+    let west_id = deterministic_object_group_id(Some(tenant_id), "west");
+
+    // Swap 1 (array order: old root `sales` before old child `west`): sales -> west, west -> None.
+    let mut spec_2 = spec_1.clone();
+    spec_2["object_groups"] = json!([
+        { "key": "sales", "name": format!("sales-{app_key}"), "parent_key": "west" },
+        { "key": "west", "name": format!("west-{app_key}") }
+    ]);
+
+    let plan_2 = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_2, "expectedRevision": 1 } }),
+        ))
+        .await;
+    assert!(plan_2.errors.is_empty(), "{:?}", plan_2.errors);
+    let plan_2_data = &plan_2.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_2_data["compatible"], true, "{plan_2_data}");
+    assert_eq!(plan_2_data["blocked"], 0, "{plan_2_data}");
+
+    let apply_2 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_2, "expectedRevision": 1 } }),
+        ))
+        .await;
+    assert!(apply_2.errors.is_empty(), "{:?}", apply_2.errors);
+
+    let sales_parent: Option<Uuid> = common::db::query_scalar(
+        "SELECT parent_id FROM object_group_hierarchy WHERE child_id = $1",
+        "SELECT parent_id FROM object_group_hierarchy WHERE child_id = $1",
+    )
+    .bind(sales_id)
+    .fetch_optional(&pool)
+    .await
+    .expect("sales parent");
+    assert_eq!(sales_parent, Some(west_id));
+
+    let west_parent: Option<Uuid> = common::db::query_scalar(
+        "SELECT parent_id FROM object_group_hierarchy WHERE child_id = $1",
+        "SELECT parent_id FROM object_group_hierarchy WHERE child_id = $1",
+    )
+    .bind(west_id)
+    .fetch_optional(&pool)
+    .await
+    .expect("west parent");
+    assert_eq!(west_parent, None);
+
+    // Swap 2 (reverse array order: `west` before `sales`): west -> sales, sales -> None.
+    let mut spec_3 = spec_1.clone();
+    spec_3["object_groups"] = json!([
+        { "key": "west", "name": format!("west-{app_key}"), "parent_key": "sales" },
+        { "key": "sales", "name": format!("sales-{app_key}") }
+    ]);
+
+    let plan_3 = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_3, "expectedRevision": 2 } }),
+        ))
+        .await;
+    assert!(plan_3.errors.is_empty(), "{:?}", plan_3.errors);
+    assert_eq!(
+        plan_3.data.into_json().unwrap()["planAppSpec"]["compatible"],
+        true
+    );
+
+    let apply_3 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_3, "expectedRevision": 2 } }),
+        ))
+        .await;
+    assert!(apply_3.errors.is_empty(), "{:?}", apply_3.errors);
+
+    let west_parent_after: Option<Uuid> = common::db::query_scalar(
+        "SELECT parent_id FROM object_group_hierarchy WHERE child_id = $1",
+        "SELECT parent_id FROM object_group_hierarchy WHERE child_id = $1",
+    )
+    .bind(west_id)
+    .fetch_optional(&pool)
+    .await
+    .expect("west parent after");
+    assert_eq!(west_parent_after, Some(sales_id));
+
+    let sales_parent_after: Option<Uuid> = common::db::query_scalar(
+        "SELECT parent_id FROM object_group_hierarchy WHERE child_id = $1",
+        "SELECT parent_id FROM object_group_hierarchy WHERE child_id = $1",
+    )
+    .bind(sales_id)
+    .fetch_optional(&pool)
+    .await
+    .expect("sales parent after");
+    assert_eq!(sales_parent_after, None);
+}

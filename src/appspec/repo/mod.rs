@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     db::{Database, DbTransaction},
     error::AppError,
-    models::enums::{Effect, EntityKind, ObjectKind, SubjectKind},
+    models::enums::{Effect, EntityKind, EntityStatus, ObjectKind, SubjectKind},
 };
 
 use super::model::{AppSpecState, ManagedObjectsManifest};
@@ -195,6 +195,15 @@ pub(super) struct ApiEndpointRow {
     pub response_mapping: Value,
     pub status: String,
     pub managed_by: Option<String>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub(super) struct EntityRow {
+    #[allow(dead_code)]
+    pub id: Uuid,
+    pub tenant_id: Option<Uuid>,
+    pub status: EntityStatus,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 pub(super) struct UpsertAppSpecParams<'a> {
@@ -465,6 +474,33 @@ pub(super) async fn collect_group_member_entity_ids_in_tx(
 
 // ─── Profiles / Collections ──────────────────────────────────────────────────
 
+pub(super) async fn lock_enforced_profile_exclusive_in_tx(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Option<Uuid>,
+    object_kind: &str,
+    kind: &str,
+) -> Result<(), AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::lock_enforced_profile_exclusive(conn, tenant_id, object_kind, kind).await
+        }
+        DbTransaction::Sqlite(_) => Ok(()),
+    }
+}
+
+pub(super) async fn peek_profile_targets_in_tx(
+    tx: &mut DbTransaction<'_>,
+    ids: &[Uuid],
+) -> Result<Vec<(Option<Uuid>, String)>, AppError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::peek_profile_targets(conn, ids).await,
+        DbTransaction::Sqlite(conn) => sqlite::peek_profile_targets(conn, ids).await,
+    }
+}
+
 pub(super) async fn find_profile_by_id_in_tx(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
@@ -594,6 +630,16 @@ pub(super) async fn upsert_profile_version_in_tx(
         DbTransaction::Sqlite(conn) => {
             sqlite::upsert_profile_version(conn, params, is_update).await
         }
+    }
+}
+
+pub(super) async fn demote_appspec_enforced_profile_in_tx(
+    tx: &mut DbTransaction<'_>,
+    id: Uuid,
+) -> Result<(), AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::demote_appspec_enforced_profile(conn, id).await,
+        DbTransaction::Sqlite(conn) => sqlite::demote_appspec_enforced_profile(conn, id).await,
     }
 }
 
@@ -807,21 +853,6 @@ pub(super) async fn get_object_group_parent_in_tx(
     match tx {
         DbTransaction::Postgres(conn) => postgres::get_object_group_parent(conn, group_id).await,
         DbTransaction::Sqlite(conn) => sqlite::get_object_group_parent(conn, group_id).await,
-    }
-}
-
-pub(super) async fn object_group_hierarchy_has_cycle_in_tx(
-    tx: &mut DbTransaction<'_>,
-    parent_id: Uuid,
-    child_id: Uuid,
-) -> Result<bool, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::object_group_hierarchy_has_cycle(conn, parent_id, child_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::object_group_hierarchy_has_cycle(conn, parent_id, child_id).await
-        }
     }
 }
 
@@ -1261,5 +1292,15 @@ pub(super) async fn delete_appspec_api_endpoint_in_tx(
     match tx {
         DbTransaction::Postgres(conn) => postgres::delete_appspec_api_endpoint(conn, id).await,
         DbTransaction::Sqlite(conn) => sqlite::delete_appspec_api_endpoint(conn, id).await,
+    }
+}
+
+pub(super) async fn find_entity_by_id_in_tx(
+    tx: &mut DbTransaction<'_>,
+    id: Uuid,
+) -> Result<Option<EntityRow>, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::find_entity_by_id(conn, id).await,
+        DbTransaction::Sqlite(conn) => sqlite::find_entity_by_id(conn, id).await,
     }
 }

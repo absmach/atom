@@ -15,7 +15,10 @@ use crate::{
     config::Config,
     db::DbTransaction,
     error::{db_err, AppError},
-    models::policy::{CreatePermissionBlock, CreateRoleAssignment},
+    models::{
+        enums::EntityStatus,
+        policy::{CreatePermissionBlock, CreateRoleAssignment},
+    },
     state::AppState,
 };
 
@@ -708,6 +711,29 @@ async fn execute_plan_in_tx(
         .map(|ep| ep.resolved_id(tenant_id))
         .collect();
 
+    // Acquire enforced-profile exclusive advisory locks in deterministic
+    // sorted `(tenant_id, kind)` order BEFORE any `profiles ... FOR UPDATE`
+    // row locks or live-resource snapshot reads.
+    let mut enforced_lock_targets: Vec<(Option<Uuid>, String)> = spec
+        .collections
+        .iter()
+        .map(|c| c.kind.trim())
+        .filter(|k| !k.is_empty())
+        .map(|k| (tenant_id, k.to_string()))
+        .collect();
+    let removed_profile_ids: Vec<Uuid> = prev_manifest
+        .profile_ids
+        .iter()
+        .copied()
+        .filter(|id| !desired_profile_ids.contains(id))
+        .collect();
+    enforced_lock_targets.extend(repo::peek_profile_targets_in_tx(tx, &removed_profile_ids).await?);
+    enforced_lock_targets.sort();
+    enforced_lock_targets.dedup();
+    for (lock_tid, lock_kind) in enforced_lock_targets {
+        repo::lock_enforced_profile_exclusive_in_tx(tx, lock_tid, "resource", &lock_kind).await?;
+    }
+
     // ─── 1. Collections (profiles + profile_versions) ────────────────────────
     for (idx, collection) in spec.collections.iter().enumerate() {
         let kind = collection.kind.trim();
@@ -765,6 +791,7 @@ async fn execute_plan_in_tx(
             }
         }
 
+        let mut defer_profile_write_due_to_blocking_other = false;
         if !profile_conflict && collection.enforced && collection.status == "active" {
             if let Some(other) =
                 repo::find_other_enforced_profile_in_tx(tx, tenant_id, "resource", kind, profile_id)
@@ -787,6 +814,23 @@ async fn execute_plan_in_tx(
                         "only one active enforced profile may exist per (tenant, resource kind)",
                     ));
                     profile_conflict = true;
+                } else {
+                    let live_count =
+                        repo::count_live_resources_for_kind_in_tx(tx, tenant_id, &other.kind)
+                            .await?;
+                    let has_fk_ref =
+                        repo::has_any_resource_fk_ref_to_profile_in_tx(tx, other.id).await?;
+                    if live_count == 0 && !has_fk_ref {
+                        if !structural_bad {
+                            repo::demote_appspec_enforced_profile_in_tx(tx, other.id).await?;
+                        }
+                    } else {
+                        // Step 10 (`plan_and_stage_removals`) emits the exact
+                        // `BlockedIncompatible` item for `other`; skip writing
+                        // the replacement profile in Step 1 so `idx_profiles_enforced_*`
+                        // does not fail before Step 10 runs.
+                        defer_profile_write_due_to_blocking_other = true;
+                    }
                 }
             }
         }
@@ -850,6 +894,7 @@ async fn execute_plan_in_tx(
                             Some(collection_path.clone()),
                             format!("collection profile '{kind}' unchanged"),
                         ));
+                        profile_ready = true;
                     } else {
                         items.push(diff_item(
                             PlanAction::Update,
@@ -859,7 +904,7 @@ async fn execute_plan_in_tx(
                             Some(collection_path.clone()),
                             format!("update collection profile '{kind}'"),
                         ));
-                        if !structural_bad {
+                        if !structural_bad && !defer_profile_write_due_to_blocking_other {
                             repo::upsert_profile_in_tx(
                                 tx,
                                 repo::UpsertProfileParams {
@@ -876,9 +921,9 @@ async fn execute_plan_in_tx(
                                 true,
                             )
                             .await?;
+                            profile_ready = true;
                         }
                     }
-                    profile_ready = true;
                 }
                 None => {
                     new_manifest.profile_ids.push(profile_id);
@@ -890,7 +935,7 @@ async fn execute_plan_in_tx(
                         Some(collection_path.clone()),
                         format!("create collection profile '{kind}'"),
                     ));
-                    if !structural_bad {
+                    if !structural_bad && !defer_profile_write_due_to_blocking_other {
                         repo::upsert_profile_in_tx(
                             tx,
                             repo::UpsertProfileParams {
@@ -1119,6 +1164,17 @@ async fn execute_plan_in_tx(
                         "will not overwrite action with managed_by = null",
                     ));
                 }
+            } else if row.managed_by.as_deref() != Some(MANAGED_BY_APPSPEC)
+                || !prev_manifest.action_ids.contains(&row.id)
+            {
+                items.push(blocked_item(
+                    "action",
+                    name,
+                    Some(row.id),
+                    Some(action_path),
+                    format!("action '{name}' is managed by another AppSpec"),
+                    "cannot adopt or modify an appspec-managed action not owned by this AppSpec",
+                ));
             } else {
                 new_manifest.action_ids.push(row.id);
                 if row.description == action.description && existing_app == desired_app {
@@ -1473,6 +1529,22 @@ async fn execute_plan_in_tx(
         }
     }
 
+    struct GroupPlanEntry<'a> {
+        group_id: Uuid,
+        key: &'a str,
+        group_path: String,
+        structural_bad: bool,
+        row_matches: bool,
+        is_api_managed: bool,
+        is_existing: bool,
+        desired_parent_id: Option<Uuid>,
+        existing_parent_id: Option<Uuid>,
+        cycle_blocked: bool,
+    }
+
+    let mut group_entries = Vec::with_capacity(group_states.len());
+    let mut desired_parent_map: HashMap<Uuid, Option<Uuid>> = HashMap::new();
+
     for (idx, group_id, row_matches, ready, existing_opt) in group_states {
         if !ready {
             continue;
@@ -1481,6 +1553,9 @@ async fn execute_plan_in_tx(
         let key = group.key.trim();
         let group_path = format!("$.object_groups[{idx}]");
         let structural_bad = has_blocked_path_prefix(&items, &group_path);
+        let is_api_managed = existing_opt
+            .as_ref()
+            .is_some_and(|row| row.managed_by.is_none());
 
         let desired_parent_id = group
             .parent_key
@@ -1494,84 +1569,145 @@ async fn execute_plan_in_tx(
             None
         };
 
-        match existing_opt {
-            Some(ref row) if row.managed_by.is_none() => {
-                if row_matches && existing_parent_id == desired_parent_id {
-                    items.push(diff_item(
-                        PlanAction::Noop,
-                        "object_group",
-                        key,
-                        Some(group_id),
-                        Some(group_path),
-                        format!("object_group '{key}' unchanged"),
-                    ));
-                } else {
-                    items.push(blocked_item(
-                        "object_group",
-                        key,
-                        Some(group_id),
-                        Some(group_path),
-                        format!("object_group '{key}' is API-managed and differs from spec"),
-                        "will not overwrite object_group with managed_by = null",
-                    ));
-                }
-            }
-            Some(_) => {
-                if existing_parent_id != desired_parent_id && !structural_bad {
-                    if let Some(pid) = desired_parent_id {
-                        if repo::object_group_hierarchy_has_cycle_in_tx(tx, pid, group_id).await? {
-                            items.push(blocked_item(
-                                "object_group",
-                                key,
-                                Some(group_id),
-                                Some(format!("{group_path}.parent_key")),
-                                format!(
-                                    "object_group '{key}' hierarchy creates a cycle in database"
-                                ),
-                                "parent link would create a cycle",
-                            ));
-                            continue;
-                        }
-                    }
-                    repo::set_object_group_parent_in_tx(tx, group_id, desired_parent_id, tenant_id)
-                        .await?;
-                }
-                if row_matches && existing_parent_id == desired_parent_id {
-                    items.push(diff_item(
-                        PlanAction::Noop,
-                        "object_group",
-                        key,
-                        Some(group_id),
-                        Some(group_path),
-                        format!("object_group '{key}' unchanged"),
-                    ));
-                } else {
-                    items.push(diff_item(
-                        PlanAction::Update,
-                        "object_group",
-                        key,
-                        Some(group_id),
-                        Some(group_path),
-                        format!("update object_group '{key}'"),
-                    ));
-                }
-            }
-            None => {
-                if !structural_bad {
-                    if let Some(pid) = desired_parent_id {
-                        repo::set_object_group_parent_in_tx(tx, group_id, Some(pid), tenant_id)
-                            .await?;
-                    }
-                }
-                items.push(diff_item(
-                    PlanAction::Create,
+        let target_parent = if is_api_managed || structural_bad {
+            existing_parent_id
+        } else {
+            desired_parent_id
+        };
+        desired_parent_map.insert(group_id, target_parent);
+
+        group_entries.push(GroupPlanEntry {
+            group_id,
+            key,
+            group_path,
+            structural_bad,
+            row_matches,
+            is_api_managed,
+            is_existing: existing_opt.is_some(),
+            desired_parent_id,
+            existing_parent_id,
+            cycle_blocked: false,
+        });
+    }
+
+    // Check hierarchy cycles against the full target desired graph (spec
+    // desired links combined with DB parents of any non-spec ancestors).
+    for entry in &mut group_entries {
+        if entry.is_api_managed || entry.structural_bad {
+            continue;
+        }
+        let Some(pid) = entry.desired_parent_id else {
+            continue;
+        };
+        let mut visited = HashSet::new();
+        visited.insert(entry.group_id);
+        let mut cursor = Some(pid);
+        while let Some(node) = cursor {
+            if !visited.insert(node) {
+                entry.cycle_blocked = true;
+                items.push(blocked_item(
                     "object_group",
-                    key,
-                    Some(group_id),
-                    Some(group_path),
-                    format!("create object_group '{key}'"),
+                    entry.key,
+                    Some(entry.group_id),
+                    Some(format!("{}.parent_key", entry.group_path)),
+                    format!(
+                        "object_group '{}' hierarchy creates a cycle in database",
+                        entry.key
+                    ),
+                    "parent link would create a cycle",
+                ));
+                break;
+            }
+            cursor = if let Some(spec_parent) = desired_parent_map.get(&node) {
+                *spec_parent
+            } else {
+                repo::get_object_group_parent_in_tx(tx, node).await?
+            };
+        }
+    }
+
+    // Clear prior parent links for all AppSpec-managed groups whose parent is
+    // changing or cleared BEFORE inserting new parent links.
+    for entry in &group_entries {
+        if !entry.is_api_managed
+            && !entry.structural_bad
+            && !entry.cycle_blocked
+            && entry.is_existing
+            && entry.existing_parent_id != entry.desired_parent_id
+            && entry.existing_parent_id.is_some()
+        {
+            repo::set_object_group_parent_in_tx(tx, entry.group_id, None, tenant_id).await?;
+        }
+    }
+
+    for entry in &group_entries {
+        if entry.cycle_blocked {
+            continue;
+        }
+        if entry.is_api_managed {
+            if entry.row_matches && entry.existing_parent_id == entry.desired_parent_id {
+                items.push(diff_item(
+                    PlanAction::Noop,
+                    "object_group",
+                    entry.key,
+                    Some(entry.group_id),
+                    Some(entry.group_path.clone()),
+                    format!("object_group '{}' unchanged", entry.key),
+                ));
+            } else {
+                items.push(blocked_item(
+                    "object_group",
+                    entry.key,
+                    Some(entry.group_id),
+                    Some(entry.group_path.clone()),
+                    format!(
+                        "object_group '{}' is API-managed and differs from spec",
+                        entry.key
+                    ),
+                    "will not overwrite object_group with managed_by = null",
                 ));
             }
+        } else if entry.is_existing {
+            if entry.existing_parent_id != entry.desired_parent_id && !entry.structural_bad {
+                if let Some(pid) = entry.desired_parent_id {
+                    repo::set_object_group_parent_in_tx(tx, entry.group_id, Some(pid), tenant_id)
+                        .await?;
+                }
+            }
+            if entry.row_matches && entry.existing_parent_id == entry.desired_parent_id {
+                items.push(diff_item(
+                    PlanAction::Noop,
+                    "object_group",
+                    entry.key,
+                    Some(entry.group_id),
+                    Some(entry.group_path.clone()),
+                    format!("object_group '{}' unchanged", entry.key),
+                ));
+            } else {
+                items.push(diff_item(
+                    PlanAction::Update,
+                    "object_group",
+                    entry.key,
+                    Some(entry.group_id),
+                    Some(entry.group_path.clone()),
+                    format!("update object_group '{}'", entry.key),
+                ));
+            }
+        } else {
+            if !entry.structural_bad {
+                if let Some(pid) = entry.desired_parent_id {
+                    repo::set_object_group_parent_in_tx(tx, entry.group_id, Some(pid), tenant_id)
+                        .await?;
+                }
+            }
+            items.push(diff_item(
+                PlanAction::Create,
+                "object_group",
+                entry.key,
+                Some(entry.group_id),
+                Some(entry.group_path.clone()),
+                format!("create object_group '{}'", entry.key),
+            ));
         }
     }
 
@@ -1585,6 +1721,20 @@ async fn execute_plan_in_tx(
         resolved_block_ids.insert(key.to_string(), block_id);
 
         if structural_bad {
+            continue;
+        }
+
+        if !check_protected_table_id(
+            tx,
+            block_id,
+            "permission_blocks",
+            "permission_block",
+            key,
+            format!("{block_path}.id"),
+            &mut items,
+        )
+        .await?
+        {
             continue;
         }
 
@@ -1661,8 +1811,41 @@ async fn execute_plan_in_tx(
             }
         }
 
+        if block.scope.mode == ScopeMode::Object {
+            if let (Some(expected_tid), Some(object_id)) = (effective_tenant, block.scope.object_id)
+            {
+                if let Some(identity) =
+                    crate::protected_objects::lookup_on_connection(&mut *tx, object_id).await?
+                {
+                    if identity.tenant_id != Some(expected_tid) {
+                        items.push(blocked_item(
+                            "permission_block",
+                            key,
+                            Some(block_id),
+                            Some(format!("{block_path}.scope.object_id")),
+                            format!(
+                                "permission_block '{key}' object_id {object_id} belongs to a different tenant"
+                            ),
+                            "cross-tenant object scope is forbidden",
+                        ));
+                        continue;
+                    }
+                }
+            }
+        }
+
         let existing_block = repo::find_permission_block_by_id_in_tx(tx, block_id).await?;
         match existing_block {
+            Some(ref row) if row.tenant_id != effective_tenant => {
+                items.push(blocked_item(
+                    "permission_block",
+                    key,
+                    Some(block_id),
+                    Some(block_path),
+                    format!("permission_block '{key}' belongs to a different tenant"),
+                    "cross-tenant permission_block ID collision",
+                ));
+            }
             Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
                 items.push(blocked_item(
                     "permission_block",
@@ -2202,6 +2385,16 @@ async fn execute_plan_in_tx(
         }
 
         match repo::find_role_assignment_by_id_in_tx(tx, ra_id).await? {
+            Some(ref row) if row.tenant_id != tenant_id => {
+                items.push(blocked_item(
+                    "role_assignment",
+                    key,
+                    Some(ra_id),
+                    Some(ra_path),
+                    format!("role_assignment '{key}' belongs to a different tenant"),
+                    "cross-tenant role_assignment ID collision",
+                ));
+            }
             Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
                 items.push(blocked_item(
                     "role_assignment",
@@ -2356,6 +2549,53 @@ async fn execute_plan_in_tx(
                     format!("conflicts with api_endpoint {}", conflict_ep.id),
                 ));
                 continue;
+            }
+        }
+
+        if auth_mode == "service_context" {
+            if let Some(sid) = ep.service_entity_id {
+                match repo::find_entity_by_id_in_tx(tx, sid).await? {
+                    None => {
+                        items.push(blocked_item(
+                            "api_endpoint",
+                            key,
+                            Some(sid),
+                            Some(format!("{ep_path}.service_entity_id")),
+                            format!(
+                                "api_endpoint '{key}' references unknown service_entity_id {sid}"
+                            ),
+                            "service_entity_id must reference an existing active entity",
+                        ));
+                        continue;
+                    }
+                    Some(ent) if ent.deleted_at.is_some() || ent.status != EntityStatus::Active => {
+                        items.push(blocked_item(
+                            "api_endpoint",
+                            key,
+                            Some(sid),
+                            Some(format!("{ep_path}.service_entity_id")),
+                            format!(
+                                "api_endpoint '{key}' references inactive or deleted service_entity_id {sid}"
+                            ),
+                            "service_entity_id must reference an active, non-deleted entity",
+                        ));
+                        continue;
+                    }
+                    Some(ent) if tenant_id.is_some() && ent.tenant_id != tenant_id => {
+                        items.push(blocked_item(
+                            "api_endpoint",
+                            key,
+                            Some(sid),
+                            Some(format!("{ep_path}.service_entity_id")),
+                            format!(
+                                "api_endpoint '{key}' service_entity_id {sid} does not belong to target tenant"
+                            ),
+                            "service_entity_id must belong to app.tenant_id",
+                        ));
+                        continue;
+                    }
+                    Some(_) => {}
+                }
             }
         }
 

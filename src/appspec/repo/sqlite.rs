@@ -11,10 +11,10 @@ use crate::{
 
 use super::{
     ActionApplicabilityRow, ActionRow, ApiEndpointRow, AppSpecReceiptRow, AppSpecRow,
-    AssignmentRuleRow, DefaultMemberRoleRow, LiveResourceRow, ObjectGroupRow, PermissionBlockRow,
-    ProfileRow, ProfileVersionRow, RoleAssignmentRow, RoleRow, UpsertApiEndpointParams,
-    UpsertAppSpecParams, UpsertAssignmentRuleParams, UpsertPermissionBlockParams,
-    UpsertProfileParams, UpsertProfileVersionParams,
+    AssignmentRuleRow, DefaultMemberRoleRow, EntityRow, LiveResourceRow, ObjectGroupRow,
+    PermissionBlockRow, ProfileRow, ProfileVersionRow, RoleAssignmentRow, RoleRow,
+    UpsertApiEndpointParams, UpsertAppSpecParams, UpsertAssignmentRuleParams,
+    UpsertPermissionBlockParams, UpsertProfileParams, UpsertProfileVersionParams,
 };
 
 const RECEIPT_RETENTION_SECS: i64 = 7 * 24 * 60 * 60;
@@ -244,6 +244,22 @@ pub(super) async fn collect_group_member_entity_ids(
 }
 
 // ─── Profiles / Collections ──────────────────────────────────────────────────
+
+pub(super) async fn peek_profile_targets(
+    conn: &mut SqliteConnection,
+    ids: &[Uuid],
+) -> Result<Vec<(Option<Uuid>, String)>, AppError> {
+    sqlx::query_as(
+        r#"SELECT tenant_id, kind
+           FROM profiles
+           WHERE id IN (SELECT unhex(value) FROM json_each($1))
+             AND object_kind = 'resource'"#,
+    )
+    .bind(crate::db::native::uuid_array_json(ids))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)
+}
 
 pub(super) async fn find_profile_by_id(
     conn: &mut SqliteConnection,
@@ -489,6 +505,24 @@ pub(super) async fn upsert_profile_version(
     Ok(())
 }
 
+pub(super) async fn demote_appspec_enforced_profile(
+    conn: &mut SqliteConnection,
+    id: Uuid,
+) -> Result<(), AppError> {
+    sqlx::query(
+        r#"UPDATE profiles
+           SET enforced   = 0,
+               status     = 'disabled',
+               updated_at = now()
+           WHERE id = $1 AND managed_by = 'appspec'"#,
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
 pub(super) async fn delete_appspec_profile(
     conn: &mut SqliteConnection,
     id: Uuid,
@@ -565,6 +599,11 @@ pub(super) async fn action_has_external_references(
            )
            OR EXISTS (
                SELECT 1 FROM tenant_admin_default_actions WHERE action_id = $1
+           )
+           OR EXISTS (
+               SELECT 1 FROM action_assignment_rules r
+               JOIN actions a ON a.name = r.action_name
+               WHERE a.id = $1
            )"#,
     )
     .bind(action_id)
@@ -802,28 +841,6 @@ pub(super) async fn get_object_group_parent(
         .map_err(db_err)
 }
 
-pub(super) async fn object_group_hierarchy_has_cycle(
-    conn: &mut SqliteConnection,
-    parent_id: Uuid,
-    child_id: Uuid,
-) -> Result<bool, AppError> {
-    sqlx::query_scalar(
-        r#"WITH RECURSIVE ancestors(id) AS (
-               SELECT $1
-               UNION
-               SELECT h.parent_id
-               FROM object_group_hierarchy h
-               JOIN ancestors ON h.child_id = ancestors.id
-           )
-           SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = $2)"#,
-    )
-    .bind(parent_id)
-    .bind(child_id)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(db_err)
-}
-
 pub(super) async fn object_group_has_external_references(
     conn: &mut SqliteConnection,
     group_id: Uuid,
@@ -996,8 +1013,7 @@ pub(super) async fn upsert_permission_block(
     if is_update {
         sqlx::query(
             r#"UPDATE permission_blocks
-               SET tenant_id   = $2,
-                   scope_mode  = $3,
+               SET scope_mode  = $3,
                    object_kind = $4,
                    object_type = $5,
                    object_id   = $6,
@@ -1005,7 +1021,9 @@ pub(super) async fn upsert_permission_block(
                    effect      = $8,
                    conditions  = $9,
                    updated_at  = now()
-               WHERE id = $1 AND managed_by = 'appspec'"#,
+               WHERE id = $1
+                 AND tenant_id IS NOT DISTINCT FROM $2
+                 AND managed_by = 'appspec'"#,
         )
         .bind(params.id)
         .bind(params.tenant_id)
@@ -1265,11 +1283,12 @@ pub(super) async fn upsert_role_assignment(
     if is_update {
         sqlx::query(
             r#"UPDATE role_assignments
-               SET tenant_id    = $2,
-                   subject_kind = $3,
+               SET subject_kind = $3,
                    subject_id   = $4,
                    role_id      = $5
-               WHERE id = $1 AND managed_by = 'appspec'"#,
+               WHERE id = $1
+                 AND tenant_id IS NOT DISTINCT FROM $2
+                 AND managed_by = 'appspec'"#,
         )
         .bind(id)
         .bind(tenant_id)
@@ -1511,4 +1530,19 @@ pub(super) async fn delete_appspec_api_endpoint(
         .await
         .map(|r| r.rows_affected())
         .map_err(db_err)
+}
+
+pub(super) async fn find_entity_by_id(
+    conn: &mut SqliteConnection,
+    id: Uuid,
+) -> Result<Option<EntityRow>, AppError> {
+    sqlx::query_as::<_, EntityRow>(
+        r#"SELECT id, tenant_id, status, deleted_at
+           FROM entities
+           WHERE id = $1"#,
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_err)
 }
