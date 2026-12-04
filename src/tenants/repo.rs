@@ -1155,11 +1155,13 @@ pub async fn add_tenant_member_with_audit(
         crate::authz::repo::prepare_role_assignment_in_tx(&mut tx, assignment).await?;
         Vec::new()
     } else {
-        let initial_default_role_ids = list_default_member_role_ids_in_tx(&mut tx, tenant_id).await?;
+        let initial_default_role_ids =
+            list_default_member_role_ids_in_tx(&mut tx, tenant_id).await?;
         let mut tenant_ids_to_lock = Vec::with_capacity(initial_default_role_ids.len() + 2);
         tenant_ids_to_lock.push(Some(tenant_id));
         tenant_ids_to_lock.push(
-            crate::authz::repo::live_active_entity_tenant_optional_in_tx(&mut tx, entity_id).await?,
+            crate::authz::repo::live_active_entity_tenant_optional_in_tx(&mut tx, entity_id)
+                .await?,
         );
         for &default_role_id in &initial_default_role_ids {
             tenant_ids_to_lock.push(
@@ -1254,16 +1256,12 @@ pub async fn accept_invitation(
             None => list_default_member_role_ids_in_tx(&mut tx, tenant_id).await?,
         };
         for role_id in role_ids {
-            tenant_ids_to_lock.push(
-                crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, role_id).await?,
-            );
+            tenant_ids_to_lock
+                .push(crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, role_id).await?);
         }
         tenant_ids_to_lock.push(
-            crate::authz::repo::live_active_entity_tenant_optional_in_tx(
-                &mut tx,
-                invitee_user_id,
-            )
-            .await?,
+            crate::authz::repo::live_active_entity_tenant_optional_in_tx(&mut tx, invitee_user_id)
+                .await?,
         );
     }
     let locked_tenants =
@@ -1306,8 +1304,9 @@ pub async fn accept_invitation_token(
         tenant_ids_to_lock
             .push(crate::authz::repo::live_role_tenant_optional_in_tx(&mut tx, role_id).await?);
     }
-    tenant_ids_to_lock
-        .push(crate::authz::repo::live_active_entity_tenant_optional_in_tx(&mut tx, actor_id).await?);
+    tenant_ids_to_lock.push(
+        crate::authz::repo::live_active_entity_tenant_optional_in_tx(&mut tx, actor_id).await?,
+    );
     let locked_tenants =
         crate::authz::repo::lock_active_tenant_ids_slice(&mut tx, &tenant_ids_to_lock).await?;
     let row = storage::lock_invitation(&mut tx, token_id)

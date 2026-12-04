@@ -3160,48 +3160,6 @@ pub(crate) async fn prepare_entity_role_assignments_with_locked_tenants_in_tx(
     lock_live_subject_row(tx, &SubjectKind::Entity, entity_id, subject_tenant_id).await
 }
 
-/// Prepare an entity role assignment when the caller has already locked all
-/// expected active tenants in canonical ascending UUID order (`locked_tenants`).
-///
-/// Re-reads the live role and entity tenant ownership and returns a retryable
-/// `Conflict` if either row now belongs to an active tenant outside
-/// `locked_tenants` (for example, if a concurrent resend or restore changed
-/// the target role or subject after the caller's unlocked pre-read), preventing
-/// any out-of-order `tenants` lock acquisition.
-pub(crate) async fn prepare_entity_role_assignment_with_locked_tenants_in_tx(
-    tx: &mut DbTransaction<'_>,
-    locked_tenants: &[Uuid],
-    req: &CreateRoleAssignment,
-) -> Result<(), AppError> {
-    debug_assert_eq!(req.subject_kind, SubjectKind::Entity);
-    prepare_entity_role_assignments_with_locked_tenants_in_tx(
-        tx,
-        locked_tenants,
-        req.tenant_id,
-        req.subject_id,
-        std::slice::from_ref(&req.role_id),
-    )
-    .await
-}
-
-/// Lock a live entity subject row when the caller has already locked
-/// `locked_tenants` in canonical ascending UUID order.
-pub(crate) async fn lock_live_entity_subject_with_locked_tenants_in_tx(
-    tx: &mut DbTransaction<'_>,
-    locked_tenants: &[Uuid],
-    assignment_tenant_id: Option<Uuid>,
-    entity_id: Uuid,
-) -> Result<(), AppError> {
-    prepare_entity_role_assignments_with_locked_tenants_in_tx(
-        tx,
-        locked_tenants,
-        assignment_tenant_id,
-        entity_id,
-        &[],
-    )
-    .await
-}
-
 /// Prepare a role-assignment mutation under the canonical lock order.
 ///
 /// All relevant tenant rows are locked in UUID order first. The role is then
@@ -3448,14 +3406,6 @@ pub(crate) async fn insert_validated_role_assignment_if_missing_in_tx(
     .await
     .map_err(db_err)?;
     Ok(inserted > 0)
-}
-
-pub(crate) async fn lock_live_entity_subject_in_tx(
-    tx: &mut DbTransaction<'_>,
-    assignment_tenant_id: Option<Uuid>,
-    entity_id: Uuid,
-) -> Result<(), AppError> {
-    lock_live_subject(tx, assignment_tenant_id, &SubjectKind::Entity, entity_id).await
 }
 
 pub async fn list_role_assignments(
