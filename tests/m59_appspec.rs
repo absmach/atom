@@ -4931,3 +4931,629 @@ async fn appspec_grants_cache_keys_include_transitive_cascaded_policy_recipients
         assert!(!check_p(ext_entity.id).await);
     }
 }
+
+#[tokio::test]
+#[ignore]
+async fn single_apply_object_scope_targets_same_spec_objects_atomically() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "obj-scope-atomic").await;
+    let svc = make_entity(&pool, Some(tenant_id), EntityKind::Service, "svc-obj", None).await;
+
+    let app_id = Uuid::new_v4();
+    let app_key = format!("obj-{}", &app_id.to_string()[..8]);
+
+    let group_id = deterministic_object_group_id(Some(tenant_id), "sales");
+    let ep_explicit_id = Uuid::new_v4();
+    let ep_det_id = deterministic_api_endpoint_id(Some(tenant_id), "orders_ep");
+    let role_id = deterministic_role_id(Some(tenant_id), "self_target_role");
+    let ra_id = deterministic_role_assignment_id(Some(tenant_id), "svc_self_ra");
+    let read_ra_block_id = deterministic_permission_block_id(Some(tenant_id), "read_ra_obj");
+
+    let mut spec = sample_spec(app_id, Some(tenant_id), &app_key);
+    spec["api_endpoints"] = json!([
+        {
+            "id": ep_explicit_id,
+            "key": "explicit_ep",
+            "name": "Explicit Endpoint",
+            "method": "GET",
+            "path": format!("/api/custom/{app_key}/explicit"),
+            "operation_kind": "query",
+            "graphql": "query { resources(kind: \"deal\") { total } }",
+            "status": "active"
+        },
+        {
+            "key": "orders_ep",
+            "name": "Deterministic Endpoint",
+            "method": "POST",
+            "path": format!("/api/custom/{app_key}/orders"),
+            "operation_kind": "mutation",
+            "graphql": "query { resources(kind: \"deal\") { total } }",
+            "status": "active"
+        }
+    ]);
+    spec["permission_blocks"] = json!([
+        {
+            "key": "read_group_obj",
+            "scope": { "mode": "object", "object_id": group_id },
+            "actions": ["read"],
+            "effect": "allow"
+        },
+        {
+            "key": "ep_explicit_obj",
+            "scope": { "mode": "object", "object_id": ep_explicit_id },
+            "actions": ["read", "execute"],
+            "effect": "allow"
+        },
+        {
+            "key": "ep_det_obj",
+            "scope": { "mode": "object", "object_id": ep_det_id },
+            "actions": ["read", "execute"],
+            "effect": "allow"
+        },
+        {
+            "key": "read_role_obj",
+            "scope": { "mode": "object", "object_id": role_id },
+            "actions": ["read"],
+            "effect": "allow"
+        },
+        {
+            "key": "read_ra_obj",
+            "scope": { "mode": "object", "object_id": ra_id },
+            "actions": ["read"],
+            "effect": "allow"
+        }
+    ]);
+    spec["roles"] = json!([
+        {
+            "key": "member",
+            "name": format!("member-{app_key}"),
+            "description": "Default member",
+            "permission_blocks": ["read_group_obj"]
+        },
+        {
+            "key": "self_target_role",
+            "name": format!("self-target-{app_key}"),
+            "description": "Role referencing blocks targeting itself and its own assignment",
+            "permission_blocks": [
+                "read_group_obj",
+                "ep_explicit_obj",
+                "ep_det_obj",
+                "read_role_obj",
+                read_ra_block_id.to_string()
+            ]
+        }
+    ]);
+    spec["role_assignments"] = json!([
+        {
+            "key": "svc_self_ra",
+            "subject_kind": "entity",
+            "subject_id": svc.id,
+            "role": "self_target_role"
+        }
+    ]);
+
+    let plan_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec } }),
+        ))
+        .await;
+    assert!(plan_resp.errors.is_empty(), "{:?}", plan_resp.errors);
+    let plan_data = &plan_resp.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_data["compatible"], true, "{plan_data}");
+    assert_eq!(plan_data["blocked"], 0, "{plan_data}");
+    assert!(plan_data["creates"].as_i64().unwrap() >= 10, "{plan_data}");
+
+    let apply_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec } }),
+        ))
+        .await;
+    assert!(apply_resp.errors.is_empty(), "{:?}", apply_resp.errors);
+    let apply_data = &apply_resp.data.into_json().unwrap()["applyAppSpec"];
+    assert_eq!(apply_data["revision"], 1);
+    assert_eq!(apply_data["plan"]["compatible"], true);
+
+    let check_authz = |action: &'static str, object_kind: &'static str, object_id: Uuid| {
+        let schema = &schema;
+        let subject_id = svc.id;
+        async move {
+            let resp = schema
+                .execute(gql(
+                    common::admin_id(),
+                    r#"mutation($input: AuthzCheckInput!) {
+                        authzCheck(input: $input) { allowed }
+                    }"#,
+                    json!({
+                        "input": {
+                            "subjectId": subject_id,
+                            "action": action,
+                            "objectKind": object_kind,
+                            "objectId": object_id
+                        }
+                    }),
+                ))
+                .await;
+            assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+            resp.data.into_json().unwrap()["authzCheck"]["allowed"]
+                .as_bool()
+                .unwrap()
+        }
+    };
+
+    assert!(check_authz("read", "group", group_id).await);
+    assert!(check_authz("read", "api_endpoint", ep_explicit_id).await);
+    assert!(check_authz("execute", "api_endpoint", ep_explicit_id).await);
+    assert!(check_authz("read", "api_endpoint", ep_det_id).await);
+    assert!(check_authz("execute", "api_endpoint", ep_det_id).await);
+    assert!(check_authz("read", "role", role_id).await);
+    assert!(check_authz("read", "policy", ra_id).await);
+    assert!(!check_authz("manage", "api_endpoint", ep_explicit_id).await);
+    assert!(!check_authz("manage", "policy", ra_id).await);
+
+    // Rev 1 -> Rev 2: update deferred block + role block list referencing block by UUID string.
+    let mut spec_v2 = spec.clone();
+    spec_v2["permission_blocks"][4]["actions"] = json!(["read", "manage"]);
+    let apply_v2 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v2,
+                    "expectedRevision": 1
+                }
+            }),
+        ))
+        .await;
+    assert!(apply_v2.errors.is_empty(), "{:?}", apply_v2.errors);
+    assert_eq!(
+        apply_v2.data.into_json().unwrap()["applyAppSpec"]["revision"],
+        2
+    );
+    assert!(check_authz("manage", "policy", ra_id).await);
+}
+
+#[tokio::test]
+#[ignore]
+async fn single_apply_object_scope_negative_and_guardrail_cases() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "obj-scope-neg").await;
+    let svc = make_entity(&pool, Some(tenant_id), EntityKind::Service, "svc-neg", None).await;
+
+    // Pre-create an API-managed role to collide by name in Case 2b.
+    let pre_role_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateRoleInput!) { createRole(input: $input) { id } }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "name": "existing-api-role",
+                    "description": "blocks same-name appspec role"
+                }
+            }),
+        ))
+        .await;
+    assert!(
+        pre_role_resp.errors.is_empty(),
+        "{:?}",
+        pre_role_resp.errors
+    );
+
+    let roles_before = count_table(&pool, "roles").await;
+    let blocks_before = count_table(&pool, "permission_blocks").await;
+    let ras_before = count_table(&pool, "role_assignments").await;
+    let eps_before = count_table(&pool, "api_endpoints").await;
+
+    // 1. Inapplicable action (`execute`) on forward-declared role and role_assignment.
+    let app_a = Uuid::new_v4();
+    let key_a = format!("nega-{}", &app_a.to_string()[..8]);
+    let role_a_id = deterministic_role_id(Some(tenant_id), "target_role");
+    let ra_a_id = deterministic_role_assignment_id(Some(tenant_id), "target_ra");
+
+    let mut spec_inapplicable = sample_spec(app_a, Some(tenant_id), &key_a);
+    spec_inapplicable["permission_blocks"] = json!([
+        {
+            "key": "exec_role",
+            "scope": { "mode": "object", "object_id": role_a_id },
+            "actions": ["execute"],
+            "effect": "allow"
+        },
+        {
+            "key": "exec_ra",
+            "scope": { "mode": "object", "object_id": ra_a_id },
+            "actions": ["execute"],
+            "effect": "allow"
+        }
+    ]);
+    spec_inapplicable["roles"] = json!([
+        {
+            "key": "member",
+            "name": format!("member-{key_a}"),
+            "permission_blocks": []
+        },
+        {
+            "key": "target_role",
+            "name": format!("target-role-{key_a}"),
+            "permission_blocks": ["exec_role", "exec_ra"]
+        }
+    ]);
+    spec_inapplicable["role_assignments"] = json!([
+        {
+            "key": "target_ra",
+            "subject_kind": "entity",
+            "subject_id": svc.id,
+            "role": "target_role"
+        }
+    ]);
+
+    let plan_inapp = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_inapplicable } }),
+        ))
+        .await;
+    assert!(plan_inapp.errors.is_empty(), "{:?}", plan_inapp.errors);
+    let plan_inapp_data = &plan_inapp.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_inapp_data["compatible"], false, "{plan_inapp_data}");
+    let items_inapp = plan_inapp_data["items"].as_array().unwrap();
+    for bad_key in ["exec_role", "exec_ra"] {
+        let matching: Vec<&Value> = items_inapp
+            .iter()
+            .filter(|i| i["resourceKind"] == "permission_block" && i["key"] == bad_key)
+            .collect();
+        assert_eq!(
+            matching.len(),
+            1,
+            "expected single diff item (no duplicate create) for {bad_key}: {items_inapp:?}"
+        );
+        assert_eq!(matching[0]["action"], "blocked_incompatible");
+    }
+
+    let apply_inapp = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_inapplicable } }),
+        ))
+        .await;
+    assert_eq!(error_code(&apply_inapp).as_deref(), Some("CONFLICT"));
+    assert_eq!(count_table(&pool, "roles").await, roles_before);
+    assert_eq!(count_table(&pool, "permission_blocks").await, blocks_before);
+    assert_eq!(count_table(&pool, "role_assignments").await, ras_before);
+    assert_eq!(count_table(&pool, "api_endpoints").await, eps_before);
+
+    // 2. Blocked forward targets (`api_endpoint` with invalid method, `role` colliding by name).
+    let app_b = Uuid::new_v4();
+    let key_b = format!("negb-{}", &app_b.to_string()[..8]);
+    let blocked_ep_id = deterministic_api_endpoint_id(Some(tenant_id), "bad_ep");
+    let blocked_role_id = deterministic_role_id(Some(tenant_id), "colliding_role");
+    let mut spec_blocked_target = sample_spec(app_b, Some(tenant_id), &key_b);
+    spec_blocked_target["api_endpoints"] = json!([
+        {
+            "key": "bad_ep",
+            "name": "Bad Method Endpoint",
+            "method": "TRACE",
+            "path": format!("/api/custom/{key_b}/bad"),
+            "operation_kind": "query",
+            "graphql": "query { resources(kind: \"deal\") { total } }",
+            "status": "active"
+        }
+    ]);
+    spec_blocked_target["permission_blocks"] = json!([
+        {
+            "key": "block_for_bad_ep",
+            "scope": { "mode": "object", "object_id": blocked_ep_id },
+            "actions": ["read"],
+            "effect": "allow"
+        },
+        {
+            "key": "block_for_bad_role",
+            "scope": { "mode": "object", "object_id": blocked_role_id },
+            "actions": ["read"],
+            "effect": "allow"
+        }
+    ]);
+    spec_blocked_target["roles"] = json!([
+        {
+            "key": "member",
+            "name": format!("member-{key_b}"),
+            "permission_blocks": []
+        },
+        {
+            "key": "colliding_role",
+            "name": "existing-api-role",
+            "permission_blocks": []
+        }
+    ]);
+
+    let plan_blocked = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_blocked_target } }),
+        ))
+        .await;
+    assert!(plan_blocked.errors.is_empty(), "{:?}", plan_blocked.errors);
+    let plan_blocked_data = &plan_blocked.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(
+        plan_blocked_data["compatible"], false,
+        "{plan_blocked_data}"
+    );
+    let items_blocked = plan_blocked_data["items"].as_array().unwrap();
+    for bad_key in ["block_for_bad_ep", "block_for_bad_role"] {
+        let matching: Vec<&Value> = items_blocked
+            .iter()
+            .filter(|i| i["resourceKind"] == "permission_block" && i["key"] == bad_key)
+            .collect();
+        assert_eq!(
+            matching.len(),
+            1,
+            "expected single blocked item for {bad_key}: {items_blocked:?}"
+        );
+        assert_eq!(matching[0]["action"], "blocked_incompatible");
+    }
+
+    let apply_blocked = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_blocked_target } }),
+        ))
+        .await;
+    assert_eq!(error_code(&apply_blocked).as_deref(), Some("CONFLICT"));
+    assert_eq!(count_table(&pool, "roles").await, roles_before);
+    assert_eq!(count_table(&pool, "permission_blocks").await, blocks_before);
+
+    // 3. Guardrail enforcement (`action_assignment_rules`) on deferred RA/block cycle.
+    let app_c = Uuid::new_v4();
+    let key_c = format!("negc-{}", &app_c.to_string()[..8]);
+    let ra_c_id = deterministic_role_assignment_id(Some(tenant_id), "svc_ra_c");
+    let ep_c_id = deterministic_api_endpoint_id(Some(tenant_id), "ep_c");
+
+    let mut spec_guardrail = sample_spec(app_c, Some(tenant_id), &key_c);
+    spec_guardrail["action_assignment_rules"] = json!([
+        {
+            "key": "deny_svc_read_policy",
+            "entity_kind": "service",
+            "action_name": "read",
+            "object_kind": "policy",
+            "decision": "deny",
+            "is_absolute": true
+        },
+        {
+            "key": "deny_svc_exec_ep",
+            "entity_kind": "service",
+            "action_name": "execute",
+            "object_kind": "api_endpoint",
+            "decision": "deny",
+            "is_absolute": true
+        }
+    ]);
+    spec_guardrail["api_endpoints"] = json!([
+        {
+            "key": "ep_c",
+            "name": "Endpoint C",
+            "method": "GET",
+            "path": format!("/api/custom/{key_c}/ep"),
+            "operation_kind": "query",
+            "graphql": "query { resources(kind: \"deal\") { total } }",
+            "status": "active"
+        }
+    ]);
+    spec_guardrail["permission_blocks"] = json!([
+        {
+            "key": "b_ra_c",
+            "scope": { "mode": "object", "object_id": ra_c_id },
+            "actions": ["read"],
+            "effect": "allow"
+        },
+        {
+            "key": "b_ep_c",
+            "scope": { "mode": "object", "object_id": ep_c_id },
+            "actions": ["execute"],
+            "effect": "allow"
+        }
+    ]);
+    spec_guardrail["roles"] = json!([
+        {
+            "key": "member",
+            "name": format!("member-{key_c}"),
+            "permission_blocks": []
+        },
+        {
+            "key": "guard_role",
+            "name": format!("guard-role-{key_c}"),
+            "permission_blocks": ["b_ra_c", "b_ep_c"]
+        }
+    ]);
+    spec_guardrail["role_assignments"] = json!([
+        {
+            "key": "svc_ra_c",
+            "subject_kind": "entity",
+            "subject_id": svc.id,
+            "role": "guard_role"
+        }
+    ]);
+
+    let plan_guard = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_guardrail } }),
+        ))
+        .await;
+    assert!(plan_guard.errors.is_empty(), "{:?}", plan_guard.errors);
+    let plan_guard_data = &plan_guard.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_guard_data["compatible"], false, "{plan_guard_data}");
+    let items_guard = plan_guard_data["items"].as_array().unwrap();
+    let ra_items: Vec<&Value> = items_guard
+        .iter()
+        .filter(|i| i["resourceKind"] == "role_assignment" && i["key"] == "svc_ra_c")
+        .collect();
+    assert_eq!(
+        ra_items.len(),
+        1,
+        "expected single blocked role_assignment item (no duplicate create): {items_guard:?}"
+    );
+    assert_eq!(ra_items[0]["action"], "blocked_incompatible");
+
+    let apply_guard = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_guardrail } }),
+        ))
+        .await;
+    assert_eq!(error_code(&apply_guard).as_deref(), Some("CONFLICT"));
+    assert_eq!(count_table(&pool, "roles").await, roles_before);
+    assert_eq!(count_table(&pool, "permission_blocks").await, blocks_before);
+    assert_eq!(count_table(&pool, "role_assignments").await, ras_before);
+    assert_eq!(count_table(&pool, "api_endpoints").await, eps_before);
+
+    // 4. Update-path guardrail enforcement (`deferred_role_guardrails`):
+    //    Apply rev 1 without deny rule, then rev 2 updates existing AppSpec-managed role
+    //    to link a forward-declared block targeting a newly declared role_assignment while
+    //    adding a deny rule on `policy`.
+    let mut spec_v1 = sample_spec(app_c, Some(tenant_id), &key_c);
+    spec_v1["permission_blocks"] = json!([
+        {
+            "key": "deal_create",
+            "scope": {
+                "mode": "object_type",
+                "object_kind": "resource",
+                "object_type": "resource:deal"
+            },
+            "actions": ["create"],
+            "effect": "allow"
+        }
+    ]);
+    spec_v1["roles"] = json!([
+        {
+            "key": "member",
+            "name": format!("member-{key_c}"),
+            "permission_blocks": ["deal_create"]
+        },
+        {
+            "key": "upd_guard_role",
+            "name": format!("upd-guard-role-{key_c}"),
+            "permission_blocks": ["deal_create"]
+        }
+    ]);
+    spec_v1["role_assignments"] = json!([
+        {
+            "key": "svc_ra_existing",
+            "subject_kind": "entity",
+            "subject_id": svc.id,
+            "role": "upd_guard_role"
+        }
+    ]);
+    let apply_v1 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_v1 } }),
+        ))
+        .await;
+    assert!(apply_v1.errors.is_empty(), "{:?}", apply_v1.errors);
+
+    let ra_new_id = deterministic_role_assignment_id(Some(tenant_id), "svc_ra_new");
+    let mut spec_v2 = spec_v1.clone();
+    spec_v2["action_assignment_rules"] = json!([
+        {
+            "key": "deny_svc_read_policy_v2",
+            "entity_kind": "service",
+            "action_name": "read",
+            "object_kind": "policy",
+            "decision": "deny",
+            "is_absolute": true
+        }
+    ]);
+    spec_v2["permission_blocks"] = json!([
+        {
+            "key": "deal_create",
+            "scope": {
+                "mode": "object_type",
+                "object_kind": "resource",
+                "object_type": "resource:deal"
+            },
+            "actions": ["create"],
+            "effect": "allow"
+        },
+        {
+            "key": "b_ra_new",
+            "scope": { "mode": "object", "object_id": ra_new_id },
+            "actions": ["read"],
+            "effect": "allow"
+        }
+    ]);
+    spec_v2["roles"] = json!([
+        {
+            "key": "member",
+            "name": format!("member-{key_c}"),
+            "permission_blocks": ["deal_create"]
+        },
+        {
+            "key": "upd_guard_role",
+            "name": format!("upd-guard-role-{key_c}"),
+            "permission_blocks": ["deal_create", "b_ra_new"]
+        }
+    ]);
+    spec_v2["role_assignments"] = json!([
+        {
+            "key": "svc_ra_existing",
+            "subject_kind": "entity",
+            "subject_id": svc.id,
+            "role": "upd_guard_role"
+        },
+        {
+            "key": "svc_ra_new",
+            "subject_kind": "entity",
+            "subject_id": svc.id,
+            "role": "upd_guard_role"
+        }
+    ]);
+
+    let plan_v2 = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_v2, "expectedRevision": 1 } }),
+        ))
+        .await;
+    assert!(plan_v2.errors.is_empty(), "{:?}", plan_v2.errors);
+    let plan_v2_data = &plan_v2.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_v2_data["compatible"], false, "{plan_v2_data}");
+    let items_v2 = plan_v2_data["items"].as_array().unwrap();
+    let role_v2_items: Vec<&Value> = items_v2
+        .iter()
+        .filter(|i| i["resourceKind"] == "role" && i["key"] == "upd_guard_role")
+        .collect();
+    assert_eq!(
+        role_v2_items.len(),
+        1,
+        "expected single blocked role item on update guardrail: {items_v2:?}"
+    );
+    assert_eq!(role_v2_items[0]["action"], "blocked_incompatible");
+
+    let apply_v2 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v2,
+                    "expectedRevision": 1
+                }
+            }),
+        ))
+        .await;
+    assert_eq!(error_code(&apply_v2).as_deref(), Some("CONFLICT"));
+}

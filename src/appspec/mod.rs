@@ -16,7 +16,7 @@ use crate::{
     db::{Database, DbTransaction},
     error::{db_err, AppError},
     models::{
-        enums::EntityStatus,
+        enums::{EntityStatus, SubjectKind},
         policy::{CreatePermissionBlock, CreateRoleAssignment},
     },
     state::AppState,
@@ -2042,884 +2042,10 @@ async fn execute_plan_in_tx(
         }
     }
 
-    // ─── 5. Permission Blocks ────────────────────────────────────────────────
-    // Precompute which existing AppSpec-managed roles in `spec.roles` will
-    // cleanly update their linked blocks in Section 6 so Section 5 can ignore
-    // roles that are dropping a block in this same apply.
-    let spec_block_targets_by_key: HashMap<&str, (Uuid, Option<Uuid>)> = spec
-        .permission_blocks
-        .iter()
-        .map(|b| {
-            let eff_tid = match b.scope.mode {
-                ScopeMode::Platform => None,
-                _ => b.scope.tenant_id.or(tenant_id),
-            };
-            (b.key.trim(), (b.resolved_id(tenant_id), eff_tid))
-        })
-        .collect();
-    let mut updatable_role_kept_blocks: Vec<(Uuid, HashSet<Uuid>)> = Vec::new();
-    for (ridx, role) in spec.roles.iter().enumerate() {
-        let role_id = role.resolved_id(tenant_id);
-        let role_path = format!("$.roles[{ridx}]");
-        if has_blocked_path_prefix(&items, &role_path) {
-            continue;
-        }
-        if let Some(identity) = crate::protected_objects::lookup_on_connection(tx, role_id).await? {
-            if identity.source_table != "roles" {
-                continue;
-            }
-        }
-        let Some(existing_role) = repo::find_role_by_id_in_tx(tx, role_id).await? else {
-            continue;
-        };
-        if existing_role.deleted_at.is_some()
-            || existing_role.tenant_id != tenant_id
-            || existing_role.managed_by.as_deref() != Some(MANAGED_BY_APPSPEC)
-        {
-            continue;
-        }
-        let role_name = role.name.trim();
-        if let Some(by_name) = repo::find_role_by_name_in_tx(tx, tenant_id, role_name).await? {
-            if by_name.id != role_id {
-                continue;
-            }
-        }
-        let mut kept_ids = HashSet::with_capacity(role.permission_blocks.len());
-        let mut all_blocks_valid = true;
-        for block_ref in &role.permission_blocks {
-            let trimmed = block_ref.trim();
-            if let Some(&(bid, b_tenant)) = spec_block_targets_by_key.get(trimmed) {
-                if b_tenant == tenant_id {
-                    kept_ids.insert(bid);
-                } else {
-                    all_blocks_valid = false;
-                    break;
-                }
-            } else if let Ok(bid) = Uuid::parse_str(trimmed) {
-                match repo::find_permission_block_by_id_in_tx(tx, bid).await? {
-                    Some(b) if b.tenant_id == tenant_id => {
-                        kept_ids.insert(bid);
-                    }
-                    _ => {
-                        all_blocks_valid = false;
-                        break;
-                    }
-                }
-            } else {
-                all_blocks_valid = false;
-                break;
-            }
-        }
-        if all_blocks_valid {
-            updatable_role_kept_blocks.push((role_id, kept_ids));
-        }
-    }
-
-    let mut resolved_block_ids: HashMap<String, Uuid> = HashMap::new();
-    for (idx, block) in spec.permission_blocks.iter().enumerate() {
-        let key = block.key.trim();
-        let block_id = block.resolved_id(tenant_id);
-        let block_path = format!("$.permission_blocks[{idx}]");
-        let structural_bad = has_blocked_path_prefix(&items, &block_path);
-        resolved_block_ids.insert(key.to_string(), block_id);
-
-        if structural_bad {
-            continue;
-        }
-
-        if !check_protected_table_id(
-            tx,
-            block_id,
-            "permission_blocks",
-            "permission_block",
-            key,
-            format!("{block_path}.id"),
-            &mut items,
-        )
-        .await?
-        {
-            continue;
-        }
-
-        let effective_tenant = match block.scope.mode {
-            ScopeMode::Platform => None,
-            _ => block.scope.tenant_id.or(tenant_id),
-        };
-        let resolved_group_id = block
-            .scope
-            .group_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .and_then(|gk| resolved_group_ids.get(gk).copied())
-            .or(block.scope.group_id);
-
-        let mut action_ids = Vec::with_capacity(block.actions.len());
-        let mut missing_action = false;
-        for (aidx, action_name) in block.actions.iter().enumerate() {
-            let trimmed = action_name.trim();
-            if let Some(&aid) = resolved_action_ids.get(trimmed) {
-                action_ids.push(aid);
-            } else if let Some(row) = repo::find_action_by_name_in_tx(tx, trimmed).await? {
-                action_ids.push(row.id);
-            } else {
-                items.push(blocked_item(
-                    "permission_block",
-                    key,
-                    Some(block_id),
-                    Some(format!("{block_path}.actions[{aidx}]")),
-                    format!("permission_block '{key}' references unknown action '{trimmed}'"),
-                    "declare the action in spec.actions or use an existing Atom action",
-                ));
-                missing_action = true;
-            }
-        }
-        if missing_action {
-            continue;
-        }
-        action_ids.sort_unstable();
-        action_ids.dedup();
-
-        let conditions = block.conditions.clone().unwrap_or_else(|| json!({}));
-        let object_kind_str = block.scope.object_kind.map(|k| k.as_str().to_string());
-        let create_req = CreatePermissionBlock {
-            tenant_id: effective_tenant,
-            scope_mode: block.scope.mode.as_str().to_string(),
-            object_kind: object_kind_str.clone(),
-            object_type: block.scope.object_type.clone(),
-            object_id: block.scope.object_id,
-            group_id: resolved_group_id,
-            effect: block.effect.clone(),
-            conditions: conditions.clone(),
-            action_ids: action_ids.clone(),
-        };
-
-        if let Err(err) =
-            crate::authz::repo::validate_permission_block_input_on_connection(&mut *tx, &create_req)
-                .await
-        {
-            match err {
-                AppError::Database(_) | AppError::Internal(_) => return Err(err),
-                other => {
-                    items.push(blocked_item(
-                        "permission_block",
-                        key,
-                        Some(block_id),
-                        Some(block_path),
-                        format!("permission_block '{key}' failed applicability/scope validation"),
-                        other.to_string(),
-                    ));
-                    continue;
-                }
-            }
-        }
-
-        if block.scope.mode == ScopeMode::Object {
-            if let (Some(expected_tid), Some(object_id)) = (effective_tenant, block.scope.object_id)
-            {
-                if let Some(identity) =
-                    crate::protected_objects::lookup_on_connection(&mut *tx, object_id).await?
-                {
-                    if identity.tenant_id != Some(expected_tid) {
-                        items.push(blocked_item(
-                            "permission_block",
-                            key,
-                            Some(block_id),
-                            Some(format!("{block_path}.scope.object_id")),
-                            format!(
-                                "permission_block '{key}' object_id {object_id} belongs to a different tenant"
-                            ),
-                            "cross-tenant object scope is forbidden",
-                        ));
-                        continue;
-                    }
-                }
-            }
-        }
-
-        let existing_block = repo::find_permission_block_by_id_in_tx(tx, block_id).await?;
-        match existing_block {
-            Some(ref row) if row.tenant_id != effective_tenant => {
-                items.push(blocked_item(
-                    "permission_block",
-                    key,
-                    Some(block_id),
-                    Some(block_path),
-                    format!("permission_block '{key}' belongs to a different tenant"),
-                    "cross-tenant permission_block ID collision",
-                ));
-            }
-            Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
-                items.push(blocked_item(
-                    "permission_block",
-                    key,
-                    Some(block_id),
-                    Some(block_path),
-                    format!("permission_block '{key}' is protected"),
-                    "cannot modify config- or system-managed permission_block",
-                ));
-            }
-            Some(ref row) => {
-                let mut existing_actions = repo::list_block_action_ids_in_tx(tx, block_id).await?;
-                existing_actions.sort_unstable();
-                existing_actions.dedup();
-                let matches = row.tenant_id == effective_tenant
-                    && row.scope_mode == block.scope.mode.as_str()
-                    && row.object_kind == object_kind_str
-                    && row.object_type == block.scope.object_type
-                    && row.object_id == block.scope.object_id
-                    && row.group_id == resolved_group_id
-                    && row.effect == block.effect
-                    && row.conditions == conditions
-                    && existing_actions == action_ids;
-
-                if row.managed_by.is_none() {
-                    if matches {
-                        items.push(diff_item(
-                            PlanAction::Noop,
-                            "permission_block",
-                            key,
-                            Some(block_id),
-                            Some(block_path),
-                            format!("permission_block '{key}' unchanged"),
-                        ));
-                    } else {
-                        items.push(blocked_item(
-                            "permission_block",
-                            key,
-                            Some(block_id),
-                            Some(block_path),
-                            format!(
-                                "permission_block '{key}' is API-managed and differs from spec"
-                            ),
-                            "will not overwrite permission_block with managed_by = null",
-                        ));
-                    }
-                } else {
-                    new_manifest.permission_block_ids.push(block_id);
-                    if matches {
-                        items.push(diff_item(
-                            PlanAction::Noop,
-                            "permission_block",
-                            key,
-                            Some(block_id),
-                            Some(block_path),
-                            format!("permission_block '{key}' unchanged"),
-                        ));
-                    } else {
-                        let ignored_role_ids: Vec<Uuid> = updatable_role_kept_blocks
-                            .iter()
-                            .filter_map(|(rid, kept)| (!kept.contains(&block_id)).then_some(*rid))
-                            .collect();
-                        if let Err(err) = crate::guardrails::validate_permission_block_update(
-                            &mut *tx,
-                            block_id,
-                            &create_req,
-                            &ignored_role_ids,
-                        )
-                        .await
-                        {
-                            match err {
-                                AppError::Database(_) | AppError::Internal(_) => return Err(err),
-                                other => {
-                                    items.push(blocked_item(
-                                        "permission_block",
-                                        key,
-                                        Some(block_id),
-                                        Some(block_path),
-                                        format!(
-                                            "permission_block '{key}' blocked by assignment guardrail"
-                                        ),
-                                        other.to_string(),
-                                    ));
-                                    continue;
-                                }
-                            }
-                        }
-                        items.push(diff_item(
-                            PlanAction::Update,
-                            "permission_block",
-                            key,
-                            Some(block_id),
-                            Some(block_path),
-                            format!("update permission_block '{key}'"),
-                        ));
-                        repo::upsert_permission_block_in_tx(
-                            tx,
-                            repo::UpsertPermissionBlockParams {
-                                id: block_id,
-                                tenant_id: effective_tenant,
-                                scope_mode: block.scope.mode.as_str(),
-                                object_kind: object_kind_str.as_deref(),
-                                object_type: block.scope.object_type.as_deref(),
-                                object_id: block.scope.object_id,
-                                group_id: resolved_group_id,
-                                effect: &block.effect,
-                                conditions: &conditions,
-                            },
-                            true,
-                        )
-                        .await?;
-                        repo::sync_permission_block_actions_in_tx(tx, block_id, &action_ids)
-                            .await?;
-                    }
-                }
-            }
-            None => {
-                new_manifest.permission_block_ids.push(block_id);
-                items.push(diff_item(
-                    PlanAction::Create,
-                    "permission_block",
-                    key,
-                    Some(block_id),
-                    Some(block_path),
-                    format!("create permission_block '{key}'"),
-                ));
-                repo::upsert_permission_block_in_tx(
-                    tx,
-                    repo::UpsertPermissionBlockParams {
-                        id: block_id,
-                        tenant_id: effective_tenant,
-                        scope_mode: block.scope.mode.as_str(),
-                        object_kind: object_kind_str.as_deref(),
-                        object_type: block.scope.object_type.as_deref(),
-                        object_id: block.scope.object_id,
-                        group_id: resolved_group_id,
-                        effect: &block.effect,
-                        conditions: &conditions,
-                    },
-                    false,
-                )
-                .await?;
-                repo::sync_permission_block_actions_in_tx(tx, block_id, &action_ids).await?;
-            }
-        }
-    }
-
-    // ─── 6. Roles & Role Permission Blocks ───────────────────────────────────
-    let mut resolved_role_ids_by_key: HashMap<String, Uuid> = HashMap::new();
-    let mut resolved_role_ids_by_name: HashMap<String, Uuid> = HashMap::new();
-
-    for (idx, role) in spec.roles.iter().enumerate() {
-        let key = role.key.trim();
-        let name = role.name.trim();
-        let role_id = role.resolved_id(tenant_id);
-        let role_path = format!("$.roles[{idx}]");
-        let structural_bad = has_blocked_path_prefix(&items, &role_path);
-
-        resolved_role_ids_by_key.insert(key.to_string(), role_id);
-        resolved_role_ids_by_name.insert(name.to_string(), role_id);
-
-        if !check_protected_table_id(
-            tx,
-            role_id,
-            "roles",
-            "role",
-            key,
-            format!("{role_path}.id"),
-            &mut items,
-        )
-        .await?
-        {
-            continue;
-        }
-
-        let mut desired_block_ids = Vec::with_capacity(role.permission_blocks.len());
-        let mut block_missing = false;
-        for (bidx, block_ref) in role.permission_blocks.iter().enumerate() {
-            let trimmed = block_ref.trim();
-            let resolved_bid = resolved_block_ids
-                .get(trimmed)
-                .copied()
-                .or_else(|| Uuid::parse_str(trimmed).ok());
-            let Some(bid) = resolved_bid else {
-                items.push(blocked_item(
-                    "role",
-                    key,
-                    Some(role_id),
-                    Some(format!("{role_path}.permission_blocks[{bidx}]")),
-                    format!("role '{key}' references unresolved permission_block '{block_ref}'"),
-                    "reference a declared permission_block key or UUID",
-                ));
-                block_missing = true;
-                continue;
-            };
-            match repo::find_permission_block_by_id_in_tx(tx, bid).await? {
-                Some(b) if b.tenant_id == tenant_id => desired_block_ids.push(bid),
-                Some(b) => {
-                    items.push(blocked_item(
-                        "role",
-                        key,
-                        Some(role_id),
-                        Some(format!("{role_path}.permission_blocks[{bidx}]")),
-                        format!("permission_block {bid} tenant mismatch"),
-                        format!(
-                            "block belongs to tenant {:?}, role belongs to {:?}",
-                            b.tenant_id, tenant_id
-                        ),
-                    ));
-                    block_missing = true;
-                }
-                None => {
-                    items.push(blocked_item(
-                        "role",
-                        key,
-                        Some(role_id),
-                        Some(format!("{role_path}.permission_blocks[{bidx}]")),
-                        format!("permission_block {bid} does not exist"),
-                        "referenced permission_block was not found",
-                    ));
-                    block_missing = true;
-                }
-            }
-        }
-        if block_missing {
-            continue;
-        }
-        desired_block_ids.sort_unstable();
-        desired_block_ids.dedup();
-
-        let by_id = repo::find_role_by_id_in_tx(tx, role_id).await?;
-        let by_name = repo::find_role_by_name_in_tx(tx, tenant_id, name).await?;
-
-        if let Some(ref row) = by_name {
-            if row.id != role_id {
-                items.push(blocked_item(
-                    "role",
-                    key,
-                    Some(row.id),
-                    Some(format!("{role_path}.name")),
-                    format!("role name '{name}' already exists with id {}", row.id),
-                    "existing role has a different ID",
-                ));
-                continue;
-            }
-        }
-
-        match by_id {
-            Some(ref row) if row.deleted_at.is_some() => {
-                items.push(blocked_item(
-                    "role",
-                    key,
-                    Some(role_id),
-                    Some(role_path),
-                    format!("role '{key}' is soft-deleted"),
-                    "cannot reconcile against a soft-deleted role",
-                ));
-            }
-            Some(ref row) if row.tenant_id != tenant_id => {
-                items.push(blocked_item(
-                    "role",
-                    key,
-                    Some(role_id),
-                    Some(role_path),
-                    format!("role '{key}' belongs to a different tenant"),
-                    "cross-tenant role ID collision",
-                ));
-            }
-            Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
-                items.push(blocked_item(
-                    "role",
-                    key,
-                    Some(role_id),
-                    Some(role_path),
-                    format!("role '{key}' is protected"),
-                    "cannot modify config- or system-managed role",
-                ));
-            }
-            Some(ref row) => {
-                let mut existing_blocks = repo::list_role_block_ids_in_tx(tx, role_id).await?;
-                existing_blocks.sort_unstable();
-                existing_blocks.dedup();
-                let matches = row.name == name
-                    && row.description == role.description
-                    && existing_blocks == desired_block_ids;
-
-                if row.managed_by.is_none() {
-                    if matches {
-                        items.push(diff_item(
-                            PlanAction::Noop,
-                            "role",
-                            key,
-                            Some(role_id),
-                            Some(role_path),
-                            format!("role '{key}' unchanged"),
-                        ));
-                    } else {
-                        items.push(blocked_item(
-                            "role",
-                            key,
-                            Some(role_id),
-                            Some(role_path),
-                            format!("role '{key}' is API-managed and differs from spec"),
-                            "will not overwrite role with managed_by = null",
-                        ));
-                    }
-                } else {
-                    new_manifest.role_ids.push(role_id);
-                    if !structural_bad {
-                        if let Err(err) = crate::guardrails::validate_role_permission_block_links(
-                            &mut *tx,
-                            role_id,
-                            &desired_block_ids,
-                        )
-                        .await
-                        {
-                            match err {
-                                AppError::Database(_) | AppError::Internal(_) => return Err(err),
-                                other => {
-                                    items.push(blocked_item(
-                                        "role",
-                                        key,
-                                        Some(role_id),
-                                        Some(role_path),
-                                        format!("role '{key}' blocked by assignment guardrail"),
-                                        other.to_string(),
-                                    ));
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                    if matches {
-                        items.push(diff_item(
-                            PlanAction::Noop,
-                            "role",
-                            key,
-                            Some(role_id),
-                            Some(role_path),
-                            format!("role '{key}' unchanged"),
-                        ));
-                    } else {
-                        items.push(diff_item(
-                            PlanAction::Update,
-                            "role",
-                            key,
-                            Some(role_id),
-                            Some(role_path),
-                            format!("update role '{key}'"),
-                        ));
-                        if !structural_bad {
-                            repo::upsert_role_in_tx(
-                                tx,
-                                role_id,
-                                tenant_id,
-                                name,
-                                role.description.as_deref(),
-                                true,
-                            )
-                            .await?;
-                            repo::sync_role_blocks_in_tx(tx, role_id, &desired_block_ids).await?;
-                        }
-                    }
-                }
-            }
-            None => {
-                new_manifest.role_ids.push(role_id);
-                items.push(diff_item(
-                    PlanAction::Create,
-                    "role",
-                    key,
-                    Some(role_id),
-                    Some(role_path),
-                    format!("create role '{key}'"),
-                ));
-                if !structural_bad {
-                    repo::upsert_role_in_tx(
-                        tx,
-                        role_id,
-                        tenant_id,
-                        name,
-                        role.description.as_deref(),
-                        false,
-                    )
-                    .await?;
-                    repo::sync_role_blocks_in_tx(tx, role_id, &desired_block_ids).await?;
-                }
-            }
-        }
-    }
-
-    // ─── 7. Tenant Default Member Roles ──────────────────────────────────────
-    if let Some(tid) = tenant_id {
-        for (idx, role_ref) in spec.auth.default_member_roles.iter().enumerate() {
-            let trimmed = role_ref.trim();
-            let path = format!("$.auth.default_member_roles[{idx}]");
-            if has_blocked_path_prefix(&items, &path) {
-                continue;
-            }
-            let role_id = resolved_role_ids_by_key
-                .get(trimmed)
-                .copied()
-                .or_else(|| resolved_role_ids_by_name.get(trimmed).copied())
-                .or_else(|| Uuid::parse_str(trimmed).ok());
-
-            let Some(rid) = role_id else {
-                items.push(blocked_item(
-                    "default_member_role",
-                    trimmed,
-                    None,
-                    Some(path),
-                    format!("default_member_role '{trimmed}' could not be resolved"),
-                    "role must be declared in spec.roles or supplied as a UUID",
-                ));
-                continue;
-            };
-            let role_row = repo::find_role_by_id_in_tx(tx, rid).await?;
-            match role_row {
-                Some(r) if r.deleted_at.is_none() && r.tenant_id == Some(tid) => {}
-                Some(_) => {
-                    items.push(blocked_item(
-                        "default_member_role",
-                        trimmed,
-                        Some(rid),
-                        Some(path),
-                        format!(
-                            "default_member_role {rid} belongs to another tenant or is deleted"
-                        ),
-                        "default member role must be live and belong to app.tenant_id",
-                    ));
-                    continue;
-                }
-                None => {
-                    items.push(blocked_item(
-                        "default_member_role",
-                        trimmed,
-                        Some(rid),
-                        Some(path),
-                        format!("default_member_role {rid} not found"),
-                        "referenced role does not exist",
-                    ));
-                    continue;
-                }
-            }
-
-            match repo::find_default_member_role_in_tx(tx, tid, rid).await? {
-                Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
-                    items.push(blocked_item(
-                        "default_member_role",
-                        trimmed,
-                        Some(rid),
-                        Some(path),
-                        format!("default_member_role '{trimmed}' is protected"),
-                        "cannot modify config-managed default member role",
-                    ));
-                }
-                Some(ref row) => {
-                    if row.managed_by.as_deref() == Some(MANAGED_BY_APPSPEC) {
-                        new_manifest.default_member_role_ids.push(rid);
-                    }
-                    items.push(diff_item(
-                        PlanAction::Noop,
-                        "default_member_role",
-                        trimmed,
-                        Some(rid),
-                        Some(path),
-                        format!("default member role '{trimmed}' unchanged"),
-                    ));
-                }
-                None => {
-                    new_manifest.default_member_role_ids.push(rid);
-                    items.push(diff_item(
-                        PlanAction::Create,
-                        "default_member_role",
-                        trimmed,
-                        Some(rid),
-                        Some(path),
-                        format!("bind default member role '{trimmed}'"),
-                    ));
-                    repo::upsert_default_member_role_in_tx(tx, tid, rid).await?;
-                }
-            }
-        }
-    }
-    let desired_default_role_ids: HashSet<Uuid> = if tenant_id.is_some() {
-        spec.auth
-            .default_member_roles
-            .iter()
-            .filter_map(|role_ref| {
-                let trimmed = role_ref.trim();
-                resolved_role_ids_by_key
-                    .get(trimmed)
-                    .copied()
-                    .or_else(|| resolved_role_ids_by_name.get(trimmed).copied())
-                    .or_else(|| Uuid::parse_str(trimmed).ok())
-            })
-            .collect()
-    } else {
-        HashSet::new()
-    };
-
-    // ─── 8. Role Assignments ─────────────────────────────────────────────────
-    for (idx, ra) in spec.role_assignments.iter().enumerate() {
-        let key = ra.key.trim();
-        let ra_id = ra.resolved_id(tenant_id);
-        let ra_path = format!("$.role_assignments[{idx}]");
-        if has_blocked_path_prefix(&items, &ra_path) {
-            continue;
-        }
-
-        if !check_protected_table_id(
-            tx,
-            ra_id,
-            "role_assignments",
-            "role_assignment",
-            key,
-            format!("{ra_path}.id"),
-            &mut items,
-        )
-        .await?
-        {
-            continue;
-        }
-
-        let role_ref = ra.role.trim();
-        let role_id = resolved_role_ids_by_key
-            .get(role_ref)
-            .copied()
-            .or_else(|| resolved_role_ids_by_name.get(role_ref).copied())
-            .or_else(|| Uuid::parse_str(role_ref).ok());
-        let Some(rid) = role_id else {
-            items.push(blocked_item(
-                "role_assignment",
-                key,
-                Some(ra_id),
-                Some(format!("{ra_path}.role")),
-                format!("role_assignment '{key}' references unresolved role '{role_ref}'"),
-                "role must exist in spec.roles or be a UUID",
-            ));
-            continue;
-        };
-
-        let validate_req = CreateRoleAssignment {
-            tenant_id,
-            subject_kind: ra.subject_kind.clone(),
-            subject_id: ra.subject_id,
-            role_id: rid,
-        };
-        if let Err(err) =
-            crate::authz::repo::validate_role_assignment_in_tx(tx, &validate_req).await
-        {
-            match err {
-                AppError::Database(_) | AppError::Internal(_) => return Err(err),
-                other => {
-                    items.push(blocked_item(
-                        "role_assignment",
-                        key,
-                        Some(ra_id),
-                        Some(ra_path),
-                        format!("role_assignment '{key}' failed validation/guardrails"),
-                        other.to_string(),
-                    ));
-                    continue;
-                }
-            }
-        }
-
-        match repo::find_role_assignment_by_id_in_tx(tx, ra_id).await? {
-            Some(ref row) if row.tenant_id != tenant_id => {
-                items.push(blocked_item(
-                    "role_assignment",
-                    key,
-                    Some(ra_id),
-                    Some(ra_path),
-                    format!("role_assignment '{key}' belongs to a different tenant"),
-                    "cross-tenant role_assignment ID collision",
-                ));
-            }
-            Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
-                items.push(blocked_item(
-                    "role_assignment",
-                    key,
-                    Some(ra_id),
-                    Some(ra_path),
-                    format!("role_assignment '{key}' is protected"),
-                    "cannot modify config- or system-managed role_assignment",
-                ));
-            }
-            Some(ref row) => {
-                let matches = row.tenant_id == tenant_id
-                    && row.subject_kind == ra.subject_kind
-                    && row.subject_id == ra.subject_id
-                    && row.role_id == rid;
-                if row.managed_by.is_none() {
-                    if matches {
-                        items.push(diff_item(
-                            PlanAction::Noop,
-                            "role_assignment",
-                            key,
-                            Some(ra_id),
-                            Some(ra_path),
-                            format!("role_assignment '{key}' unchanged"),
-                        ));
-                    } else {
-                        items.push(blocked_item(
-                            "role_assignment",
-                            key,
-                            Some(ra_id),
-                            Some(ra_path),
-                            format!("role_assignment '{key}' is API-managed and differs from spec"),
-                            "will not overwrite role_assignment with managed_by = null",
-                        ));
-                    }
-                } else {
-                    new_manifest.role_assignment_ids.push(ra_id);
-                    if matches {
-                        items.push(diff_item(
-                            PlanAction::Noop,
-                            "role_assignment",
-                            key,
-                            Some(ra_id),
-                            Some(ra_path),
-                            format!("role_assignment '{key}' unchanged"),
-                        ));
-                    } else {
-                        items.push(diff_item(
-                            PlanAction::Update,
-                            "role_assignment",
-                            key,
-                            Some(ra_id),
-                            Some(ra_path),
-                            format!("update role_assignment '{key}'"),
-                        ));
-                        repo::upsert_role_assignment_in_tx(
-                            tx,
-                            ra_id,
-                            tenant_id,
-                            &ra.subject_kind,
-                            ra.subject_id,
-                            rid,
-                            true,
-                        )
-                        .await?;
-                    }
-                }
-            }
-            None => {
-                new_manifest.role_assignment_ids.push(ra_id);
-                items.push(diff_item(
-                    PlanAction::Create,
-                    "role_assignment",
-                    key,
-                    Some(ra_id),
-                    Some(ra_path),
-                    format!("create role_assignment '{key}'"),
-                ));
-                repo::upsert_role_assignment_in_tx(
-                    tx,
-                    ra_id,
-                    tenant_id,
-                    &ra.subject_kind,
-                    ra.subject_id,
-                    rid,
-                    false,
-                )
-                .await?;
-            }
-        }
-    }
-
-    // ─── 9. API Endpoints ────────────────────────────────────────────────────
+    // ─── 5. API Endpoints ────────────────────────────────────────────────────
+    // Run before permission_blocks so `scope.mode = "object"` permission
+    // blocks targeting same-spec API endpoints resolve them from
+    // `protected_object_ids` in a single plan/apply.
     for (idx, ep) in spec.api_endpoints.iter().enumerate() {
         let key = ep.key.trim();
         let ep_id = ep.resolved_id(tenant_id);
@@ -3166,6 +2292,1201 @@ async fn execute_plan_in_tx(
                     false,
                 )
                 .await?;
+            }
+        }
+    }
+
+    // ─── 6. Permission Blocks ────────────────────────────────────────────────
+    // Precompute which existing AppSpec-managed roles in `spec.roles` will
+    // cleanly update their linked blocks in Section 7 so Section 6 can ignore
+    // roles that are dropping a block in this same apply.
+    let spec_block_targets_by_key: HashMap<&str, (Uuid, Option<Uuid>)> = spec
+        .permission_blocks
+        .iter()
+        .map(|b| {
+            let eff_tid = match b.scope.mode {
+                ScopeMode::Platform => None,
+                _ => b.scope.tenant_id.or(tenant_id),
+            };
+            (b.key.trim(), (b.resolved_id(tenant_id), eff_tid))
+        })
+        .collect();
+    let spec_block_targets_by_id: HashMap<Uuid, Option<Uuid>> =
+        spec_block_targets_by_key.values().copied().collect();
+    let mut updatable_role_kept_blocks: Vec<(Uuid, HashSet<Uuid>)> = Vec::new();
+    for (ridx, role) in spec.roles.iter().enumerate() {
+        let role_id = role.resolved_id(tenant_id);
+        let role_path = format!("$.roles[{ridx}]");
+        if has_blocked_path_prefix(&items, &role_path) {
+            continue;
+        }
+        if let Some(identity) = crate::protected_objects::lookup_on_connection(tx, role_id).await? {
+            if identity.source_table != "roles" {
+                continue;
+            }
+        }
+        let Some(existing_role) = repo::find_role_by_id_in_tx(tx, role_id).await? else {
+            continue;
+        };
+        if existing_role.deleted_at.is_some()
+            || existing_role.tenant_id != tenant_id
+            || existing_role.managed_by.as_deref() != Some(MANAGED_BY_APPSPEC)
+        {
+            continue;
+        }
+        let role_name = role.name.trim();
+        if let Some(by_name) = repo::find_role_by_name_in_tx(tx, tenant_id, role_name).await? {
+            if by_name.id != role_id {
+                continue;
+            }
+        }
+        let mut kept_ids = HashSet::with_capacity(role.permission_blocks.len());
+        let mut all_blocks_valid = true;
+        for block_ref in &role.permission_blocks {
+            let trimmed = block_ref.trim();
+            if let Some(&(bid, b_tenant)) = spec_block_targets_by_key.get(trimmed) {
+                if b_tenant == tenant_id {
+                    kept_ids.insert(bid);
+                } else {
+                    all_blocks_valid = false;
+                    break;
+                }
+            } else if let Ok(bid) = Uuid::parse_str(trimmed) {
+                if let Some(&b_tenant) = spec_block_targets_by_id.get(&bid) {
+                    if b_tenant == tenant_id {
+                        kept_ids.insert(bid);
+                    } else {
+                        all_blocks_valid = false;
+                        break;
+                    }
+                } else {
+                    match repo::find_permission_block_by_id_in_tx(tx, bid).await? {
+                        Some(b) if b.tenant_id == tenant_id => {
+                            kept_ids.insert(bid);
+                        }
+                        _ => {
+                            all_blocks_valid = false;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                all_blocks_valid = false;
+                break;
+            }
+        }
+        if all_blocks_valid {
+            updatable_role_kept_blocks.push((role_id, kept_ids));
+        }
+    }
+
+    struct DeferredObjectBlockCheck {
+        key: String,
+        block_id: Uuid,
+        block_path: String,
+        effective_tenant: Option<Uuid>,
+        create_req: CreatePermissionBlock,
+        is_update: bool,
+        ignored_role_ids: Vec<Uuid>,
+        item_idx: usize,
+    }
+    struct DeferredRoleGuardrailCheck {
+        item_idx: usize,
+        role_id: Uuid,
+        key: String,
+        role_path: String,
+        desired_block_ids: Vec<Uuid>,
+    }
+    struct DeferredRaGuardrailCheck {
+        item_idx: usize,
+        ra_id: Uuid,
+        key: String,
+        ra_path: String,
+        subject_kind: SubjectKind,
+        subject_id: Uuid,
+        role_id: Uuid,
+    }
+
+    let mut deferred_object_block_checks: Vec<DeferredObjectBlockCheck> = Vec::new();
+    let mut deferred_block_ids: HashSet<Uuid> = HashSet::new();
+
+    let mut resolved_block_ids: HashMap<String, Uuid> = HashMap::new();
+    for (idx, block) in spec.permission_blocks.iter().enumerate() {
+        let key = block.key.trim();
+        let block_id = block.resolved_id(tenant_id);
+        let block_path = format!("$.permission_blocks[{idx}]");
+        let structural_bad = has_blocked_path_prefix(&items, &block_path);
+        resolved_block_ids.insert(key.to_string(), block_id);
+
+        if structural_bad {
+            continue;
+        }
+
+        if !check_protected_table_id(
+            tx,
+            block_id,
+            "permission_blocks",
+            "permission_block",
+            key,
+            format!("{block_path}.id"),
+            &mut items,
+        )
+        .await?
+        {
+            continue;
+        }
+
+        let effective_tenant = match block.scope.mode {
+            ScopeMode::Platform => None,
+            _ => block.scope.tenant_id.or(tenant_id),
+        };
+        let resolved_group_id = block
+            .scope
+            .group_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|gk| resolved_group_ids.get(gk).copied())
+            .or(block.scope.group_id);
+
+        let mut action_ids = Vec::with_capacity(block.actions.len());
+        let mut missing_action = false;
+        for (aidx, action_name) in block.actions.iter().enumerate() {
+            let trimmed = action_name.trim();
+            if let Some(&aid) = resolved_action_ids.get(trimmed) {
+                action_ids.push(aid);
+            } else if let Some(row) = repo::find_action_by_name_in_tx(tx, trimmed).await? {
+                action_ids.push(row.id);
+            } else {
+                items.push(blocked_item(
+                    "permission_block",
+                    key,
+                    Some(block_id),
+                    Some(format!("{block_path}.actions[{aidx}]")),
+                    format!("permission_block '{key}' references unknown action '{trimmed}'"),
+                    "declare the action in spec.actions or use an existing Atom action",
+                ));
+                missing_action = true;
+            }
+        }
+        if missing_action {
+            continue;
+        }
+        action_ids.sort_unstable();
+        action_ids.dedup();
+
+        let conditions = block.conditions.clone().unwrap_or_else(|| json!({}));
+        let object_kind_str = block.scope.object_kind.map(|k| k.as_str().to_string());
+        let create_req = CreatePermissionBlock {
+            tenant_id: effective_tenant,
+            scope_mode: block.scope.mode.as_str().to_string(),
+            object_kind: object_kind_str.clone(),
+            object_type: block.scope.object_type.clone(),
+            object_id: block.scope.object_id,
+            group_id: resolved_group_id,
+            effect: block.effect.clone(),
+            conditions: conditions.clone(),
+            action_ids: action_ids.clone(),
+        };
+
+        let defer_target_validation = if block.scope.mode == ScopeMode::Object {
+            if let Some(oid) = block.scope.object_id {
+                let lookup = crate::protected_objects::lookup_on_connection(&mut *tx, oid).await?;
+                lookup.is_none()
+                    && (desired_role_ids.contains(&oid) || desired_assignment_ids.contains(&oid))
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if !defer_target_validation {
+            if let Err(err) = crate::authz::repo::validate_permission_block_input_on_connection(
+                &mut *tx,
+                &create_req,
+            )
+            .await
+            {
+                match err {
+                    AppError::Database(_) | AppError::Internal(_) => return Err(err),
+                    other => {
+                        items.push(blocked_item(
+                            "permission_block",
+                            key,
+                            Some(block_id),
+                            Some(block_path),
+                            format!(
+                                "permission_block '{key}' failed applicability/scope validation"
+                            ),
+                            other.to_string(),
+                        ));
+                        continue;
+                    }
+                }
+            }
+
+            if block.scope.mode == ScopeMode::Object {
+                if let (Some(expected_tid), Some(object_id)) =
+                    (effective_tenant, block.scope.object_id)
+                {
+                    if let Some(identity) =
+                        crate::protected_objects::lookup_on_connection(&mut *tx, object_id).await?
+                    {
+                        if identity.tenant_id != Some(expected_tid) {
+                            items.push(blocked_item(
+                                "permission_block",
+                                key,
+                                Some(block_id),
+                                Some(format!("{block_path}.scope.object_id")),
+                                format!(
+                                    "permission_block '{key}' object_id {object_id} belongs to a different tenant"
+                                ),
+                                "cross-tenant object scope is forbidden",
+                            ));
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        let existing_block = repo::find_permission_block_by_id_in_tx(tx, block_id).await?;
+        match existing_block {
+            Some(ref row) if row.tenant_id != effective_tenant => {
+                items.push(blocked_item(
+                    "permission_block",
+                    key,
+                    Some(block_id),
+                    Some(block_path),
+                    format!("permission_block '{key}' belongs to a different tenant"),
+                    "cross-tenant permission_block ID collision",
+                ));
+            }
+            Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
+                items.push(blocked_item(
+                    "permission_block",
+                    key,
+                    Some(block_id),
+                    Some(block_path),
+                    format!("permission_block '{key}' is protected"),
+                    "cannot modify config- or system-managed permission_block",
+                ));
+            }
+            Some(ref row) => {
+                let mut existing_actions = repo::list_block_action_ids_in_tx(tx, block_id).await?;
+                existing_actions.sort_unstable();
+                existing_actions.dedup();
+                let matches = row.tenant_id == effective_tenant
+                    && row.scope_mode == block.scope.mode.as_str()
+                    && row.object_kind == object_kind_str
+                    && row.object_type == block.scope.object_type
+                    && row.object_id == block.scope.object_id
+                    && row.group_id == resolved_group_id
+                    && row.effect == block.effect
+                    && row.conditions == conditions
+                    && existing_actions == action_ids;
+
+                if row.managed_by.is_none() {
+                    if matches {
+                        let item_idx = items.len();
+                        items.push(diff_item(
+                            PlanAction::Noop,
+                            "permission_block",
+                            key,
+                            Some(block_id),
+                            Some(block_path.clone()),
+                            format!("permission_block '{key}' unchanged"),
+                        ));
+                        if defer_target_validation {
+                            deferred_block_ids.insert(block_id);
+                            deferred_object_block_checks.push(DeferredObjectBlockCheck {
+                                key: key.to_string(),
+                                block_id,
+                                block_path,
+                                effective_tenant,
+                                create_req,
+                                is_update: false,
+                                ignored_role_ids: Vec::new(),
+                                item_idx,
+                            });
+                        }
+                    } else {
+                        items.push(blocked_item(
+                            "permission_block",
+                            key,
+                            Some(block_id),
+                            Some(block_path),
+                            format!(
+                                "permission_block '{key}' is API-managed and differs from spec"
+                            ),
+                            "will not overwrite permission_block with managed_by = null",
+                        ));
+                    }
+                } else {
+                    new_manifest.permission_block_ids.push(block_id);
+                    if matches {
+                        let item_idx = items.len();
+                        items.push(diff_item(
+                            PlanAction::Noop,
+                            "permission_block",
+                            key,
+                            Some(block_id),
+                            Some(block_path.clone()),
+                            format!("permission_block '{key}' unchanged"),
+                        ));
+                        if defer_target_validation {
+                            deferred_block_ids.insert(block_id);
+                            deferred_object_block_checks.push(DeferredObjectBlockCheck {
+                                key: key.to_string(),
+                                block_id,
+                                block_path,
+                                effective_tenant,
+                                create_req,
+                                is_update: false,
+                                ignored_role_ids: Vec::new(),
+                                item_idx,
+                            });
+                        }
+                    } else {
+                        let ignored_role_ids: Vec<Uuid> = updatable_role_kept_blocks
+                            .iter()
+                            .filter_map(|(rid, kept)| (!kept.contains(&block_id)).then_some(*rid))
+                            .collect();
+                        if !defer_target_validation {
+                            if let Err(err) = crate::guardrails::validate_permission_block_update(
+                                &mut *tx,
+                                block_id,
+                                &create_req,
+                                &ignored_role_ids,
+                            )
+                            .await
+                            {
+                                match err {
+                                    AppError::Database(_) | AppError::Internal(_) => {
+                                        return Err(err);
+                                    }
+                                    other => {
+                                        items.push(blocked_item(
+                                            "permission_block",
+                                            key,
+                                            Some(block_id),
+                                            Some(block_path),
+                                            format!(
+                                                "permission_block '{key}' blocked by assignment guardrail"
+                                            ),
+                                            other.to_string(),
+                                        ));
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        let item_idx = items.len();
+                        items.push(diff_item(
+                            PlanAction::Update,
+                            "permission_block",
+                            key,
+                            Some(block_id),
+                            Some(block_path.clone()),
+                            format!("update permission_block '{key}'"),
+                        ));
+                        repo::upsert_permission_block_in_tx(
+                            tx,
+                            repo::UpsertPermissionBlockParams {
+                                id: block_id,
+                                tenant_id: effective_tenant,
+                                scope_mode: block.scope.mode.as_str(),
+                                object_kind: object_kind_str.as_deref(),
+                                object_type: block.scope.object_type.as_deref(),
+                                object_id: block.scope.object_id,
+                                group_id: resolved_group_id,
+                                effect: &block.effect,
+                                conditions: &conditions,
+                            },
+                            true,
+                        )
+                        .await?;
+                        repo::sync_permission_block_actions_in_tx(tx, block_id, &action_ids)
+                            .await?;
+                        if defer_target_validation {
+                            deferred_block_ids.insert(block_id);
+                            deferred_object_block_checks.push(DeferredObjectBlockCheck {
+                                key: key.to_string(),
+                                block_id,
+                                block_path,
+                                effective_tenant,
+                                create_req,
+                                is_update: true,
+                                ignored_role_ids,
+                                item_idx,
+                            });
+                        }
+                    }
+                }
+            }
+            None => {
+                new_manifest.permission_block_ids.push(block_id);
+                let item_idx = items.len();
+                items.push(diff_item(
+                    PlanAction::Create,
+                    "permission_block",
+                    key,
+                    Some(block_id),
+                    Some(block_path.clone()),
+                    format!("create permission_block '{key}'"),
+                ));
+                repo::upsert_permission_block_in_tx(
+                    tx,
+                    repo::UpsertPermissionBlockParams {
+                        id: block_id,
+                        tenant_id: effective_tenant,
+                        scope_mode: block.scope.mode.as_str(),
+                        object_kind: object_kind_str.as_deref(),
+                        object_type: block.scope.object_type.as_deref(),
+                        object_id: block.scope.object_id,
+                        group_id: resolved_group_id,
+                        effect: &block.effect,
+                        conditions: &conditions,
+                    },
+                    false,
+                )
+                .await?;
+                repo::sync_permission_block_actions_in_tx(tx, block_id, &action_ids).await?;
+                if defer_target_validation {
+                    deferred_block_ids.insert(block_id);
+                    deferred_object_block_checks.push(DeferredObjectBlockCheck {
+                        key: key.to_string(),
+                        block_id,
+                        block_path,
+                        effective_tenant,
+                        create_req,
+                        is_update: false,
+                        ignored_role_ids: Vec::new(),
+                        item_idx,
+                    });
+                }
+            }
+        }
+    }
+
+    // ─── 7. Roles & Role Permission Blocks ───────────────────────────────────
+    let mut resolved_role_ids_by_key: HashMap<String, Uuid> = HashMap::new();
+    let mut resolved_role_ids_by_name: HashMap<String, Uuid> = HashMap::new();
+    let mut deferred_role_guardrails: Vec<DeferredRoleGuardrailCheck> = Vec::new();
+
+    for (idx, role) in spec.roles.iter().enumerate() {
+        let key = role.key.trim();
+        let name = role.name.trim();
+        let role_id = role.resolved_id(tenant_id);
+        let role_path = format!("$.roles[{idx}]");
+        let structural_bad = has_blocked_path_prefix(&items, &role_path);
+
+        resolved_role_ids_by_key.insert(key.to_string(), role_id);
+        resolved_role_ids_by_name.insert(name.to_string(), role_id);
+
+        if !check_protected_table_id(
+            tx,
+            role_id,
+            "roles",
+            "role",
+            key,
+            format!("{role_path}.id"),
+            &mut items,
+        )
+        .await?
+        {
+            continue;
+        }
+
+        let mut desired_block_ids = Vec::with_capacity(role.permission_blocks.len());
+        let mut block_missing = false;
+        for (bidx, block_ref) in role.permission_blocks.iter().enumerate() {
+            let trimmed = block_ref.trim();
+            let resolved_bid = resolved_block_ids
+                .get(trimmed)
+                .copied()
+                .or_else(|| Uuid::parse_str(trimmed).ok());
+            let Some(bid) = resolved_bid else {
+                items.push(blocked_item(
+                    "role",
+                    key,
+                    Some(role_id),
+                    Some(format!("{role_path}.permission_blocks[{bidx}]")),
+                    format!("role '{key}' references unresolved permission_block '{block_ref}'"),
+                    "reference a declared permission_block key or UUID",
+                ));
+                block_missing = true;
+                continue;
+            };
+            match repo::find_permission_block_by_id_in_tx(tx, bid).await? {
+                Some(b) if b.tenant_id == tenant_id => desired_block_ids.push(bid),
+                Some(b) => {
+                    items.push(blocked_item(
+                        "role",
+                        key,
+                        Some(role_id),
+                        Some(format!("{role_path}.permission_blocks[{bidx}]")),
+                        format!("permission_block {bid} tenant mismatch"),
+                        format!(
+                            "block belongs to tenant {:?}, role belongs to {:?}",
+                            b.tenant_id, tenant_id
+                        ),
+                    ));
+                    block_missing = true;
+                }
+                None => {
+                    items.push(blocked_item(
+                        "role",
+                        key,
+                        Some(role_id),
+                        Some(format!("{role_path}.permission_blocks[{bidx}]")),
+                        format!("permission_block {bid} does not exist"),
+                        "referenced permission_block was not found",
+                    ));
+                    block_missing = true;
+                }
+            }
+        }
+        if block_missing {
+            continue;
+        }
+        desired_block_ids.sort_unstable();
+        desired_block_ids.dedup();
+
+        let by_id = repo::find_role_by_id_in_tx(tx, role_id).await?;
+        let by_name = repo::find_role_by_name_in_tx(tx, tenant_id, name).await?;
+
+        if let Some(ref row) = by_name {
+            if row.id != role_id {
+                items.push(blocked_item(
+                    "role",
+                    key,
+                    Some(row.id),
+                    Some(format!("{role_path}.name")),
+                    format!("role name '{name}' already exists with id {}", row.id),
+                    "existing role has a different ID",
+                ));
+                continue;
+            }
+        }
+
+        match by_id {
+            Some(ref row) if row.deleted_at.is_some() => {
+                items.push(blocked_item(
+                    "role",
+                    key,
+                    Some(role_id),
+                    Some(role_path),
+                    format!("role '{key}' is soft-deleted"),
+                    "cannot reconcile against a soft-deleted role",
+                ));
+            }
+            Some(ref row) if row.tenant_id != tenant_id => {
+                items.push(blocked_item(
+                    "role",
+                    key,
+                    Some(role_id),
+                    Some(role_path),
+                    format!("role '{key}' belongs to a different tenant"),
+                    "cross-tenant role ID collision",
+                ));
+            }
+            Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
+                items.push(blocked_item(
+                    "role",
+                    key,
+                    Some(role_id),
+                    Some(role_path),
+                    format!("role '{key}' is protected"),
+                    "cannot modify config- or system-managed role",
+                ));
+            }
+            Some(ref row) => {
+                let mut existing_blocks = repo::list_role_block_ids_in_tx(tx, role_id).await?;
+                existing_blocks.sort_unstable();
+                existing_blocks.dedup();
+                let matches = row.name == name
+                    && row.description == role.description
+                    && existing_blocks == desired_block_ids;
+
+                if row.managed_by.is_none() {
+                    if matches {
+                        items.push(diff_item(
+                            PlanAction::Noop,
+                            "role",
+                            key,
+                            Some(role_id),
+                            Some(role_path),
+                            format!("role '{key}' unchanged"),
+                        ));
+                    } else {
+                        items.push(blocked_item(
+                            "role",
+                            key,
+                            Some(role_id),
+                            Some(role_path),
+                            format!("role '{key}' is API-managed and differs from spec"),
+                            "will not overwrite role with managed_by = null",
+                        ));
+                    }
+                } else {
+                    new_manifest.role_ids.push(role_id);
+                    let defer_role_guardrail = !structural_bad
+                        && desired_block_ids
+                            .iter()
+                            .any(|bid| deferred_block_ids.contains(bid));
+                    if !structural_bad && !defer_role_guardrail {
+                        if let Err(err) = crate::guardrails::validate_role_permission_block_links(
+                            &mut *tx,
+                            role_id,
+                            &desired_block_ids,
+                        )
+                        .await
+                        {
+                            match err {
+                                AppError::Database(_) | AppError::Internal(_) => return Err(err),
+                                other => {
+                                    items.push(blocked_item(
+                                        "role",
+                                        key,
+                                        Some(role_id),
+                                        Some(role_path),
+                                        format!("role '{key}' blocked by assignment guardrail"),
+                                        other.to_string(),
+                                    ));
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    let item_idx = items.len();
+                    if matches {
+                        items.push(diff_item(
+                            PlanAction::Noop,
+                            "role",
+                            key,
+                            Some(role_id),
+                            Some(role_path.clone()),
+                            format!("role '{key}' unchanged"),
+                        ));
+                    } else {
+                        items.push(diff_item(
+                            PlanAction::Update,
+                            "role",
+                            key,
+                            Some(role_id),
+                            Some(role_path.clone()),
+                            format!("update role '{key}'"),
+                        ));
+                        if !structural_bad {
+                            repo::upsert_role_in_tx(
+                                tx,
+                                role_id,
+                                tenant_id,
+                                name,
+                                role.description.as_deref(),
+                                true,
+                            )
+                            .await?;
+                            repo::sync_role_blocks_in_tx(tx, role_id, &desired_block_ids).await?;
+                        }
+                    }
+                    if defer_role_guardrail {
+                        deferred_role_guardrails.push(DeferredRoleGuardrailCheck {
+                            item_idx,
+                            role_id,
+                            key: key.to_string(),
+                            role_path,
+                            desired_block_ids,
+                        });
+                    }
+                }
+            }
+            None => {
+                new_manifest.role_ids.push(role_id);
+                items.push(diff_item(
+                    PlanAction::Create,
+                    "role",
+                    key,
+                    Some(role_id),
+                    Some(role_path),
+                    format!("create role '{key}'"),
+                ));
+                if !structural_bad {
+                    repo::upsert_role_in_tx(
+                        tx,
+                        role_id,
+                        tenant_id,
+                        name,
+                        role.description.as_deref(),
+                        false,
+                    )
+                    .await?;
+                    repo::sync_role_blocks_in_tx(tx, role_id, &desired_block_ids).await?;
+                }
+            }
+        }
+    }
+
+    // ─── 8. Tenant Default Member Roles ──────────────────────────────────────
+    if let Some(tid) = tenant_id {
+        for (idx, role_ref) in spec.auth.default_member_roles.iter().enumerate() {
+            let trimmed = role_ref.trim();
+            let path = format!("$.auth.default_member_roles[{idx}]");
+            if has_blocked_path_prefix(&items, &path) {
+                continue;
+            }
+            let role_id = resolved_role_ids_by_key
+                .get(trimmed)
+                .copied()
+                .or_else(|| resolved_role_ids_by_name.get(trimmed).copied())
+                .or_else(|| Uuid::parse_str(trimmed).ok());
+
+            let Some(rid) = role_id else {
+                items.push(blocked_item(
+                    "default_member_role",
+                    trimmed,
+                    None,
+                    Some(path),
+                    format!("default_member_role '{trimmed}' could not be resolved"),
+                    "role must be declared in spec.roles or supplied as a UUID",
+                ));
+                continue;
+            };
+            let role_row = repo::find_role_by_id_in_tx(tx, rid).await?;
+            match role_row {
+                Some(r) if r.deleted_at.is_none() && r.tenant_id == Some(tid) => {}
+                Some(_) => {
+                    items.push(blocked_item(
+                        "default_member_role",
+                        trimmed,
+                        Some(rid),
+                        Some(path),
+                        format!(
+                            "default_member_role {rid} belongs to another tenant or is deleted"
+                        ),
+                        "default member role must be live and belong to app.tenant_id",
+                    ));
+                    continue;
+                }
+                None => {
+                    items.push(blocked_item(
+                        "default_member_role",
+                        trimmed,
+                        Some(rid),
+                        Some(path),
+                        format!("default_member_role {rid} not found"),
+                        "referenced role does not exist",
+                    ));
+                    continue;
+                }
+            }
+
+            match repo::find_default_member_role_in_tx(tx, tid, rid).await? {
+                Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
+                    items.push(blocked_item(
+                        "default_member_role",
+                        trimmed,
+                        Some(rid),
+                        Some(path),
+                        format!("default_member_role '{trimmed}' is protected"),
+                        "cannot modify config-managed default member role",
+                    ));
+                }
+                Some(ref row) => {
+                    if row.managed_by.as_deref() == Some(MANAGED_BY_APPSPEC) {
+                        new_manifest.default_member_role_ids.push(rid);
+                    }
+                    items.push(diff_item(
+                        PlanAction::Noop,
+                        "default_member_role",
+                        trimmed,
+                        Some(rid),
+                        Some(path),
+                        format!("default member role '{trimmed}' unchanged"),
+                    ));
+                }
+                None => {
+                    new_manifest.default_member_role_ids.push(rid);
+                    items.push(diff_item(
+                        PlanAction::Create,
+                        "default_member_role",
+                        trimmed,
+                        Some(rid),
+                        Some(path),
+                        format!("bind default member role '{trimmed}'"),
+                    ));
+                    repo::upsert_default_member_role_in_tx(tx, tid, rid).await?;
+                }
+            }
+        }
+    }
+    let desired_default_role_ids: HashSet<Uuid> = if tenant_id.is_some() {
+        spec.auth
+            .default_member_roles
+            .iter()
+            .filter_map(|role_ref| {
+                let trimmed = role_ref.trim();
+                resolved_role_ids_by_key
+                    .get(trimmed)
+                    .copied()
+                    .or_else(|| resolved_role_ids_by_name.get(trimmed).copied())
+                    .or_else(|| Uuid::parse_str(trimmed).ok())
+            })
+            .collect()
+    } else {
+        HashSet::new()
+    };
+
+    // ─── 9. Role Assignments ─────────────────────────────────────────────────
+    let mut deferred_ra_guardrails: Vec<DeferredRaGuardrailCheck> = Vec::new();
+    for (idx, ra) in spec.role_assignments.iter().enumerate() {
+        let key = ra.key.trim();
+        let ra_id = ra.resolved_id(tenant_id);
+        let ra_path = format!("$.role_assignments[{idx}]");
+        if has_blocked_path_prefix(&items, &ra_path) {
+            continue;
+        }
+
+        if !check_protected_table_id(
+            tx,
+            ra_id,
+            "role_assignments",
+            "role_assignment",
+            key,
+            format!("{ra_path}.id"),
+            &mut items,
+        )
+        .await?
+        {
+            continue;
+        }
+
+        let role_ref = ra.role.trim();
+        let role_id = resolved_role_ids_by_key
+            .get(role_ref)
+            .copied()
+            .or_else(|| resolved_role_ids_by_name.get(role_ref).copied())
+            .or_else(|| Uuid::parse_str(role_ref).ok());
+        let Some(rid) = role_id else {
+            items.push(blocked_item(
+                "role_assignment",
+                key,
+                Some(ra_id),
+                Some(format!("{ra_path}.role")),
+                format!("role_assignment '{key}' references unresolved role '{role_ref}'"),
+                "role must exist in spec.roles or be a UUID",
+            ));
+            continue;
+        };
+
+        let validate_req = CreateRoleAssignment {
+            tenant_id,
+            subject_kind: ra.subject_kind.clone(),
+            subject_id: ra.subject_id,
+            role_id: rid,
+        };
+        if let Err(err) =
+            crate::authz::repo::validate_role_assignment_in_tx(tx, &validate_req).await
+        {
+            match err {
+                AppError::Database(_) | AppError::Internal(_) => return Err(err),
+                other => {
+                    items.push(blocked_item(
+                        "role_assignment",
+                        key,
+                        Some(ra_id),
+                        Some(ra_path),
+                        format!("role_assignment '{key}' failed validation/guardrails"),
+                        other.to_string(),
+                    ));
+                    continue;
+                }
+            }
+        }
+
+        match repo::find_role_assignment_by_id_in_tx(tx, ra_id).await? {
+            Some(ref row) if row.tenant_id != tenant_id => {
+                items.push(blocked_item(
+                    "role_assignment",
+                    key,
+                    Some(ra_id),
+                    Some(ra_path),
+                    format!("role_assignment '{key}' belongs to a different tenant"),
+                    "cross-tenant role_assignment ID collision",
+                ));
+            }
+            Some(ref row) if is_protected_managed_by(row.managed_by.as_deref()) => {
+                items.push(blocked_item(
+                    "role_assignment",
+                    key,
+                    Some(ra_id),
+                    Some(ra_path),
+                    format!("role_assignment '{key}' is protected"),
+                    "cannot modify config- or system-managed role_assignment",
+                ));
+            }
+            Some(ref row) => {
+                let matches = row.tenant_id == tenant_id
+                    && row.subject_kind == ra.subject_kind
+                    && row.subject_id == ra.subject_id
+                    && row.role_id == rid;
+                if row.managed_by.is_none() {
+                    if matches {
+                        let item_idx = items.len();
+                        items.push(diff_item(
+                            PlanAction::Noop,
+                            "role_assignment",
+                            key,
+                            Some(ra_id),
+                            Some(ra_path.clone()),
+                            format!("role_assignment '{key}' unchanged"),
+                        ));
+                        if !deferred_block_ids.is_empty() {
+                            deferred_ra_guardrails.push(DeferredRaGuardrailCheck {
+                                item_idx,
+                                ra_id,
+                                key: key.to_string(),
+                                ra_path,
+                                subject_kind: ra.subject_kind.clone(),
+                                subject_id: ra.subject_id,
+                                role_id: rid,
+                            });
+                        }
+                    } else {
+                        items.push(blocked_item(
+                            "role_assignment",
+                            key,
+                            Some(ra_id),
+                            Some(ra_path),
+                            format!("role_assignment '{key}' is API-managed and differs from spec"),
+                            "will not overwrite role_assignment with managed_by = null",
+                        ));
+                    }
+                } else {
+                    new_manifest.role_assignment_ids.push(ra_id);
+                    let item_idx = items.len();
+                    if matches {
+                        items.push(diff_item(
+                            PlanAction::Noop,
+                            "role_assignment",
+                            key,
+                            Some(ra_id),
+                            Some(ra_path.clone()),
+                            format!("role_assignment '{key}' unchanged"),
+                        ));
+                    } else {
+                        items.push(diff_item(
+                            PlanAction::Update,
+                            "role_assignment",
+                            key,
+                            Some(ra_id),
+                            Some(ra_path.clone()),
+                            format!("update role_assignment '{key}'"),
+                        ));
+                        repo::upsert_role_assignment_in_tx(
+                            tx,
+                            ra_id,
+                            tenant_id,
+                            &ra.subject_kind,
+                            ra.subject_id,
+                            rid,
+                            true,
+                        )
+                        .await?;
+                    }
+                    if !deferred_block_ids.is_empty() {
+                        deferred_ra_guardrails.push(DeferredRaGuardrailCheck {
+                            item_idx,
+                            ra_id,
+                            key: key.to_string(),
+                            ra_path,
+                            subject_kind: ra.subject_kind.clone(),
+                            subject_id: ra.subject_id,
+                            role_id: rid,
+                        });
+                    }
+                }
+            }
+            None => {
+                new_manifest.role_assignment_ids.push(ra_id);
+                let item_idx = items.len();
+                items.push(diff_item(
+                    PlanAction::Create,
+                    "role_assignment",
+                    key,
+                    Some(ra_id),
+                    Some(ra_path.clone()),
+                    format!("create role_assignment '{key}'"),
+                ));
+                repo::upsert_role_assignment_in_tx(
+                    tx,
+                    ra_id,
+                    tenant_id,
+                    &ra.subject_kind,
+                    ra.subject_id,
+                    rid,
+                    false,
+                )
+                .await?;
+                if !deferred_block_ids.is_empty() {
+                    deferred_ra_guardrails.push(DeferredRaGuardrailCheck {
+                        item_idx,
+                        ra_id,
+                        key: key.to_string(),
+                        ra_path,
+                        subject_kind: ra.subject_kind.clone(),
+                        subject_id: ra.subject_id,
+                        role_id: rid,
+                    });
+                }
+            }
+        }
+    }
+
+    // ─── 9b. Deferred Object-Target & Guardrail Validation ───────────────────
+    // All roles and role_assignments are now staged in `protected_object_ids`.
+    for entry in deferred_object_block_checks {
+        if let Err(err) = crate::authz::repo::validate_permission_block_input_on_connection(
+            &mut *tx,
+            &entry.create_req,
+        )
+        .await
+        {
+            match err {
+                AppError::Database(_) | AppError::Internal(_) => return Err(err),
+                other => {
+                    items[entry.item_idx] = blocked_item(
+                        "permission_block",
+                        &entry.key,
+                        Some(entry.block_id),
+                        Some(entry.block_path),
+                        format!(
+                            "permission_block '{}' failed applicability/scope validation",
+                            entry.key
+                        ),
+                        other.to_string(),
+                    );
+                    new_manifest
+                        .permission_block_ids
+                        .retain(|id| *id != entry.block_id);
+                    continue;
+                }
+            }
+        }
+
+        if let (Some(expected_tid), Some(object_id)) =
+            (entry.effective_tenant, entry.create_req.object_id)
+        {
+            if let Some(identity) =
+                crate::protected_objects::lookup_on_connection(&mut *tx, object_id).await?
+            {
+                if identity.tenant_id != Some(expected_tid) {
+                    items[entry.item_idx] = blocked_item(
+                        "permission_block",
+                        &entry.key,
+                        Some(entry.block_id),
+                        Some(format!("{}.scope.object_id", entry.block_path)),
+                        format!(
+                            "permission_block '{}' object_id {object_id} belongs to a different tenant",
+                            entry.key
+                        ),
+                        "cross-tenant object scope is forbidden",
+                    );
+                    new_manifest
+                        .permission_block_ids
+                        .retain(|id| *id != entry.block_id);
+                    continue;
+                }
+            }
+        }
+
+        if entry.is_update {
+            if let Err(err) = crate::guardrails::validate_permission_block_update(
+                &mut *tx,
+                entry.block_id,
+                &entry.create_req,
+                &entry.ignored_role_ids,
+            )
+            .await
+            {
+                match err {
+                    AppError::Database(_) | AppError::Internal(_) => return Err(err),
+                    other => {
+                        items[entry.item_idx] = blocked_item(
+                            "permission_block",
+                            &entry.key,
+                            Some(entry.block_id),
+                            Some(entry.block_path),
+                            format!(
+                                "permission_block '{}' blocked by assignment guardrail",
+                                entry.key
+                            ),
+                            other.to_string(),
+                        );
+                        new_manifest
+                            .permission_block_ids
+                            .retain(|id| *id != entry.block_id);
+                    }
+                }
+            }
+        }
+    }
+
+    for entry in deferred_role_guardrails {
+        if let Err(err) = crate::guardrails::validate_role_permission_block_links(
+            &mut *tx,
+            entry.role_id,
+            &entry.desired_block_ids,
+        )
+        .await
+        {
+            match err {
+                AppError::Database(_) | AppError::Internal(_) => return Err(err),
+                other => {
+                    items[entry.item_idx] = blocked_item(
+                        "role",
+                        &entry.key,
+                        Some(entry.role_id),
+                        Some(entry.role_path),
+                        format!("role '{}' blocked by assignment guardrail", entry.key),
+                        other.to_string(),
+                    );
+                    new_manifest.role_ids.retain(|id| *id != entry.role_id);
+                }
+            }
+        }
+    }
+
+    for entry in deferred_ra_guardrails {
+        if let Err(err) = crate::guardrails::validate_role_assignment_on_connection(
+            &mut *tx,
+            tenant_id,
+            entry.subject_kind.clone(),
+            entry.subject_id,
+            entry.role_id,
+        )
+        .await
+        {
+            match err {
+                AppError::Database(_) | AppError::Internal(_) => return Err(err),
+                other => {
+                    items[entry.item_idx] = blocked_item(
+                        "role_assignment",
+                        &entry.key,
+                        Some(entry.ra_id),
+                        Some(entry.ra_path),
+                        format!(
+                            "role_assignment '{}' failed validation/guardrails",
+                            entry.key
+                        ),
+                        other.to_string(),
+                    );
+                    new_manifest
+                        .role_assignment_ids
+                        .retain(|id| *id != entry.ra_id);
+                }
             }
         }
     }
