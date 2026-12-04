@@ -275,17 +275,58 @@ pub(super) async fn collect_group_member_entity_ids(
     .map_err(db_err)
 }
 
-pub(super) async fn collect_permission_block_ids_by_object_ids(
+pub(super) async fn collect_cascade_permission_blocks(
     conn: &mut PgConnection,
     object_ids: &[Uuid],
+    group_ids: &[Uuid],
 ) -> Result<Vec<Uuid>, AppError> {
     sqlx::query_scalar(
         r#"SELECT id
            FROM permission_blocks
            WHERE object_id = ANY($1::uuid[])
+              OR group_id = ANY($2::uuid[])
            ORDER BY id"#,
     )
     .bind(object_ids)
+    .bind(group_ids)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn collect_cascade_direct_policies(
+    conn: &mut PgConnection,
+    block_ids: &[Uuid],
+    subject_ids: &[Uuid],
+) -> Result<Vec<Uuid>, AppError> {
+    sqlx::query_scalar(
+        r#"SELECT id
+           FROM direct_policies
+           WHERE permission_block_id = ANY($1::uuid[])
+              OR subject_id = ANY($2::uuid[])
+           ORDER BY id"#,
+    )
+    .bind(block_ids)
+    .bind(subject_ids)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn collect_cascade_role_assignments(
+    conn: &mut PgConnection,
+    role_ids: &[Uuid],
+    subject_ids: &[Uuid],
+) -> Result<Vec<Uuid>, AppError> {
+    sqlx::query_scalar(
+        r#"SELECT id
+           FROM role_assignments
+           WHERE role_id = ANY($1::uuid[])
+              OR subject_id = ANY($2::uuid[])
+           ORDER BY id"#,
+    )
+    .bind(role_ids)
+    .bind(subject_ids)
     .fetch_all(&mut *conn)
     .await
     .map_err(db_err)

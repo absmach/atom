@@ -4229,3 +4229,705 @@ async fn appspec_blocks_role_assignment_removal_when_targeted_by_object_permissi
     .expect("count permission_blocks");
     assert_eq!(block_count, 1);
 }
+
+#[tokio::test]
+#[ignore]
+async fn appspec_blocks_role_assignment_removal_on_transitive_policy_cascade() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "ra-trans-cascade").await;
+    let svc = make_entity(&pool, Some(tenant_id), EntityKind::Service, "svc", None).await;
+    let read_id = action_id_by_name(&pool, "read").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("ratc-{}", &app_id.to_string()[..8]);
+    let ra_id = deterministic_role_assignment_id(Some(tenant_id), "svc_member");
+    let block_b_id = deterministic_permission_block_id(Some(tenant_id), "policy_read_block");
+
+    // 1. Apply spec_v1 declaring AppSpec-managed role_assignment A (`svc_member`).
+    let mut spec_v1 = sample_spec(app_id, Some(tenant_id), &app_key);
+    spec_v1["role_assignments"] = json!([
+        {
+            "key": "svc_member",
+            "subject_kind": "entity",
+            "subject_id": svc.id,
+            "role": "member"
+        }
+    ]);
+    let apply_v1 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_v1 } }),
+        ))
+        .await;
+    assert!(apply_v1.errors.is_empty(), "{:?}", apply_v1.errors);
+
+    // 2. Create API-managed permission_block X targeting A (`scopeMode: "object"`, `objectId: A`)
+    //    and API-managed direct_policy P referencing X.
+    let create_x = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreatePermissionBlockInput!) {
+                createPermissionBlock(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "scopeMode": "object",
+                    "objectId": ra_id,
+                    "effect": "allow",
+                    "actionIds": [read_id]
+                }
+            }),
+        ))
+        .await;
+    assert!(create_x.errors.is_empty(), "{:?}", create_x.errors);
+    let block_x_id: Uuid = create_x.data.into_json().unwrap()["createPermissionBlock"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let create_p = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateDirectPolicyInput!) {
+                createDirectPolicy(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "subjectKind": "entity",
+                    "subjectId": svc.id,
+                    "permissionBlockId": block_x_id
+                }
+            }),
+        ))
+        .await;
+    assert!(create_p.errors.is_empty(), "{:?}", create_p.errors);
+    let policy_p_id: Uuid = create_p.data.into_json().unwrap()["createDirectPolicy"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    // 3. Apply spec_v2 adding AppSpec-managed permission_block B targeting P (`object_id: P`).
+    let mut spec_v2 = spec_v1.clone();
+    spec_v2["permission_blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "key": "policy_read_block",
+            "scope": {
+                "mode": "object",
+                "object_id": policy_p_id
+            },
+            "actions": ["read"],
+            "effect": "allow"
+        }));
+    let apply_v2 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v2,
+                    "expectedRevision": 1
+                }
+            }),
+        ))
+        .await;
+    assert!(apply_v2.errors.is_empty(), "{:?}", apply_v2.errors);
+
+    // 4. Plan and apply spec_v3 removing A while retaining B, even with allowDestructive: true.
+    let mut spec_v3 = spec_v2.clone();
+    spec_v3["role_assignments"] = json!([]);
+
+    let blocked_plan = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": spec_v3,
+                    "expectedRevision": 2,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(blocked_plan.errors.is_empty(), "{:?}", blocked_plan.errors);
+    let plan_data = &blocked_plan.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_data["compatible"], false);
+    assert!(
+        plan_data["items"].as_array().unwrap().iter().any(|i| {
+            i["action"] == "blocked_incompatible"
+                && i["resourceKind"] == "role_assignment"
+                && i["targetId"] == ra_id.to_string()
+                && i["sampleIds"]
+                    .as_array()
+                    .is_some_and(|s| s.iter().any(|v| v == &block_b_id.to_string()))
+        }),
+        "expected transitive cascade block on role_assignment {ra_id} referencing {block_b_id}: {plan_data}"
+    );
+
+    let blocked_apply = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v3,
+                    "expectedRevision": 2,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert_eq!(error_code(&blocked_apply).as_deref(), Some("CONFLICT"));
+    assert!(blocked_apply.errors[0]
+        .message
+        .contains("APPSPEC_INCOMPATIBLE"));
+
+    // All 4 rows (A, X, P, B) must still exist intact.
+    for (label, table, id) in [
+        ("A", "role_assignments", ra_id),
+        ("X", "permission_blocks", block_x_id),
+        ("P", "direct_policies", policy_p_id),
+        ("B", "permission_blocks", block_b_id),
+    ] {
+        let sql = format!("SELECT COUNT(*) FROM {table} WHERE id = $1");
+        let count: i64 = common::db::query_scalar(&sql, &sql)
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("count row");
+        assert_eq!(count, 1, "expected row {label} ({table}:{id}) to remain");
+    }
+
+    // Persisted AppSpec state and manifest must still be at revision 2.
+    let get_state = schema
+        .execute(gql(
+            common::admin_id(),
+            GET_APPSPEC_QUERY,
+            json!({ "tenantId": tenant_id, "appId": app_id }),
+        ))
+        .await;
+    assert!(get_state.errors.is_empty(), "{:?}", get_state.errors);
+    let app_spec_data = &get_state.data.into_json().unwrap()["appSpec"];
+    assert_eq!(app_spec_data["currentRevision"], 2);
+    assert!(app_spec_data["managedObjects"]["permissionBlockIds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|id| id == &block_b_id.to_string()));
+}
+
+#[tokio::test]
+#[ignore]
+async fn appspec_blocks_role_and_group_and_endpoint_transitive_policy_cascades() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "multi-trans-cascade").await;
+    let svc = make_entity(&pool, Some(tenant_id), EntityKind::Service, "svc", None).await;
+    let read_id = action_id_by_name(&pool, "read").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("mtc-{}", &app_id.to_string()[..8]);
+
+    let removable_role_id = deterministic_role_id(Some(tenant_id), "removable_role");
+    let removable_group_id = deterministic_object_group_id(Some(tenant_id), "removable_group");
+    let removable_ep_id = deterministic_api_endpoint_id(Some(tenant_id), "removable_ep");
+    let ext_link_ra_id = deterministic_role_assignment_id(Some(tenant_id), "ext_link_ra");
+
+    let block_b_role_id = deterministic_permission_block_id(Some(tenant_id), "b_role");
+    let block_b_group_id = deterministic_permission_block_id(Some(tenant_id), "b_group");
+    let block_b_ep_id = deterministic_permission_block_id(Some(tenant_id), "b_ep");
+
+    let mut spec_v1 = sample_spec(app_id, Some(tenant_id), &app_key);
+    spec_v1["object_groups"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "key": "removable_group",
+            "name": format!("removable-group-{app_key}"),
+            "description": "Group to remove"
+        }));
+    spec_v1["roles"].as_array_mut().unwrap().push(json!({
+        "key": "removable_role",
+        "name": format!("removable-role-{app_key}"),
+        "permission_blocks": ["deal_create"]
+    }));
+    spec_v1["role_assignments"] = json!([
+        {
+            "key": "ext_link_ra",
+            "subject_kind": "entity",
+            "subject_id": svc.id,
+            "role": "member"
+        }
+    ]);
+    spec_v1["api_endpoints"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "key": "removable_ep",
+            "name": "Removable EP",
+            "method": "GET",
+            "path": format!("/api/custom/{app_key}/removable"),
+            "operation_kind": "query",
+            "graphql": "query { resources(kind: \"deal\") { total } }",
+            "status": "active"
+        }));
+
+    let apply_v1 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_v1 } }),
+        ))
+        .await;
+    assert!(apply_v1.errors.is_empty(), "{:?}", apply_v1.errors);
+
+    let create_obj_block = |target_id: Uuid| {
+        let schema = &schema;
+        async move {
+            let resp = schema
+                .execute(gql(
+                    common::admin_id(),
+                    r#"mutation($input: CreatePermissionBlockInput!) {
+                        createPermissionBlock(input: $input) { id }
+                    }"#,
+                    json!({
+                        "input": {
+                            "tenantId": tenant_id,
+                            "scopeMode": "object",
+                            "objectId": target_id,
+                            "effect": "allow",
+                            "actionIds": [read_id]
+                        }
+                    }),
+                ))
+                .await;
+            assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+            resp.data.into_json().unwrap()["createPermissionBlock"]["id"]
+                .as_str()
+                .unwrap()
+                .parse::<Uuid>()
+                .unwrap()
+        }
+    };
+    let create_dp = |block_id: Uuid| {
+        let schema = &schema;
+        async move {
+            let resp = schema
+                .execute(gql(
+                    common::admin_id(),
+                    r#"mutation($input: CreateDirectPolicyInput!) {
+                        createDirectPolicy(input: $input) { id }
+                    }"#,
+                    json!({
+                        "input": {
+                            "tenantId": tenant_id,
+                            "subjectKind": "entity",
+                            "subjectId": svc.id,
+                            "permissionBlockId": block_id
+                        }
+                    }),
+                ))
+                .await;
+            assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+            resp.data.into_json().unwrap()["createDirectPolicy"]["id"]
+                .as_str()
+                .unwrap()
+                .parse::<Uuid>()
+                .unwrap()
+        }
+    };
+
+    // 3+ hop chains: target -> X1 -> P1 -> X2 -> P2 -> retained AppSpec block B_*
+    let rx1 = create_obj_block(removable_role_id).await;
+    let rp1 = create_dp(rx1).await;
+    let rx2 = create_obj_block(rp1).await;
+    let rp2 = create_dp(rx2).await;
+
+    let gx1 = create_obj_block(removable_group_id).await;
+    let gp1 = create_dp(gx1).await;
+    let gx2 = create_obj_block(gp1).await;
+    let gp2 = create_dp(gx2).await;
+
+    let ex1 = create_obj_block(removable_ep_id).await;
+    let ep1 = create_dp(ex1).await;
+    let ex2 = create_obj_block(ep1).await;
+    let ep2 = create_dp(ex2).await;
+
+    // External API-managed block X_ext targeting ext_link_ra -> linked by UUID into retained `member` role.
+    let x_ext = create_obj_block(ext_link_ra_id).await;
+
+    let mut spec_v2 = spec_v1.clone();
+    spec_v2["permission_blocks"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({
+                "key": "b_role",
+                "scope": { "mode": "object", "object_id": rp2 },
+                "actions": ["read"],
+                "effect": "allow"
+            }),
+            json!({
+                "key": "b_group",
+                "scope": { "mode": "object", "object_id": gp2 },
+                "actions": ["read"],
+                "effect": "allow"
+            }),
+            json!({
+                "key": "b_ep",
+                "scope": { "mode": "object", "object_id": ep2 },
+                "actions": ["read"],
+                "effect": "allow"
+            }),
+        ]);
+    spec_v2["roles"][0]["permission_blocks"] =
+        json!(["deal_create", "deal_owner_rw", x_ext.to_string()]);
+
+    let apply_v2 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v2,
+                    "expectedRevision": 1
+                }
+            }),
+        ))
+        .await;
+    assert!(apply_v2.errors.is_empty(), "{:?}", apply_v2.errors);
+
+    // Try removing removable_role, removable_group, removable_ep, and ext_link_ra all at once.
+    let mut spec_v3 = spec_v2.clone();
+    spec_v3["roles"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|r| r["key"] != "removable_role");
+    spec_v3["object_groups"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|g| g["key"] != "removable_group");
+    spec_v3["api_endpoints"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|e| e["key"] != "removable_ep");
+    spec_v3["role_assignments"] = json!([]);
+
+    let blocked_plan = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": spec_v3,
+                    "expectedRevision": 2,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(blocked_plan.errors.is_empty(), "{:?}", blocked_plan.errors);
+    let plan_data = &blocked_plan.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_data["compatible"], false);
+    let items = plan_data["items"].as_array().unwrap();
+
+    for (kind, target_id, retained_block_id) in [
+        ("role", removable_role_id, block_b_role_id),
+        ("object_group", removable_group_id, block_b_group_id),
+        ("api_endpoint", removable_ep_id, block_b_ep_id),
+        ("role_assignment", ext_link_ra_id, x_ext),
+    ] {
+        assert!(
+            items.iter().any(|i| {
+                i["action"] == "blocked_incompatible"
+                    && i["resourceKind"] == kind
+                    && i["targetId"] == target_id.to_string()
+                    && i["sampleIds"]
+                        .as_array()
+                        .is_some_and(|s| s.iter().any(|v| v == &retained_block_id.to_string()))
+            }),
+            "expected blocked_incompatible for {kind} {target_id} referencing {retained_block_id}: {items:?}"
+        );
+    }
+
+    let blocked_apply = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v3,
+                    "expectedRevision": 2,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert_eq!(error_code(&blocked_apply).as_deref(), Some("CONFLICT"));
+    assert!(blocked_apply.errors[0]
+        .message
+        .contains("APPSPEC_INCOMPATIBLE"));
+
+    for (table, id) in [
+        ("roles", removable_role_id),
+        ("object_groups", removable_group_id),
+        ("api_endpoints", removable_ep_id),
+        ("role_assignments", ext_link_ra_id),
+        ("permission_blocks", block_b_role_id),
+        ("permission_blocks", block_b_group_id),
+        ("permission_blocks", block_b_ep_id),
+        ("permission_blocks", x_ext),
+        ("direct_policies", rp2),
+        ("direct_policies", gp2),
+        ("direct_policies", ep2),
+    ] {
+        let sql = format!("SELECT COUNT(*) FROM {table} WHERE id = $1");
+        let count: i64 = common::db::query_scalar(&sql, &sql)
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("count row");
+        assert_eq!(count, 1, "expected {table}:{id} to remain intact");
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn appspec_grants_cache_keys_include_transitive_cascaded_policy_recipients() {
+    let pool = common::pool().await;
+    let cfg = Config::for_tests();
+    keys::bootstrap_if_needed(&pool, &cfg.signing_keys)
+        .await
+        .expect("keys");
+    let active_keys = keys::load_active_keys(&pool, &cfg.signing_keys)
+        .await
+        .expect("active keys");
+    let cache = if std::env::var_os("ATOM_TEST_REDIS_URL").is_some() {
+        Some(common::cache_client().await)
+    } else {
+        None
+    };
+    let state = AppState::new(pool.clone(), cfg, active_keys, cache);
+    let cache = state.cache.clone();
+    let schema = build_schema(state);
+
+    let tenant_id = make_tenant(&pool, "cache-trans-cascade").await;
+    let svc_mid = make_entity(&pool, Some(tenant_id), EntityKind::Service, "svc-mid", None).await;
+    let ext_entity = make_entity(&pool, None, EntityKind::Service, "ext-trans", None).await;
+    let read_id = action_id_by_name(&pool, "read").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("ctc-{}", &app_id.to_string()[..8]);
+    let ra_id = deterministic_role_assignment_id(Some(tenant_id), "svc_member");
+
+    let mut spec_v1 = sample_spec(app_id, Some(tenant_id), &app_key);
+    spec_v1["role_assignments"] = json!([
+        {
+            "key": "svc_member",
+            "subject_kind": "entity",
+            "subject_id": svc_mid.id,
+            "role": "member"
+        }
+    ]);
+    let apply_v1 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_v1 } }),
+        ))
+        .await;
+    assert!(apply_v1.errors.is_empty(), "{:?}", apply_v1.errors);
+
+    // Build A -> X -> P -> Y -> P2 (ext_grp -> ext_entity) where no retained AppSpec block is affected.
+    let create_x = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreatePermissionBlockInput!) {
+                createPermissionBlock(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "scopeMode": "object",
+                    "objectId": ra_id,
+                    "effect": "allow",
+                    "actionIds": [read_id]
+                }
+            }),
+        ))
+        .await;
+    assert!(create_x.errors.is_empty(), "{:?}", create_x.errors);
+    let x_id: Uuid = create_x.data.into_json().unwrap()["createPermissionBlock"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let create_p = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateDirectPolicyInput!) {
+                createDirectPolicy(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "subjectKind": "entity",
+                    "subjectId": svc_mid.id,
+                    "permissionBlockId": x_id
+                }
+            }),
+        ))
+        .await;
+    assert!(create_p.errors.is_empty(), "{:?}", create_p.errors);
+    let p_id: Uuid = create_p.data.into_json().unwrap()["createDirectPolicy"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let create_y = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreatePermissionBlockInput!) {
+                createPermissionBlock(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "scopeMode": "object",
+                    "objectId": p_id,
+                    "effect": "allow",
+                    "actionIds": [read_id]
+                }
+            }),
+        ))
+        .await;
+    assert!(create_y.errors.is_empty(), "{:?}", create_y.errors);
+    let y_id: Uuid = create_y.data.into_json().unwrap()["createPermissionBlock"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let ext_grp_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateGroupInput!) { createGroup(input: $input) { id } }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "groupType": "principal",
+                    "name": format!("pg-trans-{app_key}")
+                }
+            }),
+        ))
+        .await;
+    assert!(ext_grp_resp.errors.is_empty(), "{:?}", ext_grp_resp.errors);
+    let ext_grp_id: Uuid = ext_grp_resp.data.into_json().unwrap()["createGroup"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let add_member = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($gid: ID!, $eid: ID!) {
+                addGroupMember(groupId: $gid, entityId: $eid)
+            }"#,
+            json!({ "gid": ext_grp_id, "eid": ext_entity.id }),
+        ))
+        .await;
+    assert!(add_member.errors.is_empty(), "{:?}", add_member.errors);
+
+    let create_p2 = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateDirectPolicyInput!) {
+                createDirectPolicy(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "subjectKind": "group",
+                    "subjectId": ext_grp_id,
+                    "permissionBlockId": y_id
+                }
+            }),
+        ))
+        .await;
+    assert!(create_p2.errors.is_empty(), "{:?}", create_p2.errors);
+
+    // Spec v2 removes `svc_member` (A).
+    let mut spec_v2 = spec_v1.clone();
+    spec_v2["role_assignments"] = json!([]);
+
+    let collected_keys: HashSet<String> = collect_grants_cache_keys_for_spec(&pool, &spec_v2)
+        .await
+        .expect("collect grants cache keys")
+        .into_iter()
+        .collect();
+    assert!(
+        collected_keys.contains(&atom::cache::keys::grants(ext_entity.id)),
+        "missing grants cache key for transitive recipient {} in {:?}",
+        ext_entity.id,
+        collected_keys
+    );
+
+    if let Some(cache) = cache {
+        let check_p = |subject_id: Uuid| {
+            let schema = &schema;
+            let cache = cache.clone();
+            async move {
+                let resp = schema
+                    .execute(gql_with_cache(
+                        common::admin_id(),
+                        Some(cache),
+                        r#"mutation($input: AuthzCheckInput!) {
+                            authzCheck(input: $input) { allowed }
+                        }"#,
+                        json!({
+                            "input": {
+                                "subjectId": subject_id,
+                                "action": "read",
+                                "objectKind": "policy",
+                                "objectId": p_id
+                            }
+                        }),
+                    ))
+                    .await;
+                assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+                resp.data.into_json().unwrap()["authzCheck"]["allowed"]
+                    .as_bool()
+                    .unwrap()
+            }
+        };
+
+        assert!(check_p(ext_entity.id).await);
+
+        let apply_v2 = schema
+            .execute(gql(
+                common::admin_id(),
+                APPLY_MUT,
+                json!({
+                    "input": {
+                        "requestId": Uuid::new_v4(),
+                        "spec": spec_v2,
+                        "expectedRevision": 1,
+                        "allowDestructive": true
+                    }
+                }),
+            ))
+            .await;
+        assert!(apply_v2.errors.is_empty(), "{:?}", apply_v2.errors);
+
+        assert!(!check_p(ext_entity.id).await);
+    }
+}

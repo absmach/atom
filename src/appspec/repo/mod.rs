@@ -478,19 +478,56 @@ pub(super) async fn collect_group_member_entity_ids_in_tx(
     }
 }
 
-pub(super) async fn collect_permission_block_ids_by_object_ids_in_tx(
+pub(super) async fn collect_cascade_permission_blocks_in_tx(
     tx: &mut DbTransaction<'_>,
     object_ids: &[Uuid],
+    group_ids: &[Uuid],
 ) -> Result<Vec<Uuid>, AppError> {
-    if object_ids.is_empty() {
+    if object_ids.is_empty() && group_ids.is_empty() {
         return Ok(Vec::new());
     }
     match tx {
         DbTransaction::Postgres(conn) => {
-            postgres::collect_permission_block_ids_by_object_ids(conn, object_ids).await
+            postgres::collect_cascade_permission_blocks(conn, object_ids, group_ids).await
         }
         DbTransaction::Sqlite(conn) => {
-            sqlite::collect_permission_block_ids_by_object_ids(conn, object_ids).await
+            sqlite::collect_cascade_permission_blocks(conn, object_ids, group_ids).await
+        }
+    }
+}
+
+pub(super) async fn collect_cascade_direct_policies_in_tx(
+    tx: &mut DbTransaction<'_>,
+    block_ids: &[Uuid],
+    subject_ids: &[Uuid],
+) -> Result<Vec<Uuid>, AppError> {
+    if block_ids.is_empty() && subject_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::collect_cascade_direct_policies(conn, block_ids, subject_ids).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::collect_cascade_direct_policies(conn, block_ids, subject_ids).await
+        }
+    }
+}
+
+pub(super) async fn collect_cascade_role_assignments_in_tx(
+    tx: &mut DbTransaction<'_>,
+    role_ids: &[Uuid],
+    subject_ids: &[Uuid],
+) -> Result<Vec<Uuid>, AppError> {
+    if role_ids.is_empty() && subject_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::collect_cascade_role_assignments(conn, role_ids, subject_ids).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::collect_cascade_role_assignments(conn, role_ids, subject_ids).await
         }
     }
 }

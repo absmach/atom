@@ -490,6 +490,11 @@ async fn collect_grants_cache_keys_in_tx(
         .iter()
         .map(|g| g.resolved_id(tenant_id))
         .collect();
+    let desired_block_ids: HashSet<Uuid> = spec
+        .permission_blocks
+        .iter()
+        .map(|b| b.resolved_id(tenant_id))
+        .collect();
     let desired_role_ids: HashSet<Uuid> = spec
         .roles
         .iter()
@@ -506,49 +511,52 @@ async fn collect_grants_cache_keys_in_tx(
         .map(|ep| ep.resolved_id(tenant_id))
         .collect();
 
-    let mut removed_object_ids = Vec::new();
-    removed_object_ids.extend(
-        prev_manifest
-            .api_endpoint_ids
-            .iter()
-            .copied()
-            .filter(|id| !desired_endpoint_ids.contains(id)),
-    );
-    removed_object_ids.extend(
-        prev_manifest
-            .role_ids
-            .iter()
-            .copied()
-            .filter(|id| !desired_role_ids.contains(id)),
-    );
-    removed_object_ids.extend(
-        prev_manifest
-            .object_group_ids
-            .iter()
-            .copied()
-            .filter(|id| !desired_group_ids.contains(id)),
-    );
-    removed_object_ids.extend(
-        prev_manifest
-            .role_assignment_ids
-            .iter()
-            .copied()
-            .filter(|id| !desired_assignment_ids.contains(id)),
-    );
-    removed_object_ids.sort_unstable();
-    removed_object_ids.dedup();
+    let removed_endpoint_ids: Vec<Uuid> = prev_manifest
+        .api_endpoint_ids
+        .iter()
+        .copied()
+        .filter(|id| !desired_endpoint_ids.contains(id))
+        .collect();
+    let removed_role_ids: Vec<Uuid> = prev_manifest
+        .role_ids
+        .iter()
+        .copied()
+        .filter(|id| !desired_role_ids.contains(id))
+        .collect();
+    let removed_group_ids: Vec<Uuid> = prev_manifest
+        .object_group_ids
+        .iter()
+        .copied()
+        .filter(|id| !desired_group_ids.contains(id))
+        .collect();
+    let removed_block_ids: Vec<Uuid> = prev_manifest
+        .permission_block_ids
+        .iter()
+        .copied()
+        .filter(|id| !desired_block_ids.contains(id))
+        .collect();
+    let removed_assignment_ids: Vec<Uuid> = prev_manifest
+        .role_assignment_ids
+        .iter()
+        .copied()
+        .filter(|id| !desired_assignment_ids.contains(id))
+        .collect();
+
+    let closure = expand_deletion_closure_in_tx(
+        tx,
+        DeletionSeeds {
+            endpoint_ids: removed_endpoint_ids,
+            role_ids: removed_role_ids,
+            group_ids: removed_group_ids,
+            block_ids: removed_block_ids,
+            assignment_ids: removed_assignment_ids,
+        },
+    )
+    .await?;
 
     let mut affected_block_ids = prev_manifest.permission_block_ids.clone();
-    affected_block_ids.extend(
-        spec.permission_blocks
-            .iter()
-            .map(|b| b.resolved_id(tenant_id)),
-    );
-    if !removed_object_ids.is_empty() {
-        affected_block_ids.extend(
-            repo::collect_permission_block_ids_by_object_ids_in_tx(tx, &removed_object_ids).await?,
-        );
-    }
+    affected_block_ids.extend(desired_block_ids.iter().copied());
+    affected_block_ids.extend(closure.block_ids);
     affected_block_ids.sort_unstable();
     affected_block_ids.dedup();
 
@@ -559,6 +567,7 @@ async fn collect_grants_cache_keys_in_tx(
 
     let mut affected_assignment_ids = prev_manifest.role_assignment_ids.clone();
     affected_assignment_ids.extend(desired_assignment_ids.iter().copied());
+    affected_assignment_ids.extend(closure.assignment_ids);
     affected_assignment_ids.sort_unstable();
     affected_assignment_ids.dedup();
 
@@ -594,6 +603,218 @@ async fn collect_grants_cache_keys_in_tx(
         .into_iter()
         .map(crate::cache::keys::grants)
         .collect())
+}
+
+#[derive(Debug, Default)]
+struct DeletionSeeds {
+    endpoint_ids: Vec<Uuid>,
+    role_ids: Vec<Uuid>,
+    group_ids: Vec<Uuid>,
+    block_ids: Vec<Uuid>,
+    assignment_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Default)]
+struct DeletionClosure {
+    block_ids: HashSet<Uuid>,
+    assignment_ids: HashSet<Uuid>,
+    direct_policy_ids: HashSet<Uuid>,
+}
+
+async fn expand_deletion_closure_in_tx(
+    tx: &mut DbTransaction<'_>,
+    seeds: DeletionSeeds,
+) -> Result<DeletionClosure, AppError> {
+    let mut closure = DeletionClosure::default();
+    let mut seen_target_ids = HashSet::new();
+    let mut frontier_target_ids = Vec::new();
+    let mut frontier_subject_ids = Vec::new();
+    let mut frontier_role_ids = seeds.role_ids;
+    let mut frontier_group_ids = seeds.group_ids;
+    let mut frontier_block_ids = Vec::new();
+
+    for id in seeds.endpoint_ids {
+        if seen_target_ids.insert(id) {
+            frontier_target_ids.push(id);
+        }
+        frontier_subject_ids.push(id);
+    }
+    for &id in &frontier_role_ids {
+        if seen_target_ids.insert(id) {
+            frontier_target_ids.push(id);
+        }
+        frontier_subject_ids.push(id);
+    }
+    for &id in &frontier_group_ids {
+        if seen_target_ids.insert(id) {
+            frontier_target_ids.push(id);
+        }
+        frontier_subject_ids.push(id);
+    }
+    for id in seeds.block_ids {
+        if closure.block_ids.insert(id) {
+            frontier_block_ids.push(id);
+        }
+    }
+    for id in seeds.assignment_ids {
+        closure.assignment_ids.insert(id);
+        if seen_target_ids.insert(id) {
+            frontier_target_ids.push(id);
+        }
+    }
+
+    frontier_target_ids.sort_unstable();
+    frontier_target_ids.dedup();
+    frontier_subject_ids.sort_unstable();
+    frontier_subject_ids.dedup();
+    frontier_role_ids.sort_unstable();
+    frontier_role_ids.dedup();
+    frontier_group_ids.sort_unstable();
+    frontier_group_ids.dedup();
+    frontier_block_ids.sort_unstable();
+    frontier_block_ids.dedup();
+
+    while !frontier_target_ids.is_empty()
+        || !frontier_group_ids.is_empty()
+        || !frontier_role_ids.is_empty()
+        || !frontier_subject_ids.is_empty()
+        || !frontier_block_ids.is_empty()
+    {
+        if !frontier_target_ids.is_empty() || !frontier_group_ids.is_empty() {
+            for bid in repo::collect_cascade_permission_blocks_in_tx(
+                tx,
+                &frontier_target_ids,
+                &frontier_group_ids,
+            )
+            .await?
+            {
+                if closure.block_ids.insert(bid) {
+                    frontier_block_ids.push(bid);
+                }
+            }
+        }
+
+        let mut next_target_ids = Vec::new();
+        if !frontier_role_ids.is_empty() || !frontier_subject_ids.is_empty() {
+            for raid in repo::collect_cascade_role_assignments_in_tx(
+                tx,
+                &frontier_role_ids,
+                &frontier_subject_ids,
+            )
+            .await?
+            {
+                if closure.assignment_ids.insert(raid) && seen_target_ids.insert(raid) {
+                    next_target_ids.push(raid);
+                }
+            }
+        }
+
+        frontier_block_ids.sort_unstable();
+        frontier_block_ids.dedup();
+        if !frontier_block_ids.is_empty() || !frontier_subject_ids.is_empty() {
+            for dpid in repo::collect_cascade_direct_policies_in_tx(
+                tx,
+                &frontier_block_ids,
+                &frontier_subject_ids,
+            )
+            .await?
+            {
+                if closure.direct_policy_ids.insert(dpid) && seen_target_ids.insert(dpid) {
+                    next_target_ids.push(dpid);
+                }
+            }
+        }
+
+        next_target_ids.sort_unstable();
+        next_target_ids.dedup();
+        frontier_target_ids = next_target_ids;
+        frontier_block_ids.clear();
+        frontier_group_ids.clear();
+        frontier_role_ids.clear();
+        frontier_subject_ids.clear();
+    }
+
+    Ok(closure)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_transitive_cascade_blocked(
+    items: &mut Vec<PlanDiffItem>,
+    resource_kind: &str,
+    key: &str,
+    target_id: Uuid,
+    closure: &DeletionClosure,
+    desired_retained_block_ids: &HashSet<Uuid>,
+    desired_assignment_ids: &HashSet<Uuid>,
+    exclude_assignment_id: Option<Uuid>,
+) -> bool {
+    let mut conflicting_block_ids: Vec<Uuid> = closure
+        .block_ids
+        .iter()
+        .copied()
+        .filter(|bid| desired_retained_block_ids.contains(bid))
+        .collect();
+    conflicting_block_ids.sort_unstable();
+
+    let mut conflicting_assignment_ids: Vec<Uuid> = closure
+        .assignment_ids
+        .iter()
+        .copied()
+        .filter(|raid| {
+            Some(*raid) != exclude_assignment_id && desired_assignment_ids.contains(raid)
+        })
+        .collect();
+    conflicting_assignment_ids.sort_unstable();
+
+    if conflicting_block_ids.is_empty() && conflicting_assignment_ids.is_empty() {
+        return false;
+    }
+
+    let mut sample_ids: Vec<Uuid> = conflicting_block_ids
+        .iter()
+        .chain(conflicting_assignment_ids.iter())
+        .copied()
+        .collect();
+    let total_conflicts = sample_ids.len() as i64;
+    sample_ids.truncate(5);
+
+    let mut targets_desc = Vec::new();
+    if !conflicting_block_ids.is_empty() {
+        let list = conflicting_block_ids
+            .iter()
+            .take(3)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        targets_desc.push(format!("retained permission_block(s) [{list}]"));
+    }
+    if !conflicting_assignment_ids.is_empty() {
+        let list = conflicting_assignment_ids
+            .iter()
+            .take(3)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        targets_desc.push(format!("retained role_assignment(s) [{list}]"));
+    }
+    let targets_joined = targets_desc.join(" and ");
+
+    let mut item = blocked_item(
+        resource_kind,
+        key,
+        Some(target_id),
+        None,
+        format!(
+            "cannot remove {resource_kind} '{key}': policy deletion cascade would delete {targets_joined}"
+        ),
+        format!(
+            "removing {resource_kind} '{key}' would transitively delete {targets_joined} via policy deletion cascades"
+        ),
+    );
+    item.affected_count = Some(total_conflicts);
+    item.sample_ids = sample_ids;
+    items.push(item);
+    true
 }
 
 fn sha256_canonical(value: &Value) -> Result<String, AppError> {
@@ -2956,6 +3177,19 @@ async fn execute_plan_in_tx(
         .filter(|b| b.scope.mode == ScopeMode::Object)
         .filter_map(|b| b.scope.object_id)
         .collect();
+    let mut desired_retained_block_ids = desired_block_ids.clone();
+    for role in &spec.roles {
+        for block_ref in &role.permission_blocks {
+            let trimmed = block_ref.trim();
+            if let Some(bid) = resolved_block_ids
+                .get(trimmed)
+                .copied()
+                .or_else(|| Uuid::parse_str(trimmed).ok())
+            {
+                desired_retained_block_ids.insert(bid);
+            }
+        }
+    }
     plan_and_stage_removals(
         tx,
         tenant_id,
@@ -2964,6 +3198,7 @@ async fn execute_plan_in_tx(
         &desired_assignment_ids,
         &desired_role_ids,
         &desired_block_ids,
+        &desired_retained_block_ids,
         &desired_group_ids,
         &desired_profile_ids,
         &desired_action_ids,
@@ -3057,6 +3292,7 @@ async fn plan_and_stage_removals(
     desired_assignment_ids: &HashSet<Uuid>,
     desired_role_ids: &HashSet<Uuid>,
     desired_block_ids: &HashSet<Uuid>,
+    desired_retained_block_ids: &HashSet<Uuid>,
     desired_group_ids: &HashSet<Uuid>,
     desired_profile_ids: &HashSet<Uuid>,
     desired_action_ids: &HashSet<Uuid>,
@@ -3097,6 +3333,26 @@ async fn plan_and_stage_removals(
                 ),
                 "remove or retarget the object-scoped permission_block referencing this api_endpoint",
             ));
+            continue;
+        }
+        let closure = expand_deletion_closure_in_tx(
+            tx,
+            DeletionSeeds {
+                endpoint_ids: vec![id],
+                ..Default::default()
+            },
+        )
+        .await?;
+        if push_transitive_cascade_blocked(
+            items,
+            "api_endpoint",
+            &row.key,
+            id,
+            &closure,
+            desired_retained_block_ids,
+            desired_assignment_ids,
+            None,
+        ) {
             continue;
         }
         if !allow_destructive {
@@ -3155,6 +3411,26 @@ async fn plan_and_stage_removals(
                 ),
                 "remove any permission_block targeting this role_assignment before removing it",
             ));
+            continue;
+        }
+        let closure = expand_deletion_closure_in_tx(
+            tx,
+            DeletionSeeds {
+                assignment_ids: vec![id],
+                ..Default::default()
+            },
+        )
+        .await?;
+        if push_transitive_cascade_blocked(
+            items,
+            "role_assignment",
+            &id.to_string(),
+            id,
+            &closure,
+            desired_retained_block_ids,
+            desired_assignment_ids,
+            Some(id),
+        ) {
             continue;
         }
         if !allow_destructive {
@@ -3286,6 +3562,26 @@ async fn plan_and_stage_removals(
             ));
             continue;
         }
+        let closure = expand_deletion_closure_in_tx(
+            tx,
+            DeletionSeeds {
+                role_ids: vec![role_id],
+                ..Default::default()
+            },
+        )
+        .await?;
+        if push_transitive_cascade_blocked(
+            items,
+            "role",
+            &row.name,
+            role_id,
+            &closure,
+            desired_retained_block_ids,
+            desired_assignment_ids,
+            None,
+        ) {
+            continue;
+        }
         if !allow_destructive {
             items.push(blocked_item(
                 "role",
@@ -3346,6 +3642,26 @@ async fn plan_and_stage_removals(
                 format!("cannot remove permission_block {block_id}: still referenced"),
                 "permission_block is still linked to a role or direct policy",
             ));
+            continue;
+        }
+        let closure = expand_deletion_closure_in_tx(
+            tx,
+            DeletionSeeds {
+                block_ids: vec![block_id],
+                ..Default::default()
+            },
+        )
+        .await?;
+        if push_transitive_cascade_blocked(
+            items,
+            "permission_block",
+            &block_id.to_string(),
+            block_id,
+            &closure,
+            desired_retained_block_ids,
+            desired_assignment_ids,
+            None,
+        ) {
             continue;
         }
         if !allow_destructive {
@@ -3429,6 +3745,26 @@ async fn plan_and_stage_removals(
                 ),
                 "object_group still has members, child groups, or permission blocks",
             ));
+            continue;
+        }
+        let closure = expand_deletion_closure_in_tx(
+            tx,
+            DeletionSeeds {
+                group_ids: vec![group_id],
+                ..Default::default()
+            },
+        )
+        .await?;
+        if push_transitive_cascade_blocked(
+            items,
+            "object_group",
+            &row.name,
+            group_id,
+            &closure,
+            desired_retained_block_ids,
+            desired_assignment_ids,
+            None,
+        ) {
             continue;
         }
         if !allow_destructive {
