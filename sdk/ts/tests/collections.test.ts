@@ -174,8 +174,14 @@ describe("CollectionClient & ResourcesClient", () => {
 
     await invoices.update("res-2", {
       alias: null,
+      profileId: "prof-2",
+      profileVersionId: "ver-2",
     });
-    expect(capturedCalls[4]?.variables.input).toEqual({ alias: null });
+    expect(capturedCalls[4]?.variables.input).toEqual({
+      alias: null,
+      profileId: "prof-2",
+      profileVersionId: "ver-2",
+    });
 
     expect(await invoices.delete("res-2")).toBe(true);
   });

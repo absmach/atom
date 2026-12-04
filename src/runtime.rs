@@ -15,8 +15,11 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
-    audit, bootstrap, cache, callout, certs, cli, config, db, events, grpc, http_server, identity,
-    keys, metrics, purge, routes,
+    appspec::{self, ApplyAppSpecInput, PlanAppSpecInput},
+    audit,
+    auth::AuthContext,
+    bootstrap, cache, callout, certs, cli, config, db, events, grpc, http_server, identity, keys,
+    metrics, purge, routes,
     state::{self, AppState, GrpcRuntimeStatus},
 };
 
@@ -508,7 +511,8 @@ pub async fn run_migrate(
     db_pool: &config::DbPoolConfig,
     lock_wait: Duration,
 ) -> anyhow::Result<()> {
-    let db = db::Database::connect_with_options(database_url, db_pool, "migrate", lock_wait).await?;
+    let db =
+        db::Database::connect_with_options(database_url, db_pool, "migrate", lock_wait).await?;
     log_database_connected(database_url, &db);
     let result = async {
         db.run_migrations().await?;
@@ -531,13 +535,9 @@ pub async fn run_bootstrap(
     if let Some(path) = file_override {
         cfg.bootstrap_file = Some(path.to_string_lossy().into_owned());
     }
-    let db = db::Database::connect_with_options(
-        &cfg.database_url,
-        &cfg.db_pool,
-        "bootstrap",
-        lock_wait,
-    )
-    .await?;
+    let db =
+        db::Database::connect_with_options(&cfg.database_url, &cfg.db_pool, "bootstrap", lock_wait)
+            .await?;
     log_database_connected(&cfg.database_url, &db);
     let result = async {
         let bootstrap_cfg = match cfg.bootstrap_file.as_deref() {
@@ -563,9 +563,8 @@ pub async fn run_job(
     lock_wait: Duration,
 ) -> anyhow::Result<serde_json::Value> {
     let role = format!("job:{}", kind.as_str());
-    let db =
-        db::Database::connect_with_options(&cfg.database_url, &cfg.db_pool, &role, lock_wait)
-            .await?;
+    let db = db::Database::connect_with_options(&cfg.database_url, &cfg.db_pool, &role, lock_wait)
+        .await?;
     let result = async {
         let summary = match kind {
             cli::JobKind::AuditRetention => {
@@ -769,44 +768,173 @@ pub async fn run_sqlite_verify_restore(file: &Path) -> anyhow::Result<db::Sqlite
     db::verify_sqlite_backup(file).await
 }
 
-/// Stage 1 AppSpec CLI adapter: validates capability metadata and spec syntax.
-/// Stage 2 wires `get`/`plan`/`apply` directly to `crate::appspec` after
-/// rebasing onto post-M3 `main`.
+/// Output from `atom appspec ...`, allowing `plan` to emit structured JSON
+/// diff output before exiting non-zero on incompatibility or revision conflict.
+#[derive(Debug, Clone)]
+pub struct AppspecCliOutcome {
+    pub output: serde_json::Value,
+    pub failure: Option<String>,
+}
+
+fn placeholder_active_keys() -> keys::ActiveKeys {
+    keys::ActiveKeys {
+        primary: keys::LoadedKey {
+            kid: "cli-unused".into(),
+            public_key_pem: String::new(),
+            private_key_pem: String::new(),
+            x_b64: String::new(),
+            y_b64: String::new(),
+        },
+        standby: None,
+    }
+}
+
+/// Executes `atom appspec <capabilities|get|plan|apply>` directly against
+/// `crate::appspec`, honoring SQLite single-owner locking (`--lock-wait-secs`)
+/// and truncating the SQLite WAL after `apply`.
 pub async fn run_appspec_cli(
     cfg: config::Config,
     cmd: cli::AppspecCommand,
-) -> anyhow::Result<serde_json::Value> {
+) -> anyhow::Result<AppspecCliOutcome> {
     match cmd {
-        cli::AppspecCommand::Capabilities { .. } => Ok(serde_json::json!({
-            "schema_version": 1,
-            "kernel_version": "1.0",
-            "object_coordination_version": 1,
-            "configured_oidc_providers": cfg
-                .oidc_providers
-                .iter()
-                .map(|p| p.name.clone())
-                .collect::<Vec<_>>(),
-            "smtp_configured": cfg.smtp.is_some(),
-            "file_storage_enabled": cfg.storage.backend.is_some(),
-            "events_enabled": cfg.events.enabled(),
-            "stage": "stage1_pre_appspec_rebase",
-        })),
-        cli::AppspecCommand::Get { .. } => {
-            anyhow::bail!(
-                "atom appspec get requires the AppSpec v1 engine (wired in Stage 2 after feat/appspec-v1 rebase)"
+        cli::AppspecCommand::Capabilities { .. } => Ok(AppspecCliOutcome {
+            output: serde_json::to_value(appspec::capabilities(&cfg))?,
+            failure: None,
+        }),
+        cli::AppspecCommand::Get {
+            tenant_id,
+            app_id,
+            lock_wait_secs,
+            ..
+        } => {
+            let db = db::Database::connect_with_options(
+                &cfg.database_url,
+                &cfg.db_pool,
+                "appspec-get",
+                Duration::from_secs(lock_wait_secs),
             )
+            .await?;
+            let auth = AuthContext {
+                entity_id: cfg.admin_entity_id,
+                tenant_id,
+                ..Default::default()
+            };
+            let state = AppState::new(db.clone(), cfg, placeholder_active_keys(), None);
+            let result = appspec::get_appspec(&state, &auth, tenant_id, app_id).await;
+            db.close().await;
+            let found = result?;
+            Ok(AppspecCliOutcome {
+                output: serde_json::to_value(&found)?,
+                failure: None,
+            })
         }
-        cli::AppspecCommand::Plan { file, .. } => {
-            let _parsed = read_and_parse_spec_file(&file).await?;
-            anyhow::bail!(
-                "atom appspec plan requires the AppSpec v1 engine (wired in Stage 2 after feat/appspec-v1 rebase)"
+        cli::AppspecCommand::Plan {
+            file,
+            tenant_id,
+            expected_revision,
+            allow_destructive,
+            actor_id,
+            lock_wait_secs,
+            ..
+        } => {
+            let spec = read_and_parse_spec_file(&file).await?;
+            let db = db::Database::connect_with_options(
+                &cfg.database_url,
+                &cfg.db_pool,
+                "appspec-plan",
+                Duration::from_secs(lock_wait_secs),
             )
+            .await?;
+            let auth = AuthContext {
+                entity_id: actor_id.unwrap_or(cfg.admin_entity_id),
+                tenant_id,
+                ..Default::default()
+            };
+            let state = AppState::new(db.clone(), cfg, placeholder_active_keys(), None);
+            let result = appspec::plan_appspec(
+                &state,
+                &auth,
+                PlanAppSpecInput {
+                    spec,
+                    expected_revision,
+                    allow_destructive,
+                },
+            )
+            .await;
+            db.close().await;
+            let plan = result?;
+            let failure = if !plan.compatible {
+                Some(format!(
+                    "AppSpec plan reported {} incompatible item(s)",
+                    plan.blocked
+                ))
+            } else if !plan.revision_matches {
+                Some(format!(
+                    "AppSpec plan revision mismatch (current revision is {})",
+                    plan.current_revision
+                ))
+            } else {
+                None
+            };
+            Ok(AppspecCliOutcome {
+                output: serde_json::to_value(&plan)?,
+                failure,
+            })
         }
-        cli::AppspecCommand::Apply { file, .. } => {
-            let _parsed = read_and_parse_spec_file(&file).await?;
-            anyhow::bail!(
-                "atom appspec apply requires the AppSpec v1 engine (wired in Stage 2 after feat/appspec-v1 rebase)"
+        cli::AppspecCommand::Apply {
+            file,
+            tenant_id,
+            expected_revision,
+            request_id,
+            allow_destructive,
+            actor_id,
+            lock_wait_secs,
+            ..
+        } => {
+            let spec = read_and_parse_spec_file(&file).await?;
+            let db = db::Database::connect_with_options(
+                &cfg.database_url,
+                &cfg.db_pool,
+                "appspec-apply",
+                Duration::from_secs(lock_wait_secs),
             )
+            .await?;
+            let cache = match init_cache(&cfg.cache).await {
+                Ok(cache) => cache,
+                Err(err) => {
+                    db.close().await;
+                    return Err(err);
+                }
+            };
+            let auth = AuthContext {
+                entity_id: actor_id.unwrap_or(cfg.admin_entity_id),
+                tenant_id,
+                ..Default::default()
+            };
+            let state = AppState::new(db.clone(), cfg, placeholder_active_keys(), cache);
+            let result = appspec::apply_appspec(
+                &state,
+                &auth,
+                ApplyAppSpecInput {
+                    request_id: request_id.unwrap_or_else(Uuid::new_v4),
+                    spec,
+                    expected_revision,
+                    allow_destructive,
+                },
+            )
+            .await;
+            let checkpoint_res = if result.is_ok() {
+                db.checkpoint_sqlite_truncate().await
+            } else {
+                Ok(())
+            };
+            db.close().await;
+            let applied = result?;
+            checkpoint_res?;
+            Ok(AppspecCliOutcome {
+                output: serde_json::to_value(&applied)?,
+                failure: None,
+            })
         }
     }
 }
@@ -827,7 +955,10 @@ async fn read_and_parse_spec_file(path: &Path) -> anyhow::Result<serde_json::Val
             .with_context(|| format!("invalid YAML AppSpec in {}", path.display()))?
     };
     if !parsed.is_object() {
-        anyhow::bail!("AppSpec file {} must contain a YAML/JSON object", path.display());
+        anyhow::bail!(
+            "AppSpec file {} must contain a YAML/JSON object",
+            path.display()
+        );
     }
     Ok(parsed)
 }
@@ -840,7 +971,10 @@ fn append_path_suffix(base: &Path, suffix: &str) -> PathBuf {
 
 fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
     if !src.is_dir() {
-        anyhow::bail!("blobs directory {} does not exist or is not a directory", src.display());
+        anyhow::bail!(
+            "blobs directory {} does not exist or is not a directory",
+            src.display()
+        );
     }
     if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;

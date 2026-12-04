@@ -194,7 +194,10 @@ impl SingleOwnerLock {
 fn read_lock_owner_info(file: &mut File) -> Option<LockOwnerInfo> {
     file.seek(SeekFrom::Start(0)).ok()?;
     let mut raw = Vec::new();
-    file.by_ref().take(4096).read_to_end(&mut raw).ok()?;
+    std::io::Read::by_ref(file)
+        .take(4096)
+        .read_to_end(&mut raw)
+        .ok()?;
     if raw.is_empty() {
         return None;
     }
@@ -318,10 +321,9 @@ impl SqliteDb {
         if matches!(self.location, SqliteLocation::Memory) {
             anyhow::bail!("cannot back up an in-memory SQLite database");
         }
-        let file_name = dest
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| anyhow::anyhow!("backup destination must have a valid UTF-8 filename"))?;
+        let file_name = dest.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+            anyhow::anyhow!("backup destination must have a valid UTF-8 filename")
+        })?;
 
         self.checkpoint_truncate().await?;
 
@@ -348,18 +350,17 @@ impl SqliteDb {
             return Err(err.into());
         }
 
-        let migration_count: i64 = match sqlx::query_scalar(
-            "SELECT COUNT(*) FROM _sqlx_migrations WHERE success = TRUE",
-        )
-        .fetch_one(&self.pool)
-        .await
-        {
-            Ok(count) => count,
-            Err(err) => {
-                let _ = tokio::fs::remove_file(&stage_path).await;
-                return Err(err.into());
-            }
-        };
+        let migration_count: i64 =
+            match sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations WHERE success = TRUE")
+                .fetch_one(&self.pool)
+                .await
+            {
+                Ok(count) => count,
+                Err(err) => {
+                    let _ = tokio::fs::remove_file(&stage_path).await;
+                    return Err(err.into());
+                }
+            };
 
         let stage_for_hash = stage_path.clone();
         let (sha256, size_bytes) = match tokio::task::spawn_blocking(move || {
@@ -474,7 +475,9 @@ pub async fn verify_backup(backup_path: &Path) -> anyhow::Result<SqliteVerifyRep
     }
     if failed_migrations != 0 {
         pool.close().await;
-        anyhow::bail!("SQLite backup has {failed_migrations} failed migration(s) in _sqlx_migrations");
+        anyhow::bail!(
+            "SQLite backup has {failed_migrations} failed migration(s) in _sqlx_migrations"
+        );
     }
 
     let entity_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entities")
@@ -644,7 +647,10 @@ mod tests {
             .to_string();
         assert!(err.contains("already owns this SQLite database"), "{err}");
         assert!(err.contains("role=serve"), "{err}");
-        assert!(err.contains(&format!("pid={}", std::process::id())), "{err}");
+        assert!(
+            err.contains(&format!("pid={}", std::process::id())),
+            "{err}"
+        );
 
         let handle = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));

@@ -84,5 +84,7 @@ export interface UpdateResourceInput<
    * Omit (`undefined`) to leave unchanged, or pass `null` to clear.
    */
   alias?: string | null | undefined;
+  profileId?: string | null | undefined;
+  profileVersionId?: string | null | undefined;
   attributes?: TAttrs | undefined;
 }

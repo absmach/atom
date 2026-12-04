@@ -101,6 +101,7 @@ print(uuid.uuid4())
 PY
 )"
 export ATOM_QUAL_TENANT_ID="$TENANT_ID"
+export ATOM_QUAL_ADMIN_SECRET="$ADMIN_SECRET"
 
 cat >"$WORKDIR/bootstrap.yaml" <<EOF
 tenants:
@@ -153,7 +154,7 @@ permission_blocks:
       tenant_id: ${TENANT_ID}
       object_kind: resource
       object_type: resource:tasks
-    actions: [read, update, delete, task.complete]
+    actions: [read, write, manage, delete, task.complete]
     effect: allow
 roles:
   - key: member
@@ -223,7 +224,7 @@ cat >"$WORKDIR/spec-v2.json" <<EOF
         "object_kind": "resource",
         "object_type": "resource:tasks"
       },
-      "actions": ["read", "update", "delete", "task.complete"],
+      "actions": ["read", "write", "manage", "delete", "task.complete"],
       "effect": "allow"
     }
   ],

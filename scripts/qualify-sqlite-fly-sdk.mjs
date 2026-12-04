@@ -30,6 +30,7 @@ async function runPhase1() {
   const email = `qual-${crypto.randomUUID()}@example.test`;
   const password = "Qual-User-Password-42!";
   const tenantId = process.env.ATOM_QUAL_TENANT_ID || null;
+  const adminSecret = process.env.ATOM_QUAL_ADMIN_SECRET || "";
 
   const client = new AtomClient({ baseUrl });
   const signup = await client.auth.signup({
@@ -38,6 +39,21 @@ async function runPhase1() {
     password,
   });
   assert.ok(signup.entityId, "signup must return entityId");
+
+  const adminClient = new AtomClient({ baseUrl });
+  if (adminSecret) {
+    await adminClient.auth.login({
+      identifier: "00000000-0000-0000-0000-000000000001",
+      secret: adminSecret,
+    });
+    if (tenantId) {
+      await adminClient.transport.graphql({
+        query:
+          "mutation AddMember($tid: ID!, $eid: ID!) { addTenantMember(tenantId: $tid, entityId: $eid) }",
+        variables: { tid: tenantId, eid: signup.entityId },
+      });
+    }
+  }
 
   const login = await client.auth.login({
     identifier: email,
@@ -86,7 +102,13 @@ async function runPhase1() {
   const fetched = await tasks.get(created.id);
   assert.equal(fetched.id, created.id);
 
-  const updated = await tasks.update(created.id, {
+  // `updateResource` enforces manage at object/tenant scope, exercised via adminClient;
+  // owner-scoped member writes are exercised via `commitObjectChanges` batch below.
+  const adminTasks = adminClient.collection(
+    "tasks",
+    tenantId ? { tenantId } : {},
+  );
+  const updated = await adminTasks.update(created.id, {
     attributes: {
       title: "Initialize SQLite Fly qualification",
       done: false,
@@ -145,18 +167,22 @@ async function runPhase1() {
   );
 
   // File upload + metadata + signed URL + download.
-  const payload = Buffer.from("atom-fly-sqlite-sdk-qualification-blob");
+  const payload = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from("atom-fly-sqlite-sdk-qualification-blob"),
+  ]);
   const expectedSha256 = sha256Hex(payload);
-  const uploaded = await client.files.upload(payload, {
-    name: "qualification-note.txt",
-    contentType: "text/plain",
+  const uploaded = await adminClient.files.upload(payload, {
+    tenantId: tenantId || undefined,
+    name: "qualification-note.png",
+    contentType: "image/png",
   });
   assert.equal(uploaded.sha256, expectedSha256);
 
-  const meta = await client.files.getMetadata(uploaded.id);
+  const meta = await adminClient.files.getMetadata(uploaded.id);
   assert.equal(meta.file?.sha256, expectedSha256);
 
-  const signed = await client.files.createSignedUrl(uploaded.id, 300);
+  const signed = await adminClient.files.createSignedUrl(uploaded.id, 300);
   const parsedSigned = new URL(signed.url);
   const expires = Number(parsedSigned.searchParams.get("expires"));
   const signature = parsedSigned.searchParams.get("signature");

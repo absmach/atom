@@ -27,6 +27,8 @@ export const RESOURCE_FIELDS = `
   revision
   id
   kind
+  profileId
+  profileVersionId
   name
   alias
   tenantId
@@ -339,6 +341,12 @@ export class ResourcesClient {
     if (input.alias !== undefined) {
       // Preserve explicit `null` so `MaybeUndefined<String>` clears the alias.
       gqlInput.alias = input.alias;
+    }
+    if (input.profileId !== undefined) {
+      gqlInput.profileId = input.profileId;
+    }
+    if (input.profileVersionId !== undefined) {
+      gqlInput.profileVersionId = input.profileVersionId;
     }
     if (input.attributes !== undefined) {
       gqlInput.attributes = input.attributes;

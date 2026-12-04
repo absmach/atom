@@ -871,7 +871,13 @@ mod tests {
             Command::Migrate { lock_wait_secs: 10 }
         );
         assert_eq!(
-            parse(&["bootstrap", "--file", "/etc/atom/boot.yaml", "--lock-wait-secs=3"]).unwrap(),
+            parse(&[
+                "bootstrap",
+                "--file",
+                "/etc/atom/boot.yaml",
+                "--lock-wait-secs=3"
+            ])
+            .unwrap(),
             Command::Bootstrap {
                 file: Some(PathBuf::from("/etc/atom/boot.yaml")),
                 lock_wait_secs: 3,
@@ -983,7 +989,14 @@ mod tests {
             })
         );
         assert_eq!(
-            parse(&["sqlite", "verify-restore", "--file", "/backups/snap.db", "--json"]).unwrap(),
+            parse(&[
+                "sqlite",
+                "verify-restore",
+                "--file",
+                "/backups/snap.db",
+                "--json"
+            ])
+            .unwrap(),
             Command::Sqlite(SqliteCommand::VerifyRestore {
                 file: PathBuf::from("/backups/snap.db"),
                 json: true,
@@ -996,8 +1009,14 @@ mod tests {
         assert!(matches!(parse(&["--help"]).unwrap(), Command::Help(_)));
         assert!(matches!(parse(&["-h"]).unwrap(), Command::Help(_)));
         assert!(matches!(parse(&["help"]).unwrap(), Command::Help(_)));
-        assert!(matches!(parse(&["help", "sqlite"]).unwrap(), Command::Help(_)));
-        assert!(matches!(parse(&["sqlite", "--help"]).unwrap(), Command::Help(_)));
+        assert!(matches!(
+            parse(&["help", "sqlite"]).unwrap(),
+            Command::Help(_)
+        ));
+        assert!(matches!(
+            parse(&["sqlite", "--help"]).unwrap(),
+            Command::Help(_)
+        ));
         assert_eq!(parse(&["--version"]).unwrap(), Command::Version);
         assert_eq!(parse(&["-V"]).unwrap(), Command::Version);
     }

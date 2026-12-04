@@ -135,6 +135,9 @@ describe("Repository v1 contract fidelity", () => {
     const selectedResourceFields = RESOURCE_FIELDS.trim()
       .split(/\s+/)
       .filter(Boolean);
+    expect(selectedResourceFields).toContain("profileId");
+    expect(selectedResourceFields).toContain("profileVersionId");
+    expect(selectedResourceFields).toContain("ownerId");
     for (const field of selectedResourceFields) {
       expect(resourceFields.has(field)).toBe(true);
     }
@@ -202,6 +205,8 @@ describe("Repository v1 contract fidelity", () => {
     for (const field of [
       "id",
       "kind",
+      "profileId",
+      "profileVersionId",
       "name",
       "alias",
       "tenantId",
@@ -211,7 +216,13 @@ describe("Repository v1 contract fidelity", () => {
       expect(createResourceInputFields.has(field)).toBe(true);
     }
 
-    for (const field of ["name", "alias", "attributes"]) {
+    for (const field of [
+      "name",
+      "alias",
+      "profileId",
+      "profileVersionId",
+      "attributes",
+    ]) {
       expect(updateResourceInputFields.has(field)).toBe(true);
     }
 
@@ -221,6 +232,9 @@ describe("Repository v1 contract fidelity", () => {
       "id",
       "tenantId",
       "kind",
+      "profileId",
+      "profileVersionId",
+      "ownerId",
       "name",
       "alias",
       "attributes",

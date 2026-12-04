@@ -29,6 +29,11 @@ struct Workspace {
     backups_dir: PathBuf,
     restored_dir: PathBuf,
     bootstrap_file: PathBuf,
+    spec_v1_file: PathBuf,
+    spec_v2_file: PathBuf,
+    spec_bad_file: PathBuf,
+    tenant_id: Uuid,
+    app_id: Uuid,
     kek_b64: String,
     admin_secret: String,
 }
@@ -47,10 +52,164 @@ impl Workspace {
 
         let bootstrap_file = root.join("bootstrap.yaml");
         let tenant_id = Uuid::new_v4();
+        let app_id = Uuid::new_v4();
         std::fs::write(
             &bootstrap_file,
+            format!("tenants:\n  - id: {tenant_id}\n    name: fly-qual\n    alias: fly-qual\n"),
+        )
+        .unwrap();
+
+        let spec_v1_file = root.join("spec-v1.yaml");
+        std::fs::write(
+            &spec_v1_file,
             format!(
-                "tenants:\n  - id: {tenant_id}\n    name: fly-qual\n    alias: fly-qual\n"
+                "\
+schema_version: 1
+app:
+  id: {app_id}
+  key: fly-qual-app
+  name: Fly Qual App
+  environment: production
+  tenant_id: {tenant_id}
+auth:
+  default_member_roles: [member]
+collections:
+  - kind: task
+    display_name: Tasks
+    enforced: true
+    schema:
+      version: 1
+      json_schema:
+        type: object
+        additionalProperties: false
+        required: [title]
+        properties:
+          title: {{ type: string }}
+          status: {{ type: string }}
+permission_blocks:
+  - key: member-task-create
+    scope:
+      mode: object_type
+      tenant_id: {tenant_id}
+      object_kind: resource
+      object_type: resource:task
+    actions: [create]
+    effect: allow
+  - key: member-task-owner
+    scope:
+      mode: owner
+      tenant_id: {tenant_id}
+      object_kind: resource
+      object_type: resource:task
+    actions: [read, write, manage, delete]
+    effect: allow
+roles:
+  - key: member
+    name: member
+    permission_blocks: [member-task-create, member-task-owner]
+"
+            ),
+        )
+        .unwrap();
+
+        let spec_v2_file = root.join("spec-v2.json");
+        std::fs::write(
+            &spec_v2_file,
+            serde_json::to_string_pretty(&json!({
+                "schema_version": 1,
+                "app": {
+                    "id": app_id,
+                    "key": "fly-qual-app",
+                    "name": "Fly Qual App",
+                    "environment": "production",
+                    "tenant_id": tenant_id,
+                },
+                "auth": {
+                    "default_member_roles": ["member"],
+                },
+                "collections": [
+                    {
+                        "kind": "task",
+                        "display_name": "Tasks",
+                        "enforced": true,
+                        "schema": {
+                            "version": 2,
+                            "json_schema": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["title"],
+                                "properties": {
+                                    "title": { "type": "string" },
+                                    "status": { "type": "string" },
+                                    "priority": { "type": "string" }
+                                }
+                            }
+                        }
+                    }
+                ],
+                "permission_blocks": [
+                    {
+                        "key": "member-task-create",
+                        "scope": {
+                            "mode": "object_type",
+                            "tenant_id": tenant_id,
+                            "object_kind": "resource",
+                            "object_type": "resource:task"
+                        },
+                        "actions": ["create"],
+                        "effect": "allow"
+                    },
+                    {
+                        "key": "member-task-owner",
+                        "scope": {
+                            "mode": "owner",
+                            "tenant_id": tenant_id,
+                            "object_kind": "resource",
+                            "object_type": "resource:task"
+                        },
+                        "actions": ["read", "write", "manage", "delete"],
+                        "effect": "allow"
+                    }
+                ],
+                "roles": [
+                    {
+                        "key": "member",
+                        "name": "member",
+                        "permission_blocks": ["member-task-create", "member-task-owner"]
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let spec_bad_file = root.join("spec-bad.yaml");
+        std::fs::write(
+            &spec_bad_file,
+            format!(
+                "\
+schema_version: 1
+app:
+  id: {app_id}
+  key: fly-qual-app
+  name: Fly Qual App
+  environment: production
+  tenant_id: {tenant_id}
+collections:
+  - kind: task
+    display_name: Tasks
+    enforced: true
+    schema:
+      version: 2
+      json_schema:
+        type: object
+        additionalProperties: false
+        required: [title, priority]
+        properties:
+          title: {{ type: string }}
+          status: {{ type: string }}
+          priority: {{ type: string }}
+"
             ),
         )
         .unwrap();
@@ -61,6 +220,11 @@ impl Workspace {
             backups_dir,
             restored_dir,
             bootstrap_file,
+            spec_v1_file,
+            spec_v2_file,
+            spec_bad_file,
+            tenant_id,
+            app_id,
             root,
             kek_b64: STANDARD.encode([42_u8; 32]),
             admin_secret: "Fly-Sqlite-Qualification-42!".to_string(),
@@ -201,7 +365,8 @@ impl RunningAtom {
         if self.wal_path.exists() {
             let wal_len = std::fs::metadata(&self.wal_path).unwrap().len();
             assert_eq!(
-                wal_len, 0,
+                wal_len,
+                0,
                 "SQLite WAL {} must be truncated to 0 bytes on graceful shutdown",
                 self.wal_path.display()
             );
@@ -289,6 +454,7 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
             ("DATABASE_URL", &db_url),
             ("ADMIN_SECRET", &ws.admin_secret),
             ("ATOM_KEY_ENCRYPTION_KEY", &ws.kek_b64),
+            ("ATOM_KEY_ENCRYPTION_KEY_ID", "m60-qual:v1"),
         ],
     )
     .await;
@@ -298,6 +464,82 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
         String::from_utf8_lossy(&bootstrap.stderr)
     );
     assert!(!ws.lock_path().exists());
+
+    // 2b. `atom appspec` CLI lifecycle: capabilities, get (empty), plan, apply, get (v1).
+    let caps_out = run_cli(
+        &["appspec", "capabilities", "--json"],
+        &[("DATABASE_URL", &db_url)],
+    )
+    .await;
+    assert!(
+        caps_out.status.success(),
+        "atom appspec capabilities failed: {}",
+        String::from_utf8_lossy(&caps_out.stderr)
+    );
+    let caps_json: Value = serde_json::from_slice(&caps_out.stdout).unwrap();
+    assert_eq!(caps_json["schema_version"], 1);
+    let supported_caps = caps_json["supported_capabilities"].as_array().unwrap();
+    assert!(supported_caps.iter().any(|v| v == "resource_profiles"));
+    assert!(supported_caps.iter().any(|v| v == "collection_authz"));
+
+    let tenant_id_str = ws.tenant_id.to_string();
+    let app_id_str = ws.app_id.to_string();
+    let spec_v1_str = ws.spec_v1_file.to_str().unwrap();
+    let spec_v2_str = ws.spec_v2_file.to_str().unwrap();
+    let spec_bad_str = ws.spec_bad_file.to_str().unwrap();
+
+    let get_empty = run_cli(
+        &["appspec", "get", "--tenant-id", &tenant_id_str, "--json"],
+        &[("DATABASE_URL", &db_url)],
+    )
+    .await;
+    assert!(get_empty.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&get_empty.stdout).unwrap(),
+        Value::Null
+    );
+
+    let plan_v1 = run_cli(
+        &["appspec", "plan", "--file", spec_v1_str, "--json"],
+        &[("DATABASE_URL", &db_url)],
+    )
+    .await;
+    assert!(
+        plan_v1.status.success(),
+        "atom appspec plan v1 failed: {}",
+        String::from_utf8_lossy(&plan_v1.stderr)
+    );
+    let plan_v1_json: Value = serde_json::from_slice(&plan_v1.stdout).unwrap();
+    assert_eq!(plan_v1_json["compatible"], true);
+    assert!(plan_v1_json["creates"].as_u64().unwrap() > 0);
+    assert!(!ws.lock_path().exists());
+
+    let apply_v1 = run_cli(
+        &["appspec", "apply", "--file", spec_v1_str, "--json"],
+        &[("DATABASE_URL", &db_url)],
+    )
+    .await;
+    assert!(
+        apply_v1.status.success(),
+        "atom appspec apply v1 failed: {}",
+        String::from_utf8_lossy(&apply_v1.stderr)
+    );
+    let apply_v1_json: Value = serde_json::from_slice(&apply_v1.stdout).unwrap();
+    assert_eq!(apply_v1_json["revision"], 1);
+    assert!(!ws.lock_path().exists());
+    if ws.wal_path().exists() {
+        assert_eq!(std::fs::metadata(ws.wal_path()).unwrap().len(), 0);
+    }
+
+    let get_v1 = run_cli(
+        &["appspec", "get", "--tenant-id", &tenant_id_str, "--json"],
+        &[("DATABASE_URL", &db_url)],
+    )
+    .await;
+    assert!(get_v1.status.success());
+    let get_v1_json: Value = serde_json::from_slice(&get_v1.stdout).unwrap();
+    assert_eq!(get_v1_json["app_id"], app_id_str);
+    assert_eq!(get_v1_json["current_revision"], 1);
 
     // 3. `atom api --no-grpc` serves HTTP and reports `grpc_ready.status == "disabled"`.
     {
@@ -365,7 +607,10 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
                 ("ATOM_STORAGE_LOCAL_PATH", blobs_str),
             ],
         ),
-        (vec!["sqlite", "backup", "--out", contended_backup_str], vec![]),
+        (
+            vec!["sqlite", "backup", "--out", contended_backup_str],
+            vec![],
+        ),
     ] {
         let mut env = vec![("DATABASE_URL", db_url.as_str())];
         env.extend(extra_env);
@@ -404,12 +649,14 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
         .expect("refresh token")
         .to_string();
 
-    // Create + batch-update resource with expectedRevision & idempotency replay.
+    // Create + batch-update resource inside AppSpec tenant with expectedRevision & idempotency replay.
     let created = graph(
         &client,
         &primary.base,
         Some(&token),
-        r#"mutation { createResource(input: { kind: "task", name: "fly-task-1", attributes: { title: "Ship SQLite" } }) { id revision name attributes } }"#,
+        &format!(
+            r#"mutation {{ createResource(input: {{ kind: "task", tenantId: "{tenant_id_str}", name: "fly-task-1", attributes: {{ title: "Ship SQLite" }} }}) {{ id revision name attributes }} }}"#
+        ),
     )
     .await;
     let resource_id = created["createResource"]["id"]
@@ -423,17 +670,20 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
         r#"mutation {{ commitObjectChanges(requestId: "{req_id}", changes: [{{ objectKind: "resource", operation: "update", id: "{resource_id}", expectedRevision: 1, attributes: {{ title: "Ship SQLite", status: "verified" }} }}]) }}"#
     );
     let committed = graph(&client, &primary.base, Some(&token), &commit_q).await;
-    assert_eq!(committed["commitObjectChanges"]["objects"][0]["revision"], 2);
+    assert_eq!(
+        committed["commitObjectChanges"]["objects"][0]["revision"],
+        2
+    );
     let replayed = graph(&client, &primary.base, Some(&token), &commit_q).await;
     assert_eq!(replayed, committed);
 
     // Upload a file and mint a signed download URL.
-    let file_bytes = b"hello fly sqlite qualification payload";
+    let file_bytes = b"\x89PNG\r\n\x1a\nhello fly sqlite qualification payload";
     let expected_sha = sha256_hex(file_bytes);
     let uploaded: Value = client
-        .post(format!("{}/files?name=artifact.txt", primary.base))
+        .post(format!("{}/files?name=artifact.png", primary.base))
         .bearer_auth(&token)
-        .header("Content-Type", "text/plain")
+        .header("Content-Type", "image/png")
         .body(file_bytes.to_vec())
         .send()
         .await
@@ -485,6 +735,85 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
     let wait_json: Value = serde_json::from_slice(&wait_output.stdout).unwrap();
     assert_eq!(wait_json["checkpointed"], true);
     assert!(!ws.lock_path().exists());
+
+    // 4b. Offline AppSpec incompatibility detection & compatible v2 regeneration.
+    let plan_bad = run_cli(
+        &[
+            "appspec",
+            "plan",
+            "--file",
+            spec_bad_str,
+            "--expected-revision",
+            "1",
+            "--json",
+        ],
+        &[("DATABASE_URL", &db_url)],
+    )
+    .await;
+    assert!(
+        !plan_bad.status.success(),
+        "incompatible AppSpec plan must exit non-zero"
+    );
+    let plan_bad_json: Value = serde_json::from_slice(&plan_bad.stdout).unwrap();
+    assert_eq!(plan_bad_json["compatible"], false);
+    assert!(plan_bad_json["blocked"].as_u64().unwrap() > 0);
+    assert!(!ws.lock_path().exists());
+
+    let plan_v2 = run_cli(
+        &[
+            "appspec",
+            "plan",
+            "--file",
+            spec_v2_str,
+            "--expected-revision",
+            "1",
+            "--json",
+        ],
+        &[("DATABASE_URL", &db_url)],
+    )
+    .await;
+    assert!(
+        plan_v2.status.success(),
+        "compatible AppSpec v2 plan failed: {}",
+        String::from_utf8_lossy(&plan_v2.stderr)
+    );
+    let plan_v2_json: Value = serde_json::from_slice(&plan_v2.stdout).unwrap();
+    assert_eq!(plan_v2_json["compatible"], true);
+    assert_eq!(plan_v2_json["revision_matches"], true);
+
+    let apply_v2 = run_cli(
+        &[
+            "appspec",
+            "apply",
+            "--file",
+            spec_v2_str,
+            "--expected-revision",
+            "1",
+            "--json",
+        ],
+        &[("DATABASE_URL", &db_url)],
+    )
+    .await;
+    assert!(
+        apply_v2.status.success(),
+        "compatible AppSpec v2 apply failed: {}",
+        String::from_utf8_lossy(&apply_v2.stderr)
+    );
+    let apply_v2_json: Value = serde_json::from_slice(&apply_v2.stdout).unwrap();
+    assert_eq!(apply_v2_json["revision"], 2);
+    assert!(!ws.lock_path().exists());
+    if ws.wal_path().exists() {
+        assert_eq!(std::fs::metadata(ws.wal_path()).unwrap().len(), 0);
+    }
+
+    let get_v2 = run_cli(
+        &["appspec", "get", "--app-id", &app_id_str, "--json"],
+        &[("DATABASE_URL", &db_url)],
+    )
+    .await;
+    assert!(get_v2.status.success());
+    let get_v2_json: Value = serde_json::from_slice(&get_v2.stdout).unwrap();
+    assert_eq!(get_v2_json["current_revision"], 2);
 
     // 5. Offline `atom sqlite backup` and `atom sqlite verify-restore` (without DATABASE_URL).
     let backup_out = run_cli(
@@ -544,13 +873,29 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
         )
         .await;
 
+        let refreshed = graph(
+            &client,
+            &restored.base,
+            None,
+            &format!(
+                r#"mutation {{ refreshToken(input: {{ refreshToken: "{refresh_token}" }}) {{ accessToken refreshToken }} }}"#
+            ),
+        )
+        .await;
+        let restored_token = refreshed["refreshToken"]["accessToken"]
+            .as_str()
+            .expect("restored accessToken")
+            .to_string();
+        assert_ne!(
+            refreshed["refreshToken"]["refreshToken"].as_str().unwrap(),
+            refresh_token
+        );
+
         let fetched = graph(
             &client,
             &restored.base,
-            Some(&token),
-            &format!(
-                r#"{{ resource(id: "{resource_id}") {{ id revision attributes }} }}"#
-            ),
+            Some(&restored_token),
+            &format!(r#"{{ resource(id: "{resource_id}") {{ id revision attributes }} }}"#),
         )
         .await;
         assert_eq!(fetched["resource"]["revision"], 2);
@@ -574,23 +919,6 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
             .unwrap();
         assert_eq!(downloaded.as_ref(), file_bytes);
 
-        let refreshed = graph(
-            &client,
-            &restored.base,
-            None,
-            &format!(
-                r#"mutation {{ refreshToken(input: {{ refreshToken: "{refresh_token}" }}) {{ accessToken refreshToken }} }}"#
-            ),
-        )
-        .await;
-        assert!(refreshed["refreshToken"]["accessToken"].is_string());
-        assert_ne!(
-            refreshed["refreshToken"]["refreshToken"]
-                .as_str()
-                .unwrap(),
-            refresh_token
-        );
-
         restored.sigterm_and_wait().await;
     }
 
@@ -606,17 +934,6 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
         )
         .await;
 
-        let fetched = graph(
-            &client,
-            &restarted.base,
-            Some(&token),
-            &format!(
-                r#"{{ resource(id: "{resource_id}") {{ id revision attributes }} }}"#
-            ),
-        )
-        .await;
-        assert_eq!(fetched["resource"]["revision"], 2);
-
         let refreshed = graph(
             &client,
             &restarted.base,
@@ -626,7 +943,31 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
             ),
         )
         .await;
-        assert!(refreshed["refreshToken"]["accessToken"].is_string());
+        let restarted_token = refreshed["refreshToken"]["accessToken"]
+            .as_str()
+            .expect("restarted accessToken")
+            .to_string();
+
+        let fetched = graph(
+            &client,
+            &restarted.base,
+            Some(&restarted_token),
+            &format!(r#"{{ resource(id: "{resource_id}") {{ id revision attributes }} }}"#),
+        )
+        .await;
+        assert_eq!(fetched["resource"]["revision"], 2);
+
+        let created_v2 = graph(
+            &client,
+            &restarted.base,
+            Some(&restarted_token),
+            &format!(
+                r#"mutation {{ createResource(input: {{ kind: "task", tenantId: "{tenant_id_str}", name: "fly-task-v2", attributes: {{ title: "Post-regen", priority: "p1" }} }}) {{ id revision attributes }} }}"#
+            ),
+        )
+        .await;
+        assert_eq!(created_v2["createResource"]["revision"], 1);
+        assert_eq!(created_v2["createResource"]["attributes"]["priority"], "p1");
 
         restarted.sigterm_and_wait().await;
     }
@@ -649,6 +990,7 @@ async fn sqlite_cli_locking_backup_verify_restore_and_autostart_qualification() 
         .env_clear()
         .env("DATABASE_URL", &db_url)
         .env("ATOM_KEY_ENCRYPTION_KEY", &ws.kek_b64)
+        .env("ATOM_KEY_ENCRYPTION_KEY_ID", "m60-qual:v1")
         .env("ATOM_REFRESH_TOKENS_ENABLED", "true")
         .env("ATOM_STORAGE_BACKEND", "local")
         .env("ATOM_STORAGE_LOCAL_PATH", blobs_str)

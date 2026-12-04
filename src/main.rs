@@ -16,7 +16,7 @@ fn main() -> anyhow::Result<()> {
     match command {
         Command::Help(text) => {
             println!("{text}");
-            return Ok(());
+            Ok(())
         }
         Command::Version => {
             println!(
@@ -24,7 +24,7 @@ fn main() -> anyhow::Result<()> {
                 atom::build_info::VERSION,
                 atom::build_info::REVISION
             );
-            return Ok(());
+            Ok(())
         }
         other => {
             let executor = tokio::runtime::Builder::new_multi_thread()
@@ -56,7 +56,13 @@ async fn run_command(command: Command) -> anyhow::Result<()> {
             .await
         }
         Command::Api { grpc } => {
-            run_server("api", runtime::RuntimeOptions::api(grpc), "api", Duration::ZERO).await
+            run_server(
+                "api",
+                runtime::RuntimeOptions::api(grpc),
+                "api",
+                Duration::ZERO,
+            )
+            .await
         }
         Command::Worker { lock_wait_secs } => {
             run_server(
@@ -92,16 +98,19 @@ async fn run_command(command: Command) -> anyhow::Result<()> {
         } => {
             let cfg = config::Config::from_env()?;
             init_tracing(&cfg.logging, json)?;
-            let summary =
-                runtime::run_job(cfg, kind, Duration::from_secs(lock_wait_secs)).await?;
+            let summary = runtime::run_job(cfg, kind, Duration::from_secs(lock_wait_secs)).await?;
             emit_output(&summary, json)
         }
         Command::Appspec(cmd) => {
             let cfg = config::Config::from_env()?;
             let json = cmd.is_json();
             init_tracing(&cfg.logging, json)?;
-            let result = runtime::run_appspec_cli(cfg, cmd).await?;
-            emit_output(&result, json)
+            let outcome = runtime::run_appspec_cli(cfg, cmd).await?;
+            emit_output(&outcome.output, json)?;
+            if let Some(err) = outcome.failure {
+                anyhow::bail!("{err}");
+            }
+            Ok(())
         }
         Command::Sqlite(SqliteCommand::Checkpoint {
             lock_wait_secs,
@@ -163,7 +172,8 @@ async fn run_server(
     );
     let drain_timeout = Duration::from_secs(cfg.http_server.shutdown_drain_timeout_secs);
     let stop = CancellationToken::new();
-    let serving = runtime::run_with_options(cfg, opts, role, lock_wait, stop.clone(), drain_timeout);
+    let serving =
+        runtime::run_with_options(cfg, opts, role, lock_wait, stop.clone(), drain_timeout);
     tokio::pin!(serving);
     tokio::select! {
         result = &mut serving => result,

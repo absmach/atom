@@ -9,7 +9,7 @@ on:
       - "api/v1/graphql-error-contract.md"
       - ".github/workflows/sdk-ts.yml"
   pull_request:
-    branches: [main]
+    branches: [main, certificates, feat/universal-backend]
     paths:
       - "sdk/ts/**"
       - "apidocs/**"
