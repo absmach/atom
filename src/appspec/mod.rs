@@ -1712,6 +1712,78 @@ async fn execute_plan_in_tx(
     }
 
     // ─── 5. Permission Blocks ────────────────────────────────────────────────
+    // Precompute which existing AppSpec-managed roles in `spec.roles` will
+    // cleanly update their linked blocks in Section 6 so Section 5 can ignore
+    // roles that are dropping a block in this same apply.
+    let spec_block_targets_by_key: HashMap<&str, (Uuid, Option<Uuid>)> = spec
+        .permission_blocks
+        .iter()
+        .map(|b| {
+            let eff_tid = match b.scope.mode {
+                ScopeMode::Platform => None,
+                _ => b.scope.tenant_id.or(tenant_id),
+            };
+            (b.key.trim(), (b.resolved_id(tenant_id), eff_tid))
+        })
+        .collect();
+    let mut updatable_role_kept_blocks: Vec<(Uuid, HashSet<Uuid>)> = Vec::new();
+    for (ridx, role) in spec.roles.iter().enumerate() {
+        let role_id = role.resolved_id(tenant_id);
+        let role_path = format!("$.roles[{ridx}]");
+        if has_blocked_path_prefix(&items, &role_path) {
+            continue;
+        }
+        if let Some(identity) = crate::protected_objects::lookup_on_connection(tx, role_id).await? {
+            if identity.source_table != "roles" {
+                continue;
+            }
+        }
+        let Some(existing_role) = repo::find_role_by_id_in_tx(tx, role_id).await? else {
+            continue;
+        };
+        if existing_role.deleted_at.is_some()
+            || existing_role.tenant_id != tenant_id
+            || existing_role.managed_by.as_deref() != Some(MANAGED_BY_APPSPEC)
+        {
+            continue;
+        }
+        let role_name = role.name.trim();
+        if let Some(by_name) = repo::find_role_by_name_in_tx(tx, tenant_id, role_name).await? {
+            if by_name.id != role_id {
+                continue;
+            }
+        }
+        let mut kept_ids = HashSet::with_capacity(role.permission_blocks.len());
+        let mut all_blocks_valid = true;
+        for block_ref in &role.permission_blocks {
+            let trimmed = block_ref.trim();
+            if let Some(&(bid, b_tenant)) = spec_block_targets_by_key.get(trimmed) {
+                if b_tenant == tenant_id {
+                    kept_ids.insert(bid);
+                } else {
+                    all_blocks_valid = false;
+                    break;
+                }
+            } else if let Ok(bid) = Uuid::parse_str(trimmed) {
+                match repo::find_permission_block_by_id_in_tx(tx, bid).await? {
+                    Some(b) if b.tenant_id == tenant_id => {
+                        kept_ids.insert(bid);
+                    }
+                    _ => {
+                        all_blocks_valid = false;
+                        break;
+                    }
+                }
+            } else {
+                all_blocks_valid = false;
+                break;
+            }
+        }
+        if all_blocks_valid {
+            updatable_role_kept_blocks.push((role_id, kept_ids));
+        }
+    }
+
     let mut resolved_block_ids: HashMap<String, Uuid> = HashMap::new();
     for (idx, block) in spec.permission_blocks.iter().enumerate() {
         let key = block.key.trim();
@@ -1904,6 +1976,35 @@ async fn execute_plan_in_tx(
                             format!("permission_block '{key}' unchanged"),
                         ));
                     } else {
+                        let ignored_role_ids: Vec<Uuid> = updatable_role_kept_blocks
+                            .iter()
+                            .filter_map(|(rid, kept)| (!kept.contains(&block_id)).then_some(*rid))
+                            .collect();
+                        if let Err(err) = crate::guardrails::validate_permission_block_update(
+                            &mut *tx,
+                            block_id,
+                            &create_req,
+                            &ignored_role_ids,
+                        )
+                        .await
+                        {
+                            match err {
+                                AppError::Database(_) | AppError::Internal(_) => return Err(err),
+                                other => {
+                                    items.push(blocked_item(
+                                        "permission_block",
+                                        key,
+                                        Some(block_id),
+                                        Some(block_path),
+                                        format!(
+                                            "permission_block '{key}' blocked by assignment guardrail"
+                                        ),
+                                        other.to_string(),
+                                    ));
+                                    continue;
+                                }
+                            }
+                        }
                         items.push(diff_item(
                             PlanAction::Update,
                             "permission_block",
@@ -2739,6 +2840,12 @@ async fn execute_plan_in_tx(
     }
 
     // ─── 10. Removals (previously appspec-managed items absent from new spec) ─
+    let desired_object_target_ids: HashSet<Uuid> = spec
+        .permission_blocks
+        .iter()
+        .filter(|b| b.scope.mode == ScopeMode::Object)
+        .filter_map(|b| b.scope.object_id)
+        .collect();
     plan_and_stage_removals(
         tx,
         tenant_id,
@@ -2753,6 +2860,7 @@ async fn execute_plan_in_tx(
         &desired_rule_ids,
         &desired_default_role_ids,
         &desired_endpoint_ids,
+        &desired_object_target_ids,
         &mut items,
     )
     .await?;
@@ -2774,7 +2882,33 @@ async fn execute_plan_in_tx(
         }
     }
 
-    let has_changes = creates > 0 || updates > 0 || removes > 0;
+    let spec_changed = existing
+        .as_ref()
+        .is_some_and(|prev| prev.spec_sha256 != spec_sha256);
+    let metadata_changed = existing.as_ref().is_some_and(|prev| {
+        serde_json::from_value::<AppSpecV1>(prev.spec.clone())
+            .ok()
+            .is_some_and(|p| {
+                p.schema_version != spec.schema_version
+                    || p.app != spec.app
+                    || p.capabilities != spec.capabilities
+                    || p.auth.required_oauth_providers != spec.auth.required_oauth_providers
+                    || p.secrets != spec.secrets
+            })
+    });
+    if metadata_changed || (creates == 0 && updates == 0 && removes == 0 && spec_changed) {
+        items.push(diff_item(
+            PlanAction::Update,
+            "appspec",
+            &spec.app.key,
+            Some(spec.app.id),
+            Some("$".to_string()),
+            "update appspec document metadata",
+        ));
+        updates += 1;
+    }
+
+    let has_changes = creates > 0 || updates > 0 || removes > 0 || spec_changed;
     let compatible = blocked == 0 && revision_matches;
     let target_revision = if existing.is_none() || has_changes {
         current_revision + 1
@@ -2819,8 +2953,10 @@ async fn plan_and_stage_removals(
     desired_rule_ids: &HashSet<Uuid>,
     desired_default_role_ids: &HashSet<Uuid>,
     desired_endpoint_ids: &HashSet<Uuid>,
+    desired_object_target_ids: &HashSet<Uuid>,
     items: &mut Vec<PlanDiffItem>,
 ) -> Result<(), AppError> {
+    let mut actually_removed_endpoint_ids = Vec::new();
     for &id in &prev.api_endpoint_ids {
         if desired_endpoint_ids.contains(&id) {
             continue;
@@ -2839,6 +2975,20 @@ async fn plan_and_stage_removals(
             ));
             continue;
         }
+        if desired_object_target_ids.contains(&id) {
+            items.push(blocked_item(
+                "api_endpoint",
+                &row.key,
+                Some(id),
+                None,
+                format!(
+                    "cannot remove api_endpoint '{}': still referenced by a permission_block in spec",
+                    row.key
+                ),
+                "remove or retarget the object-scoped permission_block referencing this api_endpoint",
+            ));
+            continue;
+        }
         if !allow_destructive {
             items.push(blocked_item(
                 "api_endpoint",
@@ -2851,6 +3001,7 @@ async fn plan_and_stage_removals(
             continue;
         }
         repo::delete_appspec_api_endpoint_in_tx(tx, id).await?;
+        actually_removed_endpoint_ids.push(id);
         items.push(diff_item(
             PlanAction::Remove,
             "api_endpoint",
@@ -2973,6 +3124,20 @@ async fn plan_and_stage_removals(
             ));
             continue;
         }
+        if desired_object_target_ids.contains(&role_id) {
+            items.push(blocked_item(
+                "role",
+                &row.name,
+                Some(role_id),
+                None,
+                format!(
+                    "cannot remove role '{}': still referenced by a permission_block in spec",
+                    row.name
+                ),
+                "remove or retarget the object-scoped permission_block referencing this role",
+            ));
+            continue;
+        }
         let ignored_default_tid = if removed_default_role_ids.contains(&role_id) {
             tenant_id
         } else {
@@ -3087,6 +3252,7 @@ async fn plan_and_stage_removals(
         .copied()
         .filter(|id| !desired_group_ids.contains(id))
         .collect();
+    let mut actually_removed_group_ids = Vec::new();
     for &group_id in &removed_group_ids {
         let Some(row) = repo::find_object_group_by_id_in_tx(tx, group_id).await? else {
             continue;
@@ -3102,6 +3268,20 @@ async fn plan_and_stage_removals(
                 None,
                 format!("cannot remove non-appspec object_group '{}'", row.name),
                 "row is not managed by AppSpec",
+            ));
+            continue;
+        }
+        if desired_object_target_ids.contains(&group_id) {
+            items.push(blocked_item(
+                "object_group",
+                &row.name,
+                Some(group_id),
+                None,
+                format!(
+                    "cannot remove object_group '{}': still referenced by a permission_block in spec",
+                    row.name
+                ),
+                "remove or retarget the object-scoped permission_block referencing this object_group",
             ));
             continue;
         }
@@ -3138,6 +3318,7 @@ async fn plan_and_stage_removals(
             continue;
         }
         repo::delete_appspec_object_group_in_tx(tx, group_id).await?;
+        actually_removed_group_ids.push(group_id);
         items.push(diff_item(
             PlanAction::Remove,
             "object_group",
@@ -3146,6 +3327,18 @@ async fn plan_and_stage_removals(
             None,
             format!("remove object_group '{}'", row.name),
         ));
+    }
+
+    let mut purged_object_ids = Vec::with_capacity(
+        actually_removed_endpoint_ids.len()
+            + actually_removed_role_ids.len()
+            + actually_removed_group_ids.len(),
+    );
+    purged_object_ids.extend_from_slice(&actually_removed_endpoint_ids);
+    purged_object_ids.extend_from_slice(&actually_removed_role_ids);
+    purged_object_ids.extend_from_slice(&actually_removed_group_ids);
+    if !purged_object_ids.is_empty() {
+        crate::authz::repo::purge_authz_references_for_ids(tx, &purged_object_ids).await?;
     }
 
     for &rule_id in &prev.action_assignment_rule_ids {

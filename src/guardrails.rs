@@ -17,7 +17,7 @@ use crate::{
     error::{db_err, AppError},
     models::{
         enums::{ActionAssignmentDecision as GuardrailDecision, GrantKind, ScopeKind, SubjectKind},
-        policy::{CreateDirectPolicy, CreatePolicyBinding},
+        policy::{CreateDirectPolicy, CreatePermissionBlock, CreatePolicyBinding},
     },
 };
 
@@ -378,6 +378,83 @@ pub async fn validate_role_permission_block_links(
             capability_name: block.capability_name.clone(),
             object_kind: block.object_kind.clone(),
             object_type: block.object_type.clone(),
+            tenant_id,
+        }));
+    }
+
+    validate_assignments(&mut *conn, &assignments).await
+}
+
+/// Takes the caller's connection, not the pool — see [`validate_group_member`].
+///
+/// Revalidates all recipients of an existing permission block (via
+/// `direct_policies` and `role_permission_blocks`, excluding any roles in
+/// `ignored_role_ids` that are about to drop the block in the same apply)
+/// against the proposed block scope and actions before mutating the block.
+pub async fn validate_permission_block_update(
+    conn: &mut impl DbExecutor,
+    block_id: Uuid,
+    proposed: &CreatePermissionBlock,
+    ignored_role_ids: &[Uuid],
+) -> Result<(), AppError> {
+    let recipients =
+        storage::permission_block_recipients(&mut *conn, block_id, ignored_role_ids).await?;
+    if recipients.is_empty() {
+        return Ok(());
+    }
+
+    let capability_names = storage::capability_names(&mut *conn, &proposed.action_ids).await?;
+    if capability_names.is_empty() {
+        return Ok(());
+    }
+
+    let (object_kind, object_type) = match proposed.scope_mode.as_str() {
+        "platform" => ("platform".to_string(), None),
+        "tenant" => ("tenant".to_string(), None),
+        "object_kind" => (
+            proposed
+                .object_kind
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
+            None,
+        ),
+        "object_type" | "group_direct_objects" | "group_descendant_objects" => (
+            proposed
+                .object_kind
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
+            proposed.object_type.clone(),
+        ),
+        "group" | "group_child_groups" | "group_descendant_groups" => ("group".to_string(), None),
+        "object" => {
+            if let Some(object_id) = proposed.object_id {
+                match crate::protected_objects::lookup_on_connection(&mut *conn, object_id).await? {
+                    Some(identity) => (identity.object_kind, identity.object_type),
+                    None => ("object".to_string(), None),
+                }
+            } else {
+                ("object".to_string(), None)
+            }
+        }
+        "owner" => (
+            proposed
+                .object_kind
+                .clone()
+                .unwrap_or_else(|| "resource".to_string()),
+            proposed.object_type.clone(),
+        ),
+        _ => ("unknown".to_string(), None),
+    };
+
+    let mut assignments = Vec::new();
+    for recipient in recipients {
+        let tenant_id = recipient.tenant_id;
+        let entity_kind = recipient.entity_kind;
+        assignments.extend(capability_names.iter().map(|capability_name| Assignment {
+            entity_kind: entity_kind.clone(),
+            capability_name: capability_name.clone(),
+            object_kind: object_kind.clone(),
+            object_type: object_type.clone(),
             tenant_id,
         }));
     }

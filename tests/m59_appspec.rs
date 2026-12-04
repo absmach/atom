@@ -2780,3 +2780,826 @@ async fn acyclic_object_groups_parent_child_swap_succeeds_in_both_orders() {
     .expect("sales parent after");
     assert_eq!(sales_parent_after, None);
 }
+
+#[tokio::test]
+#[ignore]
+async fn appspec_permission_block_update_revalidates_direct_policy_and_external_role_guardrails() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "pb-guard").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("pbg-{}", &app_id.to_string()[..8]);
+
+    let dev_direct =
+        make_entity(&pool, Some(tenant_id), EntityKind::Device, "dev-direct", None).await;
+    let dev_nested =
+        make_entity(&pool, Some(tenant_id), EntityKind::Device, "dev-nested", None).await;
+    let human_ent = make_entity(&pool, Some(tenant_id), EntityKind::Human, "human-ent", None).await;
+
+    let mut spec_v1 = sample_spec(app_id, Some(tenant_id), &app_key);
+    spec_v1["permission_blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "key": "deal_read_block",
+            "scope": {
+                "mode": "object_type",
+                "object_kind": "resource",
+                "object_type": "resource:deal"
+            },
+            "actions": ["read"],
+            "effect": "allow"
+        }));
+    spec_v1["roles"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({
+                "key": "device_role",
+                "name": format!("device-role-{app_key}"),
+                "permission_blocks": ["deal_read_block"]
+            }),
+            json!({
+                "key": "human_role",
+                "name": format!("human-role-{app_key}"),
+                "permission_blocks": []
+            }),
+        ]);
+    spec_v1["role_assignments"] = json!([
+        {
+            "key": "dev_role_assign",
+            "subject_kind": "entity",
+            "subject_id": dev_direct.id,
+            "role": "device_role"
+        },
+        {
+            "key": "human_role_assign",
+            "subject_kind": "entity",
+            "subject_id": human_ent.id,
+            "role": "human_role"
+        }
+    ]);
+
+    let apply_v1 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_v1 } }),
+        ))
+        .await;
+    assert!(apply_v1.errors.is_empty(), "{:?}", apply_v1.errors);
+
+    let block_id = deterministic_permission_block_id(Some(tenant_id), "deal_read_block");
+    let read_id = action_id_by_name(&pool, "read").await;
+
+    // 1. Attach an API direct_policy for dev_direct on the appspec-managed block.
+    let dp_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateDirectPolicyInput!) {
+                createDirectPolicy(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "subjectKind": "entity",
+                    "subjectId": dev_direct.id,
+                    "permissionBlockId": block_id
+                }
+            }),
+        ))
+        .await;
+    assert!(dp_resp.errors.is_empty(), "{:?}", dp_resp.errors);
+    let dp_id: Uuid = dp_resp.data.into_json().unwrap()["createDirectPolicy"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    // 2. Attach an API role + nested principal_group (parent_grp -> child_grp -> dev_nested)
+    //    pointing to the same appspec-managed block.
+    let parent_grp_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateGroupInput!) { createGroup(input: $input) { id } }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "groupType": "principal",
+                    "name": format!("pg-parent-{app_key}")
+                }
+            }),
+        ))
+        .await;
+    assert!(parent_grp_resp.errors.is_empty(), "{:?}", parent_grp_resp.errors);
+    let parent_grp_id: Uuid = parent_grp_resp.data.into_json().unwrap()["createGroup"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let child_grp_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateGroupInput!) { createGroup(input: $input) { id } }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "groupType": "principal",
+                    "name": format!("pg-child-{app_key}")
+                }
+            }),
+        ))
+        .await;
+    assert!(child_grp_resp.errors.is_empty(), "{:?}", child_grp_resp.errors);
+    let child_grp_id: Uuid = child_grp_resp.data.into_json().unwrap()["createGroup"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let reparent_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!, $pid: ID!) { setGroupParent(id: $id, parentId: $pid) { id } }"#,
+            json!({ "id": child_grp_id, "pid": parent_grp_id }),
+        ))
+        .await;
+    assert!(reparent_resp.errors.is_empty(), "{:?}", reparent_resp.errors);
+
+    let add_member_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($gid: ID!, $eid: ID!) { addGroupMember(groupId: $gid, entityId: $eid) }"#,
+            json!({ "gid": child_grp_id, "eid": dev_nested.id }),
+        ))
+        .await;
+    assert!(add_member_resp.errors.is_empty(), "{:?}", add_member_resp.errors);
+
+    let ext_role_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateRoleInput!) { createRole(input: $input) { id } }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "name": format!("ext-role-{app_key}")
+                }
+            }),
+        ))
+        .await;
+    assert!(ext_role_resp.errors.is_empty(), "{:?}", ext_role_resp.errors);
+    let ext_role_id: Uuid = ext_role_resp.data.into_json().unwrap()["createRole"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let link_ext_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($rid: ID!, $bids: [ID!]!) {
+                replaceRolePermissionBlocks(roleId: $rid, permissionBlockIds: $bids)
+            }"#,
+            json!({ "rid": ext_role_id, "bids": [block_id] }),
+        ))
+        .await;
+    assert!(link_ext_resp.errors.is_empty(), "{:?}", link_ext_resp.errors);
+
+    let assign_ext_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($input: CreateRoleAssignmentInput!) {
+                createRoleAssignment(input: $input) { id }
+            }"#,
+            json!({
+                "input": {
+                    "tenantId": tenant_id,
+                    "subjectKind": "group",
+                    "subjectId": parent_grp_id,
+                    "roleId": ext_role_id
+                }
+            }),
+        ))
+        .await;
+    assert!(assign_ext_resp.errors.is_empty(), "{:?}", assign_ext_resp.errors);
+
+    // 3. Updating deal_read_block to ["manage"] (while moving AppSpec role links off
+    //    device_role onto human_role) must STILL be blocked by the direct_policy and
+    //    external role recipients, and must NEVER mutate permission_block_actions.
+    let mut spec_v2 = spec_v1.clone();
+    let pb_idx = spec_v2["permission_blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|b| b["key"] == "deal_read_block")
+        .unwrap();
+    spec_v2["permission_blocks"][pb_idx]["actions"] = json!(["manage"]);
+    for role in spec_v2["roles"].as_array_mut().unwrap() {
+        if role["key"] == "device_role" {
+            role["permission_blocks"] = json!([]);
+        } else if role["key"] == "human_role" {
+            role["permission_blocks"] = json!(["deal_read_block"]);
+        }
+    }
+
+    let blocked_plan_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_v2, "expectedRevision": 1 } }),
+        ))
+        .await;
+    assert!(
+        blocked_plan_resp.errors.is_empty(),
+        "{:?}",
+        blocked_plan_resp.errors
+    );
+    let blocked_plan = &blocked_plan_resp.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(blocked_plan["compatible"], false);
+    assert!(blocked_plan["items"].as_array().unwrap().iter().any(|i| {
+        i["action"] == "blocked_incompatible"
+            && i["resourceKind"] == "permission_block"
+            && i["targetId"] == block_id.to_string()
+            && i["path"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("$.permission_blocks["))
+    }));
+
+    let blocked_apply = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v2,
+                    "expectedRevision": 1
+                }
+            }),
+        ))
+        .await;
+    assert_eq!(error_code(&blocked_apply).as_deref(), Some("CONFLICT"));
+    assert!(blocked_apply.errors[0]
+        .message
+        .contains("APPSPEC_INCOMPATIBLE"));
+
+    let actions_after_blocked: Vec<Uuid> = common::db::query_scalar(
+        "SELECT action_id FROM permission_block_actions WHERE permission_block_id = $1",
+        "SELECT action_id FROM permission_block_actions WHERE permission_block_id = $1",
+    )
+    .bind(block_id)
+    .fetch_all(&pool)
+    .await
+    .expect("block actions after blocked apply");
+    assert_eq!(actions_after_blocked, vec![read_id]);
+
+    // 4. Removing the direct_policy alone still leaves the nested-group external role
+    //    blocking the block update.
+    let del_dp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($id: ID!) { deleteDirectPolicy(id: $id) }"#,
+            json!({ "id": dp_id }),
+        ))
+        .await;
+    assert!(del_dp.errors.is_empty(), "{:?}", del_dp.errors);
+
+    let still_blocked_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_v2, "expectedRevision": 1 } }),
+        ))
+        .await;
+    assert!(
+        still_blocked_resp.errors.is_empty(),
+        "{:?}",
+        still_blocked_resp.errors
+    );
+    assert_eq!(
+        still_blocked_resp.data.into_json().unwrap()["planAppSpec"]["compatible"],
+        false
+    );
+
+    // 5. Once the external role unlinks the block, moving the block off the AppSpec
+    //    device_role onto human_role in a single apply succeeds cleanly.
+    let unlink_ext_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            r#"mutation($rid: ID!, $bids: [ID!]!) {
+                replaceRolePermissionBlocks(roleId: $rid, permissionBlockIds: $bids)
+            }"#,
+            json!({ "rid": ext_role_id, "bids": [] }),
+        ))
+        .await;
+    assert!(unlink_ext_resp.errors.is_empty(), "{:?}", unlink_ext_resp.errors);
+
+    let ok_plan_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_v2, "expectedRevision": 1 } }),
+        ))
+        .await;
+    assert!(ok_plan_resp.errors.is_empty(), "{:?}", ok_plan_resp.errors);
+    assert_eq!(
+        ok_plan_resp.data.into_json().unwrap()["planAppSpec"]["compatible"],
+        true
+    );
+
+    let ok_apply_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v2,
+                    "expectedRevision": 1
+                }
+            }),
+        ))
+        .await;
+    assert!(ok_apply_resp.errors.is_empty(), "{:?}", ok_apply_resp.errors);
+    assert_eq!(
+        ok_apply_resp.data.into_json().unwrap()["applyAppSpec"]["revision"],
+        2
+    );
+
+    let manage_id = action_id_by_name(&pool, "manage").await;
+    let actions_after_ok: Vec<Uuid> = common::db::query_scalar(
+        "SELECT action_id FROM permission_block_actions WHERE permission_block_id = $1",
+        "SELECT action_id FROM permission_block_actions WHERE permission_block_id = $1",
+    )
+    .bind(block_id)
+    .fetch_all(&pool)
+    .await
+    .expect("block actions after valid move");
+    assert_eq!(actions_after_ok, vec![manage_id]);
+}
+
+#[tokio::test]
+#[ignore]
+async fn appspec_destructive_removal_purges_object_scoped_grants_on_roles_groups_and_endpoints() {
+    let (pool, _cfg, _state, schema) = fixture().await;
+    let tenant_id = make_tenant(&pool, "purge-refs").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("prg-{}", &app_id.to_string()[..8]);
+
+    let mut spec_v1 = sample_spec(app_id, Some(tenant_id), &app_key);
+    spec_v1["object_groups"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "key": "temp_group",
+            "name": format!("temp-group-{app_key}")
+        }));
+    spec_v1["roles"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "key": "temp_role",
+            "name": format!("temp-role-{app_key}"),
+            "permission_blocks": ["deal_create"]
+        }));
+    spec_v1["api_endpoints"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "key": "temp_ep",
+            "name": "Temp Endpoint",
+            "method": "GET",
+            "path": format!("/api/custom/{app_key}/temp"),
+            "operation_kind": "query",
+            "graphql": "query { resources(kind: \"deal\") { total } }",
+            "status": "active"
+        }));
+
+    let apply_v1 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_v1 } }),
+        ))
+        .await;
+    assert!(apply_v1.errors.is_empty(), "{:?}", apply_v1.errors);
+
+    let temp_role_id = deterministic_role_id(Some(tenant_id), "temp_role");
+    let temp_group_id = deterministic_object_group_id(Some(tenant_id), "temp_group");
+    let temp_ep_id = deterministic_api_endpoint_id(Some(tenant_id), "temp_ep");
+
+    let subject = make_entity(&pool, Some(tenant_id), EntityKind::Human, "subj", None).await;
+    let read_id = action_id_by_name(&pool, "read").await;
+
+    // Attach API object-scoped permission_blocks + direct_policies on all three objects.
+    let mut created_block_ids = Vec::new();
+    for (object_kind, target_id) in [
+        ("role", temp_role_id),
+        ("group", temp_group_id),
+        ("api_endpoint", temp_ep_id),
+    ] {
+        let pb_resp = schema
+            .execute(gql(
+                common::admin_id(),
+                r#"mutation($input: CreatePermissionBlockInput!) {
+                    createPermissionBlock(input: $input) { id }
+                }"#,
+                json!({
+                    "input": {
+                        "tenantId": tenant_id,
+                        "scopeMode": "object",
+                        "objectId": target_id,
+                        "effect": "allow",
+                        "actionIds": [read_id]
+                    }
+                }),
+            ))
+            .await;
+        assert!(pb_resp.errors.is_empty(), "{:?}", pb_resp.errors);
+        let pb_id: Uuid = pb_resp.data.into_json().unwrap()["createPermissionBlock"]["id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        created_block_ids.push(pb_id);
+
+        let dp_resp = schema
+            .execute(gql(
+                common::admin_id(),
+                r#"mutation($input: CreateDirectPolicyInput!) {
+                    createDirectPolicy(input: $input) { id }
+                }"#,
+                json!({
+                    "input": {
+                        "tenantId": tenant_id,
+                        "subjectKind": "entity",
+                        "subjectId": subject.id,
+                        "permissionBlockId": pb_id
+                    }
+                }),
+            ))
+            .await;
+        assert!(dp_resp.errors.is_empty(), "{:?}", dp_resp.errors);
+
+        let check_resp = schema
+            .execute(gql(
+                common::admin_id(),
+                r#"mutation($input: AuthzCheckInput!) { authzCheck(input: $input) { allowed } }"#,
+                json!({
+                    "input": {
+                        "subjectId": subject.id,
+                        "action": "read",
+                        "objectKind": object_kind,
+                        "objectId": target_id
+                    }
+                }),
+            ))
+            .await;
+        assert!(check_resp.errors.is_empty(), "{:?}", check_resp.errors);
+        assert_eq!(
+            check_resp.data.into_json().unwrap()["authzCheck"]["allowed"],
+            true
+        );
+    }
+
+    // Keeping an object-scoped permission_block in the same spec that targets a removed
+    // role must block removal cleanly instead of creating an inconsistent manifest.
+    let base_spec = sample_spec(app_id, Some(tenant_id), &app_key);
+    let mut contradictory_spec = base_spec.clone();
+    contradictory_spec["permission_blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "key": "dangling_role_grant",
+            "scope": {
+                "mode": "object",
+                "object_id": temp_role_id
+            },
+            "actions": ["read"],
+            "effect": "allow"
+        }));
+    let contradictory_plan = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({
+                "input": {
+                    "spec": contradictory_spec,
+                    "expectedRevision": 1,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(
+        contradictory_plan.errors.is_empty(),
+        "{:?}",
+        contradictory_plan.errors
+    );
+    let contradictory_data = &contradictory_plan.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(contradictory_data["compatible"], false);
+    assert!(contradictory_data["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["action"] == "blocked_incompatible"
+            && i["resourceKind"] == "role"
+            && i["targetId"] == temp_role_id.to_string()));
+
+    // Destructively remove temp_role, temp_group, and temp_ep.
+    let remove_apply = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": base_spec,
+                    "expectedRevision": 1,
+                    "allowDestructive": true
+                }
+            }),
+        ))
+        .await;
+    assert!(remove_apply.errors.is_empty(), "{:?}", remove_apply.errors);
+    assert_eq!(
+        remove_apply.data.into_json().unwrap()["applyAppSpec"]["revision"],
+        2
+    );
+
+    let remaining_blocks: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM permission_blocks WHERE object_id = $1 OR object_id = $2 OR object_id = $3",
+        "SELECT COUNT(*) FROM permission_blocks WHERE object_id = $1 OR object_id = $2 OR object_id = $3",
+    )
+    .bind(temp_role_id)
+    .bind(temp_group_id)
+    .bind(temp_ep_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count remaining object-scoped blocks");
+    assert_eq!(remaining_blocks, 0);
+
+    let remaining_policies: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM direct_policies WHERE permission_block_id = $1 OR permission_block_id = $2 OR permission_block_id = $3",
+        "SELECT COUNT(*) FROM direct_policies WHERE permission_block_id = $1 OR permission_block_id = $2 OR permission_block_id = $3",
+    )
+    .bind(created_block_ids[0])
+    .bind(created_block_ids[1])
+    .bind(created_block_ids[2])
+    .fetch_one(&pool)
+    .await
+    .expect("count remaining direct policies");
+    assert_eq!(remaining_policies, 0);
+
+    // Re-introducing the same keys (deriving the exact same UUIDs) must NOT revive old grants.
+    let reintroduce_apply = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v1,
+                    "expectedRevision": 2
+                }
+            }),
+        ))
+        .await;
+    assert!(
+        reintroduce_apply.errors.is_empty(),
+        "{:?}",
+        reintroduce_apply.errors
+    );
+
+    for (object_kind, target_id) in [
+        ("role", temp_role_id),
+        ("group", temp_group_id),
+        ("api_endpoint", temp_ep_id),
+    ] {
+        let check_after = schema
+            .execute(gql(
+                common::admin_id(),
+                r#"mutation($input: AuthzCheckInput!) { authzCheck(input: $input) { allowed } }"#,
+                json!({
+                    "input": {
+                        "subjectId": subject.id,
+                        "action": "read",
+                        "objectKind": object_kind,
+                        "objectId": target_id
+                    }
+                }),
+            ))
+            .await;
+        assert!(check_after.errors.is_empty(), "{:?}", check_after.errors);
+        assert_eq!(
+            check_after.data.into_json().unwrap()["authzCheck"]["allowed"],
+            false,
+            "old grant resurrected for {object_kind} {target_id}"
+        );
+    }
+
+    let subject_policy_count: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM direct_policies WHERE subject_id = $1",
+        "SELECT COUNT(*) FROM direct_policies WHERE subject_id = $1",
+    )
+    .bind(subject.id)
+    .fetch_one(&pool)
+    .await
+    .expect("count subject direct policies");
+    assert_eq!(subject_policy_count, 0);
+}
+
+#[tokio::test]
+#[ignore]
+async fn appspec_document_only_changes_advance_revision_and_history_while_identical_spec_is_noop() {
+    let pool = common::pool().await;
+    let mut cfg = Config::for_tests();
+    cfg.oidc_providers.push(OidcProviderConfig {
+        name: "github".into(),
+        issuer: "https://github.com/login/oauth".into(),
+        client_id: "gh-id".into(),
+        client_secret: "gh-secret".into(),
+        scopes: vec!["read:user".into()],
+    });
+    keys::bootstrap_if_needed(&pool, &cfg.signing_keys)
+        .await
+        .expect("keys");
+    let active_keys = keys::load_active_keys(&pool, &cfg.signing_keys)
+        .await
+        .expect("active keys");
+    let state = AppState::new(pool.clone(), cfg, active_keys, None);
+    let schema = build_schema(state);
+
+    let tenant_id = make_tenant(&pool, "doc-rev").await;
+    let app_id = Uuid::new_v4();
+    let app_key = format!("rev-{}", &app_id.to_string()[..8]);
+    let spec_v1 = sample_spec(app_id, Some(tenant_id), &app_key);
+
+    // 1. Initial apply -> revision 1.
+    let apply_1 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({ "input": { "requestId": Uuid::new_v4(), "spec": spec_v1 } }),
+        ))
+        .await;
+    assert!(apply_1.errors.is_empty(), "{:?}", apply_1.errors);
+    assert_eq!(
+        apply_1.data.into_json().unwrap()["applyAppSpec"]["revision"],
+        1
+    );
+
+    // 2. Identical spec stays a true no-op with targetRevision == 1 and 1 revision row.
+    let noop_plan = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_v1, "expectedRevision": 1 } }),
+        ))
+        .await;
+    assert!(noop_plan.errors.is_empty(), "{:?}", noop_plan.errors);
+    let noop_plan_data = &noop_plan.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(noop_plan_data["hasChanges"], false);
+    assert_eq!(noop_plan_data["targetRevision"], 1);
+    assert_eq!(noop_plan_data["updates"], 0);
+
+    let noop_apply = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v1,
+                    "expectedRevision": 1
+                }
+            }),
+        ))
+        .await;
+    assert!(noop_apply.errors.is_empty(), "{:?}", noop_apply.errors);
+    assert_eq!(
+        noop_apply.data.into_json().unwrap()["applyAppSpec"]["revision"],
+        1
+    );
+
+    let rev_count_1: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM appspec_revisions WHERE app_id = $1",
+        "SELECT COUNT(*) FROM appspec_revisions WHERE app_id = $1",
+    )
+    .bind(app_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count revisions after noop");
+    assert_eq!(rev_count_1, 1);
+
+    // 3. Edit only app.name and app.environment -> advances revision to 2 and inserts history.
+    let mut spec_v2 = spec_v1.clone();
+    spec_v2["app"]["name"] = json!("Renamed App");
+    spec_v2["app"]["environment"] = json!("staging");
+
+    let plan_2 = schema
+        .execute(gql(
+            common::admin_id(),
+            PLAN_MUT,
+            json!({ "input": { "spec": spec_v2, "expectedRevision": 1 } }),
+        ))
+        .await;
+    assert!(plan_2.errors.is_empty(), "{:?}", plan_2.errors);
+    let plan_2_data = &plan_2.data.into_json().unwrap()["planAppSpec"];
+    assert_eq!(plan_2_data["compatible"], true);
+    assert_eq!(plan_2_data["hasChanges"], true);
+    assert_eq!(plan_2_data["updates"], 1);
+    assert_eq!(plan_2_data["targetRevision"], 2);
+    assert!(plan_2_data["items"].as_array().unwrap().iter().any(|i| {
+        i["action"] == "update" && i["resourceKind"] == "appspec" && i["path"] == "$"
+    }));
+
+    let apply_2 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v2,
+                    "expectedRevision": 1
+                }
+            }),
+        ))
+        .await;
+    assert!(apply_2.errors.is_empty(), "{:?}", apply_2.errors);
+    assert_eq!(
+        apply_2.data.into_json().unwrap()["applyAppSpec"]["revision"],
+        2
+    );
+
+    // 4. Edit only auth.required_oauth_providers and secrets -> advances revision to 3.
+    let mut spec_v3 = spec_v2.clone();
+    spec_v3["auth"]["required_oauth_providers"] = json!(["github"]);
+    spec_v3["secrets"] = json!([
+        {
+            "key": "optional_webhook",
+            "kind": "env",
+            "env_var": "OPTIONAL_WEBHOOK_SECRET",
+            "required": false
+        }
+    ]);
+
+    let apply_3 = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v3,
+                    "expectedRevision": 2
+                }
+            }),
+        ))
+        .await;
+    assert!(apply_3.errors.is_empty(), "{:?}", apply_3.errors);
+    assert_eq!(
+        apply_3.data.into_json().unwrap()["applyAppSpec"]["revision"],
+        3
+    );
+
+    let state_resp = schema
+        .execute(gql(
+            common::admin_id(),
+            GET_APPSPEC_QUERY,
+            json!({ "tenantId": tenant_id }),
+        ))
+        .await;
+    assert!(state_resp.errors.is_empty(), "{:?}", state_resp.errors);
+    let state_data = &state_resp.data.into_json().unwrap()["appSpec"];
+    assert_eq!(state_data["currentRevision"], 3);
+    assert_eq!(state_data["environment"], "staging");
+
+    let rev_count_3: i64 = common::db::query_scalar(
+        "SELECT COUNT(*) FROM appspec_revisions WHERE app_id = $1",
+        "SELECT COUNT(*) FROM appspec_revisions WHERE app_id = $1",
+    )
+    .bind(app_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count revisions after doc updates");
+    assert_eq!(rev_count_3, 3);
+
+    // 5. Re-applying with stale expectedRevision: 1 fails with REVISION_CONFLICT.
+    let stale_apply = schema
+        .execute(gql(
+            common::admin_id(),
+            APPLY_MUT,
+            json!({
+                "input": {
+                    "requestId": Uuid::new_v4(),
+                    "spec": spec_v3,
+                    "expectedRevision": 1
+                }
+            }),
+        ))
+        .await;
+    assert_eq!(error_code(&stale_apply).as_deref(), Some("CONFLICT"));
+    assert_eq!(stale_apply.errors[0].message, "REVISION_CONFLICT");
+}

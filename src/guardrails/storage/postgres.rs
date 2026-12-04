@@ -259,6 +259,54 @@ pub(super) async fn assignment_recipients(
     .await
     .map_err(db_err)
 }
+pub(super) async fn permission_block_recipients(
+    conn: &mut sqlx::PgConnection,
+    block_id: Uuid,
+    ignored_role_ids: &[Uuid],
+) -> Result<Vec<AssignmentRecipients>, AppError> {
+    sqlx::query_as::<_, AssignmentRecipients>(
+        r#"WITH RECURSIVE direct_or_role_groups(tenant_id, group_id) AS (
+               SELECT dp.tenant_id, dp.subject_id
+               FROM direct_policies dp
+               WHERE dp.permission_block_id = $1 AND dp.subject_kind = 'group'
+               UNION
+               SELECT ra.tenant_id, ra.subject_id
+               FROM role_permission_blocks rpb
+               JOIN role_assignments ra ON ra.role_id = rpb.role_id
+               WHERE rpb.permission_block_id = $1
+                 AND NOT (rpb.role_id = ANY($2::uuid[]))
+                 AND ra.subject_kind = 'group'
+           ),
+           assigned_groups(tenant_id, group_id) AS (
+               SELECT tenant_id, group_id FROM direct_or_role_groups
+               UNION
+               SELECT ag.tenant_id, gh.child_id
+               FROM group_hierarchy gh
+               JOIN assigned_groups ag ON gh.parent_id = ag.group_id
+           )
+           SELECT dp.tenant_id, e.kind AS entity_kind
+           FROM direct_policies dp
+           JOIN entities e ON dp.subject_kind = 'entity' AND e.id = dp.subject_id
+           WHERE dp.permission_block_id = $1
+           UNION
+           SELECT ra.tenant_id, e.kind AS entity_kind
+           FROM role_permission_blocks rpb
+           JOIN role_assignments ra ON ra.role_id = rpb.role_id
+           JOIN entities e ON ra.subject_kind = 'entity' AND e.id = ra.subject_id
+           WHERE rpb.permission_block_id = $1
+             AND NOT (rpb.role_id = ANY($2::uuid[]))
+           UNION
+           SELECT ag.tenant_id, e.kind AS entity_kind
+           FROM assigned_groups ag
+           JOIN group_members gm ON gm.group_id = ag.group_id
+           JOIN entities e ON e.id = gm.entity_id"#,
+    )
+    .bind(block_id)
+    .bind(ignored_role_ids)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)
+}
 pub(super) async fn entity_kinds(
     conn: &mut sqlx::PgConnection,
     ids: &[Uuid],
