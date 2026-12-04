@@ -206,6 +206,12 @@ pub(super) struct EntityRow {
     pub deleted_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub(super) struct SubjectRefRow {
+    pub subject_kind: SubjectKind,
+    pub subject_id: Uuid,
+}
+
 pub(super) struct UpsertAppSpecParams<'a> {
     pub app_id: Uuid,
     pub tenant_id: Option<Uuid>,
@@ -468,6 +474,42 @@ pub(super) async fn collect_group_member_entity_ids_in_tx(
         }
         DbTransaction::Sqlite(conn) => {
             sqlite::collect_group_member_entity_ids(conn, group_ids).await
+        }
+    }
+}
+
+pub(super) async fn collect_permission_block_ids_by_object_ids_in_tx(
+    tx: &mut DbTransaction<'_>,
+    object_ids: &[Uuid],
+) -> Result<Vec<Uuid>, AppError> {
+    if object_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::collect_permission_block_ids_by_object_ids(conn, object_ids).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::collect_permission_block_ids_by_object_ids(conn, object_ids).await
+        }
+    }
+}
+
+pub(super) async fn collect_grant_subjects_in_tx(
+    tx: &mut DbTransaction<'_>,
+    block_ids: &[Uuid],
+    role_ids: &[Uuid],
+    assignment_ids: &[Uuid],
+) -> Result<Vec<SubjectRefRow>, AppError> {
+    if block_ids.is_empty() && role_ids.is_empty() && assignment_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::collect_grant_subjects(conn, block_ids, role_ids, assignment_ids).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::collect_grant_subjects(conn, block_ids, role_ids, assignment_ids).await
         }
     }
 }

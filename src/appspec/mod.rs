@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     auth::{require_any_capability, scope_for_tenant, AuthContext, Scope},
     config::Config,
-    db::DbTransaction,
+    db::{Database, DbTransaction},
     error::{db_err, AppError},
     models::{
         enums::EntityStatus,
@@ -462,11 +462,106 @@ fn replay_or_conflict(
     Ok(result)
 }
 
+#[doc(hidden)]
+pub async fn collect_grants_cache_keys_for_spec(
+    pool: &Database,
+    raw_spec: &Value,
+) -> Result<Vec<String>, AppError> {
+    let spec = compat::parse_spec(raw_spec)?;
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let res = collect_grants_cache_keys_in_tx(&mut tx, &spec, spec.app.tenant_id).await;
+    let _ = tx.rollback().await;
+    res
+}
+
 async fn collect_grants_cache_keys_in_tx(
     tx: &mut DbTransaction<'_>,
     spec: &AppSpecV1,
     tenant_id: Option<Uuid>,
 ) -> Result<Vec<String>, AppError> {
+    let prev_manifest = repo::get_appspec_by_app_id_in_tx(tx, spec.app.id)
+        .await?
+        .filter(|e| e.tenant_id == tenant_id)
+        .map(|e| e.managed_objects)
+        .unwrap_or_default();
+
+    let desired_group_ids: HashSet<Uuid> = spec
+        .object_groups
+        .iter()
+        .map(|g| g.resolved_id(tenant_id))
+        .collect();
+    let desired_role_ids: HashSet<Uuid> = spec
+        .roles
+        .iter()
+        .map(|r| r.resolved_id(tenant_id))
+        .collect();
+    let desired_assignment_ids: HashSet<Uuid> = spec
+        .role_assignments
+        .iter()
+        .map(|ra| ra.resolved_id(tenant_id))
+        .collect();
+    let desired_endpoint_ids: HashSet<Uuid> = spec
+        .api_endpoints
+        .iter()
+        .map(|ep| ep.resolved_id(tenant_id))
+        .collect();
+
+    let mut removed_object_ids = Vec::new();
+    removed_object_ids.extend(
+        prev_manifest
+            .api_endpoint_ids
+            .iter()
+            .copied()
+            .filter(|id| !desired_endpoint_ids.contains(id)),
+    );
+    removed_object_ids.extend(
+        prev_manifest
+            .role_ids
+            .iter()
+            .copied()
+            .filter(|id| !desired_role_ids.contains(id)),
+    );
+    removed_object_ids.extend(
+        prev_manifest
+            .object_group_ids
+            .iter()
+            .copied()
+            .filter(|id| !desired_group_ids.contains(id)),
+    );
+    removed_object_ids.extend(
+        prev_manifest
+            .role_assignment_ids
+            .iter()
+            .copied()
+            .filter(|id| !desired_assignment_ids.contains(id)),
+    );
+    removed_object_ids.sort_unstable();
+    removed_object_ids.dedup();
+
+    let mut affected_block_ids = prev_manifest.permission_block_ids.clone();
+    affected_block_ids.extend(
+        spec.permission_blocks
+            .iter()
+            .map(|b| b.resolved_id(tenant_id)),
+    );
+    if !removed_object_ids.is_empty() {
+        affected_block_ids.extend(
+            repo::collect_permission_block_ids_by_object_ids_in_tx(tx, &removed_object_ids).await?,
+        );
+    }
+    affected_block_ids.sort_unstable();
+    affected_block_ids.dedup();
+
+    let mut affected_role_ids = prev_manifest.role_ids.clone();
+    affected_role_ids.extend(desired_role_ids.iter().copied());
+    affected_role_ids.sort_unstable();
+    affected_role_ids.dedup();
+
+    let mut affected_assignment_ids = prev_manifest.role_assignment_ids.clone();
+    affected_assignment_ids.extend(desired_assignment_ids.iter().copied());
+    affected_assignment_ids.sort_unstable();
+    affected_assignment_ids.dedup();
+
     let mut entity_ids = repo::collect_tenant_entity_ids_in_tx(tx, tenant_id).await?;
     let mut group_ids = Vec::new();
     for ra in &spec.role_assignments {
@@ -475,6 +570,21 @@ async fn collect_grants_cache_keys_in_tx(
             crate::models::enums::SubjectKind::Group => group_ids.push(ra.subject_id),
         }
     }
+    for subject in repo::collect_grant_subjects_in_tx(
+        tx,
+        &affected_block_ids,
+        &affected_role_ids,
+        &affected_assignment_ids,
+    )
+    .await?
+    {
+        match subject.subject_kind {
+            crate::models::enums::SubjectKind::Entity => entity_ids.push(subject.subject_id),
+            crate::models::enums::SubjectKind::Group => group_ids.push(subject.subject_id),
+        }
+    }
+    group_ids.sort_unstable();
+    group_ids.dedup();
     if !group_ids.is_empty() {
         entity_ids.extend(repo::collect_group_member_entity_ids_in_tx(tx, &group_ids).await?);
     }
@@ -3018,6 +3128,7 @@ async fn plan_and_stage_removals(
         .copied()
         .filter(|id| !desired_assignment_ids.contains(id))
         .collect();
+    let mut actually_removed_assignment_ids = Vec::new();
     for &id in &removed_assignment_ids {
         let Some(row) = repo::find_role_assignment_by_id_in_tx(tx, id).await? else {
             continue;
@@ -3033,6 +3144,19 @@ async fn plan_and_stage_removals(
             ));
             continue;
         }
+        if desired_object_target_ids.contains(&id) {
+            items.push(blocked_item(
+                "role_assignment",
+                id.to_string(),
+                Some(id),
+                None,
+                format!(
+                    "cannot remove role_assignment '{id}': still referenced by a permission_block in spec"
+                ),
+                "remove any permission_block targeting this role_assignment before removing it",
+            ));
+            continue;
+        }
         if !allow_destructive {
             items.push(blocked_item(
                 "role_assignment",
@@ -3045,6 +3169,7 @@ async fn plan_and_stage_removals(
             continue;
         }
         repo::delete_appspec_role_assignment_in_tx(tx, id).await?;
+        actually_removed_assignment_ids.push(id);
         items.push(diff_item(
             PlanAction::Remove,
             "role_assignment",
@@ -3146,7 +3271,7 @@ async fn plan_and_stage_removals(
         if repo::role_has_external_references_in_tx(
             tx,
             role_id,
-            &removed_assignment_ids,
+            &actually_removed_assignment_ids,
             ignored_default_tid,
         )
         .await?

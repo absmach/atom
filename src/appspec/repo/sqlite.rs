@@ -12,7 +12,7 @@ use crate::{
 use super::{
     ActionApplicabilityRow, ActionRow, ApiEndpointRow, AppSpecReceiptRow, AppSpecRow,
     AssignmentRuleRow, DefaultMemberRoleRow, EntityRow, LiveResourceRow, ObjectGroupRow,
-    PermissionBlockRow, ProfileRow, ProfileVersionRow, RoleAssignmentRow, RoleRow,
+    PermissionBlockRow, ProfileRow, ProfileVersionRow, RoleAssignmentRow, RoleRow, SubjectRefRow,
     UpsertApiEndpointParams, UpsertAppSpecParams, UpsertAssignmentRuleParams,
     UpsertPermissionBlockParams, UpsertProfileParams, UpsertProfileVersionParams,
 };
@@ -238,6 +238,54 @@ pub(super) async fn collect_group_member_entity_ids(
            ORDER BY m.entity_id"#,
     )
     .bind(crate::db::native::uuid_array_json(group_ids))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn collect_permission_block_ids_by_object_ids(
+    conn: &mut SqliteConnection,
+    object_ids: &[Uuid],
+) -> Result<Vec<Uuid>, AppError> {
+    sqlx::query_scalar(
+        r#"SELECT id
+           FROM permission_blocks
+           WHERE object_id IN (SELECT unhex(value) FROM json_each($1))
+           ORDER BY id"#,
+    )
+    .bind(crate::db::native::uuid_array_json(object_ids))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn collect_grant_subjects(
+    conn: &mut SqliteConnection,
+    block_ids: &[Uuid],
+    role_ids: &[Uuid],
+    assignment_ids: &[Uuid],
+) -> Result<Vec<SubjectRefRow>, AppError> {
+    sqlx::query_as::<_, SubjectRefRow>(
+        r#"SELECT DISTINCT subject_kind, subject_id
+           FROM (
+               SELECT dp.subject_kind, dp.subject_id
+               FROM direct_policies dp
+               WHERE dp.permission_block_id IN (SELECT unhex(value) FROM json_each($1))
+               UNION
+               SELECT ra.subject_kind, ra.subject_id
+               FROM role_assignments ra
+               JOIN role_permission_blocks rpb ON rpb.role_id = ra.role_id
+               WHERE rpb.permission_block_id IN (SELECT unhex(value) FROM json_each($1))
+               UNION
+               SELECT ra.subject_kind, ra.subject_id
+               FROM role_assignments ra
+               WHERE ra.role_id IN (SELECT unhex(value) FROM json_each($2))
+                  OR ra.id IN (SELECT unhex(value) FROM json_each($3))
+           ) s"#,
+    )
+    .bind(crate::db::native::uuid_array_json(block_ids))
+    .bind(crate::db::native::uuid_array_json(role_ids))
+    .bind(crate::db::native::uuid_array_json(assignment_ids))
     .fetch_all(&mut *conn)
     .await
     .map_err(db_err)
