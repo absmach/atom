@@ -31,8 +31,9 @@ Status: prototype. The design is in [docs/design.md](docs/design.md).
 ## Quick start
 
 ```sh
-make build   # neutron binary (release) and the Studio UI; first build compiles Z3
-make run     # build, then open Neutron Studio on examples/projects at :4321
+make build     # the neutron CLI, the Studio UI and the desktop app; first build compiles Z3
+make run       # build, then open Neutron Studio (desktop) on examples/projects
+make install   # build, then install neutron and neutron-studio into ~/.local/bin
 make clean   # remove build outputs, caches and temporary files
 ```
 
@@ -148,7 +149,6 @@ caller's role (`"member"` for a member with none).
 | `neutron explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
 | `neutron cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `neutron sql [dir] --dialect sqlite --as editor` | tables and row filters |
-| `neutron studio [dir]` | the Studio UI: diagram, proofs, matrix, SQL sandbox, tests, Cedar, editor |
 | `neutron ir [dir]` | the compiled Schema IR as JSON |
 | `neutron mcp [dir]` | the tools below for coding agents, over MCP (stdio) |
 
@@ -175,13 +175,18 @@ args = ["mcp", "/path/to/project"]
 
 ## Desktop app
 
-`make desktop-run PROJECT=examples/projects` opens Studio as a desktop app
-(Tauri). Beside the proofs, an agent pane runs your own Claude Code or Codex
+Neutron Studio is a desktop app (Tauri): `neutron-studio [dir]`, or
+`make run PROJECT=examples/fleet`. It shows the data model, proofs, the
+matrix, SQL with a SQLite sandbox, tests and explain, the Cedar, and an
+editor. Beside the proofs, an agent pane runs your own Claude Code or Codex
 in a terminal, in the project folder, with Neutron's MCP tools configured
 for that run only (nothing is written to their settings). Proofs re-run on
 every save, the agent's included, and a refuted check has an **Ask the agent
 to fix this** button that hands it the finding. `make bundle` builds
 installable packages. On Linux it needs WebKitGTK 4.1.
+
+`make install PREFIX=/usr/local` installs elsewhere; `make uninstall` removes
+it. `make run` and `make install` build in release mode.
 
 ## Built-in properties
 
@@ -212,12 +217,14 @@ entity Project in [Workspace] { ... };
 |---|---|
 | `crates/neutron-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL and SMT generation, verification |
 | `crates/neutron-z3` | Z3 as the solver, compiled into the binary |
-| `crates/neutron-cli` | the `neutron` binary, the SQLite sandbox and the Studio server |
+| `crates/neutron-cli` | the `neutron` binary, the MCP server, the SQLite and Postgres sandboxes, the Studio server the app runs |
 | `apps/studio` | Studio UI (Svelte 5, Svelte Flow, elkjs, xterm.js for the agent pane) |
 | `apps/desktop` | the desktop app: Studio server in process, agent terminal (Tauri 2, portable-pty) |
 
-`cargo test --workspace` runs the tests; `cd apps/studio && pnpm dev` serves
-the UI with hot reload against a running `neutron studio`.
+`cargo test` runs the tests (the desktop crate is left out of the default
+build). After changing the UI, `make ui` rebuilds it; a running debug build
+of the app (`cargo run -p neutron-desktop -- examples/projects`) serves the
+new files on reload.
 
 ## Licence
 

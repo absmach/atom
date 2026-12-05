@@ -407,7 +407,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | U6 | **Matrix** and **explain playground** (principal, roles, agent cap, action, record; decision as a tree of sub-expression values) | P0 |
 | U7 | **Sandbox** panel: SQLite or Postgres, apply, seed, run as, parity status | P0 / P1 |
 | U8 | Live update when files change on disk, whether a person or an agent edited them | P0 |
-| U9 | One codebase in the browser (`neutron studio`) and as a desktop app (done: `apps/desktop`) | P0 / P1 |
+| U9 | A desktop app (done: `apps/desktop`); the browser build was dropped, since agents run beside it on the same machine | P0 |
 | U10 | Browser-only playground: compiler, solver and both databases running client-side | P2 |
 
 ### 3.8 Interfaces for agents and tools
@@ -757,7 +757,7 @@ counterexamples out, visible in Studio. Later milestones split and harden it.
 |---|---|
 | `neutron-core` | diagnostics, Cedar front end (schema and policy files), resolver, prelude, Cedar generation, validation and translation, Policy IR, evaluator, Cedar authorizer, SQL generator, SMT encoder, properties, diff, matrix, cases. Pure: takes sources, returns results; a `Solver` trait abstracts the solver |
 | `neutron-z3` | `Solver` implemented with the `z3` crate, Z3 built from source (`bundled`), so no system install is needed |
-| `neutron-cli` | `neutron` binary: `check`, `sql`, `prove`, `diff`, `matrix`, `explain`, `test`, `studio` (axum server with server-sent events for live reload) |
+| `neutron-cli` | `neutron` binary: `check`, `sql`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar`, `mcp`; the Studio server (axum, server-sent events for live reload) the desktop app runs |
 | `apps/studio` | SvelteKit + Svelte Flow + elkjs, built to static files served by `neutron studio` |
 
 **Encoding choices.** Every entity is an integer id; every field read along a
@@ -800,9 +800,9 @@ still works on an internal table (the former TOML shape): `cedar_src` reads
 the Cedar schema's JSON form, annotations included, into it, and the built-in
 models are kept in that form.
 
-**Desktop app.** `apps/desktop` (Tauri 2) runs the Studio server in process
-on a free port of 127.0.0.1 and opens a window on it, so the browser and
-desktop builds are one UI. Its agent pane runs the developer's installed
+**Desktop app.** Studio is desktop only. `apps/desktop` (Tauri 2) runs the
+Studio server in process on a free port of 127.0.0.1 and opens a window on
+it. Its agent pane runs the developer's installed
 Claude Code or Codex in a pseudo-terminal in the project folder, with
 Neutron's MCP server passed for that run only (`--mcp-config`, `-c
 mcp_servers...`); the MCP server is the app's own binary (`neutron-studio

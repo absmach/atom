@@ -1,5 +1,5 @@
-//! `neutron studio`: a local server for the Studio UI. It reads the project
-//! from disk on every request, writes files the UI saves, and pushes a
+//! The Studio server the desktop app runs in process, on 127.0.0.1: it serves
+//! the UI and its API, reads the project from disk on every request, writes files the UI saves, and pushes a
 //! server-sent event whenever a file changes, so edits from an editor or an
 //! agent show up immediately.
 
@@ -56,12 +56,20 @@ impl<E: Into<anyhow::Error>> From<E> for ApiError {
 
 type ApiResult = Result<Json<Value>, ApiError>;
 
-/// Where the built Studio files are: `NEUTRON_STUDIO_DIR`, or the copy in
-/// this repository.
+/// Where the built Studio files are: `NEUTRON_STUDIO_DIR`; next to an
+/// installed binary, `<prefix>/share/neutron/studio`; or this repository's
+/// build.
 pub fn ui_dir() -> PathBuf {
-    std::env::var_os("NEUTRON_STUDIO_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/studio/build"))
+    if let Some(d) = std::env::var_os("NEUTRON_STUDIO_DIR") {
+        return PathBuf::from(d);
+    }
+    let installed = std::env::current_exe()
+        .ok()
+        .and_then(|e| Some(e.parent()?.parent()?.join("share/neutron/studio")));
+    match installed {
+        Some(d) if d.join("index.html").exists() => d,
+        _ => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/studio/build"),
+    }
 }
 
 /// A Studio server bound to its address, not yet serving.
@@ -137,16 +145,6 @@ pub async fn bind(dir: PathBuf, port: u16, ui: PathBuf) -> Result<Server> {
         router,
         watcher,
     })
-}
-
-pub async fn serve(dir: PathBuf, port: u16) -> Result<()> {
-    let server = bind(dir, port, ui_dir()).await?;
-    println!(
-        "Neutron Studio: http://{}  (project: {})",
-        server.addr,
-        server.dir.display()
-    );
-    server.run().await
 }
 
 fn load(app: &App) -> Result<Project> {

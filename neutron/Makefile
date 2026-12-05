@@ -1,40 +1,48 @@
-# Neutron: build, run and clean everything.
+# Neutron: build, run, install and clean.
 #
-#   make build   compile the neutron binary (release) and the Studio UI
-#   make run     build, then start Neutron Studio on an example project
-#   make clean   remove build outputs, caches and temporary files
-#   make desktop      build the desktop app (needs WebKitGTK on Linux)
-#   make desktop-run  build it, then open it on PROJECT
-#   make bundle       installable packages of the desktop app (cargo-tauri)
+#   make build    the neutron CLI, the Studio UI and the desktop app (release)
+#   make run      build, then open the desktop app on PROJECT
+#   make install  build, then install into PREFIX: bin/neutron,
+#                 bin/neutron-studio and share/neutron/studio
+#   make uninstall
+#   make bundle   installable packages of the desktop app (cargo-tauri)
+#   make clean    remove build outputs, caches and temporary files
 #
-# Variables: PROJECT (default examples/projects), PORT (default 4321).
-# The first build compiles Z3 from source and takes a few minutes.
+# Variables: PROJECT (default examples/projects), PREFIX (default ~/.local).
+# The first build compiles Z3 from source and takes a few minutes. The
+# desktop app needs WebKitGTK 4.1 on Linux.
 
 PROJECT ?= examples/projects
-PORT    ?= 4321
+PREFIX  ?= $(HOME)/.local
 PNPM    ?= pnpm
 STUDIO  := apps/studio
-BIN     := target/release/neutron
 
-.PHONY: build run clean ui desktop desktop-run bundle
+.PHONY: build ui run install uninstall bundle clean
 
 build: ui
-	cargo build --release
+	cargo build --release -p neutron-cli -p neutron-desktop
 
 ui:
 	cd $(STUDIO) && $(PNPM) install --frozen-lockfile && $(PNPM) run build
 
-desktop: ui
-	cargo build --release -p neutron-desktop
-
-desktop-run: desktop
+run: build
 	target/release/neutron-studio $(PROJECT)
+
+install: build
+	install -Dm755 target/release/neutron $(PREFIX)/bin/neutron
+	install -Dm755 target/release/neutron-studio $(PREFIX)/bin/neutron-studio
+	rm -rf $(PREFIX)/share/neutron/studio
+	mkdir -p $(PREFIX)/share/neutron
+	cp -r $(STUDIO)/build $(PREFIX)/share/neutron/studio
+	@echo "installed neutron and neutron-studio into $(PREFIX)/bin"
+	@case ":$$PATH:" in *":$(PREFIX)/bin:"*) ;; *) echo "note: $(PREFIX)/bin is not on PATH";; esac
+
+uninstall:
+	rm -f $(PREFIX)/bin/neutron $(PREFIX)/bin/neutron-studio
+	rm -rf $(PREFIX)/share/neutron
 
 bundle: ui
 	cd apps/desktop && cargo tauri build
-
-run: build
-	NEUTRON_STUDIO_DIR=$(CURDIR)/$(STUDIO)/build $(BIN) studio $(PROJECT) --port $(PORT)
 
 clean:
 	cargo clean
