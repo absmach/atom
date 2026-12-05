@@ -23,7 +23,7 @@ From a directory of Cedar files (a schema and policies) Neutron produces:
   access filters, lowered from the same logic that was proved;
 - an in-memory **evaluator** with explanations, tested to agree with the SQL
   and with the solver encoding;
-- **Studio**, a web and desktop app to see the data model, inspect what was
+- **Studio**, a desktop app to see the data model, inspect what was
   generated, read proofs and counterexamples, and run everything against SQLite
   or Postgres.
 
@@ -561,8 +561,8 @@ so the query itself stays quantifier-free.
      ┌──────────┬───────────┴──────┬────────────────┬──────────────┐
      ▼          ▼                  ▼                ▼              ▼
     CLI     HTTP + WebSocket    Desktop (Tauri)    WASM          MCP
-            server, file watch,  same host code    (playground)
-            serves Studio
+            server on 127.0.0.1, runs the server  (playground)
+            file watch           in process
      │          │                  │
      └──────────┴─ host: solver processes (Z3, cvc5), sandbox databases, files
 ```
@@ -693,11 +693,11 @@ Types are defined once in Rust and exported to TypeScript.
 Z3 and cvc5 are external binaries for development and CI. Studio's desktop
 build can bundle them; the browser playground can use Z3's WASM build.
 
-### 7.2 Studio: Svelte for web and desktop
+### 7.2 Studio: Svelte in a desktop app
 
 | Need | Choice |
 |---|---|
-| App framework | **SvelteKit** with Svelte 5, static adapter, so the same build is served by `neutron studio` and embedded in Tauri |
+| App framework | **SvelteKit** with Svelte 5, static adapter, served to the Tauri window by the in-process host server |
 | Desktop | **Tauri 2**, calling `neutron-host` in process; Linux, macOS, Windows |
 | Data model diagram | **Svelte Flow** (`@xyflow/svelte`) with **elkjs** for automatic layout; custom nodes for models, edges for relations, a group node for the tenant; overlays for counterexamples |
 | Editors | **CodeMirror 6** (framework independent): Cedar with diagnostics, read-only SQL and SMT-LIB viewers |
@@ -739,7 +739,7 @@ lines, excluding tests.
 | M2 Policy | P1–P8, P10; evaluator; `access explain` | Explain traces match the brief's examples |
 | M3 Prove | V1–V5, V7, V9 with the first four built-ins; `access prove`, `access diff` | The brief's self-granted `owner` counterexample is found, decoded and fixed; diff lists the brief's member-delete widening |
 | M4 Check | C1–C3, V3 save-as-case, V4 remaining built-ins, mutation tests | Every mutated example is caught |
-| M5 Studio v1 | Host server; U1–U6, U8 in the browser | Editing Cedar on disk updates the diagram, proofs and diff live |
+| M5 Studio v1 | Host server; U1–U6, U8 in the desktop app | Editing Cedar on disk updates the diagram, proofs and diff live |
 | M6 Sandbox | B1–B4, U7, then B5 | "Run as" a counterexample's caller returns exactly the rows the proof predicts |
 | M7 Desktop and more | Tauri (U9), V6, V8, V11, D3, P9, P11, P12, A3 | Desktop builds on three platforms; cross-checked proofs in CI |
 | M8 Later | P13, P14, P15, C4, V12, U10 | |
@@ -758,7 +758,8 @@ counterexamples out, visible in Studio. Later milestones split and harden it.
 | `neutron-core` | diagnostics, Cedar front end (schema and policy files), resolver, prelude, Cedar generation, validation and translation, Policy IR, evaluator, Cedar authorizer, SQL generator, SMT encoder, properties, diff, matrix, cases. Pure: takes sources, returns results; a `Solver` trait abstracts the solver |
 | `neutron-z3` | `Solver` implemented with the `z3` crate, Z3 built from source (`bundled`), so no system install is needed |
 | `neutron-cli` | `neutron` binary: `check`, `sql`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar`, `mcp`; the Studio server (axum, server-sent events for live reload) the desktop app runs |
-| `apps/studio` | SvelteKit + Svelte Flow + elkjs, built to static files served by `neutron studio` |
+| `apps/studio` | Vite + Svelte 5 + Svelte Flow + elkjs + xterm.js, built to static files the desktop app serves |
+| `apps/desktop` | Tauri 2 window over the Studio server, and the agent terminal (portable-pty) |
 
 **Encoding choices.** Every entity is an integer id; every field read along a
 path becomes its own constant (`r.owner`, `r.owner.kind`), and congruence is
@@ -802,8 +803,9 @@ models are kept in that form.
 
 **Desktop app.** Studio is desktop only. `apps/desktop` (Tauri 2) runs the
 Studio server in process on a free port of 127.0.0.1 and opens a window on
-it. Its agent pane runs the developer's installed
-Claude Code or Codex in a pseudo-terminal in the project folder, with
+it. `make install` puts `neutron` and `neutron-studio` in `~/.local/bin` and
+the UI in `~/.local/share/neutron/studio`, where the app looks for it. Its
+agent pane runs the developer's installed Claude Code or Codex in a pseudo-terminal in the project folder, with
 Neutron's MCP server passed for that run only (`--mcp-config`, `-c
 mcp_servers...`); the MCP server is the app's own binary (`neutron-studio
 mcp <dir>`). The terminal goes over Tauri IPC, which only the app's window

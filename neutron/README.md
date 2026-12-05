@@ -34,10 +34,10 @@ Status: prototype. The design is in [docs/design.md](docs/design.md).
 make build     # the neutron CLI, the Studio UI and the desktop app; first build compiles Z3
 make run       # build, then open Neutron Studio (desktop) on examples/projects
 make install   # build, then install neutron and neutron-studio into ~/.local/bin
-make clean   # remove build outputs, caches and temporary files
+make clean     # remove build outputs, caches and temporary files
 ```
 
-`make run PROJECT=examples/fleet PORT=8080` picks another project or port.
+`make run PROJECT=examples/fleet` opens another project.
 
 ## A project
 
@@ -178,8 +178,8 @@ args = ["mcp", "/path/to/project"]
 Neutron Studio is a desktop app (Tauri): `neutron-studio [dir]`, or
 `make run PROJECT=examples/fleet`. It shows the data model, proofs, the
 matrix, SQL with a SQLite sandbox, tests and explain, the Cedar, and an
-editor. Beside the proofs, an agent pane runs your own Claude Code or Codex
-in a terminal, in the project folder, with Neutron's MCP tools configured
+editor. The **Agent** pane runs your own Claude Code or Codex (picked from
+a list; the red ✕ stops it and closes the pane) in a terminal, in the project folder, with Neutron's MCP tools configured
 for that run only (nothing is written to their settings). Proofs re-run on
 every save, the agent's included, and a refuted check has an **Ask the agent
 to fix this** button that hands it the finding. `make bundle` builds
