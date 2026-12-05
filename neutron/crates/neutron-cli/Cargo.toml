@@ -13,6 +13,9 @@ path = "src/lib.rs"
 name = "neutron"
 path = "src/main.rs"
 
+[features]
+bundled = ["neutron-z3/bundled"]
+
 [dependencies]
 neutron-core.workspace = true
 neutron-z3.workspace = true

@@ -30,9 +30,9 @@ Status: prototype. The design is in [docs/design.md](docs/design.md).
 
 ## Getting started
 
-You need Rust 1.88 or later, Node.js with pnpm, a C++ compiler and CMake (the
-first build compiles Z3 from source, which takes a few minutes), and for the
-desktop app the Tauri system libraries (on Linux, WebKitGTK 4.1; see
+You need Rust (`rust-toolchain.toml` pins the version; rustup installs it),
+Z3 (Arch: `pacman -S z3`; Debian/Ubuntu: `apt install libz3-dev`; macOS:
+`brew install z3`), Node.js with pnpm, and for the desktop app the Tauri system libraries (on Linux, WebKitGTK 4.1; see
 [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/)). Docker is
 only needed for `neutron test --pg`; Claude Code or Codex only for the agent
 pane.

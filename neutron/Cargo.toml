@@ -9,7 +9,6 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/absmach/neutron"
-rust-version = "1.88"
 
 [workspace.dependencies]
 neutron-core = { path = "crates/neutron-core" }
@@ -29,3 +28,7 @@ notify = "8"
 rusqlite = { version = "0.37", features = ["bundled"] }
 postgres = "0.19"
 cedar-policy = "4.15"
+
+[profile.dev]
+# Line tables keep backtraces useful and make debug builds link much faster.
+debug = "line-tables-only"

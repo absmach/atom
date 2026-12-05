@@ -10,8 +10,9 @@
 #   make clean    remove build outputs, caches and temporary files
 #
 # Variables: PROJECT (default examples/projects), PREFIX (default ~/.local).
-# The first build compiles Z3 from source and takes a few minutes. The
-# desktop app needs WebKitGTK 4.1 on Linux.
+# Neutron links the system Z3 (Arch: pacman -S z3; Debian/Ubuntu: apt install
+# libz3-dev; macOS: brew install z3). The desktop app needs WebKitGTK 4.1 on
+# Linux.
 
 PROJECT ?= examples/projects
 PREFIX  ?= $(HOME)/.local
