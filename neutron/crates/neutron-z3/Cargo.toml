@@ -1,0 +1,11 @@
+[package]
+name = "neutron-z3"
+description = "Z3 backend for Neutron's solver interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neutron-core.workspace = true
+z3 = { version = "0.25", features = ["bundled"] }

@@ -7,6 +7,7 @@ pub mod diag;
 pub mod eval;
 pub mod policy;
 pub mod schema;
+pub mod smt;
 
 pub use diag::Diagnostic;
 pub use schema::{compile, Compiled, Schema, Source};
