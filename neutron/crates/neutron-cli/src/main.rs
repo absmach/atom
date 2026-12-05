@@ -1,4 +1,4 @@
-use neutron_cli::{explain, mcp, report, sandbox, studio};
+use neutron_cli::{explain, mcp, pg, report, sandbox, studio};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -54,13 +54,20 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Run access.tests.toml through the evaluator (and SQLite with --sql).
+    /// Run access.tests.toml through the evaluator (and SQLite with --sql,
+    /// Postgres with --pg).
     Test {
         #[arg(default_value = ".")]
         dir: PathBuf,
         /// Also run every case through the generated SQL on SQLite.
         #[arg(long)]
         sql: bool,
+        /// Also run every case through the generated SQL on Postgres: a
+        /// local Docker container, or the server at --pg-url.
+        #[arg(long)]
+        pg: bool,
+        #[arg(long, value_name = "URL")]
+        pg_url: Option<String>,
         /// Show the decision trace of every case.
         #[arg(long, short)]
         verbose: bool,
@@ -271,6 +278,8 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Test {
             dir,
             sql,
+            pg,
+            pg_url,
             verbose,
             json,
         } => {
@@ -280,10 +289,16 @@ fn run(cli: Cli) -> Result<bool> {
                 bail!("no access.tests.toml in {}", dir.display());
             };
             let results = neutron_core::cases::run(schema, suite);
-            if sql {
-                let sb = sandbox::Sandbox::new(schema)?;
-                sb.load(schema, suite)?;
-                let rows = sb.run(schema, suite)?;
+            if sql || pg || pg_url.is_some() {
+                let (db, rows) = if sql {
+                    let sb = sandbox::Sandbox::new(schema)?;
+                    sb.load(schema, suite)?;
+                    ("SQLite", sb.run(schema, suite)?)
+                } else {
+                    let mut sb = pg::PgSandbox::new(pg_url.as_deref(), schema)?;
+                    sb.load(schema, suite)?;
+                    ("Postgres", sb.run(schema, suite)?)
+                };
                 if json {
                     println!("{}", serde_json::to_string_pretty(&rows)?);
                     return Ok(rows
@@ -303,10 +318,7 @@ fn run(cli: Cli) -> Result<bool> {
                     }
                 }
                 if ok {
-                    println!(
-                        "SQLite agrees with the evaluator on all {} cases",
-                        rows.len()
-                    );
+                    println!("{db} agrees with the evaluator on all {} cases", rows.len());
                 }
                 return Ok(ok && results.iter().all(|r| r.passed));
             }

@@ -27,4 +27,5 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 tower-http = { version = "0.6", features = ["fs"] }
 notify = "8"
 rusqlite = { version = "0.37", features = ["bundled"] }
+postgres = "0.19"
 cedar-policy = "4.15"

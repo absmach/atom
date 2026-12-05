@@ -810,7 +810,14 @@ mcp <dir>`). The terminal goes over Tauri IPC, which only the app's window
 may use, never over the HTTP API, so a browser tab on the Studio port cannot
 start processes. A refuted proof can be handed to the agent with one click.
 
-**Not in the prototype:** migrations diff, Postgres sandbox, cvc5, `new.`,
+**Postgres sandbox.** `neutron test --pg` creates the generated Postgres
+tables in a fresh schema, loads the fixtures and runs every case through the
+generated filter with typed parameters (`$1::bigint`), as an application
+would. The server is `--pg-url`, or a `postgres:17-alpine` container that
+Neutron starts with Docker and keeps for the next run (`neutron-postgres`).
+SQLite stays embedded (in memory, `--sql`).
+
+**Not in the prototype:** migrations diff, Postgres in Studio, cvc5, `new.`,
 presets, agents as callers, quantifiers, temporal windows.
 
 ### 9.1 Cedar as the source language

@@ -144,7 +144,7 @@ caller's role (`"member"` for a member with none).
 | `neutron prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
 | `neutron matrix [dir]` | who can do what, per role, decided by the solver |
 | `neutron diff old new` | which requests gain or lose access between two versions |
-| `neutron test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite |
+| `neutron test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite; `--pg` on Postgres (a local Docker container, or `--pg-url`) |
 | `neutron explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
 | `neutron cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `neutron sql [dir] --dialect sqlite --as editor` | tables and row filters |

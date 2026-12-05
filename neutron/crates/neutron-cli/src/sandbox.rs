@@ -1,6 +1,6 @@
-//! SQLite sandbox: load the generated tables and the test fixtures into an
-//! in-memory database and run the generated filters, so SQL decisions can be
-//! compared with the evaluator.
+//! Database sandboxes: load the generated tables and the test fixtures, and
+//! run the generated filters, so SQL decisions can be compared with the
+//! evaluator. SQLite runs in memory; Postgres is in `pg.rs`.
 
 use anyhow::{Context, Result};
 use neutron_core::cases::{self, Suite};
@@ -13,8 +13,33 @@ use rusqlite::Connection;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-pub struct Sandbox {
-    pub conn: Connection,
+/// A value of a fixture row or a query parameter, in either dialect.
+#[derive(Clone, Debug)]
+pub enum V {
+    Null,
+    Int(i64),
+    Text(String),
+    Bool(bool),
+}
+
+/// One row to insert.
+pub struct Insert {
+    pub table: String,
+    pub cols: Vec<String>,
+    pub vals: Vec<V>,
+}
+
+/// One test case as a query: does the generated filter let the caller reach
+/// the record? Parameters are named (`:caller`), as the filters write them.
+pub struct Probe {
+    pub index: usize,
+    pub query: String,
+    pub params: Vec<(String, V)>,
+    /// The caller is not a member of the record's tenant, so no query runs:
+    /// the request is refused before SQL.
+    pub refused: bool,
+    pub eval_allowed: bool,
+    pub expect: bool,
 }
 
 #[derive(Serialize)]
@@ -26,6 +51,231 @@ pub struct SqlCase {
     pub sql: String,
 }
 
+/// The test fixtures as rows: every record, then the join rows of its lists.
+pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
+    let mut rows = Vec::new();
+    let mut joins: Vec<Insert> = Vec::new();
+    for m in sql::table_order(schema) {
+        let Some(recs) = suite.world.records.get(&m.name) else {
+            continue;
+        };
+        for (id, rec) in recs {
+            let mut cols = vec!["id".to_string()];
+            let mut vals = vec![V::Int(*id)];
+            for f in m.fields.values() {
+                match (&f.ty, rec.get(&f.name)) {
+                    (
+                        FieldType::Many {
+                            through,
+                            self_column,
+                            target_column,
+                            ..
+                        },
+                        Some(Val::List(items)),
+                    ) => {
+                        for e in items {
+                            let tm = &schema.models[through];
+                            let mut jc = vec![ident(self_column), ident(target_column)];
+                            let mut jv = vec![V::Int(*id), V::Int(e.id)];
+                            if let (Scope::Tenant { field }, Scope::Tenant { field: own }) =
+                                (&tm.scope, &m.scope)
+                            {
+                                if let Some(Val::Int(t)) = rec.get(own) {
+                                    jc.push(ident(&tm.fields[field].column));
+                                    jv.push(V::Int(*t));
+                                }
+                            }
+                            joins.push(Insert {
+                                table: tm.table.clone(),
+                                cols: jc,
+                                vals: jv,
+                            });
+                        }
+                    }
+                    (FieldType::Many { .. }, _) => {}
+                    (FieldType::PrincipalRef, Some(Val::Ent(e))) => {
+                        let kind = schema
+                            .models
+                            .get(&e.model)
+                            .and_then(|m| m.principal)
+                            .map_or("user", |k| k.as_str());
+                        cols.push(ident(&kind_column(&f.column)));
+                        vals.push(V::Text(kind.into()));
+                        cols.push(ident(&f.column));
+                        vals.push(V::Int(e.id));
+                    }
+                    (FieldType::Roles, Some(Val::Roles(rs))) => {
+                        cols.push(ident(&f.column));
+                        vals.push(V::Text(serde_json::to_string(rs)?));
+                    }
+                    (_, Some(v)) => {
+                        cols.push(ident(&f.column));
+                        vals.push(match v {
+                            Val::Bool(b) => V::Bool(*b),
+                            Val::Int(i) => V::Int(*i),
+                            Val::Str(s) => V::Text(s.clone()),
+                            Val::Ent(e) => V::Int(e.id),
+                            _ => V::Null,
+                        });
+                    }
+                    (_, None) if !f.optional && f.default.is_none() => {
+                        // Fill required columns the fixture leaves out.
+                        cols.push(ident(&f.column));
+                        vals.push(placeholder(&f.ty, *id));
+                        if matches!(f.ty, FieldType::PrincipalRef) {
+                            cols.push(ident(&kind_column(&f.column)));
+                            vals.push(V::Text("user".into()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            rows.push(Insert {
+                table: m.table.clone(),
+                cols,
+                vals,
+            });
+        }
+    }
+    for (i, mut j) in joins.into_iter().enumerate() {
+        j.cols.insert(0, "id".into());
+        j.vals.insert(0, V::Int(i as i64 + 1));
+        rows.push(j);
+    }
+    Ok(rows)
+}
+
+/// Every test case as a query in dialect `d`, with its parameters.
+pub fn probes(schema: &Schema, suite: &Suite, d: Dialect) -> Vec<Probe> {
+    let evals = cases::run(schema, suite);
+    let mut out = Vec::new();
+    for (i, (c, ev)) in suite.cases.iter().zip(&evals).enumerate() {
+        let req = cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now);
+        let target = match (&c.field, c.action) {
+            (Some(f), Action::Read) => Target::Field(f.clone(), FieldAction::Read),
+            (Some(f), _) => Target::Field(f.clone(), FieldAction::Update),
+            (None, a) => Target::Action(a),
+        };
+        let m = &schema.models[&c.model];
+        let roles: BTreeSet<String> = req
+            .as_ref()
+            .map(|r| schema.role_closure(&r.roles.iter().cloned().collect::<Vec<_>>()))
+            .unwrap_or_default();
+        let filter = sql::filter(schema, &c.model, &target, Some(&roles), d);
+        let query = format!(
+            "SELECT EXISTS (SELECT 1 FROM {} t WHERE t.id = :id AND {filter})",
+            ident(&m.table)
+        );
+        let member = req.as_ref().is_some_and(|r| r.member);
+        let (kind, caller) = match &req {
+            Some(r) => (
+                schema
+                    .models
+                    .get(&r.caller.model)
+                    .and_then(|m| m.principal)
+                    .map_or("user", |k| k.as_str()),
+                r.caller.id,
+            ),
+            None => ("user", -1),
+        };
+        let params = param_names(&query)
+            .into_iter()
+            .map(|n| {
+                let v = match n.as_str() {
+                    "id" => V::Int(c.id),
+                    "caller" => V::Int(caller),
+                    "caller_kind" => V::Text(kind.into()),
+                    "tenant" => c.tenant.map_or(V::Null, V::Int),
+                    "now" => V::Int(suite.now),
+                    _ => V::Null,
+                };
+                (n, v)
+            })
+            .collect();
+        out.push(Probe {
+            index: i,
+            query,
+            params,
+            refused: m.scope != Scope::Global && !member,
+            eval_allowed: ev.decision.allowed,
+            expect: c.expect,
+        });
+    }
+    out
+}
+
+/// The named parameters of a query (`:caller`), in order of first use,
+/// outside string literals and quoted names.
+pub fn param_names(q: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    map_params(q, |n| {
+        if !out.iter().any(|x| x == n) {
+            out.push(n.to_string());
+        }
+        None
+    });
+    out
+}
+
+/// Rewrite the named parameters of a query: `f` gets each name and returns
+/// its replacement, or `None` to keep it. String literals and quoted names
+/// are left alone, and so are casts (`x::text`).
+pub fn map_params(q: &str, mut f: impl FnMut(&str) -> Option<String>) -> String {
+    let b = q.as_bytes();
+    let mut out = String::with_capacity(q.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            quote @ (b'\'' | b'"') => {
+                let start = i;
+                i += 1;
+                while i < b.len() && b[i] != quote {
+                    i += 1;
+                }
+                i = (i + 1).min(b.len());
+                out.push_str(&q[start..i]);
+                continue;
+            }
+            b':' if i + 1 < b.len()
+                && (b[i + 1].is_ascii_alphabetic() || b[i + 1] == b'_')
+                && (i == 0 || b[i - 1] != b':') =>
+            {
+                let start = i + 1;
+                let mut j = start;
+                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+                    j += 1;
+                }
+                match f(&q[start..j]) {
+                    Some(r) => out.push_str(&r),
+                    None => out.push_str(&q[i..j]),
+                }
+                i = j;
+                continue;
+            }
+            _ => {}
+        }
+        // Copy one character (UTF-8 safe).
+        let ch = q[i..].chars().next().expect("in bounds");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// SQLite in memory.
+pub struct Sandbox {
+    pub conn: Connection,
+}
+
+fn sq(v: &V) -> Sq {
+    match v {
+        V::Null => Sq::Null,
+        V::Int(i) => Sq::Integer(*i),
+        V::Text(s) => Sq::Text(s.clone()),
+        V::Bool(b) => Sq::Integer(i64::from(*b)),
+    }
+}
+
 impl Sandbox {
     pub fn new(schema: &Schema) -> Result<Sandbox> {
         let conn = Connection::open_in_memory()?;
@@ -35,183 +285,49 @@ impl Sandbox {
     }
 
     pub fn load(&self, schema: &Schema, suite: &Suite) -> Result<()> {
-        let mut joins: Vec<(String, Vec<String>, Vec<Sq>)> = Vec::new();
-        for m in sql::table_order(schema) {
-            let model = &m.name;
-            let Some(recs) = suite.world.records.get(model) else {
-                continue;
-            };
-            for (id, rec) in recs {
-                let mut cols = vec!["id".to_string()];
-                let mut vals: Vec<Sq> = vec![Sq::Integer(*id)];
-                for f in m.fields.values() {
-                    let v = rec.get(&f.name);
-                    match (&f.ty, v) {
-                        (
-                            FieldType::Many {
-                                through,
-                                self_column,
-                                target_column,
-                                ..
-                            },
-                            Some(Val::List(items)),
-                        ) => {
-                            for e in items {
-                                let tm = &schema.models[through];
-                                let mut jc = vec![ident(self_column), ident(target_column)];
-                                let mut jv = vec![Sq::Integer(*id), Sq::Integer(e.id)];
-                                if let Scope::Tenant { field } = &tm.scope {
-                                    if let Some(Scope::Tenant { field: own }) = Some(&m.scope) {
-                                        if let Some(Val::Int(t)) = rec.get(own) {
-                                            jc.push(ident(&tm.fields[field].column));
-                                            jv.push(Sq::Integer(*t));
-                                        }
-                                    }
-                                }
-                                joins.push((tm.table.clone(), jc, jv));
-                            }
-                        }
-                        (FieldType::Many { .. }, _) => {}
-                        (FieldType::PrincipalRef, Some(Val::Ent(e))) => {
-                            let kind = schema
-                                .models
-                                .get(&e.model)
-                                .and_then(|m| m.principal)
-                                .map_or("user", |k| k.as_str());
-                            cols.push(ident(&kind_column(&f.column)));
-                            vals.push(Sq::Text(kind.into()));
-                            cols.push(ident(&f.column));
-                            vals.push(Sq::Integer(e.id));
-                        }
-                        (FieldType::Roles, Some(Val::Roles(rs))) => {
-                            cols.push(ident(&f.column));
-                            vals.push(Sq::Text(serde_json::to_string(rs)?));
-                        }
-                        (_, Some(v)) => {
-                            cols.push(ident(&f.column));
-                            vals.push(match v {
-                                Val::Null => Sq::Null,
-                                Val::Bool(b) => Sq::Integer(i64::from(*b)),
-                                Val::Int(i) => Sq::Integer(*i),
-                                Val::Str(s) => Sq::Text(s.clone()),
-                                Val::Ent(e) => Sq::Integer(e.id),
-                                _ => Sq::Null,
-                            });
-                        }
-                        (_, None) if !f.optional && f.default.is_none() => {
-                            // Fill required columns the fixture leaves out.
-                            cols.push(ident(&f.column));
-                            vals.push(placeholder(&f.ty, *id));
-                            if matches!(f.ty, FieldType::PrincipalRef) {
-                                cols.push(ident(&kind_column(&f.column)));
-                                vals.push(Sq::Text("user".into()));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                let ph: Vec<String> = (1..=cols.len()).map(|i| format!("?{i}")).collect();
-                self.conn
-                    .execute(
-                        &format!(
-                            "INSERT INTO {} ({}) VALUES ({})",
-                            ident(&m.table),
-                            cols.join(", "),
-                            ph.join(", ")
-                        ),
-                        rusqlite::params_from_iter(vals),
-                    )
-                    .with_context(|| format!("inserting {model}#{id}"))?;
-            }
-        }
-        for (i, (table, mut cols, mut vals)) in joins.into_iter().enumerate() {
-            cols.insert(0, "id".into());
-            vals.insert(0, Sq::Integer(i as i64 + 1));
-            let ph: Vec<String> = (1..=cols.len()).map(|i| format!("?{i}")).collect();
+        for r in inserts(schema, suite)? {
+            let ph: Vec<String> = (1..=r.cols.len()).map(|i| format!("?{i}")).collect();
             self.conn
                 .execute(
                     &format!(
                         "INSERT INTO {} ({}) VALUES ({})",
-                        ident(&table),
-                        cols.join(", "),
+                        ident(&r.table),
+                        r.cols.join(", "),
                         ph.join(", ")
                     ),
-                    rusqlite::params_from_iter(vals),
+                    rusqlite::params_from_iter(r.vals.iter().map(sq)),
                 )
-                .with_context(|| format!("inserting into {table}"))?;
+                .with_context(|| format!("inserting into {}", r.table))?;
         }
         Ok(())
     }
 
     /// Run every case through the generated SQL.
     pub fn run(&self, schema: &Schema, suite: &Suite) -> Result<Vec<SqlCase>> {
-        let evals = cases::run(schema, suite);
         let mut out = Vec::new();
-        for (i, (c, ev)) in suite.cases.iter().zip(&evals).enumerate() {
-            let req = cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now);
-            let target = match (&c.field, c.action) {
-                (Some(f), Action::Read) => Target::Field(f.clone(), FieldAction::Read),
-                (Some(f), _) => Target::Field(f.clone(), FieldAction::Update),
-                (None, a) => Target::Action(a),
-            };
-            let m = &schema.models[&c.model];
-            let roles: BTreeSet<String> = req
-                .as_ref()
-                .map(|r| schema.role_closure(&r.roles.iter().cloned().collect::<Vec<_>>()))
-                .unwrap_or_default();
-            let filter = sql::filter(schema, &c.model, &target, Some(&roles), Dialect::Sqlite);
-            let q = format!(
-                "SELECT EXISTS (SELECT 1 FROM {} t WHERE t.id = :id AND {filter})",
-                ident(&m.table)
-            );
-            let member = req.as_ref().is_some_and(|r| r.member);
-            let needs_member = m.scope != Scope::Global;
-            let allowed = if needs_member && !member {
-                false
-            } else {
-                let (kind, id) = match &req {
-                    Some(r) => (
-                        schema
-                            .models
-                            .get(&r.caller.model)
-                            .and_then(|m| m.principal)
-                            .map_or("user", |k| k.as_str()),
-                        r.caller.id,
-                    ),
-                    None => ("user", -1),
-                };
+        for p in probes(schema, suite, Dialect::Sqlite) {
+            let allowed = !p.refused && {
                 let mut stmt = self
                     .conn
-                    .prepare(&q)
-                    .with_context(|| format!("preparing\n{q}"))?;
-                let names: Vec<String> = (1..=stmt.parameter_count())
-                    .filter_map(|i| stmt.parameter_name(i).map(str::to_string))
+                    .prepare(&p.query)
+                    .with_context(|| format!("preparing\n{}", p.query))?;
+                let params: Vec<(String, Sq)> = p
+                    .params
+                    .iter()
+                    .map(|(n, v)| (format!(":{n}"), sq(v)))
                     .collect();
-                let mut params: Vec<(String, Sq)> = Vec::new();
-                for n in names {
-                    let v = match n.as_str() {
-                        ":id" => Sq::Integer(c.id),
-                        ":caller" => Sq::Integer(id),
-                        ":caller_kind" => Sq::Text(kind.into()),
-                        ":tenant" => c.tenant.map_or(Sq::Null, Sq::Integer),
-                        ":now" => Sq::Integer(suite.now),
-                        _ => Sq::Null,
-                    };
-                    params.push((n, v));
-                }
                 let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params
                     .iter()
                     .map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql))
                     .collect();
-                let v: i64 = stmt.query_row(refs.as_slice(), |r| r.get(0))?;
-                v == 1
+                stmt.query_row(refs.as_slice(), |r| r.get::<_, i64>(0))? == 1
             };
             out.push(SqlCase {
-                index: i,
+                index: p.index,
                 sql_allowed: allowed,
-                eval_allowed: ev.decision.allowed,
-                expect: c.expect,
-                sql: q,
+                eval_allowed: p.eval_allowed,
+                expect: p.expect,
+                sql: p.query,
             });
         }
         Ok(out)
@@ -245,13 +361,19 @@ impl Sandbox {
     }
 }
 
-fn placeholder(ty: &FieldType, id: i64) -> Sq {
+fn placeholder(ty: &FieldType, id: i64) -> V {
     match ty {
-        FieldType::Enum { values, .. } => Sq::Text(values[0].clone()),
+        FieldType::Enum { values, .. } => V::Text(values[0].clone()),
         FieldType::Scalar {
-            scalar: Scalar::Text | Scalar::Uuid | Scalar::Json,
-        } => Sq::Text(format!("fixture-{id}")),
-        FieldType::Roles => Sq::Text("[]".into()),
-        _ => Sq::Integer(0),
+            scalar: Scalar::Text | Scalar::Json,
+        } => V::Text(format!("fixture-{id}")),
+        FieldType::Scalar {
+            scalar: Scalar::Uuid,
+        } => V::Text(format!("00000000-0000-0000-0000-{id:012}")),
+        FieldType::Scalar {
+            scalar: Scalar::Bool,
+        } => V::Bool(false),
+        FieldType::Roles => V::Text("[]".into()),
+        _ => V::Int(0),
     }
 }

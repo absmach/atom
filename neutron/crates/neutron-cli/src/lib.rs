@@ -3,6 +3,7 @@
 
 pub mod explain;
 pub mod mcp;
+pub mod pg;
 pub mod report;
 pub mod sandbox;
 pub mod studio;
