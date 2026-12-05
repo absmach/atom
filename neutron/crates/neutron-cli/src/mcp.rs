@@ -3,7 +3,7 @@
 //! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
 //! is called, so it always sees the agent's latest edits.
 
-use crate::explain;
+use crate::{explain, migrations};
 use anyhow::{bail, Context, Result};
 use neutron_core::project::{self, Project};
 use neutron_core::verify::{Status, Verifier};
@@ -20,7 +20,8 @@ policies (schema/*.cedar), and proves what the policies allow. After editing eit
 `check`, then `prove`: a refuted check comes with a counterexample (caller, roles, records, and \
 for self-grants the write that keeps access); fix the policies and prove again. Use `diff` \
 against the previous version to list access gained or lost, `explain` to see why one request \
-is allowed or denied, and `test` to run access.tests.toml. Properties live in \
+is allowed or denied, `test` to run access.tests.toml, and `migrate` for the SQL migrations \
+in migrations/<dialect>/ (you may edit those files; row filters stay generated). Properties live in \
 access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\").";
 
 pub fn serve(root: PathBuf) -> Result<()> {
@@ -104,6 +105,12 @@ fn tools() -> Value {
               "field": { "type": "string", "description": "For a field decision: read or update this field" } },
             "required": ["caller", "model", "id"] } },
         { "name": "test", "description": "Run access.tests.toml through Cedar and the evaluator. Returns failed cases and counts.", "inputSchema": only_dir },
+        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. Destructive changes are written as `-- review:` comments for a person.",
+          "inputSchema": { "type": "object", "properties": {
+              "dir": dir,
+              "dialect": { "type": "string", "enum": ["postgres", "sqlite"] },
+              "write": { "type": "boolean" },
+              "name": { "type": "string", "description": "What the migration does, for its file name" } } } },
         { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
     ])
 }
@@ -205,6 +212,20 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let failed: Vec<_> = results.iter().filter(|r| !r.passed).collect();
             Ok(json!({ "cases": results.len(), "failed": failed.len(), "failures": failed }))
         }
+        "migrate" => {
+            let p = load(root, args, "dir")?;
+            let s = schema(&p)?;
+            let d =
+                neutron_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
+                    .context("dialect is postgres or sqlite")?;
+            let m = migrations::load(&p.root, s, d)?;
+            if args["write"].as_bool().unwrap_or(false) {
+                let name = args["name"].as_str().unwrap_or_default();
+                Ok(json!({ "wrote": m.write(&p.root, s, name)? }))
+            } else {
+                Ok(serde_json::to_value(&m)?)
+            }
+        }
         "cedar" => {
             let p = load(root, args, "dir")?;
             let c = &schema(&p)?.cedar;
@@ -250,7 +271,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 7);
+        assert_eq!(tools.as_array().unwrap().len(), 8);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }

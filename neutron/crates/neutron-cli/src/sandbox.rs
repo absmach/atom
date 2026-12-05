@@ -278,9 +278,13 @@ fn sq(v: &V) -> Sq {
 
 impl Sandbox {
     pub fn new(schema: &Schema) -> Result<Sandbox> {
+        Self::with_tables(&sql::ddl(schema, Dialect::Sqlite))
+    }
+
+    /// A sandbox whose tables come from `ddl`, such as the migration files.
+    pub fn with_tables(ddl: &str) -> Result<Sandbox> {
         let conn = Connection::open_in_memory()?;
-        conn.execute_batch(&sql::ddl(schema, Dialect::Sqlite))
-            .context("creating tables")?;
+        conn.execute_batch(ddl).context("creating tables")?;
         Ok(Sandbox { conn })
     }
 

@@ -1,4 +1,5 @@
-use neutron_cli::{explain, mcp, pg, report, sandbox};
+use neutron_cli::{explain, mcp, migrations, pg, report, sandbox};
+use neutron_core::sql::Dialect;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -51,6 +52,24 @@ enum Cmd {
     Diff {
         old: PathBuf,
         new: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write the next SQL migration into migrations/<dialect>/: the table
+    /// changes since the last one. Edit the files as you need; row filters
+    /// stay generated.
+    Migrate {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value = "postgres")]
+        dialect: String,
+        /// What the migration does, for its file name.
+        #[arg(long, default_value = "")]
+        name: String,
+        /// Write nothing: list the pending changes and the files changed by
+        /// hand; fails when there are pending changes.
+        #[arg(long)]
+        check: bool,
         #[arg(long)]
         json: bool,
     },
@@ -263,6 +282,45 @@ fn run(cli: Cli) -> Result<bool> {
             }
             Ok(true)
         }
+        Cmd::Migrate {
+            dir,
+            dialect,
+            name,
+            check,
+            json,
+        } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let Some(d) = Dialect::parse(&dialect) else {
+                bail!("dialect is sqlite or postgres");
+            };
+            let m = migrations::load(&dir, schema, d)?;
+            if check && json {
+                println!("{}", serde_json::to_string_pretty(&m)?);
+                return Ok(m.pending.is_empty());
+            }
+            for f in m.files.iter().filter(|f| f.edited) {
+                println!("changed by hand: {}/{}", m.dir, f.name);
+            }
+            if check {
+                if m.pending.is_empty() {
+                    println!("{}: up to date ({} files)", m.dir, m.files.len());
+                } else {
+                    println!(
+                        "{} change(s) not in a migration yet:\n\n{}",
+                        m.pending.len(),
+                        neutron_core::migrate::render("pending", &m.pending)
+                    );
+                }
+                return Ok(m.pending.is_empty());
+            }
+            let dir_name = m.dir.clone();
+            match m.write(&dir, schema, &name)? {
+                Some(f) => println!("wrote {f}"),
+                None => println!("{dir_name}: up to date"),
+            }
+            Ok(true)
+        }
         Cmd::Test {
             dir,
             sql,
@@ -278,12 +336,21 @@ fn run(cli: Cli) -> Result<bool> {
             };
             let results = neutron_core::cases::run(schema, suite);
             if sql || pg || pg_url.is_some() {
+                let d = if sql {
+                    Dialect::Sqlite
+                } else {
+                    Dialect::Postgres
+                };
+                let (ddl, tables) = migrations::tables_sql(&dir, schema, d)?;
+                if !json {
+                    println!("{tables}");
+                }
                 let (db, rows) = if sql {
-                    let sb = sandbox::Sandbox::new(schema)?;
+                    let sb = sandbox::Sandbox::with_tables(&ddl)?;
                     sb.load(schema, suite)?;
                     ("SQLite", sb.run(schema, suite)?)
                 } else {
-                    let mut sb = pg::PgSandbox::new(pg_url.as_deref(), schema)?;
+                    let mut sb = pg::PgSandbox::new(pg_url.as_deref(), &ddl)?;
                     sb.load(schema, suite)?;
                     ("Postgres", sb.run(schema, suite)?)
                 };

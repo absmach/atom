@@ -822,7 +822,17 @@ would. The server is `--pg-url`, or a `postgres:17-alpine` container that
 Neutron starts with Docker and keeps for the next run (`neutron-postgres`).
 SQLite stays embedded (in memory, `--sql`).
 
-**Not in the prototype:** migrations diff, Postgres in Studio, cvc5, `new.`,
+**Migrations.** `neutron migrate` writes the difference between the tables
+of the last migration (`migrations/<dialect>/schema.json`) and the tables
+the schema gives now as the next SQL file: new tables, columns and indexes
+as statements, losses and table rebuilds as `-- review:` comments. The files
+are the developer's to edit; Neutron records a checksum of what it wrote to
+mark edited files, and the sandboxes create tables from the files when they
+exist. Row filters are not migrations: they are generated from the Policy IR
+and stay as proved. One folder per dialect for now; the design's single set
+of files for SQLite and Postgres needs a dialect-neutral DDL.
+
+**Not in the prototype:** Postgres in Studio, cvc5, `new.`,
 presets, agents as callers, quantifiers, temporal windows.
 
 ### 9.1 Cedar as the source language

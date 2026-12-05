@@ -197,10 +197,11 @@ caller's role (`"member"` for a member with none).
 | `neutron prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
 | `neutron matrix [dir]` | who can do what, per role, decided by the solver |
 | `neutron diff old new` | which requests gain or lose access between two versions |
-| `neutron test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite; `--pg` on Postgres (a local Docker container, or `--pg-url`) |
+| `neutron test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite; `--pg` on Postgres (a local Docker container, or `--pg-url`). Tables come from the migration files when there are any |
 | `neutron explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
 | `neutron cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `neutron sql [dir] --dialect sqlite --as editor` | tables and row filters |
+| `neutron migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand |
 | `neutron ir [dir]` | the compiled Schema IR as JSON |
 | `neutron mcp [dir]` | the tools below for coding agents, over MCP (stdio) |
 
@@ -209,7 +210,7 @@ Most commands take `--json`.
 ## Agents (MCP)
 
 `neutron mcp [dir]` serves the project to a coding agent over the Model
-Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test` and
+Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test`, `migrate` and
 `cedar`. Each call reads the files again, so the agent sees its own edits.
 `prove` returns only what did not prove, each with its counterexample.
 
@@ -257,6 +258,21 @@ installable packages. On Linux it needs WebKitGTK 4.1.
 
 `make install` and `make run` are described in
 [Getting started](#getting-started).
+
+## Migrations
+
+The tables are yours to adjust; the row filters are not. `neutron migrate`
+(or **Generate migration** in Studio's SQL view) writes the table changes
+since the last migration as a numbered file in `migrations/postgres/` or
+`migrations/sqlite/`, beside `schema.json`, a snapshot of what it generated.
+New tables, columns and indexes are written as SQL; anything that can lose
+data or needs a table rebuilt is written as a `-- review:` comment with the
+statement commented out. Edit the files by hand or let an agent do it: Neutron
+marks files changed since it wrote them, the next migration still contains
+only what the schema changed, and `neutron test --sql` / `--pg` build their
+tables from these files, so your edits run against the test cases. Row
+filters are generated from the policies on every query and never written to
+a migration: they are what the proofs are about.
 
 ## Built-in properties
 

@@ -10,7 +10,7 @@
 use crate::sandbox::{inserts, map_params, probes, SqlCase, V};
 use anyhow::{bail, Context, Result};
 use neutron_core::cases::Suite;
-use neutron_core::sql::{self, ident, Dialect};
+use neutron_core::sql::{ident, Dialect};
 use neutron_core::Schema;
 use postgres::types::ToSql;
 use postgres::{Client, NoTls};
@@ -96,8 +96,8 @@ pub struct PgSandbox {
 
 impl PgSandbox {
     /// Connect (to `url`, or the local container), create a fresh schema and
-    /// the project's tables in it.
-    pub fn new(url: Option<&str>, schema: &Schema) -> Result<PgSandbox> {
+    /// the tables of `ddl` in it.
+    pub fn new(url: Option<&str>, ddl: &str) -> Result<PgSandbox> {
         let url = match url {
             Some(u) => u.to_string(),
             None => local_url()?,
@@ -111,9 +111,7 @@ impl PgSandbox {
             schema: name,
         };
         let mut sb = sb;
-        sb.client
-            .batch_execute(&sql::ddl(schema, Dialect::Postgres))
-            .context("creating tables")?;
+        sb.client.batch_execute(ddl).context("creating tables")?;
         Ok(sb)
     }
 

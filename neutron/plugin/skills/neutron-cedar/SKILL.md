@@ -195,6 +195,17 @@ References are ids, sets are lists of ids. Every case runs through Cedar,
 Neutron's evaluator and (with `--sql` / `--pg`) the generated SQL; all must
 agree with `expect`. Save a counterexample as a case once it is fixed.
 
+## Migrations
+
+Tables reach the database through `migrations/<dialect>/NNNN_*.sql`. After a
+schema change, call `migrate` with `write: true` (or `neutron migrate .
+--name "..."`) to write the next file, then read it: `-- review:` lines are
+changes Neutron will not make on its own (dropping data, rebuilding a table);
+decide them with the user. You may edit migration files (indexes, column
+types, data backfills); `neutron test . --sql` (or `--pg`) runs the cases on the
+tables they create. Never put row filters or access checks in a migration;
+access lives in the Cedar policies.
+
 ## Annotating an existing Cedar schema or SQL tables
 
 1. Pick the tenant (the organisation, workspace, clinic) and mark it
