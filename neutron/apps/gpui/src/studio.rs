@@ -4,6 +4,7 @@
 use crate::agent::{AgentEvent, AgentPane};
 use crate::graph::{GraphEvent, GraphView};
 use crate::source::SourceView;
+use crate::sql::SqlView;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -47,6 +48,7 @@ pub struct Studio {
     source: Entity<SourceView>,
     graph: Entity<GraphView>,
     cedar: Entity<EditorState>,
+    sql: Entity<SqlView>,
     agent: Entity<AgentPane>,
     agent_view: AgentView,
     _subs: Vec<Subscription>,
@@ -57,6 +59,7 @@ impl Studio {
         let source = cx.new(|cx| SourceView::new(workspace.clone(), window, cx));
         let graph = cx.new(|cx| GraphView::new(workspace.clone(), cx));
         let cedar = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
+        let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.subscribe(&agent, |this, _, ev: &AgentEvent, cx| {
@@ -81,6 +84,7 @@ impl Studio {
             source,
             graph,
             cedar,
+            sql,
             agent,
             agent_view: AgentView::Open,
             _subs: subs,
@@ -183,6 +187,7 @@ impl Render for Studio {
                 .p_2()
                 .child(Editor::new(&self.cedar).h_full())
                 .into_any_element(),
+            Tab::Sql => self.sql.clone().into_any_element(),
             _ => div()
                 .p_4()
                 .text_color(theme.muted_foreground)

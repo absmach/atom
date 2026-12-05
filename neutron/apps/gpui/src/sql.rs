@@ -1,0 +1,387 @@
+//! SQL: the migrations, which are yours to edit, and the row filters, which
+//! stay generated from the policies as proved.
+
+use crate::workspace::Workspace;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
+    select::{Select, SelectEvent, SelectState},
+    theme::ActiveTheme as _,
+    Disableable as _, IndexPath, Selectable as _, Sizable as _,
+};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use neutron_cli::migrations::{self, Migrations};
+use neutron_core::migrate::Change;
+use neutron_core::policy::{Action, Target};
+use neutron_core::sql::{self, Dialect};
+
+const NO_ROLE: &str = "(parameters)";
+
+struct Filter {
+    model: String,
+    target: String,
+    sql: String,
+}
+
+struct Data {
+    ddl: String,
+    filters: Vec<Filter>,
+    migrations: Migrations,
+}
+
+fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, String> {
+    let p = ws.project.as_ref().ok_or("the project could not be read")?;
+    let s = p.schema.as_ref().ok_or("the sources do not compile; see Source & model")?;
+    let roles = role.map(|r| s.role_closure(&[r.to_string()]));
+    let mut filters = Vec::new();
+    for m in s.models.values().filter(|m| !m.access.is_empty()) {
+        let mut targets: Vec<Target> = Action::ALL.into_iter().map(Target::Action).collect();
+        for (f, rules) in &m.access.fields {
+            targets.extend(rules.keys().map(|fa| Target::Field(f.clone(), *fa)));
+        }
+        for t in targets {
+            filters.push(Filter {
+                model: m.name.clone(),
+                target: neutron_core::smt::target_label(&t),
+                sql: sql::select(s, &m.name, &t, roles.as_ref(), d),
+            });
+        }
+    }
+    let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
+    Ok(Data {
+        ddl: sql::ddl(s, d),
+        filters,
+        migrations,
+    })
+}
+
+/// A pending change as it would read in the migration file.
+fn change_text(c: &Change) -> String {
+    let body = if c.commented {
+        c.sql
+            .lines()
+            .map(|l| if l.starts_with("--") { l.to_string() } else { format!("-- {l}") })
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        c.sql.clone()
+    };
+    match &c.note {
+        Some(n) => format!("-- review: {n}\n{body}"),
+        None => body,
+    }
+}
+
+pub struct SqlView {
+    workspace: Entity<Workspace>,
+    dialect: Dialect,
+    role: Option<String>,
+    roles: Entity<SelectState<Vec<SharedString>>>,
+    data: Result<Data, String>,
+    /// The migration file being edited, and its text as on disk.
+    open: Option<(String, String)>,
+    dirty: bool,
+    editor: Entity<EditorState>,
+    name: Entity<InputState>,
+    note: SharedString,
+    _subs: Vec<Subscription>,
+}
+
+impl SqlView {
+    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let roles = cx.new(|cx| SelectState::new(vec![SharedString::from(NO_ROLE)], Some(IndexPath::new(0)), window, cx));
+        let editor = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("what it does"));
+        let subs = vec![
+            cx.observe_in(&workspace, window, |this, _, window, cx| this.refresh(window, cx)),
+            cx.subscribe_in(&roles, window, |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
+                let SelectEvent::Confirm(v) = ev;
+                this.role = v.as_ref().filter(|r| r.as_ref() != NO_ROLE).map(|r| r.to_string());
+                this.refresh(window, cx);
+            }),
+            cx.subscribe_in(&editor, window, |this, editor, ev: &InputEvent, _, cx| {
+                if let (InputEvent::Change, Some((_, saved))) = (ev, &this.open) {
+                    this.dirty = editor.read(cx).value().as_ref() != saved;
+                    cx.notify();
+                }
+            }),
+        ];
+        let mut v = Self {
+            workspace,
+            dialect: Dialect::Postgres,
+            role: None,
+            roles,
+            data: Err(String::new()),
+            open: None,
+            dirty: false,
+            editor,
+            name,
+            note: "".into(),
+            _subs: subs,
+        };
+        v.refresh(window, cx);
+        v
+    }
+
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.workspace.read(cx);
+        self.data = compute(ws, self.dialect, self.role.as_deref());
+        let roles: Vec<SharedString> = std::iter::once(NO_ROLE.to_string())
+            .chain(ws.project.iter().flat_map(|p| p.schema.iter()).flat_map(|s| s.roles.clone()))
+            .map(SharedString::from)
+            .collect();
+        let at = self
+            .role
+            .as_ref()
+            .and_then(|r| roles.iter().position(|x| x.as_ref() == r))
+            .unwrap_or(0);
+        self.roles.update(cx, |s, cx| {
+            s.set_items(roles, window, cx);
+            s.set_selected_index(Some(IndexPath::new(at)), window, cx);
+        });
+        // The open file follows the disk unless it has unsaved edits.
+        if let (Some((name, saved)), Ok(d), false) = (&self.open, &self.data, self.dirty) {
+            match d.migrations.files.iter().find(|f| &f.name == name) {
+                Some(f) if &f.text != saved => {
+                    let (name, text) = (name.clone(), f.text.clone());
+                    self.editor.update(cx, |e, cx| e.set_value(text.clone(), window, cx));
+                    self.open = Some((name, text));
+                }
+                Some(_) => {}
+                None => self.open = None,
+            }
+        }
+        cx.notify();
+    }
+
+    fn set_dialect(&mut self, d: Dialect, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dirty {
+            self.note = "save the open file first".into();
+        } else {
+            self.dialect = d;
+            self.open = None;
+            self.refresh(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn edit(&mut self, name: String, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dirty {
+            self.note = "save the open file first".into();
+        } else {
+            self.editor.update(cx, |e, cx| e.set_value(text.clone(), window, cx));
+            self.open = Some((name, text));
+            self.note = "".into();
+        }
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let (Some((name, _)), Ok(d)) = (&self.open, &self.data) else { return };
+        let name = name.clone();
+        let text = self.editor.read(cx).value().to_string();
+        let path = format!("{}/{name}", d.migrations.dir);
+        self.note = match self.workspace.read(cx).save(&path, &text) {
+            Ok(()) => {
+                self.open = Some((name.clone(), text));
+                self.dirty = false;
+                format!("saved {name}").into()
+            }
+            Err(e) => format!("cannot save {name}: {e}").into(),
+        };
+        cx.notify();
+    }
+
+    fn generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().to_string();
+        let ws = self.workspace.read(cx);
+        let written = (|| {
+            let s = ws.project.as_ref().and_then(|p| p.schema.as_ref()).ok_or("no schema")?;
+            migrations::load(&ws.dir, s, self.dialect)
+                .and_then(|m| m.write(&ws.dir, s, &name))
+                .map_err(|e| format!("{e:#}"))
+        })();
+        self.note = match written {
+            Ok(Some(f)) => format!("wrote {f}").into(),
+            Ok(None) => "up to date".into(),
+            Err(e) => e.into(),
+        };
+        self.name.update(cx, |n, cx| n.set_value("", window, cx));
+        self.refresh(window, cx);
+    }
+
+    fn migrations_panel(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let mono = theme.mono_font_family.clone();
+        let m = &d.migrations;
+        let open = self.open.as_ref().map(|(n, _)| n.clone());
+        let pre = |s: String| {
+            div()
+                .p_2()
+                .rounded_md()
+                .bg(theme.secondary)
+                .font_family(mono.clone())
+                .text_xs()
+                .child(s)
+        };
+        div()
+            .id("migrations")
+            .size_full()
+            .overflow_y_scroll()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_baseline()
+                    .child(div().font_weight(FontWeight::BOLD).child("Migrations"))
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} · yours to edit", m.dir)))
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(self.note.clone())),
+            )
+            .child(div().flex().flex_wrap().gap_1().children(m.files.iter().map(|f| {
+                let (name, text) = (f.name.clone(), f.text.clone());
+                Button::new(SharedString::from(format!("file-{}", f.name)))
+                    .small()
+                    .outline()
+                    .label(if f.edited { format!("{} ✎", f.name) } else { f.name.clone() })
+                    .selected(open.as_deref() == Some(&f.name))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.edit(name.clone(), text.clone(), window, cx)
+                    }))
+            })))
+            .when(open.is_some(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().font_family(mono.clone()).text_sm().child(open.clone().unwrap_or_default()))
+                        .when(self.dirty, |d| d.child(div().text_xs().text_color(theme.warning).child("unsaved")))
+                        .child(div().flex_1())
+                        .child(Button::new("save-sql").primary().small().label("Save").disabled(!self.dirty).on_click(
+                            cx.listener(|this, _, _, cx| this.save(cx)),
+                        ))
+                        .child(Button::new("close-sql").ghost().small().label("Close").disabled(self.dirty).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.open = None;
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .child(div().h(px(320.)).child(Editor::new(&self.editor).h_full()))
+            })
+            .map(|el| {
+                if m.pending.is_empty() {
+                    return el.child(div().text_sm().text_color(theme.success).child("● the migrations match the schema"));
+                }
+                let first = m.files.is_empty();
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.warning)
+                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(format!(
+                            "{} change(s) not in a migration yet",
+                            m.pending.len()
+                        )))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().min_w(px(120.)).child(Input::new(&self.name).small()))
+                                .child(
+                                    Button::new("generate")
+                                        .primary()
+                                        .small()
+                                        .label(if first { "Create first migration" } else { "Generate migration" })
+                                        .on_click(cx.listener(|this, _, window, cx| this.generate(window, cx))),
+                                ),
+                        )
+                        .child(pre(m.pending.iter().map(change_text).collect::<Vec<_>>().join("\n\n"))),
+                )
+            })
+            .child(div().mt_2().text_sm().text_color(theme.muted_foreground).child("Tables as Neutron generates them now"))
+            .child(pre(d.ddl.clone()))
+    }
+
+    fn filters_panel(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let mono = theme.mono_font_family.clone();
+        div()
+            .id("filters")
+            .size_full()
+            .overflow_y_scroll()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_baseline()
+                    .child(div().font_weight(FontWeight::BOLD).child("Row filters"))
+                    .child(div().text_xs().text_color(theme.muted_foreground).child("generated from the policies, as proved; not editable")),
+            )
+            .children(d.filters.iter().map(|f| {
+                div()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .text_sm()
+                            .child(div().font_weight(FontWeight::BOLD).child(f.model.clone()))
+                            .child(div().font_family(mono.clone()).child(f.target.clone())),
+                    )
+                    .child(div().font_family(mono.clone()).text_xs().child(f.sql.clone()))
+            }))
+    }
+}
+
+impl Render for SqlView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let dialect = self.dialect;
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .p_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(div().text_sm().child("Dialect"))
+            .children([(Dialect::Postgres, "Postgres"), (Dialect::Sqlite, "SQLite")].map(|(d, label)| {
+                Button::new(label).small().outline().label(label).selected(dialect == d).on_click(
+                    cx.listener(move |this, _, window, cx| this.set_dialect(d, window, cx)),
+                )
+            }))
+            .child(div().ml_4().text_sm().child("Fold roles as"))
+            .child(div().w(px(160.)).child(Select::new(&self.roles).small()));
+        let body = match &self.data {
+            Err(e) => div().p_4().text_color(theme.danger).child(e.clone()).into_any_element(),
+            Ok(d) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(div().flex_1().min_w_0().border_r_1().border_color(theme.border).child(self.migrations_panel(d, cx)))
+                .child(div().flex_1().min_w_0().child(self.filters_panel(d, cx)))
+                .into_any_element(),
+        };
+        div().size_full().flex().flex_col().child(bar).child(body)
+    }
+}

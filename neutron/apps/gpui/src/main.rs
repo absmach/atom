@@ -6,6 +6,7 @@ mod agent;
 mod graph;
 mod layout;
 mod source;
+mod sql;
 mod studio;
 mod terminal;
 mod workspace;
