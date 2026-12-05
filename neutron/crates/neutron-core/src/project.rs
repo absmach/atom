@@ -74,6 +74,19 @@ pub fn load_from(
     props: Option<String>,
     tests: Option<String>,
 ) -> Project {
+    if !sources.iter().any(|s| s.name.ends_with(".cedarschema")) {
+        let d = Diagnostic::new("N0003", "no Cedar schema in this folder")
+            .in_file(root.join("schema").display().to_string())
+            .help("models go in schema/*.cedarschema and policies in schema/*.cedar");
+        return Project {
+            root,
+            sources,
+            schema: None,
+            props: Props::default(),
+            suite: None,
+            diagnostics: vec![d],
+        };
+    }
     let compiled = compile(&sources);
     let mut diagnostics = compiled.diagnostics;
     let mut p = Project {

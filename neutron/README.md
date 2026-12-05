@@ -176,7 +176,8 @@ args = ["mcp", "/path/to/project"]
 ## Desktop app
 
 Neutron Studio is a desktop app (Tauri): `neutron-studio [dir]`, or
-`make run PROJECT=examples/fleet`. It shows the data model, proofs, the
+`make run PROJECT=examples/fleet`; **Open…** switches to another project
+folder, and a folder without a Cedar schema shows a welcome screen. It shows the data model, proofs, the
 matrix, SQL with a SQLite sandbox, tests and explain, the Cedar, and an
 editor. The **Agent** pane runs your own Claude Code or Codex (picked from
 a list; the red ✕ stops it and closes the pane) in a terminal, in the project folder, with Neutron's MCP tools configured
@@ -219,7 +220,7 @@ entity Project in [Workspace] { ... };
 | `crates/neutron-z3` | Z3 as the solver, compiled into the binary |
 | `crates/neutron-cli` | the `neutron` binary, the MCP server, the SQLite and Postgres sandboxes, the Studio server the app runs |
 | `apps/studio` | Studio UI (Svelte 5, Svelte Flow, elkjs, xterm.js for the agent pane) |
-| `apps/desktop` | the desktop app: Studio server in process, agent terminal (Tauri 2, portable-pty) |
+| `apps/desktop` | the desktop app: Studio server in process, project picker, agent terminal (Tauri 2, portable-pty) |
 
 `cargo test` runs the tests (the desktop crate is left out of the default
 build). After changing the UI, `make ui` rebuilds it; a running debug build

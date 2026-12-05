@@ -12,9 +12,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 
-/// The project the window shows.
-pub struct Project(pub PathBuf);
-
 #[derive(Default)]
 pub struct Agents {
     session: Mutex<Option<Session>>,
@@ -95,13 +92,13 @@ fn command(kind: &str, dir: &Path) -> Result<CommandBuilder, String> {
 pub fn agent_start(
     app: AppHandle,
     agents: State<'_, Agents>,
-    project: State<'_, Project>,
+    project: State<'_, crate::project::Current>,
     kind: String,
     cols: u16,
     rows: u16,
 ) -> Result<u32, String> {
     agents.stop();
-    let cmd = command(&kind, &project.0)?;
+    let cmd = command(&kind, &project.dir())?;
     let pair = native_pty_system()
         .openpty(PtySize {
             rows,

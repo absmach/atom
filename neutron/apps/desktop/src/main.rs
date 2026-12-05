@@ -4,12 +4,13 @@
 //! with Neutron's MCP tools already configured.
 //!
 //! `neutron-studio [project]` opens the project (default: the current
-//! folder). `neutron-studio mcp [project]` is the MCP server the agents are
+//! folder); **Open project** in the window switches to another. `neutron-studio mcp [project]` is the MCP server the agents are
 //! given; it is the same binary, so the app needs nothing else installed.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent;
+mod project;
 
 use std::path::PathBuf;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -31,8 +32,10 @@ fn main() {
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(agent::Agents::default())
         .invoke_handler(tauri::generate_handler![
+            project::open_project,
             agent::agent_start,
             agent::agent_write,
             agent::agent_resize,
@@ -47,17 +50,11 @@ fn main() {
                 Some(d) if !cfg!(debug_assertions) && d.join("index.html").exists() => d,
                 _ => neutron_cli::studio::ui_dir(),
             };
-            let server =
-                tauri::async_runtime::block_on(neutron_cli::studio::bind(project.clone(), 0, ui))?;
-            let url = format!("http://{}/", server.addr);
-            let title = format!("Neutron Studio · {}", server.dir.display());
-            app.manage(agent::Project(server.dir.clone()));
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = server.run().await {
-                    eprintln!("Studio server stopped: {e:#}");
-                }
-            });
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
+            let current = project::Current::new(ui);
+            let url = tauri::async_runtime::block_on(current.serve(project.clone()))?;
+            let title = project::title(&current.dir());
+            app.manage(current);
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title(title)
                 .inner_size(1480.0, 920.0)
                 .build()?;

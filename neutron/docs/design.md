@@ -807,8 +807,10 @@ it. `make install` puts `neutron` and `neutron-studio` in `~/.local/bin` and
 the UI in `~/.local/share/neutron/studio`, where the app looks for it. Its
 agent pane runs the developer's installed Claude Code or Codex in a pseudo-terminal in the project folder, with
 Neutron's MCP server passed for that run only (`--mcp-config`, `-c
-mcp_servers...`); the MCP server is the app's own binary (`neutron-studio
-mcp <dir>`). The terminal goes over Tauri IPC, which only the app's window
+mcp_servers...`); the MCP server is the app's own
+binary (`neutron-studio mcp <dir>`). **Open…** picks another folder: the app
+binds a new Studio server for it, stops the old one and the agent, and moves
+the window there. The terminal goes over Tauri IPC, which only the app's window
 may use, never over the HTTP API, so a browser tab on the Studio port cannot
 start processes. A refuted proof can be handed to the agent with one click.
 

@@ -20,3 +20,4 @@ portable-pty = "0.9"
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+tauri-plugin-dialog = "2"

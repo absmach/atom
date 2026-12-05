@@ -9,7 +9,7 @@
   import Source from './views/Source.svelte';
   import Cedar from './views/Cedar.svelte';
   import Agent from './views/Agent.svelte';
-  import { desktop } from './lib/agent.svelte.js';
+  import { desktop, openProject } from './lib/agent.svelte.js';
 
   const tabs = [
     ['model', 'Model'],
@@ -26,6 +26,18 @@
   // Bumped on every reload so views refresh their own data.
   let version = $state(0);
   let showAgent = $state(desktop);
+  let openError = $state('');
+  // A folder without a Cedar schema: offer to open a project instead.
+  const empty = $derived(project?.diagnostics.some((d) => d.code === 'N0003'));
+
+  async function open() {
+    openError = '';
+    try {
+      await openProject();
+    } catch (e) {
+      openError = String(e);
+    }
+  }
 
   async function reload() {
     try {
@@ -62,13 +74,17 @@
       <button class:active={showAgent} onclick={() => (showAgent = !showAgent)}>Agent</button>
     {/if}
     <div class="status">
-      {#if project}
+      {#if openError && !empty}<span class="bad" title={openError}>cannot open</span>{/if}
+      {#if project && !empty}
         {#if project.diagnostics.length}
           <button class="bad-btn" onclick={() => go('source')}>{project.diagnostics.length} problem(s)</button>
         {:else}
           <span class="ok">● compiles</span>
         {/if}
         <span class="muted mono root" title={project.root}>{project.root.split('/').slice(-2).join('/')}</span>
+      {/if}
+      {#if desktop}
+        <button onclick={open} title="Open another project folder">Open…</button>
       {/if}
     </div>
   </header>
@@ -78,6 +94,16 @@
       <div class="card bad">Cannot reach the Neutron server: {error}</div>
     {:else if !project}
       <div class="muted pad">Loading…</div>
+    {:else if empty}
+      <div class="welcome">
+        <h2>Open a Neutron project</h2>
+        <p class="muted">
+          <code>{project.root}</code> has no Cedar schema. A project keeps its models in
+          <code>schema/*.cedarschema</code> and its policies in <code>schema/*.cedar</code>.
+        </p>
+        {#if desktop}<button class="primary" onclick={open}>Open project…</button>{/if}
+        {#if openError}<p class="bad small">{openError}</p>{/if}
+      </div>
     {:else if tab === 'model'}
       <Model {project} />
     {:else if tab === 'proofs'}
@@ -119,4 +145,6 @@
   .root { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   main { min-height: 0; overflow: auto; }
   .pad { padding: 20px; }
+  .welcome { max-width: 560px; margin: 12vh auto; padding: 0 20px; }
+  .welcome h2 { margin-bottom: 8px; }
 </style>
