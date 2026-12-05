@@ -1,7 +1,8 @@
 # Neutron
 
 Neutron reads an application's data model and access rules, written in TOML
-with CEL conditions, and **proves** what those rules allow. It is meant for
+with [Cedar](https://www.cedarpolicy.com/) conditions, and **proves** what
+those rules allow. It is meant for
 schemas that agents write: the rules compile, the tests pass, and Neutron
 still finds the request that gets through, as concrete records you can read.
 
@@ -9,12 +10,21 @@ Every check ends in one of three results:
 
 - **proved**: holds for every possible record, caller and role, not only for
   test fixtures;
-- **refuted**: comes with a counterexample, which is replayed through an
-  independent evaluator before it is shown;
+- **refuted**: comes with a counterexample, which is replayed through Cedar's
+  authorizer and through Neutron's own evaluator before it is shown;
 - **unknown**: the solver gave up; this never counts as passing.
 
-From the same rules Neutron generates SQL tables and row filters (Postgres
-and SQLite), and checks the SQL against the evaluator on the test fixtures.
+Neutron generates a Cedar schema from the models and Cedar policies from the
+rules, and validates them with Cedar; Cedar decides requests at runtime. From
+the same rules it generates SQL tables and row filters (Postgres and SQLite),
+and checks Cedar, the evaluator and the SQL against each other on the test
+fixtures.
+
+Neutron is meant to become the kernel crate of Atom: it turns models and
+rules into a checked app model (data model, access layer, proofs), and Atom
+binds that model to storage, GraphQL and agent-written WASM functions. The
+diagram and the boundary are in
+[docs/design.md, "Neutron inside Atom"](docs/design.md#neutron-inside-atom).
 
 Status: prototype. The design is in [docs/design.md](docs/design.md).
 
@@ -51,8 +61,8 @@ members   = { type = "User[]", through = "ProjectMember" }
 status    = { enum = ["draft", "active", "archived"], default = "draft" }
 
 [model.Project.access]
-read   = "has_role('viewer') || caller in members || caller == owner"
-update = "has_role('editor') || caller == owner"
+read   = 'principal in resource.workspace.viewer || resource.members.contains(principal) || resource.owner == principal'
+update = 'principal in resource.workspace.editor || resource.owner == principal'
 ```
 
 `neutron prove` on this finds that an editor can set `owner` to themselves
@@ -66,7 +76,13 @@ and keep updating the project after losing the editor role:
     after the write:
       Project#0 { owner: 1, status: 'draft', workspace: 0 }
     replay through the evaluator: agrees
+    replay through Cedar:         agrees
 ```
+
+Roles are Cedar entities: `principal in resource.workspace.editor` holds when
+the caller is an editor (or an admin) of the project's workspace. Optional
+fields need `resource has f && ...`, which Cedar's validator enforces. A
+`cedar = '''...'''` key holds full Cedar policies for a model.
 
 ## Commands
 
@@ -76,10 +92,11 @@ and keep updating the project after losing the editor role:
 | `neutron prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
 | `neutron matrix [dir]` | who can do what, per role, decided by the solver |
 | `neutron diff old new` | which requests gain or lose access between two versions |
-| `neutron test [dir] --sql` | run test cases through the evaluator and the generated SQL on SQLite |
-| `neutron explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | trace one decision |
+| `neutron test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite |
+| `neutron explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
+| `neutron cedar [dir] [--out dir]` | the generated Cedar schema and policies |
 | `neutron sql [dir] --dialect sqlite --as editor` | tables and row filters |
-| `neutron studio [dir]` | the Studio UI: diagram, proofs, matrix, SQL sandbox, tests, editor |
+| `neutron studio [dir]` | the Studio UI: diagram, proofs, matrix, SQL sandbox, tests, Cedar, editor |
 | `neutron ir [dir]` | the compiled Schema IR as JSON |
 
 Most commands take `--json`.
@@ -111,7 +128,7 @@ no_self_grant = "admins may take over projects; audited elsewhere"
 
 | Path | Contents |
 |---|---|
-| `crates/neutron-core` | schema compiler, CEL fragment, Policy IR, evaluator, SQL and SMT generation, verification |
+| `crates/neutron-core` | schema compiler, Cedar generation and translation, Policy IR, evaluator, SQL and SMT generation, verification |
 | `crates/neutron-z3` | Z3 as the solver, compiled into the binary |
 | `crates/neutron-cli` | the `neutron` binary, the SQLite sandbox and the Studio server |
 | `apps/studio` | Studio UI (Svelte 5, Svelte Flow, elkjs) |

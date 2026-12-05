@@ -3,7 +3,8 @@
 Neutron is a **formal verifier and compiler** for application data models and
 access rules, the kernel described in the
 [Atom Framework Brief](https://claude.ai/artifact/JMcC5mBCQVp3JjaZBBT4W9).
-It is standalone for now and is meant to become Atom's kernel crates.
+It is standalone for now and is meant to become Atom's kernel: one crate,
+`neutron`, in Atom's workspace (see "Neutron inside Atom" below).
 
 Agents write the schema and the rules. Neutron **proves** what they wrote:
 every property is checked for every caller, every record and every action, by
@@ -28,6 +29,95 @@ From a directory of TOML files Neutron produces:
 
 Out of scope: the Atom runtime (gateway, sessions, WASM functions, events,
 files). Neutron is what that runtime will embed.
+
+## Neutron inside Atom
+
+Neutron is meant to become one crate of Atom: its kernel. It reads the
+project's models and access rules together and turns them into one checked
+**app model**: the data model, the access layer over it, and the evidence that
+the access layer does what the project says. Atom then binds that app model to
+storage, APIs and code.
+
+```mermaid
+flowchart LR
+  author["Agents and people<br/>write the project"]
+
+  subgraph src["Project sources (in the repository)"]
+    models["schema/*.toml<br/>models, tenant, roles"]
+    rules["Cedar rules<br/>in the same files"]
+    props["access.props.toml<br/>access.tests.toml"]
+  end
+
+  subgraph neutron["neutron crate: pure, no I/O"]
+    compile["compile<br/>resolve models, generate Cedar schema,<br/>validate rules with Cedar"]
+    sir["Schema IR<br/>the data model"]
+    pir["Policy IR + Cedar policies<br/>the access layer"]
+    out_sql["SQL<br/>tables, migrations, row filters"]
+    out_dec["decide<br/>Cedar authorizer, explain"]
+    out_proof["prove, diff, test<br/>Z3: proofs or counterexamples"]
+    compile --> sir & pir
+    sir --> out_sql
+    pir --> out_sql & out_dec & out_proof
+  end
+
+  subgraph atom["Atom runtime: binds the app model"]
+    repo["Repository<br/>Postgres / SQLite, tenant guard<br/>and access filter in every query"]
+    gw["Gateway<br/>GraphQL, REST, realtime, MCP<br/>built from the Schema IR"]
+    wasm["WASM functions<br/>hooks, endpoints, jobs<br/>written by agents"]
+    mods["Modules<br/>identity, tenancy, files,<br/>events, audit"]
+  end
+
+  author --> src
+  src --> compile
+  out_sql --> repo
+  out_dec --> repo
+  sir --> gw
+  gw --> repo
+  wasm --> repo
+  mods --> repo
+  out_proof -.->|"gate: a change ships only when it proves<br/>and any widened access is approved"| atom
+```
+
+**What Neutron owns.** Everything that can be decided from the sources alone:
+
+| Neutron produces | Atom uses it for |
+|---|---|
+| Schema IR: models, fields, relations, tenant scope, roles | tables and migrations; the GraphQL, REST and MCP types; SDK bindings for functions |
+| Cedar schema and policies, validated | deciding single requests (`Engine::decide`), with the deciding policy named |
+| Policy IR, folded per caller and lowered to SQL | row filters on every list, search and subscription; the rule inside every `UPDATE` and `DELETE` |
+| proofs, semantic diff, test results | the build gate: tenant isolation, no self-granted access and declared properties must hold; new access needs a person's approval |
+
+**What Atom owns.** Everything with I/O or a process: connections, the
+repository that runs Neutron's SQL, the gateway, sessions and tokens, the WASM
+host, modules, events and audit. Atom calls Neutron through a small surface:
+`compile(sources)`, `Engine::decide`, `sql::filter`, `Verifier::{builtins,
+properties, diff}` and `cases::run`.
+
+**One rule makes the pair safe: data is reached only through the repository.**
+The gateway's resolvers, the built-in modules and the WASM functions all call
+the repository, as the caller or as a named service identity, so every path
+gets the tenant guard and the proved rules. A function cannot open its own
+database connection.
+
+**How agents change the app.** WASM functions add behaviour at runtime; they
+do not rewrite the app model. A change to models, rules or functions is a
+change to the repository's sources, and it goes through Neutron before Atom
+loads it:
+
+1. An agent edits schema, rules or a function.
+2. Neutron compiles and validates it, runs the built-in proofs and the
+   project's properties, runs the tests, and diffs the access against the
+   running version.
+3. If anything is refuted, the agent gets the counterexample and fixes it. If
+   access widened, the change waits for a person.
+4. Atom swaps in the new app model, GraphQL schema and functions at once;
+   requests already running finish on the old version.
+
+**Why the boundary sits here.** Neutron stays pure, so it also builds to
+WebAssembly for Studio and the editor, and every guarantee it gives can be
+checked without a database. The solver sits behind the `Solver` trait, so
+Atom can ship Z3 compiled in and later add Cedar's own analyser with cvc5
+(§9.1).
 
 ---
 
@@ -62,8 +152,10 @@ machine-checked model of the Policy IR in Lean, as Cedar has done.
 
 ## 2. Input
 
-Plain TOML, no custom syntax. Conditions are CEL strings restricted to a
-fragment that is decidable and always lowerable to SQL.
+Plain TOML, no custom syntax. Conditions are [Cedar](https://www.cedarpolicy.com/)
+`when` clauses, validated by Cedar against a Cedar schema generated from the
+models, and restricted to a fragment that is decidable and always lowerable to
+SQL (§9.1).
 
 ### 2.1 Schema
 
@@ -92,13 +184,18 @@ budget  = "money?"
 meta    = "json"
 
 [model.Project.access]                # missing action = denied
-read   = "caller in members || has_role('viewer')"
-create = "has_role('editor')"
-update = "caller == owner || has_role('editor')"
-delete = "has_role('admin') && status != 'active'"
-deny.delete         = "status == 'archived'"         # deny always wins
-fields.budget.read  = "has_role('finance')"
-fields.owner.update = "caller == owner"
+read   = 'resource.members.contains(principal) || principal in resource.workspace.viewer'
+create = 'principal in resource.workspace.editor'
+update = 'resource.owner == principal || principal in resource.workspace.editor'
+delete = 'principal in resource.workspace.admin && resource.status != "active"'
+deny.delete         = 'resource.status == "archived"'   # deny always wins
+fields.budget.read  = 'principal in resource.workspace.finance'
+fields.owner.update = 'resource.owner == principal'
+cedar = '''                            # full Cedar policies, scoped to Project
+forbid (principal, action == Action::"update", resource)
+when { resource has budget && resource.budget > 100000 }
+unless { principal in resource.workspace.admin };
+'''
 ```
 
 ### 2.2 Built-in models (prelude)
@@ -115,9 +212,9 @@ it, an `[extend.X]` block extends it, or it is listed in `use = [...]`.
 | `Membership` | A principal's place in a tenant, and the source of roles | `principal: User \| Device`, `tenant`, `roles: role[]`, `status` |
 
 Users and devices share one principal identity, as in Atom's entity model, so a
-rule's `caller` can be either, and `caller.kind` tells them apart.
+rule's `principal` can be either, and `principal is Device` tells them apart.
 `Membership` is included automatically whenever the schema declares both a
-tenant and roles, because `has_role` is defined by it (section 4).
+tenant and roles, because roles are defined by it (section 4).
 
 ### 2.3 Properties to prove
 
@@ -125,18 +222,18 @@ tenant and roles, because `has_role` is defined by it (section 4).
 # schema/access.props.toml
 [[never]]
 name   = "viewers never delete projects"
-as     = "viewer"                     # role, or a CEL condition on caller
+as     = "viewer"                     # a role, or "member" for no role
 action = "delete Project"
 
 [[always]]
 name   = "only finance sees budgets"
 action = "read Project.budget"
-needs  = "has_role('finance')"        # allowed ⇒ condition holds
+needs  = 'principal in resource.workspace.finance'   # allowed ⇒ condition holds
 
 [[equivalent]]                        # two formulations must agree
 name   = "update means owner or editor"
 action = "update Project"
-rule   = "caller == owner || has_role('editor') || has_role('admin')"
+rule   = 'resource.owner == principal || principal in resource.workspace.editor'
 ```
 
 ### 2.4 Concrete cases
@@ -206,11 +303,11 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 
 | ID | Requirement | P |
 |---|---|---|
-| P1 | Parse CEL and type-check each rule against its model: `caller` (id, kind, attributes of the caller's User or Device), the model's fields, to-one paths (`project.workspace.owner`), `now`, `has_role(name)`, literals | P0 |
-| P2 | Accept only the fragment of section 5: comparisons, `&& \|\| !`, `in` on a relation or literal list, to-one paths, `has(field)`, `has_role`, `now` with integer and duration arithmetic. Anything else is a compile error naming the construct | P0 |
+| P1 | Generate a Cedar schema from the models and validate every rule with Cedar's strict validator: `principal`, `resource` and its fields, to-one paths (`resource.project.workspace`), `context.now`, roles as `principal in resource.<tenant>.<role>`, literals | P0 |
+| P2 | Accept only the fragment of section 5: comparisons, `&& \|\| !`, if-then-else, `.contains` on a relation or literal set, to-one paths, `has`, `principal in` a role or relation, `principal is`, `context.now` with integer arithmetic. Anything else is a compile error naming the construct | P0 |
 | P3 | Lower each rule to the Policy IR (section 6.3) | P0 |
 | P4 | Semantics of section 4: missing rule denies, deny wins, tenant guard always added, unknown names are errors | P0 |
-| P5 | Partial evaluation with the caller's roles known: `has_role` folds and the predicate simplifies before SQL is written | P0 |
+| P5 | Partial evaluation with the caller's roles known: role tests fold and the predicate simplifies before SQL is written | P0 |
 | P6 | Lower to SQL predicates per dialect: membership becomes `EXISTS`, paths become joins or subqueries, `now` becomes a bound parameter | P0 |
 | P7 | Evaluator with explain traces: rule, sub-expression values, decision | P0 |
 | P8 | Field rules: read rules decide projection (null with a reason); update rules reject patches touching the field | P0 |
@@ -220,7 +317,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | P12 | Presets (`owner_only`, `tenant_members`, `public_read`) that expand into ordinary rules, then are proved like any other | P1 |
 | P13 | Quantifiers over to-many relations (`members.exists(m, ...)`, `all(...)`) | P2 |
 | P14 | Temporal conditions: validity windows (`valid_from`, `valid_until`), recurring windows (weekdays, hours, time zone), durations relative to record timestamps (`now < created_at + duration('24h')`) | P2 |
-| P15 | Policy functions: named, typed predicates outside CEL, treated as uninterpreted in proofs and listed as assumptions | P2 |
+| P15 | Policy functions: named, typed predicates outside Cedar, treated as uninterpreted in proofs and listed as assumptions | P2 |
 
 ### 3.4 Check and inspect
 
@@ -255,7 +352,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | ID | Requirement | P |
 |---|---|---|
 | U1 | **Data model diagram**: models with fields, relations with cardinality, the tenant boundary as a region, global models outside it, built-ins styled apart, a proof status badge per model | P0 |
-| U2 | **Source**: TOML editor with live diagnostics and CEL highlighting inside strings | P0 |
+| U2 | **Source**: TOML editor with live diagnostics and Cedar highlighting inside strings | P0 |
 | U3 | **Proofs**: every property with proved, refuted or unknown, solver and time; a refuted property shows its counterexample **on the diagram** (caller, records and the path that grants access highlighted); "save as test case" | P0 |
 | U4 | **Semantic diff**: gains and losses per role, action and field against a chosen base (git ref or snapshot), with conditions and examples | P0 |
 | U5 | **Generated**: Schema IR, DDL per dialect, migration preview, Policy IR, folded SQL per action and role, SMT-LIB per property | P0 |
@@ -296,7 +393,7 @@ lowering and the SMT encoding each implement it.
 For principal `p`, action `a` on record `r` of model `M`:
 
 ```
-has_role(ρ)       ≡ ρ ∈ roles(p, tenant(r))                  (closed under includes)
+p in r.tenant.ρ   ≡ ρ ∈ roles(p, tenant(r))                  (closed under includes)
 guard(p, r)       ≡ M is global  ∨  roles(p, tenant(r)) ≠ ∅  (p is a member of r's tenant)
 allowed(p, a, r)  ≡ guard(p, r) ∧ allow_M,a(p, r) ∧ ¬deny_M,a(p, r)
 allow_M,a         ≡ false when no rule is written
@@ -371,7 +468,7 @@ an answer, and a model when satisfiable.
 
 ### 5.3 Encoding example
 
-The rule `update = "caller == owner || has_role('editor')"` on `Project`:
+The rule `update = 'resource.owner == principal || principal in resource.workspace.editor'` on `Project`:
 
 ```smt2
 (declare-sort Principal 0)
@@ -404,7 +501,7 @@ so the query itself stays quantifier-free.
  │ core (pure: no I/O; builds natively and to wasm)                            │
  │                                                                             │
  │ syntax ─► schema ─► Schema IR ─┬─► sql:    DDL, statements, migrations      │
- │ TOML+spans  resolve, prelude,  ├─► policy: CEL ─► Policy IR                 │
+ │ TOML+spans  resolve, prelude,  ├─► policy: Cedar ─► Policy IR               │
  │             tenant, V10 graph  │            ├─ fold ─► lower ─► SQL filter   │
  │             checks             │            └─ evaluate ─► decision + trace  │
  │                                └─► verify: Policy IR + facts ─► SMT-LIB      │
@@ -435,12 +532,17 @@ Three rules:
 
 ### 6.2 Crates
 
+Inside Atom, Neutron is **one crate**, `neutron`, with these as its modules;
+only the solver backend (`neutron-z3`) and the CLI and Studio server stay
+separate, so the kernel itself has no I/O and builds to WebAssembly. The table
+is the module split; the prototype already follows it inside `neutron-core`.
+
 | Crate | Role | Depends on |
 |---|---|---|
 | `neutron-syntax` | TOML to raw AST with spans | `toml`, `serde_spanned` |
 | `neutron-diag` | Diagnostics: codes, spans, text and JSON rendering | `miette` |
 | `neutron-schema` | Prelude, `extend` merge, resolution, relations, tenant propagation, graph checks (V10) → Schema IR | syntax, diag |
-| `neutron-policy` | CEL parse and type-check, Policy IR, folding, evaluator with traces | schema, `cel` (parser only) |
+| `neutron-policy` | Cedar schema and policy generation, validation and translation, Policy IR, folding, evaluator with traces, Cedar authorizer | schema, `cedar-policy` |
 | `neutron-sql` | `Dialect` trait (Postgres, SQLite): DDL, filters, statements, migration diff | schema, policy |
 | `neutron-verify` | SMT-LIB encoding, `Solver` trait, properties, built-ins, semantic diff, counterexample decoding and replay | schema, policy |
 | `neutron-check` | Concrete cases, matrix, suggest | policy, verify |
@@ -530,7 +632,7 @@ Types are defined once in Rust and exported to TypeScript.
 |---|---|---|
 | TOML with positions | `toml` + `serde_spanned` | Spans on every value for precise errors |
 | Diagnostics | `miette` | Codes, spans and help; terminal and JSON output |
-| CEL | `cel` 0.16 (cel-rust), parser only | Reuse the AST; Neutron owns the type-checker, Policy IR and backends. The fragment is small enough for a hand-written parser if needed |
+| Rules | `cedar-policy` 4.15 | Parser, strict validator and authorizer of a language with a Lean-verified model; Neutron translates validated policies into its Policy IR for SQL and proofs (§9.1) |
 | SMT encoding | SMT-LIB 2 text generated in the core | Solver-independent, readable, testable as golden files, works in wasm |
 | Running solvers | `easy-smt` to drive **Z3** and **cvc5** as processes; `z3` crate (0.25) as an optional in-process backend | Processes keep the core pure and allow two solvers; cvc5 also produces proofs (V12) |
 | SQL text | Own `Dialect` printer | Lowering is specific; parameters and quoting under our control |
@@ -550,7 +652,7 @@ build can bundle them; the browser playground can use Z3's WASM build.
 | App framework | **SvelteKit** with Svelte 5, static adapter, so the same build is served by `neutron studio` and embedded in Tauri |
 | Desktop | **Tauri 2**, calling `neutron-host` in process; Linux, macOS, Windows |
 | Data model diagram | **Svelte Flow** (`@xyflow/svelte`) with **elkjs** for automatic layout; custom nodes for models, edges for relations, a group node for the tenant; overlays for counterexamples |
-| Editors | **CodeMirror 6** (framework independent): TOML with diagnostics, CEL inside strings, read-only SQL and SMT-LIB viewers |
+| Editors | **CodeMirror 6** (framework independent): TOML with diagnostics, Cedar inside strings, read-only SQL and SMT-LIB viewers |
 | Tables (matrix, diff, rows) | TanStack Table's Svelte adapter, or plain table components if the adapter lags Svelte 5 |
 | Components and styling | `bits-ui` (shadcn-svelte) + Tailwind |
 | State | Svelte 5 runes and stores; one `EngineClient` interface with `TauriClient`, `HttpClient` (fetch + WebSocket) and later `WasmClient` |
@@ -605,7 +707,7 @@ counterexamples out, visible in Studio. Later milestones split and harden it.
 
 | Crate | Contains |
 |---|---|
-| `neutron-core` | diagnostics, schema loader and resolver, prelude, CEL parser and type-checker, Policy IR, evaluator, SQL generator, SMT encoder, properties, diff, matrix, cases. Pure: takes sources, returns results; a `Solver` trait abstracts the solver |
+| `neutron-core` | diagnostics, schema loader and resolver, prelude, Cedar generation, validation and translation, Policy IR, evaluator, Cedar authorizer, SQL generator, SMT encoder, properties, diff, matrix, cases. Pure: takes sources, returns results; a `Solver` trait abstracts the solver |
 | `neutron-z3` | `Solver` implemented with the `z3` crate, Z3 built from source (`bundled`), so no system install is needed |
 | `neutron-cli` | `neutron` binary: `check`, `sql`, `prove`, `diff`, `matrix`, `explain`, `test`, `studio` (axum server with server-sent events for live reload) |
 | `apps/studio` | SvelteKit + Svelte Flow + elkjs, built to static files served by `neutron studio` |
@@ -620,9 +722,10 @@ which is what makes counterexamples readable.
 
 **Semantics fixed for the prototype.**
 
-- A comparison that reads an unset optional field, or goes through an unset
-  reference, is `false`. SQL lowering adds `IS NOT NULL` guards so `NOT` behaves
-  the same in the database, the evaluator and the solver.
+- Cedar's validator rejects reading an optional field without `has` first, so
+  validated rules never read an unset field. The IR keeps its rule that such a
+  comparison is `false`, and SQL lowering adds `IS NOT NULL` guards, so `NOT`
+  behaves the same in the database, the evaluator, the solver and Cedar.
 - Membership in the tenant is the guard; roles imply membership; a member may
   hold no roles.
 - `as = "viewer"` in properties and the matrix means *exactly* the roles implied
@@ -635,11 +738,10 @@ which is what makes counterexamples readable.
 - The built-in `Membership` is the tenant membership. Project join models need
   their own names (`through = "ProjectMember"`); a missing `through` model is
   generated.
-- `caller` exposes `id` and `kind`; attributes of the caller's User or Device
-  record come later.
-
-- `record` (or `id`) in a rule is the record itself, so a device can be
-  allowed to read its own row: `caller == record`.
+- `principal` is compared and tested with `is`; attributes of the caller's
+  User or Device record come later.
+- `resource` alone is the record itself, so a device can be allowed to read
+  its own row: `principal == resource`.
 
 **Deviations from §7, to revisit.** Studio is a plain Vite + Svelte 5 app,
 not SvelteKit (SvelteKit 3 had just been released; a static single page needs
@@ -649,6 +751,57 @@ hand-written CSS instead of Tailwind and shadcn-svelte. Role inheritance in
 
 **Not in the prototype:** migrations diff, Postgres sandbox, cvc5, `new.`,
 presets, agents as callers, quantifiers, temporal windows, desktop shell.
+
+### 9.1 Cedar as the rule language
+
+Rules are Cedar. Neutron keeps its own Policy IR because SQL and the proofs
+are generated from it, and Cedar decides requests at runtime.
+
+```
+TOML models ─► Cedar schema ──┐
+TOML rules  ─► Cedar policies ┴─► Cedar validator (strict) ─► Cedar authorizer   runtime decisions
+                                        │
+                                        └─► translate ─► Policy IR ─► SQL filters, SMT proofs, evaluator traces
+```
+
+**Generated shape.**
+
+| Neutron | Cedar |
+|---|---|
+| model | entity type; references are entities, `T[]` is `Set<T>`, optional fields are optional attributes |
+| role `ρ` in tenant `t` | entity `Role::"t/ρ"`; the tenant record has an attribute per role; `role_includes` nests the role entities; a caller's membership makes its roles the caller's parents |
+| `read = '<cond>'` | `permit (principal, action == Action::"read", resource is M) when { <cond> };` |
+| `deny.update = '<cond>'` | `forbid (...)` for the same action |
+| `fields.f.update = '<cond>'` | `permit` for the action `update.f`; the runtime asks for `update`, then `update.f` |
+| `cedar = '''...'''` | full policies; an open `resource` becomes `resource is M` |
+| `now` | `context.now` |
+| tenant isolation | **not a policy**: the record's tenant and the caller's membership are checked before Cedar runs, so no policy can remove it |
+
+Policy ids are `<n>:<TOML path>`, so Cedar's decision reasons point at the
+TOML key. `neutron cedar [dir] --out dir` writes `schema.cedarschema` and
+`policies.cedar` for other Cedar tools.
+
+**Two engines that must agree.** A validated policy is translated into the
+Policy IR; anything outside the fragment (string functions, `like`, IP and
+decimal extensions, attributes of the principal, entity literals) is a
+compile error. Agreement is checked three ways: every counterexample is
+replayed through Cedar's authorizer as well as the evaluator; `neutron test`
+runs every case through Cedar, the evaluator and SQLite; and a test decides
+every caller, record and action of the example fixtures with both.
+
+**What Cedar's analyser (symcc) could add, and what it cannot.** symcc checks
+implication, equivalence, always-allows, always-denies and never-errors per
+request type, with a Lean proof for its model (not for the Rust code or the
+solver interface). It needs cvc5 as an external process. It cannot state
+no-self-grant (two states of a record and two role sets in one query) or
+writes-imply-reads (two actions); those stay in Neutron's encoding. Adding
+symcc as a second prover for `diff` and `[[never]]`/`[[always]]` is the next
+step once cvc5 is available.
+
+**Limits of the mapping.** Cedar has no union types, so a `principal` field
+(User or Device) is not readable in rules; use `User?` or `Device?`. A field
+of the tenant cannot be named like a role. Role tests go through the tenant,
+`principal in resource.<tenant>.<role>`, so global models have no roles.
 
 ## 10. Open decisions
 
