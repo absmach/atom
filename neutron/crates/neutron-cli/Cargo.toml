@@ -1,0 +1,25 @@
+[package]
+name = "neutron-cli"
+description = "The neutron command line and Studio host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "neutron"
+path = "src/main.rs"
+
+[dependencies]
+neutron-core.workspace = true
+neutron-z3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+rusqlite.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower-http.workspace = true
+notify.workspace = true

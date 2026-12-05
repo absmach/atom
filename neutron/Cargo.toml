@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/neutron-core", "crates/neutron-z3"]
+members = ["crates/neutron-core", "crates/neutron-z3", "crates/neutron-cli"]
 
 [workspace.package]
 version = "0.1.0"
