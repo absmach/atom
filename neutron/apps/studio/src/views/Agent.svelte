@@ -5,7 +5,7 @@
   import '@xterm/xterm/css/xterm.css';
   import { agent, listen, start, stop, write, resize } from '../lib/agent.svelte.js';
 
-  let { side = 'right', collapsed = false, onswap, oncollapse, onclose } = $props();
+  let { side = 'right', collapsed = false, oncollapse, onclose } = $props();
   const agents = [
     ['claude', 'Claude Code'],
     ['codex', 'Codex']
@@ -85,7 +85,6 @@
       <button class="start" onclick={run}>Start</button>
     {/if}
     <span class="muted small hint">Neutron's tools are connected over MCP</span>
-    <button class="icon" onclick={onswap} title={side === 'right' ? 'Move to the left' : 'Move to the right'}>⇄</button>
     <button class="icon" onclick={oncollapse} title="Collapse; the agent keeps running">{side === 'right' ? '»' : '«'}</button>
     <button class="close" onclick={close} title="Stop the agent and close">✕</button>
   </div>
@@ -94,8 +93,9 @@
 </div>
 
 <style>
-  .agent { display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; overflow: hidden; border-left: 1px solid var(--line); background: var(--bg); }
-  .agent.left { border-left: 0; border-right: 1px solid var(--line); }
+  .agent { display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; overflow: hidden; background: var(--bg); }
+  .agent.collapsed { border-left: 1px solid var(--line); }
+  .agent.collapsed.left { border-left: 0; border-right: 1px solid var(--line); }
   .agent.collapsed { grid-template-rows: 1fr; }
   .agent.collapsed .bar, .agent.collapsed .err, .agent.collapsed .term { display: none; }
   .strip { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 0; border: 0; border-radius: 0; background: var(--panel); color: var(--muted); }

@@ -8,7 +8,9 @@
   import Design from './views/Design.svelte';
   import Cedar from './views/Cedar.svelte';
   import Agent from './views/Agent.svelte';
-  import { desktop, openProject, loadPrefs, savePrefs } from './lib/agent.svelte.js';
+  import { desktop, openProject } from './lib/agent.svelte.js';
+  import { prefs, persist, clamp } from './lib/prefs.svelte.js';
+  import Divider from './lib/Divider.svelte';
 
   // The input (Cedar, edited beside the model it describes), what Neutron
   // generates from it, and the checks.
@@ -25,28 +27,35 @@
   // Bumped on every reload so views refresh their own data.
   let version = $state(0);
   let showAgent = $state(desktop);
-  // Where the agent pane sits and whether it is collapsed to a strip;
-  // remembered by the app between launches.
-  let side = $state('right');
-  let collapsed = $state(false);
-  let prefsLoaded = false;
-  loadPrefs().then((p) => {
-    side = p.agent?.side === 'left' ? 'left' : 'right';
-    collapsed = !!p.agent?.collapsed;
-    prefsLoaded = true;
-  });
-  $effect(() => {
-    const agent = { side, collapsed };
-    if (prefsLoaded) savePrefs({ agent });
+  const a = prefs.agent;
+  let winWidth = $state(window.innerWidth);
+  const agentWidth = $derived(clamp(a.width || Math.round(winWidth * 0.42), 320, Math.max(320, winWidth - 420)));
+  // The columns of the views, the divider and the agent pane.
+  const layout = $derived.by(() => {
+    if (!showAgent) return { areas: '"head" "main"', cols: 'minmax(0, 1fr)' };
+    if (a.collapsed) {
+      return a.side === 'right'
+        ? { areas: '"head head" "main agent"', cols: 'minmax(0, 1fr) 36px' }
+        : { areas: '"head head" "agent main"', cols: '36px minmax(0, 1fr)' };
+    }
+    const w = `${agentWidth}px`;
+    return a.side === 'right'
+      ? { areas: '"head head head" "main div agent"', cols: `minmax(0, 1fr) 9px ${w}` }
+      : { areas: '"head head head" "agent div main"', cols: `${w} 9px minmax(0, 1fr)` };
   });
 
   function toggleAgent() {
-    if (showAgent && !collapsed) {
+    if (showAgent && !a.collapsed) {
       showAgent = false;
     } else {
       showAgent = true;
-      collapsed = false;
+      a.collapsed = false;
+      persist();
     }
+  }
+
+  function dragAgent(x) {
+    a.width = Math.round(a.side === 'right' ? window.innerWidth - x : x);
   }
   let openError = $state('');
   // A folder without a Cedar schema: offer to open a project instead.
@@ -82,7 +91,9 @@
   });
 </script>
 
-<div class="shell" class:with-agent={showAgent} class:agent-left={side === 'left'} class:collapsed>
+<svelte:window bind:innerWidth={winWidth} />
+
+<div class="shell" style:grid-template-areas={layout.areas} style:grid-template-columns={layout.cols}>
   <header>
     <div class="brand">
       <span class="logo">◉</span> Neutron <span class="muted">Studio</span>
@@ -144,12 +155,30 @@
     {/if}
   </main>
   {#if desktop}
+    {#if showAgent && !a.collapsed}
+      <div class="div">
+        <Divider
+          ondrag={dragAgent}
+          ondone={() => {
+            a.width = agentWidth;
+            persist();
+          }}
+          onswap={() => {
+            a.side = a.side === 'right' ? 'left' : 'right';
+            persist();
+          }}
+          title="Move the agent to the other side"
+        />
+      </div>
+    {/if}
     <aside class="agent-pane" hidden={!showAgent}>
       <Agent
-        {side}
-        {collapsed}
-        onswap={() => (side = side === 'right' ? 'left' : 'right')}
-        oncollapse={() => (collapsed = !collapsed)}
+        side={a.side}
+        collapsed={a.collapsed}
+        oncollapse={() => {
+          a.collapsed = !a.collapsed;
+          persist();
+        }}
         onclose={() => (showAgent = false)}
       />
     </aside>
@@ -157,11 +186,8 @@
 </div>
 
 <style>
-  .shell { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr; grid-template-areas: "head" "main"; height: 100%; }
-  .shell.with-agent { grid-template-areas: "head head" "main agent"; grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); }
-  .shell.with-agent.agent-left { grid-template-areas: "head head" "agent main"; grid-template-columns: minmax(360px, 42%) minmax(0, 1fr); }
-  .shell.with-agent.collapsed { grid-template-columns: minmax(0, 1fr) 36px; }
-  .shell.with-agent.agent-left.collapsed { grid-template-columns: 36px minmax(0, 1fr); }
+  .shell { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+  .div { grid-area: div; min-height: 0; }
   header { grid-area: head; }
   main { grid-area: main; }
   .agent-pane { grid-area: agent; }
