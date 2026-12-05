@@ -5,7 +5,7 @@
   import ModelNode from '../lib/ModelNode.svelte';
   import { typeText } from '../lib/api.js';
 
-  let { project } = $props();
+  let { project, onselect } = $props();
   const elk = new ELK();
   const nodeTypes = { model: ModelNode };
 
@@ -13,6 +13,7 @@
   let edges = $state.raw([]);
   let selected = $state(null);
   let showBuiltins = $state(true);
+  let summary = $state(true);
 
   const schema = $derived(project.schema);
 
@@ -101,18 +102,24 @@
         {edges}
         {nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.06, minZoom: 0.7, maxZoom: 1.2 }}
+        fitViewOptions={{ padding: 0.06, minZoom: 0.45, maxZoom: 1.2 }}
         minZoom={0.2}
         colorMode="dark"
         nodesConnectable={false}
-        onnodeclick={({ node }) => (selected = node.id)}
+        onnodeclick={({ node }) => {
+          selected = node.id;
+          onselect?.(node.id);
+        }}
         onpaneclick={() => (selected = null)}
       >
         <Background />
         <Controls />
       </SvelteFlow>
       <label class="toggle"><input type="checkbox" bind:checked={showBuiltins} /> built-in and generated models</label>
-    <aside class:open={sel}>
+    {#if !sel && !summary}
+      <button class="show" onclick={() => (summary = true)} title="Show the summary">ⓘ</button>
+    {/if}
+    <aside class:open={sel} hidden={!sel && !summary}>
       {#if sel}
         <button class="x" onclick={() => (selected = null)} title="Close">✕</button>
         <h2>{sel.name} <span class="muted">· {sel.origin}</span></h2>
@@ -155,6 +162,7 @@
           {#each Object.entries(sel.skip) as [p, why]}<div class="small"><code>{p}</code>: {why}</div>{/each}
         {/if}
       {:else}
+        <button class="x" onclick={() => (summary = false)} title="Hide">✕</button>
         <h3 class="first">{Object.keys(schema.models).length} models</h3>
         <p class="muted small">
           Tenant <code>{schema.tenant ?? 'none'}</code> · roles
@@ -186,6 +194,8 @@
   aside.open { width: 380px; padding: 14px 16px; }
   aside h2 { margin-top: 0; padding-right: 24px; }
   .first { margin: 0 0 4px; }
+  aside[hidden] { display: none; }
+  .show { position: absolute; top: 10px; right: 10px; z-index: 5; padding: 2px 8px; }
   .x { position: absolute; top: 8px; right: 8px; background: transparent; border: 0; color: var(--muted); }
   .toggle { position: absolute; top: 10px; left: 10px; font-size: 12px; color: var(--muted); background: var(--panel); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); }
   .small { font-size: 12px; }

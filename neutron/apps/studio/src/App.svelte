@@ -1,26 +1,25 @@
 <script>
   import { onMount } from 'svelte';
   import { api, onChange } from './lib/api.js';
-  import Model from './views/Model.svelte';
   import Proofs from './views/Proofs.svelte';
   import Matrix from './views/Matrix.svelte';
   import Sql from './views/Sql.svelte';
   import Tests from './views/Tests.svelte';
-  import Source from './views/Source.svelte';
+  import Design from './views/Design.svelte';
   import Cedar from './views/Cedar.svelte';
   import Agent from './views/Agent.svelte';
   import { desktop, openProject, loadPrefs, savePrefs } from './lib/agent.svelte.js';
 
-  const tabs = [
-    ['model', 'Model'],
-    ['proofs', 'Proofs'],
-    ['matrix', 'Matrix'],
-    ['sql', 'SQL'],
-    ['tests', 'Tests & explain'],
-    ['cedar', 'Cedar'],
-    ['source', 'Source']
+  // The input (Cedar, edited beside the model it describes), what Neutron
+  // generates from it, and the checks.
+  const groups = [
+    ['', [['design', 'Source & model']]],
+    ['Generated', [['cedar', 'Cedar'], ['sql', 'SQL']]],
+    ['Checks', [['proofs', 'Proofs'], ['matrix', 'Matrix'], ['tests', 'Tests & explain']]]
   ];
-  let tab = $state(location.hash.slice(1) || 'model');
+  const known = groups.flatMap(([, t]) => t.map(([id]) => id));
+  const start = location.hash.slice(1);
+  let tab = $state(known.includes(start) ? start : 'design');
   let project = $state(null);
   let error = $state('');
   // Bumped on every reload so views refresh their own data.
@@ -89,8 +88,11 @@
       <span class="logo">◉</span> Neutron <span class="muted">Studio</span>
     </div>
     <nav>
-      {#each tabs as [id, label]}
-        <button class:active={tab === id} onclick={() => go(id)}>{label}</button>
+      {#each groups as [group, tabs]}
+        {#if group}<span class="group">{group}</span>{/if}
+        {#each tabs as [id, label]}
+          <button class:active={tab === id} onclick={() => go(id)}>{label}</button>
+        {/each}
       {/each}
     </nav>
     {#if desktop}
@@ -100,7 +102,7 @@
       {#if openError && !empty}<span class="bad" title={openError}>cannot open</span>{/if}
       {#if project && !empty}
         {#if project.diagnostics.length}
-          <button class="bad-btn" onclick={() => go('source')}>{project.diagnostics.length} problem(s)</button>
+          <button class="bad-btn" onclick={() => go('design')}>{project.diagnostics.length} problem(s)</button>
         {:else}
           <span class="ok">● compiles</span>
         {/if}
@@ -127,8 +129,8 @@
         {#if desktop}<button class="primary" onclick={open}>Open project…</button>{/if}
         {#if openError}<p class="bad small">{openError}</p>{/if}
       </div>
-    {:else if tab === 'model'}
-      <Model {project} />
+    {:else if tab === 'design'}
+      <Design {project} onsaved={reload} />
     {:else if tab === 'proofs'}
       <Proofs {project} {version} />
     {:else if tab === 'matrix'}
@@ -139,8 +141,6 @@
       <Tests {project} {version} />
     {:else if tab === 'cedar'}
       <Cedar {project} />
-    {:else if tab === 'source'}
-      <Source {project} onsaved={reload} />
     {/if}
   </main>
   {#if desktop}
@@ -173,7 +173,8 @@
   }
   .brand { font-weight: 700; letter-spacing: .02em; }
   .logo { color: var(--accent); }
-  nav { display: flex; gap: 4px; }
+  nav { display: flex; gap: 4px; align-items: center; }
+  .group { margin: 0 2px 0 14px; padding-left: 12px; border-left: 1px solid var(--line); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   nav button { background: transparent; border-color: transparent; color: var(--muted); }
   nav button.active { color: var(--text); background: var(--panel-2); border-color: var(--line); }
   .status { margin-left: auto; display: flex; gap: 12px; align-items: center; font-size: 13px; }

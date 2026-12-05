@@ -1,6 +1,8 @@
 <script>
   import { api } from '../lib/api.js';
-  let { project, onsaved } = $props();
+  // `reveal`: { name, n } asks to show `entity <name>`; `n` changes on
+  // every request, so asking twice for the same model works.
+  let { project, onsaved, reveal = null } = $props();
 
   const files = $derived([
     ...project.sources.map((s) => ({ name: s.name, text: s.text })),
@@ -11,22 +13,53 @@
   let text = $state('');
   let dirty = $state(false);
   let message = $state('');
+  let area;
 
   $effect(() => {
     if (current === null && files.length) select(files[0]);
+  });
+
+  $effect(() => {
+    if (reveal) show(reveal.name);
   });
 
   function select(f) {
     current = f.name;
     text = f.text;
     dirty = false;
+    message = '';
+  }
+
+  /** Open the file that declares `entity <name>` and put the cursor there. */
+  function show(name) {
+    const re = new RegExp(`\\bentity\\s+${name}\\b`);
+    const f = files.find((f) => f.name.endsWith('.cedarschema') && re.test(f.text));
+    if (!f) {
+      message = `${name} is built in or generated`;
+      return;
+    }
+    if (f.name !== current) {
+      if (dirty) {
+        message = `${current} has unsaved changes`;
+        return;
+      }
+      select(f);
+    }
+    requestAnimationFrame(() => {
+      const at = text.search(re);
+      if (at < 0 || !area) return;
+      const line = text.slice(0, at).split('\n').length - 1;
+      area.focus();
+      area.setSelectionRange(at, at);
+      area.scrollTop = Math.max(0, line * 19.5 - 40);
+    });
   }
 
   async function save() {
     try {
       await api.save(current, text);
       dirty = false;
-      message = `saved ${current}`;
+      message = `saved`;
       onsaved?.();
     } catch (e) {
       message = e.message;
@@ -41,41 +74,53 @@
   }
 </script>
 
-<div class="wrap">
-  <aside>
+<div class="source">
+  <div class="files">
     {#each files as f}
-      <button class:active={f.name === current} onclick={() => select(f)}>{f.name}</button>
+      <button class:active={f.name === current} onclick={() => !dirty && select(f)} disabled={dirty && f.name !== current} title={f.name}>
+        {f.name.split('/').pop()}
+      </button>
     {/each}
-    <h3>Problems</h3>
-    {#if !project.diagnostics.length}<div class="ok small">none</div>{/if}
-    {#each project.diagnostics as d}
-      <div class="diag">
-        <div><span class="bad mono">{d.code}</span> {d.message}</div>
-        {#if d.path}<div class="muted mono small">{d.file ?? ''} {d.path}</div>{/if}
-        {#if d.help}<div class="small">help: {d.help}</div>{/if}
-      </div>
-    {/each}
-  </aside>
-  <section>
-    <div class="bar">
-      <b class="mono">{current}</b>
-      {#if dirty}<span class="warn small">unsaved</span>{/if}
-      <span class="muted small">{message}</span>
-      <button class="primary" onclick={save} disabled={!dirty}>Save (Ctrl+S)</button>
-    </div>
-    <textarea class="mono" bind:value={text} oninput={() => (dirty = true)} onkeydown={keydown} spellcheck="false"></textarea>
-  </section>
+  </div>
+  <div class="bar">
+    <b class="mono">{current}</b>
+    {#if dirty}<span class="warn small">unsaved</span>{/if}
+    <span class="muted small">{message}</span>
+    <button class="primary" onclick={save} disabled={!dirty}>Save (Ctrl+S)</button>
+  </div>
+  <textarea
+    class="mono"
+    bind:this={area}
+    bind:value={text}
+    oninput={() => (dirty = true)}
+    onkeydown={keydown}
+    spellcheck="false"
+    wrap="off"
+  ></textarea>
+  <div class="problems">
+    {#if !project.diagnostics.length}
+      <span class="ok small">● no problems</span>
+    {:else}
+      {#each project.diagnostics as d}
+        <div class="diag">
+          <div><span class="bad mono">{d.code}</span> {d.message}</div>
+          {#if d.path || d.file}<div class="muted mono small">{d.file ?? ''} {d.path ?? ''}</div>{/if}
+          {#if d.help}<div class="small">help: {d.help}</div>{/if}
+        </div>
+      {/each}
+    {/if}
+  </div>
 </div>
 
 <style>
-  .wrap { display: grid; grid-template-columns: 300px 1fr; height: 100%; }
-  aside { border-right: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 4px; overflow: auto; background: var(--panel); }
-  aside > button { text-align: left; background: transparent; border-color: transparent; font-family: var(--mono); font-size: 12.5px; }
-  aside > button.active { background: var(--panel-2); border-color: var(--line); }
-  .diag { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
-  .small { font-size: 12px; }
-  section { display: grid; grid-template-rows: auto 1fr; padding: 12px; gap: 8px; min-height: 0; }
+  .source { display: grid; grid-template-rows: auto auto 1fr auto; height: 100%; min-height: 0; padding: 10px 12px; gap: 8px; }
+  .files { display: flex; flex-wrap: wrap; gap: 4px; }
+  .files button { background: transparent; border-color: transparent; font-family: var(--mono); font-size: 12px; padding: 3px 8px; }
+  .files button.active { background: var(--panel-2); border-color: var(--line); }
   .bar { display: flex; gap: 12px; align-items: center; }
   .bar button { margin-left: auto; }
-  textarea { width: 100%; height: 100%; resize: none; font-size: 13px; line-height: 1.5; tab-size: 2; }
+  .small { font-size: 12px; }
+  textarea { width: 100%; height: 100%; min-height: 0; resize: none; font-size: 13px; line-height: 1.5; tab-size: 2; }
+  .problems { max-height: 28vh; overflow: auto; }
+  .diag { padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
 </style>
