@@ -84,18 +84,59 @@ pub fn table_order(schema: &Schema) -> Vec<&Model> {
     out
 }
 
-/// `CREATE TABLE` statements for every model.
-pub fn ddl(schema: &Schema, d: Dialect) -> String {
-    let mut out = String::new();
-    for m in table_order(schema) {
-        out.push_str(&table(schema, m, d));
-        out.push('\n');
-    }
-    out
+/// A table as generated: what `CREATE TABLE` says, kept in parts so that
+/// two versions can be compared column by column (see `migrate`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Table {
+    pub name: String,
+    /// Column name and its definition (`"name" TEXT NOT NULL`).
+    pub columns: Vec<(String, String)>,
+    /// Table constraints: foreign keys, unique keys.
+    pub constraints: Vec<String>,
+    /// Index name and its `CREATE INDEX` statement.
+    pub indexes: Vec<(String, String)>,
 }
 
-fn table(schema: &Schema, m: &Model, d: Dialect) -> String {
-    let mut cols = vec![format!("  id {} PRIMARY KEY", d.int())];
+impl Table {
+    pub fn create(&self) -> String {
+        let body: Vec<String> = self
+            .columns
+            .iter()
+            .map(|(_, def)| format!("  {def}"))
+            .chain(self.constraints.iter().map(|c| format!("  {c}")))
+            .collect();
+        let mut s = format!(
+            "CREATE TABLE {} (\n{}\n);\n",
+            ident(&self.name),
+            body.join(",\n")
+        );
+        for (_, ix) in &self.indexes {
+            s.push_str(ix);
+            s.push('\n');
+        }
+        s
+    }
+}
+
+/// `CREATE TABLE` statements for every model.
+pub fn ddl(schema: &Schema, d: Dialect) -> String {
+    tables(schema, d)
+        .iter()
+        .map(|t| t.create() + "\n")
+        .collect()
+}
+
+/// Every model's table, in an order where references point backwards.
+pub fn tables(schema: &Schema, d: Dialect) -> Vec<Table> {
+    table_order(schema)
+        .into_iter()
+        .map(|m| table(schema, m, d))
+        .collect()
+}
+
+fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
+    let mut cols: Vec<(String, String)> =
+        vec![("id".into(), format!("id {} PRIMARY KEY", d.int()))];
     let mut cons = Vec::new();
     let tenant_col = match &m.scope {
         Scope::Tenant { field } => Some(m.fields[field].column.clone()),
@@ -110,6 +151,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> String {
             Lit::Str(s) => format!(" DEFAULT {}", text(s)),
         });
         let default = default.unwrap_or_default();
+        let name = f.column.clone();
         match &f.ty {
             FieldType::Scalar { scalar } => {
                 let ty = match (scalar, d) {
@@ -122,21 +164,24 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> String {
                     (Scalar::Json, Dialect::Sqlite) => "TEXT",
                     _ => d.int(),
                 };
-                let mut c = format!("  {col} {ty}{null}{default}");
+                let mut c = format!("{col} {ty}{null}{default}");
                 if let Some((lo, hi)) = f.length {
                     c.push_str(&format!(" CHECK (length({col}) BETWEEN {lo} AND {hi})"));
                 }
-                cols.push(c);
+                cols.push((name, c));
             }
             FieldType::Enum { values, .. } => {
                 let vals: Vec<String> = values.iter().map(|v| text(v)).collect();
-                cols.push(format!(
-                    "  {col} TEXT{null}{default} CHECK ({col} IN ({}))",
-                    vals.join(", ")
+                cols.push((
+                    name,
+                    format!(
+                        "{col} TEXT{null}{default} CHECK ({col} IN ({}))",
+                        vals.join(", ")
+                    ),
                 ));
             }
             FieldType::Ref { target } => {
-                cols.push(format!("  {col} {}{null}", d.int()));
+                cols.push((name, format!("{col} {}{null}", d.int())));
                 let tm = &schema.models[target];
                 let target_tenant = match &tm.scope {
                     Scope::Tenant { field } => Some(tm.fields[field].column.clone()),
@@ -144,60 +189,65 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> String {
                 };
                 match (&tenant_col, target_tenant) {
                     (Some(tc), Some(ttc)) if tc != &f.column => cons.push(format!(
-                        "  FOREIGN KEY ({}, {col}) REFERENCES {} ({}, id)",
+                        "FOREIGN KEY ({}, {col}) REFERENCES {} ({}, id)",
                         ident(tc),
                         ident(&tm.table),
                         ident(&ttc)
                     )),
                     _ => cons.push(format!(
-                        "  FOREIGN KEY ({col}) REFERENCES {} (id)",
+                        "FOREIGN KEY ({col}) REFERENCES {} (id)",
                         ident(&tm.table)
                     )),
                 }
             }
             FieldType::PrincipalRef => {
-                let kc = ident(&kind_column(&f.column));
-                cols.push(format!(
-                    "  {kc} TEXT{null} CHECK ({kc} IN ('user', 'device'))"
+                let k = kind_column(&f.column);
+                let kc = ident(&k);
+                cols.push((
+                    k,
+                    format!("{kc} TEXT{null} CHECK ({kc} IN ('user', 'device'))"),
                 ));
-                cols.push(format!("  {col} {}{null}", d.int()));
+                cols.push((name, format!("{col} {}{null}", d.int())));
             }
-            FieldType::Roles => cols.push(format!("  {col} TEXT NOT NULL DEFAULT '[]'")),
+            FieldType::Roles => cols.push((name, format!("{col} TEXT NOT NULL DEFAULT '[]'"))),
             FieldType::Many { .. } => {}
         }
         if f.unique {
             match &tenant_col {
-                Some(tc) if tc != &f.column => {
-                    cons.push(format!("  UNIQUE ({}, {col})", ident(tc)))
-                }
-                _ => cons.push(format!("  UNIQUE ({col})")),
+                Some(tc) if tc != &f.column => cons.push(format!("UNIQUE ({}, {col})", ident(tc))),
+                _ => cons.push(format!("UNIQUE ({col})")),
             }
         }
     }
     if let Some(tc) = &tenant_col {
-        cons.push(format!("  UNIQUE ({}, id)", ident(tc)));
+        cons.push(format!("UNIQUE ({}, id)", ident(tc)));
     }
-    let mut body = cols;
-    body.extend(cons);
-    let mut s = format!(
-        "CREATE TABLE {} (\n{}\n);\n",
-        ident(&m.table),
-        body.join(",\n")
-    );
-    for (i, ix) in m.indexes.iter().enumerate() {
-        let cols: Vec<String> = ix
-            .iter()
-            .filter_map(|c| m.fields.get(c))
-            .map(|f| ident(&f.column))
-            .collect();
-        s.push_str(&format!(
-            "CREATE INDEX {} ON {} ({});\n",
-            ident(&format!("{}_ix{i}", m.table)),
-            ident(&m.table),
-            cols.join(", ")
-        ));
+    let indexes = m
+        .indexes
+        .iter()
+        .enumerate()
+        .map(|(i, ix)| {
+            let cols: Vec<String> = ix
+                .iter()
+                .filter_map(|c| m.fields.get(c))
+                .map(|f| ident(&f.column))
+                .collect();
+            let name = format!("{}_ix{i}", m.table);
+            let sql = format!(
+                "CREATE INDEX {} ON {} ({});",
+                ident(&name),
+                ident(&m.table),
+                cols.join(", ")
+            );
+            (name, sql)
+        })
+        .collect();
+    Table {
+        name: m.table.clone(),
+        columns: cols,
+        constraints: cons,
+        indexes,
     }
-    s
 }
 
 /// A row filter for `target` on `model`, over the table aliased `t`.

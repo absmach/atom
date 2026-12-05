@@ -6,6 +6,7 @@ pub mod cedar;
 mod cedar_src;
 pub mod diag;
 pub mod eval;
+pub mod migrate;
 pub mod policy;
 pub mod project;
 pub mod schema;
