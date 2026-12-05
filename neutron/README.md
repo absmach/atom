@@ -32,9 +32,7 @@ Status: prototype. The design is in [docs/design.md](docs/design.md).
 
 You need Rust (`rust-toolchain.toml` pins the version; rustup installs it),
 Z3 (Arch: `pacman -S z3`; Debian/Ubuntu: `apt install libz3-dev`; macOS:
-`brew install z3`), Node.js with pnpm, and for the desktop app the Tauri system libraries (on Linux, WebKitGTK 4.1; see
-[Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/)). Docker is
-only needed for `neutron test --pg`; Claude Code or Codex only for the agent
+`brew install z3`) and a C compiler. Docker is only needed for `neutron test --pg`; Claude Code or Codex only for the agent
 pane.
 
 ```sh
@@ -45,18 +43,14 @@ neutron-studio examples/projects
 ```
 
 `make install` builds in release mode and puts `neutron` (the CLI) and
-`neutron-studio` (the desktop app) in `~/.local/bin`, and the Studio UI and
-the Claude Code plugin in `~/.local/share/neutron`; it says so if
+`neutron-studio` (the desktop app) in `~/.local/bin`, and the Claude Code
+plugin in `~/.local/share/neutron`; it says so if
 `~/.local/bin` is not on your PATH. `neutron prove examples/projects` runs
 the same proofs from the command line.
 
-In Studio, **Open…** opens another project folder, and the **Agent** pane
-runs Claude Code or Codex beside the proofs.
-
 ### With your coding agent
 
-Studio's Agent pane sets this up for each run. To use Neutron from Claude
-Code or Codex on their own, after `make install`:
+To use Neutron from Claude Code or Codex, after `make install`:
 
 ```sh
 # Claude Code: the plugin brings the neutron-cedar skill and the MCP tools
@@ -82,14 +76,17 @@ More in [Agents (MCP)](#agents-mcp) and [Claude Code plugin](#claude-code-plugin
 To work from the clone instead of installing:
 
 ```sh
-make run                              # build, then open Studio on examples/projects
+make run                              # debug build, then open Studio on examples/projects
 make run PROJECT=examples/fleet       # another project
-make build                            # build only
+make test                             # run the tests
+make build                            # optimized build only
 make uninstall                        # remove what make install added
 make clean                            # remove build outputs, caches and temporary files
 ```
 
-`make install PREFIX=/usr/local` installs somewhere else.
+`make install PREFIX=/usr/local` installs somewhere else, and
+`make install FEATURES=bundled` compiles Z3 in, for a binary that runs
+without a Z3 install.
 
 ## A project
 
@@ -244,17 +241,18 @@ Codex, copy the skill: `cp -r plugin/skills/neutron-cedar ~/.codex/skills/`.
 
 ## Desktop app
 
-Neutron Studio is a desktop app (Tauri): `neutron-studio [dir]`, or
-`make run PROJECT=examples/fleet`; **Open…** switches to another project
-folder, and a folder without a Cedar schema shows a welcome screen. It shows the data model, proofs, the
-matrix, SQL with a SQLite sandbox, tests and explain, the Cedar, and an
-editor. The **Agent** pane runs your own Claude Code or Codex (picked from
-a list; the red ✕ stops it and closes the pane) in a terminal, in the project folder, with Neutron's MCP tools configured
-for that run only (nothing is written to their settings); Claude Code also
-gets the plugin, so it has the Cedar skill. Proofs re-run on
-every save, the agent's included, and a refuted check has an **Ask the agent
-to fix this** button that hands it the finding. `make bundle` builds
-installable packages. On Linux it needs WebKitGTK 4.1.
+Neutron Studio is a native desktop app built with
+[GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com):
+`neutron-studio [dir]`, or `make run PROJECT=examples/fleet`. It reads the
+project with Neutron's own crates, in process, and reloads whenever a file in
+the folder changes, whoever changed it.
+
+**Source & model** shows the Cedar sources beside the model graph. **Cedar**
+shows the effective Cedar schema and policies Neutron generated. SQL, the
+proofs, the matrix, tests and explain, opening another folder and the agent
+pane are being moved over from the earlier web UI (kept on the `tauri`
+branch). `neutron-studio mcp [dir]` is Neutron's MCP server, so an agent
+started from the app needs nothing else installed.
 
 `make install` and `make run` are described in
 [Getting started](#getting-started).
@@ -302,16 +300,14 @@ entity Project in [Workspace] { ... };
 | Path | Contents |
 |---|---|
 | `crates/neutron-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL and SMT generation, verification |
-| `crates/neutron-z3` | Z3 as the solver, compiled into the binary |
+| `crates/neutron-z3` | Z3 as the solver (the system libz3, or compiled in with `bundled`) |
 | `crates/neutron-cli` | the `neutron` binary, the MCP server, the SQLite and Postgres sandboxes, the Studio server the app runs |
-| `apps/studio` | Studio UI (Svelte 5, Svelte Flow, elkjs, xterm.js for the agent pane) |
-| `apps/desktop` | the desktop app: Studio server in process, project picker, agent terminal (Tauri 2, portable-pty) |
+| `apps/gpui` | Neutron Studio, the native desktop app (GPUI, GPUI Kit) |
 | `plugin` | the Claude Code plugin: the neutron-cedar skill and the MCP server |
 
-`cargo test` runs the tests (the desktop crate is left out of the default
-build). After changing the UI, `make ui` rebuilds it; a running debug build
-of the app (`cargo run -p neutron-desktop -- examples/projects`) serves the
-new files on reload.
+`cargo test` runs the tests of the default crates, `make test` those of the
+app too. `apps/studio` and `apps/desktop` hold the earlier web UI and Tauri
+shell while their views move to the native app; they are no longer built.
 
 ## Licence
 

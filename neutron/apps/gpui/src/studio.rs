@@ -1,0 +1,155 @@
+//! The window: a header with the views, grouped as input (Source & model),
+//! generated output (Cedar, SQL) and checks (proofs, matrix, tests).
+
+use crate::workspace::Workspace;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    input::{Editor, EditorState},
+    theme::ActiveTheme as _,
+    Selectable as _,
+};
+use gpui_kit::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Design,
+    Cedar,
+    Sql,
+    Proofs,
+    Matrix,
+    Tests,
+}
+
+const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
+    ("", &[(Tab::Design, "Source & model")]),
+    ("GENERATED", &[(Tab::Cedar, "Cedar"), (Tab::Sql, "SQL")]),
+    (
+        "CHECKS",
+        &[(Tab::Proofs, "Proofs"), (Tab::Matrix, "Matrix"), (Tab::Tests, "Tests & explain")],
+    ),
+];
+
+pub struct Studio {
+    workspace: Entity<Workspace>,
+    tab: Tab,
+    cedar: Entity<EditorState>,
+    _subs: Vec<Subscription>,
+}
+
+impl Studio {
+    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let cedar = cx.new(|cx| EditorState::new(window, cx));
+        let subs = vec![
+            cx.observe_in(&workspace, window, |this, _, window, cx| {
+                this.update_cedar(window, cx);
+                cx.notify();
+            }),
+        ];
+        let mut s = Self {
+            workspace,
+            tab: Tab::Design,
+            cedar,
+            _subs: subs,
+        };
+        s.update_cedar(window, cx);
+        s
+    }
+
+    /// The effective Cedar: the generated schema and the policy set.
+    fn update_cedar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = match self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.as_ref()) {
+            Some(s) => format!(
+                "// Effective Cedar schema: the project's, with the generated actions,\n// roles and tenant references.\n\n{}\n\n// Policies\n\n{}",
+                s.cedar.schema,
+                s.cedar.policies
+            ),
+            None => "// The project does not compile; see Source & model.".into(),
+        };
+        self.cedar.update(cx, |e, cx| e.set_value(text, window, cx));
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let ws = self.workspace.read(cx);
+        let status = match &ws.project {
+            Some(p) if p.diagnostics.is_empty() => {
+                div().text_color(theme.success).child("● compiles").into_any_element()
+            }
+            Some(p) => div()
+                .text_color(theme.danger)
+                .child(format!("{} problem(s)", p.diagnostics.len()))
+                .into_any_element(),
+            None => div().into_any_element(),
+        };
+        let root = ws.dir.display().to_string();
+        let short: String = root.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/");
+        let mut nav = div().flex().items_center().gap_1();
+        for (group, tabs) in GROUPS {
+            if !group.is_empty() {
+                nav = nav.child(
+                    div()
+                        .ml_3()
+                        .pl_3()
+                        .border_l_1()
+                        .border_color(theme.border)
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(group),
+                );
+            }
+            for (tab, label) in tabs.iter().copied() {
+                nav = nav.child(
+                    Button::new(label)
+                        .ghost()
+                        .label(label)
+                        .selected(self.tab == tab)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.tab = tab;
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.title_bar)
+            .child(div().font_weight(FontWeight::BOLD).child("◉ Neutron Studio"))
+            .child(nav)
+            .child(div().flex_1())
+            .child(div().flex().gap_3().text_sm().child(status).child(
+                div().text_color(theme.muted_foreground).child(short),
+            ))
+    }
+}
+
+impl Render for Studio {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let body = match self.tab {
+            Tab::Cedar => div()
+                .size_full()
+                .p_2()
+                .child(Editor::new(&self.cedar).h_full())
+                .into_any_element(),
+            _ => div()
+                .p_4()
+                .text_color(theme.muted_foreground)
+                .child("Not ported to the native app yet.")
+                .into_any_element(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(self.header(cx))
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}

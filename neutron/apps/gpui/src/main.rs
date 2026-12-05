@@ -1,0 +1,46 @@
+//! Neutron Studio, native (GPUI). `neutron-gpui [project]` opens the project
+//! (default: the current folder); `neutron-gpui mcp [project]` is Neutron's
+//! MCP server, so agents started from the app need nothing else installed.
+
+mod studio;
+mod workspace;
+
+use gpui_kit::component::theme::{Theme, ThemeMode};
+use gpui_kit::*;
+use std::path::PathBuf;
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("mcp") {
+        let dir = args.get(1).map_or_else(|| PathBuf::from("."), PathBuf::from);
+        if let Err(e) = neutron_cli::mcp::serve(dir) {
+            eprintln!("error: {e:#}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    let dir = args.first().map_or_else(|| PathBuf::from("."), PathBuf::from);
+
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+        gpui_kit::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        let workspace = cx.new(|cx| workspace::Workspace::new(dir, cx));
+        let title = format!("Neutron Studio · {}", workspace.read(cx).dir.display());
+        let options = WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.into()),
+                ..Default::default()
+            }),
+            window_bounds: Some(WindowBounds::centered(None, size(px(1480.), px(920.)), cx)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| studio::Studio::new(workspace, window, cx))
+        })
+        .expect("failed to open window");
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+    });
+}

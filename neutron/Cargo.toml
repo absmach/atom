@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/neutron-core", "crates/neutron-z3", "crates/neutron-cli", "apps/desktop"]
-# The desktop app needs WebKitGTK on Linux; build it with `make desktop`.
+members = ["crates/neutron-core", "crates/neutron-z3", "crates/neutron-cli", "apps/gpui"]
 default-members = ["crates/neutron-core", "crates/neutron-z3", "crates/neutron-cli"]
 
 [workspace.package]

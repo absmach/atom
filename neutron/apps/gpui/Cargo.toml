@@ -1,0 +1,22 @@
+[package]
+name = "neutron-gpui"
+description = "Neutron Studio as a native app (GPUI)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "neutron-studio"
+path = "src/main.rs"
+
+[features]
+bundled = ["neutron-cli/bundled"]
+
+[dependencies]
+neutron-core = { path = "../../crates/neutron-core" }
+neutron-cli = { path = "../../crates/neutron-cli" }
+gpui-kit = "0.12"
+anyhow.workspace = true
+notify.workspace = true
+env_logger = "0.11"
