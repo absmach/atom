@@ -9,6 +9,7 @@ pub mod policy;
 pub mod project;
 pub mod schema;
 pub mod smt;
+pub mod sql;
 pub mod verify;
 
 pub use diag::Diagnostic;
