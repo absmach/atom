@@ -1,0 +1,195 @@
+//! The agent pane: Claude Code or Codex, as installed on this machine, in a
+//! terminal in the project folder, with Neutron's tools configured for that
+//! run only (nothing is written to their settings).
+
+use crate::terminal::{Command, TerminalEvent, TerminalView};
+use crate::workspace::Workspace;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    select::{Select, SelectState},
+    theme::ActiveTheme as _,
+    IndexPath, Sizable as _,
+};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use serde_json::json;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+const AGENTS: [(&str, &str); 2] = [("Claude Code", "claude"), ("Codex", "codex")];
+
+pub enum AgentEvent {
+    /// Close the pane.
+    Close,
+    /// Fold the pane to a strip.
+    Collapse,
+}
+
+impl EventEmitter<AgentEvent> for AgentPane {}
+
+pub struct AgentPane {
+    workspace: Entity<Workspace>,
+    kind: Entity<SelectState<Vec<SharedString>>>,
+    terminal: Option<Entity<TerminalView>>,
+    message: Option<SharedString>,
+    _subs: Vec<Subscription>,
+}
+
+/// Find a program on PATH, or where per-user installs usually put it: an
+/// app started from the desktop often has a shorter PATH than a shell.
+fn find(program: &str) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    if let Some(h) = &home {
+        for d in [".local/bin", ".npm-global/bin", ".bun/bin", ".cargo/bin"] {
+            dirs.push(h.join(d));
+        }
+    }
+    dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    dirs.into_iter().map(|d| d.join(program)).find(|p| p.is_file())
+}
+
+/// The agent's command line. Claude Code gets Neutron's plugin (the Cedar
+/// skill and the MCP server, run by this binary); Codex gets the MCP server.
+fn command(kind: &str, dir: &Path) -> Result<Command, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let (exe, dir_s) = (exe.display().to_string(), dir.display().to_string());
+    let program = find(kind)
+        .ok_or_else(|| format!("`{kind}` is not installed, or not on PATH or in ~/.local/bin"))?;
+    let plugin = neutron_cli::studio::plugin_dir();
+    let mut env = HashMap::from([
+        ("TERM".to_string(), "xterm-256color".to_string()),
+        ("COLORTERM".to_string(), "truecolor".to_string()),
+    ]);
+    let args = if kind == "claude" && plugin.join(".claude-plugin/plugin.json").exists() {
+        env.insert("NEUTRON_BIN".into(), exe);
+        vec!["--plugin-dir".to_string(), plugin.display().to_string()]
+    } else if kind == "claude" {
+        let config = json!({ "mcpServers": { "neutron": { "command": exe, "args": ["mcp", dir_s] } } });
+        vec!["--mcp-config".to_string(), config.to_string()]
+    } else {
+        // `-c key=value` takes TOML values; JSON strings and arrays of
+        // strings are valid TOML.
+        vec![
+            "-c".to_string(),
+            format!("mcp_servers.neutron.command={}", json!(exe)),
+            "-c".to_string(),
+            format!("mcp_servers.neutron.args={}", json!(["mcp", dir_s])),
+        ]
+    };
+    Ok(Command {
+        program: program.display().to_string(),
+        args,
+        cwd: dir.to_path_buf(),
+        env,
+    })
+}
+
+impl AgentPane {
+    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let labels: Vec<SharedString> = AGENTS.iter().map(|(l, _)| (*l).into()).collect();
+        let kind = cx.new(|cx| SelectState::new(labels, Some(IndexPath::new(0)), window, cx));
+        Self {
+            workspace,
+            kind,
+            terminal: None,
+            message: None,
+            _subs: Vec::new(),
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.terminal.is_some()
+    }
+
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let label = self.kind.read(cx).selected_value().cloned().unwrap_or_default();
+        let kind = AGENTS.iter().find(|(l, _)| *l == label.as_ref()).map_or("claude", |a| a.1);
+        let dir = self.workspace.read(cx).dir.clone();
+        let started = command(kind, &dir)
+            .and_then(|c| crate::terminal::start(c).map_err(|e| format!("cannot start `{kind}`: {e}")));
+        match started {
+            Ok(started) => {
+                let t = cx.new(|cx| TerminalView::new(started, cx));
+                let sub = cx.subscribe(&t, |this, _, ev: &TerminalEvent, cx| match ev {
+                    TerminalEvent::Exited => {
+                        this.message = Some("The agent ended.".into());
+                        cx.notify();
+                    }
+                });
+                window.focus(&t.focus_handle(cx), cx);
+                self._subs = vec![sub];
+                self.terminal = Some(t);
+                self.message = None;
+            }
+            Err(e) => self.message = Some(e.into()),
+        }
+        cx.notify();
+    }
+
+    /// Stop the agent; dropping the terminal hangs up on it.
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.terminal = None;
+        self._subs.clear();
+        cx.notify();
+    }
+}
+
+impl Render for AgentPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let running = self.terminal.is_some();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.sidebar)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(div().font_weight(FontWeight::BOLD).child("Agent"))
+                    .child(div().w(px(150.)).child(Select::new(&self.kind).small()))
+                    .when(!running, |d| {
+                        d.child(Button::new("start").primary().small().label("Start").on_click(
+                            cx.listener(|this, _, window, cx| this.start(window, cx)),
+                        ))
+                    })
+                    .when(running, |d| {
+                        d.child(Button::new("restart").ghost().small().label("Restart").on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.stop(cx);
+                                this.start(window, cx);
+                            }),
+                        ))
+                    })
+                    .child(div().flex_1())
+                    .child(Button::new("collapse").ghost().small().label("»").on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(AgentEvent::Collapse)),
+                    ))
+                    .child(Button::new("close").danger().small().label("✕").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.stop(cx);
+                            cx.emit(AgentEvent::Close);
+                        }),
+                    )),
+            )
+            .when_some(self.message.clone(), |d, m| {
+                d.child(div().px_2().py_1().text_sm().text_color(theme.warning).child(m))
+            })
+            .child(div().flex_1().min_h_0().map(|d| match &self.terminal {
+                Some(t) => d.child(t.clone()),
+                None => d.p_3().text_sm().text_color(theme.muted_foreground).child(
+                    "Start Claude Code or Codex in the project folder. It gets Neutron's \
+                     MCP tools for this run (Claude Code also the Cedar skill); its edits \
+                     reload the model and proofs here.",
+                ),
+            }))
+    }
+}

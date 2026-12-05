@@ -2,10 +2,12 @@
 //! (default: the current folder); `neutron-gpui mcp [project]` is Neutron's
 //! MCP server, so agents started from the app need nothing else installed.
 
+mod agent;
 mod graph;
 mod layout;
 mod source;
 mod studio;
+mod terminal;
 mod workspace;
 
 use gpui_kit::component::theme::{Theme, ThemeMode};

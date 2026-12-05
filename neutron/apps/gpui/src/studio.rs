@@ -1,6 +1,7 @@
 //! The window: a header with the views, grouped as input (Source & model),
 //! generated output (Cedar, SQL) and checks (proofs, matrix, tests).
 
+use crate::agent::{AgentEvent, AgentPane};
 use crate::graph::{GraphEvent, GraphView};
 use crate::source::SourceView;
 use crate::workspace::Workspace;
@@ -9,9 +10,9 @@ use gpui_kit::component::{
     input::{Editor, EditorState},
     resizable::{h_resizable, resizable_panel},
     theme::ActiveTheme as _,
-    Selectable as _,
+    Selectable as _, Sizable as _,
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -32,12 +33,22 @@ const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
     ),
 ];
 
+/// How the agent pane shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AgentView {
+    Hidden,
+    Strip,
+    Open,
+}
+
 pub struct Studio {
     workspace: Entity<Workspace>,
     tab: Tab,
     source: Entity<SourceView>,
     graph: Entity<GraphView>,
     cedar: Entity<EditorState>,
+    agent: Entity<AgentPane>,
+    agent_view: AgentView,
     _subs: Vec<Subscription>,
 }
 
@@ -46,7 +57,15 @@ impl Studio {
         let source = cx.new(|cx| SourceView::new(workspace.clone(), window, cx));
         let graph = cx.new(|cx| GraphView::new(workspace.clone(), cx));
         let cedar = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
+        let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
+            cx.subscribe(&agent, |this, _, ev: &AgentEvent, cx| {
+                this.agent_view = match ev {
+                    AgentEvent::Close => AgentView::Hidden,
+                    AgentEvent::Collapse => AgentView::Strip,
+                };
+                cx.notify();
+            }),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
                 cx.notify();
@@ -62,6 +81,8 @@ impl Studio {
             source,
             graph,
             cedar,
+            agent,
+            agent_view: AgentView::Open,
             _subs: subs,
         };
         s.update_cedar(window, cx);
@@ -135,6 +156,14 @@ impl Studio {
             .child(div().font_weight(FontWeight::BOLD).child("◉ Neutron Studio"))
             .child(nav)
             .child(div().flex_1())
+            .when(self.agent_view == AgentView::Hidden, |d| {
+                d.child(Button::new("agent").ghost().small().label("Agent").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.agent_view = AgentView::Open;
+                        cx.notify();
+                    },
+                )))
+            })
             .child(div().flex().gap_3().text_sm().child(status).child(
                 div().text_color(theme.muted_foreground).child(short),
             ))
@@ -167,6 +196,42 @@ impl Render for Studio {
             .bg(theme.background)
             .text_color(theme.foreground)
             .child(self.header(cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().flex_1().min_h_0().child(match self.agent_view {
+                AgentView::Open => h_resizable("main")
+                    .child(resizable_panel().child(body))
+                    .child(resizable_panel().size(px(520.)).child(self.agent.clone()))
+                    .into_any_element(),
+                AgentView::Strip => div()
+                    .size_full()
+                    .flex()
+                    .child(div().flex_1().min_w_0().child(body))
+                    .child(
+                        div()
+                            .w(px(34.))
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_2()
+                            .py_2()
+                            .border_l_1()
+                            .border_color(theme.border)
+                            .bg(theme.sidebar)
+                            .child(Button::new("expand").ghost().small().label("«").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.agent_view = AgentView::Open;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(if self.agent.read(cx).running() { "●" } else { "○" }),
+                            ),
+                    )
+                    .into_any_element(),
+                AgentView::Hidden => body,
+            }))
     }
 }
