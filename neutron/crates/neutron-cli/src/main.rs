@@ -1,5 +1,6 @@
 mod report;
 mod sandbox;
+mod studio;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -99,6 +100,13 @@ enum Cmd {
         #[arg(long)]
         ddl: bool,
     },
+    /// Open Neutron Studio in the browser: diagram, proofs, matrix, SQL.
+    Studio {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value_t = 4321)]
+        port: u16,
+    },
     /// Print the compiled Schema IR as JSON.
     Ir {
         #[arg(default_value = ".")]
@@ -143,6 +151,11 @@ fn run(cli: Cli) -> Result<bool> {
             }
             let schema = schema_of(&p)?;
             report::summary(schema);
+            Ok(true)
+        }
+        Cmd::Studio { dir, port } => {
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(studio::serve(dir, port))?;
             Ok(true)
         }
         Cmd::Ir { dir } => {
