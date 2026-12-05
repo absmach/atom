@@ -45,12 +45,15 @@ fn main() {
             // The repository's build in development (the copy among the
             // resources is taken at compile time and goes stale); the
             // bundled one when installed.
-            let bundled = app.path().resource_dir().map(|d| d.join("studio")).ok();
-            let ui = match bundled {
-                Some(d) if !cfg!(debug_assertions) && d.join("index.html").exists() => d,
-                _ => neutron_cli::studio::ui_dir(),
+            let resources = app.path().resource_dir().ok();
+            let bundled = |name: &str, marker: &str| {
+                let d = resources.as_ref()?.join(name);
+                (!cfg!(debug_assertions) && d.join(marker).exists()).then_some(d)
             };
-            let current = project::Current::new(ui);
+            let ui = bundled("studio", "index.html").unwrap_or_else(neutron_cli::studio::ui_dir);
+            let plugin = bundled("plugin", ".claude-plugin/plugin.json")
+                .unwrap_or_else(neutron_cli::studio::plugin_dir);
+            let current = project::Current::new(ui, plugin);
             let url = tauri::async_runtime::block_on(current.serve(project.clone()))?;
             let title = project::title(&current.dir());
             app.manage(current);

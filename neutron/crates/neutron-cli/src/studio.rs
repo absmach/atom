@@ -60,15 +60,37 @@ type ApiResult = Result<Json<Value>, ApiError>;
 /// installed binary, `<prefix>/share/neutron/studio`; or this repository's
 /// build.
 pub fn ui_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("NEUTRON_STUDIO_DIR") {
+    shared(
+        "NEUTRON_STUDIO_DIR",
+        "studio",
+        "apps/studio/build",
+        "index.html",
+    )
+}
+
+/// Where the Claude Code plugin (the Cedar skill and the MCP server) is:
+/// `NEUTRON_PLUGIN_DIR`, `<prefix>/share/neutron/plugin`, or this repository's.
+pub fn plugin_dir() -> PathBuf {
+    shared(
+        "NEUTRON_PLUGIN_DIR",
+        "plugin",
+        "plugin",
+        ".claude-plugin/plugin.json",
+    )
+}
+
+fn shared(var: &str, installed: &str, repo: &str, marker: &str) -> PathBuf {
+    if let Some(d) = std::env::var_os(var) {
         return PathBuf::from(d);
     }
     let installed = std::env::current_exe()
         .ok()
-        .and_then(|e| Some(e.parent()?.parent()?.join("share/neutron/studio")));
+        .and_then(|e| Some(e.parent()?.parent()?.join("share/neutron").join(installed)));
     match installed {
-        Some(d) if d.join("index.html").exists() => d,
-        _ => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/studio/build"),
+        Some(d) if d.join(marker).exists() => d,
+        _ => Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(repo),
     }
 }
 

@@ -173,6 +173,22 @@ command = "neutron"
 args = ["mcp", "/path/to/project"]
 ```
 
+### Claude Code plugin
+
+`plugin/` is a Claude Code plugin with the **neutron-cedar** skill (how to
+write and annotate the Cedar schema, policies, properties and tests, and how
+to fix what the proofs refute) and the MCP server above. This repository is
+also its marketplace:
+
+```sh
+/plugin install neutron --marketplace absmach/neutron
+# or, from a shell
+claude plugin marketplace add absmach/neutron && claude plugin install neutron@neutron
+```
+
+The plugin runs `neutron` from PATH (`NEUTRON_BIN` overrides it). For
+Codex, copy the skill: `cp -r plugin/skills/neutron-cedar ~/.codex/skills/`.
+
 ## Desktop app
 
 Neutron Studio is a desktop app (Tauri): `neutron-studio [dir]`, or
@@ -181,11 +197,13 @@ folder, and a folder without a Cedar schema shows a welcome screen. It shows the
 matrix, SQL with a SQLite sandbox, tests and explain, the Cedar, and an
 editor. The **Agent** pane runs your own Claude Code or Codex (picked from
 a list; the red ✕ stops it and closes the pane) in a terminal, in the project folder, with Neutron's MCP tools configured
-for that run only (nothing is written to their settings). Proofs re-run on
+for that run only (nothing is written to their settings); Claude Code also
+gets the plugin, so it has the Cedar skill. Proofs re-run on
 every save, the agent's included, and a refuted check has an **Ask the agent
 to fix this** button that hands it the finding. `make bundle` builds
 installable packages. On Linux it needs WebKitGTK 4.1.
 
+`make install` also puts the plugin in `~/.local/share/neutron/plugin`.
 `make install PREFIX=/usr/local` installs elsewhere; `make uninstall` removes
 it. `make run` and `make install` build in release mode.
 
@@ -221,6 +239,7 @@ entity Project in [Workspace] { ... };
 | `crates/neutron-cli` | the `neutron` binary, the MCP server, the SQLite and Postgres sandboxes, the Studio server the app runs |
 | `apps/studio` | Studio UI (Svelte 5, Svelte Flow, elkjs, xterm.js for the agent pane) |
 | `apps/desktop` | the desktop app: Studio server in process, project picker, agent terminal (Tauri 2, portable-pty) |
+| `plugin` | the Claude Code plugin: the neutron-cedar skill and the MCP server |
 
 `cargo test` runs the tests (the desktop crate is left out of the default
 build). After changing the UI, `make ui` rebuilds it; a running debug build

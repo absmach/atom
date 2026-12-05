@@ -58,7 +58,9 @@ fn find(program: &str) -> Option<PathBuf> {
 }
 
 /// The agent's command line, with Neutron's MCP server for this project.
-fn command(kind: &str, dir: &Path) -> Result<CommandBuilder, String> {
+/// Claude Code gets Neutron's plugin (the Cedar skill and the MCP server,
+/// run by this binary); Codex gets the MCP server.
+fn command(kind: &str, dir: &Path, plugin: &Path) -> Result<CommandBuilder, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let (exe, dir) = (exe.display().to_string(), dir.display().to_string());
     let program = match kind {
@@ -68,7 +70,11 @@ fn command(kind: &str, dir: &Path) -> Result<CommandBuilder, String> {
         other => return Err(format!("unknown agent `{other}`")),
     };
     let mut cmd = CommandBuilder::new(program);
-    if kind == "claude" {
+    if kind == "claude" && plugin.join(".claude-plugin/plugin.json").exists() {
+        cmd.arg("--plugin-dir");
+        cmd.arg(plugin);
+        cmd.env("NEUTRON_BIN", &exe);
+    } else if kind == "claude" {
         let config =
             json!({ "mcpServers": { "neutron": { "command": exe, "args": ["mcp", dir] } } });
         cmd.args(["--mcp-config".to_string(), config.to_string()]);
@@ -98,7 +104,7 @@ pub fn agent_start(
     rows: u16,
 ) -> Result<u32, String> {
     agents.stop();
-    let cmd = command(&kind, &project.dir())?;
+    let cmd = command(&kind, &project.dir(), &project.plugin)?;
     let pair = native_pty_system()
         .openpty(PtySize {
             rows,

@@ -12,14 +12,17 @@ use tauri_plugin_dialog::DialogExt;
 
 pub struct Current {
     ui: PathBuf,
+    /// The Claude Code plugin given to Claude Code agents.
+    pub plugin: PathBuf,
     dir: Mutex<PathBuf>,
     server: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Current {
-    pub fn new(ui: PathBuf) -> Self {
+    pub fn new(ui: PathBuf, plugin: PathBuf) -> Self {
         Self {
             ui,
+            plugin,
             dir: Mutex::new(PathBuf::new()),
             server: Mutex::new(None),
         }

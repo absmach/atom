@@ -1,0 +1,7 @@
+{
+  "name": "neutron",
+  "description": "Write Neutron projects in Cedar (models, policies, properties, tests) and prove what the policies allow with Neutron's MCP tools",
+  "author": { "name": "Abstract Machines" },
+  "repository": "https://github.com/absmach/neutron",
+  "license": "Apache-2.0"
+}

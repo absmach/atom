@@ -3,7 +3,8 @@
 #   make build    the neutron CLI, the Studio UI and the desktop app (release)
 #   make run      build, then open the desktop app on PROJECT
 #   make install  build, then install into PREFIX: bin/neutron,
-#                 bin/neutron-studio and share/neutron/studio
+#                 bin/neutron-studio, share/neutron/studio and
+#                 share/neutron/plugin (the Claude Code plugin)
 #   make uninstall
 #   make bundle   installable packages of the desktop app (cargo-tauri)
 #   make clean    remove build outputs, caches and temporary files
@@ -34,6 +35,8 @@ install: build
 	rm -rf $(PREFIX)/share/neutron/studio
 	mkdir -p $(PREFIX)/share/neutron
 	cp -r $(STUDIO)/build $(PREFIX)/share/neutron/studio
+	rm -rf $(PREFIX)/share/neutron/plugin
+	cp -r plugin $(PREFIX)/share/neutron/plugin
 	@echo "installed neutron and neutron-studio into $(PREFIX)/bin"
 	@case ":$$PATH:" in *":$(PREFIX)/bin:"*) ;; *) echo "note: $(PREFIX)/bin is not on PATH";; esac
 
