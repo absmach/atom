@@ -1,0 +1,70 @@
+# The projects example after fixing what `neutron prove` found. Compare the
+# two with `neutron diff examples/projects examples/projects-fixed`.
+
+tenant = "Workspace"
+roles = ["admin", "editor", "viewer"]
+
+[role_includes]
+admin  = ["editor"]
+editor = ["viewer"]
+
+[model.Workspace.fields]
+name = { type = "text", length = [1, 80] }
+plan = { enum = ["free", "team", "enterprise"], default = "free" }
+
+[model.Workspace.access]
+read   = "has_role('viewer')"
+update = "has_role('admin')"
+
+[model.Project]
+indexes = [["status"]]
+
+[model.Project.fields]
+workspace = "Workspace"
+name      = { type = "text", length = [1, 120] }
+owner     = "User"
+members   = { type = "User[]", through = "ProjectMember" }
+status    = { enum = ["draft", "active", "archived"], default = "draft" }
+budget    = "money?"
+
+[model.Project.access]
+read   = "has_role('viewer') || caller in members || caller == owner"
+create = "has_role('editor')"
+update = "has_role('editor') || caller == owner"
+delete = "has_role('admin') || caller == owner"
+
+[model.Project.access.deny]
+update = "status == 'archived' && !has_role('admin')"
+
+# Only the owner hands a project over, and only the owner manages members:
+# an editor can no longer make themselves owner or member and keep access
+# after losing the editor role.
+[model.Project.access.fields.owner]
+update = "caller == owner"
+
+[model.Project.access.fields.members]
+update = "caller == owner"
+
+[model.Project.access.fields.budget]
+read   = "has_role('admin') || caller == owner"
+update = "has_role('admin')"
+
+[model.ProjectMember.fields]
+project = "Project"
+user    = "User"
+
+[model.Task.fields]
+project  = "Project"
+title    = "text"
+assignee = "User?"
+done     = { type = "bool", default = false }
+due      = "timestamp?"
+
+[model.Task.access]
+read   = "has_role('viewer') || caller in project.members || caller == project.owner || caller == assignee"
+create = "has_role('editor') || caller in project.members"
+update = "has_role('editor') || caller == assignee || caller == project.owner"
+delete = "has_role('editor') || caller == project.owner"
+
+[model.Task.access.fields.assignee]
+update = "caller == project.owner"

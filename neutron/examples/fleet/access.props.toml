@@ -1,0 +1,18 @@
+[[never]]
+name   = "devices never delete readings"
+model  = "Reading"
+action = "delete"
+as     = "member"
+
+[[always]]
+name   = "only a device writes its own readings"
+model  = "Reading"
+action = "create"
+needs  = "caller.kind == 'device' && caller == device"
+
+[[never]]
+name   = "viewers never reopen closed alerts"
+model  = "Alert"
+action = "update"
+as     = "viewer"
+when   = "state == 'closed'"

@@ -1,0 +1,54 @@
+# Devices report readings into their organization. Callers are people
+# (users) and machines (devices); rules tell them apart with caller.kind.
+
+tenant = "Org"
+roles = ["admin", "operator", "viewer"]
+use = ["Device"]
+
+[role_includes]
+admin    = ["operator"]
+operator = ["viewer"]
+
+[model.Org.fields]
+name = "text"
+
+[model.Org.access]
+read = "has_role('viewer')"
+
+# Built-in models are extended, not redefined.
+[extend.Device.fields]
+location = "text?"
+
+[extend.Device.access]
+read   = "has_role('viewer') || caller == record"
+update = "has_role('operator')"
+delete = "has_role('admin')"
+
+[model.Reading.fields]
+device = "Device"
+value  = "int"
+at     = "timestamp"
+
+[model.Reading.access]
+read   = "has_role('viewer')"
+create = "caller.kind == 'device' && caller == device"
+delete = "has_role('admin')"
+
+[model.Alert.fields]
+device   = "Device"
+raised   = "timestamp"
+handler  = "principal?"
+severity = { enum = ["low", "high", "critical"] }
+state    = { enum = ["open", "acknowledged", "closed"], default = "open" }
+
+[model.Alert.access]
+read   = "has_role('viewer') || caller == handler"
+create = "caller.kind == 'device' && caller == device"
+update = "has_role('operator') || caller == handler"
+delete = "has_role('admin')"
+
+[model.Alert.access.deny]
+update = "state == 'closed' && !has_role('admin')"
+
+[model.Alert.access.fields.handler]
+update = "has_role('operator')"

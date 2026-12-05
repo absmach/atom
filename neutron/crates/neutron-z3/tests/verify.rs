@@ -1,0 +1,188 @@
+//! End-to-end verification against Z3: the examples, and small schemas that
+//! pin down the semantics.
+
+use neutron_core::project;
+use neutron_core::schema::{compile, Source};
+use neutron_core::verify::{parse_props, CellKind, Finding, Status, Verifier};
+use neutron_z3::Z3;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+fn example(name: &str) -> project::Project {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name);
+    let p = project::load(&dir).expect("example loads");
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    p
+}
+
+fn prove(p: &project::Project) -> Vec<Finding> {
+    let z3 = Z3::default();
+    let v = Verifier::new(p.schema.as_ref().unwrap(), &z3);
+    let mut f = v.builtins();
+    f.extend(v.properties(&p.props));
+    f
+}
+
+fn refuted(fs: &[Finding]) -> BTreeSet<String> {
+    fs.iter()
+        .filter(|f| f.status == Status::Refuted)
+        .map(|f| f.id.clone())
+        .collect()
+}
+
+#[test]
+fn projects_example_finds_the_escalations() {
+    let fs = prove(&example("projects"));
+    let expected: BTreeSet<String> = [
+        "builtin.no_self_grant.Project.owner.read",
+        "builtin.no_self_grant.Project.owner.update",
+        "builtin.no_self_grant.Project.owner.delete",
+        "builtin.no_self_grant.Project.members.read",
+        "builtin.no_self_grant.Task.assignee.update",
+        "builtin.writes_imply_reads.Task.update",
+        "property.viewers never delete projects",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    assert_eq!(refuted(&fs), expected);
+    for f in &fs {
+        assert_ne!(f.status, Status::Unknown, "{}", f.id);
+        if let Some(cx) = &f.counterexample {
+            assert!(cx.replay_agrees, "replay disagrees for {}", f.id);
+        }
+    }
+}
+
+#[test]
+fn fixed_example_proves_everything() {
+    let fs = prove(&example("projects-fixed"));
+    assert!(refuted(&fs).is_empty(), "{:?}", refuted(&fs));
+    assert!(fs.iter().all(|f| f.status == Status::Proved));
+}
+
+#[test]
+fn diff_reports_exactly_the_changes() {
+    let old = example("projects");
+    let new = example("projects-fixed");
+    let z3 = Z3::default();
+    let fs = Verifier::new(new.schema.as_ref().unwrap(), &z3).diff(old.schema.as_ref().unwrap());
+    let changed: BTreeSet<String> = refuted(&fs);
+    let expected: BTreeSet<String> = [
+        "diff.Project.update .members.lost",
+        "diff.Project.update .owner.lost",
+        "diff.Task.read.gained",
+        "diff.Task.update .assignee.lost",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    assert_eq!(changed, expected);
+    assert!(fs
+        .iter()
+        .filter_map(|f| f.counterexample.as_ref())
+        .all(|c| c.replay_agrees));
+}
+
+#[test]
+fn matrix_reads_roles_exactly() {
+    let p = example("projects");
+    let z3 = Z3::default();
+    let m = Verifier::new(p.schema.as_ref().unwrap(), &z3).matrix();
+    let cell = |model: &str, target: &str, role: &str| {
+        m.cells
+            .iter()
+            .find(|c| c.model == model && c.target == target && c.role == role)
+            .unwrap()
+            .kind
+    };
+    assert_eq!(cell("Project", "read", "viewer"), CellKind::Always);
+    assert_eq!(cell("Project", "update .budget", "editor"), CellKind::Never);
+    assert_eq!(cell("Project", "delete", "editor"), CellKind::Conditional);
+    assert_eq!(cell("Workspace", "read", "member"), CellKind::Never);
+}
+
+fn schema(text: &str) -> neutron_core::Schema {
+    let c = compile(&[Source {
+        name: "t.toml".into(),
+        text: text.into(),
+    }]);
+    assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
+    c.schema.unwrap()
+}
+
+/// A comparison that reads an unset field is false, and `!` does not turn it
+/// into a grant: the solver must agree with the evaluator on that.
+#[test]
+fn unset_fields_never_grant_through_negation() {
+    let s = schema(
+        r#"
+        tenant = "Org"
+        roles = ["member"]
+        [model.Org.fields]
+        name = "text"
+        [model.Doc.fields]
+        org = "Org"
+        level = "int?"
+        [model.Doc.access]
+        read = "!(level > 3)"
+    "#,
+    );
+    let props = parse_props(
+        &s,
+        "p.toml",
+        r#"
+        [[always]]
+        name = "reading needs a level"
+        model = "Doc"
+        action = "read"
+        needs = "has(level)"
+    "#,
+    )
+    .unwrap();
+    let z3 = Z3::default();
+    let fs = Verifier::new(&s, &z3).properties(&props);
+    // An unset level makes `level > 3` false, so `!(level > 3)` is true:
+    // reading does NOT need a level. The counterexample must show it unset.
+    assert_eq!(fs[0].status, Status::Refuted);
+    let cx = fs[0].counterexample.as_ref().unwrap();
+    assert!(cx.replay_agrees);
+}
+
+#[test]
+fn tenant_references_stay_in_the_tenant() {
+    // A rule that reads through a reference cannot reach another tenant's
+    // record, because references between tenant records are composite keys.
+    let s = schema(
+        r#"
+        tenant = "Org"
+        roles = ["admin"]
+        [model.Org.fields]
+        name = "text"
+        [model.Folder.fields]
+        org = "Org"
+        [model.File.fields]
+        org = "Org"
+        folder = "Folder"
+        [model.File.access]
+        read = "has_role('admin')"
+    "#,
+    );
+    let props = parse_props(
+        &s,
+        "p.toml",
+        r#"
+        [[always]]
+        name = "a readable file's folder is in the caller's tenant"
+        model = "File"
+        action = "read"
+        needs = "folder.org == org"
+    "#,
+    )
+    .unwrap();
+    let z3 = Z3::default();
+    let fs = Verifier::new(&s, &z3).properties(&props);
+    assert_eq!(fs[0].status, Status::Proved, "{}", fs[0].message);
+}
