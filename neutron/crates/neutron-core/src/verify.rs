@@ -8,10 +8,10 @@ use crate::eval::{Decision, Evaluator, Request, World};
 use crate::policy::{self, fold, Action, FieldAction, Pred, Target};
 use crate::schema::{Model, Schema, Scope};
 use crate::smt::{identity_fields, target_label, Decoded, Encoder, Roles, SatResult, Solver};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeSet;
+use std::str::FromStr;
 use std::time::Instant;
-use toml::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -396,7 +396,7 @@ impl<'a> Verifier<'a> {
         out
     }
 
-    /// Declared properties from `access.props.toml`.
+    /// Declared properties from `access.props.cedar`.
     pub fn properties(&self, props: &Props) -> Vec<Finding> {
         let mut out = Vec::new();
         for p in &props.items {
@@ -658,46 +658,34 @@ pub struct Prop {
     pub needs_src: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct RawProp {
-    name: Option<String>,
-    model: String,
-    action: String,
-    field: Option<String>,
-    #[serde(rename = "as")]
-    as_role: Option<String>,
-    when: Option<String>,
-    needs: Option<String>,
-}
-
-/// Parse `access.props.toml`.
+/// Parse `access.props.cedar`: permit policies tagged `@never("name")` or
+/// `@always("name")`, optionally with `@as("viewer")` (a role, or "member"
+/// for a member without roles).
+///
+/// - never: no allowed request matches the policy;
+/// - always: every allowed request on the policy's action meets its
+///   condition.
 pub fn parse_props(schema: &Schema, file: &str, text: &str) -> Result<Props, Vec<Diagnostic>> {
-    let t: toml::Table = text.parse().map_err(|e: toml::de::Error| {
-        vec![Diagnostic::new("N0301", format!("invalid TOML: {}", e.message())).in_file(file)]
+    let ps = cedar_policy::PolicySet::from_str(text).map_err(|e| {
+        let at = crate::cedar_src::error_line(text, &e).unwrap_or_default();
+        vec![Diagnostic::new("N0301", format!("Cedar: {e}"))
+            .in_file(file)
+            .at(at)]
     })?;
+    let mut list: Vec<&cedar_policy::Policy> = ps.policies().collect();
+    list.sort_by_key(|p| {
+        p.id()
+            .to_string()
+            .trim_start_matches("policy")
+            .parse::<usize>()
+            .unwrap_or(usize::MAX)
+    });
     let mut items = Vec::new();
     let mut diags = Vec::new();
-    for kind in ["never", "always"] {
-        let Some(list) = t.get(kind).and_then(Value::as_array) else {
-            continue;
-        };
-        for (i, v) in list.iter().enumerate() {
-            let path = format!("{kind}[{i}]");
-            let raw: RawProp = match v.clone().try_into() {
-                Ok(r) => r,
-                Err(e) => {
-                    diags.push(
-                        Diagnostic::new("N0302", e.to_string())
-                            .in_file(file)
-                            .at(path),
-                    );
-                    continue;
-                }
-            };
-            match prop(schema, kind, raw) {
-                Ok(p) => items.push(p),
-                Err(d) => diags.push(d.in_file(file).at(path)),
-            }
+    for (i, p) in list.into_iter().enumerate() {
+        match prop(schema, p) {
+            Ok(p) => items.push(p),
+            Err(d) => diags.push(d.in_file(file).at(format!("policy {}", i + 1))),
         }
     }
     if diags.is_empty() {
@@ -707,29 +695,26 @@ pub fn parse_props(schema: &Schema, file: &str, text: &str) -> Result<Props, Vec
     }
 }
 
-fn prop(schema: &Schema, kind: &str, raw: RawProp) -> Result<Prop, Diagnostic> {
-    let action = Action::parse(&raw.action)
-        .ok_or_else(|| Diagnostic::new("N0303", format!("unknown action `{}`", raw.action)))?;
-    let target = match &raw.field {
-        None => Target::Action(action),
-        Some(f) => {
-            let fa = match action {
-                Action::Read => FieldAction::Read,
-                Action::Update => FieldAction::Update,
-                _ => {
-                    return Err(Diagnostic::new(
-                        "N0304",
-                        "field properties are about read or update",
-                    ))
-                }
-            };
-            Target::Field(f.clone(), fa)
+fn prop(schema: &Schema, p: &cedar_policy::Policy) -> Result<Prop, Diagnostic> {
+    let (kind, name) = match (p.annotation("never"), p.annotation("always")) {
+        (Some(n), None) => ("never", n),
+        (None, Some(n)) => ("always", n),
+        _ => {
+            return Err(Diagnostic::new(
+                "N0302",
+                "tag a property with either @never(\"...\") or @always(\"...\")",
+            ))
         }
     };
-    if !schema.models.contains_key(&raw.model) {
-        crate::cedar::check_expr(schema, &raw.model, "true")?;
+    if p.effect() != cedar_policy::Effect::Permit {
+        return Err(Diagnostic::new(
+            "N0308",
+            "write a property as a permit policy describing the requests it is about",
+        ));
     }
-    let roles = match raw.as_role.as_deref() {
+    let (model, target, pred) = crate::cedar::property(schema, p)?;
+    let as_role = p.annotation("as");
+    let roles = match as_role {
         None => None,
         Some("member") => Some(BTreeSet::new()),
         Some(r) if schema.roles.iter().any(|x| x == r) => {
@@ -737,38 +722,34 @@ fn prop(schema: &Schema, kind: &str, raw: RawProp) -> Result<Prop, Diagnostic> {
         }
         Some(r) => return Err(Diagnostic::new("N0305", format!("unknown role `{r}`"))),
     };
-    let when = raw
-        .when
-        .as_deref()
-        .map(|w| crate::cedar::check_expr(schema, &raw.model, w))
-        .transpose()?;
-    let needs = raw
-        .needs
-        .as_deref()
-        .map(|n| crate::cedar::check_expr(schema, &raw.model, n))
-        .transpose()?;
-    if kind == "always" && needs.is_none() {
-        return Err(Diagnostic::new(
-            "N0306",
-            "an always property needs `needs = \"...\"`",
-        ));
-    }
-    let name = raw.name.unwrap_or_else(|| {
+    let cond = (pred != Pred::True).then_some(pred);
+    let (when, needs) = if kind == "never" {
+        (cond, None)
+    } else {
+        let needs = cond.ok_or_else(|| {
+            Diagnostic::new(
+                "N0306",
+                "an @always property states its condition in `when { ... }`",
+            )
+        })?;
+        (None, Some(needs))
+    };
+    let name = if name.is_empty() {
         format!(
-            "{} {} {} {}",
-            raw.as_role.as_deref().unwrap_or("anyone"),
-            kind,
-            target_label(&target),
-            raw.model
+            "{} {kind} {} {model}",
+            as_role.unwrap_or("anyone"),
+            target_label(&target)
         )
-    });
+    } else {
+        name.to_string()
+    };
     Ok(Prop {
         name,
-        model: raw.model,
+        model,
         target,
         roles,
         when,
+        needs_src: needs.as_ref().map(ToString::to_string),
         needs,
-        needs_src: raw.needs,
     })
 }

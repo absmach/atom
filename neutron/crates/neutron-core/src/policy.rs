@@ -1,13 +1,11 @@
-//! Access rules: reading them from TOML, and the Policy IR every backend
-//! (evaluator, SQL, SMT) is generated from. Rules are Cedar; `cedar.rs`
-//! validates them and translates them into this IR.
+//! The Policy IR every backend (evaluator, SQL, SMT) is generated from.
+//! Rules are Cedar policies; `cedar.rs` validates them and translates them
+//! into this IR.
 
-use crate::diag::Diagnostic;
 use crate::schema::Lit;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use toml::Table;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,22 +94,11 @@ impl Op {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RawKind {
-    /// A Cedar condition for `target`: `read = "principal == resource.owner"`.
-    Cond,
-    /// Full Cedar policies: `cedar = '''forbid (...) when { ... };'''`.
-    /// `target` is unused; each policy names its action.
-    Block,
-}
-
-/// A rule as written, before validation.
+/// A Cedar policy as written, before validation, with where it came from.
 #[derive(Clone, Debug)]
 pub struct RawRule {
+    /// File and policy, for diagnostics: `schema/access.cedar policy 2`.
     pub path: String,
-    pub kind: RawKind,
-    pub target: Target,
-    pub deny: bool,
     pub source: String,
 }
 
@@ -408,110 +395,4 @@ impl fmt::Display for Pred {
             },
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Reading rules from TOML
-
-pub(crate) fn read_access(base: &str, t: &Table, diags: &mut Vec<Diagnostic>) -> Vec<RawRule> {
-    let mut out = Vec::new();
-    for (key, v) in t {
-        let path = format!("{base}.{key}");
-        if let Some(a) = Action::parse(key) {
-            match v.as_str() {
-                Some(src) => out.push(RawRule {
-                    path,
-                    kind: RawKind::Cond,
-                    target: Target::Action(a),
-                    deny: false,
-                    source: src.to_string(),
-                }),
-                None => diags
-                    .push(Diagnostic::new("N0201", "a rule is a Cedar condition string").at(path)),
-            }
-            continue;
-        }
-        match key.as_str() {
-            "cedar" => match v.as_str() {
-                Some(src) => out.push(RawRule {
-                    path,
-                    kind: RawKind::Block,
-                    target: Target::Action(Action::Read),
-                    deny: false,
-                    source: src.to_string(),
-                }),
-                None => diags.push(
-                    Diagnostic::new("N0201", "`cedar` holds Cedar policies as a string").at(path),
-                ),
-            },
-            "deny" => {
-                let Some(t) = v.as_table() else {
-                    diags.push(Diagnostic::new("N0202", "deny must be a table of rules").at(path));
-                    continue;
-                };
-                for (k, v) in t {
-                    match (Action::parse(k), v.as_str()) {
-                        (Some(a), Some(src)) => out.push(RawRule {
-                            path: format!("{path}.{k}"),
-                            kind: RawKind::Cond,
-                            target: Target::Action(a),
-                            deny: true,
-                            source: src.to_string(),
-                        }),
-                        _ => diags.push(
-                            Diagnostic::new("N0203", "deny entries are action = \"rule\"")
-                                .at(format!("{path}.{k}")),
-                        ),
-                    }
-                }
-            }
-            "fields" => {
-                let Some(t) = v.as_table() else {
-                    diags.push(Diagnostic::new("N0204", "fields must be a table").at(path));
-                    continue;
-                };
-                for (field, rules) in t {
-                    let Some(rules) = rules.as_table() else {
-                        diags.push(
-                            Diagnostic::new("N0204", "field rules are read and update")
-                                .at(format!("{path}.{field}")),
-                        );
-                        continue;
-                    };
-                    for (k, v) in rules {
-                        let fa = match k.as_str() {
-                            "read" => FieldAction::Read,
-                            "update" => FieldAction::Update,
-                            _ => {
-                                diags.push(
-                                    Diagnostic::new("N0205", "field rules are read and update")
-                                        .at(format!("{path}.{field}.{k}")),
-                                );
-                                continue;
-                            }
-                        };
-                        match v.as_str() {
-                            Some(src) => out.push(RawRule {
-                                path: format!("{path}.{field}.{k}"),
-                                kind: RawKind::Cond,
-                                target: Target::Field(field.clone(), fa),
-                                deny: false,
-                                source: src.to_string(),
-                            }),
-                            None => diags.push(
-                                Diagnostic::new("N0201", "a rule is a Cedar condition string")
-                                    .at(format!("{path}.{field}.{k}")),
-                            ),
-                        }
-                    }
-                }
-            }
-            _ => diags.push(
-                Diagnostic::new("N0206", format!("unknown access key `{key}`"))
-                    .at(path)
-                    .help("expected read, create, update, delete, deny, fields or cedar"),
-            ),
-        }
-    }
-    out
 }

@@ -1187,6 +1187,7 @@ version = "0.1.0"
 dependencies = [
  "cedar-policy",
  "indexmap 2.14.2",
+ "miette",
  "serde",
  "serde_json",
  "thiserror",

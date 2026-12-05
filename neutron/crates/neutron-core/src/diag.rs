@@ -1,4 +1,4 @@
-//! Diagnostics: every error carries a stable code, the file and the TOML path
+//! Diagnostics: every error carries a stable code, the file and the place
 //! it came from, so people and agents can find and fix it.
 
 use serde::Serialize;
@@ -10,7 +10,8 @@ pub struct Diagnostic {
     pub message: String,
     /// File the problem was found in, when known.
     pub file: Option<String>,
-    /// TOML path, for example `model.Project.access.update`.
+    /// Where in the file: `Project.budget`, `schema/access.cedar policy 3`
+    /// or `line 12`.
     pub path: Option<String>,
     pub help: Option<String>,
 }

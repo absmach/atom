@@ -11,8 +11,8 @@ use neutron_z3::Z3;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Neutron: compile TOML schemas with CEL access rules, and prove what the
-/// rules allow.
+/// Neutron: compile Cedar schemas and policies, and prove what the
+/// policies allow.
 #[derive(Parser)]
 #[command(name = "neutron", version)]
 struct Cli {

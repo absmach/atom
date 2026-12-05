@@ -1,9 +1,10 @@
 //! A Neutron project on disk:
 //!
 //! ```text
-//! schema/*.toml        models, roles and access rules
-//! access.props.toml    properties to prove (optional)
-//! access.tests.toml    fixtures and expected decisions (optional)
+//! schema/*.cedarschema  models, tenant and roles (Cedar schema)
+//! schema/*.cedar        access policies (Cedar)
+//! access.props.cedar    properties to prove, as tagged Cedar policies (optional)
+//! access.tests.toml     fixtures and expected decisions (optional)
 //! ```
 
 use crate::cases::{self, Suite};
@@ -21,7 +22,7 @@ pub struct Project {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Read every `*.toml` file under `dir/schema` (or `dir` itself when it has
+/// Read every `.cedarschema` and `.cedar` file under `dir/schema` (or `dir` itself when it has
 /// no `schema` folder), sorted by name.
 pub fn read_sources(dir: &Path) -> std::io::Result<Vec<Source>> {
     let schema_dir = if dir.join("schema").is_dir() {
@@ -31,10 +32,13 @@ pub fn read_sources(dir: &Path) -> std::io::Result<Vec<Source>> {
     };
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&schema_dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| e == "cedarschema" || e == "cedar")
+        })
         .filter(|p| {
             let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            !n.starts_with("access.")
+            !n.starts_with("access.props.") && !n.starts_with("access.tests.")
         })
         .collect();
     paths.sort();
@@ -59,7 +63,7 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
     Ok(load_from(
         dir.to_path_buf(),
         sources,
-        read("access.props.toml"),
+        read("access.props.cedar"),
         read("access.tests.toml"),
     ))
 }
@@ -82,7 +86,7 @@ pub fn load_from(
     };
     if let Some(schema) = compiled.schema {
         if let Some(text) = props {
-            match parse_props(&schema, "access.props.toml", &text) {
+            match parse_props(&schema, "access.props.cedar", &text) {
                 Ok(pr) => p.props = pr,
                 Err(d) => diagnostics.extend(d),
             }

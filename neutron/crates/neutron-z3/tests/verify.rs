@@ -105,11 +105,17 @@ fn matrix_reads_roles_exactly() {
     assert_eq!(cell("Workspace", "read", "member"), CellKind::Never);
 }
 
-fn schema(text: &str) -> neutron_core::Schema {
-    let c = compile(&[Source {
-        name: "t.toml".into(),
-        text: text.into(),
-    }]);
+fn schema(models: &str, policies: &str) -> neutron_core::Schema {
+    let c = compile(&[
+        Source {
+            name: "t.cedarschema".into(),
+            text: models.into(),
+        },
+        Source {
+            name: "t.cedar".into(),
+            text: policies.into(),
+        },
+    ]);
     assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
     c.schema.unwrap()
 }
@@ -121,32 +127,28 @@ fn schema(text: &str) -> neutron_core::Schema {
 fn negated_has_guards_agree_across_backends() {
     let s = schema(
         r#"
-        tenant = "Org"
-        roles = ["member"]
-        [model.Org.fields]
-        name = "text"
-        [model.Doc.fields]
-        org = "Org"
-        level = "int?"
-        [model.Doc.access]
-        read = '!(resource has level && resource.level > 3)'
-    "#,
+        @tenant
+        entity Org { name: String, member: Role };
+        entity Doc { org: Org, level?: Long };
+        "#,
+        r#"
+        permit (principal, action == Action::"read", resource is Doc)
+        unless { resource has level && resource.level > 3 };
+        "#,
     );
     let props = parse_props(
         &s,
-        "p.toml",
+        "p.cedar",
         r#"
-        [[always]]
-        name = "reading needs a level"
-        model = "Doc"
-        action = "read"
-        needs = "resource has level"
-    "#,
+        @always("reading needs a level")
+        permit (principal, action == Action::"read", resource is Doc)
+        when { resource has level };
+        "#,
     )
     .unwrap();
     let z3 = Z3::default();
     let fs = Verifier::new(&s, &z3).properties(&props);
-    // An unset level makes the guard false, so its negation is true:
+    // An unset level makes the guard false, so `unless` lets it through:
     // reading does NOT need a level. The counterexample must show it unset.
     assert_eq!(fs[0].status, Status::Refuted);
     let cx = fs[0].counterexample.as_ref().unwrap();
@@ -160,29 +162,24 @@ fn tenant_references_stay_in_the_tenant() {
     // record, because references between tenant records are composite keys.
     let s = schema(
         r#"
-        tenant = "Org"
-        roles = ["admin"]
-        [model.Org.fields]
-        name = "text"
-        [model.Folder.fields]
-        org = "Org"
-        [model.File.fields]
-        org = "Org"
-        folder = "Folder"
-        [model.File.access]
-        read = "principal in resource.org.admin"
-    "#,
+        @tenant
+        entity Org { name: String, admin: Role };
+        entity Folder { org: Org };
+        entity File { org: Org, folder: Folder };
+        "#,
+        r#"
+        permit (principal, action == Action::"read", resource is File)
+        when { principal in resource.org.admin };
+        "#,
     );
     let props = parse_props(
         &s,
-        "p.toml",
+        "p.cedar",
         r#"
-        [[always]]
-        name = "a readable file's folder is in the caller's tenant"
-        model = "File"
-        action = "read"
-        needs = "resource.folder.org == resource.org"
-    "#,
+        @always("a readable file's folder is in the caller's tenant")
+        permit (principal, action == Action::"read", resource is File)
+        when { resource.folder.org == resource.org };
+        "#,
     )
     .unwrap();
     let z3 = Z3::default();

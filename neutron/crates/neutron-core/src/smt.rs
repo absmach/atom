@@ -408,7 +408,7 @@ impl Encoder {
             k
         });
         match &fd.ty {
-            FieldType::Enum { values } => {
+            FieldType::Enum { values, .. } => {
                 let codes: Vec<i64> = values.iter().map(|s| self.code(s)).collect();
                 let dom = or(codes
                     .iter()

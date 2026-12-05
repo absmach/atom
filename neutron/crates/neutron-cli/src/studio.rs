@@ -144,7 +144,7 @@ async fn get_project(State(app): State<App>) -> ApiResult {
         Ok(json!({
             "root": app.dir.display().to_string(),
             "sources": p.sources.iter().map(|s| json!({"name": s.name, "text": s.text})).collect::<Vec<_>>(),
-            "props": read("access.props.toml"),
+            "props": read("access.props.cedar"),
             "tests": read("access.tests.toml"),
             "diagnostics": p.diagnostics,
             "schema": p.schema,
@@ -163,12 +163,17 @@ struct FileBody {
 
 async fn put_file(State(app): State<App>, Json(b): Json<FileBody>) -> ApiResult {
     let rel = Path::new(&b.name);
-    let safe = rel.extension().is_some_and(|e| e == "toml")
+    let safe = rel
+        .extension()
+        .is_some_and(|e| e == "toml" || e == "cedar" || e == "cedarschema")
         && rel
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)));
     if !safe {
-        return Err(anyhow::anyhow!("only .toml files inside the project can be written").into());
+        return Err(anyhow::anyhow!(
+            "only .cedarschema, .cedar and .toml files inside the project can be written"
+        )
+        .into());
     }
     let path = app.dir.join(rel);
     if let Some(parent) = path.parent() {

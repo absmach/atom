@@ -1,11 +1,13 @@
-//! Schema IR and the resolver that builds it from TOML sources.
+//! Schema IR and the resolver that builds it from Cedar sources (read into
+//! an internal table by `cedar_src`) and the built-in prelude.
 //!
 //! The IR is the single model of the application: every generator (SQL, SMT,
 //! evaluator, Studio) reads only this.
 
 use crate::cedar::{self, CedarText};
+use crate::cedar_src;
 use crate::diag::{closest, Diagnostic};
-use crate::policy::{self, Access, RawRule};
+use crate::policy::{Access, RawRule};
 use indexmap::IndexMap;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,6 +115,9 @@ pub enum FieldType {
     },
     Enum {
         values: Vec<String>,
+        /// The Cedar enum entity type it was declared with, if any.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// To-one reference to a model.
     Ref {
@@ -265,12 +270,19 @@ pub struct Compiled {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Compile schema sources (all `*.toml` files of `schema/`, excluding
-/// property and test files) into the Schema IR.
+/// Compile schema sources (the `.cedarschema` and `.cedar` files of
+/// `schema/`) into the Schema IR, with every policy validated and translated.
 pub fn compile(sources: &[Source]) -> Compiled {
     let mut r = Resolver::default();
     r.run(sources);
     if !r.diags.is_empty() {
+        for d in &mut r.diags {
+            d.path = d.path.as_deref().map(cedar_src::user_path);
+            if d.file.is_none() {
+                let model = d.path.as_deref().and_then(|p| p.split('.').next());
+                d.file = model.and_then(|m| r.files.get(m)).cloned();
+            }
+        }
         return Compiled {
             schema: None,
             diagnostics: r.diags,
@@ -300,6 +312,10 @@ struct Resolver {
     project: IndexMap<String, RawModel>,
     prelude: IndexMap<String, RawModel>,
     extends: Vec<(String, String, Table)>,
+    /// The file each model was declared in, for diagnostics.
+    files: BTreeMap<String, String>,
+    /// Policies by model, from `.cedar` files.
+    policies: Vec<(String, RawRule)>,
     models: IndexMap<String, Model>,
 }
 
@@ -314,11 +330,19 @@ impl Resolver {
             Err(e) => self.diags.push(err("N0001", format!("prelude: {e}"))),
         }
         for src in sources {
-            match src.text.parse::<Table>() {
-                Ok(t) => self.read_file(&src.name, t),
-                Err(e) => self.diags.push(
-                    err("N0001", format!("invalid TOML: {}", e.message())).in_file(&src.name),
-                ),
+            let result = if src.name.ends_with(".cedarschema") {
+                cedar_src::schema_table(&src.name, &src.text).map(|t| self.read_file(&src.name, t))
+            } else if src.name.ends_with(".cedar") {
+                cedar_src::policies(&src.name, &src.text).map(|ps| self.policies.extend(ps))
+            } else {
+                Err(vec![err(
+                    "N0002",
+                    "sources are .cedarschema and .cedar files",
+                )
+                .in_file(&src.name)])
+            };
+            if let Err(ds) = result {
+                self.diags.extend(ds);
             }
         }
         if !self.diags.is_empty() {
@@ -337,6 +361,24 @@ impl Resolver {
         self.resolve_many();
         self.resolve_scopes();
         self.check_roles();
+        self.attach_policies();
+    }
+
+    /// Give every policy to the model it names.
+    fn attach_policies(&mut self) {
+        for (model, rule) in std::mem::take(&mut self.policies) {
+            match self.models.get_mut(&model) {
+                Some(m) => m.raw_rules.push(rule),
+                None => {
+                    let mut d =
+                        err("N0215", format!("unknown model `{model}`")).at(rule.path.clone());
+                    if let Some(c) = closest(&model, self.models.keys().map(String::as_str)) {
+                        d = d.help(format!("did you mean `{c}`?"));
+                    }
+                    self.diags.push(d);
+                }
+            }
+        }
     }
 
     fn read_file(&mut self, file: &str, mut t: Table) {
@@ -499,6 +541,7 @@ impl Resolver {
             .chain(self.project.drain(..))
             .collect();
         for (name, raw) in raws {
+            self.files.insert(name.clone(), raw.file.clone());
             if let Some(m) = self.build_model(&name, &raw) {
                 self.models.insert(name, m);
             }
@@ -569,16 +612,6 @@ impl Resolver {
                         .diags
                         .push(err("N0114", "fields must be a table").at(path)),
                 },
-                "access" => match v.as_table() {
-                    Some(t) => {
-                        model
-                            .raw_rules
-                            .extend(policy::read_access(&path, t, &mut self.diags))
-                    }
-                    None => self
-                        .diags
-                        .push(err("N0115", "access must be a table").at(path)),
-                },
                 "verify" => {
                     if let Some(skip) = v.get("skip").and_then(Value::as_table) {
                         for (prop, reason) in skip {
@@ -592,7 +625,7 @@ impl Resolver {
                 other => self.diags.push(
                     err("N0116", format!("unknown model key `{other}`"))
                         .at(path)
-                        .help("expected table, fields, access, indexes, verify or scoped"),
+                        .help("expected table, fields, indexes, verify or scoped"),
                 ),
             }
         }
@@ -630,7 +663,10 @@ impl Resolver {
                 if let Some(values) = t.get("enum") {
                     match string_list(values) {
                         Some(vals) if !vals.is_empty() => {
-                            field.ty = FieldType::Enum { values: vals }
+                            field.ty = FieldType::Enum {
+                                values: vals,
+                                name: t.get("enum_type").and_then(Value::as_str).map(String::from),
+                            }
                         }
                         _ => {
                             self.diags.push(
@@ -650,7 +686,7 @@ impl Resolver {
                 }
                 for (k, val) in t {
                     match k.as_str() {
-                        "type" | "enum" => {}
+                        "type" | "enum" | "enum_type" => {}
                         "optional" => field.optional = val.as_bool().unwrap_or(false),
                         "unique" => field.unique = val.as_bool().unwrap_or(false),
                         "column" => {
@@ -696,7 +732,7 @@ impl Resolver {
                 return None;
             }
         }
-        if let (FieldType::Enum { values }, Some(Lit::Str(d))) = (&field.ty, &field.default) {
+        if let (FieldType::Enum { values, .. }, Some(Lit::Str(d))) = (&field.ty, &field.default) {
             if !values.contains(d) {
                 self.diags.push(
                     err(
@@ -800,10 +836,6 @@ impl Resolver {
                     }
                 }
             }
-            let mut rules = Vec::new();
-            if let Some(t) = body.get("access").and_then(Value::as_table) {
-                rules = policy::read_access(&format!("{path}.access"), t, &mut self.diags);
-            }
             let model = self.models.get_mut(&name).expect("checked above");
             if model.origin == Origin::Prelude {
                 model.origin = Origin::Extended;
@@ -811,7 +843,6 @@ impl Resolver {
             for f in new_fields {
                 model.fields.insert(f.name.clone(), f);
             }
-            model.raw_rules.extend(rules);
         }
     }
 
@@ -835,7 +866,8 @@ impl Resolver {
                 if !self.models.contains_key(target) {
                     let mut d = err("N0141", format!("unknown model `{target}`"))
                         .at(format!("model.{}.fields.{}", m.name, f.name));
-                    if let Some(c) = closest(target, names.iter().map(String::as_str)) {
+                    let known = names.iter().map(String::as_str).chain(cedar_src::BUILTINS);
+                    if let Some(c) = closest(target, known) {
                         d = d.help(format!("did you mean `{c}`?"));
                     }
                     self.diags.push(d);
@@ -1191,7 +1223,7 @@ mod tests {
 
     pub(crate) fn src(text: &str) -> Vec<Source> {
         vec![Source {
-            name: "app.toml".into(),
+            name: "app.cedarschema".into(),
             text: text.into(),
         }]
     }
@@ -1199,22 +1231,25 @@ mod tests {
     #[test]
     fn resolves_tenant_scope_and_join_models() {
         let c = compile(&src(r#"
-            tenant = "Workspace"
-            roles = ["admin", "viewer"]
-            [role_includes]
-            admin = ["viewer"]
-            [model.Workspace.fields]
-            name = "text"
-            [model.Project.fields]
-            workspace = "Workspace"
-            owner = "User"
-            members = "User[]"
-            [model.Task.fields]
-            project = "Project"
-            title = "text"
+            @tenant
+            entity Workspace {
+                name: String,
+                @includes("viewer") admin: Role,
+                viewer: Role,
+            };
+            entity Project in [Workspace] {
+                workspace: Workspace,
+                owner: User,
+                members: Set<User>,
+            };
+            entity Task {
+                project: Project,
+                title: String,
+            };
         "#));
         assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
         let s = c.schema.unwrap();
+        assert_eq!(s.roles, ["admin", "viewer"]);
         assert_eq!(s.models["Workspace"].scope, Scope::TenantRoot);
         assert_eq!(
             s.models["Project"].scope,
@@ -1238,27 +1273,89 @@ mod tests {
     }
 
     #[test]
+    fn reads_annotations_and_enums() {
+        let c = compile(&src(r#"
+            entity Status enum ["draft", "active"];
+            @table("projects") @indexes("status; name, status")
+            entity Project {
+                @length("1,120") @unique name: String,
+                @default("draft") status: Status,
+                @type("money") budget?: Long,
+                @column("is_done") @default("false") done: Bool,
+            };
+        "#));
+        assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
+        let m = &c.schema.unwrap().models["Project"];
+        assert_eq!(m.table, "projects");
+        assert_eq!(
+            m.indexes,
+            [
+                vec!["status".to_string()],
+                vec!["name".into(), "status".into()]
+            ]
+        );
+        let f = &m.fields;
+        assert_eq!(f["name"].length, Some((1, 120)));
+        assert!(f["name"].unique);
+        assert!(matches!(&f["status"].ty, FieldType::Enum { name: Some(n), .. } if n == "Status"));
+        assert_eq!(f["status"].default, Some(Lit::Str("draft".into())));
+        assert!(f["budget"].optional);
+        assert!(matches!(
+            f["budget"].ty,
+            FieldType::Scalar {
+                scalar: Scalar::Money
+            }
+        ));
+        assert_eq!(f["done"].column, "is_done");
+    }
+
+    #[test]
     fn reports_unknown_types_with_hints() {
         let c = compile(&src(r#"
-            [model.Project.fields]
-            name = "txt"
-            owner = "Usr"
+            entity Project {
+                owner: Usr,
+            };
         "#));
         let codes: Vec<_> = c.diagnostics.iter().map(|d| d.code).collect();
-        assert!(codes.contains(&"N0127"), "{:?}", c.diagnostics);
-        assert!(c.diagnostics[0].help.as_deref() == Some("did you mean `text`?"));
+        assert!(codes.contains(&"N0141"), "{:?}", c.diagnostics);
+        assert_eq!(
+            c.diagnostics[0].help.as_deref(),
+            Some("did you mean `User`?")
+        );
+        assert_eq!(c.diagnostics[0].path.as_deref(), Some("Project.owner"));
+    }
+
+    #[test]
+    fn rejects_what_cedar_schemas_say_that_neutron_does_not_store() {
+        for (text, code) in [
+            ("entity A { d: decimal };", "N0121"),
+            ("entity A { r: { x: Long } };", "N0121"),
+            ("entity A { @type(\"money\") s: String };", "N0121"),
+            ("entity A { @colour(\"red\") s: String };", "N0121"),
+            (
+                "entity A; action \"go\" appliesTo { principal: A, resource: A };",
+                "N0108",
+            ),
+            ("entity A {", "N0001"),
+        ] {
+            let c = compile(&src(text));
+            assert!(
+                c.diagnostics.iter().any(|d| d.code == code),
+                "{text}: {:?}",
+                c.diagnostics
+            );
+        }
     }
 
     #[test]
     fn rejects_role_cycles() {
         let c = compile(&src(r#"
-            tenant = "Workspace"
-            roles = ["a", "b"]
-            [role_includes]
-            a = ["b"]
-            b = ["a"]
-            [model.Workspace.fields]
-            name = "text"
+            @tenant
+            entity Workspace {
+                name: String,
+                @includes("b") a: Role,
+                @includes("a") b: Role,
+            };
         "#));
         assert!(c.diagnostics.iter().any(|d| d.code == "N0161"));
     }
@@ -1266,13 +1363,12 @@ mod tests {
     #[test]
     fn rejects_membership_as_join_model() {
         let c = compile(&src(r#"
-            tenant = "Workspace"
-            roles = ["viewer"]
-            [model.Workspace.fields]
-            name = "text"
-            [model.Project.fields]
-            workspace = "Workspace"
-            members = { type = "User[]", through = "Membership" }
+            @tenant
+            entity Workspace { name: String, viewer: Role };
+            entity Project {
+                workspace: Workspace,
+                @through("Membership") members: Set<User>,
+            };
         "#));
         assert!(c.diagnostics.iter().any(|d| d.code == "N0150"));
     }

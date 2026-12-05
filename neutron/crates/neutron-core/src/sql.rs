@@ -128,7 +128,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> String {
                 }
                 cols.push(c);
             }
-            FieldType::Enum { values } => {
+            FieldType::Enum { values, .. } => {
                 let vals: Vec<String> = values.iter().map(|v| text(v)).collect();
                 cols.push(format!(
                     "  {col} TEXT{null}{default} CHECK ({col} IN ({}))",

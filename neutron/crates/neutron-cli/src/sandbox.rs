@@ -247,7 +247,7 @@ impl Sandbox {
 
 fn placeholder(ty: &FieldType, id: i64) -> Sq {
     match ty {
-        FieldType::Enum { values } => Sq::Text(values[0].clone()),
+        FieldType::Enum { values, .. } => Sq::Text(values[0].clone()),
         FieldType::Scalar {
             scalar: Scalar::Text | Scalar::Uuid | Scalar::Json,
         } => Sq::Text(format!("fixture-{id}")),

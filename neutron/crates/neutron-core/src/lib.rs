@@ -3,6 +3,7 @@
 
 pub mod cases;
 pub mod cedar;
+mod cedar_src;
 pub mod diag;
 pub mod eval;
 pub mod policy;

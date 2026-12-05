@@ -4,7 +4,7 @@
 
   const files = $derived([
     ...project.sources.map((s) => ({ name: s.name, text: s.text })),
-    { name: 'access.props.toml', text: project.props ?? '' },
+    { name: 'access.props.cedar', text: project.props ?? '' },
     { name: 'access.tests.toml', text: project.tests ?? '' }
   ]);
   let current = $state(null);
