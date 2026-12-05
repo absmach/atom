@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["crates/neutron-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/absmach/neutron"
+rust-version = "1.88"
+
+[workspace.dependencies]
+neutron-core = { path = "crates/neutron-core" }
+neutron-z3 = { path = "crates/neutron-z3" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = { version = "0.8", features = ["preserve_order"] }
+indexmap = { version = "2", features = ["serde"] }
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "net"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower-http = { version = "0.6", features = ["fs"] }
+notify = "8"
+rusqlite = { version = "0.37", features = ["bundled"] }

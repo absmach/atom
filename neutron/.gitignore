@@ -1,0 +1,10 @@
+/target
+/.tools
+node_modules/
+/apps/studio/.svelte-kit/
+/apps/studio/build/
+*.db
+*.sqlite
+.DS_Store
+.env
+.z3-trace
