@@ -22,6 +22,7 @@ use notify::{RecursiveMode, Watcher};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -57,13 +58,39 @@ type ApiResult = Result<Json<Value>, ApiError>;
 
 /// Where the built Studio files are: `NEUTRON_STUDIO_DIR`, or the copy in
 /// this repository.
-fn ui_dir() -> PathBuf {
+pub fn ui_dir() -> PathBuf {
     std::env::var_os("NEUTRON_STUDIO_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/studio/build"))
 }
 
-pub async fn serve(dir: PathBuf, port: u16) -> Result<()> {
+/// A Studio server bound to its address, not yet serving.
+pub struct Server {
+    pub addr: SocketAddr,
+    /// The project folder, canonical.
+    pub dir: PathBuf,
+    listener: tokio::net::TcpListener,
+    router: Router,
+    watcher: notify::RecommendedWatcher,
+}
+
+impl Server {
+    pub async fn run(self) -> Result<()> {
+        let Server {
+            listener,
+            router,
+            watcher,
+            ..
+        } = self;
+        axum::serve(listener, router).await?;
+        drop(watcher);
+        Ok(())
+    }
+}
+
+/// Bind Studio for the project in `dir` on 127.0.0.1:`port` (0 picks a free
+/// port), serving the built UI from `ui`.
+pub async fn bind(dir: PathBuf, port: u16, ui: PathBuf) -> Result<Server> {
     let dir = dir
         .canonicalize()
         .with_context(|| format!("opening {}", dir.display()))?;
@@ -82,7 +109,6 @@ pub async fn serve(dir: PathBuf, port: u16) -> Result<()> {
     })?;
     watcher.watch(&dir, RecursiveMode::Recursive)?;
 
-    let ui = ui_dir();
     let api = Router::new()
         .route("/project", get(get_project))
         .route("/file", put(put_file))
@@ -94,24 +120,33 @@ pub async fn serve(dir: PathBuf, port: u16) -> Result<()> {
         .route("/query", post(query))
         .route("/events", get(events))
         .with_state(app);
-    let router = Router::new()
-        .nest("/api", api)
-        .fallback_service(ServeDir::new(&ui).fallback(ServeFile::new(ui.join("index.html"))));
-    let addr = format!("127.0.0.1:{port}");
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
     if !ui.join("index.html").exists() {
         eprintln!(
             "note: Studio UI is not built ({}); run `make build`. The API still works.",
             ui.display()
         );
     }
+    let router = Router::new()
+        .nest("/api", api)
+        .fallback_service(ServeDir::new(&ui).fallback(ServeFile::new(ui.join("index.html"))));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    Ok(Server {
+        addr: listener.local_addr()?,
+        dir,
+        listener,
+        router,
+        watcher,
+    })
+}
+
+pub async fn serve(dir: PathBuf, port: u16) -> Result<()> {
+    let server = bind(dir, port, ui_dir()).await?;
     println!(
-        "Neutron Studio: http://{addr}  (project: {})",
-        dir.display()
+        "Neutron Studio: http://{}  (project: {})",
+        server.addr,
+        server.dir.display()
     );
-    axum::serve(listener, router).await?;
-    drop(watcher);
-    Ok(())
+    server.run().await
 }
 
 fn load(app: &App) -> Result<Project> {

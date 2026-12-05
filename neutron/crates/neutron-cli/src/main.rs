@@ -1,8 +1,4 @@
-mod explain;
-mod mcp;
-mod report;
-mod sandbox;
-mod studio;
+use neutron_cli::{explain, mcp, report, sandbox, studio};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
