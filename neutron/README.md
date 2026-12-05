@@ -1,10 +1,10 @@
 # Neutron
 
-Neutron reads an application's data model and access rules, written in TOML
-with [Cedar](https://www.cedarpolicy.com/) conditions, and **proves** what
-those rules allow. It is meant for
-schemas that agents write: the rules compile, the tests pass, and Neutron
-still finds the request that gets through, as concrete records you can read.
+Neutron reads an application's data model and access policies, both written
+in [Cedar](https://www.cedarpolicy.com/), and **proves** what those policies
+allow. It is meant for schemas that agents write: the policies validate, the
+tests pass, and Neutron still finds the request that gets through, as
+concrete records you can read.
 
 Every check ends in one of three results:
 
@@ -14,14 +14,14 @@ Every check ends in one of three results:
   authorizer and through Neutron's own evaluator before it is shown;
 - **unknown**: the solver gave up; this never counts as passing.
 
-Neutron generates a Cedar schema from the models and Cedar policies from the
-rules, and validates them with Cedar; Cedar decides requests at runtime. From
-the same rules it generates SQL tables and row filters (Postgres and SQLite),
-and checks Cedar, the evaluator and the SQL against each other on the test
-fixtures.
+The models are a Cedar schema with a few annotations for storage; the access
+rules are ordinary Cedar policies, validated by Cedar against that schema and
+decided by Cedar's authorizer at runtime. From the same sources Neutron
+generates SQL tables and row filters (Postgres and SQLite), and it checks
+Cedar, its own evaluator and the SQL against each other on the test fixtures.
 
 Neutron is meant to become the kernel crate of Atom: it turns models and
-rules into a checked app model (data model, access layer, proofs), and Atom
+policies into a checked app model (data model, access layer, proofs), and Atom
 binds that model to storage, GraphQL and agent-written WASM functions. The
 diagram and the boundary are in
 [docs/design.md, "Neutron inside Atom"](docs/design.md#neutron-inside-atom).
@@ -41,28 +41,47 @@ make clean   # remove build outputs, caches and temporary files
 ## A project
 
 ```text
-schema/*.toml        models, roles and access rules
-access.props.toml    properties to prove (optional)
-access.tests.toml    fixtures and expected decisions (optional)
+schema/*.cedarschema  models, tenant and roles (a Cedar schema)
+schema/*.cedar        access policies (Cedar)
+access.props.cedar    properties to prove (optional)
+access.tests.toml     fixtures and expected decisions (optional)
 ```
 
-```toml
-tenant = "Workspace"
-roles = ["admin", "editor", "viewer"]
+```cedar
+// schema/app.cedarschema
+@tenant
+entity Workspace {
+  name: String,
+  @includes("editor") admin: Role,   // roles are the tenant's Role attributes
+  @includes("viewer") editor: Role,
+  viewer: Role,
+};
 
-[role_includes]
-admin  = ["editor"]
-editor = ["viewer"]
+entity Status enum ["draft", "active", "archived"];
 
-[model.Project.fields]
-workspace = "Workspace"
-owner     = "User"
-members   = { type = "User[]", through = "ProjectMember" }
-status    = { enum = ["draft", "active", "archived"], default = "draft" }
+entity Project in [Workspace] {
+  workspace: Workspace,
+  owner: User,                          // User is built in
+  @through("ProjectMember") members: Set<User>,
+  @default("draft") status: Status,
+  @type("money") budget?: Long,
+};
+```
 
-[model.Project.access]
-read   = 'principal in resource.workspace.viewer || resource.members.contains(principal) || resource.owner == principal'
-update = 'principal in resource.workspace.editor || resource.owner == principal'
+```cedar
+// schema/access.cedar
+permit (principal, action == Action::"read", resource is Project)
+when {
+  principal in resource.workspace.viewer ||
+  resource.members.contains(principal) ||
+  resource.owner == principal
+};
+
+permit (principal, action == Action::"update", resource is Project)
+when { principal in resource.workspace.editor || resource.owner == principal };
+
+permit (principal, action == Action::"read.budget", resource is Project)
+when { principal in resource.workspace.admin };
 ```
 
 `neutron prove` on this finds that an editor can set `owner` to themselves
@@ -79,10 +98,43 @@ and keep updating the project after losing the editor role:
     replay through Cedar:         agrees
 ```
 
-Roles are Cedar entities: `principal in resource.workspace.editor` holds when
-the caller is an editor (or an admin) of the project's workspace. Optional
-fields need `resource has f && ...`, which Cedar's validator enforces. A
-`cedar = '''...'''` key holds full Cedar policies for a model.
+What Neutron adds to Cedar:
+
+- **Storage annotations.** On attributes: `@type("money")` (or `timestamp`,
+  `date`, `duration`, `bigint` on `Long`; `uuid`, `json` on `String`),
+  `@length("1,120")`, `@default("draft")`, `@unique`, `@column("...")`,
+  `@through("JoinModel")`. On entities: `@table("...")`,
+  `@indexes("status; workspace, status")`, `@skip_<property>("reason")`.
+- **Tenant and roles.** The `@tenant` entity is the isolation boundary; an
+  entity `in [Workspace]` lives inside it. Roles are `Role` attributes of the
+  tenant, so `principal in resource.workspace.editor` holds for editors and
+  admins of that record's workspace.
+- **Actions are generated.** Every model has `read`, `create`, `update` and
+  `delete`; a policy on `read.<field>` or `update.<field>` adds a field
+  action, checked after the record action. Do not declare actions.
+- **Built-in models.** `User`, `Device`, `Product` and `Membership` exist
+  already; declaring one with new attributes extends it.
+- **Every policy names its model** with `resource is <Model>`.
+
+Cedar's strict validator still applies: optional attributes need
+`resource has f && ...`, and enum values are written `Status::"archived"`.
+
+Properties are Cedar policies too, tagged with what must hold:
+
+```cedar
+// access.props.cedar
+@never("viewers never delete projects")
+@as("viewer")
+permit (principal, action == Action::"delete", resource is Project);
+
+@always("archived projects change only through admins")
+permit (principal, action == Action::"update", resource is Project)
+when { resource.status != Status::"archived" || principal in resource.workspace.admin };
+```
+
+`@never`: no allowed request matches the policy. `@always`: every allowed
+request on that action meets the `when` condition. `@as("role")` fixes the
+caller's role (`"member"` for a member with none).
 
 ## Commands
 
@@ -94,7 +146,7 @@ fields need `resource has f && ...`, which Cedar's validator enforces. A
 | `neutron diff old new` | which requests gain or lose access between two versions |
 | `neutron test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite |
 | `neutron explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
-| `neutron cedar [dir] [--out dir]` | the generated Cedar schema and policies |
+| `neutron cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `neutron sql [dir] --dialect sqlite --as editor` | tables and row filters |
 | `neutron studio [dir]` | the Studio UI: diagram, proofs, matrix, SQL sandbox, tests, Cedar, editor |
 | `neutron ir [dir]` | the compiled Schema IR as JSON |
@@ -112,9 +164,9 @@ Most commands take `--json`.
 
 A model can switch one off with a reason:
 
-```toml
-[model.Project.verify.skip]
-no_self_grant = "admins may take over projects; audited elsewhere"
+```cedar
+@skip_no_self_grant("admins may take over projects; audited elsewhere")
+entity Project in [Workspace] { ... };
 ```
 
 ## Examples
@@ -128,7 +180,7 @@ no_self_grant = "admins may take over projects; audited elsewhere"
 
 | Path | Contents |
 |---|---|
-| `crates/neutron-core` | schema compiler, Cedar generation and translation, Policy IR, evaluator, SQL and SMT generation, verification |
+| `crates/neutron-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL and SMT generation, verification |
 | `crates/neutron-z3` | Z3 as the solver, compiled into the binary |
 | `crates/neutron-cli` | the `neutron` binary, the SQLite sandbox and the Studio server |
 | `apps/studio` | Studio UI (Svelte 5, Svelte Flow, elkjs) |
