@@ -40,18 +40,15 @@ pane.
 ```sh
 git clone https://github.com/absmach/neutron.git
 cd neutron
-make install    # build in release mode and install into ~/.local
+make install
+neutron-studio examples/projects
 ```
 
-`make install` puts `neutron` (the CLI) and `neutron-studio` (the desktop
-app) in `~/.local/bin`, and the Studio UI and the Claude Code plugin in
-`~/.local/share/neutron`. Make sure `~/.local/bin` is on your PATH (it says so
-if it is not), then:
-
-```sh
-neutron-studio examples/projects     # open an example in Studio
-neutron prove examples/projects      # or prove it from the command line
-```
+`make install` builds in release mode and puts `neutron` (the CLI) and
+`neutron-studio` (the desktop app) in `~/.local/bin`, and the Studio UI and
+the Claude Code plugin in `~/.local/share/neutron`; it says so if
+`~/.local/bin` is not on your PATH. `neutron prove examples/projects` runs
+the same proofs from the command line.
 
 In Studio, **Open…** opens another project folder, and the **Agent** pane
 runs Claude Code or Codex beside the proofs.
