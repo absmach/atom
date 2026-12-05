@@ -150,8 +150,28 @@ caller's role (`"member"` for a member with none).
 | `neutron sql [dir] --dialect sqlite --as editor` | tables and row filters |
 | `neutron studio [dir]` | the Studio UI: diagram, proofs, matrix, SQL sandbox, tests, Cedar, editor |
 | `neutron ir [dir]` | the compiled Schema IR as JSON |
+| `neutron mcp [dir]` | the tools below for coding agents, over MCP (stdio) |
 
 Most commands take `--json`.
+
+## Agents (MCP)
+
+`neutron mcp [dir]` serves the project to a coding agent over the Model
+Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test` and
+`cedar`. Each call reads the files again, so the agent sees its own edits.
+`prove` returns only what did not prove, each with its counterexample.
+
+```sh
+# Claude Code
+claude mcp add neutron -- neutron mcp /path/to/project
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.neutron]
+command = "neutron"
+args = ["mcp", "/path/to/project"]
+```
 
 ## Built-in properties
 

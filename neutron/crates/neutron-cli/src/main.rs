@@ -1,3 +1,5 @@
+mod explain;
+mod mcp;
 mod report;
 mod sandbox;
 mod studio;
@@ -115,6 +117,11 @@ enum Cmd {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Serve the project's tools to coding agents over MCP (stdio).
+    Mcp {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
     /// Print the compiled Schema IR as JSON.
     Ir {
         #[arg(default_value = ".")]
@@ -181,6 +188,10 @@ fn run(cli: Cli) -> Result<bool> {
                 }
                 None => println!("{}\n{}", c.schema, c.policies),
             }
+            Ok(true)
+        }
+        Cmd::Mcp { dir } => {
+            mcp::serve(dir)?;
             Ok(true)
         }
         Cmd::Ir { dir } => {
@@ -322,39 +333,19 @@ fn run(cli: Cli) -> Result<bool> {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
             let suite = p.suite.clone().unwrap_or_default();
-            let Some(req) =
-                neutron_core::cases::request(schema, &suite.world, &caller, tenant, suite.now)
-            else {
-                bail!("caller must look like user:10 or device:3");
-            };
-            let Some(a) = neutron_core::policy::Action::parse(&action) else {
-                bail!("action is read, create, update or delete");
-            };
-            if !schema.models.contains_key(&model) {
-                bail!("unknown model `{model}`");
-            }
-            let ev = neutron_core::eval::Evaluator::new(schema, &suite.world, &req);
-            let target = match field {
-                Some(f) => {
-                    let fa = if a == neutron_core::policy::Action::Read {
-                        neutron_core::policy::FieldAction::Read
-                    } else {
-                        neutron_core::policy::FieldAction::Update
-                    };
-                    neutron_core::policy::Target::Field(f, fa)
-                }
-                None => neutron_core::policy::Target::Action(a),
-            };
-            let d = match &target {
-                neutron_core::policy::Target::Field(f, fa) => ev.decide_field(&model, f, *fa, id),
-                neutron_core::policy::Target::Action(a) => ev.decide(&model, *a, id),
-            };
-            let engine = neutron_core::cedar::Engine::new(schema).map_err(anyhow::Error::msg)?;
-            let ent = neutron_core::eval::Ent {
-                model: model.clone(),
+            let ask = explain::Ask {
+                caller,
+                tenant,
+                model,
                 id,
+                action,
+                field,
             };
-            let c = engine.decide(schema, &suite.world, &req, &ent, &target);
+            let explain::Explained {
+                request: req,
+                decision: d,
+                cedar: c,
+            } = explain::explain(schema, &suite, ask)?;
             println!(
                 "caller {}#{} in tenant {:?}, member: {}, roles: {:?}\n",
                 req.caller.model, req.caller.id, req.tenant, req.member, req.roles

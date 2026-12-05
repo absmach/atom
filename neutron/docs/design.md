@@ -416,7 +416,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 |---|---|---|
 | A1 | CLI: `neutron check \| build \| sql \| migrate \| access {prove, diff, explain, check, matrix, suggest} \| sandbox \| studio`, all with `--json` | P0 |
 | A2 | One typed command API shared by CLI, HTTP, desktop and WASM | P0 |
-| A3 | MCP server with `schema.read`, `access.prove`, `access.diff`, `access.explain`, `access.suggest` | P1 |
+| A3 | MCP server (`neutron mcp`, stdio): `check`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar` (done); `suggest` later | P1 |
 | A4 | Exit codes for CI: refuted, unknown, unapproved widening and compile errors each fail distinctly | P0 |
 
 ---

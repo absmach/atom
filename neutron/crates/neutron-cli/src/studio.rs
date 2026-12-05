@@ -12,8 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use neutron_core::cases;
-use neutron_core::eval::Evaluator;
-use neutron_core::policy::{Action, FieldAction, Target};
+use neutron_core::policy::{Action, Target};
 use neutron_core::project::{self, Project};
 use neutron_core::sql::{self, Dialect};
 use neutron_core::verify::Verifier;
@@ -264,52 +263,14 @@ async fn tests(State(app): State<App>) -> ApiResult {
     .await
 }
 
-#[derive(Deserialize)]
-struct ExplainBody {
-    caller: String,
-    tenant: Option<i64>,
-    model: String,
-    id: i64,
-    action: String,
-    field: Option<String>,
-}
-
-async fn explain(State(app): State<App>, Json(b): Json<ExplainBody>) -> ApiResult {
+async fn explain(State(app): State<App>, Json(b): Json<crate::explain::Ask>) -> ApiResult {
     blocking(move || {
         let p = load(&app)?;
         let s = schema(&p)?;
         let suite = p.suite.clone().unwrap_or_default();
-        let req = cases::request(s, &suite.world, &b.caller, b.tenant, suite.now)
-            .context("caller must look like user:10 or device:3")?;
-        let a = Action::parse(&b.action).context("unknown action")?;
-        anyhow::ensure!(
-            s.models.contains_key(&b.model),
-            "unknown model `{}`",
-            b.model
-        );
-        let ev = Evaluator::new(s, &suite.world, &req);
-        let target = match b.field.filter(|f| !f.is_empty()) {
-            Some(f) => {
-                let fa = if a == Action::Read {
-                    FieldAction::Read
-                } else {
-                    FieldAction::Update
-                };
-                Target::Field(f, fa)
-            }
-            None => Target::Action(a),
-        };
-        let d = match &target {
-            Target::Field(f, fa) => ev.decide_field(&b.model, f, *fa, b.id),
-            Target::Action(a) => ev.decide(&b.model, *a, b.id),
-        };
-        let engine = neutron_core::cedar::Engine::new(s).map_err(anyhow::Error::msg)?;
-        let ent = neutron_core::eval::Ent {
-            model: b.model.clone(),
-            id: b.id,
-        };
-        let cedar = engine.decide(s, &suite.world, &req, &ent, &target);
-        Ok(json!({ "request": req, "decision": d, "cedar": cedar }))
+        Ok(serde_json::to_value(crate::explain::explain(
+            s, &suite, b,
+        )?)?)
     })
     .await
 }
