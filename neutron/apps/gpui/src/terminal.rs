@@ -215,6 +215,27 @@ fn key_bytes(k: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
         let lead = if app_cursor { "\x1bO" } else { "\x1b[" };
         format!("{lead}{s}").into_bytes()
     };
+    // With Shift, Alt or Ctrl, cursor keys carry xterm's modifier parameter
+    // (Ctrl+Left is `ESC [1;5D`), which shells and agents read as moving by
+    // word or to the end of the line.
+    let code = 1 + m.shift as u8 + 2 * m.alt as u8 + 4 * m.control as u8;
+    if code > 1 {
+        let modified = match k.key.as_str() {
+            "up" => Some(format!("\x1b[1;{code}A")),
+            "down" => Some(format!("\x1b[1;{code}B")),
+            "right" => Some(format!("\x1b[1;{code}C")),
+            "left" => Some(format!("\x1b[1;{code}D")),
+            "home" => Some(format!("\x1b[1;{code}H")),
+            "end" => Some(format!("\x1b[1;{code}F")),
+            "delete" => Some(format!("\x1b[3;{code}~")),
+            "pageup" => Some(format!("\x1b[5;{code}~")),
+            "pagedown" => Some(format!("\x1b[6;{code}~")),
+            _ => None,
+        };
+        if let Some(s) = modified {
+            return Some(s.into_bytes());
+        }
+    }
     let named: Option<Vec<u8>> = match k.key.as_str() {
         "enter" if m.shift || m.alt => Some(b"\x1b\r".to_vec()),
         "enter" => Some(b"\r".to_vec()),
@@ -452,5 +473,24 @@ impl Render for TerminalView {
                 }),
             )
             .child(surface)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{key_bytes, Keystroke};
+
+    fn key(s: &'static str) -> Keystroke {
+        Keystroke::parse(s).unwrap()
+    }
+
+    #[test]
+    fn ctrl_arrows_move_by_word() {
+        assert_eq!(key_bytes(&key("ctrl-left"), false).unwrap(), b"\x1b[1;5D");
+        assert_eq!(key_bytes(&key("ctrl-right"), true).unwrap(), b"\x1b[1;5C");
+        assert_eq!(key_bytes(&key("alt-left"), false).unwrap(), b"\x1b[1;3D");
+        assert_eq!(key_bytes(&key("left"), false).unwrap(), b"\x1b[D");
+        assert_eq!(key_bytes(&key("left"), true).unwrap(), b"\x1bOD");
+        assert_eq!(key_bytes(&key("ctrl-c"), false).unwrap(), vec![3]);
     }
 }
