@@ -5,7 +5,7 @@
   import '@xterm/xterm/css/xterm.css';
   import { agent, listen, start, stop, write, resize } from '../lib/agent.svelte.js';
 
-  let { onclose } = $props();
+  let { side = 'right', collapsed = false, onswap, oncollapse, onclose } = $props();
   const agents = [
     ['claude', 'Claude Code'],
     ['codex', 'Codex']
@@ -28,6 +28,9 @@
     fit.fit();
     term.onData((d) => write(d));
     const ro = new ResizeObserver(() => {
+      // Collapsed: keep the terminal's size, so the agent does not redraw
+      // for a pane nobody sees.
+      if (!el.clientWidth || !el.clientHeight) return;
       fit.fit();
       resize(term.cols, term.rows);
     });
@@ -64,7 +67,14 @@
   }
 </script>
 
-<div class="agent">
+<div class="agent" class:collapsed class:left={side === 'left'}>
+  {#if collapsed}
+    <button class="strip" onclick={oncollapse} title="Expand the agent pane">
+      <span>{side === 'right' ? '«' : '»'}</span>
+      <span class="vert">Agent</span>
+      {#if agent.id}<span class="live" title="running">●</span>{/if}
+    </button>
+  {/if}
   <div class="bar">
     <select bind:value={kind} disabled={!!agent.id} aria-label="Agent">
       {#each agents as [id, label]}<option value={id}>{label}</option>{/each}
@@ -75,6 +85,8 @@
       <button class="start" onclick={run}>Start</button>
     {/if}
     <span class="muted small hint">Neutron's tools are connected over MCP</span>
+    <button class="icon" onclick={onswap} title={side === 'right' ? 'Move to the left' : 'Move to the right'}>⇄</button>
+    <button class="icon" onclick={oncollapse} title="Collapse; the agent keeps running">{side === 'right' ? '»' : '«'}</button>
     <button class="close" onclick={close} title="Stop the agent and close">✕</button>
   </div>
   {#if agent.error}<div class="bad small err">{agent.error}</div>{/if}
@@ -83,6 +95,13 @@
 
 <style>
   .agent { display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; overflow: hidden; border-left: 1px solid var(--line); background: var(--bg); }
+  .agent.left { border-left: 0; border-right: 1px solid var(--line); }
+  .agent.collapsed { grid-template-rows: 1fr; }
+  .agent.collapsed .bar, .agent.collapsed .err, .agent.collapsed .term { display: none; }
+  .strip { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 0; border: 0; border-radius: 0; background: var(--panel); color: var(--muted); }
+  .strip:hover { color: var(--text); }
+  .vert { writing-mode: vertical-rl; letter-spacing: .08em; font-size: 12px; }
+  .icon { flex: none; padding: 2px 8px; }
   .bar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
   select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
   .start { background: var(--accent); border-color: var(--accent); color: #0f1115; font-weight: 600; }

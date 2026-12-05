@@ -29,6 +29,10 @@ export async function start(kind, cols, rows) {
 export const write = (data) => agent.id && invoke('agent_write', { id: agent.id, data });
 export const resize = (cols, rows) => agent.id && invoke('agent_resize', { id: agent.id, cols, rows });
 
+/** The window's settings, kept by the app (`{}` outside it). */
+export const loadPrefs = () => (desktop ? invoke('prefs_load') : Promise.resolve({}));
+export const savePrefs = (prefs) => desktop && invoke('prefs_save', { prefs });
+
 /** Pick another project folder; the app then moves the window to it. */
 export const openProject = () => invoke('open_project');
 

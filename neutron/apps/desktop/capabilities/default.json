@@ -9,6 +9,8 @@
   "permissions": [
     "core:default",
     "allow-open-project",
+    "allow-prefs-load",
+    "allow-prefs-save",
     "allow-agent-start",
     "allow-agent-write",
     "allow-agent-resize",

@@ -81,3 +81,32 @@ pub async fn open_project(
     window.navigate(url).map_err(|e| e.to_string())?;
     Ok(true)
 }
+
+/// The window's settings (where the agent pane sits, whether it is
+/// collapsed), kept in the app's config folder: the page's own storage is
+/// tied to the server's port, which changes on every start.
+fn prefs_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("prefs.json"))
+}
+
+#[tauri::command]
+pub fn prefs_load(app: AppHandle) -> serde_json::Value {
+    prefs_file(&app)
+        .ok()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+#[tauri::command]
+pub fn prefs_save(app: AppHandle, prefs: serde_json::Value) -> Result<(), String> {
+    let f = prefs_file(&app)?;
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(f, prefs.to_string()).map_err(|e| e.to_string())
+}

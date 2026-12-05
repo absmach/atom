@@ -9,7 +9,7 @@
   import Source from './views/Source.svelte';
   import Cedar from './views/Cedar.svelte';
   import Agent from './views/Agent.svelte';
-  import { desktop, openProject } from './lib/agent.svelte.js';
+  import { desktop, openProject, loadPrefs, savePrefs } from './lib/agent.svelte.js';
 
   const tabs = [
     ['model', 'Model'],
@@ -26,6 +26,29 @@
   // Bumped on every reload so views refresh their own data.
   let version = $state(0);
   let showAgent = $state(desktop);
+  // Where the agent pane sits and whether it is collapsed to a strip;
+  // remembered by the app between launches.
+  let side = $state('right');
+  let collapsed = $state(false);
+  let prefsLoaded = false;
+  loadPrefs().then((p) => {
+    side = p.agent?.side === 'left' ? 'left' : 'right';
+    collapsed = !!p.agent?.collapsed;
+    prefsLoaded = true;
+  });
+  $effect(() => {
+    const agent = { side, collapsed };
+    if (prefsLoaded) savePrefs({ agent });
+  });
+
+  function toggleAgent() {
+    if (showAgent && !collapsed) {
+      showAgent = false;
+    } else {
+      showAgent = true;
+      collapsed = false;
+    }
+  }
   let openError = $state('');
   // A folder without a Cedar schema: offer to open a project instead.
   const empty = $derived(project?.diagnostics.some((d) => d.code === 'N0003'));
@@ -60,7 +83,7 @@
   });
 </script>
 
-<div class="shell" class:with-agent={showAgent}>
+<div class="shell" class:with-agent={showAgent} class:agent-left={side === 'left'} class:collapsed>
   <header>
     <div class="brand">
       <span class="logo">◉</span> Neutron <span class="muted">Studio</span>
@@ -71,7 +94,7 @@
       {/each}
     </nav>
     {#if desktop}
-      <button class:active={showAgent} onclick={() => (showAgent = !showAgent)}>Agent</button>
+      <button class:active={showAgent} onclick={toggleAgent}>Agent</button>
     {/if}
     <div class="status">
       {#if openError && !empty}<span class="bad" title={openError}>cannot open</span>{/if}
@@ -121,14 +144,27 @@
     {/if}
   </main>
   {#if desktop}
-    <aside class="agent-pane" hidden={!showAgent}><Agent onclose={() => (showAgent = false)} /></aside>
+    <aside class="agent-pane" hidden={!showAgent}>
+      <Agent
+        {side}
+        {collapsed}
+        onswap={() => (side = side === 'right' ? 'left' : 'right')}
+        oncollapse={() => (collapsed = !collapsed)}
+        onclose={() => (showAgent = false)}
+      />
+    </aside>
   {/if}
 </div>
 
 <style>
-  .shell { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr; height: 100%; }
-  .shell.with-agent { grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); }
-  header { grid-column: 1 / -1; }
+  .shell { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr; grid-template-areas: "head" "main"; height: 100%; }
+  .shell.with-agent { grid-template-areas: "head head" "main agent"; grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); }
+  .shell.with-agent.agent-left { grid-template-areas: "head head" "agent main"; grid-template-columns: minmax(360px, 42%) minmax(0, 1fr); }
+  .shell.with-agent.collapsed { grid-template-columns: minmax(0, 1fr) 36px; }
+  .shell.with-agent.agent-left.collapsed { grid-template-columns: 36px minmax(0, 1fr); }
+  header { grid-area: head; }
+  main { grid-area: main; }
+  .agent-pane { grid-area: agent; }
   .agent-pane { min-height: 0; min-width: 0; overflow: hidden; }
   .agent-pane[hidden] { display: none; }
   header {

@@ -36,6 +36,8 @@ fn main() {
         .manage(agent::Agents::default())
         .invoke_handler(tauri::generate_handler![
             project::open_project,
+            project::prefs_load,
+            project::prefs_save,
             agent::agent_start,
             agent::agent_write,
             agent::agent_resize,
