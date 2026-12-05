@@ -8,6 +8,8 @@
   import Tests from './views/Tests.svelte';
   import Source from './views/Source.svelte';
   import Cedar from './views/Cedar.svelte';
+  import Agent from './views/Agent.svelte';
+  import { desktop } from './lib/agent.svelte.js';
 
   const tabs = [
     ['model', 'Model'],
@@ -23,6 +25,7 @@
   let error = $state('');
   // Bumped on every reload so views refresh their own data.
   let version = $state(0);
+  let showAgent = $state(desktop);
 
   async function reload() {
     try {
@@ -45,7 +48,7 @@
   });
 </script>
 
-<div class="shell">
+<div class="shell" class:with-agent={showAgent}>
   <header>
     <div class="brand">
       <span class="logo">◉</span> Neutron <span class="muted">Studio</span>
@@ -55,6 +58,9 @@
         <button class:active={tab === id} onclick={() => go(id)}>{label}</button>
       {/each}
     </nav>
+    {#if desktop}
+      <button class:active={showAgent} onclick={() => (showAgent = !showAgent)}>Agent</button>
+    {/if}
     <div class="status">
       {#if project}
         {#if project.diagnostics.length}
@@ -88,10 +94,17 @@
       <Source {project} onsaved={reload} />
     {/if}
   </main>
+  {#if desktop}
+    <aside class="agent-pane" hidden={!showAgent}><Agent /></aside>
+  {/if}
 </div>
 
 <style>
-  .shell { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+  .shell { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr; height: 100%; }
+  .shell.with-agent { grid-template-columns: minmax(0, 1fr) minmax(420px, 42%); }
+  header { grid-column: 1 / -1; }
+  .agent-pane { min-height: 0; min-width: 0; }
+  .agent-pane[hidden] { display: none; }
   header {
     display: flex; align-items: center; gap: 24px;
     padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel);

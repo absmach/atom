@@ -2,6 +2,7 @@
   import { api, ent } from '../lib/api.js';
   import Trace from '../lib/Trace.svelte';
   import World from '../lib/World.svelte';
+  import { desktop, agent, ask, fixRequest } from '../lib/agent.svelte.js';
 
   let { project, version } = $props();
   let data = $state(null);
@@ -77,6 +78,12 @@
       <h2><span class="pill {cur.status}">{cur.status}</span> {cur.title}</h2>
       <p>{cur.message}</p>
       <div class="muted small mono">{cur.id}</div>
+      {#if desktop && (cur.status === 'refuted' || cur.status === 'unknown')}
+        <p>
+          <button disabled={!agent.id} onclick={() => ask(fixRequest(cur))}>Ask the agent to fix this</button>
+          {#if !agent.id}<span class="muted small">start Claude Code or Codex in the agent pane first</span>{/if}
+        </p>
+      {/if}
 
       {#if cur.counterexample}
         {@const cx = cur.counterexample}

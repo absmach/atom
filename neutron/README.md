@@ -173,6 +173,16 @@ command = "neutron"
 args = ["mcp", "/path/to/project"]
 ```
 
+## Desktop app
+
+`make desktop-run PROJECT=examples/projects` opens Studio as a desktop app
+(Tauri). Beside the proofs, an agent pane runs your own Claude Code or Codex
+in a terminal, in the project folder, with Neutron's MCP tools configured
+for that run only (nothing is written to their settings). Proofs re-run on
+every save, the agent's included, and a refuted check has an **Ask the agent
+to fix this** button that hands it the finding. `make bundle` builds
+installable packages. On Linux it needs WebKitGTK 4.1.
+
 ## Built-in properties
 
 | Property | Holds when |
@@ -203,7 +213,8 @@ entity Project in [Workspace] { ... };
 | `crates/neutron-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL and SMT generation, verification |
 | `crates/neutron-z3` | Z3 as the solver, compiled into the binary |
 | `crates/neutron-cli` | the `neutron` binary, the SQLite sandbox and the Studio server |
-| `apps/studio` | Studio UI (Svelte 5, Svelte Flow, elkjs) |
+| `apps/studio` | Studio UI (Svelte 5, Svelte Flow, elkjs, xterm.js for the agent pane) |
+| `apps/desktop` | the desktop app: Studio server in process, agent terminal (Tauri 2, portable-pty) |
 
 `cargo test --workspace` runs the tests; `cd apps/studio && pnpm dev` serves
 the UI with hot reload against a running `neutron studio`.

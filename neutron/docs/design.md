@@ -407,7 +407,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | U6 | **Matrix** and **explain playground** (principal, roles, agent cap, action, record; decision as a tree of sub-expression values) | P0 |
 | U7 | **Sandbox** panel: SQLite or Postgres, apply, seed, run as, parity status | P0 / P1 |
 | U8 | Live update when files change on disk, whether a person or an agent edited them | P0 |
-| U9 | One codebase in the browser (`neutron studio`) and as a desktop app | P0 / P1 |
+| U9 | One codebase in the browser (`neutron studio`) and as a desktop app (done: `apps/desktop`) | P0 / P1 |
 | U10 | Browser-only playground: compiler, solver and both databases running client-side | P2 |
 
 ### 3.8 Interfaces for agents and tools
@@ -800,8 +800,18 @@ still works on an internal table (the former TOML shape): `cedar_src` reads
 the Cedar schema's JSON form, annotations included, into it, and the built-in
 models are kept in that form.
 
+**Desktop app.** `apps/desktop` (Tauri 2) runs the Studio server in process
+on a free port of 127.0.0.1 and opens a window on it, so the browser and
+desktop builds are one UI. Its agent pane runs the developer's installed
+Claude Code or Codex in a pseudo-terminal in the project folder, with
+Neutron's MCP server passed for that run only (`--mcp-config`, `-c
+mcp_servers...`); the MCP server is the app's own binary (`neutron-studio
+mcp <dir>`). The terminal goes over Tauri IPC, which only the app's window
+may use, never over the HTTP API, so a browser tab on the Studio port cannot
+start processes. A refuted proof can be handed to the agent with one click.
+
 **Not in the prototype:** migrations diff, Postgres sandbox, cvc5, `new.`,
-presets, agents as callers, quantifiers, temporal windows, desktop shell.
+presets, agents as callers, quantifiers, temporal windows.
 
 ### 9.1 Cedar as the source language
 
