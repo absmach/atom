@@ -1,0 +1,13 @@
+fn main() {
+    // Only these commands are callable from the window, and only as the
+    // capability in capabilities/ allows.
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "agent_start",
+            "agent_write",
+            "agent_resize",
+            "agent_stop",
+        ]),
+    ))
+    .expect("tauri build");
+}

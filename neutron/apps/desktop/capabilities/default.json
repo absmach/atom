@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The Studio window, served by the in-process server on 127.0.0.1, may run the agent terminal.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*/*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-agent-start",
+    "allow-agent-write",
+    "allow-agent-resize",
+    "allow-agent-stop"
+  ]
+}
