@@ -4,12 +4,12 @@
 use crate::agent::{AgentEvent, AgentPane};
 use crate::graph::{GraphEvent, GraphView};
 use crate::source::SourceView;
+use crate::split::{HasSplit, PaneId, Split};
 use crate::sql::SqlView;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState},
-    resizable::{h_resizable, resizable_panel},
     theme::ActiveTheme as _,
     Selectable as _, Sizable as _,
 };
@@ -34,14 +34,6 @@ const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
     ),
 ];
 
-/// How the agent pane shows.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AgentView {
-    Hidden,
-    Strip,
-    Open,
-}
-
 pub struct Studio {
     workspace: Entity<Workspace>,
     tab: Tab,
@@ -50,7 +42,9 @@ pub struct Studio {
     cedar: Entity<EditorState>,
     sql: Entity<SqlView>,
     agent: Entity<AgentPane>,
-    agent_view: AgentView,
+    /// The agent pane is shown (open or folded); ✕ hides it.
+    agent_shown: bool,
+    split: Split,
     _subs: Vec<Subscription>,
 }
 
@@ -63,10 +57,8 @@ impl Studio {
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.subscribe(&agent, |this, _, ev: &AgentEvent, cx| {
-                this.agent_view = match ev {
-                    AgentEvent::Close => AgentView::Hidden,
-                    AgentEvent::Collapse => AgentView::Strip,
-                };
+                let AgentEvent::Close = ev;
+                this.agent_shown = false;
                 cx.notify();
             }),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
@@ -86,7 +78,8 @@ impl Studio {
             cedar,
             sql,
             agent,
-            agent_view: AgentView::Open,
+            agent_shown: true,
+            split: Split::default(),
             _subs: subs,
         };
         s.update_cedar(window, cx);
@@ -160,10 +153,11 @@ impl Studio {
             .child(div().font_weight(FontWeight::BOLD).child("◉ Neutron Studio"))
             .child(nav)
             .child(div().flex_1())
-            .when(self.agent_view == AgentView::Hidden, |d| {
+            .when(!self.agent_shown, |d| {
                 d.child(Button::new("agent").ghost().small().label("Agent").on_click(cx.listener(
                     |this, _, _, cx| {
-                        this.agent_view = AgentView::Open;
+                        this.agent_shown = true;
+                        this.split.set_collapsed(PaneId::Agent, false);
                         cx.notify();
                     },
                 )))
@@ -174,26 +168,38 @@ impl Studio {
     }
 }
 
+impl HasSplit for Studio {
+    fn split(&mut self) -> &mut Split {
+        &mut self.split
+    }
+}
+
 impl Render for Studio {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let body = match self.tab {
-            Tab::Design => h_resizable("design")
-                .child(resizable_panel().size(px(620.)).child(self.source.clone()))
-                .child(resizable_panel().child(self.graph.clone()))
-                .into_any_element(),
-            Tab::Cedar => div()
-                .size_full()
-                .p_2()
-                .child(Editor::new(&self.cedar).h_full())
-                .into_any_element(),
-            Tab::Sql => self.sql.clone().into_any_element(),
-            _ => div()
-                .p_4()
-                .text_color(theme.muted_foreground)
-                .child("Not ported to the native app yet.")
-                .into_any_element(),
+        let main = |label: &'static str, el: AnyElement| (PaneId::Main, label, el);
+        let mut panes = match self.tab {
+            Tab::Design => vec![
+                (PaneId::Source, "Source", self.source.clone().into_any_element()),
+                (PaneId::Graph, "Model", self.graph.clone().into_any_element()),
+            ],
+            Tab::Cedar => vec![main(
+                "Cedar",
+                div().size_full().p_2().child(Editor::new(&self.cedar).h_full()).into_any_element(),
+            )],
+            Tab::Sql => vec![main("SQL", self.sql.clone().into_any_element())],
+            _ => vec![main(
+                "View",
+                div()
+                    .p_4()
+                    .text_color(theme.muted_foreground)
+                    .child("Not ported to the native app yet.")
+                    .into_any_element(),
+            )],
         };
+        if self.agent_shown {
+            panes.push((PaneId::Agent, "Agent", self.agent.clone().into_any_element()));
+        }
         div()
             .size_full()
             .flex()
@@ -201,42 +207,6 @@ impl Render for Studio {
             .bg(theme.background)
             .text_color(theme.foreground)
             .child(self.header(cx))
-            .child(div().flex_1().min_h_0().child(match self.agent_view {
-                AgentView::Open => h_resizable("main")
-                    .child(resizable_panel().child(body))
-                    .child(resizable_panel().size(px(520.)).child(self.agent.clone()))
-                    .into_any_element(),
-                AgentView::Strip => div()
-                    .size_full()
-                    .flex()
-                    .child(div().flex_1().min_w_0().child(body))
-                    .child(
-                        div()
-                            .w(px(34.))
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap_2()
-                            .py_2()
-                            .border_l_1()
-                            .border_color(theme.border)
-                            .bg(theme.sidebar)
-                            .child(Button::new("expand").ghost().small().label("«").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.agent_view = AgentView::Open;
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(if self.agent.read(cx).running() { "●" } else { "○" }),
-                            ),
-                    )
-                    .into_any_element(),
-                AgentView::Hidden => body,
-            }))
+            .child(div().flex_1().min_h_0().child(self.split.render(panes, cx)))
     }
 }

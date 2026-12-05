@@ -20,8 +20,6 @@ const AGENTS: [(&str, &str); 2] = [("Claude Code", "claude"), ("Codex", "codex")
 pub enum AgentEvent {
     /// Close the pane.
     Close,
-    /// Fold the pane to a strip.
-    Collapse,
 }
 
 impl EventEmitter<AgentEvent> for AgentPane {}
@@ -99,10 +97,6 @@ impl AgentPane {
         }
     }
 
-    pub fn running(&self) -> bool {
-        self.terminal.is_some()
-    }
-
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let label = self.kind.read(cx).selected_value().cloned().unwrap_or_default();
         let kind = AGENTS.iter().find(|(l, _)| *l == label.as_ref()).map_or("claude", |a| a.1);
@@ -170,9 +164,6 @@ impl Render for AgentPane {
                         ))
                     })
                     .child(div().flex_1())
-                    .child(Button::new("collapse").ghost().small().label("»").on_click(
-                        cx.listener(|_, _, _, cx| cx.emit(AgentEvent::Collapse)),
-                    ))
                     .child(Button::new("close").danger().small().label("✕").on_click(
                         cx.listener(|this, _, _, cx| {
                             this.stop(cx);

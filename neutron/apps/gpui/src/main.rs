@@ -7,6 +7,7 @@ mod graph;
 mod layout;
 mod sandbox;
 mod source;
+mod split;
 mod sql;
 mod studio;
 mod terminal;
