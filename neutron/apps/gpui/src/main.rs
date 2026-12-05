@@ -2,6 +2,7 @@
 //! (default: the current folder); `neutron-gpui mcp [project]` is Neutron's
 //! MCP server, so agents started from the app need nothing else installed.
 
+mod source;
 mod studio;
 mod workspace;
 
@@ -27,6 +28,7 @@ fn main() {
         .run(move |cx| {
         gpui_kit::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
+        source::init(cx);
         let workspace = cx.new(|cx| workspace::Workspace::new(dir, cx));
         let title = format!("Neutron Studio · {}", workspace.read(cx).dir.display());
         let options = WindowOptions {

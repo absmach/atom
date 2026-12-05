@@ -1,6 +1,7 @@
 //! The window: a header with the views, grouped as input (Source & model),
 //! generated output (Cedar, SQL) and checks (proofs, matrix, tests).
 
+use crate::source::SourceView;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -32,12 +33,14 @@ const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
 pub struct Studio {
     workspace: Entity<Workspace>,
     tab: Tab,
+    source: Entity<SourceView>,
     cedar: Entity<EditorState>,
     _subs: Vec<Subscription>,
 }
 
 impl Studio {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let source = cx.new(|cx| SourceView::new(workspace.clone(), window, cx));
         let cedar = cx.new(|cx| EditorState::new(window, cx));
         let subs = vec![
             cx.observe_in(&workspace, window, |this, _, window, cx| {
@@ -48,6 +51,7 @@ impl Studio {
         let mut s = Self {
             workspace,
             tab: Tab::Design,
+            source,
             cedar,
             _subs: subs,
         };
@@ -132,6 +136,7 @@ impl Render for Studio {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let body = match self.tab {
+            Tab::Design => self.source.clone().into_any_element(),
             Tab::Cedar => div()
                 .size_full()
                 .p_2()
