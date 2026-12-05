@@ -1,8 +1,8 @@
-//! Neutron core: schema compiler, access policy IR and its three backends
+//! Neutron core: schema compiler, Cedar access rules, the policy IR and its backends
 //! (evaluator, SQL, SMT), plus the verification built on them.
 
 pub mod cases;
-pub mod cel;
+pub mod cedar;
 pub mod diag;
 pub mod eval;
 pub mod policy;

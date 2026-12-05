@@ -7,7 +7,7 @@
 //! `:now`, and `:role_<name>` when roles are not folded in. Tenant membership
 //! is checked when the request starts, before any query runs.
 
-use crate::cel::Op;
+use crate::policy::Op;
 use crate::policy::{Pred, Target, Term};
 use crate::schema::{FieldType, Lit, Model, Scalar, Schema, Scope};
 use serde::{Deserialize, Serialize};

@@ -6,7 +6,7 @@ name   = "viewers never delete projects they do not own"
 model  = "Project"
 action = "delete"
 as     = "viewer"
-when   = "caller != owner"
+when   = 'resource.owner != principal'
 
 [[never]]
 name   = "members without a role never see budgets"
@@ -14,17 +14,17 @@ model  = "Project"
 action = "read"
 field  = "budget"
 as     = "member"
-when   = "caller != owner"
+when   = 'resource.owner != principal'
 
 [[always]]
 name   = "archived projects change only through admins"
 model  = "Project"
 action = "update"
-needs  = "status != 'archived' || has_role('admin')"
+needs  = 'resource.status != "archived" || principal in resource.workspace.admin'
 
 [[never]]
 name   = "viewers only change tasks they own or are assigned"
 model  = "Task"
 action = "update"
 as     = "viewer"
-when   = "caller != project.owner && caller != assignee"
+when   = 'resource.project.owner != principal && !(resource has assignee && resource.assignee == principal)'

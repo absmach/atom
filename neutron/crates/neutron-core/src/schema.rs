@@ -3,6 +3,7 @@
 //! The IR is the single model of the application: every generator (SQL, SMT,
 //! evaluator, Studio) reads only this.
 
+use crate::cedar::{self, CedarText};
 use crate::diag::{closest, Diagnostic};
 use crate::policy::{self, Access, RawRule};
 use indexmap::IndexMap;
@@ -21,6 +22,8 @@ pub struct Schema {
     /// Role inheritance: `admin = ["editor"]` means admin also holds editor.
     pub role_includes: BTreeMap<String, Vec<String>>,
     pub models: IndexMap<String, Model>,
+    /// The generated Cedar schema and policies.
+    pub cedar: CedarText,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -274,7 +277,7 @@ pub fn compile(sources: &[Source]) -> Compiled {
         };
     }
     let mut schema = r.finish();
-    let diagnostics = policy::compile_rules(&mut schema);
+    let diagnostics = cedar::compile_rules(&mut schema);
     Compiled {
         schema: diagnostics.is_empty().then_some(schema),
         diagnostics,
@@ -1093,6 +1096,7 @@ impl Resolver {
             roles: self.roles,
             role_includes: self.role_includes,
             models: self.models,
+            cedar: CedarText::default(),
         }
     }
 }

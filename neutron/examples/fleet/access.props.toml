@@ -8,11 +8,11 @@ as     = "member"
 name   = "only a device writes its own readings"
 model  = "Reading"
 action = "create"
-needs  = "caller.kind == 'device' && caller == device"
+needs  = 'principal is Device && principal == resource.device'
 
 [[never]]
 name   = "viewers never reopen closed alerts"
 model  = "Alert"
 action = "update"
 as     = "viewer"
-when   = "state == 'closed'"
+when   = 'resource.state == "closed"'

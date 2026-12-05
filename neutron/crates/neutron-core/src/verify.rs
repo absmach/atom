@@ -2,6 +2,7 @@
 //! matrix and semantic diff. Each check is one SMT query; every refutation is
 //! decoded into records and replayed through the evaluator.
 
+use crate::cedar::{CedarDecision, Engine};
 use crate::diag::Diagnostic;
 use crate::eval::{Decision, Evaluator, Request, World};
 use crate::policy::{self, fold, Action, FieldAction, Pred, Target};
@@ -42,6 +43,8 @@ pub struct Counterexample {
     pub steps: Vec<Replay>,
     /// True when the evaluator reaches the same decisions as the solver.
     pub replay_agrees: bool,
+    /// True when Cedar's authorizer reaches the same decisions as the solver.
+    pub cedar_agrees: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -49,6 +52,8 @@ pub struct Replay {
     pub label: String,
     pub expected: bool,
     pub decision: Decision,
+    /// The same request decided by Cedar's authorizer.
+    pub cedar: Option<CedarDecision>,
 }
 
 /// A decision the solver claims holds in its model; checked by replay.
@@ -148,17 +153,25 @@ impl<'a> Verifier<'a> {
                 Target::Action(a) => ev.decide(&rec.model, *a, rec.id),
                 Target::Field(f, fa) => ev.decide_field(&rec.model, f, *fa, rec.id),
             };
+            let cedar = Engine::new(schema)
+                .ok()
+                .map(|e| e.decide(schema, world, req, rec, &c.target));
             steps.push(Replay {
                 label: c.label.clone(),
                 expected: c.expect,
                 decision,
+                cedar,
             });
         }
         let replay_agrees = steps.iter().all(|s| s.decision.allowed == s.expected);
+        let cedar_agrees = steps
+            .iter()
+            .all(|s| s.cedar.as_ref().is_some_and(|c| c.allowed == s.expected));
         Counterexample {
             decoded,
             steps,
             replay_agrees,
+            cedar_agrees,
         }
     }
 
@@ -714,7 +727,7 @@ fn prop(schema: &Schema, kind: &str, raw: RawProp) -> Result<Prop, Diagnostic> {
         }
     };
     if !schema.models.contains_key(&raw.model) {
-        policy::check_expr(schema, &raw.model, "true")?;
+        crate::cedar::check_expr(schema, &raw.model, "true")?;
     }
     let roles = match raw.as_role.as_deref() {
         None => None,
@@ -727,12 +740,12 @@ fn prop(schema: &Schema, kind: &str, raw: RawProp) -> Result<Prop, Diagnostic> {
     let when = raw
         .when
         .as_deref()
-        .map(|w| policy::check_expr(schema, &raw.model, w))
+        .map(|w| crate::cedar::check_expr(schema, &raw.model, w))
         .transpose()?;
     let needs = raw
         .needs
         .as_deref()
-        .map(|n| policy::check_expr(schema, &raw.model, n))
+        .map(|n| crate::cedar::check_expr(schema, &raw.model, n))
         .transpose()?;
     if kind == "always" && needs.is_none() {
         return Err(Diagnostic::new(

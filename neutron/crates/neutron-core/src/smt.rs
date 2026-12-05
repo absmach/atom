@@ -7,8 +7,8 @@
 //! per literal. The result is quantifier-free linear integer arithmetic with
 //! booleans, which solvers decide completely.
 
-use crate::cel::Op;
 use crate::eval::{principal_model, Ent, Record, Request, Val, World};
+use crate::policy::Op;
 use crate::policy::{FieldAction, Pred, Target, Term};
 use crate::schema::{FieldType, Lit, Model, PrincipalKind, Scalar, Schema, Scope};
 use serde::Serialize;

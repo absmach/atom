@@ -14,8 +14,8 @@ name = { type = "text", length = [1, 80] }
 plan = { enum = ["free", "team", "enterprise"], default = "free" }
 
 [model.Workspace.access]
-read   = "has_role('viewer')"
-update = "has_role('admin')"
+read   = 'principal in resource.viewer'
+update = 'principal in resource.admin'
 
 [model.Project]
 indexes = [["status"]]
@@ -29,17 +29,17 @@ status    = { enum = ["draft", "active", "archived"], default = "draft" }
 budget    = "money?"
 
 [model.Project.access]
-read   = "has_role('viewer') || caller in members || caller == owner"
-create = "has_role('editor')"
-update = "has_role('editor') || caller == owner"
-delete = "has_role('admin') || caller == owner"
+read   = 'principal in resource.workspace.viewer || resource.members.contains(principal) || resource.owner == principal'
+create = 'principal in resource.workspace.editor'
+update = 'principal in resource.workspace.editor || resource.owner == principal'
+delete = 'principal in resource.workspace.admin || resource.owner == principal'
 
 [model.Project.access.deny]
-update = "status == 'archived' && !has_role('admin')"
+update = 'resource.status == "archived" && !(principal in resource.workspace.admin)'
 
 [model.Project.access.fields.budget]
-read   = "has_role('admin') || caller == owner"
-update = "has_role('admin')"
+read   = 'principal in resource.workspace.admin || resource.owner == principal'
+update = 'principal in resource.workspace.admin'
 
 [model.ProjectMember.fields]
 project = "Project"
@@ -53,7 +53,7 @@ done     = { type = "bool", default = false }
 due      = "timestamp?"
 
 [model.Task.access]
-read   = "has_role('viewer') || caller in project.members || caller == project.owner"
-create = "has_role('editor') || caller in project.members"
-update = "has_role('editor') || caller == assignee || caller == project.owner"
-delete = "has_role('editor') || caller == project.owner"
+read   = 'principal in resource.workspace.viewer || resource.project.members.contains(principal) || resource.project.owner == principal'
+create = 'principal in resource.workspace.editor || resource.project.members.contains(principal)'
+update = 'principal in resource.workspace.editor || (resource has assignee && resource.assignee == principal) || resource.project.owner == principal'
+delete = 'principal in resource.workspace.editor || resource.project.owner == principal'

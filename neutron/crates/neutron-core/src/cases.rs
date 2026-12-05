@@ -1,9 +1,10 @@
 //! Concrete test cases (`access.tests.toml`): fixtures and expected
 //! decisions.
 
+use crate::cedar::{CedarDecision, Engine};
 use crate::diag::Diagnostic;
 use crate::eval::{parse_principal, Decision, Ent, Evaluator, Record, Request, Val, World};
-use crate::policy::{Action, FieldAction};
+use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{FieldType, Schema, Scope};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -31,7 +32,11 @@ pub struct Suite {
 #[derive(Clone, Debug, Serialize)]
 pub struct CaseResult {
     pub case: Case,
+    /// The policy IR's decision, with a trace: what the proofs are about.
     pub decision: Decision,
+    /// Cedar's decision: what the runtime does.
+    pub cedar: CedarDecision,
+    /// Both agree with `expect`.
     pub passed: bool,
 }
 
@@ -216,8 +221,18 @@ pub fn request(
     })
 }
 
-/// Run every case through the evaluator.
+/// What a case asks about.
+pub fn target(c: &Case) -> Target {
+    match (&c.field, c.action) {
+        (Some(f), Action::Read) => Target::Field(f.clone(), FieldAction::Read),
+        (Some(f), _) => Target::Field(f.clone(), FieldAction::Update),
+        (None, a) => Target::Action(a),
+    }
+}
+
+/// Run every case through the evaluator and through Cedar.
 pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
+    let engine = Engine::new(schema);
     suite
         .cases
         .iter()
@@ -239,10 +254,24 @@ pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
                 (Some(f), _) => ev.decide_field(&c.model, f, FieldAction::Update, c.id),
                 (None, a) => ev.decide(&c.model, a, c.id),
             };
+            let ent = Ent {
+                model: c.model.clone(),
+                id: c.id,
+            };
+            let cedar = match &engine {
+                Ok(e) => e.decide(schema, &suite.world, &req, &ent, &target(c)),
+                Err(err) => CedarDecision {
+                    allowed: false,
+                    reasons: vec![],
+                    errors: vec![err.clone()],
+                    reached_cedar: false,
+                },
+            };
             CaseResult {
-                passed: decision.allowed == c.expect,
+                passed: decision.allowed == c.expect && cedar.allowed == c.expect,
                 case: c.clone(),
                 decision,
+                cedar,
             }
         })
         .collect()

@@ -51,6 +51,7 @@ fn projects_example_finds_the_escalations() {
     for f in &fs {
         assert_ne!(f.status, Status::Unknown, "{}", f.id);
         if let Some(cx) = &f.counterexample {
+            assert!(cx.cedar_agrees, "{}", f.title);
             assert!(cx.replay_agrees, "replay disagrees for {}", f.id);
         }
     }
@@ -83,7 +84,7 @@ fn diff_reports_exactly_the_changes() {
     assert!(fs
         .iter()
         .filter_map(|f| f.counterexample.as_ref())
-        .all(|c| c.replay_agrees));
+        .all(|c| c.replay_agrees && c.cedar_agrees));
 }
 
 #[test]
@@ -113,10 +114,11 @@ fn schema(text: &str) -> neutron_core::Schema {
     c.schema.unwrap()
 }
 
-/// A comparison that reads an unset field is false, and `!` does not turn it
-/// into a grant: the solver must agree with the evaluator on that.
+/// Cedar makes rules check optional fields with `has` before reading them;
+/// the solver, the evaluator and Cedar must agree on what a negated guard
+/// grants when the field is unset.
 #[test]
-fn unset_fields_never_grant_through_negation() {
+fn negated_has_guards_agree_across_backends() {
     let s = schema(
         r#"
         tenant = "Org"
@@ -127,7 +129,7 @@ fn unset_fields_never_grant_through_negation() {
         org = "Org"
         level = "int?"
         [model.Doc.access]
-        read = "!(level > 3)"
+        read = '!(resource has level && resource.level > 3)'
     "#,
     );
     let props = parse_props(
@@ -138,17 +140,18 @@ fn unset_fields_never_grant_through_negation() {
         name = "reading needs a level"
         model = "Doc"
         action = "read"
-        needs = "has(level)"
+        needs = "resource has level"
     "#,
     )
     .unwrap();
     let z3 = Z3::default();
     let fs = Verifier::new(&s, &z3).properties(&props);
-    // An unset level makes `level > 3` false, so `!(level > 3)` is true:
+    // An unset level makes the guard false, so its negation is true:
     // reading does NOT need a level. The counterexample must show it unset.
     assert_eq!(fs[0].status, Status::Refuted);
     let cx = fs[0].counterexample.as_ref().unwrap();
     assert!(cx.replay_agrees);
+    assert!(cx.cedar_agrees);
 }
 
 #[test]
@@ -167,7 +170,7 @@ fn tenant_references_stay_in_the_tenant() {
         org = "Org"
         folder = "Folder"
         [model.File.access]
-        read = "has_role('admin')"
+        read = "principal in resource.org.admin"
     "#,
     );
     let props = parse_props(
@@ -178,7 +181,7 @@ fn tenant_references_stay_in_the_tenant() {
         name = "a readable file's folder is in the caller's tenant"
         model = "File"
         action = "read"
-        needs = "folder.org == org"
+        needs = "resource.folder.org == resource.org"
     "#,
     )
     .unwrap();

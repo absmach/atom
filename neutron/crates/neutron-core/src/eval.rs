@@ -2,7 +2,7 @@
 //! records why, step by step. Counterexamples from the solver are replayed
 //! here, and the SQL sandbox is compared against it.
 
-use crate::cel::Op;
+use crate::policy::Op;
 use crate::policy::{Action, FieldAction, Path, Pred, Rule, Term};
 use crate::schema::{FieldType, Lit, Model, PrincipalKind, Schema, Scope};
 use serde::{Deserialize, Serialize};
