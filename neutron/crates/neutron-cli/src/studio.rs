@@ -145,6 +145,7 @@ pub async fn bind(dir: PathBuf, port: u16, ui: PathBuf) -> Result<Server> {
         .route("/prove", post(prove))
         .route("/matrix", post(matrix))
         .route("/sql", get(get_sql))
+        .route("/migrate", post(migrate))
         .route("/tests", post(tests))
         .route("/explain", post(explain))
         .route("/query", post(query))
@@ -217,15 +218,17 @@ struct FileBody {
 
 async fn put_file(State(app): State<App>, Json(b): Json<FileBody>) -> ApiResult {
     let rel = Path::new(&b.name);
-    let safe = rel
-        .extension()
-        .is_some_and(|e| e == "toml" || e == "cedar" || e == "cedarschema")
+    let migration = rel.starts_with("migrations") && rel.extension().is_some_and(|e| e == "sql");
+    let safe = (migration
+        || rel
+            .extension()
+            .is_some_and(|e| e == "toml" || e == "cedar" || e == "cedarschema"))
         && rel
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)));
     if !safe {
         return Err(anyhow::anyhow!(
-            "only .cedarschema, .cedar and .toml files inside the project can be written"
+            "only .cedarschema, .cedar and .toml files, and .sql files under migrations/, can be written"
         )
         .into());
     }
@@ -297,7 +300,8 @@ async fn get_sql(State(app): State<App>, Query(q): Query<SqlParams>) -> ApiResul
                 }));
             }
         }
-        Ok(json!({ "ddl": sql::ddl(s, d), "filters": filters }))
+        let migrations = crate::migrations::load(&p.root, s, d)?;
+        Ok(json!({ "ddl": sql::ddl(s, d), "filters": filters, "migrations": migrations }))
     })
     .await
 }
@@ -310,7 +314,8 @@ async fn tests(State(app): State<App>) -> ApiResult {
             return Ok(json!({ "results": [], "sql": [] }));
         };
         let results = cases::run(s, suite);
-        let sb = Sandbox::new(s)?;
+        let (ddl, _) = crate::migrations::tables_sql(&p.root, s, Dialect::Sqlite)?;
+        let sb = Sandbox::with_tables(&ddl)?;
         sb.load(s, suite)?;
         let sqlr = sb.run(s, suite)?;
         Ok(json!({ "results": results, "sql": sqlr, "world": suite.world }))
@@ -331,6 +336,25 @@ async fn explain(State(app): State<App>, Json(b): Json<crate::explain::Ask>) -> 
 }
 
 #[derive(Deserialize)]
+struct MigrateBody {
+    dialect: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// Write the pending table changes as the next migration file.
+async fn migrate(State(app): State<App>, Json(b): Json<MigrateBody>) -> ApiResult {
+    blocking(move || {
+        let p = load(&app)?;
+        let s = schema(&p)?;
+        let d = Dialect::parse(&b.dialect).context("dialect is postgres or sqlite")?;
+        let m = crate::migrations::load(&p.root, s, d)?;
+        Ok(json!({ "wrote": m.write(&p.root, s, &b.name)? }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
 struct QueryBody {
     sql: String,
 }
@@ -339,7 +363,8 @@ async fn query(State(app): State<App>, Json(b): Json<QueryBody>) -> ApiResult {
     blocking(move || {
         let p = load(&app)?;
         let s = schema(&p)?;
-        let sb = Sandbox::new(s)?;
+        let (ddl, _) = crate::migrations::tables_sql(&p.root, s, Dialect::Sqlite)?;
+        let sb = Sandbox::with_tables(&ddl)?;
         if let Some(suite) = &p.suite {
             sb.load(s, suite)?;
         }

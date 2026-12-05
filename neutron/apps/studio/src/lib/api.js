@@ -17,7 +17,8 @@ export const api = {
   sql: (dialect, as) => call('GET', `/sql?dialect=${dialect}&as=${encodeURIComponent(as ?? '')}`),
   tests: () => call('POST', '/tests'),
   explain: (body) => call('POST', '/explain', body),
-  query: (sql) => call('POST', '/query', { sql })
+  query: (sql) => call('POST', '/query', { sql }),
+  migrate: (dialect, name) => call('POST', '/migrate', { dialect, name })
 };
 
 /** Calls `fn` whenever a project file changes on disk. */
