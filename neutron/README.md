@@ -28,16 +28,71 @@ diagram and the boundary are in
 
 Status: prototype. The design is in [docs/design.md](docs/design.md).
 
-## Quick start
+## Getting started
+
+You need Rust 1.88 or later, Node.js with pnpm, a C++ compiler and CMake (the
+first build compiles Z3 from source, which takes a few minutes), and for the
+desktop app the Tauri system libraries (on Linux, WebKitGTK 4.1; see
+[Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/)). Docker is
+only needed for `neutron test --pg`; Claude Code or Codex only for the agent
+pane.
 
 ```sh
-make build     # the neutron CLI, the Studio UI and the desktop app; first build compiles Z3
-make run       # build, then open Neutron Studio (desktop) on examples/projects
-make install   # build, then install neutron and neutron-studio into ~/.local/bin
-make clean     # remove build outputs, caches and temporary files
+git clone https://github.com/absmach/neutron.git
+cd neutron
+make install    # build in release mode and install into ~/.local
 ```
 
-`make run PROJECT=examples/fleet` opens another project.
+`make install` puts `neutron` (the CLI) and `neutron-studio` (the desktop
+app) in `~/.local/bin`, and the Studio UI and the Claude Code plugin in
+`~/.local/share/neutron`. Make sure `~/.local/bin` is on your PATH (it says so
+if it is not), then:
+
+```sh
+neutron-studio examples/projects     # open an example in Studio
+neutron prove examples/projects      # or prove it from the command line
+```
+
+In Studio, **Open…** opens another project folder, and the **Agent** pane
+runs Claude Code or Codex beside the proofs.
+
+### With your coding agent
+
+Studio's Agent pane sets this up for each run. To use Neutron from Claude
+Code or Codex on their own, after `make install`:
+
+```sh
+# Claude Code: the plugin brings the neutron-cedar skill and the MCP tools
+claude plugin marketplace add absmach/neutron   # or the path of your clone
+claude plugin install neutron@neutron
+```
+
+Inside Claude Code, `/plugin install neutron --marketplace absmach/neutron`
+does both. The skill teaches the agent the Cedar format and annotations and
+the check, prove, fix loop; ask it, for example, to "add a Comment model to
+this Neutron project with access rules, and prove them".
+
+```sh
+# Codex: the skill, and the MCP server in ~/.codex/config.toml
+mkdir -p ~/.codex/skills && cp -r plugin/skills/neutron-cedar ~/.codex/skills/
+codex mcp add neutron -- neutron mcp .
+```
+
+More in [Agents (MCP)](#agents-mcp) and [Claude Code plugin](#claude-code-plugin).
+
+### From the clone
+
+To work from the clone instead of installing:
+
+```sh
+make run                              # build, then open Studio on examples/projects
+make run PROJECT=examples/fleet       # another project
+make build                            # build only
+make uninstall                        # remove what make install added
+make clean                            # remove build outputs, caches and temporary files
+```
+
+`make install PREFIX=/usr/local` installs somewhere else.
 
 ## A project
 
@@ -203,9 +258,8 @@ every save, the agent's included, and a refuted check has an **Ask the agent
 to fix this** button that hands it the finding. `make bundle` builds
 installable packages. On Linux it needs WebKitGTK 4.1.
 
-`make install` also puts the plugin in `~/.local/share/neutron/plugin`.
-`make install PREFIX=/usr/local` installs elsewhere; `make uninstall` removes
-it. `make run` and `make install` build in release mode.
+`make install` and `make run` are described in
+[Getting started](#getting-started).
 
 ## Built-in properties
 
