@@ -5,6 +5,7 @@
 mod agent;
 mod graph;
 mod layout;
+mod sandbox;
 mod source;
 mod sql;
 mod studio;
@@ -34,6 +35,7 @@ fn main() {
         gpui_kit::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
         source::init(cx);
+        sandbox::init(cx);
         let workspace = cx.new(|cx| workspace::Workspace::new(dir, cx));
         let title = format!("Neutron Studio · {}", workspace.read(cx).dir.display());
         let options = WindowOptions {

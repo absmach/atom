@@ -1,6 +1,7 @@
 //! SQL: the migrations, which are yours to edit, and the row filters, which
 //! stay generated from the policies as proved.
 
+use crate::sandbox::{self, SandboxView};
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -84,6 +85,7 @@ pub struct SqlView {
     editor: Entity<EditorState>,
     name: Entity<InputState>,
     note: SharedString,
+    sandbox: Entity<SandboxView>,
     _subs: Vec<Subscription>,
 }
 
@@ -92,6 +94,7 @@ impl SqlView {
         let roles = cx.new(|cx| SelectState::new(vec![SharedString::from(NO_ROLE)], Some(IndexPath::new(0)), window, cx));
         let editor = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("what it does"));
+        let sandbox = cx.new(|cx| SandboxView::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.observe_in(&workspace, window, |this, _, window, cx| this.refresh(window, cx)),
             cx.subscribe_in(&roles, window, |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
@@ -117,6 +120,7 @@ impl SqlView {
             editor,
             name,
             note: "".into(),
+            sandbox,
             _subs: subs,
         };
         v.refresh(window, cx);
@@ -315,6 +319,7 @@ impl SqlView {
     fn filters_panel(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let mono = theme.mono_font_family.clone();
+        let tryable = self.dialect == Dialect::Sqlite && self.role.is_some();
         div()
             .id("filters")
             .size_full()
@@ -331,7 +336,13 @@ impl SqlView {
                     .child(div().font_weight(FontWeight::BOLD).child("Row filters"))
                     .child(div().text_xs().text_color(theme.muted_foreground).child("generated from the policies, as proved; not editable")),
             )
-            .children(d.filters.iter().map(|f| {
+            .when(!tryable, |el| {
+                el.child(div().text_xs().text_color(theme.muted_foreground).child(
+                    "Pick SQLite and a role to try a filter in the sandbox.",
+                ))
+            })
+            .children(d.filters.iter().enumerate().map(|(i, f)| {
+                let sample = sandbox::sample(&f.model, &f.target, &f.sql);
                 div()
                     .p_2()
                     .rounded_md()
@@ -346,7 +357,18 @@ impl SqlView {
                             .gap_2()
                             .text_sm()
                             .child(div().font_weight(FontWeight::BOLD).child(f.model.clone()))
-                            .child(div().font_family(mono.clone()).child(f.target.clone())),
+                            .child(div().font_family(mono.clone()).child(f.target.clone()))
+                            .child(div().flex_1())
+                            .when(tryable, |el| {
+                                el.child(
+                                    Button::new(("try", i)).ghost().xsmall().label("try in sandbox").on_click(
+                                        cx.listener(move |this, _, window, cx| {
+                                            let q = sample.clone();
+                                            this.sandbox.update(cx, |s, cx| s.set_query(q, window, cx));
+                                        }),
+                                    ),
+                                )
+                            }),
                     )
                     .child(div().font_family(mono.clone()).text_xs().child(f.sql.clone()))
             }))
@@ -382,6 +404,19 @@ impl Render for SqlView {
                 .child(div().flex_1().min_w_0().child(self.filters_panel(d, cx)))
                 .into_any_element(),
         };
-        div().size_full().flex().flex_col().child(bar).child(body)
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar)
+            .child(body)
+            .child(
+                div()
+                    .h(px(320.))
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(self.sandbox.clone()),
+            )
     }
 }
