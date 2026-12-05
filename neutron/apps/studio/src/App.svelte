@@ -95,15 +95,15 @@
     {/if}
   </main>
   {#if desktop}
-    <aside class="agent-pane" hidden={!showAgent}><Agent /></aside>
+    <aside class="agent-pane" hidden={!showAgent}><Agent onclose={() => (showAgent = false)} /></aside>
   {/if}
 </div>
 
 <style>
   .shell { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr; height: 100%; }
-  .shell.with-agent { grid-template-columns: minmax(0, 1fr) minmax(420px, 42%); }
+  .shell.with-agent { grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); }
   header { grid-column: 1 / -1; }
-  .agent-pane { min-height: 0; min-width: 0; }
+  .agent-pane { min-height: 0; min-width: 0; overflow: hidden; }
   .agent-pane[hidden] { display: none; }
   header {
     display: flex; align-items: center; gap: 24px;

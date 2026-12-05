@@ -5,6 +5,12 @@
   import '@xterm/xterm/css/xterm.css';
   import { agent, listen, start, stop, write, resize } from '../lib/agent.svelte.js';
 
+  let { onclose } = $props();
+  const agents = [
+    ['claude', 'Claude Code'],
+    ['codex', 'Codex']
+  ];
+  let kind = $state('claude');
   let el;
   let term;
   let fit;
@@ -42,30 +48,48 @@
     };
   });
 
-  async function run(kind) {
+  async function run() {
     term.reset();
     fit.fit();
+    // Start at the bottom row, so the agent's prompt sits at the bottom of
+    // the pane, as in a chat, and its output scrolls up.
+    term.write('\r\n'.repeat(Math.max(term.rows - 1, 0)));
     await start(kind, term.cols, term.rows);
     term.focus();
+  }
+
+  async function close() {
+    if (agent.id) await stop();
+    onclose?.();
   }
 </script>
 
 <div class="agent">
   <div class="bar">
-    <b>Agent</b>
-    <button class:active={agent.kind === 'claude' && agent.id} onclick={() => run('claude')}>Claude Code</button>
-    <button class:active={agent.kind === 'codex' && agent.id} onclick={() => run('codex')}>Codex</button>
-    {#if agent.id}<button onclick={stop}>Stop</button>{/if}
-    <span class="muted small">Neutron's tools are connected over MCP</span>
+    <select bind:value={kind} disabled={!!agent.id} aria-label="Agent">
+      {#each agents as [id, label]}<option value={id}>{label}</option>{/each}
+    </select>
+    {#if agent.id}
+      <span class="live">● running</span>
+    {:else}
+      <button class="start" onclick={run}>Start</button>
+    {/if}
+    <span class="muted small hint">Neutron's tools are connected over MCP</span>
+    <button class="close" onclick={close} title="Stop the agent and close">✕</button>
   </div>
   {#if agent.error}<div class="bad small err">{agent.error}</div>{/if}
   <div class="term" bind:this={el}></div>
 </div>
 
 <style>
-  .agent { display: grid; grid-template-rows: auto auto 1fr; height: 100%; border-left: 1px solid var(--line); background: var(--bg); }
+  .agent { display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; overflow: hidden; border-left: 1px solid var(--line); background: var(--bg); }
   .bar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  .bar button.active { border-color: var(--accent); color: var(--accent); }
+  select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  .start { background: var(--accent); border-color: var(--accent); color: #0f1115; font-weight: 600; }
+  .live { color: var(--ok); font-size: 12px; }
+  .hint { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .close { flex: none; background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 700; padding: 2px 10px; }
+  .close:hover { filter: brightness(1.1); }
   .err { padding: 6px 10px; }
-  .term { min-height: 0; padding: 6px; }
+  .term { min-height: 0; min-width: 0; overflow: hidden; padding: 6px; }
 </style>

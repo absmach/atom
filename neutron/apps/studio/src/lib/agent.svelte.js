@@ -1,5 +1,6 @@
 // The agent pane of the desktop app: one coding agent in a terminal, run by
-// the app (see apps/desktop). In a browser none of this is available.
+// the app (see apps/desktop). Outside the app (a plain browser tab) none of
+// this is available.
 
 export const desktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 

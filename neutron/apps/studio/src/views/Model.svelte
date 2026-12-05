@@ -1,5 +1,5 @@
 <script>
-  import { SvelteFlow, Background, Controls, MiniMap, MarkerType } from '@xyflow/svelte';
+  import { SvelteFlow, Background, Controls, MarkerType } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
   import ELK from 'elkjs/lib/elk.bundled.js';
   import ModelNode from '../lib/ModelNode.svelte';
@@ -101,6 +101,8 @@
         {edges}
         {nodeTypes}
         fitView
+        fitViewOptions={{ padding: 0.06, minZoom: 0.7, maxZoom: 1.2 }}
+        minZoom={0.2}
         colorMode="dark"
         nodesConnectable={false}
         onnodeclick={({ node }) => (selected = node.id)}
@@ -108,12 +110,11 @@
       >
         <Background />
         <Controls />
-        <MiniMap />
       </SvelteFlow>
       <label class="toggle"><input type="checkbox" bind:checked={showBuiltins} /> built-in and generated models</label>
-    </div>
-    <aside>
+    <aside class:open={sel}>
       {#if sel}
+        <button class="x" onclick={() => (selected = null)} title="Close">✕</button>
         <h2>{sel.name} <span class="muted">· {sel.origin}</span></h2>
         <div class="muted small">
           table <code>{sel.table}</code> ·
@@ -154,8 +155,8 @@
           {#each Object.entries(sel.skip) as [p, why]}<div class="small"><code>{p}</code>: {why}</div>{/each}
         {/if}
       {:else}
-        <h2>{Object.keys(schema.models).length} models</h2>
-        <p class="muted">
+        <h3 class="first">{Object.keys(schema.models).length} models</h3>
+        <p class="muted small">
           Tenant <code>{schema.tenant ?? 'none'}</code> · roles
           {#each schema.roles as r}<code class="role">{r}</code>{/each}
         </p>
@@ -165,16 +166,27 @@
             <div class="mono small">{r} → {inc.join(', ')}</div>
           {/each}
         {/if}
-        <p class="muted small">Click a model to see its fields and access rules. Dashed edges are columns the compiler added to keep records inside their tenant.</p>
+        <p class="muted small">Click a model for its fields and access rules. Dashed edges are tenant columns the compiler added.</p>
       {/if}
     </aside>
+    </div>
   </div>
 {/if}
 
 <style>
-  .wrap { display: grid; grid-template-columns: 1fr 380px; height: 100%; }
+  .wrap { height: 100%; }
   .canvas { position: relative; height: 100%; min-height: 400px; }
-  aside { border-left: 1px solid var(--line); padding: 16px; overflow: auto; background: var(--panel); }
+  /* A card over the diagram: a short summary, or the selected model. */
+  aside {
+    position: absolute; top: 10px; right: 10px; z-index: 5;
+    width: 260px; max-height: calc(100% - 20px); overflow: auto;
+    padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 6px 24px rgb(0 0 0 / .35);
+  }
+  aside.open { width: 380px; padding: 14px 16px; }
+  aside h2 { margin-top: 0; padding-right: 24px; }
+  .first { margin: 0 0 4px; }
+  .x { position: absolute; top: 8px; right: 8px; background: transparent; border: 0; color: var(--muted); }
   .toggle { position: absolute; top: 10px; left: 10px; font-size: 12px; color: var(--muted); background: var(--panel); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); }
   .small { font-size: 12px; }
   .role { margin-right: 4px; }
