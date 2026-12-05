@@ -756,7 +756,7 @@ counterexamples out, visible in Studio. Later milestones split and harden it.
 | Crate | Contains |
 |---|---|
 | `neutron-core` | diagnostics, Cedar front end (schema and policy files), resolver, prelude, Cedar generation, validation and translation, Policy IR, evaluator, Cedar authorizer, SQL generator, SMT encoder, properties, diff, matrix, cases. Pure: takes sources, returns results; a `Solver` trait abstracts the solver |
-| `neutron-z3` | `Solver` implemented with the `z3` crate, Z3 built from source (`bundled`), so no system install is needed |
+| `neutron-z3` | `Solver` implemented with the `z3` crate, linked to the system libz3; the `bundled` feature compiles Z3 in for a binary that needs no install |
 | `neutron-cli` | `neutron` binary: `check`, `sql`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar`, `mcp`; the Studio server (axum, server-sent events for live reload) the desktop app runs |
 | `apps/studio` | Vite + Svelte 5 + Svelte Flow + elkjs + xterm.js, built to static files the desktop app serves |
 | `apps/desktop` | Tauri 2 window over the Studio server, and the agent terminal (portable-pty) |

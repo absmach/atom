@@ -31,9 +31,8 @@ Status: prototype. The design is in [docs/design.md](docs/design.md).
 ## Getting started
 
 You need Rust (`rust-toolchain.toml` pins the version; rustup installs it),
-Z3 (Arch: `pacman -S z3`; Debian/Ubuntu: `apt install libz3-dev`; macOS:
-`brew install z3`) and a C compiler. Docker is only needed for `neutron test --pg`; Claude Code or Codex only for the agent
-pane.
+a C compiler and [Z3](#z3). Docker is only needed for `neutron test --pg`;
+Claude Code or Codex only for the agent pane.
 
 ```sh
 git clone https://github.com/absmach/neutron.git
@@ -47,6 +46,27 @@ neutron-studio examples/projects
 plugin in `~/.local/share/neutron`; it says so if
 `~/.local/bin` is not on your PATH. `neutron prove examples/projects` runs
 the same proofs from the command line.
+
+### Z3
+
+Neutron proves its checks with Z3 and links the Z3 library installed on your
+system, found through pkg-config:
+
+```sh
+sudo pacman -S z3                         # Arch
+sudo apt install libz3-dev pkg-config     # Debian, Ubuntu
+sudo dnf install z3-devel                 # Fedora
+brew install z3                           # macOS
+pkg-config --modversion z3                # check: prints the version
+```
+
+A build that stops with `unable to find library -lz3` has not found it.
+On macOS, when pkg-config does not know Z3, point the build at Homebrew's
+copy with `export Z3_LIBRARY_PATH_OVERRIDE="$(brew --prefix z3)/lib"`.
+
+To build without a Z3 install, `make install FEATURES=bundled` compiles Z3
+from source into the binaries; it needs CMake and a C++ compiler and takes
+several minutes.
 
 ### With your coding agent
 
@@ -85,8 +105,7 @@ make clean                            # remove build outputs, caches and tempora
 ```
 
 `make install PREFIX=/usr/local` installs somewhere else, and
-`make install FEATURES=bundled` compiles Z3 in, for a binary that runs
-without a Z3 install.
+`make install FEATURES=bundled` compiles Z3 in (see [Z3](#z3)).
 
 ## A project
 

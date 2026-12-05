@@ -13,4 +13,4 @@ z3 = "0.25"
 [features]
 # Compile Z3 from source and link it statically, for packages that must run
 # without a Z3 install. Without it, the system libz3 is linked (pkg-config).
-bundled = ["z3/bundled"]
+bundled = ["z3/vendored"]

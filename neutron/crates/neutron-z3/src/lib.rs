@@ -1,5 +1,5 @@
-//! Z3 as a Neutron solver. Z3 is compiled into the binary, so no system
-//! install is needed.
+//! Z3 as a Neutron solver: the system libz3, or Z3 compiled into the binary
+//! with the `bundled` feature.
 
 use neutron_core::smt::{SatResult, SmtVal, Solver};
 use std::collections::BTreeMap;
