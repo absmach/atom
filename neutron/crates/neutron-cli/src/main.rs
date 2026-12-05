@@ -107,6 +107,14 @@ enum Cmd {
         #[arg(long, default_value_t = 4321)]
         port: u16,
     },
+    /// Print the generated Cedar schema and policies.
+    Cedar {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Write `schema.cedarschema` and `policies.cedar` into this folder.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Print the compiled Schema IR as JSON.
     Ir {
         #[arg(default_value = ".")]
@@ -156,6 +164,23 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Studio { dir, port } => {
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(studio::serve(dir, port))?;
+            Ok(true)
+        }
+        Cmd::Cedar { dir, out } => {
+            let p = load(&dir)?;
+            let c = &schema_of(&p)?.cedar;
+            match out {
+                Some(o) => {
+                    std::fs::create_dir_all(&o)?;
+                    std::fs::write(o.join("schema.cedarschema"), &c.schema)?;
+                    std::fs::write(o.join("policies.cedar"), &c.policies)?;
+                    println!(
+                        "wrote {}/schema.cedarschema and policies.cedar",
+                        o.display()
+                    );
+                }
+                None => println!("{}\n{}", c.schema, c.policies),
+            }
             Ok(true)
         }
         Cmd::Ir { dir } => {
@@ -309,21 +334,32 @@ fn run(cli: Cli) -> Result<bool> {
                 bail!("unknown model `{model}`");
             }
             let ev = neutron_core::eval::Evaluator::new(schema, &suite.world, &req);
-            let d = match field {
+            let target = match field {
                 Some(f) => {
                     let fa = if a == neutron_core::policy::Action::Read {
                         neutron_core::policy::FieldAction::Read
                     } else {
                         neutron_core::policy::FieldAction::Update
                     };
-                    ev.decide_field(&model, &f, fa, id)
+                    neutron_core::policy::Target::Field(f, fa)
                 }
-                None => ev.decide(&model, a, id),
+                None => neutron_core::policy::Target::Action(a),
             };
+            let d = match &target {
+                neutron_core::policy::Target::Field(f, fa) => ev.decide_field(&model, f, *fa, id),
+                neutron_core::policy::Target::Action(a) => ev.decide(&model, *a, id),
+            };
+            let engine = neutron_core::cedar::Engine::new(schema).map_err(anyhow::Error::msg)?;
+            let ent = neutron_core::eval::Ent {
+                model: model.clone(),
+                id,
+            };
+            let c = engine.decide(schema, &suite.world, &req, &ent, &target);
             println!(
                 "caller {}#{} in tenant {:?}, member: {}, roles: {:?}\n",
                 req.caller.model, req.caller.id, req.tenant, req.member, req.roles
             );
+            println!("{}\n", report::cedar_line(&c));
             print!("{}", d.trace.render());
             Ok(true)
         }

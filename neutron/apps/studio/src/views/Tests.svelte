@@ -43,12 +43,12 @@
 
 <div class="wrap">
   <section>
-    <h2>Cases <span class="muted">· evaluator and generated SQL on SQLite</span></h2>
+    <h2>Cases <span class="muted">· Cedar, the policy IR evaluator, and generated SQL on SQLite</span></h2>
     {#if error}<div class="card bad">{error}</div>{/if}
     {#if data && !data.results.length}<p class="muted">No access.tests.toml in this project.</p>{/if}
     {#if data}
       <table>
-        <thead><tr><th></th><th>caller</th><th>request</th><th>expect</th><th>evaluator</th><th>SQL</th><th></th></tr></thead>
+        <thead><tr><th></th><th>caller</th><th>request</th><th>expect</th><th>Cedar</th><th>evaluator</th><th>SQL</th><th></th></tr></thead>
         <tbody>
           {#each data.results as r, i}
             {@const s = data.sql[i]}
@@ -59,6 +59,7 @@
               <td class="mono">{r.case.caller}</td>
               <td class="mono">{r.case.action} {r.case.model}{r.case.field ? '.' + r.case.field : ''}#{r.case.id}</td>
               <td>{r.case.expect ? 'allow' : 'deny'}</td>
+              <td class={r.cedar.allowed === r.case.expect ? 'ok' : 'bad'} title={r.cedar.reasons.join(', ')}>{r.cedar.allowed ? 'allow' : 'deny'}</td>
               <td class={r.decision.allowed === r.case.expect ? 'ok' : 'bad'}>{r.decision.allowed ? 'allow' : 'deny'}</td>
               <td class={s?.sql_allowed === r.decision.allowed ? 'ok' : 'bad'}>{s ? (s.sql_allowed ? 'allow' : 'deny') : '–'}</td>
               <td>
@@ -66,9 +67,9 @@
                 <button onclick={() => fromCase(r.case)}>explain</button>
               </td>
             </tr>
-            {#if r.case.why}<tr><td></td><td colspan="6" class="muted small">{r.case.why}</td></tr>{/if}
+            {#if r.case.why}<tr><td></td><td colspan="7" class="muted small">{r.case.why}</td></tr>{/if}
             {#if open === i}
-              <tr><td></td><td colspan="6"><Trace trace={r.decision.trace} /><pre class="sql">{s?.sql}</pre></td></tr>
+              <tr><td></td><td colspan="7"><Trace trace={r.decision.trace} /><pre class="sql">{s?.sql}</pre></td></tr>
             {/if}
           {/each}
         </tbody>
@@ -106,6 +107,15 @@
       </p>
       <div class="card">
         <div class={explained.decision.allowed ? 'ok' : 'bad'}><b>{explained.decision.allowed ? 'ALLOWED' : 'DENIED'}</b></div>
+        {#if explained.cedar}
+          <div class="small">
+            Cedar: <b>{explained.cedar.allowed ? 'allow' : 'deny'}</b>
+            {#if !explained.cedar.reached_cedar}· tenant or membership check failed first
+            {:else if explained.cedar.reasons.length}· by <span class="mono">{explained.cedar.reasons.join(', ')}</span>
+            {:else}· no policy applies{/if}
+            {#if explained.cedar.errors.length}· errors: {explained.cedar.errors.join('; ')}{/if}
+          </div>
+        {/if}
         <Trace trace={explained.decision.trace} />
       </div>
     {/if}

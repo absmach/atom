@@ -104,6 +104,9 @@
           Replay through the evaluator ·
           {#if cx.replay_agrees}<span class="ok">agrees with the solver</span>
           {:else}<span class="bad">disagrees: encoding bug, please report</span>{/if}
+          · Cedar
+          {#if cx.cedar_agrees}<span class="ok">agrees</span>
+          {:else}<span class="bad">disagrees: translation bug, please report</span>{/if}
         </h3>
         {#each cx.steps as s}
           <div class="card step">
@@ -111,6 +114,13 @@
               <b>{s.label}</b>
               <span class={s.decision.allowed ? 'ok' : 'bad'}>{s.decision.allowed ? 'allowed' : 'denied'}</span>
             </div>
+            {#if s.cedar}
+              <div class="muted">
+                Cedar: {s.cedar.allowed ? 'allow' : 'deny'}
+                {#if !s.cedar.reached_cedar}(tenant guard){:else if s.cedar.reasons.length}by {s.cedar.reasons.join(', ')}{/if}
+                {#if s.cedar.errors.length}· errors: {s.cedar.errors.join('; ')}{/if}
+              </div>
+            {/if}
             <Trace trace={s.decision.trace} />
           </div>
         {/each}

@@ -283,18 +283,28 @@ async fn explain(State(app): State<App>, Json(b): Json<ExplainBody>) -> ApiResul
             b.model
         );
         let ev = Evaluator::new(s, &suite.world, &req);
-        let d = match b.field.filter(|f| !f.is_empty()) {
+        let target = match b.field.filter(|f| !f.is_empty()) {
             Some(f) => {
                 let fa = if a == Action::Read {
                     FieldAction::Read
                 } else {
                     FieldAction::Update
                 };
-                ev.decide_field(&b.model, &f, fa, b.id)
+                Target::Field(f, fa)
             }
-            None => ev.decide(&b.model, a, b.id),
+            None => Target::Action(a),
         };
-        Ok(json!({ "request": req, "decision": d }))
+        let d = match &target {
+            Target::Field(f, fa) => ev.decide_field(&b.model, f, *fa, b.id),
+            Target::Action(a) => ev.decide(&b.model, *a, b.id),
+        };
+        let engine = neutron_core::cedar::Engine::new(s).map_err(anyhow::Error::msg)?;
+        let ent = neutron_core::eval::Ent {
+            model: b.model.clone(),
+            id: b.id,
+        };
+        let cedar = engine.decide(s, &suite.world, &req, &ent, &target);
+        Ok(json!({ "request": req, "decision": d, "cedar": cedar }))
     })
     .await
 }

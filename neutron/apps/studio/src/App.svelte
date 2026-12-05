@@ -7,6 +7,7 @@
   import Sql from './views/Sql.svelte';
   import Tests from './views/Tests.svelte';
   import Source from './views/Source.svelte';
+  import Cedar from './views/Cedar.svelte';
 
   const tabs = [
     ['model', 'Model'],
@@ -14,6 +15,7 @@
     ['matrix', 'Matrix'],
     ['sql', 'SQL'],
     ['tests', 'Tests & explain'],
+    ['cedar', 'Cedar'],
     ['source', 'Source']
   ];
   let tab = $state(location.hash.slice(1) || 'model');
@@ -80,6 +82,8 @@
       <Sql {project} {version} />
     {:else if tab === 'tests'}
       <Tests {project} {version} />
+    {:else if tab === 'cedar'}
+      <Cedar {project} />
     {:else if tab === 'source'}
       <Source {project} onsaved={reload} />
     {/if}

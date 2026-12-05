@@ -112,9 +112,24 @@ pub fn finding(f: &Finding, smt: bool, verbose: bool) {
                     "DISAGREES (encoding bug)"
                 }
             );
+            println!(
+                "    replay through Cedar:         {}",
+                if cx.cedar_agrees {
+                    "agrees"
+                } else {
+                    "DISAGREES (translation bug)"
+                }
+            );
             for s in &cx.steps {
+                let cedar = match &s.cedar {
+                    Some(c) if !c.reached_cedar => "tenant guard".to_string(),
+                    Some(c) if !c.errors.is_empty() => format!("error: {}", c.errors.join("; ")),
+                    Some(c) if c.reasons.is_empty() => "no policy".to_string(),
+                    Some(c) => c.reasons.join(", "),
+                    None => "not run".to_string(),
+                };
                 println!(
-                    "      {} {}",
+                    "      {} {}  [cedar: {cedar}]",
                     if s.decision.allowed { "allow" } else { "deny " },
                     s.label
                 );
@@ -201,17 +216,26 @@ pub fn cases(rs: &[CaseResult], verbose: bool) {
         } else {
             "\x1b[31m✗\x1b[0m"
         };
+        let word = |b: bool| if b { "allow" } else { "deny" };
         println!(
             "{ok} {} {what}#{} → {} (expected {})",
             c.caller,
             c.id,
-            if r.decision.allowed { "allow" } else { "deny" },
-            if c.expect { "allow" } else { "deny" }
+            word(r.cedar.allowed),
+            word(c.expect)
         );
+        if r.cedar.allowed != r.decision.allowed {
+            println!(
+                "    \x1b[31mCedar says {} but the policy IR says {}: translation bug\x1b[0m",
+                word(r.cedar.allowed),
+                word(r.decision.allowed)
+            );
+        }
         if let Some(w) = &c.why {
             println!("    {w}");
         }
         if verbose || !r.passed {
+            println!("    {}", cedar_line(&r.cedar));
             for line in r.decision.trace.render().lines() {
                 println!("    {line}");
             }
@@ -219,4 +243,21 @@ pub fn cases(rs: &[CaseResult], verbose: bool) {
         failed += usize::from(!r.passed);
     }
     println!("\n{} cases, {} failed", rs.len(), failed);
+}
+
+/// One line saying how Cedar decided.
+pub fn cedar_line(c: &neutron_core::cedar::CedarDecision) -> String {
+    let verdict = if c.allowed { "allow" } else { "deny" };
+    if !c.reached_cedar {
+        return format!("cedar: {verdict} (tenant or membership check failed first)");
+    }
+    let mut s = if c.reasons.is_empty() {
+        format!("cedar: {verdict} (no policy applies)")
+    } else {
+        format!("cedar: {verdict} by {}", c.reasons.join(", "))
+    };
+    if !c.errors.is_empty() {
+        s.push_str(&format!(" · errors: {}", c.errors.join("; ")));
+    }
+    s
 }
