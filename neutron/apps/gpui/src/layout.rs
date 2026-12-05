@@ -64,8 +64,6 @@ pub struct Edge {
 pub struct Layout {
     pub nodes: Vec<NodeBox>,
     pub edges: Vec<Edge>,
-    pub width: f32,
-    pub height: f32,
 }
 
 pub fn type_text(ty: &FieldType, optional: bool) -> String {
@@ -127,7 +125,6 @@ pub fn layout(schema: &Schema, builtins: bool) -> Layout {
 
     let height = |m: &Model| HEADER + m.fields.len() as f32 * ROW + PAD;
     let mut nodes: Vec<Option<NodeBox>> = vec![None; n];
-    let mut total_h: f32 = 0.;
     let heights: Vec<f32> = layers
         .iter()
         .map(|l| l.iter().map(|&i| height(models[i]) + GAP_Y).sum::<f32>() - GAP_Y)
@@ -140,14 +137,11 @@ pub fn layout(schema: &Schema, builtins: bool) -> Layout {
             let h = height(m);
             nodes[i] = Some(node(m, r as f32 * (WIDTH + GAP_X), y, h));
             y += h + GAP_Y;
-            total_h = total_h.max(y - GAP_Y);
         }
     }
     Layout {
         nodes: nodes.into_iter().map(|n| n.expect("every model is placed")).collect(),
         edges,
-        width: layers.len() as f32 * (WIDTH + GAP_X) - GAP_X,
-        height: total_h,
     }
 }
 

@@ -1,11 +1,13 @@
 //! The window: a header with the views, grouped as input (Source & model),
 //! generated output (Cedar, SQL) and checks (proofs, matrix, tests).
 
+use crate::graph::{GraphEvent, GraphView};
 use crate::source::SourceView;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState},
+    resizable::{h_resizable, resizable_panel},
     theme::ActiveTheme as _,
     Selectable as _,
 };
@@ -34,6 +36,7 @@ pub struct Studio {
     workspace: Entity<Workspace>,
     tab: Tab,
     source: Entity<SourceView>,
+    graph: Entity<GraphView>,
     cedar: Entity<EditorState>,
     _subs: Vec<Subscription>,
 }
@@ -41,17 +44,23 @@ pub struct Studio {
 impl Studio {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let source = cx.new(|cx| SourceView::new(workspace.clone(), window, cx));
-        let cedar = cx.new(|cx| EditorState::new(window, cx));
+        let graph = cx.new(|cx| GraphView::new(workspace.clone(), cx));
+        let cedar = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
         let subs = vec![
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
                 cx.notify();
+            }),
+            cx.subscribe_in(&graph, window, |this, _, ev: &GraphEvent, window, cx| {
+                let GraphEvent::Select(name) = ev;
+                this.source.update(cx, |s, cx| s.reveal(name, window, cx));
             }),
         ];
         let mut s = Self {
             workspace,
             tab: Tab::Design,
             source,
+            graph,
             cedar,
             _subs: subs,
         };
@@ -136,7 +145,10 @@ impl Render for Studio {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let body = match self.tab {
-            Tab::Design => self.source.clone().into_any_element(),
+            Tab::Design => h_resizable("design")
+                .child(resizable_panel().size(px(620.)).child(self.source.clone()))
+                .child(resizable_panel().child(self.graph.clone()))
+                .into_any_element(),
             Tab::Cedar => div()
                 .size_full()
                 .p_2()

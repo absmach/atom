@@ -9,6 +9,7 @@ use gpui_kit::component::{
     theme::ActiveTheme as _,
     Disableable as _, IndexPath,
 };
+use gpui_kit::base::input::Position;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 actions!(source, [Save]);
@@ -38,7 +39,7 @@ impl SourceView {
         let files = workspace.read(cx).inputs();
         let labels: Vec<SharedString> = files.iter().map(|f| f.label.clone().into()).collect();
         let select = cx.new(|cx| SelectState::new(labels, Some(IndexPath::new(0)), window, cx));
-        let editor = cx.new(|cx| EditorState::new(window, cx));
+        let editor = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
         let subs = vec![
             cx.subscribe_in(&select, window, |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
                 let SelectEvent::Confirm(Some(label)) = ev else { return };
@@ -109,6 +110,31 @@ impl SourceView {
             }
         }
         cx.notify();
+    }
+
+    /// Show where `entity <name>` is declared, switching files if needed.
+    pub fn reveal(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let found = self.files.iter().enumerate().find_map(|(i, f)| {
+            if !f.name.ends_with(".cedarschema") {
+                return None;
+            }
+            f.text.lines().position(|l| {
+                let mut words = l.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+                words.any(|w| w == "entity") && l.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == name)
+            })
+            .map(|line| (i, line))
+        });
+        let Some((i, line)) = found else { return };
+        if i != self.current {
+            self.open(i, window, cx);
+            if self.current != i {
+                return;
+            }
+            self.select.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(i)), window, cx));
+        }
+        self.editor.update(cx, |e, cx| {
+            e.set_cursor_position(Position::new(line as u32, 0), window, cx)
+        });
     }
 
     fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {

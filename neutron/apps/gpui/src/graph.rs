@@ -1,0 +1,731 @@
+//! The model graph: every model as a box with its fields, an edge for each
+//! reference. Drag to pan, scroll to zoom, click a model for its card.
+
+use crate::layout::{self, Layout, Tone, HEADER, ROW, WIDTH};
+use crate::workspace::Workspace;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    theme::ActiveTheme as _,
+    Selectable as _, Sizable as _,
+};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use neutron_core::schema::{Model, Scope};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// Where the graph is drawn: shared with the canvas, which learns its bounds
+/// while painting.
+#[derive(Default)]
+struct Viewport {
+    origin: Point<Pixels>,
+    size: Size<Pixels>,
+    /// Screen offset of the graph's (0, 0), relative to `origin`.
+    dx: f32,
+    dy: f32,
+    zoom: f32,
+    /// Fit the whole graph on the next paint.
+    fit: bool,
+    /// Panned or zoomed by hand: a resize no longer refits.
+    touched: bool,
+}
+
+impl Viewport {
+    fn to_graph(&self, p: Point<Pixels>) -> (f32, f32) {
+        let x = (f32::from(p.x) - f32::from(self.origin.x) - self.dx) / self.zoom;
+        let y = (f32::from(p.y) - f32::from(self.origin.y) - self.dy) / self.zoom;
+        (x, y)
+    }
+
+    fn fit(&mut self, l: &Layout) {
+        let (w, h) = (f32::from(self.size.width), f32::from(self.size.height));
+        if w <= 0. || l.nodes.is_empty() {
+            return;
+        }
+        // The boxes' extent, wherever they were dragged.
+        let x0 = l.nodes.iter().map(|n| n.x).fold(f32::MAX, f32::min);
+        let y0 = l.nodes.iter().map(|n| n.y).fold(f32::MAX, f32::min);
+        let x1 = l.nodes.iter().map(|n| n.x + WIDTH).fold(f32::MIN, f32::max);
+        let y1 = l.nodes.iter().map(|n| n.y + n.h).fold(f32::MIN, f32::max);
+        let (gw, gh) = (x1 - x0, y1 - y0);
+        self.zoom = (w / (gw + 80.)).min(h / (gh + 80.)).clamp(0.3, 1.2);
+        self.dx = (w - gw * self.zoom) / 2. - x0 * self.zoom;
+        self.dy = (h - gh * self.zoom) / 2. - y0 * self.zoom;
+        self.fit = false;
+    }
+
+    /// Zoom by `factor`, keeping the graph point under `at` in place.
+    fn zoom_at(&mut self, at: Point<Pixels>, factor: f32) {
+        let (gx, gy) = self.to_graph(at);
+        self.zoom = (self.zoom * factor).clamp(0.15, 2.5);
+        self.dx = f32::from(at.x) - f32::from(self.origin.x) - gx * self.zoom;
+        self.dy = f32::from(at.y) - f32::from(self.origin.y) - gy * self.zoom;
+    }
+}
+
+/// What a press of the left button started.
+#[derive(Clone, Copy)]
+enum Drag {
+    /// Panning: the offset when it started.
+    Pan { dx: f32, dy: f32 },
+    /// Moving a model: its index and where it was.
+    Node { index: usize, x: f32, y: f32 },
+}
+
+pub enum GraphEvent {
+    /// A model was clicked: show it in the source.
+    Select(String),
+}
+
+impl EventEmitter<GraphEvent> for GraphView {}
+
+pub struct GraphView {
+    workspace: Entity<Workspace>,
+    layout: Rc<Layout>,
+    builtins: bool,
+    selected: Option<String>,
+    summary: bool,
+    view: Rc<RefCell<Viewport>>,
+    /// The press in progress: where it started, what it drags, whether it moved.
+    drag: Option<(Point<Pixels>, Drag, bool)>,
+    /// Models dragged by hand keep their place across reloads.
+    placed: HashMap<String, (f32, f32)>,
+    _subs: Vec<Subscription>,
+}
+
+impl GraphView {
+    pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
+        let subs = vec![cx.observe(&workspace, |this, _, cx| this.relayout(cx))];
+        let mut g = Self {
+            workspace,
+            layout: Rc::default(),
+            builtins: true,
+            selected: None,
+            summary: true,
+            view: Rc::new(RefCell::new(Viewport {
+                zoom: 1.,
+                fit: true,
+                ..Default::default()
+            })),
+            drag: None,
+            placed: HashMap::new(),
+            _subs: subs,
+        };
+        g.relayout(cx);
+        g
+    }
+
+    fn relayout(&mut self, cx: &mut Context<Self>) {
+        let ws = self.workspace.read(cx);
+        let mut next = match ws.project.as_ref().and_then(|p| p.schema.as_ref()) {
+            Some(s) => layout::layout(s, self.builtins),
+            // Keep the last graph while the sources do not compile.
+            None => return,
+        };
+        let names = |l: &Layout| l.nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>();
+        if names(&next) != names(&self.layout) {
+            self.view.borrow_mut().fit = true;
+        }
+        for n in &mut next.nodes {
+            if let Some(&(x, y)) = self.placed.get(&n.name) {
+                (n.x, n.y) = (x, y);
+            }
+        }
+        self.layout = Rc::new(next);
+        cx.notify();
+    }
+
+    fn model<'a>(&self, cx: &'a App) -> Option<&'a Model> {
+        let name = self.selected.as_ref()?;
+        self.workspace.read(cx).project.as_ref()?.schema.as_ref()?.models.get(name)
+    }
+
+    /// The model under the pointer; later boxes are drawn on top.
+    fn hit(&self, at: Point<Pixels>) -> Option<usize> {
+        let (x, y) = self.view.borrow().to_graph(at);
+        self.layout.nodes.iter().rposition(|n| n.contains(x, y))
+    }
+
+    fn mouse_down(&mut self, ev: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
+        let drag = match self.hit(ev.position) {
+            Some(index) => {
+                let n = &self.layout.nodes[index];
+                Drag::Node { index, x: n.x, y: n.y }
+            }
+            None => {
+                let v = self.view.borrow();
+                Drag::Pan { dx: v.dx, dy: v.dy }
+            }
+        };
+        self.drag = Some((ev.position, drag, false));
+    }
+
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((start, drag, moved)) = self.drag else { return };
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+            return;
+        }
+        let (mx, my) = (f32::from(ev.position.x - start.x), f32::from(ev.position.y - start.y));
+        if !moved && mx.abs() + my.abs() <= 3. {
+            return;
+        }
+        self.drag = Some((start, drag, true));
+        match drag {
+            Drag::Pan { dx, dy } => {
+                let mut v = self.view.borrow_mut();
+                v.dx = dx + mx;
+                v.dy = dy + my;
+                v.touched = true;
+            }
+            Drag::Node { index, x, y } => {
+                let zoom = self.view.borrow().zoom;
+                let layout = Rc::make_mut(&mut self.layout);
+                let n = &mut layout.nodes[index];
+                (n.x, n.y) = (x + mx / zoom, y + my / zoom);
+                self.placed.insert(n.name.clone(), (n.x, n.y));
+                self.view.borrow_mut().touched = true;
+            }
+        }
+        cx.notify();
+    }
+
+    fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let moved = self.drag.take().is_some_and(|d| d.2);
+        if moved {
+            cx.notify();
+            return;
+        }
+        let hit = self.hit(ev.position).map(|i| self.layout.nodes[i].name.clone());
+        if let Some(name) = &hit {
+            cx.emit(GraphEvent::Select(name.clone()));
+        }
+        self.selected = hit;
+        cx.notify();
+    }
+
+    fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let d = f32::from(ev.delta.pixel_delta(px(20.)).y);
+        let mut v = self.view.borrow_mut();
+        v.zoom_at(ev.position, (1. + d * 0.0015).clamp(0.5, 2.));
+        v.touched = true;
+        drop(v);
+        cx.notify();
+    }
+
+    fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
+        let mut v = self.view.borrow_mut();
+        let center = point(
+            v.origin.x + v.size.width / 2.,
+            v.origin.y + v.size.height / 2.,
+        );
+        v.zoom_at(center, factor);
+        v.touched = true;
+        drop(v);
+        cx.notify();
+    }
+
+    fn controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .absolute()
+            .top_2()
+            .left_2()
+            .flex()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .occlude()
+            .child(
+                Button::new("builtins")
+                    .ghost()
+                    .small()
+                    .label("Built-in models")
+                    .selected(self.builtins)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.builtins = !this.builtins;
+                        this.relayout(cx);
+                    })),
+            )
+            .child(Button::new("fit").ghost().small().label("Fit").on_click(cx.listener(
+                |this, _, _, cx| {
+                    let mut v = this.view.borrow_mut();
+                    v.fit = true;
+                    v.touched = false;
+                    drop(v);
+                    cx.notify();
+                },
+            )))
+            .child(Button::new("arrange").ghost().small().label("Arrange").on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.placed.clear();
+                    this.view.borrow_mut().fit = true;
+                    this.relayout(cx);
+                }),
+            ))
+            .child(Button::new("zoom-out").ghost().small().label("−").on_click(
+                cx.listener(|this, _, _, cx| this.zoom(1. / 1.2, cx)),
+            ))
+            .child(Button::new("zoom-in").ghost().small().label("+").on_click(
+                cx.listener(|this, _, _, cx| this.zoom(1.2, cx)),
+            ))
+    }
+
+    /// A card over the graph: the selected model, or a short summary.
+    fn card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme().clone();
+        let mono = theme.mono_font_family.clone();
+        let frame = |w: f32| {
+            div()
+                .id("card")
+                .absolute()
+                .top_2()
+                .right_2()
+                .w(px(w))
+                .max_h(relative(0.9))
+                .overflow_y_scroll()
+                .p_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow_lg()
+                .occlude()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_sm()
+        };
+        let close = |id: &'static str| Button::new(id).ghost().xsmall().label("✕");
+        let heading = |s: &'static str| div().mt_2().font_weight(FontWeight::BOLD).child(s);
+        if let Some(m) = self.model(cx) {
+            let scope = match &m.scope {
+                Scope::Tenant { field } => format!("inside the tenant via .{field}"),
+                Scope::TenantRoot => "the tenant".into(),
+                Scope::Global => "global".into(),
+            };
+            let mut rules: Vec<(String, bool, String)> = Vec::new();
+            for (a, r) in &m.access.actions {
+                if let Some(s) = &r.allow_src {
+                    rules.push((a.as_str().into(), true, s.clone()));
+                }
+                if let Some(s) = &r.deny_src {
+                    rules.push((a.as_str().into(), false, s.clone()));
+                }
+            }
+            for (f, rs) in &m.access.fields {
+                for (fa, r) in rs {
+                    if let Some(s) = &r.allow_src {
+                        rules.push((format!("{} .{f}", fa.as_action().as_str()), true, s.clone()));
+                    }
+                }
+            }
+            let card = frame(380.)
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(div().text_base().font_weight(FontWeight::BOLD).child(m.name.clone()))
+                        .child(close("close").on_click(cx.listener(|this, _, _, cx| {
+                            this.selected = None;
+                            cx.notify();
+                        }))),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("table {} · {scope}", m.table)),
+                )
+                .child(heading("Fields"))
+                .children(m.fields.values().map(|f| {
+                    div()
+                        .flex()
+                        .justify_between()
+                        .gap_2()
+                        .font_family(mono.clone())
+                        .text_xs()
+                        .when(f.implicit, |d| d.opacity(0.6))
+                        .child(f.name.clone())
+                        .child(
+                            div().text_color(theme.muted_foreground).child(format!(
+                                "{}{}",
+                                layout::type_text(&f.ty, f.optional),
+                                if f.unique { " unique" } else { "" }
+                            )),
+                        )
+                }))
+                .child(heading("Access"))
+                .when(rules.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child("No rules: every action is denied."),
+                    )
+                })
+                .children(rules.into_iter().map(|(what, allow, src)| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .text_xs()
+                                .child(div().font_family(mono.clone()).child(what))
+                                .child(
+                                    div()
+                                        .text_color(if allow { theme.success } else { theme.danger })
+                                        .child(if allow { "allow" } else { "deny" }),
+                                ),
+                        )
+                        .child(div().font_family(mono.clone()).text_xs().child(src))
+                }))
+                .when(!m.skip.is_empty(), |d| {
+                    d.child(heading("Skipped properties")).children(
+                        m.skip.iter().map(|(p, why)| div().text_xs().child(format!("{p}: {why}"))),
+                    )
+                });
+            return Some(card.into_any_element());
+        }
+        if !self.summary {
+            return None;
+        }
+        let ws = self.workspace.read(cx);
+        let s = ws.project.as_ref()?.schema.as_ref()?;
+        let card = frame(270.)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .child(format!("{} models", s.models.len())),
+                    )
+                    .child(close("hide").on_click(cx.listener(|this, _, _, cx| {
+                        this.summary = false;
+                        cx.notify();
+                    }))),
+            )
+            .child(div().text_xs().text_color(theme.muted_foreground).child(format!(
+                "Tenant {} · roles {}",
+                s.tenant.as_deref().unwrap_or("none"),
+                s.roles.join(", ")
+            )))
+            .when(!s.role_includes.is_empty(), |d| {
+                d.child(heading("Role inheritance")).children(s.role_includes.iter().map(
+                    |(r, inc)| {
+                        div()
+                            .font_family(mono.clone())
+                            .text_xs()
+                            .child(format!("{r} → {}", inc.join(", ")))
+                    },
+                ))
+            })
+            .child(div().mt_2().text_xs().text_color(theme.muted_foreground).child(
+                "Click a model for its fields and access rules. Dashed edges are tenant columns the compiler added.",
+            ));
+        Some(card.into_any_element())
+    }
+}
+
+/// Colours the canvas needs, copied out of the theme.
+#[derive(Clone)]
+struct Palette {
+    bg: Hsla,
+    panel: Hsla,
+    head: Hsla,
+    border: Hsla,
+    text: Hsla,
+    muted: Hsla,
+    accent: Hsla,
+    root: Hsla,
+    selected: Hsla,
+    edge: Hsla,
+    font: SharedString,
+    mono: SharedString,
+}
+
+fn paint_text(
+    s: &str,
+    at: Point<Pixels>,
+    size: Pixels,
+    color: Hsla,
+    font: Font,
+    right: Option<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if s.is_empty() {
+        return;
+    }
+    let run = TextRun {
+        len: s.len(),
+        font,
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(s.to_string().into(), size, &[run], None);
+    let at = match right {
+        Some(r) => point(r - line.width, at.y),
+        None => at,
+    };
+    let _ = line.paint(at, size * 1.25, TextAlign::Left, None, window, cx);
+}
+
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        s.chars().take(n - 1).chain(['…']).collect()
+    }
+}
+
+fn paint_graph(
+    l: &Layout,
+    v: &Viewport,
+    selected: Option<&str>,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let z = v.zoom;
+    let at = |x: f32, y: f32| {
+        point(
+            v.origin.x + px(v.dx + x * z),
+            v.origin.y + px(v.dy + y * z),
+        )
+    };
+    let text = z > 0.3;
+
+    // Edges first, so the boxes sit on top of them.
+    for e in &l.edges {
+        let (a, b) = (&l.nodes[e.from], &l.nodes[e.to]);
+        let y0 = a.y + HEADER + e.row as f32 * ROW + ROW / 2.;
+        let (start, end) = (at(a.x + WIDTH, y0), at(b.x - 6., b.y + HEADER / 2.));
+        let bend = px((f32::from(end.x - start.x).abs() / 2.).max(60. * z));
+        let color = if e.implicit { p.edge.opacity(0.45) } else { p.edge };
+        let mut path = PathBuilder::stroke(px(1.5));
+        if e.implicit {
+            path = path.dash_array(&[px(5. * z), px(4. * z)]);
+        }
+        path.move_to(start);
+        path.cubic_bezier_to(end, point(start.x + bend, start.y), point(end.x - bend, end.y));
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+        // Arrowhead.
+        let tip = at(b.x, b.y + HEADER / 2.);
+        let mut head = PathBuilder::fill();
+        head.move_to(tip);
+        head.line_to(point(tip.x - px(8. * z), tip.y - px(4.5 * z)));
+        head.line_to(point(tip.x - px(8. * z), tip.y + px(4.5 * z)));
+        head.close();
+        if let Ok(head) = head.build() {
+            window.paint_path(head, color);
+        }
+        if text && z > 0.5 {
+            let mid = point((start.x + end.x) / 2., (start.y + end.y) / 2. - px(14. * z));
+            paint_text(&e.label, mid, px(11. * z), p.muted, font(p.mono.clone()), None, window, cx);
+        }
+    }
+
+    for n in &l.nodes {
+        let o = at(n.x, n.y);
+        let bounds = Bounds::new(o, size(px(WIDTH * z), px(n.h * z)));
+        let is_sel = selected == Some(n.name.as_str());
+        let border = if is_sel {
+            p.selected
+        } else if n.tone == Tone::Root {
+            p.root
+        } else {
+            p.border
+        };
+        let dim = if n.builtin { 0.75 } else { 1. };
+        let r = px(8. * z);
+        window.paint_quad(quad(
+            bounds,
+            r,
+            p.panel,
+            px(if is_sel { 2. } else { 1. }),
+            border,
+            if n.builtin { BorderStyle::Dashed } else { BorderStyle::Solid },
+        ));
+        let head = Bounds::new(o + point(px(1.), px(1.)), size(px(WIDTH * z) - px(2.), px(HEADER * z)));
+        window.paint_quad(quad(
+            head,
+            Corners {
+                top_left: r,
+                top_right: r,
+                bottom_left: px(0.),
+                bottom_right: px(0.),
+            },
+            p.head,
+            px(0.),
+            p.border,
+            BorderStyle::Solid,
+        ));
+        if n.tone != Tone::Global {
+            let bar = Bounds::new(o + point(px(1.), px(1.)), size(px(3.), px(HEADER * z)));
+            window.paint_quad(fill(bar, if n.tone == Tone::Root { p.root } else { p.accent }));
+        }
+        if !text {
+            continue;
+        }
+        let bold = Font {
+            weight: FontWeight::BOLD,
+            ..font(p.font.clone())
+        };
+        let right = o.x + px((WIDTH - 10.) * z);
+        paint_text(
+            &n.name,
+            o + point(px(10. * z), px(8. * z)),
+            px(13. * z),
+            p.text.opacity(dim),
+            bold,
+            None,
+            window,
+            cx,
+        );
+        let mut tags = Vec::new();
+        if n.principal {
+            tags.push("principal".to_string());
+        }
+        if n.rules > 0 {
+            tags.push(format!("{} rules", n.rules));
+        }
+        tags.push(n.origin.to_string());
+        paint_text(
+            &tags.join(" · "),
+            o + point(px(0.), px(10. * z)),
+            px(10.5 * z),
+            p.muted,
+            font(p.font.clone()),
+            Some(right),
+            window,
+            cx,
+        );
+        for (i, f) in n.fields.iter().enumerate() {
+            let y = HEADER + 4. + i as f32 * ROW;
+            let c = if f.implicit { 0.55 } else { dim };
+            let row = o + point(px(10. * z), px(y * z));
+            paint_text(&f.name, row, px(11.5 * z), p.text.opacity(c), font(p.mono.clone()), None, window, cx);
+            paint_text(
+                &clip(&f.ty, 22),
+                row,
+                px(11.5 * z),
+                p.muted.opacity(c),
+                font(p.mono.clone()),
+                Some(right),
+                window,
+                cx,
+            );
+        }
+    }
+    let _ = p.bg;
+}
+
+impl Render for GraphView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let palette = Palette {
+            bg: theme.background,
+            panel: theme.sidebar,
+            head: theme.secondary,
+            border: theme.border,
+            text: theme.foreground,
+            muted: theme.muted_foreground,
+            accent: theme.primary,
+            root: theme.warning,
+            selected: theme.primary,
+            edge: theme.muted_foreground,
+            font: theme.font_family.clone(),
+            mono: theme.mono_font_family.clone(),
+        };
+        let compiles = self
+            .workspace
+            .read(cx)
+            .project
+            .as_ref()
+            .is_some_and(|p| p.schema.is_some());
+        let (layout, view, selected) = (self.layout.clone(), self.view.clone(), self.selected.clone());
+        let layout2 = layout.clone();
+        let surface = canvas(
+            move |bounds, _, _| {
+                let mut v = view.borrow_mut();
+                if v.size != bounds.size && !v.touched {
+                    v.fit = true;
+                }
+                v.origin = bounds.origin;
+                v.size = bounds.size;
+                if v.fit {
+                    v.fit(&layout2);
+                }
+                view.clone()
+            },
+            move |_, view, window, cx| {
+                let v = view.borrow();
+                paint_graph(&layout, &v, selected.as_deref(), &palette, window, cx);
+            },
+        )
+        .size_full();
+        div()
+            .id("graph")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .child(
+                div()
+                    .id("graph-surface")
+                    .size_full()
+                    .cursor(if self.drag.is_some_and(|d| d.2) {
+                        CursorStyle::ClosedHand
+                    } else {
+                        CursorStyle::Arrow
+                    })
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    .on_mouse_move(cx.listener(Self::mouse_move))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+                    .on_scroll(cx.listener(Self::scroll))
+                    .child(surface),
+            )
+            .child(self.controls(cx))
+            .when(!compiles, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom_2()
+                        .left_2()
+                        .px_2()
+                        .rounded_md()
+                        .bg(cx.theme().danger)
+                        .text_color(cx.theme().danger_foreground)
+                        .text_xs()
+                        .child("The sources do not compile; showing the last graph that did."),
+                )
+            })
+            .when_some(self.card(cx), |d, c| d.child(c))
+            .when(self.selected.is_none() && !self.summary, |d| {
+                d.child(
+                    div().absolute().top_2().right_2().occlude().child(
+                        Button::new("show-summary").ghost().small().label("ⓘ").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.summary = true;
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+                )
+            })
+    }
+}
