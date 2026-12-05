@@ -4,11 +4,25 @@
   // every request, so asking twice for the same model works.
   let { project, onsaved, reveal = null } = $props();
 
-  const files = $derived([
-    ...project.sources.map((s) => ({ name: s.name, text: s.text })),
-    { name: 'access.props.cedar', text: project.props ?? '' },
-    { name: 'access.tests.toml', text: project.tests ?? '' }
-  ]);
+  // The project's inputs, by what they are for. Several schema or policy
+  // files are listed one by one.
+  const kinds = [
+    ['schema', 'Schema', (n) => n.endsWith('.cedarschema')],
+    ['access', 'Access policies', (n) => n.endsWith('.cedar') && !n.endsWith('access.props.cedar')],
+    ['props', 'Properties', (n) => n === 'access.props.cedar'],
+    ['tests', 'Tests', (n) => n === 'access.tests.toml']
+  ];
+  const files = $derived.by(() => {
+    const all = [
+      ...project.sources.map((s) => ({ name: s.name, text: s.text })),
+      { name: 'access.props.cedar', text: project.props ?? '' },
+      { name: 'access.tests.toml', text: project.tests ?? '' }
+    ];
+    return kinds.flatMap(([, label, test]) => {
+      const of = all.filter((f) => test(f.name));
+      return of.map((f) => ({ ...f, label: of.length > 1 ? `${label} · ${f.name.split('/').pop()}` : label }));
+    });
+  });
   let current = $state(null);
   let text = $state('');
   let dirty = $state(false);
@@ -75,15 +89,17 @@
 </script>
 
 <div class="source">
-  <div class="files">
-    {#each files as f}
-      <button class:active={f.name === current} onclick={() => !dirty && select(f)} disabled={dirty && f.name !== current} title={f.name}>
-        {f.name.split('/').pop()}
-      </button>
-    {/each}
-  </div>
   <div class="bar">
-    <b class="mono">{current}</b>
+    <select
+      value={current}
+      onchange={(e) => select(files.find((f) => f.name === e.currentTarget.value))}
+      disabled={dirty}
+      title={dirty ? 'Save first to switch files' : 'The file to edit'}
+      aria-label="File"
+    >
+      {#each files as f}<option value={f.name}>{f.label}</option>{/each}
+    </select>
+    <span class="muted mono small">{current}</span>
     {#if dirty}<span class="warn small">unsaved</span>{/if}
     <span class="muted small">{message}</span>
     <button class="primary" onclick={save} disabled={!dirty}>Save (Ctrl+S)</button>
@@ -113,10 +129,8 @@
 </div>
 
 <style>
-  .source { display: grid; grid-template-rows: auto auto 1fr auto; height: 100%; min-height: 0; padding: 10px 12px; gap: 8px; }
-  .files { display: flex; flex-wrap: wrap; gap: 4px; }
-  .files button { background: transparent; border-color: transparent; font-family: var(--mono); font-size: 12px; padding: 3px 8px; }
-  .files button.active { background: var(--panel-2); border-color: var(--line); }
+  .source { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-height: 0; padding: 10px 12px; gap: 8px; }
+  select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-weight: 600; }
   .bar { display: flex; gap: 12px; align-items: center; }
   .bar button { margin-left: auto; }
   .small { font-size: 12px; }
