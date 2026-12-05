@@ -6,8 +6,10 @@ pub mod cel;
 pub mod diag;
 pub mod eval;
 pub mod policy;
+pub mod project;
 pub mod schema;
 pub mod smt;
+pub mod verify;
 
 pub use diag::Diagnostic;
 pub use schema::{compile, Compiled, Schema, Source};
