@@ -1256,6 +1256,7 @@ pub(super) async fn reveal_shared_key(
                   c.secret_hash,
                   c.secret_ciphertext,
                   c.secret_nonce,
+                  e.kind AS entity_kind,
                   e.status AS entity_status,
                   t.status AS tenant_status
            FROM credentials c

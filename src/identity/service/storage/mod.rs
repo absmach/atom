@@ -111,6 +111,7 @@ pub(super) struct RecoverableSharedKey {
     pub(super) secret_hash: Option<String>,
     pub(super) secret_ciphertext: Option<Vec<u8>>,
     pub(super) secret_nonce: Option<Vec<u8>>,
+    pub(super) entity_kind: EntityKind,
     pub(super) entity_status: EntityStatus,
     pub(super) tenant_status: Option<crate::models::enums::TenantStatus>,
 }

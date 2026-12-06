@@ -1198,6 +1198,14 @@ impl Role {
         self.0.updated_at.map(timestamp)
     }
 
+    async fn created_by(&self) -> Option<ID> {
+        self.0.created_by.map(id)
+    }
+
+    async fn updated_by(&self) -> Option<ID> {
+        self.0.updated_by.map(id)
+    }
+
     /// `"config"` for bootstrap-owned roles; `"system:tenant-admin"` for the
     /// Atom-created tenant administration role. Only `"config"` makes the row
     /// immutable through the API.

@@ -400,7 +400,7 @@ pub(super) async fn lock_entity_update(
     current_tenant_id: Option<Uuid>,
 ) -> Result<Option<LockedEntityUpdate>, AppError> {
     sqlx::query_as::<_, LockedEntityUpdate>(
-        r#"SELECT kind, name, profile_id, profile_version_id, attributes FROM entities
+        r#"SELECT kind, status, name, profile_id, profile_version_id, attributes FROM entities
            WHERE id = $1
              AND tenant_id IS NOT DISTINCT FROM $2
              AND deleted_at IS NULL"#,
@@ -408,6 +408,29 @@ pub(super) async fn lock_entity_update(
     .bind(id)
     .bind(current_tenant_id)
     .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn manage_action_id(
+    conn: &mut sqlx::SqliteConnection,
+) -> Result<Option<Uuid>, AppError> {
+    sqlx::query_scalar("SELECT id FROM actions WHERE name = 'manage'")
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db_err)
+}
+
+pub(super) async fn other_active_platform_humans(
+    conn: &mut sqlx::SqliteConnection,
+    excluded: Uuid,
+) -> Result<Vec<Uuid>, AppError> {
+    sqlx::query_scalar(
+        "SELECT id FROM entities WHERE id <> $1 AND tenant_id IS NULL AND kind = 'human'
+         AND status = 'active' AND deleted_at IS NULL ORDER BY created_at, id",
+    )
+    .bind(excluded)
+    .fetch_all(&mut *conn)
     .await
     .map_err(db_err)
 }

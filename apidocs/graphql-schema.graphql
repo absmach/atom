@@ -1322,6 +1322,8 @@ type Role {
 	deletedBy: ID
 	createdAt: String!
 	updatedAt: String
+	createdBy: ID
+	updatedBy: ID
 	"""
 	`"config"` for bootstrap-owned roles; `"system:tenant-admin"` for the
 	Atom-created tenant administration role. Only `"config"` makes the row

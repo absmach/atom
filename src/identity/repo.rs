@@ -10,7 +10,7 @@ use crate::{
     error::{db_err, entity_write_conflict, restore_conflict, AppError},
     models::{
         entity::{CreateEntity, Entity, EntityList, ListEntities, Ownership, UpdateEntity},
-        enums::{EntityKind, EntityOrderField, GroupOrderField, SortDir},
+        enums::{EntityKind, EntityOrderField, EntityStatus, GroupOrderField, SortDir},
         group::{CreateGroup, Group, GroupList, ListGroups, UpdateGroup},
         session::Session,
     },
@@ -256,6 +256,7 @@ enum EntityAttributeUpdateMode {
 #[derive(sqlx::FromRow)]
 struct LockedEntityUpdate {
     kind: EntityKind,
+    status: EntityStatus,
     name: String,
     profile_id: Option<Uuid>,
     profile_version_id: Option<Uuid>,
@@ -315,6 +316,16 @@ async fn update_entity_with_audit_inner(
             "entity tenant changed after authorization; retry the update",
         ));
     }
+    let deactivating_platform_entity = current_tenant_id.is_none()
+        && req
+            .status
+            .as_ref()
+            .is_some_and(|status| *status != EntityStatus::Active);
+    // Serialize before taking an entity row lock so concurrent requests for
+    // different administrators cannot both count the other one as active.
+    if deactivating_platform_entity {
+        storage::lock_platform_deactivation(&mut tx).await?;
+    }
     let mut tenant_ids = [current_tenant_id, req.tenant_id]
         .into_iter()
         .flatten()
@@ -335,12 +346,19 @@ async fn update_entity_with_audit_inner(
     };
     let LockedEntityUpdate {
         kind: current_kind,
+        status: current_status,
         name: current_name,
         profile_id: current_profile_id,
         profile_version_id: current_profile_version_id,
         attributes: current_attributes,
     } = locked;
     crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "entities", id).await?;
+    if deactivating_platform_entity
+        && current_kind == EntityKind::Human
+        && current_status == EntityStatus::Active
+    {
+        ensure_other_platform_administrator(&mut tx, id).await?;
+    }
     if matches!(attribute_mode, EntityAttributeUpdateMode::MergeSelfProfile)
         && (current_kind != EntityKind::Human || current_tenant_id.is_some())
     {
@@ -457,6 +475,29 @@ async fn update_entity_with_audit_inner(
     };
     crate::audit::commit_with_audit(pool, tx, events_enabled, &event).await?;
     Ok(entity)
+}
+
+async fn ensure_other_platform_administrator(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+) -> Result<(), AppError> {
+    let Some(manage_action_id) = storage::manage_action_id(tx).await? else {
+        return Ok(());
+    };
+    if !crate::auth::active_account_has_global_manage_in_tx(tx, entity_id, manage_action_id).await?
+    {
+        return Ok(());
+    }
+    for candidate in storage::other_active_platform_humans(tx, entity_id).await? {
+        if crate::auth::active_account_has_global_manage_in_tx(tx, candidate, manage_action_id)
+            .await?
+        {
+            return Ok(());
+        }
+    }
+    Err(AppError::conflict(
+        "Cannot deactivate the last active platform administrator.",
+    ))
 }
 
 pub async fn update_entity(

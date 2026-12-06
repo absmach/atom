@@ -1344,6 +1344,20 @@ pub async fn has_global_manage(pool: &Database, auth: &AuthContext) -> Result<bo
     has_capability_in_scope(pool, auth, "manage", Scope::Platform).await
 }
 
+/// The platform manage gate for an active account being examined within a write transaction.
+pub(crate) async fn active_account_has_global_manage_in_tx(
+    tx: &mut crate::db::DbTransaction<'_>,
+    entity_id: Uuid,
+    manage_action_id: Uuid,
+) -> Result<bool, AppError> {
+    let grants = crate::authz::repo::effective_grants_for_subject_in_tx(tx, entity_id).await?;
+    Ok(gate_action_allows(
+        &grants,
+        manage_action_id,
+        &[(Scope::Platform, None)],
+    ))
+}
+
 /// Imperative gate: returns `Forbidden` if the entity does not hold the
 /// requested capability at the given scope. Use from handlers that need a
 /// finer check than `RequireManage`.

@@ -188,6 +188,33 @@ pub(super) async fn lock_entity_update(
     }
 }
 
+pub(super) async fn lock_platform_deactivation(tx: &mut DbTransaction<'_>) -> Result<(), AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::lock_platform_deactivation(conn).await,
+        // SQLite opens write transactions with BEGIN IMMEDIATE.
+        DbTransaction::Sqlite(_) => Ok(()),
+    }
+}
+
+pub(super) async fn manage_action_id(tx: &mut DbTransaction<'_>) -> Result<Option<Uuid>, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::manage_action_id(conn).await,
+        DbTransaction::Sqlite(conn) => sqlite::manage_action_id(conn).await,
+    }
+}
+
+pub(super) async fn other_active_platform_humans(
+    tx: &mut DbTransaction<'_>,
+    excluded: Uuid,
+) -> Result<Vec<Uuid>, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::other_active_platform_humans(conn, excluded).await
+        }
+        DbTransaction::Sqlite(conn) => sqlite::other_active_platform_humans(conn, excluded).await,
+    }
+}
+
 pub(super) async fn name_is_in_use(
     conn: &mut DbTransaction<'_>,
     id: Uuid,

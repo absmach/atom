@@ -531,10 +531,16 @@ pub async fn create_role_with_audit(
     let id = Uuid::new_v4();
     let mut tx = pool.begin().await.map_err(db_err)?;
     crate::tenants::repo::lock_optional_active_tenant(&mut tx, req.tenant_id).await?;
-    let role =
-        storage::roles::insert_role(&mut tx, &id, &req.name, &req.tenant_id, &req.description)
-            .await
-            .map_err(db_err)?;
+    let role = storage::roles::insert_role(
+        &mut tx,
+        &id,
+        &req.name,
+        &req.tenant_id,
+        &req.description,
+        actor_id,
+    )
+    .await
+    .map_err(db_err)?;
 
     let meta = crate::audit::AuditMeta {
         actor_entity_id: actor_id,
@@ -619,10 +625,16 @@ pub async fn create_role_with_assignments(
     for member_id in locked_member_ids {
         lock_live_subject(&mut tx, req.tenant_id, &SubjectKind::Entity, member_id).await?;
     }
-    let role =
-        storage::roles::insert_role(&mut tx, &id, &req.name, &req.tenant_id, &req.description)
-            .await
-            .map_err(db_err)?;
+    let role = storage::roles::insert_role(
+        &mut tx,
+        &id,
+        &req.name,
+        &req.tenant_id,
+        &req.description,
+        None,
+    )
+    .await
+    .map_err(db_err)?;
 
     for capability_id in capability_ids {
         insert_role_capability_as_permission_block(
@@ -688,10 +700,16 @@ pub async fn create_role_with_permission_blocks(
     for member_id in locked_member_ids {
         lock_live_subject(&mut tx, req.tenant_id, &SubjectKind::Entity, member_id).await?;
     }
-    let role =
-        storage::roles::insert_role(&mut tx, &id, &req.name, &req.tenant_id, &req.description)
-            .await
-            .map_err(db_err)?;
+    let role = storage::roles::insert_role(
+        &mut tx,
+        &id,
+        &req.name,
+        &req.tenant_id,
+        &req.description,
+        None,
+    )
+    .await
+    .map_err(db_err)?;
 
     for block in permission_blocks {
         insert_role_permission_block(&mut tx, role.id, block).await?;
@@ -2012,7 +2030,7 @@ pub(crate) async fn update_role_in_tx(
     };
     crate::tenants::repo::lock_optional_active_tenant(tx, tenant_id).await?;
     crate::managed_by::ensure_not_config_managed_in_tx(tx, "roles", id).await?;
-    let role = storage::roles::update_role_fields(tx, &id, &req.name, &req.description)
+    let role = storage::roles::update_role_fields(tx, &id, &req.name, &req.description, actor_id)
         .await
         .map_err(|e| match e {
             sqlx::Error::RowNotFound => AppError::not_found(format!("role {id} not found")),
@@ -4166,6 +4184,13 @@ pub async fn effective_grants_for_subject(
     entity_id: Uuid,
 ) -> Result<Vec<EffectiveGrant>, AppError> {
     storage::visibility::effective_grants_for_subject(pool, entity_id).await
+}
+
+pub(crate) async fn effective_grants_for_subject_in_tx(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+) -> Result<Vec<EffectiveGrant>, AppError> {
+    storage::visibility::effective_grants_for_subject_in_tx(tx, entity_id).await
 }
 
 /// Locks every root group's owning tenant row first, then the hierarchy

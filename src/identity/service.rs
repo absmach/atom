@@ -3137,7 +3137,11 @@ pub async fn reveal_shared_key(
     }
 
     let entity_status: EntityStatus = row.entity_status;
-    if entity_status != EntityStatus::Active {
+    // Managers need to retrieve the provisioned key before device activation.
+    // Authentication checks the device's lifecycle independently.
+    if entity_status != EntityStatus::Active
+        && !(row.entity_kind == EntityKind::Device && entity_status == EntityStatus::Inactive)
+    {
         return Err(AppError::unauthorized("entity is not active"));
     }
     if let Some(tenant_status) = row.tenant_status {

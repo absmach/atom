@@ -1186,6 +1186,50 @@ async fn shared_key_can_be_created_revealed_and_used_for_authentication() {
         atom::models::enums::CredentialKind::SharedKey
     );
 
+    let set_device_status = |status| {
+        crate::common::db::query(
+            "UPDATE entities SET status = $1 WHERE id = $2",
+            "UPDATE entities SET status = $1 WHERE id = $2",
+        )
+        .bind(status)
+        .bind(device_id)
+        .execute(&pool)
+    };
+    let reveal_query = format!(
+        r#"mutation {{
+            revealSharedKey(entityId: "{device_id}", credentialId: "{credential_id}") {{ key }}
+        }}"#,
+    );
+    set_device_status("inactive").await.expect("disable device");
+    let disabled_reveal = schema.execute(authed(reveal_query.clone())).await;
+    assert!(
+        disabled_reveal.errors.is_empty(),
+        "{:?}",
+        disabled_reveal.errors
+    );
+    assert_eq!(
+        disabled_reveal.data.into_json().expect("json data")["revealSharedKey"]["key"],
+        key
+    );
+    assert!(identity_service::authenticate_credential_in_tenant(
+        &pool,
+        &Config::for_tests(),
+        &device_id.to_string(),
+        &key,
+        None,
+        CredentialKind::SharedKey,
+    )
+    .await
+    .is_err());
+    set_device_status("suspended")
+        .await
+        .expect("suspend device");
+    let suspended_reveal = schema.execute(authed(reveal_query)).await;
+    assert!(!suspended_reveal.errors.is_empty());
+    set_device_status("active")
+        .await
+        .expect("reactivate device");
+
     // Tampering with the stored ciphertext must surface as an unrecoverable key
     // rather than returning a wrong secret.
     crate::common::db::query(

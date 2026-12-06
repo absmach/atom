@@ -168,11 +168,19 @@ struct ParsedTemplate<'a> {
 /// the body — the same shape as a raw RFC 5322 message, chosen so both stay
 /// customizable without needing a second file per template.
 fn parse_template(raw: &str) -> Result<ParsedTemplate<'_>, AppError> {
-    let (header_block, body) = raw.split_once("\n\n").ok_or_else(|| {
-        AppError::Internal(anyhow::anyhow!(
-            "email template must have a 'Subject: ...' line, a blank line, then the body"
-        ))
-    })?;
+    let mut offset = 0;
+    let mut lines = raw.split_inclusive('\n');
+    let (header_block, body) = loop {
+        let Some(line) = lines.next() else {
+            return Err(AppError::Internal(anyhow::anyhow!(
+                "email template must have a 'Subject: ...' line, a blank line, then the body"
+            )));
+        };
+        if line == "\n" || line == "\r\n" {
+            break (&raw[..offset], &raw[offset + line.len()..]);
+        }
+        offset += line.len();
+    };
 
     let mut subject = None;
     let mut content_type = None;
@@ -292,6 +300,10 @@ mod tests {
             ),
             (
                 "Subject:  Verify {{ name }}  \nContent-Type: text/html\n\nHello {{ name }}",
+                "text/html",
+            ),
+            (
+                "Subject:  Verify {{ name }}  \r\nContent-Type: text/html\r\n\r\nHello {{ name }}",
                 "text/html",
             ),
         ] {
