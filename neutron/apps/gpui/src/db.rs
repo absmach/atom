@@ -146,6 +146,135 @@ impl Conn {
     }
 }
 
+/// A column as the database reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Column {
+    pub name: String,
+    pub ty: String,
+    pub nullable: bool,
+    pub default: Option<String>,
+}
+
+/// A table as the database reports it: columns, foreign keys and indexes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableShape {
+    pub name: String,
+    pub columns: Vec<Column>,
+    pub keys: Vec<String>,
+    pub indexes: Vec<String>,
+}
+
+/// Every table but Neutron's own bookkeeping, by name.
+pub type Shape = Vec<TableShape>;
+
+/// An empty SQLite database in memory, to replay migrations into.
+pub fn memory() -> Result<Conn> {
+    let c = rusqlite::Connection::open_in_memory()?;
+    Ok(Conn::Sqlite(c, PathBuf::from(":memory:")))
+}
+
+/// A fresh schema in the local Postgres container (the one `neutron test
+/// --pg` uses), started when needed; drop it with [`Conn::drop_scratch`].
+pub fn scratch_pg() -> Result<Conn> {
+    let url = neutron_cli::pg::local_url().context("starting the local Postgres container")?;
+    let mut c = connect_pg(&url)?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let schema = format!("neutron_shape_{}_{nanos}", std::process::id());
+    c.batch(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema};"))?;
+    Ok(c)
+}
+
+fn quote(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+impl Conn {
+    /// The tables as they stand, read from the database's own catalog.
+    pub fn shape(&mut self) -> Result<Shape> {
+        let first = |rows: Rows| rows.1.into_iter().filter_map(|r| r.into_iter().next()).collect::<Vec<String>>();
+        match self {
+            Conn::Sqlite(..) => {
+                let names = first(self.query(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'neutron_migrations' ORDER BY name",
+                )?);
+                let mut out = Vec::new();
+                for t in names {
+                    let q = quote(&t);
+                    let columns = self
+                        .query(&format!("SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info('{q}')"))?
+                        .1
+                        .into_iter()
+                        .map(|r| Column { name: r[0].clone(), ty: r[1].to_lowercase(), nullable: r[2] == "0" && r[4] == "0", default: Some(r[3].clone()).filter(|d| d != "NULL") })
+                        .collect();
+                    // Composite keys come one row per column, numbered by id.
+                    let mut keys: Vec<(String, Vec<String>, String, Vec<String>)> = Vec::new();
+                    for r in self.query(&format!("SELECT id, \"from\", \"table\", \"to\" FROM pragma_foreign_key_list('{q}') ORDER BY id, seq"))?.1 {
+                        match keys.iter_mut().find(|k| k.0 == r[0]) {
+                            Some(k) => {
+                                k.1.push(r[1].clone());
+                                k.3.push(r[3].clone());
+                            }
+                            None => keys.push((r[0].clone(), vec![r[1].clone()], r[2].clone(), vec![r[3].clone()])),
+                        }
+                    }
+                    let keys = keys.into_iter().map(|(_, f, t, to)| format!("({}) → {t} ({})", f.join(", "), to.join(", "))).collect();
+                    let mut indexes = Vec::new();
+                    for r in self.query(&format!("SELECT name, \"unique\", origin FROM pragma_index_list('{q}') ORDER BY name"))?.1 {
+                        if r[2] == "pk" {
+                            continue;
+                        }
+                        let cols = first(self.query(&format!("SELECT name FROM pragma_index_info('{}') ORDER BY seqno", quote(&r[0])))?);
+                        let unique = if r[1] == "1" { "unique " } else { "" };
+                        indexes.push(format!("{unique}({})", cols.join(", ")));
+                    }
+                    out.push(TableShape { name: t, columns, keys, indexes });
+                }
+                Ok(out)
+            }
+            Conn::Pg(..) => {
+                let names = first(self.query(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'neutron_migrations' ORDER BY 1",
+                )?);
+                let mut out = Vec::new();
+                for t in names {
+                    let q = quote(&t);
+                    let columns = self
+                        .query(&format!("SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '{q}' ORDER BY ordinal_position"))?
+                        .1
+                        .into_iter()
+                        .map(|r| Column { name: r[0].clone(), ty: r[1].clone(), nullable: r[2] == "YES", default: Some(r[3].clone()).filter(|d| d != "NULL") })
+                        .collect();
+                    let keys = first(self.query(&format!(
+                        "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
+                         WHERE n.nspname = current_schema() AND t.relname = '{q}' AND c.contype = 'f' ORDER BY 1"
+                    ))?)
+                    .into_iter()
+                    .map(|k| k.replace("FOREIGN KEY ", "").replace(" REFERENCES ", " → "))
+                    .collect();
+                    let indexes = first(self.query(&format!(
+                        "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = '{q}' AND indexname NOT LIKE '%_pkey' ORDER BY indexname"
+                    ))?)
+                    .into_iter()
+                    .map(|d| {
+                        let unique = if d.starts_with("CREATE UNIQUE") { "unique " } else { "" };
+                        format!("{unique}{}", d.split(" USING btree ").nth(1).unwrap_or(&d))
+                    })
+                    .collect();
+                    out.push(TableShape { name: t, columns, keys, indexes });
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// Drop a Postgres scratch schema; nothing for SQLite in memory.
+    pub fn drop_scratch(&mut self) {
+        if let Conn::Pg(..) = self {
+            let _ = self.batch("DO $$ BEGIN EXECUTE 'DROP SCHEMA ' || quote_ident(current_schema()) || ' CASCADE'; END $$;");
+        }
+    }
+}
+
 /// The `.sql` files of a folder, by name.
 pub fn sql_files(dir: &Path) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
@@ -184,6 +313,9 @@ mod tests {
         assert_eq!(c.applied().unwrap(), ["0001_init.sql"]);
         c.batch("DELETE FROM note; INSERT INTO note VALUES (1, 'hi'), (2, NULL);").unwrap_err();
         c.batch("DELETE FROM note; INSERT INTO note VALUES (1, 'hi'), (2, 'there');").unwrap();
+        let shape = c.shape().unwrap();
+        assert_eq!(shape.len(), 1, "neutron_migrations is left out");
+        assert_eq!(shape[0].columns.iter().map(|c| (c.name.as_str(), c.nullable)).collect::<Vec<_>>(), [("id", false), ("body", false)]);
         let (cols, rows) = c.query("SELECT id, body FROM note ORDER BY id").unwrap();
         assert_eq!(cols, ["id", "body"]);
         assert_eq!(rows, [["1", "hi"], ["2", "there"]]);
@@ -226,5 +358,22 @@ mod tests {
         assert!(c.batch("INSERT INTO review VALUES (2, 99)").is_err(), "foreign keys are on again");
         drop(c);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// Needs Docker: `cargo test -p neutron-gpui -- --ignored`.
+    #[test]
+    #[ignore]
+    fn reads_the_shape_of_a_postgres_schema() {
+        let mut c = scratch_pg().unwrap();
+        c.batch("CREATE TABLE org (id BIGINT PRIMARY KEY, name TEXT NOT NULL);\n\
+                 CREATE TABLE doc (id BIGINT PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES org (id), title TEXT DEFAULT 'x');\n\
+                 CREATE INDEX doc_org ON doc (org_id, title);").unwrap();
+        let shape = c.shape().unwrap();
+        c.drop_scratch();
+        let doc = shape.iter().find(|t| t.name == "doc").unwrap();
+        assert_eq!(doc.columns[2].nullable, true);
+        assert_eq!(doc.columns[2].default.as_deref(), Some("'x'::text"));
+        assert_eq!(doc.keys, ["(org_id) → org(id)"]);
+        assert_eq!(doc.indexes, ["(org_id, title)"]);
     }
 }
