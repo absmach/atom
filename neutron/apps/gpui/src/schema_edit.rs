@@ -317,6 +317,29 @@ pub fn update_attr(
     Ok(out)
 }
 
+/// Add an index (field names, in order) to an entity's `@indexes`, or give
+/// it the annotation when it has none.
+pub fn add_index(src: &str, entity: &str, fields: &[String]) -> Result<String, String> {
+    let e = find_entity(src, entity).ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
+    let kw = lex(&src[e.span.clone()])
+        .into_iter()
+        .find(|(t, _)| is_ident(t, "entity"))
+        .map(|(_, r)| r.start + e.span.start)
+        .ok_or("no `entity` keyword")?;
+    let list = fields.join(", ");
+    let anns = &src[e.span.start..kw];
+    if let Some(at) = anns.find("@indexes(") {
+        let open = e.span.start + at + "@indexes(".len();
+        let q1 = open + src[open..].find('"').ok_or("@indexes takes a string")? + 1;
+        let q2 = q1 + src[q1..].find('"').ok_or("@indexes takes a string")?;
+        let sep = if src[q1..q2].trim().is_empty() { "" } else { "; " };
+        return Ok(splice(src, q2..q2, &format!("{sep}{list}")));
+    }
+    let line = src[..kw].rfind('\n').map_or(0, |i| i + 1);
+    let indent = indent_at(src, kw).to_string();
+    Ok(splice(src, line..line, &format!("{indent}@indexes(\"{list}\")\n")))
+}
+
 /// Append an entity declaration at the end of the file.
 pub fn add_entity(src: &str, decl: &str) -> String {
     let mut s = src.trim_end().to_string();
@@ -398,6 +421,18 @@ entity Task {
         let s = update_attr(SRC, "Task", "tags", "tags", false, "Set<Workspace>", None).unwrap();
         assert!(s.contains("  tags: Set<Workspace>,   // assignees"), "{s}");
         assert!(update_attr(SRC, "Task", "title", "due", false, "Long", None).is_err());
+    }
+
+    #[test]
+    fn adds_indexes() {
+        let f = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let s = add_index(SRC, "Task", &f(&["title", "due"])).unwrap();
+        assert!(s.contains("entity User;\n\n@indexes(\"title, due\")\nentity Task {"), "{s}");
+        let s = add_index(&s, "Task", &f(&["tags"])).unwrap();
+        assert!(s.contains("@indexes(\"title, due; tags\")\nentity Task {"), "{s}");
+        // After other annotations, on the entity's own line.
+        let s = add_index(SRC, "Workspace", &f(&["name"])).unwrap();
+        assert!(s.contains("@tenant\n@indexes(\"name\")\nentity Workspace {"), "{s}");
     }
 
     #[test]

@@ -27,6 +27,7 @@ struct Filter {
 
 struct Data {
     ddl: String,
+    advice: Vec<neutron_core::advise::Advice>,
     filters: Vec<Filter>,
     migrations: Migrations,
 }
@@ -56,6 +57,7 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
     }
     let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
     Ok(Data {
+        advice: neutron_core::advise::advise(s),
         ddl: sql::ddl(s, d),
         filters,
         migrations,
@@ -208,6 +210,21 @@ impl SqlView {
         cx.notify();
     }
 
+    /// Declare an advised index in the schema, as `@indexes` on its model.
+    fn add_index(&mut self, model: &str, fields: &[String], cx: &mut Context<Self>) {
+        let ws = self.workspace.read(cx);
+        let Some((file, text)) = crate::model_edit::declaring(ws, model) else {
+            self.note = format!("{model} is not declared in the sources").into();
+            cx.notify();
+            return;
+        };
+        self.note = match crate::schema_edit::add_index(&text, model, fields).and_then(|t| ws.save(&file, &t).map_err(|e| e.to_string())) {
+            Ok(()) => format!("added @indexes(\"{}\") to {model}; generate a migration for it", fields.join(", ")).into(),
+            Err(e) => e.into(),
+        };
+        cx.notify();
+    }
+
     fn generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().to_string();
         let ws = self.workspace.read(cx);
@@ -324,6 +341,31 @@ impl SqlView {
                         .child(pre(m.pending.iter().map(change_text).collect::<Vec<_>>().join("\n\n"))),
                 )
             })
+            .when(!d.advice.is_empty(), |el| {
+                el.child(div().mt_2().text_sm().font_weight(FontWeight::BOLD).child("Index advice"))
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(
+                        "Indexes the row filters and lists lean on that the schema does not declare yet.",
+                    ))
+                    .children(d.advice.iter().enumerate().map(|(i, a)| {
+                        let (model, fields) = (a.model.clone(), a.fields.clone());
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .child(div().font_family(mono.clone()).child(format!("{} ({})", a.model, a.fields.join(", "))))
+                            .child(div().flex_1().text_color(theme.muted_foreground).child(a.reason.clone()))
+                            .map(|el| {
+                                if a.declarable {
+                                    el.child(Button::new(("index", i)).xsmall().label("Add to schema").on_click(cx.listener(
+                                        move |this, _, _, cx| this.add_index(&model, &fields, cx),
+                                    )))
+                                } else {
+                                    el.child(div().text_color(theme.muted_foreground).child("generated: declare it with @through"))
+                                }
+                            })
+                    }))
+            })
             .child(div().mt_2().text_sm().text_color(theme.muted_foreground).child("Tables as Neutron generates them now"))
             .child(pre(d.ddl.clone()))
     }
@@ -363,6 +405,7 @@ impl SqlView {
                     .rounded_md()
                     .border_1()
                     .border_color(theme.border)
+
                     .flex()
                     .flex_col()
                     .gap_1()

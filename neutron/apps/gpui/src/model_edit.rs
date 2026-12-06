@@ -73,7 +73,7 @@ pub struct ModelEditor {
 }
 
 /// The `.cedarschema` source declaring `entity <name>`, if one does.
-fn declaring(ws: &Workspace, name: &str) -> Option<(String, String)> {
+pub(crate) fn declaring(ws: &Workspace, name: &str) -> Option<(String, String)> {
     let p = ws.project.as_ref()?;
     p.sources
         .iter()
