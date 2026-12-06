@@ -13,6 +13,7 @@ mod matrix;
 mod model_edit;
 mod proofs;
 mod sandbox;
+mod schema_view;
 mod schema_edit;
 mod source;
 mod split;
