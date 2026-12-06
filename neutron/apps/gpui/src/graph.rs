@@ -10,7 +10,7 @@ use gpui_kit::component::{
     Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use neutron_core::schema::{Model, Scope};
+use neutron_core::schema::{FieldType, Model, Scope};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -228,6 +228,27 @@ impl GraphView {
         self.sync_editor(window, cx);
     }
 
+    /// Select a model and bring it to the middle of the view.
+    fn focus_model(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(n) = self.layout.nodes.iter().find(|n| n.name == name) {
+            let mut v = self.view.borrow_mut();
+            let (w, h) = (f32::from(v.size.width), f32::from(v.size.height));
+            v.dx = w / 2. - (n.x + WIDTH / 2.) * v.zoom;
+            v.dy = h / 2. - (n.y + n.h / 2.) * v.zoom;
+            v.touched = true;
+        }
+        cx.emit(GraphEvent::Select(name.clone()));
+        self.selected = Some(name);
+        self.sync_editor(window, cx);
+    }
+
+    fn links(&self, m: &Model, cx: &App) -> (Vec<(String, String)>, Vec<(String, String)>) {
+        match self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.as_ref()) {
+            Some(schema) => links(schema, m),
+            None => (Vec::new(), Vec::new()),
+        }
+    }
+
     fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let d = f32::from(ev.delta.pixel_delta(px(20.)).y);
         let mut v = self.view.borrow_mut();
@@ -325,7 +346,7 @@ impl GraphView {
         };
         let close = |id: &'static str| Button::new(id).ghost().xsmall().label("✕").tooltip("Close");
         let heading = |s: &'static str| div().mt_2().font_weight(FontWeight::BOLD).child(s);
-        if let Some(m) = self.model(cx) {
+        if let Some(m) = self.model(cx).cloned() {
             let scope = match &m.scope {
                 Scope::Tenant { field } => format!("inside the tenant via .{field}"),
                 Scope::TenantRoot => "the tenant".into(),
@@ -365,6 +386,39 @@ impl GraphView {
                         .child(format!("table {} · {scope}", m.table)),
                 )
                 .child(self.edit.clone())
+                .map(|card| {
+                    let (out, incoming) = self.links(&m, cx);
+                    let row = |i: usize, dir: &str, label: String, target: String, cx: &mut Context<Self>| {
+                        div()
+                            .id(SharedString::from(format!("link-{dir}-{i}")))
+                            .px_1()
+                            .rounded_sm()
+                            .font_family(mono.clone())
+                            .text_xs()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.secondary))
+                            .tooltip(crate::ui::tip(format!("Go to {target}")))
+                            .on_click(cx.listener(move |this, _, window, cx| this.focus_model(target.clone(), window, cx)))
+                            .child(label)
+                    };
+                    let mut card = card.child(heading("Links"));
+                    if out.is_empty() && incoming.is_empty() {
+                        card = card.child(div().text_xs().text_color(theme.muted_foreground).child("No references to or from this model."));
+                    }
+                    if !out.is_empty() {
+                        card = card.child(div().text_xs().text_color(theme.muted_foreground).child("References"));
+                        for (i, (label, target)) in out.into_iter().enumerate() {
+                            card = card.child(row(i, "out", label, target, cx));
+                        }
+                    }
+                    if !incoming.is_empty() {
+                        card = card.child(div().text_xs().text_color(theme.muted_foreground).child("Referenced by"));
+                        for (i, (label, target)) in incoming.into_iter().enumerate() {
+                            card = card.child(row(i, "in", label, target, cx));
+                        }
+                    }
+                    card
+                })
                 .child(heading("Access"))
                 .when(rules.is_empty(), |d| {
                     d.child(
@@ -444,6 +498,32 @@ impl GraphView {
     }
 }
 
+/// A model's references and the references to it, as `(label, model)`.
+fn links(schema: &neutron_core::Schema, m: &Model) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let tenant = |f: &neutron_core::schema::Field| if f.implicit { " (tenant)" } else { "" };
+    let out = m
+        .fields
+        .values()
+        .filter_map(|f| match &f.ty {
+            FieldType::Ref { target } => Some((format!("{} → {target}{}{}", f.name, if f.optional { "?" } else { "" }, tenant(f)), target.clone())),
+            FieldType::Many { target, through, .. } => Some((format!("{} → {target}[] via {through}", f.name), target.clone())),
+            FieldType::PrincipalRef => Some((format!("{} → a user or device", f.name), "User".to_string())),
+            _ => None,
+        })
+        .collect();
+    let incoming = schema
+        .models
+        .values()
+        .flat_map(|o| o.fields.values().map(move |f| (o, f)))
+        .filter_map(|(o, f)| match &f.ty {
+            FieldType::Ref { target } if *target == m.name => Some((format!("{}.{}{}", o.name, f.name, tenant(f)), o.name.clone())),
+            FieldType::Many { target, .. } if *target == m.name => Some((format!("{}.{}[]", o.name, f.name), o.name.clone())),
+            _ => None,
+        })
+        .collect();
+    (out, incoming)
+}
+
 /// Colours the canvas needs, copied out of the theme.
 #[derive(Clone)]
 struct Palette {
@@ -515,14 +595,24 @@ fn paint_graph(
     };
     let text = z > 0.3;
 
-    // Edges first, so the boxes sit on top of them.
-    for e in &l.edges {
+    // Edges first, so the boxes sit on top of them. With a model selected,
+    // its own edges stand out, drawn last, and the rest fade.
+    let involved = |e: &crate::layout::Edge| selected.is_some_and(|s| l.nodes[e.from].name == s || l.nodes[e.to].name == s);
+    let mut edges: Vec<&crate::layout::Edge> = l.edges.iter().collect();
+    edges.sort_by_key(|e| involved(e));
+    for e in edges {
         let (a, b) = (&l.nodes[e.from], &l.nodes[e.to]);
         let y0 = a.y + HEADER + e.row as f32 * ROW + ROW / 2.;
         let (start, end) = (at(a.x + WIDTH, y0), at(b.x - 6., b.y + HEADER / 2.));
         let bend = px((f32::from(end.x - start.x).abs() / 2.).max(60. * z));
-        let color = if e.implicit { p.edge.opacity(0.45) } else { p.edge };
-        let mut path = PathBuilder::stroke(px(1.5));
+        let on = involved(e);
+        let faded = selected.is_some() && !on;
+        let base = if on { p.selected } else { p.edge };
+        let mut color = if e.implicit { base.opacity(0.45) } else { base };
+        if faded {
+            color = color.opacity(0.2);
+        }
+        let mut path = PathBuilder::stroke(px(if on { 2.5 } else { 1.5 }));
         if e.implicit {
             path = path.dash_array(&[px(5. * z), px(4. * z)]);
         }
@@ -543,7 +633,8 @@ fn paint_graph(
         }
         if text && z > 0.5 {
             let mid = point((start.x + end.x) / 2., (start.y + end.y) / 2. - px(14. * z));
-            paint_text(&e.label, mid, px(11. * z), p.muted, font(p.mono.clone()), None, window, cx);
+            let label = if on { p.text } else if faded { p.muted.opacity(0.3) } else { p.muted };
+            paint_text(&e.label, mid, px(11. * z), label, font(p.mono.clone()), None, window, cx);
         }
     }
 
@@ -735,5 +826,21 @@ impl Render for GraphView {
                     ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn lists_links_both_ways() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        let s = neutron_core::project::load(&dir).unwrap().schema.unwrap();
+        let (out, incoming) = super::links(&s, &s.models["Project"]);
+        let out: Vec<&str> = out.iter().map(|l| l.0.as_str()).collect();
+        assert!(out.contains(&"members → User[] via ProjectMember"), "{out:?}");
+        assert!(out.contains(&"owner → User"), "{out:?}");
+        let incoming: Vec<&str> = incoming.iter().map(|l| l.0.as_str()).collect();
+        assert!(incoming.contains(&"Task.project"), "{incoming:?}");
+        assert!(incoming.contains(&"ProjectMember.project"), "{incoming:?}");
     }
 }
