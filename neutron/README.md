@@ -266,11 +266,23 @@ Neutron Studio is a native desktop app built with
 project with Neutron's own crates, in process, and reloads whenever a file in
 the folder changes, whoever changed it.
 
-**Source & model** shows the Cedar sources beside the model graph. **Cedar**
-shows the effective Cedar schema and policies Neutron generated. SQL, the
-proofs, the matrix, tests and explain, opening another folder and the agent
-pane are being moved over from the earlier web UI (kept on the `tauri`
-branch). `neutron-studio mcp [dir]` is Neutron's MCP server, so an agent
+**Source & model** shows the Cedar sources beside the model graph; the
+graph's card also edits the model (add, drop or make optional an attribute,
+add or remove a model), rewriting just that declaration in the schema file.
+**Cedar** shows the effective Cedar schema and policies Neutron generated,
+**SQL** the migrations (editable), the row filters and a SQLite sandbox.
+**Proofs** proves the properties on every change and shows each
+counterexample; **Matrix** shows what each role may do; **Tests** runs
+`access.tests.toml` through Cedar, the evaluator and SQLite; **Inspect**
+picks a caller from the fixtures, shows every record and action it may
+touch, and explains any one decision (which rules held, what Cedar
+matched, what each field allows), saving it as a test case if you like.
+
+The **Agent** pane runs your own Claude Code or Codex in a terminal in the
+project folder, with Neutron's tools for that run only; while it runs, the
+source editor is read-only. Panels resize, fold and swap from the dividers
+between them. Opening another folder is being moved over from the earlier
+web UI (kept on the `tauri` branch). `neutron-studio mcp [dir]` is Neutron's MCP server, so an agent
 started from the app needs nothing else installed.
 
 `make install` and `make run` are described in
