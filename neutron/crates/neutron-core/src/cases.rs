@@ -95,6 +95,18 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
                         ),
                     }
                 }
+                // A missing value is filled in for the tables, except a
+                // reference: no placeholder points at a real record.
+                for f in m.fields.values().filter(|f| !f.optional && !f.implicit && !rec.contains_key(&f.name)) {
+                    if matches!(f.ty, FieldType::Ref { .. } | FieldType::PrincipalRef) {
+                        diags.push(
+                            Diagnostic::new("N0407", format!("{model}#{id} leaves out `{}`, a required reference", f.name))
+                                .in_file(file)
+                                .at(path.clone())
+                                .help(format!("give it the id of a record, or make `{}` optional with `?` in the schema", f.name)),
+                        );
+                    }
+                }
                 suite.world.insert(model, id, rec);
             }
         }

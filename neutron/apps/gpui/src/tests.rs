@@ -59,7 +59,18 @@ impl TestsView {
             return;
         };
         let Some(suite) = suite else {
-            self.run = Some(Err("No access.tests.toml in this project.".into()));
+            // Problems in the file keep it from loading: show them.
+            let problems: Vec<String> = p
+                .diagnostics
+                .iter()
+                .filter(|d| d.file.as_deref() == Some("access.tests.toml"))
+                .map(|d| format!("{} {}{}", d.code, d.message, d.help.as_ref().map(|h| format!(" ({h})")).unwrap_or_default()))
+                .collect();
+            self.run = Some(Err(if problems.is_empty() {
+                "No access.tests.toml in this project.".into()
+            } else {
+                format!("access.tests.toml has problems:\n{}", problems.join("\n"))
+            }));
             cx.notify();
             return;
         };
