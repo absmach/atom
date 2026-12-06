@@ -4,6 +4,7 @@
 
 mod agent;
 mod graph;
+mod inspect;
 mod layout;
 mod matrix;
 mod model_edit;

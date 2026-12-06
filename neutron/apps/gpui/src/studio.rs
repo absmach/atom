@@ -3,6 +3,7 @@
 
 use crate::agent::{AgentEvent, AgentPane};
 use crate::graph::{GraphEvent, GraphView};
+use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
 use crate::proofs::{ProofsEvent, ProofsView};
 use crate::source::SourceView;
@@ -25,6 +26,7 @@ pub enum Tab {
     Proofs,
     Matrix,
     Tests,
+    Inspect,
 }
 
 const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
@@ -32,7 +34,7 @@ const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
     ("GENERATED", &[(Tab::Cedar, "Cedar"), (Tab::Sql, "SQL")]),
     (
         "CHECKS",
-        &[(Tab::Proofs, "Proofs"), (Tab::Matrix, "Matrix"), (Tab::Tests, "Tests & explain")],
+        &[(Tab::Proofs, "Proofs"), (Tab::Matrix, "Matrix"), (Tab::Tests, "Tests & explain"), (Tab::Inspect, "Inspect")],
     ),
 ];
 
@@ -45,6 +47,7 @@ pub struct Studio {
     sql: Entity<SqlView>,
     proofs: Entity<ProofsView>,
     matrix: Entity<MatrixView>,
+    inspect: Entity<InspectView>,
     agent: Entity<AgentPane>,
     /// The agent pane is shown (open or folded); ✕ hides it.
     agent_shown: bool,
@@ -60,6 +63,7 @@ impl Studio {
         let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
         let proofs = cx.new(|cx| ProofsView::new(workspace.clone(), cx));
         let matrix = cx.new(|cx| MatrixView::new(workspace.clone(), cx));
+        let inspect = cx.new(|cx| InspectView::new(workspace.clone(), window, cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
@@ -94,6 +98,7 @@ impl Studio {
             sql,
             proofs,
             matrix,
+            inspect,
             agent,
             agent_shown: true,
             split: Split::default(),
@@ -207,6 +212,7 @@ impl Render for Studio {
             Tab::Sql => vec![main("SQL", self.sql.clone().into_any_element())],
             Tab::Proofs => vec![main("Proofs", self.proofs.clone().into_any_element())],
             Tab::Matrix => vec![main("Matrix", self.matrix.clone().into_any_element())],
+            Tab::Inspect => vec![main("Inspect", self.inspect.clone().into_any_element())],
             _ => vec![main(
                 "View",
                 div()
