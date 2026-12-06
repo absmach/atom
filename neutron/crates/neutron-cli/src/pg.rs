@@ -173,6 +173,22 @@ impl PgSandbox {
     }
 }
 
+/// How many rows a statement reached through row-level security: the count
+/// a `SELECT count(*)` returns, or the rows a write touched. A write a
+/// foreign key refuses still got past the policy, so it counts as reached.
+fn rows_reached(tx: &mut postgres::Transaction, q: &str) -> Result<u64> {
+    if q.starts_with("SELECT") {
+        return Ok(tx.query_one(q, &[]).with_context(|| format!("running\n{q}"))?.get::<_, i64>(0) as u64);
+    }
+    // In a savepoint, so a refused write leaves the transaction usable.
+    let mut sp = tx.transaction()?;
+    match sp.execute(q, &[]) {
+        Ok(n) => Ok(n),
+        Err(e) if e.code() == Some(&postgres::error::SqlState::FOREIGN_KEY_VIOLATION) => Ok(1),
+        Err(e) => Err(e).with_context(|| format!("running\n{q}")),
+    }
+}
+
 /// A test case run as the caller against row-level security.
 #[derive(serde::Serialize)]
 pub struct RlsCase {
@@ -234,11 +250,7 @@ impl PgSandbox {
                         c.tenant.map(|t| t.to_string()).unwrap_or_default(),
                         suite.now
                     ))?;
-                    let n = if q.starts_with("SELECT") {
-                        tx.query_one(&q, &[]).with_context(|| format!("running\n{q}"))?.get::<_, i64>(0) as u64
-                    } else {
-                        tx.execute(&q, &[]).with_context(|| format!("running\n{q}"))?
-                    };
+                    let n = rows_reached(&mut tx, &q)?;
                     tx.rollback()?;
                     Some(n > 0)
                 }
@@ -280,16 +292,7 @@ impl PgSandbox {
                             tenant.map(|t| t.to_string()).unwrap_or_default(),
                             suite.now
                         ))?;
-                        // A delete a foreign key refuses still passed the policy.
-                        let n = if a == Action::Read {
-                            tx.query_one(&q, &[])?.get::<_, i64>(0) as u64
-                        } else {
-                            match tx.execute(&q, &[]) {
-                                Ok(n) => n,
-                                Err(e) if e.code() == Some(&postgres::error::SqlState::FOREIGN_KEY_VIOLATION) => 1,
-                                Err(e) => return Err(e).with_context(|| format!("running\n{q}")),
-                            }
-                        };
+                        let n = rows_reached(&mut tx, &q)?;
                         tx.rollback()?;
                         ran += 1;
                         let (db, evaluator) = (n > 0, ev.decide(model, a, *id).allowed);
