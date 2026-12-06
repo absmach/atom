@@ -6,6 +6,7 @@ mod agent;
 mod graph;
 mod layout;
 mod model_edit;
+mod proofs;
 mod sandbox;
 mod schema_edit;
 mod source;
@@ -13,6 +14,7 @@ mod split;
 mod sql;
 mod studio;
 mod terminal;
+mod ui;
 mod workspace;
 
 use gpui_kit::component::theme::{Theme, ThemeMode};

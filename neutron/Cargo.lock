@@ -4989,6 +4989,7 @@ dependencies = [
  "gpui-kit",
  "neutron-cli",
  "neutron-core",
+ "neutron-z3",
  "notify 8.2.2",
  "serde_json",
 ]

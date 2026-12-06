@@ -3,6 +3,7 @@
 
 use crate::agent::{AgentEvent, AgentPane};
 use crate::graph::{GraphEvent, GraphView};
+use crate::proofs::{ProofsEvent, ProofsView};
 use crate::source::SourceView;
 use crate::split::{HasSplit, PaneId, Split};
 use crate::sql::SqlView;
@@ -41,6 +42,7 @@ pub struct Studio {
     graph: Entity<GraphView>,
     cedar: Entity<EditorState>,
     sql: Entity<SqlView>,
+    proofs: Entity<ProofsView>,
     agent: Entity<AgentPane>,
     /// The agent pane is shown (open or folded); ✕ hides it.
     agent_shown: bool,
@@ -54,6 +56,7 @@ impl Studio {
         let graph = cx.new(|cx| GraphView::new(workspace.clone(), window, cx));
         let cedar = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
         let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
+        let proofs = cx.new(|cx| ProofsView::new(workspace.clone(), cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
@@ -61,6 +64,13 @@ impl Studio {
                     AgentEvent::Close => this.agent_shown = false,
                     AgentEvent::Running(on) => this.source.update(cx, |s, cx| s.set_locked(on, window, cx)),
                 }
+                cx.notify();
+            }),
+            cx.subscribe_in(&proofs, window, |this, _, ev: &ProofsEvent, window, cx| {
+                let ProofsEvent::Ask(text) = ev;
+                this.agent_shown = true;
+                this.split.set_collapsed(PaneId::Agent, false);
+                this.agent.update(cx, |a, cx| a.ask(text, window, cx));
                 cx.notify();
             }),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
@@ -79,6 +89,7 @@ impl Studio {
             graph,
             cedar,
             sql,
+            proofs,
             agent,
             agent_shown: true,
             split: Split::default(),
@@ -190,6 +201,7 @@ impl Render for Studio {
                 div().size_full().p_2().child(Editor::new(&self.cedar).h_full()).into_any_element(),
             )],
             Tab::Sql => vec![main("SQL", self.sql.clone().into_any_element())],
+            Tab::Proofs => vec![main("Proofs", self.proofs.clone().into_any_element())],
             _ => vec![main(
                 "View",
                 div()

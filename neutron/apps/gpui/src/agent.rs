@@ -126,6 +126,20 @@ impl AgentPane {
         cx.notify();
     }
 
+    /// Hand the agent a request, as if typed and sent; start it first when
+    /// it is not running.
+    pub fn ask(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal.as_ref().is_none_or(|t| t.read(cx).exited) {
+            self.stop(cx);
+            self.start(window, cx);
+        }
+        if let Some(t) = &self.terminal {
+            let t = t.read(cx);
+            t.paste(text);
+            t.write(b"\r".as_slice());
+        }
+    }
+
     /// Stop the agent; dropping the terminal hangs up on it.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         if self.terminal.take().is_some() {
