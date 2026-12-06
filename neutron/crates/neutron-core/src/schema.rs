@@ -42,6 +42,8 @@ pub struct Model {
     pub scope: Scope,
     pub fields: IndexMap<String, Field>,
     pub indexes: Vec<Vec<String>>,
+    /// `@materialize`: who may read each record is kept in an access table.
+    pub materialize: bool,
     pub access: Access,
     /// Built-in properties switched off for this model, with the reason.
     pub skip: BTreeMap<String, String>,
@@ -289,7 +291,10 @@ pub fn compile(sources: &[Source]) -> Compiled {
         };
     }
     let mut schema = r.finish();
-    let diagnostics = cedar::compile_rules(&mut schema);
+    let mut diagnostics = cedar::compile_rules(&mut schema);
+    if diagnostics.is_empty() {
+        diagnostics = crate::materialize::problems(&schema);
+    }
     Compiled {
         schema: diagnostics.is_empty().then_some(schema),
         diagnostics,
@@ -560,6 +565,7 @@ impl Resolver {
             scope: Scope::Global,
             fields: IndexMap::new(),
             indexes: Vec::new(),
+            materialize: false,
             access: Access::default(),
             skip: BTreeMap::new(),
             raw_rules: Vec::new(),
@@ -582,6 +588,7 @@ impl Resolver {
                         .push(err("N0112", "principal must be \"user\" or \"device\"").at(path)),
                 },
                 "membership" => model.membership = v.as_bool().unwrap_or(false),
+                "materialize" => model.materialize = v.as_bool().unwrap_or(false),
                 "scoped" => scoped = v.as_bool().unwrap_or(false),
                 "indexes" => match v.as_array() {
                     Some(list) => {
@@ -625,7 +632,7 @@ impl Resolver {
                 other => self.diags.push(
                     err("N0116", format!("unknown model key `{other}`"))
                         .at(path)
-                        .help("expected table, fields, indexes, verify or scoped"),
+                        .help("expected table, fields, indexes, materialize, verify or scoped"),
                 ),
             }
         }
@@ -1162,6 +1169,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         scope: Scope::Global,
         fields,
         indexes: vec![vec![src.to_string(), dst.to_string()]],
+        materialize: false,
         access: Access::default(),
         skip: BTreeMap::new(),
         raw_rules: Vec::new(),

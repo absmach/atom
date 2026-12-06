@@ -99,7 +99,7 @@ fn preamble(schema: &Schema) -> String {
 }
 
 /// Tenant, principal, roles and status columns of the membership table.
-fn membership_columns(m: &Model) -> Option<(String, String, String, Option<String>)> {
+pub(crate) fn membership_columns(m: &Model) -> Option<(String, String, String, Option<String>)> {
     let Scope::Tenant { field } = &m.scope else { return None };
     let col = |pred: &dyn Fn(&FieldType) -> bool| m.fields.values().find(|f| pred(&f.ty)).map(|f| f.column.clone());
     Some((

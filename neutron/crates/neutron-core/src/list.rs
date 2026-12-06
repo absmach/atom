@@ -167,7 +167,17 @@ pub fn list(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>, d:
         columns(schema, n, roles, d, &a, &format!("{j}."), &mut cols);
     }
 
-    let mut wh = vec![sql::filter_on(schema, &m.name, &Target::Action(Action::Read), roles, d, "t")];
+    // A materialized model keeps who may read each record in its access
+    // table: one indexed lookup instead of the rule's paths.
+    let read = match (&m.materialize, &m.scope) {
+        (true, crate::schema::Scope::Tenant { field }) => format!(
+            "(t.{} = :tenant) AND EXISTS (SELECT 1 FROM {} x WHERE x.record_id = t.id AND x.principal_kind = :caller_kind AND x.principal_id = :caller)",
+            ident(&m.fields[field].column),
+            ident(&crate::materialize::access_table(m))
+        ),
+        _ => sql::filter_on(schema, &m.name, &Target::Action(Action::Read), roles, d, "t"),
+    };
+    let mut wh = vec![read];
     for (i, f) in q.filters.iter().enumerate() {
         let field = column_of(m, &f.field)?;
         let col = format!("t.{}", ident(&field.column));

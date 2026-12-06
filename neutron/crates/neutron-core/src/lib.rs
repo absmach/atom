@@ -8,6 +8,7 @@ mod cedar_src;
 pub mod diag;
 pub mod eval;
 pub mod list;
+pub mod materialize;
 pub mod migrate;
 pub mod policy;
 pub mod rls;
