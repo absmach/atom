@@ -126,6 +126,7 @@ fn tools() -> Value {
               "after": { "type": "object", "description": "The previous page's last row: its sort value and id", "properties": { "sort": {}, "id": { "type": "integer" } }, "required": ["id"] },
               "as": { "type": "string", "description": "Fold roles in, as if the caller held exactly this role" } },
             "required": ["model"] } },
+        { "name": "advise", "description": "Index advice: the indexes the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each.", "inputSchema": only_dir },
         { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
     ])
 }
@@ -252,6 +253,10 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let l = neutron_core::list::list(s, &q, roles.as_ref(), d).map_err(anyhow::Error::msg)?;
             Ok(serde_json::to_value(l)?)
         }
+        "advise" => {
+            let p = load(root, args, "dir")?;
+            Ok(serde_json::to_value(neutron_core::advise::advise(schema(&p)?))?)
+        }
         "cedar" => {
             let p = load(root, args, "dir")?;
             let c = &schema(&p)?.cedar;
@@ -297,7 +302,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 9);
+        assert_eq!(tools.as_array().unwrap().len(), 10);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }

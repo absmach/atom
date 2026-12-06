@@ -151,6 +151,14 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// The indexes the row filters and list queries lean on that the schema
+    /// does not declare yet, with the reason for each.
+    Advise {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the generated Cedar schema and policies.
     Cedar {
         #[arg(default_value = ".")]
@@ -286,6 +294,21 @@ fn run(cli: Cli) -> Result<bool> {
                 println!("{}", l.sql);
                 if !l.params.is_empty() {
                     println!("-- parameters: {}", l.params.iter().map(|(n, v)| format!(":{n} = {v:?}")).collect::<Vec<_>>().join(", "));
+                }
+            }
+            Ok(true)
+        }
+        Cmd::Advise { dir, json } => {
+            let p = load(&dir)?;
+            let advice = neutron_core::advise::advise(schema_of(&p)?);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&advice)?);
+            } else if advice.is_empty() {
+                println!("the schema declares every index the rules use");
+            } else {
+                for a in &advice {
+                    println!("@indexes(\"{}\") on {}: {}{}", a.fields.join(", "), a.model, a.reason,
+                        if a.declarable { "" } else { " (a generated join model: declare it with @through to index it)" });
                 }
             }
             Ok(true)
