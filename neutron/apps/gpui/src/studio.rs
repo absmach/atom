@@ -3,6 +3,7 @@
 
 use crate::agent::{AgentEvent, AgentPane};
 use crate::graph::{GraphEvent, GraphView};
+use crate::matrix::MatrixView;
 use crate::proofs::{ProofsEvent, ProofsView};
 use crate::source::SourceView;
 use crate::split::{HasSplit, PaneId, Split};
@@ -43,6 +44,7 @@ pub struct Studio {
     cedar: Entity<EditorState>,
     sql: Entity<SqlView>,
     proofs: Entity<ProofsView>,
+    matrix: Entity<MatrixView>,
     agent: Entity<AgentPane>,
     /// The agent pane is shown (open or folded); ✕ hides it.
     agent_shown: bool,
@@ -57,6 +59,7 @@ impl Studio {
         let cedar = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
         let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
         let proofs = cx.new(|cx| ProofsView::new(workspace.clone(), cx));
+        let matrix = cx.new(|cx| MatrixView::new(workspace.clone(), cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
@@ -90,6 +93,7 @@ impl Studio {
             cedar,
             sql,
             proofs,
+            matrix,
             agent,
             agent_shown: true,
             split: Split::default(),
@@ -202,6 +206,7 @@ impl Render for Studio {
             )],
             Tab::Sql => vec![main("SQL", self.sql.clone().into_any_element())],
             Tab::Proofs => vec![main("Proofs", self.proofs.clone().into_any_element())],
+            Tab::Matrix => vec![main("Matrix", self.matrix.clone().into_any_element())],
             _ => vec![main(
                 "View",
                 div()
