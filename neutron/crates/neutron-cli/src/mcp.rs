@@ -89,7 +89,7 @@ fn tools() -> Value {
     let only_dir = json!({ "type": "object", "properties": { "dir": dir } });
     json!([
         { "name": "check", "description": "Compile the Cedar schema and policies. Returns problems with codes, places and hints, or a summary of models, scopes and rules.", "inputSchema": only_dir },
-        { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample.",
+        { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules, no hidden field deciding a read) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" } } } },
         { "name": "diff", "description": "Semantic diff: which requests gain or lose access between an older version of the project and this one. Each change comes with an example request.",
           "inputSchema": { "type": "object", "properties": { "old": { "type": "string", "description": "Folder of the older version" }, "dir": dir }, "required": ["old"] } },

@@ -221,6 +221,9 @@ impl<'a> Verifier<'a> {
             for q in self.no_dead_rules(m) {
                 push(q, &mut out);
             }
+            for q in self.no_hidden_read(m) {
+                push(q, &mut out);
+            }
         }
         out
     }
@@ -329,6 +332,53 @@ impl<'a> Verifier<'a> {
                     ns: Roles::Subset,
                 });
             }
+        }
+        out
+    }
+
+    /// A field the caller may not read must not decide whether they can
+    /// read its record: otherwise listing the records, which shows exactly
+    /// the readable ones, tells them something about the hidden value.
+    /// Refuted by two versions of a record that differ only in the field,
+    /// hidden from the caller in both, and readable in only one.
+    fn no_hidden_read(&self, m: &Model) -> Vec<Query> {
+        let mut out = Vec::new();
+        if m.access.action(Action::Read).is_none() {
+            return out;
+        }
+        for (f, rules) in &m.access.fields {
+            if !rules.contains_key(&FieldAction::Read) {
+                continue;
+            }
+            let mut enc = Encoder::new(self.schema);
+            let r = enc.root(&m.name, "r");
+            let r2 = enc.overridden(&r, f);
+            let field = Target::Field(f.clone(), FieldAction::Read);
+            let read = Target::Action(Action::Read);
+            let shown = enc.allowed(self.schema, &r, &field, Roles::Held);
+            let shown2 = enc.allowed(self.schema, &r2, &field, Roles::Held);
+            let before = enc.allowed(self.schema, &r, &read, Roles::Held);
+            let after = enc.allowed(self.schema, &r2, &read, Roles::Held);
+            let goal = format!("(and (not {shown}) (not {shown2}) (not (= {before} {after})))");
+            out.push(Query {
+                id: format!("builtin.no_hidden_read.{}.{f}", m.name),
+                group: "builtin",
+                property: "no_hidden_read".into(),
+                model: m.name.clone(),
+                title: format!("whether a {} can be read does not depend on hidden `{f}`", m.name),
+                holds_if_unsat: true,
+                pass_msg: format!("listing {} reveals nothing about `{f}` to callers who may not read it", m.name),
+                fail_msg: format!(
+                    "a caller who may not read `{f}` can read the record for some values of it and not others, so listing reveals it"
+                ),
+                claims: vec![
+                    Claim { label: format!("read .{f} (hidden)"), after: false, subset: false, target: field.clone(), expect: false, schema_old: false },
+                    Claim { label: format!("read .{f} after the change (still hidden)"), after: true, subset: false, target: field, expect: false, schema_old: false },
+                ],
+                script: enc.script(&goal),
+                enc,
+                ns: Roles::Held,
+            });
         }
         out
     }

@@ -186,3 +186,46 @@ fn tenant_references_stay_in_the_tenant() {
     let fs = Verifier::new(&s, &z3).properties(&props);
     assert_eq!(fs[0].status, Status::Proved, "{}", fs[0].message);
 }
+
+#[test]
+fn hidden_fields_do_not_decide_reads() {
+    // Only admins read `salary`, but whether a member can read the record
+    // depends on it: listing the records would reveal the salary.
+    let leaky = schema(
+        r#"
+        @tenant
+        entity Org { name: String, admin: Role, member: Role };
+        entity Job { org: Org, salary: Long };
+        "#,
+        r#"
+        permit (principal, action == Action::"read", resource is Job)
+        when { principal in resource.org.member && resource.salary < 100 };
+        permit (principal, action == Action::"read.salary", resource is Job)
+        when { principal in resource.org.admin };
+        "#,
+    );
+    let z3 = Z3::default();
+    let fs = Verifier::new(&leaky, &z3).builtins();
+    let f = fs.iter().find(|f| f.id == "builtin.no_hidden_read.Job.salary").unwrap();
+    assert_eq!(f.status, Status::Refuted, "{}", f.message);
+    let cx = f.counterexample.as_ref().unwrap();
+    assert!(cx.replay_agrees && cx.cedar_agrees);
+
+    // Reading does not look at the salary: nothing to learn from a list.
+    let tight = schema(
+        r#"
+        @tenant
+        entity Org { name: String, admin: Role, member: Role };
+        entity Job { org: Org, salary: Long };
+        "#,
+        r#"
+        permit (principal, action == Action::"read", resource is Job)
+        when { principal in resource.org.member };
+        permit (principal, action == Action::"read.salary", resource is Job)
+        when { principal in resource.org.admin };
+        "#,
+    );
+    let fs = Verifier::new(&tight, &z3).builtins();
+    let f = fs.iter().find(|f| f.id == "builtin.no_hidden_read.Job.salary").unwrap();
+    assert_eq!(f.status, Status::Proved, "{}", f.message);
+}
