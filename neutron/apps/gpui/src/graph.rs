@@ -2,6 +2,7 @@
 //! reference. Drag to pan, scroll to zoom, click a model for its card.
 
 use crate::layout::{self, Layout, Tone, HEADER, ROW, WIDTH};
+use crate::model_edit::{ModelEditEvent, ModelEditor};
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -90,12 +91,26 @@ pub struct GraphView {
     drag: Option<(Point<Pixels>, Drag, bool)>,
     /// Models dragged by hand keep their place across reloads.
     placed: HashMap<String, (f32, f32)>,
+    edit: Entity<ModelEditor>,
     _subs: Vec<Subscription>,
 }
 
 impl GraphView {
-    pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
-        let subs = vec![cx.observe(&workspace, |this, _, cx| this.relayout(cx))];
+    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let edit = cx.new(|cx| ModelEditor::new(workspace.clone(), window, cx));
+        let subs = vec![
+            cx.observe_in(&workspace, window, |this, _, window, cx| {
+                this.relayout(cx);
+                this.sync_editor(window, cx);
+            }),
+            cx.subscribe_in(&edit, window, |this, _, ev: &ModelEditEvent, window, cx| {
+                this.selected = match ev {
+                    ModelEditEvent::Created(name) => Some(name.clone()),
+                    ModelEditEvent::Deleted => None,
+                };
+                this.sync_editor(window, cx);
+            }),
+        ];
         let mut g = Self {
             workspace,
             layout: Rc::default(),
@@ -109,10 +124,19 @@ impl GraphView {
             })),
             drag: None,
             placed: HashMap::new(),
+            edit,
             _subs: subs,
         };
         g.relayout(cx);
+        g.sync_editor(window, cx);
         g
+    }
+
+    /// Point the editor at the selected model.
+    fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selected.clone();
+        self.edit.update(cx, |e, cx| e.show(selected, window, cx));
+        cx.notify();
     }
 
     fn relayout(&mut self, cx: &mut Context<Self>) {
@@ -190,7 +214,7 @@ impl GraphView {
         cx.notify();
     }
 
-    fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let moved = self.drag.take().is_some_and(|d| d.2);
         if moved {
             cx.notify();
@@ -201,7 +225,7 @@ impl GraphView {
             cx.emit(GraphEvent::Select(name.clone()));
         }
         self.selected = hit;
-        cx.notify();
+        self.sync_editor(window, cx);
     }
 
     fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -329,9 +353,9 @@ impl GraphView {
                         .flex()
                         .justify_between()
                         .child(div().text_base().font_weight(FontWeight::BOLD).child(m.name.clone()))
-                        .child(close("close").on_click(cx.listener(|this, _, _, cx| {
+                        .child(close("close").on_click(cx.listener(|this, _, window, cx| {
                             this.selected = None;
-                            cx.notify();
+                            this.sync_editor(window, cx);
                         }))),
                 )
                 .child(
@@ -340,24 +364,7 @@ impl GraphView {
                         .text_color(theme.muted_foreground)
                         .child(format!("table {} · {scope}", m.table)),
                 )
-                .child(heading("Fields"))
-                .children(m.fields.values().map(|f| {
-                    div()
-                        .flex()
-                        .justify_between()
-                        .gap_2()
-                        .font_family(mono.clone())
-                        .text_xs()
-                        .when(f.implicit, |d| d.opacity(0.6))
-                        .child(f.name.clone())
-                        .child(
-                            div().text_color(theme.muted_foreground).child(format!(
-                                "{}{}",
-                                layout::type_text(&f.ty, f.optional),
-                                if f.unique { " unique" } else { "" }
-                            )),
-                        )
-                }))
+                .child(self.edit.clone())
                 .child(heading("Access"))
                 .when(rules.is_empty(), |d| {
                     d.child(
@@ -431,7 +438,8 @@ impl GraphView {
             })
             .child(div().mt_2().text_xs().text_color(theme.muted_foreground).child(
                 "Click a model for its fields and access rules. Dashed edges are tenant columns the compiler added.",
-            ));
+            ))
+            .child(self.edit.clone());
         Some(card.into_any_element())
     }
 }

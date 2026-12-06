@@ -5,6 +5,7 @@
 mod agent;
 mod graph;
 mod layout;
+mod model_edit;
 mod sandbox;
 mod schema_edit;
 mod source;

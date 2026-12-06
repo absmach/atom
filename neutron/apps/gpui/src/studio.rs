@@ -51,7 +51,7 @@ pub struct Studio {
 impl Studio {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let source = cx.new(|cx| SourceView::new(workspace.clone(), window, cx));
-        let graph = cx.new(|cx| GraphView::new(workspace.clone(), cx));
+        let graph = cx.new(|cx| GraphView::new(workspace.clone(), window, cx));
         let cedar = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
         let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
