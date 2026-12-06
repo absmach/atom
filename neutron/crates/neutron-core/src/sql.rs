@@ -36,7 +36,7 @@ impl Dialect {
         }
     }
 
-    fn bool_lit(self, b: bool) -> &'static str {
+    pub fn bool_lit(self, b: bool) -> &'static str {
         match (self, b) {
             (Dialect::Sqlite, true) => "1",
             (Dialect::Sqlite, false) => "0",
@@ -259,6 +259,19 @@ pub fn filter(
     roles: Option<&BTreeSet<String>>,
     d: Dialect,
 ) -> String {
+    filter_on(schema, model, target, roles, d, "t")
+}
+
+/// [`filter`] over the table aliased `alias`.
+pub fn filter_on(
+    schema: &Schema,
+    model: &str,
+    target: &Target,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+    alias: &str,
+) -> String {
+    let t = alias;
     let m = &schema.models[model];
     let mut l = Lower {
         schema,
@@ -269,9 +282,9 @@ pub fn filter(
     let mut parts = Vec::new();
     match &m.scope {
         Scope::Global => {}
-        Scope::TenantRoot => parts.push("t.id = :tenant".to_string()),
+        Scope::TenantRoot => parts.push(format!("{t}.id = :tenant")),
         Scope::Tenant { field } => {
-            parts.push(format!("t.{} = :tenant", ident(&m.fields[field].column)))
+            parts.push(format!("{t}.{} = :tenant", ident(&m.fields[field].column)))
         }
     }
     let rules = match target {
@@ -289,12 +302,12 @@ pub fn filter(
                 };
                 match r.allow.as_ref().map(folded) {
                     Some(Pred::True) => {}
-                    Some(p) => parts.push(l.pred(&p, m, "t")),
+                    Some(p) => parts.push(l.pred(&p, m, t)),
                     None => parts.push("1 = 0".into()),
                 }
                 match r.deny.as_ref().map(folded) {
                     None | Some(Pred::False) => {}
-                    Some(p) => parts.push(format!("NOT ({})", l.pred(&p, m, "t"))),
+                    Some(p) => parts.push(format!("NOT ({})", l.pred(&p, m, t))),
                 }
             }
         }
@@ -307,6 +320,45 @@ pub fn filter(
         .map(|p| format!("({p})"))
         .collect::<Vec<_>>()
         .join("\n  AND ")
+}
+
+/// The field's own read rule over `alias` (the record rule is not
+/// included), or none when the field has no rule of its own.
+pub fn field_guard(
+    schema: &Schema,
+    model: &str,
+    field: &str,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+    alias: &str,
+) -> Option<String> {
+    let m = &schema.models[model];
+    let r = m.access.field(field, crate::policy::FieldAction::Read)?;
+    let mut l = Lower {
+        schema,
+        roles,
+        d,
+        n: 0,
+    };
+    let folded = |p: &Pred| match roles {
+        Some(rs) => crate::policy::fold(p, rs),
+        None => p.clone(),
+    };
+    let mut parts = Vec::new();
+    match r.allow.as_ref().map(folded) {
+        Some(Pred::True) => {}
+        Some(p) => parts.push(l.pred(&p, m, alias)),
+        None => parts.push("1 = 0".into()),
+    }
+    match r.deny.as_ref().map(folded) {
+        None | Some(Pred::False) => {}
+        Some(p) => parts.push(format!("NOT ({})", l.pred(&p, m, alias))),
+    }
+    Some(if parts.is_empty() {
+        "1 = 1".into()
+    } else {
+        parts.iter().map(|p| format!("({p})")).collect::<Vec<_>>().join(" AND ")
+    })
 }
 
 /// `SELECT` of the ids a caller may act on.
