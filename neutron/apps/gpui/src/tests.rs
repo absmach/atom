@@ -9,7 +9,7 @@ use gpui_kit::component::{
     Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use neutron_cli::sandbox::{Sandbox, SqlCase};
+use neutron_cli::sandbox::{ListCheck, Sandbox, SqlCase};
 use neutron_core::cases::{self, Case, CaseResult};
 use neutron_core::eval::World;
 use neutron_core::sql::Dialect;
@@ -24,6 +24,7 @@ impl EventEmitter<TestsEvent> for TestsView {}
 struct Run {
     results: Vec<CaseResult>,
     sql: Vec<SqlCase>,
+    lists: Vec<ListCheck>,
     world: World,
 }
 
@@ -64,14 +65,14 @@ impl TestsView {
         };
         let work = cx.background_spawn(async move {
             let results = cases::run(&schema, &suite);
-            let sql = (|| {
+            let (sql, lists) = (|| {
                 let (ddl, _) = neutron_cli::migrations::tables_sql(&root, &schema, Dialect::Sqlite)?;
                 let sb = Sandbox::with_tables(&ddl)?;
                 sb.load(&schema, &suite)?;
-                sb.run(&schema, &suite)
+                Ok::<_, anyhow::Error>((sb.run(&schema, &suite)?, sb.lists(&schema, &suite)?))
             })()
             .map_err(|e| format!("{e:#}"))?;
-            Ok(Run { results, sql, world: suite.world })
+            Ok(Run { results, sql, lists, world: suite.world })
         });
         self._task = Some(cx.spawn(async move |this, cx| {
             let r = work.await;
@@ -168,6 +169,31 @@ impl Render for TestsView {
                                 }),
                         )
                     })
+            }))
+            .child(ui::heading("Lists"))
+            .child(div().text_sm().text_color(if run.lists.iter().all(|l| l.passed) { theme.success } else { theme.danger }).child(format!(
+                "{} of {} lists match the evaluator: each caller lists exactly the records it may read, hidden fields NULL",
+                run.lists.iter().filter(|l| l.passed).count(),
+                run.lists.len()
+            )))
+            .children(run.lists.iter().filter(|l| !l.passed).map(|l| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .py_1()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(div().text_sm().text_color(theme.danger).child(format!(
+                        "✗ {} as {} in tenant {}: expected {:?}, listed {:?}{}",
+                        l.model,
+                        l.caller,
+                        l.tenant.map_or("none".into(), |t| t.to_string()),
+                        l.expected,
+                        l.listed,
+                        if l.leaked.is_empty() { String::new() } else { format!("; hidden fields returned: {}", l.leaked.join(", ")) }
+                    )))
+                    .child(div().p_2().rounded_md().bg(theme.secondary).font_family(mono.clone()).text_xs().child(l.sql.clone()))
             }))
             .child(ui::heading("Fixtures"))
             .child(ui::world(&run.world, None, cx))

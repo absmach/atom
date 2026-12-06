@@ -48,6 +48,11 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
                 sql: sql::select(s, &m.name, &t, roles.as_ref(), d),
             });
         }
+        // The list query: readable records, hidden fields NULL.
+        let q = neutron_core::list::ListQuery { model: m.name.clone(), ..Default::default() };
+        if let Ok(l) = neutron_core::list::list(s, &q, roles.as_ref(), d) {
+            filters.push(Filter { model: m.name.clone(), target: "list".into(), sql: l.sql });
+        }
     }
     let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
     Ok(Data {
