@@ -125,13 +125,24 @@ impl Conn {
     /// Apply one migration and record it, together.
     pub fn apply(&mut self, name: &str, sql: &str) -> Result<()> {
         let name = name.replace('\'', "''");
-        self.batch(&format!(
-            "BEGIN;\n{sql}\n;\nINSERT INTO neutron_migrations (name) VALUES ('{name}');\nCOMMIT;"
-        ))
-        .with_context(|| format!("applying {name}"))
-        .inspect_err(|_| {
-            let _ = self.batch("ROLLBACK;");
-        })
+        // SQLite rebuilds tables to change columns; foreign keys must be off
+        // meanwhile, which only takes effect outside a transaction.
+        let sqlite = matches!(self, Conn::Sqlite(..));
+        if sqlite {
+            self.batch("PRAGMA foreign_keys = OFF;")?;
+        }
+        let r = self
+            .batch(&format!(
+                "BEGIN;\n{sql}\n;\nINSERT INTO neutron_migrations (name) VALUES ('{name}');\nCOMMIT;"
+            ))
+            .with_context(|| format!("applying {name}"))
+            .inspect_err(|_| {
+                let _ = self.batch("ROLLBACK;");
+            });
+        if sqlite {
+            self.batch("PRAGMA foreign_keys = ON;")?;
+        }
+        r
     }
 }
 
@@ -176,6 +187,43 @@ mod tests {
         let (cols, rows) = c.query("SELECT id, body FROM note ORDER BY id").unwrap();
         assert_eq!(cols, ["id", "body"]);
         assert_eq!(rows, [["1", "hi"], ["2", "there"]]);
+        drop(c);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn relaxing_not_null_rebuilds_sqlite_tables_and_keeps_rows() {
+        use neutron_core::migrate::{diff, render};
+        use neutron_core::sql::Table;
+        let table = |null: &str| Table {
+            name: "booking".into(),
+            columns: vec![
+                ("id".into(), "id INTEGER PRIMARY KEY".into()),
+                ("customer_id".into(), format!("\"customer_id\" INTEGER{null}")),
+            ],
+            constraints: vec!["FOREIGN KEY (\"customer_id\") REFERENCES \"user\" (id)".into()],
+            indexes: vec![("booking_ix0".into(), "CREATE INDEX \"booking_ix0\" ON \"booking\" (\"customer_id\");".into())],
+        };
+        let (old, new) = (table(" NOT NULL"), table(""));
+        let pg = render("t", &diff(std::slice::from_ref(&old), std::slice::from_ref(&new), Dialect::Postgres));
+        assert!(pg.contains("ALTER TABLE \"booking\" ALTER COLUMN \"customer_id\" DROP NOT NULL;"), "{pg}");
+        let sql = render("t", &diff(std::slice::from_ref(&old), std::slice::from_ref(&new), Dialect::Sqlite));
+
+        let path = std::env::temp_dir().join(format!("neutron-rebuild-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut c = open_sqlite(&path).unwrap();
+        c.batch("CREATE TABLE \"user\" (id INTEGER PRIMARY KEY); INSERT INTO \"user\" VALUES (1);").unwrap();
+        c.batch(&old.create()).unwrap();
+        // A table pointing at the rebuilt one keeps its rows and its key.
+        c.batch("CREATE TABLE review (id INTEGER PRIMARY KEY, booking_id INTEGER NOT NULL REFERENCES booking (id)); INSERT INTO booking VALUES (7, 1); INSERT INTO review VALUES (1, 7);").unwrap();
+        assert!(c.batch("INSERT INTO booking VALUES (8, NULL)").is_err());
+        assert!(c.applied().unwrap().is_empty());
+        c.apply("0002_customer_optional.sql", &sql).unwrap();
+        c.batch("INSERT INTO booking VALUES (8, NULL)").unwrap();
+        assert_eq!(c.query("SELECT count(*) FROM booking").unwrap().1, [["2"]]);
+        assert_eq!(c.query("SELECT count(*) FROM review").unwrap().1, [["1"]]);
+        assert!(c.query("PRAGMA foreign_key_check").unwrap().1.is_empty());
+        assert!(c.batch("INSERT INTO review VALUES (2, 99)").is_err(), "foreign keys are on again");
         drop(c);
         let _ = std::fs::remove_file(&path);
     }

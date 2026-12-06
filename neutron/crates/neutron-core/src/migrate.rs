@@ -61,6 +61,32 @@ fn review(note: String, sql: String, commented: bool) -> Change {
 }
 
 /// What turns the `old` tables into the `new` ones.
+/// SQLite's way to change a column: a new table with the new definition,
+/// the rows copied over, the old one dropped and the new one renamed, with
+/// foreign keys off meanwhile (Studio turns them off around a migration;
+/// the pragmas do it when the file runs elsewhere, outside a transaction).
+fn rebuild(t: &Table) -> String {
+    let tmp = format!("{}__neutron_new", t.name);
+    let create = Table { name: tmp.clone(), indexes: Vec::new(), ..t.clone() }.create();
+    let cols: Vec<String> = t.columns.iter().map(|(c, _)| ident(c)).collect();
+    let mut s = format!(
+        "PRAGMA foreign_keys = OFF;\n{}INSERT INTO {} ({cols}) SELECT {cols} FROM {};\nDROP TABLE {};\nALTER TABLE {} RENAME TO {};\n",
+        create,
+        ident(&tmp),
+        ident(&t.name),
+        ident(&t.name),
+        ident(&tmp),
+        ident(&t.name),
+        cols = cols.join(", ")
+    );
+    for (_, ix) in &t.indexes {
+        s.push_str(ix);
+        s.push('\n');
+    }
+    s.push_str("PRAGMA foreign_keys = ON;");
+    s
+}
+
 pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
     let mut out = Vec::new();
     for t in new {
@@ -69,6 +95,29 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
             continue;
         };
         let name = ident(&t.name);
+        // Columns that only lost NOT NULL: no data is lost making them so.
+        let relaxed: Vec<&String> = t
+            .columns
+            .iter()
+            .filter_map(|(c, def)| {
+                let (_, odef) = o.columns.iter().find(|(oc, _)| oc == c)?;
+                (odef != def && odef.replacen(" NOT NULL", "", 1) == *def).then_some(c)
+            })
+            .collect();
+        // SQLite cannot alter a column: rebuild the table, when relaxing is
+        // all that changed in its columns and constraints.
+        let only_relaxed = !relaxed.is_empty()
+            && t.columns.len() == o.columns.len()
+            && t.columns.iter().all(|(c, def)| relaxed.contains(&c) || o.columns.iter().any(|(oc, od)| oc == c && od == def))
+            && t.constraints == o.constraints;
+        if d == Dialect::Sqlite && only_relaxed {
+            out.push(review(
+                format!("{name}: {} no longer NOT NULL; SQLite rebuilds the table to change that, keeping every row", relaxed.iter().map(|c| ident(c)).collect::<Vec<_>>().join(", ")),
+                rebuild(t),
+                false,
+            ));
+            continue;
+        }
         for (c, def) in &t.columns {
             match o.columns.iter().find(|(oc, _)| oc == c) {
                 None if def.contains("NOT NULL") && !def.contains(" DEFAULT ") => out.push(review(
@@ -77,6 +126,9 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
                     false,
                 )),
                 None => out.push(run(format!("ALTER TABLE {name} ADD COLUMN {def};"))),
+                Some(_) if d == Dialect::Postgres && relaxed.contains(&c) => {
+                    out.push(run(format!("ALTER TABLE {name} ALTER COLUMN {} DROP NOT NULL;", ident(c))))
+                }
                 Some((_, odef)) if odef != def => out.push(review(
                     format!("{name}.{c} changed from `{odef}`"),
                     format!("-- to `{def}`; how depends on the data"),
