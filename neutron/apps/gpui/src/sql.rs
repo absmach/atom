@@ -86,6 +86,13 @@ fn change_text(c: &Change) -> String {
     }
 }
 
+pub enum SqlEvent {
+    /// Hand the agent this task.
+    Ask(String),
+}
+
+impl EventEmitter<SqlEvent> for SqlView {}
+
 pub struct SqlView {
     workspace: Entity<Workspace>,
     dialect: Dialect,
@@ -259,6 +266,62 @@ impl SqlView {
             )))
             .child(folder("migrations", migration_files, cx))
             .child(folder("seeds", seed_files, cx))
+    }
+
+    /// Where the migrations no longer give the tables Cedar describes.
+    fn drift(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme().clone();
+        let findings = self.schema.read(cx).drift()?;
+        let dir = self.workspace.read(cx).dir.join("migrations").join(db::dialect_dir(self.dialect));
+        let errors = findings.iter().filter(|f| f.error).count();
+        let task = format!(
+            "The {} migrations no longer give the tables the Cedar schema describes: {}. Fix it with a new migration in \
+             migrations/{}/ (do not edit migrations that may have run): match the columns, types, NULL, defaults, \
+             foreign keys, unique and check constraints Cedar gives; indexes and extra nullable columns may stay. Check \
+             with the neutron check tool (migrations: true). Do not change the Cedar schema to match the SQL unless I ask.",
+            db::dialect_dir(self.dialect),
+            findings.iter().map(|f| format!("{} {}{}", f.code, f.message, f.file.as_ref().map(|x| format!(" (from {x})")).unwrap_or_default())).collect::<Vec<_>>().join("; "),
+            db::dialect_dir(self.dialect),
+        );
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().font_weight(FontWeight::BOLD).child("Drift"))
+                        .child(div().text_sm().text_color(if findings.is_empty() { theme.success } else if errors > 0 { theme.danger } else { theme.warning }).child(if findings.is_empty() {
+                            "● the migrations give the tables Cedar describes".to_string()
+                        } else {
+                            format!("{errors} error(s), {} warning(s): the migrations differ from Cedar", findings.len() - errors)
+                        }))
+                        .child(div().flex_1())
+                        .when(!findings.is_empty(), |d| {
+                            d.child(Button::new("ask-drift").xsmall().label("Ask the agent to fix the drift").tooltip("Hand these differences to the agent, to write a migration that fixes them").on_click(cx.listener(
+                                move |_, _, _, cx| cx.emit(SqlEvent::Ask(task.clone())),
+                            )))
+                        }),
+                )
+                .children(findings.iter().enumerate().map(|(i, f)| {
+                    let path = f.file.as_ref().map(|file| dir.join(file));
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .child(div().text_color(if f.error { theme.danger } else { theme.warning }).child(f.code))
+                        .child(div().flex_1().child(f.message.clone()))
+                        .child(div().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(f.file.clone().unwrap_or_else(|| "not in a migration yet".into())))
+                        .when_some(path, |d, path| {
+                            d.child(Button::new(("drift-open", i)).xsmall().ghost().label("Open").tooltip("Open the migration that brought this in").on_click(cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx))))
+                        })
+                }))
+                .into_any_element(),
+        )
     }
 
     /// Table changes not in a migration yet, and the index advice.
@@ -436,6 +499,7 @@ impl Render for SqlView {
                     .child(self.database.clone())
                     .child(sep())
                     .child(self.files(d, cx))
+                    .children(self.drift(cx))
                     .child(self.pending(d, cx))
                     .child(sep())
                     .child(self.query.clone())

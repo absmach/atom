@@ -388,6 +388,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | D6 | Index advice from the rules, written back as `@indexes`; `EXPLAIN` of the list queries on a connected database (done) | P1 |
 | D7 | Postgres row-level security from the rules: policies per table and action, field rules as a trigger and a view, membership and roles read by the database; checked against the evaluator on a real server (done) | P1 |
 | D8 | `@materialize`: an access table per model kept by triggers, its list query one lookup; checked against the evaluator (done) | P1 |
+| D9 | Drift: the migration files, however edited, still give the tables Cedar describes (columns, types, NULL, defaults, foreign keys, unique and check constraints; indexes and extra nullable columns free), each difference traced to its migration (done) | P0 |
 
 ### 3.6 Database sandbox
 
@@ -860,7 +861,12 @@ are the developer's to edit; Neutron records a checksum of what it wrote to
 mark edited files, and the sandboxes create tables from the files when they
 exist. Row filters are not migrations: they are generated from the Policy IR
 and stay as proved. One folder per dialect for now; the design's single set
-of files for SQLite and Postgres needs a dialect-neutral DDL.
+of files for SQLite and Postgres needs a dialect-neutral DDL. Because the
+files are editable, `neutron_cli::drift` checks them: the generated DDL and
+the migrations are each run in a scratch database, read back from the
+catalog (`neutron_cli::catalog`) and compared under fixed rules, with each
+difference attributed to the first migration of the run that has it; a
+table or column no migration has yet is reported as pending.
 
 **Not in the prototype:** cvc5, `new.`,
 presets, agents as callers, quantifiers, temporal windows.

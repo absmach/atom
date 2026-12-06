@@ -211,7 +211,7 @@ caller's role (`"member"` for a member with none).
 
 | Command | What it does |
 |---|---|
-| `neutron check [dir]` | compile the schema, report problems with codes and hints |
+| `neutron check [dir]` | compile the schema, report problems with codes and hints; `--migrations` also checks the migration files for drift from Cedar |
 | `neutron prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
 | `neutron matrix [dir]` | who can do what, per role, decided by the solver |
 | `neutron diff old new` | which requests gain or lose access between two versions |
@@ -281,7 +281,8 @@ Cedar sources, as they stand after each migration in order (replayed in a
 scratch database: SQLite in memory, Postgres in the local Docker
 container), and in the connected database, each marked against the step
 before. Beside it are the migration and seed files (opened in your editor,
-with what the database has applied), pending table changes and index advice,
+with what the database has applied), drift from Cedar (each difference with
+its migration), pending table changes and index advice,
 the database (open or create SQLite, connect to Postgres, apply migrations,
 load seeds the agent writes, explain the list queries, apply row-level
 security, build access tables), and one query box for the sandbox or the
@@ -318,6 +319,21 @@ only what the schema changed, and `neutron test --sql` / `--pg` build their
 tables from these files, so your edits run against the test cases. Row
 filters are generated from the policies on every query and never written to
 a migration: they are what the proofs are about.
+
+**Drift.** Edited migrations must still give the tables Cedar describes.
+`neutron check --migrations` (and `neutron test --sql` / `--pg` for their
+dialect, the `check` MCP tool with `migrations`, and the Drift section of
+Studio's SQL view) runs the generated tables and the migration files in a
+scratch database each (SQLite in memory, Postgres in the local Docker
+container), reads both back from the database's catalog and compares them.
+What decides the data that can exist must match: every field's column, its
+type (widening is fine), whether it may be NULL, its default, the foreign
+keys (including the tenant ones tenant isolation relies on), unique and
+check constraints. Optimizations are free: indexes, extra tables, extra
+columns that may be NULL or have a default. A constraint Cedar does not have
+is stricter than the rules and is a warning. Each difference names the
+migration that brought it in, so an agent's edits keep the guarantees the
+proofs give.
 
 ## Lists, indexes and the database
 

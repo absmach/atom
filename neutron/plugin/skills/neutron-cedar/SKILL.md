@@ -210,7 +210,12 @@ schema change, call `migrate` with `write: true` (or `neutron migrate .
 changes Neutron will not make on its own (dropping data, rebuilding a table);
 decide them with the user. You may edit migration files (indexes, column
 types, data backfills); `neutron test . --sql` (or `--pg`) runs the cases on the
-tables they create. Never put row filters or access checks in a migration;
+tables they create. After editing migrations, call `check` with
+`migrations: true` (or `neutron check . --migrations`): the files must still
+give the tables Cedar describes (columns, types, NULL, defaults, foreign keys,
+unique and check constraints; indexes and extra nullable columns are free).
+Fix drift with a new migration, not by editing one that may have run, and not
+by changing the Cedar schema unless the user asks. Never put row filters or access checks in a migration;
 access lives in the Cedar policies.
 
 ## Lists, indexes and the database

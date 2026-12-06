@@ -117,6 +117,21 @@ impl SchemaView {
         }
     }
 
+    /// Where the migrations differ from what Cedar describes, each with the
+    /// migration that brought it in; none until the versions are built, or
+    /// when there are no migrations or one of them fails to run.
+    pub fn drift(&self) -> Option<Vec<neutron_cli::drift::Finding>> {
+        let cedar = self.versions.first()?.shape.as_ref().ok()?;
+        let steps: Vec<(String, Shape)> = self
+            .versions
+            .iter()
+            .skip(1)
+            .filter(|v| !v.label.starts_with("Database: "))
+            .map(|v| Some((v.label.clone(), v.shape.clone().ok()?)))
+            .collect::<Option<_>>()?;
+        (!steps.is_empty()).then(|| neutron_cli::drift::findings(cedar, &steps))
+    }
+
     /// Table and column names of the selected version, for completion.
     pub fn names(&self) -> Vec<String> {
         let Some(Ok(shape)) = self.versions.get(self.selected).map(|v| &v.shape) else { return Vec::new() };

@@ -11,7 +11,7 @@ use crate::proofs::{ProofsEvent, ProofsView};
 use crate::tests::{TestsEvent, TestsView};
 use crate::source::SourceView;
 use crate::split::{HasSplit, PaneId, Split};
-use crate::sql::SqlView;
+use crate::sql::{SqlEvent, SqlView};
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -87,6 +87,10 @@ impl Studio {
             }),
             cx.subscribe_in(&proofs, window, |this, _, ev: &ProofsEvent, window, cx| {
                 let ProofsEvent::Ask(task) = ev;
+                this.ask_agent(task, window, cx);
+            }),
+            cx.subscribe_in(&sql, window, |this, _, ev: &SqlEvent, window, cx| {
+                let SqlEvent::Ask(task) = ev;
                 this.ask_agent(task, window, cx);
             }),
             cx.subscribe_in(&sql.read(cx).database.clone(), window, |this, _, ev: &DatabaseEvent, window, cx| {
