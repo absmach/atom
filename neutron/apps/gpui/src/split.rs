@@ -162,6 +162,7 @@ impl Split {
         // Drawn above both panes, so the handle and the button reach over them.
         let handle = div()
             .id(SharedString::from(format!("handle-{key}")))
+            .when(resizable, |d| d.tooltip(crate::ui::tip("Drag to resize")))
             .absolute()
             .top_0()
             .left(px(-3.))
@@ -187,6 +188,7 @@ impl Split {
             });
         let swap = div()
             .id(SharedString::from(format!("swap-{key}")))
+            .tooltip(crate::ui::tip("Swap these two panels"))
             .absolute()
             .bottom_3()
             .left(px(-10.))
@@ -232,6 +234,7 @@ impl Split {
 fn strip<V: HasSplit>(id: PaneId, title: &'static str, theme: &gpui_kit::component::theme::Theme, cx: &mut Context<V>) -> impl IntoElement {
     div()
         .id(SharedString::from(format!("strip-{id:?}")))
+        .tooltip(crate::ui::tip(format!("Open {title}")))
         .w(px(STRIP))
         .h_full()
         .flex_shrink_0()

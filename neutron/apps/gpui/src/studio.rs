@@ -161,6 +161,12 @@ impl Studio {
             d.child(
                 div()
                     .id(if left { "fold-left" } else { "fold-right" })
+                    .tooltip(crate::ui::tip(match (left, folded) {
+                        (true, false) => "Fold the left panel",
+                        (true, true) => "Open the left panel",
+                        (false, false) => "Fold the right panel",
+                        (false, true) => "Open the right panel",
+                    }))
                     .size(px(26.))
                     .flex()
                     .items_center()
@@ -234,7 +240,7 @@ impl Studio {
             .child(nav)
             .child(div().flex_1())
             .when(!self.agent_shown, |d| {
-                d.child(Button::new("agent").ghost().small().label("Agent").on_click(cx.listener(
+                d.child(Button::new("agent").tooltip("Show the agent pane").ghost().small().label("Agent").on_click(cx.listener(
                     |this, _, _, cx| {
                         this.agent_shown = true;
                         this.split.set_collapsed(PaneId::Agent, false);

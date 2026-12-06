@@ -171,12 +171,12 @@ impl Render for AgentPane {
                     .child(div().font_weight(FontWeight::BOLD).child("Agent"))
                     .child(div().w(px(150.)).child(Select::new(&self.kind).small()))
                     .when(!running, |d| {
-                        d.child(Button::new("start").primary().small().label("Start").on_click(
+                        d.child(Button::new("start").tooltip("Start the agent in the project folder, with Neutron's tools").primary().small().label("Start").on_click(
                             cx.listener(|this, _, window, cx| this.start(window, cx)),
                         ))
                     })
                     .when(running, |d| {
-                        d.child(Button::new("restart").ghost().small().label("Restart").on_click(
+                        d.child(Button::new("restart").tooltip("Stop the agent and start a new run").ghost().small().label("Restart").on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.stop(cx);
                                 this.start(window, cx);
@@ -184,7 +184,7 @@ impl Render for AgentPane {
                         ))
                     })
                     .child(div().flex_1())
-                    .child(Button::new("close").danger().small().label("✕").on_click(
+                    .child(Button::new("close").tooltip("Stop the agent and close this pane").danger().small().label("✕").on_click(
                         cx.listener(|this, _, _, cx| {
                             this.stop(cx);
                             cx.emit(AgentEvent::Close);

@@ -254,7 +254,7 @@ impl Render for ModelEditor {
                         .flex()
                         .gap_1()
                         .child(div().flex_1().child(Input::new(&self.new_model).small()))
-                        .child(Button::new("add-model").small().primary().label("Add").on_click(
+                        .child(Button::new("add-model").tooltip("Add a model inside the tenant to the schema").small().primary().label("Add").on_click(
                             cx.listener(|this, _, window, cx| this.add_model(window, cx)),
                         )),
                 )
@@ -270,8 +270,8 @@ impl Render for ModelEditor {
             .unwrap_or_default();
         let deletable = model.as_ref().is_some_and(|m| m.origin == Origin::Project) && declaring(ws, &name).is_some();
         let Some(m) = model else { return div() };
-        let glyph = |id: SharedString, label: &'static str, active: bool| {
-            Button::new(id).ghost().xsmall().label(label).selected(active)
+        let glyph = |id: SharedString, label: &'static str, active: bool, tip: &'static str| {
+            Button::new(id).ghost().xsmall().label(label).selected(active).tooltip(tip)
         };
         div()
             .flex()
@@ -295,6 +295,7 @@ impl Render for ModelEditor {
                     .child(
                         div()
                             .id(SharedString::from(format!("name-{field}")))
+                            .when(editable, |d| d.tooltip(crate::ui::tip("Change this field")))
                             .flex_shrink_0()
                             .rounded_sm()
                             .px_0p5()
@@ -325,13 +326,13 @@ impl Render for ModelEditor {
                     )
                     .when(editable, |d| {
                         d.child(
-                            glyph(format!("opt-{field}").into(), "?", optional).on_click(cx.listener(
+                            glyph(format!("opt-{field}").into(), "?", optional, "Make this field optional or required").on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.field_edit(&f1, |t, m, a| edit::set_optional(t, m, a, !optional), cx)
                                 },
                             )),
                         )
-                        .child(glyph(format!("del-{field}").into(), "✕", false).on_click(cx.listener(
+                        .child(glyph(format!("del-{field}").into(), "✕", false, "Remove this field from the schema").on_click(cx.listener(
                             move |this, _, _, cx| this.field_edit(&f2, edit::remove_attr, cx),
                         )))
                     })
@@ -344,7 +345,7 @@ impl Render for ModelEditor {
                     .gap_1()
                     .child(div().flex_1().child(Input::new(&self.name).small()))
                     .child(div().w(px(120.)).child(Select::new(&self.ty).small()))
-                    .child(Button::new("new-optional").small().ghost().label("?").selected(self.optional).on_click(
+                    .child(Button::new("new-optional").tooltip("Make the new field optional (it may be left unset)").small().ghost().label("?").selected(self.optional).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.optional = !this.optional;
                             cx.notify();
@@ -352,13 +353,14 @@ impl Render for ModelEditor {
                     ))
                     .child(
                         Button::new("save-field")
+                            .tooltip(if self.editing.is_some() { "Save the changes to this field in the schema" } else { "Add this field to the model in the schema" })
                             .small()
                             .primary()
                             .label(if self.editing.is_some() { "Save" } else { "Add" })
                             .on_click(cx.listener(|this, _, window, cx| this.save_field(window, cx))),
                     )
                     .when(self.editing.is_some(), |d| {
-                        d.child(Button::new("cancel-field").small().ghost().label("Cancel").on_click(
+                        d.child(Button::new("cancel-field").tooltip("Stop changing this field").small().ghost().label("Cancel").on_click(
                             cx.listener(|this, _, window, cx| this.cancel(window, cx)),
                         ))
                     }),
@@ -370,7 +372,7 @@ impl Render for ModelEditor {
             .when(deletable, |d| {
                 d.child(
                     div().flex().justify_end().child(
-                        Button::new("delete-model").small().danger().label(format!("Delete {name}")).on_click(
+                        Button::new("delete-model").tooltip("Remove this model's declaration from the schema").small().danger().label(format!("Delete {name}")).on_click(
                             cx.listener(|this, _, _, cx| this.delete_model(cx)),
                         ),
                     ),

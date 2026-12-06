@@ -264,7 +264,7 @@ impl GraphView {
             .bg(theme.popover)
             .occlude()
             .child(
-                Button::new("builtins")
+                Button::new("builtins").tooltip("Show or hide the built-in and generated models")
                     .ghost()
                     .small()
                     .label("Built-in models")
@@ -274,7 +274,7 @@ impl GraphView {
                         this.relayout(cx);
                     })),
             )
-            .child(Button::new("fit").ghost().small().label("Fit").on_click(cx.listener(
+            .child(Button::new("fit").tooltip("Fit the whole graph in view").ghost().small().label("Fit").on_click(cx.listener(
                 |this, _, _, cx| {
                     let mut v = this.view.borrow_mut();
                     v.fit = true;
@@ -283,17 +283,17 @@ impl GraphView {
                     cx.notify();
                 },
             )))
-            .child(Button::new("arrange").ghost().small().label("Arrange").on_click(
+            .child(Button::new("arrange").tooltip("Lay the models out again, forgetting where you dragged them").ghost().small().label("Arrange").on_click(
                 cx.listener(|this, _, _, cx| {
                     this.placed.clear();
                     this.view.borrow_mut().fit = true;
                     this.relayout(cx);
                 }),
             ))
-            .child(Button::new("zoom-out").ghost().small().label("−").on_click(
+            .child(Button::new("zoom-out").tooltip("Zoom out").ghost().small().label("−").on_click(
                 cx.listener(|this, _, _, cx| this.zoom(1. / 1.2, cx)),
             ))
-            .child(Button::new("zoom-in").ghost().small().label("+").on_click(
+            .child(Button::new("zoom-in").tooltip("Zoom in").ghost().small().label("+").on_click(
                 cx.listener(|this, _, _, cx| this.zoom(1.2, cx)),
             ))
     }
@@ -323,7 +323,7 @@ impl GraphView {
                 .gap_1()
                 .text_sm()
         };
-        let close = |id: &'static str| Button::new(id).ghost().xsmall().label("✕");
+        let close = |id: &'static str| Button::new(id).ghost().xsmall().label("✕").tooltip("Close");
         let heading = |s: &'static str| div().mt_2().font_weight(FontWeight::BOLD).child(s);
         if let Some(m) = self.model(cx) {
             let scope = match &m.scope {
@@ -726,7 +726,7 @@ impl Render for GraphView {
             .when(self.selected.is_none() && !self.summary, |d| {
                 d.child(
                     div().absolute().top_2().right_2().occlude().child(
-                        Button::new("show-summary").ghost().small().label("ⓘ").on_click(
+                        Button::new("show-summary").tooltip("Show the summary").ghost().small().label("ⓘ").on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.summary = true;
                                 cx.notify();

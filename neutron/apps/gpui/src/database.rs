@@ -348,9 +348,9 @@ impl Render for DatabaseView {
                     .gap_2()
                     .child(div().font_weight(FontWeight::BOLD).mr_2().child("Database"))
                     .child(div().w(px(200.)).child(Input::new(&self.path).small()))
-                    .child(Button::new("open-sqlite").small().label("Open SQLite").on_click(cx.listener(|this, _, _, cx| this.open_sqlite(cx))))
+                    .child(Button::new("open-sqlite").tooltip("Open this SQLite file, relative to the project; created when missing").small().label("Open SQLite").on_click(cx.listener(|this, _, _, cx| this.open_sqlite(cx))))
                     .child(div().ml_2().flex_1().child(Input::new(&self.url).small()))
-                    .child(Button::new("connect-pg").small().label("Connect Postgres").on_click(cx.listener(|this, _, _, cx| this.connect_pg(cx)))),
+                    .child(Button::new("connect-pg").tooltip("Connect to this Postgres database; the password is never shown").small().label("Connect Postgres").on_click(cx.listener(|this, _, _, cx| this.connect_pg(cx)))),
             )
             .when(!connected, |d| {
                 d.child(div().text_sm().text_color(theme.muted_foreground).child(
@@ -367,25 +367,25 @@ impl Render for DatabaseView {
                         .gap_2()
                         .child(div().text_sm().font_weight(FontWeight::BOLD).child(self.described.clone()))
                         .child(
-                            Button::new("apply").small().primary().disabled(self.busy || s.pending.is_empty())
+                            Button::new("apply").tooltip("Run the migrations this database has not applied yet, each in a transaction").small().primary().disabled(self.busy || s.pending.is_empty())
                                 .label(if s.pending.is_empty() { "Migrations applied".to_string() } else { format!("Apply {} migration(s)", s.pending.len()) })
                                 .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
                         )
                         .child(
-                            Button::new("seed").small().disabled(self.busy || s.seeds.is_empty())
+                            Button::new("seed").tooltip("Run the files in seeds/<dialect> on this database").small().disabled(self.busy || s.seeds.is_empty())
                                 .label(if s.seeds.is_empty() { "No seeds yet".to_string() } else { format!("Load {} seed file(s)", s.seeds.len()) })
                                 .on_click(cx.listener(|this, _, _, cx| this.seed(cx))),
                         )
-                        .child(Button::new("ask-seed").small().label("Ask the agent for seed data").on_click(cx.listener(|this, _, _, cx| this.ask_seed(cx))))
-                        .child(Button::new("explain").small().label("Explain lists").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.explain(cx))))
+                        .child(Button::new("ask-seed").tooltip("Have the agent write seed data that exercises the access rules").small().label("Ask the agent for seed data").on_click(cx.listener(|this, _, _, cx| this.ask_seed(cx))))
+                        .child(Button::new("explain").tooltip("Run every list query through the database's planner and flag whole-table scans").small().label("Explain lists").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.explain(cx))))
                         .when(self.materialized(cx), |d| {
-                            d.child(Button::new("build-access").small().label("Build access tables").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.build_access(cx))))
+                            d.child(Button::new("build-access").tooltip("Create the access tables of the @materialize models, with their triggers").small().label("Build access tables").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.build_access(cx))))
                         })
                         .when(!sqlite, |d| {
-                            d.child(Button::new("apply-rls").small().label("Apply row-level security").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.apply_rls(cx))))
+                            d.child(Button::new("apply-rls").tooltip("Install row-level security: Postgres then enforces the access rules itself").small().label("Apply row-level security").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.apply_rls(cx))))
                         })
                         .when(sqlite, |d| {
-                            d.child(Button::new("reset").small().ghost().label("Reset (delete the file)").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.reset(cx))))
+                            d.child(Button::new("reset").tooltip("Delete the SQLite file and start over from an empty database").small().ghost().label("Reset (delete the file)").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.reset(cx))))
                         }),
                 )
                 .child(div().flex().flex_wrap().gap_x_3().text_xs().text_color(theme.muted_foreground).children(s.counts.iter().map(|(t, n)| {
@@ -413,7 +413,7 @@ impl Render for DatabaseView {
                                 format!("{scanning} of {} list queries scan a whole table", plans.len())
                             }))
                             .when(scanning > 0, |d| {
-                                d.child(Button::new("ask-indexes").xsmall().label("Ask the agent to fix the scans").on_click(cx.listener(|this, _, _, cx| this.ask_indexes(cx))))
+                                d.child(Button::new("ask-indexes").tooltip("Hand the scanning plans to the agent, to add indexes").xsmall().label("Ask the agent to fix the scans").on_click(cx.listener(|this, _, _, cx| this.ask_indexes(cx))))
                             }),
                     )
                     .children(plans.iter().map(|p| {

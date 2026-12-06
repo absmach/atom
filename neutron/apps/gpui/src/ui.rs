@@ -21,6 +21,12 @@ pub fn val(v: &Val) -> String {
     }
 }
 
+/// A tooltip for elements that are not buttons: `.tooltip(ui::tip("…"))`.
+pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+}
+
 /// A small coloured label: allow, deny, proved, refuted, …
 pub fn pill(text: impl Into<SharedString>, color: Hsla) -> Div {
     div()

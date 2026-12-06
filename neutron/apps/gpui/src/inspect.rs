@@ -299,7 +299,7 @@ impl InspectView {
                 }))
             })
             .child(div().mt_2().flex().gap_2().items_center()
-                .child(Button::new("save-case").small().label("Save as test case").on_click(cx.listener(move |this, _, _, cx| this.save_case(&pick, allowed, cx))))
+                .child(Button::new("save-case").tooltip("Append this request and its decision to access.tests.toml").small().label("Save as test case").on_click(cx.listener(move |this, _, _, cx| this.save_case(&pick, allowed, cx))))
                 .when_some(self.note.clone(), |d, n| d.child(div().text_xs().text_color(theme.muted_foreground).child(n))))
             .into_any_element()
     }
@@ -348,6 +348,7 @@ impl Render for InspectView {
                                 let active = self.pick.as_ref() == Some(&pick);
                                 div()
                                     .id(SharedString::from(format!("c-{model}-{}-{}", r.id, a.as_str())))
+                                    .tooltip(crate::ui::tip("Explain this decision"))
                                     .w(px(80.))
                                     .py_1()
                                     .cursor_pointer()

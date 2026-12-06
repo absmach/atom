@@ -175,12 +175,12 @@ impl Render for QueryView {
                     .items_center()
                     .gap_1()
                     .child(div().mr_2().font_weight(FontWeight::BOLD).child("Query"))
-                    .child(Button::new("on-sandbox").xsmall().ghost().label("Sandbox").selected(!self.on_database).on_click(cx.listener(|this, _, _, cx| {
+                    .child(Button::new("on-sandbox").tooltip("Run on the test fixtures, in a fresh SQLite database").xsmall().ghost().label("Sandbox").selected(!self.on_database).on_click(cx.listener(|this, _, _, cx| {
                         this.on_database = false;
                         cx.notify();
                     })))
                     .child(
-                        Button::new("on-database")
+                        Button::new("on-database").tooltip("Run on the connected database")
                             .xsmall()
                             .ghost()
                             .label(if connected { "Database" } else { "Database (not connected)" })
@@ -197,7 +197,7 @@ impl Render for QueryView {
                         "the test fixtures in a fresh SQLite database"
                     }))
                     .child(div().flex_1())
-                    .child(Button::new("run").small().primary().label("Run  Ctrl+Enter").disabled(self.running).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
+                    .child(Button::new("run").tooltip("Run the query (Ctrl+Enter)").small().primary().label("Run  Ctrl+Enter").disabled(self.running).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
             )
             .child(div().h(px(150.)).child(Editor::new(&self.editor).h_full()))
             .map(|d| match &self.result {

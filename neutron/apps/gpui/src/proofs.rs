@@ -144,7 +144,7 @@ impl ProofsView {
                     .items_center()
                     .gap_1()
                     .child(
-                        Button::new("prove")
+                        Button::new("prove").tooltip("Prove every property again now")
                             .primary()
                             .small()
                             .label(if self.running { "Proving…" } else { "Prove again" })
@@ -160,6 +160,7 @@ impl ProofsView {
                             Some(s) => format!("{} {}", label(s), count(s)),
                         };
                         Button::new(SharedString::from(text.clone()))
+                            .tooltip("Show only the checks with this result")
                             .ghost()
                             .xsmall()
                             .label(text)
@@ -207,7 +208,7 @@ impl ProofsView {
             .child(div().child(f.message.clone()))
             .child(div().text_xs().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(f.id.clone()))
             .when(failing, |d| {
-                d.child(div().mt_2().flex().child(Button::new("ask").small().label("Ask the agent to fix this").on_click(cx.listener(
+                d.child(div().mt_2().flex().child(Button::new("ask").tooltip("Hand this finding to the agent, with a brief on the project").small().label("Ask the agent to fix this").on_click(cx.listener(
                     move |_, _, _, cx| cx.emit(ProofsEvent::Ask(request.clone())),
                 ))))
             })
@@ -248,7 +249,7 @@ impl ProofsView {
                     }))
             })
             .child(
-                div().mt_3().child(Button::new("smt").ghost().xsmall().label(if self.show_smt { "Hide SMT-LIB" } else { "Show SMT-LIB" }).on_click(cx.listener(|this, _, _, cx| {
+                div().mt_3().child(Button::new("smt").tooltip("The solver query behind this check").ghost().xsmall().label(if self.show_smt { "Hide SMT-LIB" } else { "Show SMT-LIB" }).on_click(cx.listener(|this, _, _, cx| {
                     this.show_smt = !this.show_smt;
                     cx.notify();
                 }))),

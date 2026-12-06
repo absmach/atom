@@ -192,6 +192,7 @@ impl Render for SchemaView {
             let on = i == self.selected;
             div()
                 .id(("version", i))
+                .tooltip(crate::ui::tip("Show the tables at this step"))
                 .flex()
                 .gap_2()
                 .px_2()
@@ -222,6 +223,7 @@ impl Render for SchemaView {
                         tables = tables.child(
                             div()
                                 .id(SharedString::from(format!("t-{}", t.name)))
+                                .tooltip(crate::ui::tip("Show or hide its columns, keys and indexes"))
                                 .flex()
                                 .gap_1()
                                 .px_2()

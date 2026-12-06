@@ -230,7 +230,7 @@ impl SqlView {
                         .items_center()
                         .gap_2()
                         .child(div().font_family(mono.clone()).text_sm().text_color(theme.muted_foreground).child(format!("{kind}/{dialect_dir}")))
-                        .child(Button::new(SharedString::from(format!("dir-{kind}"))).xsmall().ghost().label("Open folder").on_click(cx.listener(move |this, _, _, cx| this.open_path(open_dir.clone(), cx)))),
+                        .child(Button::new(SharedString::from(format!("dir-{kind}"))).tooltip("Open the folder in your file manager").xsmall().ghost().label("Open folder").on_click(cx.listener(move |this, _, _, cx| this.open_path(open_dir.clone(), cx)))),
                 )
                 .when(files.is_empty(), |el| el.child(div().pl_3().text_xs().text_color(theme.muted_foreground).child("none yet")))
                 .children(files.into_iter().map(|(name, edited, applied)| {
@@ -245,7 +245,7 @@ impl SqlView {
                         .when_some(applied, |el, a| {
                             el.child(div().text_xs().text_color(if a { theme.success } else { theme.warning }).child(if a { "✓ applied" } else { "pending" }))
                         })
-                        .child(Button::new(SharedString::from(format!("open-{kind}-{name}"))).xsmall().ghost().label("Open").on_click(cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx))))
+                        .child(Button::new(SharedString::from(format!("open-{kind}-{name}"))).tooltip("Open in your default editor").xsmall().ghost().label("Open").on_click(cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx))))
                 }))
         };
         let migration_files = d.migrations.files.iter().map(|f| (f.name.clone(), f.edited, pending.as_ref().map(|p| !p.contains(&f.name)))).collect();
@@ -291,7 +291,7 @@ impl SqlView {
                                 .gap_2()
                                 .child(div().flex_1().min_w(px(120.)).child(Input::new(&self.name).small()))
                                 .child(
-                                    Button::new("generate")
+                                    Button::new("generate").tooltip("Write these changes as the next migration file")
                                         .primary()
                                         .small()
                                         .label(if m.files.is_empty() { "Create first migration" } else { "Generate migration" })
@@ -314,7 +314,7 @@ impl SqlView {
                             .child(div().flex_1().text_color(theme.muted_foreground).child(a.reason.clone()))
                             .map(|el| {
                                 if a.declarable {
-                                    el.child(Button::new(("index", i)).xsmall().label("Add to schema").on_click(cx.listener(move |this, _, _, cx| this.add_index(&model, &fields, cx))))
+                                    el.child(Button::new(("index", i)).tooltip("Add this index to the model's @indexes in the schema").xsmall().label("Add to schema").on_click(cx.listener(move |this, _, _, cx| this.add_index(&model, &fields, cx))))
                                 } else {
                                     el.child(div().text_color(theme.muted_foreground).child("generated: declare it with @through"))
                                 }
@@ -373,6 +373,7 @@ impl SqlView {
                     .border_color(theme.border)
                     .cursor_pointer()
                     .hover(|s| s.border_color(theme.primary))
+                    .tooltip(crate::ui::tip("Put this in the query box, with sample values"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let q = pick.clone();
                         this.query.update(cx, |v, cx| v.set_query(q, window, cx));
@@ -406,13 +407,13 @@ impl Render for SqlView {
             .p_2()
             .border_b_1()
             .border_color(theme.border)
-            .child(Button::new("schema-toggle").small().ghost().label("Schema").selected(self.show_schema).on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::new("schema-toggle").tooltip("Show or hide the schema sidebar").small().ghost().label("Schema").selected(self.show_schema).on_click(cx.listener(|this, _, _, cx| {
                 this.show_schema = !this.show_schema;
                 cx.notify();
             })))
             .child(div().ml_2().text_sm().child("Dialect"))
             .children([(Dialect::Postgres, "Postgres"), (Dialect::Sqlite, "SQLite")].map(|(d, label)| {
-                Button::new(label).small().outline().label(label).selected(dialect == d).on_click(cx.listener(move |this, _, window, cx| this.set_dialect(d, window, cx)))
+                Button::new(label).small().outline().label(label).selected(dialect == d).tooltip(format!("Show the SQL, migrations and schema for {label}")).on_click(cx.listener(move |this, _, window, cx| this.set_dialect(d, window, cx)))
             }))
             .child(div().ml_4().text_sm().child("Fold roles as"))
             .child(div().w(px(160.)).child(Select::new(&self.roles).small()))

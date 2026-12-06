@@ -155,7 +155,7 @@ impl Render for TestsView {
                                 Some(s) => verdict(s.sql_allowed, s.sql_allowed == r.decision.allowed),
                                 None => col(80.).child("–"),
                             })
-                            .child(Button::new(("inspect", i)).ghost().xsmall().label("inspect").on_click(cx.listener(
+                            .child(Button::new(("inspect", i)).tooltip("Open this request in Inspect").ghost().xsmall().label("inspect").on_click(cx.listener(
                                 move |_, _, _, cx| cx.emit(TestsEvent::Inspect(case.clone())),
                             ))),
                     )

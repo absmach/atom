@@ -202,7 +202,7 @@ impl Render for SourceView {
                     .child(div().text_xs().text_color(theme.muted_foreground).child(self.message.clone()))
                     .child(div().flex_1())
                     .child(
-                        Button::new("save")
+                        Button::new("save").tooltip("Save this file (Ctrl+S)")
                             .primary()
                             .label("Save (Ctrl+S)")
                             .disabled(!self.dirty || self.locked)
