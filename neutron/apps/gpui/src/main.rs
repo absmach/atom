@@ -6,6 +6,7 @@ mod agent;
 mod graph;
 mod layout;
 mod sandbox;
+mod schema_edit;
 mod source;
 mod split;
 mod sql;
