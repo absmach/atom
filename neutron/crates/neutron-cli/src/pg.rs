@@ -64,7 +64,7 @@ pub fn local_url() -> Result<String> {
     ))
 }
 
-fn connect(url: &str) -> Result<Client> {
+pub(crate) fn connect(url: &str) -> Result<Client> {
     // A container just started takes a few seconds to accept connections.
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {

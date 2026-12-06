@@ -2,6 +2,7 @@
 //! desktop app), the MCP server and the SQLite and Postgres sandboxes.
 
 pub mod catalog;
+pub mod drift;
 pub mod explain;
 pub mod mcp;
 pub mod migrations;

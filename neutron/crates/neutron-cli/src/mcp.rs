@@ -3,7 +3,7 @@
 //! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
 //! is called, so it always sees the agent's latest edits.
 
-use crate::{explain, migrations};
+use crate::{drift, explain, migrations};
 use anyhow::{bail, Context, Result};
 use neutron_core::project::{self, Project};
 use neutron_core::verify::{Status, Verifier};
@@ -88,7 +88,8 @@ fn tools() -> Value {
     let dir = json!({ "type": "string", "description": "Project folder, relative to the server's project; default: the project itself" });
     let only_dir = json!({ "type": "object", "properties": { "dir": dir } });
     json!([
-        { "name": "check", "description": "Compile the Cedar schema and policies. Returns problems with codes, places and hints, or a summary of models, scopes and rules.", "inputSchema": only_dir },
+        { "name": "check", "description": "Compile the Cedar schema and policies. Returns problems with codes, places and hints, or a summary of models, scopes and rules. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
         { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules, no hidden field deciding a read) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" } } } },
         { "name": "diff", "description": "Semantic diff: which requests gain or lose access between an older version of the project and this one. Each change comes with an example request.",
@@ -155,8 +156,18 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
     match name {
         "check" => {
             let p = load(root, args, "dir")?;
+            let drift = match (&p.schema, args["migrations"].as_bool().unwrap_or(false)) {
+                (Some(s), true) => [neutron_core::sql::Dialect::Sqlite, neutron_core::sql::Dialect::Postgres]
+                    .into_iter()
+                    .map(|d| drift::check(&p.root, s, d).map_err(|e| format!("{e:#}")))
+                    .filter_map(|r| r.transpose())
+                    .map(|r| r.map_or_else(|e| json!({ "error": e }), |r| json!(r)))
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
             match &p.schema {
                 Some(s) if p.diagnostics.is_empty() => Ok(json!({
+                    "drift": drift,
                     "ok": true,
                     "tenant": s.tenant,
                     "roles": s.roles,

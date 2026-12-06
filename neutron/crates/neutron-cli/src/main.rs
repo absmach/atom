@@ -1,4 +1,4 @@
-use neutron_cli::{explain, mcp, migrations, pg, report, sandbox};
+use neutron_cli::{drift, explain, mcp, migrations, pg, report, sandbox};
 use neutron_core::sql::Dialect;
 
 use anyhow::{bail, Context, Result};
@@ -27,6 +27,10 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long)]
         json: bool,
+        /// Also check that the migration files still give the tables Cedar
+        /// describes (drift), for every dialect that has migrations.
+        #[arg(long)]
+        migrations: bool,
     },
     /// Prove the built-in and declared properties.
     Prove {
@@ -205,6 +209,26 @@ fn main() -> ExitCode {
     }
 }
 
+/// The drift of one dialect's migrations, one line per finding.
+fn print_drift(r: &drift::Report) {
+    let d = match r.dialect {
+        Dialect::Sqlite => "sqlite",
+        Dialect::Postgres => "postgres",
+    };
+    if r.findings.is_empty() {
+        println!("migrations/{d} ({} files) give the tables Cedar describes", r.files);
+        return;
+    }
+    for f in &r.findings {
+        let colour = if f.error { "31" } else { "33" };
+        let place = match &f.file {
+            Some(file) => format!("migrations/{d}/{file}"),
+            None => format!("migrations/{d}: not in a migration yet"),
+        };
+        println!("\x1b[{colour}m{} {}\x1b[0m: {}\n  in {place}", if f.error { "error" } else { "warning" }, f.code, f.message);
+    }
+}
+
 fn load(dir: &Path) -> Result<Project> {
     project::load(dir).with_context(|| format!("reading {}", dir.display()))
 }
@@ -223,15 +247,26 @@ fn schema_of(p: &Project) -> Result<&Schema> {
 fn run(cli: Cli) -> Result<bool> {
     let z3 = Z3::default();
     match cli.cmd {
-        Cmd::Check { dir, json } => {
+        Cmd::Check { dir, json, migrations } => {
             let p = load(&dir)?;
+            let drift = match (&p.schema, migrations) {
+                (Some(s), true) => [Dialect::Sqlite, Dialect::Postgres]
+                    .into_iter()
+                    .filter_map(|d| drift::check(&dir, s, d).transpose())
+                    .collect::<Result<Vec<_>>>()?,
+                _ => Vec::new(),
+            };
+            let drifted = drift.iter().any(|r| r.findings.iter().any(|f| f.error));
             if json {
-                println!("{}", serde_json::to_string_pretty(&p.diagnostics)?);
-                return Ok(p.diagnostics.is_empty());
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "problems": p.diagnostics, "drift": drift }))?);
+                return Ok(p.diagnostics.is_empty() && !drifted);
             }
             let schema = schema_of(&p)?;
             report::summary(schema);
-            Ok(true)
+            for r in &drift {
+                print_drift(r);
+            }
+            Ok(!drifted)
         }
         Cmd::Cedar { dir, out } => {
             let p = load(&dir)?;
@@ -486,6 +521,15 @@ fn run(cli: Cli) -> Result<bool> {
                     Dialect::Postgres
                 };
                 let (ddl, tables) = migrations::tables_sql(&dir, schema, d)?;
+                let drifted = match drift::check(&dir, schema, d)? {
+                    Some(r) => {
+                        if !json {
+                            print_drift(&r);
+                        }
+                        r.findings.iter().any(|f| f.error)
+                    }
+                    None => false,
+                };
                 if !json {
                     println!("{tables}");
                 }
@@ -573,7 +617,7 @@ fn run(cli: Cli) -> Result<bool> {
                 if !lists.is_empty() && lists.iter().all(|l| l.passed) {
                     println!("every list ({}) matches the evaluator, hidden fields hidden", lists.len());
                 }
-                return Ok(ok && sweep_ok && results.iter().all(|r| r.passed));
+                return Ok(ok && sweep_ok && !drifted && results.iter().all(|r| r.passed));
             }
             if json {
                 println!("{}", serde_json::to_string_pretty(&results)?);
