@@ -80,6 +80,26 @@ pub fn sample(model: &str, target: &str, sql: &str) -> String {
     )
 }
 
+/// [`sample`], with every `:role_*` parameter false (the statement then
+/// runs as written; set the caller's roles to true to try them).
+pub fn sample_without_roles(model: &str, target: &str, sql: &str, falsy: &str) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut rest = sql;
+    let mut roles = Vec::new();
+    while let Some(i) = rest.find(":role_") {
+        out.push_str(&rest[..i]);
+        let name_len = rest[i + 6..].find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len() - i - 6);
+        roles.push(rest[i + 6..i + 6 + name_len].to_string());
+        out.push_str(falsy);
+        rest = &rest[i + 6 + name_len..];
+    }
+    out.push_str(rest);
+    roles.sort();
+    roles.dedup();
+    let note = if roles.is_empty() { String::new() } else { format!("-- roles taken as not held: {}\n", roles.join(", ")) };
+    format!("{note}{}", sample(model, target, &out))
+}
+
 impl Render for SandboxView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -147,5 +167,17 @@ impl Render for SandboxView {
                         }),
                 ),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sample_without_roles;
+
+    #[test]
+    fn samples_take_roles_as_not_held() {
+        let s = sample_without_roles("Booking", "read", "WHERE (t.b = :tenant) AND (:role_customer = 1 OR :role_staff = 1)", "0");
+        assert!(s.starts_with("-- roles taken as not held: customer, staff\n-- Booking read"), "{s}");
+        assert!(s.ends_with("WHERE (t.b = 1) AND (0 = 1 OR 0 = 1)"), "{s}");
     }
 }

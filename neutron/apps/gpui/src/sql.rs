@@ -394,18 +394,31 @@ impl SqlView {
             )
             .when(!tryable, |el| {
                 el.child(div().text_xs().text_color(theme.muted_foreground).child(
-                    "Pick a role to try a filter: SQLite ones in the sandbox, those of the connected database's dialect on it.",
+                    "Click a filter to put it in the query below; pick a role to try it as that role.",
                 ))
             })
             .children(d.filters.iter().enumerate().map(|(i, f)| {
                 let sample = sandbox::sample(&f.model, &f.target, &f.sql);
                 let sample_db = sample.clone();
+                let falsy = if self.dialect == Dialect::Sqlite { "0" } else { "FALSE" };
+                let pick = sandbox::sample_without_roles(&f.model, &f.target, &f.sql, falsy);
                 div()
+                    .id(("filter", i))
                     .p_2()
                     .rounded_md()
                     .border_1()
                     .border_color(theme.border)
-
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(theme.primary))
+                    // A click puts the statement in the query editor below.
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let q = pick.clone();
+                        if this.on_database {
+                            this.database.update(cx, |d, cx| d.set_query(q, window, cx));
+                        } else {
+                            this.sandbox.update(cx, |s, cx| s.set_query(q, window, cx));
+                        }
+                    }))
                     .flex()
                     .flex_col()
                     .gap_1()

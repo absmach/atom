@@ -225,6 +225,12 @@ impl DatabaseView {
         self.message = Some("reset: an empty database; apply the migrations".into());
     }
 
+    /// Put a statement in the query editor, without running it.
+    pub fn set_query(&mut self, sql: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |e, cx| e.set_value(sql, window, cx));
+        cx.notify();
+    }
+
     pub fn run_query(&mut self, sql: String, window: &mut Window, cx: &mut Context<Self>) {
         self.query.update(cx, |e, cx| e.set_value(sql.clone(), window, cx));
         self.run("Query", move |c| c.query(&sql).map(Some), cx);
