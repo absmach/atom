@@ -22,6 +22,15 @@ pub enum DatabaseEvent {
 
 impl EventEmitter<DatabaseEvent> for DatabaseView {}
 
+/// A list query's plan on the database, and the lines that scan a whole
+/// table.
+#[derive(Clone)]
+struct Plan {
+    model: String,
+    lines: Vec<String>,
+    scans: Vec<String>,
+}
+
 #[derive(Default, Clone)]
 struct State {
     pending: Vec<String>,
@@ -38,6 +47,7 @@ pub struct DatabaseView {
     described: String,
     state: State,
     result: Option<Result<Rows, String>>,
+    plans: Option<Result<Vec<Plan>, String>>,
     message: Option<SharedString>,
     busy: bool,
     _task: Option<Task<()>>,
@@ -63,6 +73,7 @@ impl DatabaseView {
             described: String::new(),
             state: State::default(),
             result: None,
+            plans: None,
             message: None,
             busy: false,
             _task: None,
@@ -219,6 +230,76 @@ impl DatabaseView {
         self.run("Query", move |c| c.query(&sql).map(Some), cx);
     }
 
+    /// Run every model's list query through the database's planner, with
+    /// sample caller values and no roles, so the relationship paths are the
+    /// ones planned; flag whole-table scans.
+    fn explain(&mut self, cx: &mut Context<Self>) {
+        use neutron_core::list::{self, ListQuery, Value};
+        let (Some(conn), Some(d)) = (self.conn.clone(), self.dialect()) else { return };
+        let Some(schema) = self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.clone()) else { return };
+        let none = std::collections::BTreeSet::new();
+        let queries: Vec<(String, String)> = schema
+            .models
+            .values()
+            .filter(|m| !m.join && m.access.action(neutron_core::policy::Action::Read).is_some())
+            .filter_map(|m| {
+                let l = list::list(&schema, &ListQuery { model: m.name.clone(), ..Default::default() }, Some(&none), d).ok()?;
+                let mut params = l.params.clone();
+                params.extend([
+                    ("caller".to_string(), Value::Int(1)),
+                    ("caller_kind".to_string(), Value::Text("user".into())),
+                    ("tenant".to_string(), Value::Int(1)),
+                    ("now".to_string(), Value::Int(0)),
+                ]);
+                Some((m.name.clone(), list::inline(&l.sql, &params, d)))
+            })
+            .collect();
+        self.busy = true;
+        let job = cx.background_spawn(async move {
+            let mut c = conn.lock().map_err(|_| "the connection broke".to_string())?;
+            queries
+                .into_iter()
+                .map(|(model, sql)| {
+                    let (prefix, col, scan) = match d {
+                        Dialect::Sqlite => ("EXPLAIN QUERY PLAN ", 3, "SCAN "),
+                        Dialect::Postgres => ("EXPLAIN ", 0, "Seq Scan"),
+                    };
+                    let rows = c.query(&format!("{prefix}{sql}")).map_err(|e| format!("{model}: {e:#}"))?;
+                    let lines: Vec<String> = rows.1.into_iter().filter_map(|r| r.get(col).cloned()).collect();
+                    let scans = lines.iter().filter(|l| l.contains(scan)).cloned().collect();
+                    Ok(Plan { model, lines, scans })
+                })
+                .collect::<Result<Vec<_>, String>>()
+        });
+        self._task = Some(cx.spawn(async move |this, cx| {
+            let r = job.await;
+            let _ = this.update(cx, |v, cx| {
+                v.busy = false;
+                v.plans = Some(r);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn ask_indexes(&mut self, cx: &mut Context<Self>) {
+        let Some(Ok(plans)) = &self.plans else { return };
+        let scans: Vec<String> = plans
+            .iter()
+            .filter(|p| !p.scans.is_empty())
+            .map(|p| format!("{}: {}", p.model, p.scans.join(" | ")))
+            .collect();
+        let task = format!(
+            "The list queries scan whole tables on {} ({}). Find why with the neutron list and advise tools, add \
+             @indexes to the entities in the .cedarschema files where an index serves the access rules or the lists \
+             (field names, the tenant field first for tenant models), then write the migration with the migrate \
+             tool. Do not change the policies. Small tables are scanned anyway: say so if that is all it is.",
+            self.described,
+            scans.join("; ")
+        );
+        cx.emit(DatabaseEvent::Ask(task));
+    }
+
     fn ask_seed(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.dialect() else { return };
         let dir = db::dialect_dir(d);
@@ -303,6 +384,7 @@ impl Render for DatabaseView {
                                 .on_click(cx.listener(|this, _, _, cx| this.seed(cx))),
                         )
                         .child(Button::new("ask-seed").small().label("Ask the agent for seed data").on_click(cx.listener(|this, _, _, cx| this.ask_seed(cx))))
+                        .child(Button::new("explain").small().label("Explain lists").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.explain(cx))))
                         .when(sqlite, |d| {
                             d.child(Button::new("reset").small().ghost().label("Reset (delete the file)").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.reset(cx))))
                         }),
@@ -326,6 +408,36 @@ impl Render for DatabaseView {
                 )
             })
             .when_some(self.message.clone(), |d, m| d.child(div().text_xs().text_color(theme.warning).child(m)))
+            .map(|d| match &self.plans {
+                None => d,
+                Some(Err(e)) => d.child(div().text_xs().text_color(theme.danger).child(e.clone())),
+                Some(Ok(plans)) => {
+                    let scanning = plans.iter().filter(|p| !p.scans.is_empty()).count();
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_sm()
+                            .child(div().text_color(if scanning == 0 { theme.success } else { theme.warning }).child(if scanning == 0 {
+                                "every list query uses an index".to_string()
+                            } else {
+                                format!("{scanning} of {} list queries scan a whole table", plans.len())
+                            }))
+                            .when(scanning > 0, |d| {
+                                d.child(Button::new("ask-indexes").xsmall().label("Ask the agent to fix the scans").on_click(cx.listener(|this, _, _, cx| this.ask_indexes(cx))))
+                            }),
+                    )
+                    .children(plans.iter().map(|p| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .text_xs()
+                            .child(div().font_weight(FontWeight::BOLD).text_color(if p.scans.is_empty() { theme.foreground } else { theme.warning }).child(p.model.clone()))
+                            .children(p.lines.iter().map(|l| div().pl_3().font_family(theme.mono_font_family.clone()).child(l.clone())))
+                    }))
+                }
+            })
             .map(|d| match &self.result {
                 Some(Ok(rows)) => d.child(rows_table(rows, cx)),
                 Some(Err(e)) => d.child(div().text_sm().text_color(theme.danger).child(e.clone())),
