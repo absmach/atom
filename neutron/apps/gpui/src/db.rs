@@ -146,26 +146,7 @@ impl Conn {
     }
 }
 
-/// A column as the database reports it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Column {
-    pub name: String,
-    pub ty: String,
-    pub nullable: bool,
-    pub default: Option<String>,
-}
-
-/// A table as the database reports it: columns, foreign keys and indexes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TableShape {
-    pub name: String,
-    pub columns: Vec<Column>,
-    pub keys: Vec<String>,
-    pub indexes: Vec<String>,
-}
-
-/// Every table but Neutron's own bookkeeping, by name.
-pub type Shape = Vec<TableShape>;
+pub use neutron_cli::catalog::{Column, Shape, TableShape};
 
 /// An empty SQLite database in memory, to replay migrations into.
 pub fn memory() -> Result<Conn> {
@@ -184,87 +165,11 @@ pub fn scratch_pg() -> Result<Conn> {
     Ok(c)
 }
 
-fn quote(s: &str) -> String {
-    s.replace('\'', "''")
-}
-
 impl Conn {
     /// The tables as they stand, read from the database's own catalog.
     pub fn shape(&mut self) -> Result<Shape> {
-        let first = |rows: Rows| rows.1.into_iter().filter_map(|r| r.into_iter().next()).collect::<Vec<String>>();
-        match self {
-            Conn::Sqlite(..) => {
-                let names = first(self.query(
-                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'neutron_migrations' ORDER BY name",
-                )?);
-                let mut out = Vec::new();
-                for t in names {
-                    let q = quote(&t);
-                    let columns = self
-                        .query(&format!("SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info('{q}')"))?
-                        .1
-                        .into_iter()
-                        .map(|r| Column { name: r[0].clone(), ty: r[1].to_lowercase(), nullable: r[2] == "0" && r[4] == "0", default: Some(r[3].clone()).filter(|d| d != "NULL") })
-                        .collect();
-                    // Composite keys come one row per column, numbered by id.
-                    let mut keys: Vec<(String, Vec<String>, String, Vec<String>)> = Vec::new();
-                    for r in self.query(&format!("SELECT id, \"from\", \"table\", \"to\" FROM pragma_foreign_key_list('{q}') ORDER BY id, seq"))?.1 {
-                        match keys.iter_mut().find(|k| k.0 == r[0]) {
-                            Some(k) => {
-                                k.1.push(r[1].clone());
-                                k.3.push(r[3].clone());
-                            }
-                            None => keys.push((r[0].clone(), vec![r[1].clone()], r[2].clone(), vec![r[3].clone()])),
-                        }
-                    }
-                    let keys = keys.into_iter().map(|(_, f, t, to)| format!("({}) → {t} ({})", f.join(", "), to.join(", "))).collect();
-                    let mut indexes = Vec::new();
-                    for r in self.query(&format!("SELECT name, \"unique\", origin FROM pragma_index_list('{q}') ORDER BY name"))?.1 {
-                        if r[2] == "pk" {
-                            continue;
-                        }
-                        let cols = first(self.query(&format!("SELECT name FROM pragma_index_info('{}') ORDER BY seqno", quote(&r[0])))?);
-                        let unique = if r[1] == "1" { "unique " } else { "" };
-                        indexes.push(format!("{unique}({})", cols.join(", ")));
-                    }
-                    out.push(TableShape { name: t, columns, keys, indexes });
-                }
-                Ok(out)
-            }
-            Conn::Pg(..) => {
-                let names = first(self.query(
-                    "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'neutron_migrations' ORDER BY 1",
-                )?);
-                let mut out = Vec::new();
-                for t in names {
-                    let q = quote(&t);
-                    let columns = self
-                        .query(&format!("SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '{q}' ORDER BY ordinal_position"))?
-                        .1
-                        .into_iter()
-                        .map(|r| Column { name: r[0].clone(), ty: r[1].clone(), nullable: r[2] == "YES", default: Some(r[3].clone()).filter(|d| d != "NULL") })
-                        .collect();
-                    let keys = first(self.query(&format!(
-                        "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
-                         WHERE n.nspname = current_schema() AND t.relname = '{q}' AND c.contype = 'f' ORDER BY 1"
-                    ))?)
-                    .into_iter()
-                    .map(|k| k.replace("FOREIGN KEY ", "").replace(" REFERENCES ", " → "))
-                    .collect();
-                    let indexes = first(self.query(&format!(
-                        "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = '{q}' AND indexname NOT LIKE '%_pkey' ORDER BY indexname"
-                    ))?)
-                    .into_iter()
-                    .map(|d| {
-                        let unique = if d.starts_with("CREATE UNIQUE") { "unique " } else { "" };
-                        format!("{unique}{}", d.split(" USING btree ").nth(1).unwrap_or(&d))
-                    })
-                    .collect();
-                    out.push(TableShape { name: t, columns, keys, indexes });
-                }
-                Ok(out)
-            }
-        }
+        let d = self.dialect();
+        neutron_cli::catalog::shape(d, &mut |q| self.query(q))
     }
 
     /// Drop a Postgres scratch schema; nothing for SQLite in memory.
