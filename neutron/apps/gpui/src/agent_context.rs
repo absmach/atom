@@ -18,7 +18,7 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
          storage annotations), schema/*.cedar the access policies, access.props.cedar the properties to \
          prove (never weaken them to make a proof pass), access.tests.toml the fixtures and expected \
          decisions, migrations/<dialect>/ the SQL migrations (editable), seeds/<dialect>/ seed data. \
-         Use the neutron MCP tools (check, prove, test, explain, matrix, list, migrate, cedar) to check \
+         Use the neutron MCP tools (check, prove, test, explain, matrix, list, advise, migrate, rls, cedar) to check \
          your work; in Claude Code the neutron-cedar skill describes the format. Access lives in the \
          policies: never put row filters or access checks in SQL.\n",
     );

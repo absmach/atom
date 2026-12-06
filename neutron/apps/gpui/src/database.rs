@@ -288,6 +288,13 @@ impl DatabaseView {
         cx.notify();
     }
 
+    /// Postgres only: apply the row-level security script.
+    fn apply_rls(&mut self, cx: &mut Context<Self>) {
+        let Some(schema) = self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.clone()) else { return };
+        let script = neutron_core::rls::script(&schema);
+        self.run("Apply row-level security", move |c| c.batch(&script).map(|_| None), cx);
+    }
+
     fn ask_indexes(&mut self, cx: &mut Context<Self>) {
         let Some(Ok(plans)) = &self.plans else { return };
         let scans: Vec<String> = plans
@@ -391,6 +398,9 @@ impl Render for DatabaseView {
                         )
                         .child(Button::new("ask-seed").small().label("Ask the agent for seed data").on_click(cx.listener(|this, _, _, cx| this.ask_seed(cx))))
                         .child(Button::new("explain").small().label("Explain lists").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.explain(cx))))
+                        .when(!sqlite, |d| {
+                            d.child(Button::new("apply-rls").small().label("Apply row-level security").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.apply_rls(cx))))
+                        })
                         .when(sqlite, |d| {
                             d.child(Button::new("reset").small().ghost().label("Reset (delete the file)").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.reset(cx))))
                         }),

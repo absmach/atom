@@ -27,6 +27,8 @@ struct Filter {
 
 struct Data {
     ddl: String,
+    /// Postgres row-level security, for the Postgres dialect.
+    rls: Option<String>,
     advice: Vec<neutron_core::advise::Advice>,
     filters: Vec<Filter>,
     migrations: Migrations,
@@ -57,6 +59,7 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
     }
     let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
     Ok(Data {
+        rls: (d == Dialect::Postgres).then(|| neutron_core::rls::script(s)),
         advice: neutron_core::advise::advise(s),
         ddl: sql::ddl(s, d),
         filters,
@@ -392,6 +395,25 @@ impl SqlView {
                     .child(div().font_weight(FontWeight::BOLD).child("Row filters"))
                     .child(div().text_xs().text_color(theme.muted_foreground).child("generated from the policies, as proved; not editable")),
             )
+            .when_some(d.rls.clone(), |el, rls| {
+                el.child(
+                    div()
+                        .p_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_sm().font_weight(FontWeight::BOLD).child("Row-level security"))
+                        .child(div().text_xs().text_color(theme.muted_foreground).child(
+                            "The same rules enforced by Postgres on every query: the application sets neutron.caller, \
+                             neutron.caller_kind and neutron.tenant; membership and roles come from the membership table. \
+                             Apply it as the tables' owner and connect the application as another role.",
+                        ))
+                        .child(div().id("rls").max_h(px(240.)).overflow_y_scroll().font_family(mono.clone()).text_xs().child(rls)),
+                )
+            })
             .when(!tryable, |el| {
                 el.child(div().text_xs().text_color(theme.muted_foreground).child(
                     "Click a filter to put it in the query below; pick a role to try it as that role.",

@@ -127,6 +127,7 @@ fn tools() -> Value {
               "as": { "type": "string", "description": "Fold roles in, as if the caller held exactly this role" } },
             "required": ["model"] } },
         { "name": "advise", "description": "Index advice: the indexes the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each.", "inputSchema": only_dir },
+        { "name": "rls", "description": "The Postgres row-level security script for the project: a policy per table and action from the access rules, field rules as a trigger and a view, membership and roles read from the membership table. The application sets neutron.caller, neutron.caller_kind and neutron.tenant.", "inputSchema": only_dir },
         { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
     ])
 }
@@ -257,6 +258,10 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let p = load(root, args, "dir")?;
             Ok(serde_json::to_value(neutron_core::advise::advise(schema(&p)?))?)
         }
+        "rls" => {
+            let p = load(root, args, "dir")?;
+            Ok(json!({ "script": neutron_core::rls::script(schema(&p)?) }))
+        }
         "cedar" => {
             let p = load(root, args, "dir")?;
             let c = &schema(&p)?.cedar;
@@ -302,7 +307,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 10);
+        assert_eq!(tools.as_array().unwrap().len(), 11);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }
