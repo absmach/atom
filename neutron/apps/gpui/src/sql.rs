@@ -1,21 +1,27 @@
-//! SQL: the migrations, which are yours to edit, and the row filters, which
-//! stay generated from the policies as proved.
+//! SQL: the schema (generated, after each migration, in the database), the
+//! migration and seed files (opened in your editor), the database, a query
+//! box, and the generated row filters and scripts, which stay as proved.
 
 use crate::database::DatabaseView;
-use crate::sandbox::{self, SandboxView};
+use crate::db;
+use crate::query::QueryView;
+use crate::sandbox;
+use crate::schema_view::SchemaView;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Input, InputState},
     select::{Select, SelectEvent, SelectState},
     theme::ActiveTheme as _,
-    Disableable as _, IndexPath, Selectable as _, Sizable as _,
+    IndexPath, Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use neutron_cli::migrations::{self, Migrations};
 use neutron_core::migrate::Change;
 use neutron_core::policy::{Action, Target};
 use neutron_core::sql::{self, Dialect};
+use std::collections::HashSet;
+use std::path::PathBuf;
 
 const NO_ROLE: &str = "(parameters)";
 
@@ -26,7 +32,6 @@ struct Filter {
 }
 
 struct Data {
-    ddl: String,
     /// Postgres row-level security, for the Postgres dialect.
     rls: Option<String>,
     /// The access tables of the `@materialize` models, when there are any.
@@ -34,6 +39,7 @@ struct Data {
     advice: Vec<neutron_core::advise::Advice>,
     filters: Vec<Filter>,
     migrations: Migrations,
+    seeds: Vec<String>,
 }
 
 fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, String> {
@@ -47,11 +53,7 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
             targets.extend(rules.keys().map(|fa| Target::Field(f.clone(), *fa)));
         }
         for t in targets {
-            filters.push(Filter {
-                model: m.name.clone(),
-                target: neutron_core::smt::target_label(&t),
-                sql: sql::select(s, &m.name, &t, roles.as_ref(), d),
-            });
+            filters.push(Filter { model: m.name.clone(), target: neutron_core::smt::target_label(&t), sql: sql::select(s, &m.name, &t, roles.as_ref(), d) });
         }
         // The list query: readable records, hidden fields NULL.
         let q = neutron_core::list::ListQuery { model: m.name.clone(), ..Default::default() };
@@ -60,24 +62,21 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
         }
     }
     let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
+    let seeds = db::sql_files(&ws.dir.join("seeds").join(db::dialect_dir(d))).into_iter().map(|f| f.0).collect();
     Ok(Data {
         rls: (d == Dialect::Postgres).then(|| neutron_core::rls::script(s)),
         materialize: Some(neutron_core::materialize::script(s, d)).filter(|m| !m.is_empty()),
         advice: neutron_core::advise::advise(s),
-        ddl: sql::ddl(s, d),
         filters,
         migrations,
+        seeds,
     })
 }
 
 /// A pending change as it would read in the migration file.
 fn change_text(c: &Change) -> String {
     let body = if c.commented {
-        c.sql
-            .lines()
-            .map(|l| if l.starts_with("--") { l.to_string() } else { format!("-- {l}") })
-            .collect::<Vec<_>>()
-            .join("\n")
+        c.sql.lines().map(|l| if l.starts_with("--") { l.to_string() } else { format!("-- {l}") }).collect::<Vec<_>>().join("\n")
     } else {
         c.sql.clone()
     };
@@ -93,26 +92,24 @@ pub struct SqlView {
     role: Option<String>,
     roles: Entity<SelectState<Vec<SharedString>>>,
     data: Result<Data, String>,
-    /// The migration file being edited, and its text as on disk.
-    open: Option<(String, String)>,
-    dirty: bool,
-    editor: Entity<EditorState>,
     name: Entity<InputState>,
     note: SharedString,
-    sandbox: Entity<SandboxView>,
+    schema: Entity<SchemaView>,
+    show_schema: bool,
+    query: Entity<QueryView>,
     pub database: Entity<DatabaseView>,
-    /// The bottom panel shows the database rather than the sandbox.
-    on_database: bool,
+    /// The folding sections that are open.
+    open: HashSet<&'static str>,
     _subs: Vec<Subscription>,
 }
 
 impl SqlView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let roles = cx.new(|cx| SelectState::new(vec![SharedString::from(NO_ROLE)], Some(IndexPath::new(0)), window, cx));
-        let editor = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("what it does"));
-        let sandbox = cx.new(|cx| SandboxView::new(workspace.clone(), window, cx));
         let database = cx.new(|cx| DatabaseView::new(workspace.clone(), window, cx));
+        let schema = cx.new(|cx| SchemaView::new(workspace.clone(), cx));
+        let query = cx.new(|cx| QueryView::new(workspace.clone(), database.clone(), window, cx));
         let subs = vec![
             cx.observe_in(&workspace, window, |this, _, window, cx| this.refresh(window, cx)),
             cx.subscribe_in(&roles, window, |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
@@ -120,11 +117,16 @@ impl SqlView {
                 this.role = v.as_ref().filter(|r| r.as_ref() != NO_ROLE).map(|r| r.to_string());
                 this.refresh(window, cx);
             }),
-            cx.subscribe_in(&editor, window, |this, editor, ev: &InputEvent, _, cx| {
-                if let (InputEvent::Change, Some((_, saved))) = (ev, &this.open) {
-                    this.dirty = editor.read(cx).value().as_ref() != saved;
-                    cx.notify();
-                }
+            // The schema sidebar shows the connected database too.
+            cx.observe(&database, |this, db, cx| {
+                let conn = db.read(cx).conn();
+                this.schema.update(cx, |s, cx| s.set_database(conn, cx));
+                cx.notify();
+            }),
+            // Completion follows the schema version in view.
+            cx.observe(&schema, |this, s, cx| {
+                let names = s.read(cx).names();
+                this.query.update(cx, |q, _| q.set_names(names));
             }),
         ];
         let mut v = Self {
@@ -133,14 +135,13 @@ impl SqlView {
             role: None,
             roles,
             data: Err(String::new()),
-            open: None,
-            dirty: false,
-            editor,
             name,
             note: "".into(),
-            sandbox,
+            schema,
+            show_schema: true,
+            query,
             database,
-            on_database: false,
+            open: HashSet::new(),
             _subs: subs,
         };
         v.refresh(window, cx);
@@ -154,66 +155,28 @@ impl SqlView {
             .chain(ws.project.iter().flat_map(|p| p.schema.iter()).flat_map(|s| s.roles.clone()))
             .map(SharedString::from)
             .collect();
-        let at = self
-            .role
-            .as_ref()
-            .and_then(|r| roles.iter().position(|x| x.as_ref() == r))
-            .unwrap_or(0);
+        let at = self.role.as_ref().and_then(|r| roles.iter().position(|x| x.as_ref() == r)).unwrap_or(0);
         self.roles.update(cx, |s, cx| {
             s.set_items(roles, window, cx);
             s.set_selected_index(Some(IndexPath::new(at)), window, cx);
         });
-        // The open file follows the disk unless it has unsaved edits.
-        if let (Some((name, saved)), Ok(d), false) = (&self.open, &self.data, self.dirty) {
-            match d.migrations.files.iter().find(|f| &f.name == name) {
-                Some(f) if &f.text != saved => {
-                    let (name, text) = (name.clone(), f.text.clone());
-                    self.editor.update(cx, |e, cx| e.set_value(text.clone(), window, cx));
-                    self.open = Some((name, text));
-                }
-                Some(_) => {}
-                None => self.open = None,
-            }
-        }
         cx.notify();
     }
 
     fn set_dialect(&mut self, d: Dialect, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dirty {
-            self.note = "save the open file first".into();
-        } else {
-            self.dialect = d;
-            self.open = None;
-            self.refresh(window, cx);
-        }
-        cx.notify();
+        self.dialect = d;
+        self.schema.update(cx, |s, cx| s.set_dialect(d, cx));
+        self.refresh(window, cx);
     }
 
-    fn edit(&mut self, name: String, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dirty {
-            self.note = "save the open file first".into();
+    /// Open a file or folder of the project with the system's default app.
+    fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if path.exists() {
+            cx.open_url(&format!("file://{}", path.display()));
         } else {
-            self.editor.update(cx, |e, cx| e.set_value(text.clone(), window, cx));
-            self.open = Some((name, text));
-            self.note = "".into();
+            self.note = format!("{} does not exist yet", path.display()).into();
+            cx.notify();
         }
-        cx.notify();
-    }
-
-    fn save(&mut self, cx: &mut Context<Self>) {
-        let (Some((name, _)), Ok(d)) = (&self.open, &self.data) else { return };
-        let name = name.clone();
-        let text = self.editor.read(cx).value().to_string();
-        let path = format!("{}/{name}", d.migrations.dir);
-        self.note = match self.workspace.read(cx).save(&path, &text) {
-            Ok(()) => {
-                self.open = Some((name.clone(), text));
-                self.dirty = false;
-                format!("saved {name}").into()
-            }
-            Err(e) => format!("cannot save {name}: {e}").into(),
-        };
-        cx.notify();
     }
 
     /// Declare an advised index in the schema, as `@indexes` on its model.
@@ -236,9 +199,7 @@ impl SqlView {
         let ws = self.workspace.read(cx);
         let written = (|| {
             let s = ws.project.as_ref().and_then(|p| p.schema.as_ref()).ok_or("no schema")?;
-            migrations::load(&ws.dir, s, self.dialect)
-                .and_then(|m| m.write(&ws.dir, s, &name))
-                .map_err(|e| format!("{e:#}"))
+            migrations::load(&ws.dir, s, self.dialect).and_then(|m| m.write(&ws.dir, s, &name)).map_err(|e| format!("{e:#}"))
         })();
         self.note = match written {
             Ok(Some(f)) => format!("wrote {f}").into(),
@@ -249,74 +210,70 @@ impl SqlView {
         self.refresh(window, cx);
     }
 
-    fn migrations_panel(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The migration and seed files, with what the open database has applied.
+    fn files(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let mono = theme.mono_font_family.clone();
-        let m = &d.migrations;
-        let open = self.open.as_ref().map(|(n, _)| n.clone());
-        let pre = |s: String| {
+        let dir = self.workspace.read(cx).dir.clone();
+        let dialect_dir = db::dialect_dir(self.dialect);
+        let db = self.database.read(cx);
+        let pending: Option<Vec<String>> = (db.dialect() == Some(self.dialect)).then(|| db.pending().map(|p| p.to_vec())).flatten();
+        let folder = |kind: &'static str, files: Vec<(String, bool, Option<bool>)>, cx: &mut Context<Self>| {
+            let base = dir.join(kind).join(dialect_dir);
+            let open_dir = base.clone();
             div()
-                .p_2()
-                .rounded_md()
-                .bg(theme.secondary)
-                .font_family(mono.clone())
-                .text_xs()
-                .child(s)
-        };
-        div()
-            .id("migrations")
-            .size_full()
-            .overflow_y_scroll()
-            .p_2()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_baseline()
-                    .child(div().font_weight(FontWeight::BOLD).child("Migrations"))
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} · yours to edit", m.dir)))
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(self.note.clone())),
-            )
-            .child(div().flex().flex_wrap().gap_1().children(m.files.iter().map(|f| {
-                let (name, text) = (f.name.clone(), f.text.clone());
-                Button::new(SharedString::from(format!("file-{}", f.name)))
-                    .small()
-                    .outline()
-                    .label(if f.edited { format!("{} ✎", f.name) } else { f.name.clone() })
-                    .selected(open.as_deref() == Some(&f.name))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.edit(name.clone(), text.clone(), window, cx)
-                    }))
-            })))
-            .when(open.is_some(), |el| {
-                el.child(
+                .flex()
+                .flex_col()
+                .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().font_family(mono.clone()).text_sm().child(open.clone().unwrap_or_default()))
-                        .when(self.dirty, |d| d.child(div().text_xs().text_color(theme.warning).child("unsaved")))
-                        .child(div().flex_1())
-                        .child(Button::new("save-sql").primary().small().label("Save").disabled(!self.dirty).on_click(
-                            cx.listener(|this, _, _, cx| this.save(cx)),
-                        ))
-                        .child(Button::new("close-sql").ghost().small().label("Close").disabled(self.dirty).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.open = None;
-                                cx.notify();
-                            }),
-                        )),
+                        .child(div().font_family(mono.clone()).text_sm().text_color(theme.muted_foreground).child(format!("{kind}/{dialect_dir}")))
+                        .child(Button::new(SharedString::from(format!("dir-{kind}"))).xsmall().ghost().label("Open folder").on_click(cx.listener(move |this, _, _, cx| this.open_path(open_dir.clone(), cx)))),
                 )
-                .child(div().h(px(320.)).child(Editor::new(&self.editor).h_full()))
-            })
+                .when(files.is_empty(), |el| el.child(div().pl_3().text_xs().text_color(theme.muted_foreground).child("none yet")))
+                .children(files.into_iter().map(|(name, edited, applied)| {
+                    let path = base.join(&name);
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .pl_3()
+                        .text_sm()
+                        .child(div().flex_1().font_family(mono.clone()).child(if edited { format!("{name} ✎") } else { name.clone() }))
+                        .when_some(applied, |el, a| {
+                            el.child(div().text_xs().text_color(if a { theme.success } else { theme.warning }).child(if a { "✓ applied" } else { "pending" }))
+                        })
+                        .child(Button::new(SharedString::from(format!("open-{kind}-{name}"))).xsmall().ghost().label("Open").on_click(cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx))))
+                }))
+        };
+        let migration_files = d.migrations.files.iter().map(|f| (f.name.clone(), f.edited, pending.as_ref().map(|p| !p.contains(&f.name)))).collect();
+        let seed_files = d.seeds.iter().map(|s| (s.clone(), false, None)).collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().flex().items_baseline().gap_2().child(div().font_weight(FontWeight::BOLD).child("Files")).child(div().text_xs().text_color(theme.muted_foreground).child(
+                "yours and the agent's to edit; Open uses your default editor. ✎ marks a migration changed by hand.",
+            )))
+            .child(folder("migrations", migration_files, cx))
+            .child(folder("seeds", seed_files, cx))
+    }
+
+    /// Table changes not in a migration yet, and the index advice.
+    fn pending(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let mono = theme.mono_font_family.clone();
+        let m = &d.migrations;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
             .map(|el| {
                 if m.pending.is_empty() {
                     return el.child(div().text_sm().text_color(theme.success).child("● the migrations match the schema"));
                 }
-                let first = m.files.is_empty();
                 el.child(
                     div()
                         .flex()
@@ -326,10 +283,7 @@ impl SqlView {
                         .rounded_md()
                         .border_1()
                         .border_color(theme.warning)
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(format!(
-                            "{} change(s) not in a migration yet",
-                            m.pending.len()
-                        )))
+                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(format!("{} change(s) not in a migration yet", m.pending.len())))
                         .child(
                             div()
                                 .flex()
@@ -340,18 +294,15 @@ impl SqlView {
                                     Button::new("generate")
                                         .primary()
                                         .small()
-                                        .label(if first { "Create first migration" } else { "Generate migration" })
+                                        .label(if m.files.is_empty() { "Create first migration" } else { "Generate migration" })
                                         .on_click(cx.listener(|this, _, window, cx| this.generate(window, cx))),
                                 ),
                         )
-                        .child(pre(m.pending.iter().map(change_text).collect::<Vec<_>>().join("\n\n"))),
+                        .child(div().p_2().rounded_md().bg(theme.secondary).font_family(mono.clone()).text_xs().child(m.pending.iter().map(change_text).collect::<Vec<_>>().join("\n\n"))),
                 )
             })
             .when(!d.advice.is_empty(), |el| {
-                el.child(div().mt_2().text_sm().font_weight(FontWeight::BOLD).child("Index advice"))
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(
-                        "Indexes the row filters and lists lean on that the schema does not declare yet.",
-                    ))
+                el.child(div().text_sm().font_weight(FontWeight::BOLD).child("Index advice"))
                     .children(d.advice.iter().enumerate().map(|(i, a)| {
                         let (model, fields) = (a.model.clone(), a.fields.clone());
                         div()
@@ -363,87 +314,56 @@ impl SqlView {
                             .child(div().flex_1().text_color(theme.muted_foreground).child(a.reason.clone()))
                             .map(|el| {
                                 if a.declarable {
-                                    el.child(Button::new(("index", i)).xsmall().label("Add to schema").on_click(cx.listener(
-                                        move |this, _, _, cx| this.add_index(&model, &fields, cx),
-                                    )))
+                                    el.child(Button::new(("index", i)).xsmall().label("Add to schema").on_click(cx.listener(move |this, _, _, cx| this.add_index(&model, &fields, cx))))
                                 } else {
                                     el.child(div().text_color(theme.muted_foreground).child("generated: declare it with @through"))
                                 }
                             })
                     }))
             })
-            .child(div().mt_2().text_sm().text_color(theme.muted_foreground).child("Tables as Neutron generates them now"))
-            .child(pre(d.ddl.clone()))
     }
 
-    fn filters_panel(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A section that folds, open when its name is in `open`.
+    fn fold(&self, key: &'static str, title: String, body: impl FnOnce() -> AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let mono = theme.mono_font_family.clone();
-        let tryable = self.dialect == Dialect::Sqlite && self.role.is_some();
-        // The connected database takes filters of its own dialect.
-        let on_db = self.role.is_some() && self.database.read(cx).dialect() == Some(self.dialect);
+        let open = self.open.contains(key);
         div()
-            .id("filters")
-            .size_full()
-            .overflow_y_scroll()
-            .p_2()
             .flex()
             .flex_col()
             .gap_2()
             .child(
                 div()
+                    .id(key)
                     .flex()
                     .gap_2()
-                    .items_baseline()
-                    .child(div().font_weight(FontWeight::BOLD).child("Row filters"))
-                    .child(div().text_xs().text_color(theme.muted_foreground).child("generated from the policies, as proved; not editable")),
+                    .cursor_pointer()
+                    .font_weight(FontWeight::BOLD)
+                    .hover(|s| s.text_color(theme.primary))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.open.remove(key) {
+                            this.open.insert(key);
+                        }
+                        cx.notify();
+                    }))
+                    .child(if open { "▾" } else { "▸" })
+                    .child(title),
             )
-            .when_some(d.materialize.clone(), |el, script| {
-                el.child(
-                    div()
-                        .p_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).child("Materialized access"))
-                        .child(div().text_xs().text_color(theme.muted_foreground).child(
-                            "Who may read each record of the @materialize models, kept in access tables by triggers; \
-                             their list queries look it up.",
-                        ))
-                        .child(div().id("materialize").max_h(px(240.)).overflow_y_scroll().font_family(mono.clone()).text_xs().child(script)),
-                )
-            })
-            .when_some(d.rls.clone(), |el, rls| {
-                el.child(
-                    div()
-                        .p_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).child("Row-level security"))
-                        .child(div().text_xs().text_color(theme.muted_foreground).child(
-                            "The same rules enforced by Postgres on every query: the application sets neutron.caller, \
-                             neutron.caller_kind and neutron.tenant; membership and roles come from the membership table. \
-                             Apply it as the tables' owner and connect the application as another role.",
-                        ))
-                        .child(div().id("rls").max_h(px(240.)).overflow_y_scroll().font_family(mono.clone()).text_xs().child(rls)),
-                )
-            })
-            .when(!tryable, |el| {
-                el.child(div().text_xs().text_color(theme.muted_foreground).child(
-                    "Click a filter to put it in the query below; pick a role to try it as that role.",
-                ))
-            })
+            .when(open, |el| el.child(body()))
+            .into_any_element()
+    }
+
+    fn filters(&self, d: &Data, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mono = theme.mono_font_family.clone();
+        let falsy = if self.dialect == Dialect::Sqlite { "0" } else { "FALSE" };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_xs().text_color(theme.muted_foreground).child(
+                "Generated from the policies, as proved. Click one to put it in the query box, with sample values and every role taken as not held; pick a role above to fold it in.",
+            ))
             .children(d.filters.iter().enumerate().map(|(i, f)| {
-                let sample = sandbox::sample(&f.model, &f.target, &f.sql);
-                let sample_db = sample.clone();
-                let falsy = if self.dialect == Dialect::Sqlite { "0" } else { "FALSE" };
                 let pick = sandbox::sample_without_roles(&f.model, &f.target, &f.sql, falsy);
                 div()
                     .id(("filter", i))
@@ -453,52 +373,26 @@ impl SqlView {
                     .border_color(theme.border)
                     .cursor_pointer()
                     .hover(|s| s.border_color(theme.primary))
-                    // A click puts the statement in the query editor below.
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let q = pick.clone();
-                        if this.on_database {
-                            this.database.update(cx, |d, cx| d.set_query(q, window, cx));
-                        } else {
-                            this.sandbox.update(cx, |s, cx| s.set_query(q, window, cx));
-                        }
+                        this.query.update(cx, |v, cx| v.set_query(q, window, cx));
                     }))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .text_sm()
-                            .child(div().font_weight(FontWeight::BOLD).child(f.model.clone()))
-                            .child(div().font_family(mono.clone()).child(f.target.clone()))
-                            .child(div().flex_1())
-                            .when(tryable, |el| {
-                                el.child(
-                                    Button::new(("try", i)).ghost().xsmall().label("try in sandbox").on_click(
-                                        cx.listener(move |this, _, window, cx| {
-                                            let q = sample.clone();
-                                            this.on_database = false;
-                                            this.sandbox.update(cx, |s, cx| s.set_query(q, window, cx));
-                                        }),
-                                    ),
-                                )
-                            })
-                            .when(on_db, |el| {
-                                el.child(
-                                    Button::new(("try-db", i)).ghost().xsmall().label("try on database").on_click(
-                                        cx.listener(move |this, _, window, cx| {
-                                            let q = sample_db.clone();
-                                            this.on_database = true;
-                                            this.database.update(cx, |d, cx| d.run_query(q, window, cx));
-                                        }),
-                                    ),
-                                )
-                            }),
-                    )
+                    .child(div().flex().gap_2().text_sm().child(div().font_weight(FontWeight::BOLD).child(f.model.clone())).child(div().font_family(mono.clone()).child(f.target.clone())))
                     .child(div().font_family(mono.clone()).text_xs().child(f.sql.clone()))
             }))
+            .into_any_element()
     }
+}
+
+fn script(text: String, note: &'static str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(div().text_xs().text_color(theme.muted_foreground).child(note))
+        .child(div().p_2().rounded_md().bg(theme.secondary).font_family(theme.mono_font_family.clone()).text_xs().child(text))
+        .into_any_element()
 }
 
 impl Render for SqlView {
@@ -512,60 +406,63 @@ impl Render for SqlView {
             .p_2()
             .border_b_1()
             .border_color(theme.border)
-            .child(div().text_sm().child("Dialect"))
+            .child(Button::new("schema-toggle").small().ghost().label("Schema").selected(self.show_schema).on_click(cx.listener(|this, _, _, cx| {
+                this.show_schema = !this.show_schema;
+                cx.notify();
+            })))
+            .child(div().ml_2().text_sm().child("Dialect"))
             .children([(Dialect::Postgres, "Postgres"), (Dialect::Sqlite, "SQLite")].map(|(d, label)| {
-                Button::new(label).small().outline().label(label).selected(dialect == d).on_click(
-                    cx.listener(move |this, _, window, cx| this.set_dialect(d, window, cx)),
-                )
+                Button::new(label).small().outline().label(label).selected(dialect == d).on_click(cx.listener(move |this, _, window, cx| this.set_dialect(d, window, cx)))
             }))
             .child(div().ml_4().text_sm().child("Fold roles as"))
-            .child(div().w(px(160.)).child(Select::new(&self.roles).small()));
-        let body = match &self.data {
+            .child(div().w(px(160.)).child(Select::new(&self.roles).small()))
+            .child(div().ml_2().text_xs().text_color(theme.muted_foreground).child(self.note.clone()));
+        let main = match &self.data {
             Err(e) => div().p_4().text_color(theme.danger).child(e.clone()).into_any_element(),
-            Ok(d) => div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .child(div().flex_1().min_w_0().border_r_1().border_color(theme.border).child(self.migrations_panel(d, cx)))
-                .child(div().flex_1().min_w_0().child(self.filters_panel(d, cx)))
-                .into_any_element(),
+            Ok(d) => {
+                let sep = || div().h(px(1.)).bg(theme.border);
+                let filters = self.filters(d, cx);
+                let mut main = div()
+                    .id("sql-main")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(self.database.clone())
+                    .child(sep())
+                    .child(self.files(d, cx))
+                    .child(self.pending(d, cx))
+                    .child(sep())
+                    .child(self.query.clone())
+                    .child(sep())
+                    .child(self.fold("filters", format!("Row filters and list queries ({})", d.filters.len()), || filters, cx));
+                if let Some(rls) = d.rls.clone() {
+                    let body = script(rls, "The same rules enforced by Postgres on every query: the application sets neutron.caller, neutron.caller_kind and neutron.tenant; membership and roles come from the membership table. Apply it as the tables' owner.", cx);
+                    main = main.child(self.fold("rls", "Row-level security".into(), || body, cx));
+                }
+                if let Some(m) = d.materialize.clone() {
+                    let body = script(m, "Who may read each record of the @materialize models, kept in access tables by triggers; their list queries look it up.", cx);
+                    main = main.child(self.fold("materialize", "Materialized access".into(), || body, cx));
+                }
+                main.into_any_element()
+            }
         };
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(bar)
-            .child(body)
             .child(
                 div()
-                    .h(px(340.))
-                    .flex_shrink_0()
+                    .flex_1()
+                    .min_h_0()
                     .flex()
-                    .flex_col()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .px_2()
-                            .pt_1()
-                            .children([(false, "Sandbox"), (true, "Database")].map(|(db, label)| {
-                                Button::new(label).ghost().xsmall().label(label).selected(self.on_database == db).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.on_database = db;
-                                        cx.notify();
-                                    }),
-                                )
-                            })),
-                    )
-                    .child(div().flex_1().min_h_0().map(|d| {
-                        if self.on_database {
-                            d.child(self.database.clone())
-                        } else {
-                            d.child(self.sandbox.clone())
-                        }
-                    })),
+                    .when(self.show_schema, |el| el.child(div().w(px(300.)).flex_shrink_0().h_full().border_r_1().border_color(theme.border).child(self.schema.clone())))
+                    .child(main),
             )
     }
 }

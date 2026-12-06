@@ -1,12 +1,13 @@
-//! The Database panel of the SQL view: open or create a SQLite file or
+//! The database block of the SQL view: open or create a SQLite file or
 //! connect to Postgres, apply the migrations, load seed data (written by
-//! the agent on request) and query it.
+//! the agent on request), explain the list queries, and apply row-level
+//! security and the access tables. Queries go through the query box.
 
 use crate::db::{self, Conn, Rows};
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    input::{Editor, EditorState, Input, InputState},
+    input::{Input, InputState},
     theme::ActiveTheme as _,
     Disableable as _, Sizable as _,
 };
@@ -42,11 +43,9 @@ pub struct DatabaseView {
     workspace: Entity<Workspace>,
     path: Entity<InputState>,
     url: Entity<InputState>,
-    query: Entity<EditorState>,
     conn: Option<Arc<Mutex<Conn>>>,
     described: String,
     state: State,
-    result: Option<Result<Rows, String>>,
     plans: Option<Result<Vec<Plan>, String>>,
     message: Option<SharedString>,
     busy: bool,
@@ -62,23 +61,30 @@ impl DatabaseView {
             s
         });
         let url = cx.new(|cx| InputState::new(window, cx).placeholder("postgres://user:password@localhost/db"));
-        let query = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
         let subs = vec![cx.observe(&workspace, |this, _, cx| this.refresh(cx))];
         Self {
             workspace,
             path,
             url,
-            query,
             conn: None,
             described: String::new(),
             state: State::default(),
-            result: None,
             plans: None,
             message: None,
             busy: false,
             _task: None,
             _subs: subs,
         }
+    }
+
+    /// The open connection, for the query box and the schema sidebar.
+    pub fn conn(&self) -> Option<Arc<Mutex<Conn>>> {
+        self.conn.clone()
+    }
+
+    /// The migrations not applied yet, when a database is open.
+    pub fn pending(&self) -> Option<&[String]> {
+        self.conn.as_ref().map(|_| self.state.pending.as_slice())
     }
 
     /// What the agent should know about the database, when one is open.
@@ -108,19 +114,10 @@ impl DatabaseView {
             let r = job.await;
             let _ = this.update(cx, |v, cx| {
                 v.busy = false;
-                match r {
-                    Ok(Some(rows)) => {
-                        v.result = Some(Ok(rows));
-                        v.message = None;
-                    }
-                    Ok(None) => v.message = Some(format!("{label}: done").into()),
-                    Err(e) => {
-                        v.message = Some(format!("{label}: {e}").into());
-                        if label == "Query" {
-                            v.result = Some(Err(e));
-                        }
-                    }
-                }
+                v.message = Some(match r {
+                    Ok(_) => format!("{label}: done").into(),
+                    Err(e) => format!("{label}: {e}").into(),
+                });
                 v.refresh(cx);
             });
         }));
@@ -135,7 +132,7 @@ impl DatabaseView {
                 self.described = c.describe().replace(&format!("{dir}/"), "");
                 self.conn = Some(Arc::new(Mutex::new(c)));
                 self.message = None;
-                self.result = None;
+                self.plans = None;
                 self.refresh(cx);
             }
             Err(e) => self.message = Some(format!("{e:#}").into()),
@@ -227,17 +224,6 @@ impl DatabaseView {
         let _ = std::fs::remove_file(&path);
         self.open(db::open_sqlite(&path), cx);
         self.message = Some("reset: an empty database; apply the migrations".into());
-    }
-
-    /// Put a statement in the query editor, without running it.
-    pub fn set_query(&mut self, sql: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.query.update(cx, |e, cx| e.set_value(sql, window, cx));
-        cx.notify();
-    }
-
-    pub fn run_query(&mut self, sql: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.query.update(cx, |e, cx| e.set_value(sql.clone(), window, cx));
-        self.run("Query", move |c| c.query(&sql).map(Some), cx);
     }
 
     /// Run every model's list query through the database's planner, with
@@ -345,23 +331,6 @@ impl DatabaseView {
     }
 }
 
-/// Rows as a table of fixed-width cells.
-pub fn rows_table(rows: &Rows, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let cell = |s: &String| div().w(px(150.)).flex_shrink_0().px_2().py_0p5().overflow_hidden().whitespace_nowrap().child(s.clone());
-    div()
-        .id("rows")
-        .flex_1()
-        .min_h_0()
-        .overflow_scroll()
-        .font_family(theme.mono_font_family.clone())
-        .text_xs()
-        .child(div().flex().bg(theme.secondary).font_weight(FontWeight::BOLD).children(rows.0.iter().map(cell)))
-        .children(rows.1.iter().map(|r| div().flex().border_t_1().border_color(theme.border).children(r.iter().map(cell))))
-        .when(rows.1.is_empty(), |d| d.child(div().p_2().text_color(theme.muted_foreground).child("no rows")))
-        .into_any_element()
-}
-
 impl Render for DatabaseView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -369,17 +338,16 @@ impl Render for DatabaseView {
         let sqlite = self.dialect() == Some(Dialect::Sqlite);
         let s = self.state.clone();
         div()
-            .size_full()
             .flex()
             .flex_col()
             .gap_2()
-            .p_2()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(220.)).child(Input::new(&self.path).small()))
+                    .child(div().font_weight(FontWeight::BOLD).mr_2().child("Database"))
+                    .child(div().w(px(200.)).child(Input::new(&self.path).small()))
                     .child(Button::new("open-sqlite").small().label("Open SQLite").on_click(cx.listener(|this, _, _, cx| this.open_sqlite(cx))))
                     .child(div().ml_2().flex_1().child(Input::new(&self.url).small()))
                     .child(Button::new("connect-pg").small().label("Connect Postgres").on_click(cx.listener(|this, _, _, cx| this.connect_pg(cx)))),
@@ -426,17 +394,6 @@ impl Render for DatabaseView {
                         None => format!("{t} –"),
                     })
                 })))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .items_start()
-                        .child(div().flex_1().h(px(80.)).child(Editor::new(&self.query).h_full()))
-                        .child(Button::new("run-db").small().primary().label("Run").disabled(self.busy).on_click(cx.listener(|this, _, window, cx| {
-                            let q = this.query.read(cx).value().to_string();
-                            this.run_query(q, window, cx);
-                        }))),
-                )
             })
             .when_some(self.message.clone(), |d, m| d.child(div().text_xs().text_color(theme.warning).child(m)))
             .map(|d| match &self.plans {
@@ -468,11 +425,6 @@ impl Render for DatabaseView {
                             .children(p.lines.iter().map(|l| div().pl_3().font_family(theme.mono_font_family.clone()).child(l.clone())))
                     }))
                 }
-            })
-            .map(|d| match &self.result {
-                Some(Ok(rows)) => d.child(rows_table(rows, cx)),
-                Some(Err(e)) => d.child(div().text_sm().text_color(theme.danger).child(e.clone())),
-                None => d,
             })
     }
 }

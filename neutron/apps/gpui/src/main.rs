@@ -17,6 +17,7 @@ mod schema_view;
 mod schema_edit;
 mod source;
 mod split;
+mod query;
 mod sql;
 mod studio;
 mod terminal;
@@ -47,7 +48,6 @@ fn main() {
         gpui_kit::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
         source::init(cx);
-        sandbox::init(cx);
         let workspace = cx.new(|cx| workspace::Workspace::new(dir, cx));
         let title = format!("Neutron Studio · {}", workspace.read(cx).dir.display());
         let options = WindowOptions {

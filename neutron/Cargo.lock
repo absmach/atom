@@ -4987,6 +4987,7 @@ dependencies = [
  "env_logger",
  "futures",
  "gpui-kit",
+ "lsp-types",
  "neutron-cli",
  "neutron-core",
  "neutron-z3",

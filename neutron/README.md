@@ -276,12 +276,17 @@ the folder changes, whoever changed it.
 graph's card also edits the model (add, drop or make optional an attribute,
 add or remove a model), rewriting just that declaration in the schema file.
 **Cedar** shows the effective Cedar schema and policies Neutron generated,
-**SQL** the migrations (editable), index advice, the row filters and list
-queries (click one to put it in the query below), row-level security and
-materialized access, a SQLite sandbox, and a **Database** panel: open or
-create a SQLite file or connect to Postgres, apply the migrations, load seed
-data (the agent writes it on request), explain the list queries, apply
-row-level security and build the access tables.
+**SQL** has a foldable schema sidebar: the tables as generated from the
+Cedar sources, as they stand after each migration in order (replayed in a
+scratch database: SQLite in memory, Postgres in the local Docker
+container), and in the connected database, each marked against the step
+before. Beside it are the migration and seed files (opened in your editor,
+with what the database has applied), pending table changes and index advice,
+the database (open or create SQLite, connect to Postgres, apply migrations,
+load seeds the agent writes, explain the list queries, apply row-level
+security, build access tables), and one query box for the sandbox or the
+database, with completion and Ctrl+Enter. Row filters and list queries
+(click one to put it in the query box) and the generated scripts fold below.
 **Proofs** proves the properties on every change and shows each
 counterexample; **Matrix** shows what each role may do; **Tests** runs
 `access.tests.toml` through Cedar, the evaluator and SQLite, and checks every list query; **Inspect**
