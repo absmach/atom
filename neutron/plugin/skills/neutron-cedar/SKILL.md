@@ -82,7 +82,9 @@ names its model, otherwise one is generated). Not supported: records,
 | `@includes("editor")` | on a tenant `Role`: this role includes that one |
 
 **Annotations on entities:** `@tenant`, `@table("name")`,
-`@indexes("a; b, c")` (`;` between indexes, `,` between columns),
+`@indexes("a; b, c")` (`;` between indexes, `,` between field names),
+`@materialize` (keep who may read each record in an access table, for read
+rules with deep paths; not for rules that read `context.now`),
 `@skip_<property>("reason")`.
 
 **Tenant scope.** A model lives inside a tenant when it has `in [Tenant]`, a
@@ -137,8 +139,9 @@ when { principal == resource.device };
 
 Built in, for every model: `tenant_isolation`, `writes_imply_reads` (who can
 update or delete can read), `no_self_grant` (writing `owner`, `members`, an
-assignee cannot give the writer access their roles would not), and
-`no_dead_rules`. The usual fixes:
+assignee cannot give the writer access their roles would not),
+`no_dead_rules`, and `no_hidden_read` (a field with a `read.<field>` rule
+never decides whether its record can be read). The usual fixes:
 
 - **no_self_grant refuted** on `owner` or `members`: whoever may write the
   field can set it to themselves and keep access after losing their role,
@@ -148,6 +151,10 @@ assignee cannot give the writer access their roles would not), and
   a deliberate exception: ask, then `@skip_no_self_grant("reason")`.
 - **writes_imply_reads refuted**: the update or delete condition must imply
   the read condition; widen read or narrow write.
+- **no_hidden_read refuted**: the record's read rule looks at a field the
+  caller may not read, so listing the records reveals it. Take the field out
+  of the read rule, or widen the field's read rule to everyone who may read
+  the record.
 - **no_dead_rules**: a policy can never fire (a role that cannot hold, a
   forbid covered by another); delete or correct it.
 
@@ -205,6 +212,24 @@ decide them with the user. You may edit migration files (indexes, column
 types, data backfills); `neutron test . --sql` (or `--pg`) runs the cases on the
 tables they create. Never put row filters or access checks in a migration;
 access lives in the Cedar policies.
+
+## Lists, indexes and the database
+
+- `list` gives the SQL an API lists records with: readable records only,
+  fields with read rules NULL where hidden, filters and sorts only on
+  readable values, keyset paging, joined records under their own rule. Use
+  it instead of hand-written list queries; never filter or sort on a field
+  the caller may not read.
+- `advise` lists the indexes the rules lean on that the schema lacks; add
+  them as `@indexes` on the entity (field names, tenant field first) and
+  write a migration.
+- `rls` is the Postgres row-level security script: the database enforces the
+  rules itself, the application sets `neutron.caller`, `neutron.caller_kind`
+  and `neutron.tenant`. Apply it as the tables' owner.
+- `materialize` gives the access tables of `@materialize` models. Suggest
+  `@materialize` only when a read rule's paths make lists slow (Studio's
+  Explain lists, or deep references and member lists): it costs a refresh on
+  every write.
 
 ## Annotating an existing Cedar schema or SQL tables
 

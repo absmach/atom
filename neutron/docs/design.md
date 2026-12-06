@@ -384,6 +384,10 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | D2 | Bound parameters only; identifiers always quoted | P0 |
 | D3 | Forward-only migration files from IR-to-IR diff, checked by V11 | P1 |
 | D4 | GraphQL SDL and TypeScript types from the IR, for inspection | P2 |
+| D5 | List queries: readable records only, fields with read rules hidden where unreadable, filters and sorts only on readable values, keyset paging, joins under the joined model's rule; checked against the evaluator (done) | P0 |
+| D6 | Index advice from the rules, written back as `@indexes`; `EXPLAIN` of the list queries on a connected database (done) | P1 |
+| D7 | Postgres row-level security from the rules: policies per table and action, field rules as a trigger and a view, membership and roles read by the database; checked against the evaluator on a real server (done) | P1 |
+| D8 | `@materialize`: an access table per model kept by triggers, its list query one lookup; checked against the evaluator (done) | P1 |
 
 ### 3.6 Database sandbox
 
@@ -407,7 +411,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | U6 | **Matrix** and **explain playground** (principal, roles, agent cap, action, record; decision as a tree of sub-expression values) | P0 |
 | U7 | **Sandbox** panel: SQLite or Postgres, apply, seed, run as, parity status | P0 / P1 |
 | U8 | Live update when files change on disk, whether a person or an agent edited them | P0 |
-| U9 | A desktop app (done: `apps/desktop`); the browser build was dropped, since agents run beside it on the same machine | P0 |
+| U9 | A desktop app (done: `apps/gpui`, native, GPUI); the browser build was dropped, since agents run beside it on the same machine | P0 |
 | U10 | Browser-only playground: compiler, solver and both databases running client-side | P2 |
 
 ### 3.8 Interfaces for agents and tools
@@ -416,7 +420,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 |---|---|---|
 | A1 | CLI: `neutron check \| build \| sql \| migrate \| access {prove, diff, explain, check, matrix, suggest} \| sandbox \| studio`, all with `--json` | P0 |
 | A2 | One typed command API shared by CLI, HTTP, desktop and WASM | P0 |
-| A3 | MCP server (`neutron mcp`, stdio): `check`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar` (done); `suggest` later | P1 |
+| A3 | MCP server (`neutron mcp`, stdio): `check`, `prove`, `diff`, `matrix`, `explain`, `test`, `list`, `advise`, `migrate`, `rls`, `materialize`, `cedar` (done); `suggest` later | P1 |
 | A4 | Exit codes for CI: refuted, unknown, unapproved widening and compile errors each fail distinctly | P0 |
 
 ---
@@ -468,6 +472,7 @@ touched field's update rule holds, and (P1) the update rule holds for
 | Writes imply reads | `∀p, r. allowed(p, update, r) ∨ allowed(p, delete, r) ⇒ allowed(p, read, r)` |
 | Field rules hold | for each field rule, every generated statement that returns or changes the field is guarded by it (checked on the statement IR), and relation loads apply the target model's rules |
 | No dead rules | each allow and deny is satisfiable: `∃p, r. allow_M,a(p, r)` |
+| No hidden reads | `∀p, r, f, v. ¬allowed(p, read f, r) ∧ ¬allowed(p, read f, r[f ↦ v]) ⇒ (allowed(p, read, r) ⇔ allowed(p, read, r[f ↦ v]))` for each field `f` with a read rule: a hidden field never decides whether its record can be read, so a list reveals nothing about it |
 | No shadowed rules | no disjunct of a rule is implied by the others, and no deny is implied by the absence of allow |
 
 Each can be turned off per model with a written reason, which then appears in
@@ -560,7 +565,7 @@ so the query itself stays quantifier-free.
                             │ Engine API (typed commands; JSON)
      ┌──────────┬───────────┴──────┬────────────────┬──────────────┐
      ▼          ▼                  ▼                ▼              ▼
-    CLI     HTTP + WebSocket    Desktop (Tauri)    WASM          MCP
+    CLI     HTTP + WebSocket    Desktop (GPUI)     WASM          MCP
             server on 127.0.0.1, runs the server  (playground)
             file watch           in process
      │          │                  │
@@ -600,8 +605,7 @@ is the module split; the prototype already follows it inside `neutron-core`.
 | `neutron-host` | Files, watching, HTTP + WebSocket server, serves Studio | engine, solver, sandbox |
 | `neutron-cli` | The `neutron` binary | engine, host |
 | `neutron-wasm` | Browser build of the engine (P2) | engine |
-| `apps/studio` | The UI (SvelteKit) | generated TS types |
-| `apps/desktop` | Tauri 2 shell, calling `neutron-host` in process | host |
+| `apps/gpui` | Neutron Studio, a native app (GPUI), calling the engine in process | engine, solver, sandbox |
 
 ### 6.3 Core data structures
 
@@ -687,24 +691,25 @@ Types are defined once in Rust and exported to TypeScript.
 | Databases | `sqlx` (SQLite, Postgres); `postgresql_embedded` 0.22 for the embedded server | Same stack as Atom |
 | Server | `axum`, `tokio`, `tower-http`, `notify` | HTTP, WebSocket, static Studio, file watching |
 | CLI | `clap` | |
-| Shared types | `specta` (+ `tauri-specta`) | One definition for Rust, Studio and Tauri |
+| Shared types | Rust types, used in process by Studio and served as JSON to agents | One definition, no generated client |
 | Tests | `insta`, `proptest` | Golden outputs, differential and mutation testing |
 
 Z3 and cvc5 are external binaries for development and CI. Studio's desktop
 build can bundle them; the browser playground can use Z3's WASM build.
 
-### 7.2 Studio: Svelte in a desktop app
+### 7.2 Studio: a native app
 
 | Need | Choice |
 |---|---|
-| App framework | **SvelteKit** with Svelte 5, static adapter, served to the Tauri window by the in-process host server |
-| Desktop | **Tauri 2**, calling `neutron-host` in process; Linux, macOS, Windows |
-| Data model diagram | **Svelte Flow** (`@xyflow/svelte`) with **elkjs** for automatic layout; custom nodes for models, edges for relations, a group node for the tenant; overlays for counterexamples |
-| Editors | **CodeMirror 6** (framework independent): Cedar with diagnostics, read-only SQL and SMT-LIB viewers |
-| Tables (matrix, diff, rows) | TanStack Table's Svelte adapter, or plain table components if the adapter lags Svelte 5 |
-| Components and styling | `bits-ui` (shadcn-svelte) + Tailwind |
-| State | Svelte 5 runes and stores; one `EngineClient` interface with `TauriClient`, `HttpClient` (fetch + WebSocket) and later `WasmClient` |
+| App framework | **GPUI** (Zed's UI framework) with **GPUI Kit** components; the engine runs in process, no server |
+| Desktop | Linux (Wayland and X11), macOS, Windows; one binary, `neutron-studio` |
+| Data model diagram | a canvas drawn by the app: a layered layout (longest-path ranks, barycenter ordering), boxes that can be dragged, edges per reference |
+| Editors | GPUI Kit's code editor: Cedar sources, migrations, queries |
+| Agent terminal | `alacritty_terminal` on a pseudo-terminal, drawn by the app |
+| Databases | SQLite (`rusqlite`) and Postgres (`postgres`) in process |
 | Browser playground (P2) | `neutron-wasm`, Z3 WASM, **sqlite-wasm** and **PGlite** (Postgres in WASM) |
+
+The earlier web UI (Svelte in a Tauri window) is kept on the `tauri` branch.
 
 ### 7.3 Repository layout
 
@@ -715,8 +720,7 @@ neutron/
     syntax/ diag/ schema/ policy/ sql/ verify/ check/ engine/
     solver/ sandbox/ host/ cli/ wasm/
   apps/
-    studio/                SvelteKit
-    desktop/               Tauri 2
+    gpui/                  Neutron Studio (GPUI)
   prelude/                 User, Device, Product, Membership
   examples/
     projects/              Workspace / Project from the brief
@@ -741,7 +745,7 @@ lines, excluding tests.
 | M4 Check | C1–C3, V3 save-as-case, V4 remaining built-ins, mutation tests | Every mutated example is caught |
 | M5 Studio v1 | Host server; U1–U6, U8 in the desktop app | Editing Cedar on disk updates the diagram, proofs and diff live |
 | M6 Sandbox | B1–B4, U7, then B5 | "Run as" a counterexample's caller returns exactly the rows the proof predicts |
-| M7 Desktop and more | Tauri (U9), V6, V8, V11, D3, P9, P11, P12, A3 | Desktop builds on three platforms; cross-checked proofs in CI |
+| M7 Desktop and more | Desktop app (U9), V6, V8, V11, D3, P9, P11, P12, A3 | Desktop builds on three platforms; cross-checked proofs in CI |
 | M8 Later | P13, P14, P15, C4, V12, U10 | |
 
 ---
@@ -757,9 +761,8 @@ counterexamples out, visible in Studio. Later milestones split and harden it.
 |---|---|
 | `neutron-core` | diagnostics, Cedar front end (schema and policy files), resolver, prelude, Cedar generation, validation and translation, Policy IR, evaluator, Cedar authorizer, SQL generator, SMT encoder, properties, diff, matrix, cases. Pure: takes sources, returns results; a `Solver` trait abstracts the solver |
 | `neutron-z3` | `Solver` implemented with the `z3` crate, linked to the system libz3; the `bundled` feature compiles Z3 in for a binary that needs no install |
-| `neutron-cli` | `neutron` binary: `check`, `sql`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar`, `mcp`; the Studio server (axum, server-sent events for live reload) the desktop app runs |
-| `apps/studio` | Vite + Svelte 5 + Svelte Flow + elkjs + xterm.js, built to static files the desktop app serves |
-| `apps/desktop` | Tauri 2 window over the Studio server, and the agent terminal (portable-pty) |
+| `neutron-cli` | `neutron` binary: `check`, `sql`, `list`, `advise`, `rls`, `materialize`, `migrate`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar`, `mcp`; the SQLite and Postgres sandboxes |
+| `apps/gpui` | Neutron Studio, native (GPUI and GPUI Kit): the views, the model graph, the agent terminal (`alacritty_terminal`), the database panel |
 
 **Encoding choices.** Every entity is an integer id; every field read along a
 path becomes its own constant (`r.owner`, `r.owner.kind`), and congruence is
@@ -792,35 +795,62 @@ which is what makes counterexamples readable.
 - `resource` alone is the record itself, so a device can be allowed to read
   its own row: `principal == resource`.
 
-**Deviations from §7, to revisit.** Studio is a plain Vite + Svelte 5 app,
-not SvelteKit (SvelteKit 3 had just been released; a static single page needs
-nothing from it). The editor is a text area, not CodeMirror. Styling is
-hand-written CSS instead of Tailwind and shadcn-svelte. Role inheritance in
-`neutron diff` uses the new version's `@includes` for both sides. The resolver
-still works on an internal table (the former TOML shape): `cedar_src` reads
-the Cedar schema's JSON form, annotations included, into it, and the built-in
-models are kept in that form.
+**Deviations from §7, to revisit.** Role inheritance in `neutron diff` uses
+the new version's `@includes` for both sides. The resolver still works on an
+internal table (the former TOML shape): `cedar_src` reads the Cedar schema's
+JSON form, annotations included, into it, and the built-in models are kept
+in that form.
 
-**Desktop app.** Studio is desktop only. `apps/desktop` (Tauri 2) runs the
-Studio server in process on a free port of 127.0.0.1 and opens a window on
-it. `make install` puts `neutron` and `neutron-studio` in `~/.local/bin` and
-the UI in `~/.local/share/neutron/studio`, where the app looks for it. Its
-agent pane runs the developer's installed Claude Code or Codex in a pseudo-terminal in the project folder, with
-Neutron's MCP server passed for that run only: Claude Code gets the
-repository's plugin (`--plugin-dir`, the neutron-cedar skill plus the MCP
-server), Codex gets `-c mcp_servers...`; the MCP server is the app's own
-binary (`neutron-studio mcp <dir>`). **Open…** picks another folder: the app
-binds a new Studio server for it, stops the old one and the agent, and moves
-the window there. The terminal goes over Tauri IPC, which only the app's window
-may use, never over the HTTP API, so a browser tab on the Studio port cannot
-start processes. A refuted proof can be handed to the agent with one click.
+**Desktop app.** Studio is a native app, `apps/gpui`, built with GPUI and
+GPUI Kit; it reads the project with Neutron's crates in process and reloads
+when any file in the folder changes. `make install` puts `neutron` and
+`neutron-studio` in `~/.local/bin` and the Claude Code plugin in
+`~/.local/share/neutron/plugin`. Panels (Source, the model graph, the
+current view, the agent) resize and swap from the lines between them; the
+outer ones fold from the window's corners. The graph edits the model:
+adding, changing, dropping or making optional a field, adding or removing a
+model, each rewriting only that declaration in its `.cedarschema` file. The
+agent pane runs the developer's installed Claude Code or Codex in a
+pseudo-terminal (`alacritty_terminal`, drawn by the app) in the project
+folder, with Neutron's MCP server passed for that run only: Claude Code gets
+the repository's plugin (`--plugin-dir`), Codex gets `-c mcp_servers...`;
+the MCP server is the app's own binary (`neutron-studio mcp <dir>`). While
+the agent runs, the source editor is read-only. Every request Studio hands
+the agent starts with a brief on the project (files, data model, rules,
+database in use). Opening another folder is still on the `tauri` branch.
 
 **Postgres sandbox.** `neutron test --pg` creates the generated Postgres
 tables in a fresh schema, loads the fixtures and runs every case through the
 generated filter with typed parameters (`$1::bigint`), as an application
 would. The server is `--pg-url`, or a `postgres:17-alpine` container that
 Neutron starts with Docker and keeps for the next run (`neutron-postgres`).
-SQLite stays embedded (in memory, `--sql`).
+SQLite stays embedded (in memory, `--sql`). On Postgres the test also
+applies the row-level security script and runs the cases and a sweep of
+every caller of the cases over every record (read, update, delete) as an
+application role, and builds the access tables of `@materialize` models;
+each is compared with the evaluator.
+
+**Lists, indexes and the database.** A list query (`neutron_core::list`) is
+the read filter plus columns: a field with a read rule of its own is
+`CASE WHEN <its rule> THEN col END`, a filter on it is guarded by its rule,
+a sort orders by the guarded value with unreadable values last, a join is
+a `LEFT JOIN` whose condition carries the joined model's read filter, and
+pages follow a keyset cursor. The SQLite sandbox lists every model for each
+caller and tenant of the cases and compares records and hidden fields with
+the evaluator. The `no_hidden_read` property covers what masking cannot: a
+read rule that itself looks at a hidden field. `neutron_core::advise` reads
+the indexes off the rules (compared fields after the tenant column, both
+columns of a join table a rule checks membership in); Studio writes them as
+`@indexes` and runs `EXPLAIN` on a connected database.
+`neutron_core::rls` writes Postgres row-level security: a `SECURITY
+DEFINER` check function per model and action (so lookups inside it are not
+filtered again), a policy per table and action, field update rules as a
+trigger, field read rules as a `security_invoker` view; membership and
+roles come from the membership table, the application sets only the
+caller and tenant. `neutron_core::materialize` keeps, for `@materialize`
+models, an access table filled by the read filter for every principal and
+refreshed by triggers on the tables the rule reads (a full refresh; rules
+reading `context.now` are refused).
 
 **Migrations.** `neutron migrate` writes the difference between the tables
 of the last migration (`migrations/<dialect>/schema.json`) and the tables
@@ -832,7 +862,7 @@ exist. Row filters are not migrations: they are generated from the Policy IR
 and stay as proved. One folder per dialect for now; the design's single set
 of files for SQLite and Postgres needs a dialect-neutral DDL.
 
-**Not in the prototype:** Postgres in Studio, cvc5, `new.`,
+**Not in the prototype:** cvc5, `new.`,
 presets, agents as callers, quantifiers, temporal windows.
 
 ### 9.1 Cedar as the source language

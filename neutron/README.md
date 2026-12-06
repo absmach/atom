@@ -173,7 +173,9 @@ What Neutron adds to Cedar:
   `date`, `duration`, `bigint` on `Long`; `uuid`, `json` on `String`),
   `@length("1,120")`, `@default("draft")`, `@unique`, `@column("...")`,
   `@through("JoinModel")`. On entities: `@table("...")`,
-  `@indexes("status; workspace, status")`, `@skip_<property>("reason")`.
+  `@indexes("status; workspace, status")`, `@materialize` (see
+  [Lists, indexes and the database](#lists-indexes-and-the-database)),
+  `@skip_<property>("reason")`.
 - **Tenant and roles.** The `@tenant` entity is the isolation boundary; an
   entity `in [Workspace]` lives inside it. Roles are `Role` attributes of the
   tenant, so `principal in resource.workspace.editor` holds for editors and
@@ -213,11 +215,15 @@ caller's role (`"member"` for a member with none).
 | `neutron prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
 | `neutron matrix [dir]` | who can do what, per role, decided by the solver |
 | `neutron diff old new` | which requests gain or lose access between two versions |
-| `neutron test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite; `--pg` on Postgres (a local Docker container, or `--pg-url`). Tables come from the migration files when there are any |
+| `neutron test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite, and check every model's list query against the evaluator; `--pg` on Postgres (a local Docker container, or `--pg-url`), also through row-level security and the materialized access tables. Tables come from the migration files when there are any |
 | `neutron explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
 | `neutron cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `neutron sql [dir] --dialect sqlite --as editor` | tables and row filters |
 | `neutron migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand |
+| `neutron list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
+| `neutron advise [dir]` | the indexes the access rules lean on that the schema does not declare yet |
+| `neutron rls [dir]` | the Postgres row-level security script |
+| `neutron materialize [dir] --dialect postgres` | the access tables of the `@materialize` models, with their triggers |
 | `neutron ir [dir]` | the compiled Schema IR as JSON |
 | `neutron mcp [dir]` | the tools below for coding agents, over MCP (stdio) |
 
@@ -226,8 +232,8 @@ Most commands take `--json`.
 ## Agents (MCP)
 
 `neutron mcp [dir]` serves the project to a coding agent over the Model
-Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test`, `migrate` and
-`cedar`. Each call reads the files again, so the agent sees its own edits.
+Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test`,
+`list`, `advise`, `migrate`, `rls`, `materialize` and `cedar`. Each call reads the files again, so the agent sees its own edits.
 `prove` returns only what did not prove, each with its counterexample.
 
 ```sh
@@ -270,18 +276,23 @@ the folder changes, whoever changed it.
 graph's card also edits the model (add, drop or make optional an attribute,
 add or remove a model), rewriting just that declaration in the schema file.
 **Cedar** shows the effective Cedar schema and policies Neutron generated,
-**SQL** the migrations (editable), the row filters and a SQLite sandbox.
+**SQL** the migrations (editable), index advice, the row filters and list
+queries (click one to put it in the query below), row-level security and
+materialized access, a SQLite sandbox, and a **Database** panel: open or
+create a SQLite file or connect to Postgres, apply the migrations, load seed
+data (the agent writes it on request), explain the list queries, apply
+row-level security and build the access tables.
 **Proofs** proves the properties on every change and shows each
 counterexample; **Matrix** shows what each role may do; **Tests** runs
-`access.tests.toml` through Cedar, the evaluator and SQLite; **Inspect**
+`access.tests.toml` through Cedar, the evaluator and SQLite, and checks every list query; **Inspect**
 picks a caller from the fixtures, shows every record and action it may
 touch, and explains any one decision (which rules held, what Cedar
 matched, what each field allows), saving it as a test case if you like.
 
 The **Agent** pane runs your own Claude Code or Codex in a terminal in the
 project folder, with Neutron's tools for that run only; while it runs, the
-source editor is read-only. Panels resize, fold and swap from the dividers
-between them. Opening another folder is being moved over from the earlier
+source editor is read-only. Panels resize and swap from the lines between
+them, and the outer ones fold from the window's corners. Opening another folder is being moved over from the earlier
 web UI (kept on the `tauri` branch). `neutron-studio mcp [dir]` is Neutron's MCP server, so an agent
 started from the app needs nothing else installed.
 
@@ -303,6 +314,54 @@ tables from these files, so your edits run against the test cases. Row
 filters are generated from the policies on every query and never written to
 a migration: they are what the proofs are about.
 
+## Lists, indexes and the database
+
+A row filter decides one record. An API also lists, filters, sorts and
+joins, and each of those can leak what the rules hide or be slow without
+the right indexes. Neutron covers them from the same rules.
+
+**List queries** (`neutron list`, the `list` tool, the SQL view). The
+records of a model a caller may read, as the read rule decides for one
+record. A field with a read rule of its own (`read.budget`) comes back NULL
+where the caller may not read it, and filters and sorts on it only see the
+readable values, so neither can be used to learn a hidden one; unreadable
+values sort last. Joined records come along only where their own read rule
+allows. Pages follow a keyset cursor (the last row's sort value and id).
+`neutron test --sql` lists every model for each caller and tenant of the
+test cases and checks the records, and the hidden fields, against the
+evaluator.
+
+**No hidden reads.** A field the caller may not read must not decide
+whether they can read the record, or listing the records reveals it. The
+`no_hidden_read` property proves it for every field with a read rule.
+
+**Index advice** (`neutron advise`, the `advise` tool, the SQL view). The
+indexes the row filters and lists lean on, read off the rules: a compared
+field after the tenant column, both columns of a join table a rule checks
+membership in. Studio's **Add to schema** writes it as `@indexes`, and the
+next migration creates it. On a connected database, **Explain lists** runs
+every list query through the planner and flags whole-table scans.
+
+**Row-level security** (`neutron rls`, Postgres). The same rules enforced by
+the database on every query, including joins and reports Neutron did not
+write: a `SECURITY DEFINER` check function per model and action, a policy
+per table and action, field update rules as a trigger and field read rules
+as a `<table>_visible` view. The application only sets `neutron.caller`,
+`neutron.caller_kind`, `neutron.tenant` (and optionally `neutron.now`);
+membership and roles, with inheritance, are read from the membership table,
+so a client cannot claim a role. Apply it as the tables' owner and connect
+the application as another role. `neutron test --pg` runs the test cases
+and a sweep of every caller over every record through it, against the
+evaluator.
+
+**Materialized access** (`@materialize`). For a model whose read rule takes
+deep paths, who may read each record is kept in `<table>_access`, filled by
+the read filter for every principal and refreshed by triggers on every table
+the rule reads; its list query becomes one indexed lookup. The refresh is a
+full one, so the cost grows with records times principals: use it where the
+paths, or **Explain lists**, show the need. Rules that read `context.now`
+cannot be stored and are refused.
+
 ## Built-in properties
 
 | Property | Holds when |
@@ -311,6 +370,7 @@ a migration: they are what the proofs are about.
 | `writes_imply_reads` | whoever can update or delete a record can read it |
 | `no_self_grant` | writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles |
 | `no_dead_rules` | every allow rule can grant something, and every deny rule takes something away |
+| `no_hidden_read` | a field the caller may not read never decides whether they can read its record, so listing reveals nothing about it |
 
 A model can switch one off with a reason:
 
@@ -330,9 +390,9 @@ entity Project in [Workspace] { ... };
 
 | Path | Contents |
 |---|---|
-| `crates/neutron-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL and SMT generation, verification |
+| `crates/neutron-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL, list queries, index advice, row-level security and materialized access, SMT generation, verification |
 | `crates/neutron-z3` | Z3 as the solver (the system libz3, or compiled in with `bundled`) |
-| `crates/neutron-cli` | the `neutron` binary, the MCP server, the SQLite and Postgres sandboxes, the Studio server the app runs |
+| `crates/neutron-cli` | the `neutron` binary, the MCP server, the SQLite and Postgres sandboxes |
 | `apps/gpui` | Neutron Studio, the native desktop app (GPUI, GPUI Kit) |
 | `plugin` | the Claude Code plugin: the neutron-cedar skill and the MCP server |
 
