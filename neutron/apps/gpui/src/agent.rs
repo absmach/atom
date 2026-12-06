@@ -20,6 +20,8 @@ const AGENTS: [(&str, &str); 2] = [("Claude Code", "claude"), ("Codex", "codex")
 pub enum AgentEvent {
     /// Close the pane.
     Close,
+    /// The agent started (true) or stopped or ended (false).
+    Running(bool),
 }
 
 impl EventEmitter<AgentEvent> for AgentPane {}
@@ -109,6 +111,7 @@ impl AgentPane {
                 let sub = cx.subscribe(&t, |this, _, ev: &TerminalEvent, cx| match ev {
                     TerminalEvent::Exited => {
                         this.message = Some("The agent ended.".into());
+                        cx.emit(AgentEvent::Running(false));
                         cx.notify();
                     }
                 });
@@ -116,6 +119,7 @@ impl AgentPane {
                 self._subs = vec![sub];
                 self.terminal = Some(t);
                 self.message = None;
+                cx.emit(AgentEvent::Running(true));
             }
             Err(e) => self.message = Some(e.into()),
         }
@@ -124,7 +128,9 @@ impl AgentPane {
 
     /// Stop the agent; dropping the terminal hangs up on it.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        self.terminal = None;
+        if self.terminal.take().is_some() {
+            cx.emit(AgentEvent::Running(false));
+        }
         self._subs.clear();
         cx.notify();
     }

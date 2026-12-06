@@ -56,9 +56,11 @@ impl Studio {
         let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
-            cx.subscribe(&agent, |this, _, ev: &AgentEvent, cx| {
-                let AgentEvent::Close = ev;
-                this.agent_shown = false;
+            cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
+                match *ev {
+                    AgentEvent::Close => this.agent_shown = false,
+                    AgentEvent::Running(on) => this.source.update(cx, |s, cx| s.set_locked(on, window, cx)),
+                }
                 cx.notify();
             }),
             cx.observe_in(&workspace, window, |this, _, window, cx| {

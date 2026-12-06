@@ -28,6 +28,8 @@ pub struct SourceView {
     /// The text as last loaded or saved, to tell unsaved edits.
     saved: String,
     dirty: bool,
+    /// Read-only while the agent runs, so its edits and ours do not collide.
+    locked: bool,
     message: SharedString,
     select: Entity<SelectState<Vec<SharedString>>>,
     editor: Entity<EditorState>,
@@ -63,6 +65,7 @@ impl SourceView {
             current: 0,
             saved: String::new(),
             dirty: false,
+            locked: false,
             message: "".into(),
             select,
             editor,
@@ -137,7 +140,20 @@ impl SourceView {
         });
     }
 
+    pub fn set_locked(&mut self, locked: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Save unsaved edits first, so the agent starts from them.
+        if locked && self.dirty {
+            self.save(&Save, window, cx);
+        }
+        self.locked = locked;
+        self.editor.update(cx, |e, cx| e.set_readonly(locked, cx));
+        cx.notify();
+    }
+
     fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         let Some(f) = self.files.get(self.current) else { return };
         let text = self.editor.read(cx).value().to_string();
         match self.workspace.read(cx).save(&f.name, &text) {
@@ -180,13 +196,16 @@ impl Render for SourceView {
                     .child(div().w(px(220.)).child(Select::new(&self.select)))
                     .child(div().text_xs().text_color(theme.muted_foreground).child(name))
                     .when(self.dirty, |d| d.child(div().text_xs().text_color(theme.warning).child("unsaved")))
+                    .when(self.locked, |d| {
+                        d.child(div().text_xs().text_color(theme.warning).child("read-only while the agent runs"))
+                    })
                     .child(div().text_xs().text_color(theme.muted_foreground).child(self.message.clone()))
                     .child(div().flex_1())
                     .child(
                         Button::new("save")
                             .primary()
                             .label("Save (Ctrl+S)")
-                            .disabled(!self.dirty)
+                            .disabled(!self.dirty || self.locked)
                             .on_click(cx.listener(|this, _, window, cx| this.save(&Save, window, cx))),
                     ),
             )
