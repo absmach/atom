@@ -1,8 +1,9 @@
-//! A row of panels: drag a divider to resize its neighbours, ‹ › on it to
-//! collapse one of them to a strip, ⇄ to swap them. A strip opens again
-//! when clicked.
+//! A row of panels split by thin lines: drag a line to resize its
+//! neighbours, the button across it to swap them. The outer panels fold to
+//! a strip from the window's corners; a strip opens again when clicked.
 
-use gpui_kit::component::theme::ActiveTheme as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{theme::ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -18,7 +19,7 @@ pub enum PaneId {
 }
 
 const STRIP: f32 = 30.;
-const DIVIDER: f32 = 14.;
+const DIVIDER: f32 = 1.;
 const MIN: f32 = 160.;
 
 struct Pane {
@@ -153,37 +154,22 @@ impl Split {
         .into_any_element()
     }
 
+    /// A one-pixel line between two panes: drag it to resize them; the
+    /// button across it near the bottom swaps them.
     fn divider<V: HasSplit>(&self, left: PaneId, right: PaneId, scale: f32, theme: &gpui_kit::component::theme::Theme, cx: &mut Context<V>) -> impl IntoElement {
         let resizable = !self.collapsed(left) && !self.collapsed(right);
         let key = format!("{left:?}-{right:?}");
-        let (fg, hover) = (theme.muted_foreground, theme.secondary);
-        let button = |id: &str, label: &'static str| {
-            div()
-                .id(SharedString::from(format!("{id}-{key}")))
-                .w(px(DIVIDER))
-                .h(px(20.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_sm()
-                .text_sm()
-                .text_color(fg)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .child(label)
-        };
-        div()
-            .id(SharedString::from(format!("divider-{key}")))
-            .relative()
-            .w(px(DIVIDER))
+        // Drawn above both panes, so the handle and the button reach over them.
+        let handle = div()
+            .id(SharedString::from(format!("handle-{key}")))
+            .absolute()
+            .top_0()
+            .left(px(-3.))
+            .w(px(7.))
             .h_full()
-            .flex_shrink_0()
-            .bg(theme.sidebar)
-            .border_x_1()
-            .border_color(theme.border)
             .when(resizable, |d| {
                 d.cursor(CursorStyle::ResizeLeftRight)
-                    .hover(|s| s.bg(theme.primary.opacity(0.5)))
+                    .hover(|s| s.bg(theme.primary.opacity(0.35)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |v, e: &MouseDownEvent, _, cx| {
@@ -198,38 +184,47 @@ impl Split {
                             cx.notify();
                         }),
                     )
-            })
-            // Collapse either neighbour at the top, swap them at the bottom.
-            .child(
-                div()
-                    .absolute()
-                    .top_1()
-                    .left(px(-1.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .occlude()
-                    .when(!self.collapsed(left), |d| {
-                        d.child(button("fold-left", "‹").on_click(cx.listener(move |v, _, _, cx| {
-                            v.split().set_collapsed(left, true);
-                            cx.notify();
-                        })))
-                    })
-                    .when(!self.collapsed(right), |d| {
-                        d.child(button("fold-right", "›").on_click(cx.listener(move |v, _, _, cx| {
-                            v.split().set_collapsed(right, true);
-                            cx.notify();
-                        })))
-                    }),
-            )
-            .child(
-                div().absolute().bottom_2().left(px(-1.)).occlude().child(
-                    button("swap", "⇄").on_click(cx.listener(move |v, _, _, cx| {
-                        v.split().swap(left, right);
-                        cx.notify();
-                    })),
-                ),
-            )
+            });
+        let swap = div()
+            .id(SharedString::from(format!("swap-{key}")))
+            .absolute()
+            .bottom_3()
+            .left(px(-10.))
+            .size(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .text_color(theme.muted_foreground)
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.secondary).text_color(theme.foreground))
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.split().swap(left, right);
+                cx.notify();
+            }))
+            .child(Icon::new(IconName::ArrowLeftRight).xsmall());
+        div()
+            .relative()
+            .w(px(DIVIDER))
+            .h_full()
+            .flex_shrink_0()
+            .bg(theme.border)
+            .child(deferred(div().absolute().size_full().child(handle).child(swap)).with_priority(1))
+    }
+
+    /// The first and the last pane of `ids` in the split's order: the ones
+    /// the corner buttons fold.
+    pub fn edges(&self, ids: &[PaneId]) -> (Option<PaneId>, Option<PaneId>) {
+        let mut ids = ids.to_vec();
+        ids.sort_by_key(|id| self.order.iter().position(|x| x == id));
+        (ids.first().copied(), ids.last().copied().filter(|_| ids.len() > 1))
+    }
+
+    pub fn is_collapsed(&self, id: PaneId) -> bool {
+        self.collapsed(id)
     }
 }
 

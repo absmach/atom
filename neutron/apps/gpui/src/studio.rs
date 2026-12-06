@@ -15,8 +15,9 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState},
     theme::ActiveTheme as _,
-    Selectable as _, Sizable as _,
+    Icon, Selectable as _, Sizable as _,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,7 +132,38 @@ impl Studio {
         self.cedar.update(cx, |e, cx| e.set_value(text, window, cx));
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A corner button folding or opening the outer pane on that side.
+    fn corner(&self, id: Option<PaneId>, left: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        div().w(px(26.)).flex_shrink_0().when_some(id, |d, id| {
+            let folded = self.split.is_collapsed(id);
+            let icon = match (left, folded) {
+                (true, false) => IconName::PanelLeftClose,
+                (true, true) => IconName::PanelLeftOpen,
+                (false, false) => IconName::PanelRightClose,
+                (false, true) => IconName::PanelRightOpen,
+            };
+            d.child(
+                div()
+                    .id(if left { "fold-left" } else { "fold-right" })
+                    .size(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .text_color(theme.muted_foreground)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.secondary).text_color(theme.foreground))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.split.set_collapsed(id, !folded);
+                        cx.notify();
+                    }))
+                    .child(Icon::new(icon).small()),
+            )
+        })
+    }
+
+    fn header(&self, edges: (Option<PaneId>, Option<PaneId>), cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let ws = self.workspace.read(cx);
         let status = match &ws.project {
@@ -177,11 +209,12 @@ impl Studio {
             .flex()
             .items_center()
             .gap_4()
-            .px_3()
+            .px_1()
             .py_1()
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.title_bar)
+            .child(self.corner(edges.0, true, cx))
             .child(div().font_weight(FontWeight::BOLD).child("◉ Neutron Studio"))
             .child(nav)
             .child(div().flex_1())
@@ -197,6 +230,7 @@ impl Studio {
             .child(div().flex().gap_3().text_sm().child(status).child(
                 div().text_color(theme.muted_foreground).child(short),
             ))
+            .child(self.corner(edges.1, false, cx))
     }
 }
 
@@ -228,13 +262,15 @@ impl Render for Studio {
         if self.agent_shown {
             panes.push((PaneId::Agent, "Agent", self.agent.clone().into_any_element()));
         }
+        let ids: Vec<PaneId> = panes.iter().map(|p| p.0).collect();
+        let edges = self.split.edges(&ids);
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(self.header(cx))
+            .child(self.header(edges, cx))
             .child(div().flex_1().min_h_0().child(self.split.render(panes, cx)))
     }
 }
