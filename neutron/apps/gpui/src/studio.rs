@@ -2,6 +2,7 @@
 //! generated output (Cedar, SQL) and checks (proofs, matrix, tests).
 
 use crate::agent::{AgentEvent, AgentPane};
+use crate::agent_context;
 use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
@@ -84,11 +85,8 @@ impl Studio {
                 cx.notify();
             }),
             cx.subscribe_in(&proofs, window, |this, _, ev: &ProofsEvent, window, cx| {
-                let ProofsEvent::Ask(text) = ev;
-                this.agent_shown = true;
-                this.split.set_collapsed(PaneId::Agent, false);
-                this.agent.update(cx, |a, cx| a.ask(text, window, cx));
-                cx.notify();
+                let ProofsEvent::Ask(task) = ev;
+                this.ask_agent(task, window, cx);
             }),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
@@ -117,6 +115,18 @@ impl Studio {
         };
         s.update_cedar(window, cx);
         s
+    }
+
+    /// Hand the agent a task, after a brief on the project as it stands:
+    /// its files, data model, access rules and the database in use.
+    fn ask_agent(&mut self, task: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let database: Option<String> = None;
+        let ws = self.workspace.read(cx);
+        let text = agent_context::request(&agent_context::brief(&ws.dir, ws.project.as_ref(), database.as_deref()), task);
+        self.agent_shown = true;
+        self.split.set_collapsed(PaneId::Agent, false);
+        self.agent.update(cx, |a, cx| a.ask(&text, window, cx));
+        cx.notify();
     }
 
     /// The effective Cedar: the generated schema and the policy set.

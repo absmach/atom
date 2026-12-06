@@ -3,6 +3,7 @@
 //! MCP server, so agents started from the app need nothing else installed.
 
 mod agent;
+mod agent_context;
 mod graph;
 mod inspect;
 mod layout;
