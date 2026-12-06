@@ -42,6 +42,22 @@ pub struct Probe {
     pub expect: bool,
 }
 
+/// A list query checked against the evaluator: for one caller in one
+/// tenant, the records of a model it lists, and whether every hidden field
+/// came back NULL.
+#[derive(Serialize)]
+pub struct ListCheck {
+    pub caller: String,
+    pub tenant: Option<i64>,
+    pub model: String,
+    pub expected: Vec<i64>,
+    pub listed: Vec<i64>,
+    /// Fields that came back where the evaluator hides them, as `id.field`.
+    pub leaked: Vec<String>,
+    pub passed: bool,
+    pub sql: String,
+}
+
 #[derive(Serialize)]
 pub struct SqlCase {
     pub index: usize,
@@ -333,6 +349,72 @@ impl Sandbox {
                 expect: p.expect,
                 sql: p.query,
             });
+        }
+        Ok(out)
+    }
+
+    /// List every model for each caller and tenant of the cases, and compare
+    /// with the evaluator: the same records, and NULL for every field the
+    /// caller may not read. Callers outside a tenant are refused before SQL,
+    /// so they are not listed there.
+    pub fn lists(&self, schema: &Schema, suite: &Suite) -> Result<Vec<ListCheck>> {
+        let mut who: Vec<(String, Option<i64>)> = suite.cases.iter().map(|c| (c.caller.clone(), c.tenant)).collect();
+        who.sort();
+        who.dedup();
+        let mut out = Vec::new();
+        for (caller, tenant) in who {
+            let Some(req) = cases::request(schema, &suite.world, &caller, tenant, suite.now) else {
+                continue;
+            };
+            let roles = schema.role_closure(&req.roles.iter().cloned().collect::<Vec<_>>());
+            let ev = neutron_core::eval::Evaluator::new(schema, &suite.world, &req);
+            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal).map_or("user", |k| k.as_str());
+            for m in schema.models.values().filter(|m| !m.join && suite.world.records.contains_key(&m.name)) {
+                if m.scope != Scope::Global && !req.member {
+                    continue;
+                }
+                let q = neutron_core::list::ListQuery { model: m.name.clone(), limit: Some(neutron_core::list::MAX_LIMIT), ..Default::default() };
+                let l = neutron_core::list::list(schema, &q, Some(&roles), Dialect::Sqlite).map_err(anyhow::Error::msg)?;
+                let mut stmt = self.conn.prepare(&l.sql).with_context(|| format!("preparing\n{}", l.sql))?;
+                let mut params: Vec<(String, Sq)> = vec![
+                    (":caller".into(), Sq::Integer(req.caller.id)),
+                    (":caller_kind".into(), Sq::Text(kind.into())),
+                    (":tenant".into(), tenant.map_or(Sq::Null, Sq::Integer)),
+                    (":now".into(), Sq::Integer(suite.now)),
+                ];
+                params.retain(|(n, _)| l.sql.contains(n.as_str()));
+                let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params.iter().map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql)).collect();
+                let masked: Vec<(usize, &str)> = l.columns.iter().enumerate().filter(|(_, c)| c.masked).map(|(i, c)| (i, c.field.as_str())).collect();
+                let mut listed = Vec::new();
+                let mut leaked = Vec::new();
+                let mut rows = stmt.query(refs.as_slice())?;
+                while let Some(r) = rows.next()? {
+                    let id: i64 = r.get(0)?;
+                    listed.push(id);
+                    for (i, f) in &masked {
+                        let hidden = !ev.decide_field(&m.name, f, FieldAction::Read, id).allowed;
+                        if hidden && !matches!(r.get::<_, Sq>(*i)?, Sq::Null) {
+                            leaked.push(format!("{id}.{f}"));
+                        }
+                    }
+                }
+                let expected: Vec<i64> = suite.world.records[&m.name]
+                    .keys()
+                    .copied()
+                    .filter(|id| ev.decide(&m.name, Action::Read, *id).allowed)
+                    .collect();
+                listed.sort();
+                out.push(ListCheck {
+                    passed: listed == expected && leaked.is_empty(),
+                    caller: caller.clone(),
+                    tenant,
+                    model: m.name.clone(),
+                    expected,
+                    listed,
+                    leaked,
+                    sql: l.sql,
+                });
+            }
         }
         Ok(out)
     }

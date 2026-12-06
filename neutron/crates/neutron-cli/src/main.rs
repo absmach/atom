@@ -124,6 +124,33 @@ enum Cmd {
         #[arg(long)]
         ddl: bool,
     },
+    /// Print the list query for a model: the records a caller may read,
+    /// filtered, sorted, paged and joined without revealing hidden fields.
+    List {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        model: String,
+        #[arg(long, default_value = "postgres")]
+        dialect: String,
+        /// `field op value`, e.g. `status = active`, `budget > 1000`,
+        /// `owner is_null`; repeatable.
+        #[arg(long = "filter")]
+        filters: Vec<String>,
+        /// Sort by this field; prefix with `-` for descending.
+        #[arg(long)]
+        sort: Option<String>,
+        /// Reference fields to join; repeatable.
+        #[arg(long = "join")]
+        joins: Vec<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Fold roles in, as if the caller held exactly this role.
+        #[arg(long = "as")]
+        as_role: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the generated Cedar schema and policies.
     Cedar {
         #[arg(default_value = ".")]
@@ -197,6 +224,69 @@ fn run(cli: Cli) -> Result<bool> {
                     );
                 }
                 None => println!("{}\n{}", c.schema, c.policies),
+            }
+            Ok(true)
+        }
+        Cmd::List {
+            dir,
+            model,
+            dialect,
+            filters,
+            sort,
+            joins,
+            limit,
+            as_role,
+            json,
+        } => {
+            use neutron_core::list::{self, Filter, ListQuery, Op, Sort, Value};
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let d = Dialect::parse(&dialect).context("dialect is postgres or sqlite")?;
+            let value = |s: &str| match s.parse::<i64>() {
+                Ok(i) => Value::Int(i),
+                Err(_) if s == "true" || s == "false" => Value::Bool(s == "true"),
+                Err(_) => Value::Text(s.trim_matches('\'').to_string()),
+            };
+            let mut fs = Vec::new();
+            for f in &filters {
+                let parts: Vec<&str> = f.split_whitespace().collect();
+                let op = match parts.get(1).copied() {
+                    Some("=") => Op::Eq,
+                    Some("!=") => Op::Ne,
+                    Some("<") => Op::Lt,
+                    Some("<=") => Op::Le,
+                    Some(">") => Op::Gt,
+                    Some(">=") => Op::Ge,
+                    Some("in") => Op::In,
+                    Some("is_null") => Op::IsNull,
+                    Some("not_null") => Op::NotNull,
+                    _ => bail!("a filter is `field op value`, with op one of = != < <= > >= in is_null not_null"),
+                };
+                let rest = parts.get(2..).unwrap_or_default().join(" ");
+                fs.push(Filter {
+                    field: parts[0].to_string(),
+                    op,
+                    value: (!rest.is_empty() && op != Op::In).then(|| value(&rest)),
+                    values: if op == Op::In { rest.split(',').map(|v| value(v.trim())).collect() } else { Vec::new() },
+                });
+            }
+            let q = ListQuery {
+                model,
+                filters: fs,
+                sort: sort.map(|s| Sort { desc: s.starts_with('-'), field: s.trim_start_matches('-').to_string() }),
+                joins,
+                limit,
+                after: None,
+            };
+            let roles = as_role.map(|r| schema.role_closure(&[r]));
+            let l = list::list(schema, &q, roles.as_ref(), d).map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&l)?);
+            } else {
+                println!("{}", l.sql);
+                if !l.params.is_empty() {
+                    println!("-- parameters: {}", l.params.iter().map(|(n, v)| format!(":{n} = {v:?}")).collect::<Vec<_>>().join(", "));
+                }
             }
             Ok(true)
         }
@@ -345,9 +435,11 @@ fn run(cli: Cli) -> Result<bool> {
                 if !json {
                     println!("{tables}");
                 }
+                let mut lists = Vec::new();
                 let (db, rows) = if sql {
                     let sb = sandbox::Sandbox::with_tables(&ddl)?;
                     sb.load(schema, suite)?;
+                    lists = sb.lists(schema, suite)?;
                     ("SQLite", sb.run(schema, suite)?)
                 } else {
                     let mut sb = pg::PgSandbox::new(pg_url.as_deref(), &ddl)?;
@@ -374,6 +466,22 @@ fn run(cli: Cli) -> Result<bool> {
                 }
                 if ok {
                     println!("{db} agrees with the evaluator on all {} cases", rows.len());
+                }
+                for l in lists.iter().filter(|l| !l.passed) {
+                    ok = false;
+                    println!(
+                        "\x1b[31m✗ listing {} as {} in tenant {:?}: expected {:?}, listed {:?}{}\x1b[0m\n{}",
+                        l.model,
+                        l.caller,
+                        l.tenant,
+                        l.expected,
+                        l.listed,
+                        if l.leaked.is_empty() { String::new() } else { format!(", hidden fields returned: {}", l.leaked.join(", ")) },
+                        l.sql
+                    );
+                }
+                if !lists.is_empty() && lists.iter().all(|l| l.passed) {
+                    println!("every list ({}) matches the evaluator, hidden fields hidden", lists.len());
                 }
                 return Ok(ok && results.iter().all(|r| r.passed));
             }

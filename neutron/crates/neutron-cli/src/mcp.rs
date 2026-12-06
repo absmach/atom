@@ -111,6 +111,21 @@ fn tools() -> Value {
               "dialect": { "type": "string", "enum": ["postgres", "sqlite"] },
               "write": { "type": "boolean" },
               "name": { "type": "string", "description": "What the migration does, for its file name" } } } },
+        { "name": "list", "description": "The SQL of a list query: the records of a model a caller may read, with filters, a sort, keyset paging and joined references. Fields with read rules of their own come back NULL where the caller may not read them, and filters and sorts on them only see readable values. Returns the SQL, its own parameters and the columns (masked ones flagged); the caller's parameters (:caller, :caller_kind, :tenant, :now, :role_<name>) are bound by the application.",
+          "inputSchema": { "type": "object", "properties": {
+              "dir": dir,
+              "model": { "type": "string" },
+              "dialect": { "type": "string", "enum": ["postgres", "sqlite"] },
+              "filters": { "type": "array", "items": { "type": "object", "properties": {
+                  "field": { "type": "string" },
+                  "op": { "type": "string", "enum": ["eq", "ne", "lt", "le", "gt", "ge", "in", "is_null", "not_null"] },
+                  "value": {}, "values": { "type": "array" } }, "required": ["field", "op"] } },
+              "sort": { "type": "object", "properties": { "field": { "type": "string" }, "desc": { "type": "boolean" } }, "required": ["field"] },
+              "joins": { "type": "array", "items": { "type": "string" }, "description": "Reference fields whose records come along" },
+              "limit": { "type": "integer" },
+              "after": { "type": "object", "description": "The previous page's last row: its sort value and id", "properties": { "sort": {}, "id": { "type": "integer" } }, "required": ["id"] },
+              "as": { "type": "string", "description": "Fold roles in, as if the caller held exactly this role" } },
+            "required": ["model"] } },
         { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
     ])
 }
@@ -226,6 +241,17 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                 Ok(serde_json::to_value(&m)?)
             }
         }
+        "list" => {
+            let p = load(root, args, "dir")?;
+            let s = schema(&p)?;
+            let d = neutron_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
+                .context("dialect is postgres or sqlite")?;
+            let q: neutron_core::list::ListQuery =
+                serde_json::from_value(args.clone()).context("list takes a model, and optionally filters, sort, joins, limit and after")?;
+            let roles = args["as"].as_str().map(|r| s.role_closure(&[r.to_string()]));
+            let l = neutron_core::list::list(s, &q, roles.as_ref(), d).map_err(anyhow::Error::msg)?;
+            Ok(serde_json::to_value(l)?)
+        }
         "cedar" => {
             let p = load(root, args, "dir")?;
             let c = &schema(&p)?.cedar;
@@ -271,7 +297,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 8);
+        assert_eq!(tools.as_array().unwrap().len(), 9);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }
@@ -291,5 +317,11 @@ mod tests {
 
         let r = call_tool("explain", json!({ "caller": "user:1" }));
         assert_eq!(r["isError"], true);
+
+        let r = call_tool("list", json!({ "model": "Project", "sort": { "field": "budget", "desc": true }, "joins": ["workspace"] }));
+        assert_eq!(r["isError"], false);
+        let v: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(v["sql"].as_str().unwrap().contains("CASE WHEN"));
+        assert!(v["columns"].as_array().unwrap().iter().any(|c| c["name"] == "budget" && c["masked"] == true));
     }
 }
