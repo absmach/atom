@@ -3,6 +3,7 @@
 
 use crate::agent::{AgentEvent, AgentPane};
 use crate::agent_context;
+use crate::database::DatabaseEvent;
 use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
@@ -88,6 +89,10 @@ impl Studio {
                 let ProofsEvent::Ask(task) = ev;
                 this.ask_agent(task, window, cx);
             }),
+            cx.subscribe_in(&sql.read(cx).database.clone(), window, |this, _, ev: &DatabaseEvent, window, cx| {
+                let DatabaseEvent::Ask(task) = ev;
+                this.ask_agent(task, window, cx);
+            }),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
                 cx.notify();
@@ -120,7 +125,7 @@ impl Studio {
     /// Hand the agent a task, after a brief on the project as it stands:
     /// its files, data model, access rules and the database in use.
     fn ask_agent(&mut self, task: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let database: Option<String> = None;
+        let database = self.sql.read(cx).database.read(cx).described();
         let ws = self.workspace.read(cx);
         let text = agent_context::request(&agent_context::brief(&ws.dir, ws.project.as_ref(), database.as_deref()), task);
         self.agent_shown = true;

@@ -4,6 +4,7 @@
 
 mod agent;
 mod agent_context;
+mod database;
 mod db;
 mod graph;
 mod inspect;

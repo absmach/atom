@@ -1,6 +1,7 @@
 //! SQL: the migrations, which are yours to edit, and the row filters, which
 //! stay generated from the policies as proved.
 
+use crate::database::DatabaseView;
 use crate::sandbox::{self, SandboxView};
 use crate::workspace::Workspace;
 use gpui_kit::component::{
@@ -86,6 +87,9 @@ pub struct SqlView {
     name: Entity<InputState>,
     note: SharedString,
     sandbox: Entity<SandboxView>,
+    pub database: Entity<DatabaseView>,
+    /// The bottom panel shows the database rather than the sandbox.
+    on_database: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -95,6 +99,7 @@ impl SqlView {
         let editor = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("what it does"));
         let sandbox = cx.new(|cx| SandboxView::new(workspace.clone(), window, cx));
+        let database = cx.new(|cx| DatabaseView::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.observe_in(&workspace, window, |this, _, window, cx| this.refresh(window, cx)),
             cx.subscribe_in(&roles, window, |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
@@ -121,6 +126,8 @@ impl SqlView {
             name,
             note: "".into(),
             sandbox,
+            database,
+            on_database: false,
             _subs: subs,
         };
         v.refresh(window, cx);
@@ -320,6 +327,8 @@ impl SqlView {
         let theme = cx.theme().clone();
         let mono = theme.mono_font_family.clone();
         let tryable = self.dialect == Dialect::Sqlite && self.role.is_some();
+        // The connected database takes filters of its own dialect.
+        let on_db = self.role.is_some() && self.database.read(cx).dialect() == Some(self.dialect);
         div()
             .id("filters")
             .size_full()
@@ -338,11 +347,12 @@ impl SqlView {
             )
             .when(!tryable, |el| {
                 el.child(div().text_xs().text_color(theme.muted_foreground).child(
-                    "Pick SQLite and a role to try a filter in the sandbox.",
+                    "Pick a role to try a filter: SQLite ones in the sandbox, those of the connected database's dialect on it.",
                 ))
             })
             .children(d.filters.iter().enumerate().map(|(i, f)| {
                 let sample = sandbox::sample(&f.model, &f.target, &f.sql);
+                let sample_db = sample.clone();
                 div()
                     .p_2()
                     .rounded_md()
@@ -364,7 +374,19 @@ impl SqlView {
                                     Button::new(("try", i)).ghost().xsmall().label("try in sandbox").on_click(
                                         cx.listener(move |this, _, window, cx| {
                                             let q = sample.clone();
+                                            this.on_database = false;
                                             this.sandbox.update(cx, |s, cx| s.set_query(q, window, cx));
+                                        }),
+                                    ),
+                                )
+                            })
+                            .when(on_db, |el| {
+                                el.child(
+                                    Button::new(("try-db", i)).ghost().xsmall().label("try on database").on_click(
+                                        cx.listener(move |this, _, window, cx| {
+                                            let q = sample_db.clone();
+                                            this.on_database = true;
+                                            this.database.update(cx, |d, cx| d.run_query(q, window, cx));
                                         }),
                                     ),
                                 )
@@ -412,11 +434,34 @@ impl Render for SqlView {
             .child(body)
             .child(
                 div()
-                    .h(px(320.))
+                    .h(px(340.))
                     .flex_shrink_0()
+                    .flex()
+                    .flex_col()
                     .border_t_1()
                     .border_color(theme.border)
-                    .child(self.sandbox.clone()),
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .px_2()
+                            .pt_1()
+                            .children([(false, "Sandbox"), (true, "Database")].map(|(db, label)| {
+                                Button::new(label).ghost().xsmall().label(label).selected(self.on_database == db).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.on_database = db;
+                                        cx.notify();
+                                    }),
+                                )
+                            })),
+                    )
+                    .child(div().flex_1().min_h_0().map(|d| {
+                        if self.on_database {
+                            d.child(self.database.clone())
+                        } else {
+                            d.child(self.sandbox.clone())
+                        }
+                    })),
             )
     }
 }
