@@ -309,6 +309,52 @@ impl PgSandbox {
     }
 }
 
+impl PgSandbox {
+    /// Build the access tables of the `@materialize` models and compare
+    /// each with the evaluator, for every caller and tenant of the cases.
+    /// Returns how many lists were compared and the ones that differ.
+    pub fn materialized(&mut self, schema: &Schema, suite: &Suite) -> Result<(usize, Vec<String>)> {
+        use neutron_core::policy::Action;
+        let script = neutron_core::materialize::script(schema, Dialect::Postgres);
+        if script.is_empty() {
+            return Ok((0, Vec::new()));
+        }
+        self.client.batch_execute(&script).context("building the access tables")?;
+        let mut who: Vec<(String, Option<i64>)> = suite.cases.iter().map(|c| (c.caller.clone(), c.tenant)).collect();
+        who.sort();
+        who.dedup();
+        let (mut ran, mut wrong) = (0, Vec::new());
+        for m in schema.models.values().filter(|m| m.materialize) {
+            let neutron_core::schema::Scope::Tenant { field } = &m.scope else { continue };
+            for (caller, tenant) in &who {
+                let Some(req) = neutron_core::cases::request(schema, &suite.world, caller, *tenant, suite.now) else { continue };
+                if !req.member {
+                    continue;
+                }
+                let ev = neutron_core::eval::Evaluator::new(schema, &suite.world, &req);
+                let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal).map_or("user", |k| k.as_str());
+                let mut expected: Vec<i64> = suite.world.records.get(&m.name).into_iter().flat_map(|r| r.keys().copied())
+                    .filter(|id| ev.decide(&m.name, Action::Read, *id).allowed).collect();
+                expected.sort();
+                let q = format!(
+                    "SELECT a.record_id FROM {} a JOIN {} t ON t.id = a.record_id WHERE a.principal_kind = '{kind}' AND a.principal_id = {} AND t.{} = {} ORDER BY 1",
+                    ident(&neutron_core::materialize::access_table(m)),
+                    ident(&m.table),
+                    req.caller.id,
+                    ident(&m.fields[field].column),
+                    tenant.unwrap_or(-1)
+                );
+                let got: Vec<i64> = self.client.query(&q, &[])?.iter().map(|r| r.get(0)).collect();
+                ran += 1;
+                if got != expected {
+                    wrong.push(format!("{} as {caller} in tenant {tenant:?}: access table {got:?}, evaluator {expected:?}", m.name));
+                }
+            }
+        }
+        Ok((ran, wrong))
+    }
+}
+
 impl Drop for PgSandbox {
     fn drop(&mut self) {
         let _ = self

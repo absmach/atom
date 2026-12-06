@@ -358,6 +358,11 @@ impl Sandbox {
     /// caller may not read. Callers outside a tenant are refused before SQL,
     /// so they are not listed there.
     pub fn lists(&self, schema: &Schema, suite: &Suite) -> Result<Vec<ListCheck>> {
+        // Materialized models list from their access tables: build them.
+        let script = neutron_core::materialize::script(schema, Dialect::Sqlite);
+        if !script.is_empty() {
+            self.conn.execute_batch(&script).context("building the access tables")?;
+        }
         let mut who: Vec<(String, Option<i64>)> = suite.cases.iter().map(|c| (c.caller.clone(), c.tenant)).collect();
         who.sort();
         who.dedup();
@@ -461,5 +466,47 @@ fn placeholder(ty: &FieldType, id: i64) -> V {
         } => V::Bool(false),
         FieldType::Roles => V::Text("[]".into()),
         _ => V::Int(0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The projects example with Project and Task materialized.
+    fn materialized() -> (Schema, Suite) {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        let dir = std::env::temp_dir().join(format!("neutron-materialize-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        for f in ["schema/access.cedar", "access.props.cedar", "access.tests.toml"] {
+            std::fs::copy(src.join(f), dir.join(f)).unwrap();
+        }
+        let schema = std::fs::read_to_string(src.join("schema/app.cedarschema")).unwrap();
+        let schema = schema.replace("entity Project in", "@materialize\nentity Project in").replace("entity Task {", "@materialize\nentity Task {");
+        std::fs::write(dir.join("schema/app.cedarschema"), schema).unwrap();
+        let p = neutron_core::project::load(&dir).unwrap();
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        let _ = std::fs::remove_dir_all(&dir);
+        (p.schema.unwrap(), p.suite.unwrap())
+    }
+
+    #[test]
+    fn materialized_lists_match_the_evaluator_and_follow_writes() {
+        let (schema, suite) = materialized();
+        assert!(schema.models["Task"].materialize);
+        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let lists = sb.lists(&schema, &suite).unwrap();
+        assert!(lists.iter().any(|l| l.sql.contains("project_access")));
+        for l in &lists {
+            assert!(l.passed, "{} as {}: expected {:?}, listed {:?}", l.model, l.caller, l.expected, l.listed);
+        }
+        // user:12 reads Project#100 as a member; the trigger drops the access
+        // when the membership goes.
+        let count = |q: &str| sb.query(q).unwrap().1[0][0].clone();
+        assert_eq!(count("SELECT count(*) FROM project_access WHERE record_id = 100 AND principal_id = 12"), "1");
+        sb.conn.execute_batch("DELETE FROM project_member WHERE project_id = 100 AND user_id = 12").unwrap();
+        assert_eq!(count("SELECT count(*) FROM project_access WHERE record_id = 100 AND principal_id = 12"), "0");
     }
 }

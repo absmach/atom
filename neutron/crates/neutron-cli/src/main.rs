@@ -151,6 +151,14 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Print the access tables of the @materialize models, with their
+    /// triggers and a first refresh.
+    Materialize {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value = "postgres")]
+        dialect: String,
+    },
     /// Print the Postgres row-level security script: a policy per table and
     /// action, the field rules as a trigger and a view, membership and roles
     /// read from the membership table.
@@ -302,6 +310,17 @@ fn run(cli: Cli) -> Result<bool> {
                 if !l.params.is_empty() {
                     println!("-- parameters: {}", l.params.iter().map(|(n, v)| format!(":{n} = {v:?}")).collect::<Vec<_>>().join(", "));
                 }
+            }
+            Ok(true)
+        }
+        Cmd::Materialize { dir, dialect } => {
+            let p = load(&dir)?;
+            let d = Dialect::parse(&dialect).context("dialect is postgres or sqlite")?;
+            let s = neutron_core::materialize::script(schema_of(&p)?, d);
+            if s.is_empty() {
+                println!("-- no model is marked @materialize");
+            } else {
+                println!("{s}");
             }
             Ok(true)
         }
@@ -483,7 +502,12 @@ fn run(cli: Cli) -> Result<bool> {
                     sb.load(schema, suite)?;
                     let rows = sb.run(schema, suite)?;
                     rls = sb.rls(schema, suite)?;
-                    let (n, wrong) = sb.rls_sweep(schema, suite)?;
+                    let (n, mut wrong) = sb.rls_sweep(schema, suite)?;
+                    let (lists, stale) = sb.materialized(schema, suite)?;
+                    if lists > 0 && stale.is_empty() && !json {
+                        println!("every access table matches the evaluator ({lists} lists)");
+                    }
+                    wrong.extend(stale);
                     if !json {
                         for w in &wrong {
                             println!("\x1b[31m✗ {w}\x1b[0m");
