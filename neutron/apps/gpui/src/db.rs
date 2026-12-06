@@ -1,0 +1,182 @@
+//! A real database to exercise the project on: a SQLite file or a Postgres
+//! server. Migrations are applied once each (recorded in
+//! `neutron_migrations`); seed files run whenever asked.
+
+use anyhow::{Context as _, Result};
+use neutron_core::sql::Dialect;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub enum Conn {
+    Sqlite(rusqlite::Connection, PathBuf),
+    Pg(postgres::Client, String),
+}
+
+pub type Rows = (Vec<String>, Vec<Vec<String>>);
+
+/// Open the SQLite file, creating it (and its folder) when missing.
+pub fn open_sqlite(path: &Path) -> Result<Conn> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let c = rusqlite::Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+    c.execute_batch("PRAGMA foreign_keys = ON;")?;
+    Ok(Conn::Sqlite(c, path.to_path_buf()))
+}
+
+/// Connect to a Postgres server; the description leaves the password out.
+pub fn connect_pg(url: &str) -> Result<Conn> {
+    let mut cfg: postgres::Config = url.parse().context("not a Postgres URL")?;
+    cfg.connect_timeout(Duration::from_secs(5));
+    let host = cfg
+        .get_hosts()
+        .first()
+        .map(|h| match h {
+            postgres::config::Host::Tcp(h) => h.clone(),
+            #[cfg(unix)]
+            postgres::config::Host::Unix(p) => p.display().to_string(),
+        })
+        .unwrap_or_default();
+    let name = format!(
+        "Postgres {}@{host}/{}",
+        cfg.get_user().unwrap_or(""),
+        cfg.get_dbname().unwrap_or("")
+    );
+    let client = cfg.connect(postgres::NoTls).context("connecting to Postgres")?;
+    Ok(Conn::Pg(client, name))
+}
+
+impl Conn {
+    pub fn dialect(&self) -> Dialect {
+        match self {
+            Conn::Sqlite(..) => Dialect::Sqlite,
+            Conn::Pg(..) => Dialect::Postgres,
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Conn::Sqlite(_, p) => format!("SQLite {}", p.display()),
+            Conn::Pg(_, name) => name.clone(),
+        }
+    }
+
+    /// Run a script of statements.
+    pub fn batch(&mut self, sql: &str) -> Result<()> {
+        match self {
+            Conn::Sqlite(c, _) => c.execute_batch(sql)?,
+            Conn::Pg(c, _) => c.batch_execute(sql)?,
+        }
+        Ok(())
+    }
+
+    /// Run one query; every value comes back as text.
+    pub fn query(&mut self, sql: &str) -> Result<Rows> {
+        match self {
+            Conn::Sqlite(c, _) => {
+                let mut stmt = c.prepare(sql)?;
+                let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+                let n = cols.len();
+                let rows = stmt
+                    .query_map([], |r| {
+                        (0..n)
+                            .map(|i| {
+                                use rusqlite::types::ValueRef as V;
+                                Ok(match r.get_ref(i)? {
+                                    V::Null => "NULL".to_string(),
+                                    V::Integer(v) => v.to_string(),
+                                    V::Real(v) => v.to_string(),
+                                    V::Text(t) => String::from_utf8_lossy(t).into_owned(),
+                                    V::Blob(b) => format!("<{} bytes>", b.len()),
+                                })
+                            })
+                            .collect::<rusqlite::Result<Vec<String>>>()
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok((cols, rows))
+            }
+            Conn::Pg(c, _) => {
+                let mut cols = Vec::new();
+                let mut rows = Vec::new();
+                for m in c.simple_query(sql)? {
+                    if let postgres::SimpleQueryMessage::Row(r) = m {
+                        if cols.is_empty() {
+                            cols = r.columns().iter().map(|c| c.name().to_string()).collect();
+                        }
+                        rows.push((0..r.len()).map(|i| r.get(i).unwrap_or("NULL").to_string()).collect());
+                    }
+                }
+                Ok((cols, rows))
+            }
+        }
+    }
+
+    /// The migrations already applied.
+    pub fn applied(&mut self) -> Result<Vec<String>> {
+        self.batch("CREATE TABLE IF NOT EXISTS neutron_migrations (name TEXT PRIMARY KEY)")?;
+        Ok(self
+            .query("SELECT name FROM neutron_migrations ORDER BY name")?
+            .1
+            .into_iter()
+            .filter_map(|r| r.into_iter().next())
+            .collect())
+    }
+
+    /// Apply one migration and record it, together.
+    pub fn apply(&mut self, name: &str, sql: &str) -> Result<()> {
+        let name = name.replace('\'', "''");
+        self.batch(&format!(
+            "BEGIN;\n{sql}\n;\nINSERT INTO neutron_migrations (name) VALUES ('{name}');\nCOMMIT;"
+        ))
+        .with_context(|| format!("applying {name}"))
+        .inspect_err(|_| {
+            let _ = self.batch("ROLLBACK;");
+        })
+    }
+}
+
+/// The `.sql` files of a folder, by name.
+pub fn sql_files(dir: &Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "sql"))
+        .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).ok()?)))
+        .collect();
+    out.sort();
+    out
+}
+
+pub fn dialect_dir(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Sqlite => "sqlite",
+        Dialect::Postgres => "postgres",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applies_migrations_once_and_runs_seeds() {
+        let path = std::env::temp_dir().join(format!("neutron-db-test-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut c = open_sqlite(&path).unwrap();
+        let ddl = "CREATE TABLE note (id INTEGER PRIMARY KEY, body TEXT NOT NULL);";
+        assert!(c.applied().unwrap().is_empty());
+        c.apply("0001_init.sql", ddl).unwrap();
+        assert_eq!(c.applied().unwrap(), ["0001_init.sql"]);
+        // A failing migration leaves nothing behind.
+        assert!(c.apply("0002_bad.sql", "CREATE TABLE note (id INTEGER);").is_err());
+        assert_eq!(c.applied().unwrap(), ["0001_init.sql"]);
+        c.batch("DELETE FROM note; INSERT INTO note VALUES (1, 'hi'), (2, NULL);").unwrap_err();
+        c.batch("DELETE FROM note; INSERT INTO note VALUES (1, 'hi'), (2, 'there');").unwrap();
+        let (cols, rows) = c.query("SELECT id, body FROM note ORDER BY id").unwrap();
+        assert_eq!(cols, ["id", "body"]);
+        assert_eq!(rows, [["1", "hi"], ["2", "there"]]);
+        drop(c);
+        let _ = std::fs::remove_file(&path);
+    }
+}

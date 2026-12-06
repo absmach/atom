@@ -17,6 +17,8 @@ bundled = ["neutron-cli/bundled"]
 neutron-core = { path = "../../crates/neutron-core" }
 neutron-cli = { path = "../../crates/neutron-cli" }
 neutron-z3.workspace = true
+rusqlite.workspace = true
+postgres.workspace = true
 gpui-kit = "0.12"
 anyhow.workspace = true
 notify.workspace = true
