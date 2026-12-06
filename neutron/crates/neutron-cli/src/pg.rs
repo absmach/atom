@@ -173,6 +173,142 @@ impl PgSandbox {
     }
 }
 
+/// A test case run as the caller against row-level security.
+#[derive(serde::Serialize)]
+pub struct RlsCase {
+    pub index: usize,
+    /// None when the case is not run: creates and field updates need a
+    /// written row, which a test case does not give.
+    pub rls_allowed: Option<bool>,
+    pub eval_allowed: bool,
+}
+
+impl PgSandbox {
+    /// Apply the row-level security script and run every case as the
+    /// caller, through an application role the policies bind, with the
+    /// caller in the settings. Writes run in a transaction rolled back.
+    pub fn rls(&mut self, schema: &Schema, suite: &Suite) -> Result<Vec<RlsCase>> {
+        use neutron_core::policy::Action;
+        use neutron_core::schema::FieldType;
+        self.client
+            .batch_execute(&neutron_core::rls::script(schema))
+            .context("applying the row-level security script")?;
+        let s = &self.schema;
+        self.client.batch_execute(&format!(
+            "DO $$ BEGIN CREATE ROLE neutron_app NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;\n\
+             GRANT USAGE ON SCHEMA {s} TO neutron_app;\n\
+             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {s} TO neutron_app;"
+        ))?;
+        let evals = neutron_core::cases::run(schema, suite);
+        let mut out = Vec::new();
+        for (i, (c, ev)) in suite.cases.iter().zip(&evals).enumerate() {
+            let m = &schema.models[&c.model];
+            let t = ident(&m.table);
+            let Some(req) = neutron_core::cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now) else {
+                continue;
+            };
+            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal).map_or("user", |k| k.as_str());
+            let query = match (&c.field, c.action) {
+                (None, Action::Read) => Some(format!("SELECT count(*) FROM {t} WHERE id = {}", c.id)),
+                (None, Action::Update) => Some(format!("UPDATE {t} SET id = id WHERE id = {}", c.id)),
+                (None, Action::Delete) => Some(format!("DELETE FROM {t} WHERE id = {}", c.id)),
+                (Some(f), Action::Read) if !matches!(m.fields.get(f).map(|f| &f.ty), Some(FieldType::Many { .. }) | None) => {
+                    let col = &m.fields[f].column;
+                    let member = if m.scope == neutron_core::schema::Scope::Global { "" } else { "neutron_member() AND " };
+                    Some(format!(
+                        "SELECT count(*) FROM {t} v WHERE v.id = {} AND {member}neutron_{}_read_{col}(v)",
+                        c.id, m.table
+                    ))
+                }
+                _ => None,
+            };
+            let rls_allowed = match query {
+                None => None,
+                Some(q) => {
+                    let mut tx = self.client.transaction()?;
+                    tx.batch_execute(&format!(
+                        "SET LOCAL ROLE neutron_app;\n\
+                         SELECT set_config('neutron.caller', '{}', true), set_config('neutron.caller_kind', '{kind}', true),\n\
+                         set_config('neutron.tenant', '{}', true), set_config('neutron.now', '{}', true);",
+                        req.caller.id,
+                        c.tenant.map(|t| t.to_string()).unwrap_or_default(),
+                        suite.now
+                    ))?;
+                    let n = if q.starts_with("SELECT") {
+                        tx.query_one(&q, &[]).with_context(|| format!("running\n{q}"))?.get::<_, i64>(0) as u64
+                    } else {
+                        tx.execute(&q, &[]).with_context(|| format!("running\n{q}"))?
+                    };
+                    tx.rollback()?;
+                    Some(n > 0)
+                }
+            };
+            out.push(RlsCase { index: i, rls_allowed, eval_allowed: ev.decision.allowed });
+        }
+        Ok(out)
+    }
+
+    /// After [`Self::rls`]: every caller and tenant of the cases, on every
+    /// record, for read, update and delete, through row-level security and
+    /// the evaluator. Returns how many requests ran and the ones where they
+    /// disagree.
+    pub fn rls_sweep(&mut self, schema: &Schema, suite: &Suite) -> Result<(usize, Vec<String>)> {
+        use neutron_core::policy::Action;
+        let mut who: Vec<(String, Option<i64>)> = suite.cases.iter().map(|c| (c.caller.clone(), c.tenant)).collect();
+        who.sort();
+        who.dedup();
+        let (mut ran, mut wrong) = (0, Vec::new());
+        for (caller, tenant) in who {
+            let Some(req) = neutron_core::cases::request(schema, &suite.world, &caller, tenant, suite.now) else { continue };
+            let ev = neutron_core::eval::Evaluator::new(schema, &suite.world, &req);
+            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal).map_or("user", |k| k.as_str());
+            for (model, recs) in &suite.world.records {
+                let t = ident(&schema.models[model].table);
+                for id in recs.keys() {
+                    for a in [Action::Read, Action::Update, Action::Delete] {
+                        let q = match a {
+                            Action::Read => format!("SELECT count(*) FROM {t} WHERE id = {id}"),
+                            Action::Update => format!("UPDATE {t} SET id = id WHERE id = {id}"),
+                            _ => format!("DELETE FROM {t} WHERE id = {id}"),
+                        };
+                        let mut tx = self.client.transaction()?;
+                        tx.batch_execute(&format!(
+                            "SET LOCAL ROLE neutron_app;\n\
+                             SELECT set_config('neutron.caller', '{}', true), set_config('neutron.caller_kind', '{kind}', true),\n\
+                             set_config('neutron.tenant', '{}', true), set_config('neutron.now', '{}', true);",
+                            req.caller.id,
+                            tenant.map(|t| t.to_string()).unwrap_or_default(),
+                            suite.now
+                        ))?;
+                        // A delete a foreign key refuses still passed the policy.
+                        let n = if a == Action::Read {
+                            tx.query_one(&q, &[])?.get::<_, i64>(0) as u64
+                        } else {
+                            match tx.execute(&q, &[]) {
+                                Ok(n) => n,
+                                Err(e) if e.code() == Some(&postgres::error::SqlState::FOREIGN_KEY_VIOLATION) => 1,
+                                Err(e) => return Err(e).with_context(|| format!("running\n{q}")),
+                            }
+                        };
+                        tx.rollback()?;
+                        ran += 1;
+                        let (db, evaluator) = (n > 0, ev.decide(model, a, *id).allowed);
+                        if db != evaluator {
+                            wrong.push(format!(
+                                "{caller} in tenant {tenant:?}: {} {model}#{id}: RLS {}, evaluator {}",
+                                a.as_str(),
+                                if db { "allows" } else { "denies" },
+                                if evaluator { "allows" } else { "denies" }
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        Ok((ran, wrong))
+    }
+}
+
 impl Drop for PgSandbox {
     fn drop(&mut self) {
         let _ = self

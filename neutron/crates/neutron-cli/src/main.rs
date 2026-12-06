@@ -151,6 +151,13 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Print the Postgres row-level security script: a policy per table and
+    /// action, the field rules as a trigger and a view, membership and roles
+    /// read from the membership table.
+    Rls {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
     /// The indexes the row filters and list queries lean on that the schema
     /// does not declare yet, with the reason for each.
     Advise {
@@ -296,6 +303,11 @@ fn run(cli: Cli) -> Result<bool> {
                     println!("-- parameters: {}", l.params.iter().map(|(n, v)| format!(":{n} = {v:?}")).collect::<Vec<_>>().join(", "));
                 }
             }
+            Ok(true)
+        }
+        Cmd::Rls { dir } => {
+            let p = load(&dir)?;
+            println!("{}", neutron_core::rls::script(schema_of(&p)?));
             Ok(true)
         }
         Cmd::Advise { dir, json } => {
@@ -459,6 +471,8 @@ fn run(cli: Cli) -> Result<bool> {
                     println!("{tables}");
                 }
                 let mut lists = Vec::new();
+                let mut rls = Vec::new();
+                let mut sweep_ok = true;
                 let (db, rows) = if sql {
                     let sb = sandbox::Sandbox::with_tables(&ddl)?;
                     sb.load(schema, suite)?;
@@ -467,7 +481,19 @@ fn run(cli: Cli) -> Result<bool> {
                 } else {
                     let mut sb = pg::PgSandbox::new(pg_url.as_deref(), &ddl)?;
                     sb.load(schema, suite)?;
-                    ("Postgres", sb.run(schema, suite)?)
+                    let rows = sb.run(schema, suite)?;
+                    rls = sb.rls(schema, suite)?;
+                    let (n, wrong) = sb.rls_sweep(schema, suite)?;
+                    if !json {
+                        for w in &wrong {
+                            println!("\x1b[31m✗ {w}\x1b[0m");
+                        }
+                        if wrong.is_empty() {
+                            println!("row-level security agrees with the evaluator on all {n} requests of the sweep");
+                        }
+                    }
+                    sweep_ok = wrong.is_empty();
+                    ("Postgres", rows)
                 };
                 if json {
                     println!("{}", serde_json::to_string_pretty(&rows)?);
@@ -503,10 +529,27 @@ fn run(cli: Cli) -> Result<bool> {
                         l.sql
                     );
                 }
+                let ran: Vec<_> = rls.iter().filter(|r| r.rls_allowed.is_some()).collect();
+                for r in ran.iter().filter(|r| r.rls_allowed != Some(r.eval_allowed)) {
+                    ok = false;
+                    println!(
+                        "\x1b[31m✗ row-level security and the evaluator disagree on case {}: RLS {}, evaluator {}\x1b[0m",
+                        r.index + 1,
+                        if r.rls_allowed == Some(true) { "allows" } else { "denies" },
+                        if r.eval_allowed { "allows" } else { "denies" }
+                    );
+                }
+                if !rls.is_empty() && ran.iter().all(|r| r.rls_allowed == Some(r.eval_allowed)) {
+                    println!(
+                        "row-level security agrees with the evaluator on {} cases ({} create or field-update cases not run)",
+                        ran.len(),
+                        rls.len() - ran.len()
+                    );
+                }
                 if !lists.is_empty() && lists.iter().all(|l| l.passed) {
                     println!("every list ({}) matches the evaluator, hidden fields hidden", lists.len());
                 }
-                return Ok(ok && results.iter().all(|r| r.passed));
+                return Ok(ok && sweep_ok && results.iter().all(|r| r.passed));
             }
             if json {
                 println!("{}", serde_json::to_string_pretty(&results)?);
