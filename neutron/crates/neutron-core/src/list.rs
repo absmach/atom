@@ -1,0 +1,331 @@
+//! List queries: the records of a model a caller may read, filtered,
+//! sorted, paged and joined without revealing what the caller may not read.
+//!
+//! - Only records the read rule allows are listed (the same filter as for
+//!   one record).
+//! - A field with a read rule of its own comes back only where that rule
+//!   allows (NULL elsewhere), and filters and sorts on it only see those
+//!   values, so neither can be used to learn a hidden value.
+//! - A joined record comes along only where its own read rule allows.
+//! - Pages follow a keyset cursor (the last row's sort value and id), so
+//!   they stay stable as rows are added.
+
+use crate::schema::{FieldType, Model, Schema};
+use crate::sql::{self, ident, kind_column, Dialect};
+use crate::policy::{Action, Target};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+pub const DEFAULT_LIMIT: u32 = 50;
+pub const MAX_LIMIT: u32 = 1000;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct ListQuery {
+    pub model: String,
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+    #[serde(default)]
+    pub sort: Option<Sort>,
+    /// Reference fields whose records come along.
+    #[serde(default)]
+    pub joins: Vec<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    pub after: Option<Cursor>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Filter {
+    pub field: String,
+    pub op: Op,
+    /// The value for comparisons; `values` for `in`.
+    #[serde(default)]
+    pub value: Option<Value>,
+    #[serde(default)]
+    pub values: Vec<Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Op {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    In,
+    IsNull,
+    NotNull,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Value {
+    Bool(bool),
+    Int(i64),
+    Text(String),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Sort {
+    pub field: String,
+    #[serde(default)]
+    pub desc: bool,
+}
+
+/// Where the previous page ended: its last row's sort value (none when it
+/// was NULL or there is no sort) and id.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Cursor {
+    #[serde(default)]
+    pub sort: Option<Value>,
+    pub id: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Column {
+    /// The column's name in the result.
+    pub name: String,
+    pub model: String,
+    pub field: String,
+    /// NULL where the caller may not read the field.
+    pub masked: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ListSql {
+    pub sql: String,
+    /// The query's own parameters (`:f0`, `:after_id`, …); the caller's
+    /// (`:caller`, `:caller_kind`, `:tenant`, `:now`, `:role_*`) come on top.
+    pub params: Vec<(String, Value)>,
+    pub columns: Vec<Column>,
+}
+
+/// A field with a column of its own (lists live in join tables).
+fn column_of<'a>(m: &'a Model, field: &str) -> Result<&'a crate::schema::Field, String> {
+    let f = m
+        .fields
+        .get(field)
+        .ok_or_else(|| format!("{} has no field `{field}`", m.name))?;
+    if matches!(f.ty, FieldType::Many { .. } | FieldType::Roles) {
+        return Err(format!("{}.{field} is a list; filter or sort on a column", m.name));
+    }
+    Ok(f)
+}
+
+/// `expr`, or NULL where the caller may not read the field.
+fn guarded(schema: &Schema, m: &Model, field: &str, roles: Option<&BTreeSet<String>>, d: Dialect, alias: &str, expr: &str) -> (String, bool) {
+    match sql::field_guard(schema, &m.name, field, roles, d, alias) {
+        Some(g) => (format!("CASE WHEN {g} THEN {expr} END"), true),
+        None => (expr.to_string(), false),
+    }
+}
+
+/// The columns of `m` from `alias`, hidden where unreadable.
+fn columns(schema: &Schema, m: &Model, roles: Option<&BTreeSet<String>>, d: Dialect, alias: &str, prefix: &str, out: &mut Vec<(String, Column)>) {
+    out.push((format!("{alias}.id AS {}", ident(&format!("{prefix}id"))), Column { name: format!("{prefix}id"), model: m.name.clone(), field: "id".into(), masked: false }));
+    for f in m.fields.values() {
+        if matches!(f.ty, FieldType::Many { .. }) {
+            continue;
+        }
+        let mut cols = vec![(f.column.clone(), f.name.clone())];
+        if matches!(f.ty, FieldType::PrincipalRef) {
+            cols.push((kind_column(&f.column), format!("{}_kind", f.name)));
+        }
+        for (col, name) in cols {
+            let (expr, masked) = guarded(schema, m, &f.name, roles, d, alias, &format!("{alias}.{}", ident(&col)));
+            let name = format!("{prefix}{name}");
+            out.push((format!("{expr} AS {}", ident(&name)), Column { name, model: m.name.clone(), field: f.name.clone(), masked }));
+        }
+    }
+}
+
+/// The SQL of a list query for a caller (with `roles` folded in, or read
+/// from `:role_*` parameters).
+pub fn list(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>, d: Dialect) -> Result<ListSql, String> {
+    let m = schema.models.get(&q.model).ok_or_else(|| format!("unknown model `{}`", q.model))?;
+    let mut params = Vec::new();
+    let mut cols = Vec::new();
+    columns(schema, m, roles, d, "t", "", &mut cols);
+
+    let mut joins = String::new();
+    for (i, j) in q.joins.iter().enumerate() {
+        let f = column_of(m, j)?;
+        let FieldType::Ref { target } = &f.ty else {
+            return Err(format!("{}.{j} is not a reference to join", m.name));
+        };
+        let n = &schema.models[target];
+        let a = format!("j{}", i + 1);
+        let read = sql::filter_on(schema, target, &Target::Action(Action::Read), roles, d, &a);
+        joins.push_str(&format!(
+            "\nLEFT JOIN {} {a} ON {a}.id = t.{} AND ({read})",
+            ident(&n.table),
+            ident(&f.column)
+        ));
+        columns(schema, n, roles, d, &a, &format!("{j}."), &mut cols);
+    }
+
+    let mut wh = vec![sql::filter_on(schema, &m.name, &Target::Action(Action::Read), roles, d, "t")];
+    for (i, f) in q.filters.iter().enumerate() {
+        let field = column_of(m, &f.field)?;
+        let col = format!("t.{}", ident(&field.column));
+        let p = format!("f{i}");
+        let mut one = |v: &Value, name: String| {
+            params.push((name.clone(), v.clone()));
+            format!(":{name}")
+        };
+        let need = |v: &Option<Value>| v.clone().ok_or_else(|| format!("the filter on `{}` needs a value", f.field));
+        let cond = match f.op {
+            Op::IsNull => format!("{col} IS NULL"),
+            Op::NotNull => format!("{col} IS NOT NULL"),
+            Op::In => {
+                if f.values.is_empty() {
+                    "1 = 0".to_string()
+                } else {
+                    let ps: Vec<String> = f.values.iter().enumerate().map(|(k, v)| one(v, format!("{p}_{k}"))).collect();
+                    format!("{col} IN ({})", ps.join(", "))
+                }
+            }
+            op => {
+                let v = need(&f.value)?;
+                let sym = match op {
+                    Op::Eq => "=",
+                    Op::Ne => "<>",
+                    Op::Lt => "<",
+                    Op::Le => "<=",
+                    Op::Gt => ">",
+                    _ => ">=",
+                };
+                format!("{col} {sym} {}", one(&v, p.clone()))
+            }
+        };
+        // Only where the caller may read the field: otherwise the filter
+        // would tell them something about the hidden value.
+        wh.push(match sql::field_guard(schema, &m.name, &f.field, roles, d, "t") {
+            Some(g) => format!("({g}) AND ({cond})"),
+            None => cond,
+        });
+    }
+
+    let (order, cursor) = match &q.sort {
+        Some(s) => {
+            let field = column_of(m, &s.field)?;
+            let (expr, _) = guarded(schema, m, &s.field, roles, d, "t", &format!("t.{}", ident(&field.column)));
+            let (dir, cmp) = if s.desc { (" DESC", "<") } else { ("", ">") };
+            // Unreadable (NULL) values sort last, in either direction.
+            let order = format!("({expr}) IS NULL, {expr}{dir}, t.id{dir}");
+            let cursor = q.after.as_ref().map(|c| match &c.sort {
+                Some(v) => {
+                    params.push(("after_sort".into(), v.clone()));
+                    format!("(({expr}) IS NULL OR {expr} {cmp} :after_sort OR ({expr} = :after_sort AND t.id {cmp} :after_id))")
+                }
+                None => format!("(({expr}) IS NULL AND t.id {cmp} :after_id)"),
+            });
+            (order, cursor)
+        }
+        None => ("t.id".to_string(), q.after.as_ref().map(|_| "t.id > :after_id".to_string())),
+    };
+    if let Some(c) = cursor {
+        params.push(("after_id".into(), Value::Int(q.after.as_ref().map_or(0, |a| a.id))));
+        wh.push(c);
+    }
+    let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let sql = format!(
+        "SELECT {}\nFROM {} t{joins}\nWHERE {}\nORDER BY {order}\nLIMIT {limit}",
+        cols.iter().map(|c| c.0.clone()).collect::<Vec<_>>().join(",\n  "),
+        ident(&m.table),
+        wh.iter().map(|w| format!("({w})")).collect::<Vec<_>>().join("\n  AND "),
+    );
+    Ok(ListSql { sql, params, columns: cols.into_iter().map(|c| c.1).collect() })
+}
+
+/// `sql` with `:name` parameters replaced by literals (outside quoted
+/// strings), to read, try or `EXPLAIN` it.
+pub fn inline(sql: &str, params: &[(String, Value)], d: Dialect) -> String {
+    let lit = |v: &Value| match v {
+        Value::Bool(b) => d.bool_lit(*b).to_string(),
+        Value::Int(i) => i.to_string(),
+        Value::Text(s) => format!("'{}'", s.replace('\'', "''")),
+    };
+    let mut out = String::with_capacity(sql.len());
+    let mut chars = sql.char_indices().peekable();
+    let mut quoted = false;
+    while let Some((i, c)) = chars.next() {
+        if c == '\'' {
+            quoted = !quoted;
+        }
+        if c == ':' && !quoted && !sql[..i].ends_with(':') && chars.peek().is_some_and(|(_, n)| n.is_ascii_alphabetic() || *n == '_') {
+            let start = i + 1;
+            let mut end = start;
+            while let Some((j, n)) = chars.peek() {
+                if n.is_ascii_alphanumeric() || *n == '_' {
+                    end = j + n.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let name = &sql[start..end];
+            match params.iter().find(|(n, _)| n == name) {
+                Some((_, v)) => out.push_str(&lit(v)),
+                None => {
+                    out.push(':');
+                    out.push_str(name);
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schema() -> Schema {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        crate::project::load(&dir).unwrap().schema.unwrap()
+    }
+
+    fn q(json: &str) -> ListQuery {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn hides_unreadable_fields_in_columns_filters_and_sorts() {
+        let s = schema();
+        let l = list(&s, &q(r#"{"model":"Project","filters":[{"field":"budget","op":"gt","value":1000}],"sort":{"field":"budget","desc":true}}"#), None, Dialect::Postgres).unwrap();
+        let budget = l.columns.iter().find(|c| c.name == "budget").unwrap();
+        assert!(budget.masked);
+        assert!(l.sql.contains("CASE WHEN"), "{}", l.sql);
+        // The filter only applies where budget is readable.
+        assert!(l.sql.contains(") AND (t.\"budget\" > :f0)"), "{}", l.sql);
+        assert!(l.sql.contains("ORDER BY (CASE WHEN"), "{}", l.sql);
+        assert_eq!(l.params, [("f0".to_string(), Value::Int(1000))]);
+    }
+
+    #[test]
+    fn joins_bring_only_readable_records() {
+        let s = schema();
+        let l = list(&s, &q(r#"{"model":"Task","joins":["project"],"limit":10}"#), None, Dialect::Sqlite).unwrap();
+        assert!(l.sql.contains("LEFT JOIN \"project\" j1 ON j1.id = t.\"project_id\" AND ("), "{}", l.sql);
+        assert!(l.columns.iter().any(|c| c.name == "project.name"));
+        assert!(l.sql.ends_with("LIMIT 10"));
+        assert!(list(&s, &q(r#"{"model":"Task","joins":["title"]}"#), None, Dialect::Sqlite).is_err());
+        assert!(list(&s, &q(r#"{"model":"Project","sort":{"field":"members"}}"#), None, Dialect::Sqlite).is_err());
+    }
+
+    #[test]
+    fn pages_by_keyset() {
+        let s = schema();
+        let l = list(&s, &q(r#"{"model":"Project","sort":{"field":"name"},"after":{"sort":"Launch","id":100}}"#), None, Dialect::Sqlite).unwrap();
+        assert!(l.sql.contains("t.\"name\" > :after_sort OR (t.\"name\" = :after_sort AND t.id > :after_id)"), "{}", l.sql);
+        let inlined = inline(&l.sql, &l.params, Dialect::Sqlite);
+        assert!(inlined.contains("> 'Launch'") && inlined.contains("t.id > 100"), "{inlined}");
+        assert!(inlined.contains(":tenant"), "caller parameters stay");
+    }
+}
