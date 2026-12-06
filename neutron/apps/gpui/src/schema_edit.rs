@@ -14,6 +14,8 @@ pub struct Attr {
     pub span: Range<usize>,
     /// The `?` when optional, otherwise where it would go.
     pub mark: Range<usize>,
+    /// From the name through the end of the type.
+    pub decl: Range<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +188,7 @@ pub fn attributes(src: &str, body: &Range<usize>) -> Vec<Attr> {
                         optional,
                         span: start..end,
                         mark: if optional { toks[i + 1].1.clone() } else { name_end..name_end },
+                        decl: toks[i].1.start..toks[j - 1].1.end,
                     });
                     i = j + 1;
                     continue;
@@ -272,6 +275,48 @@ pub fn set_optional(src: &str, entity: &str, attr: &str, optional: bool) -> Resu
     })
 }
 
+/// Rewrite an attribute's name, optionality and type, and its `@type`
+/// annotation (`type_of` is its value, like `timestamp`, or none); other
+/// annotations stay as they are.
+pub fn update_attr(
+    src: &str,
+    entity: &str,
+    attr: &str,
+    name: &str,
+    optional: bool,
+    ty: &str,
+    type_of: Option<&str>,
+) -> Result<String, String> {
+    let e = find_entity(src, entity).ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
+    let body = e.body.ok_or_else(|| format!("`{entity}` declares no attributes here"))?;
+    let attrs = attributes(src, &body);
+    let a = attrs
+        .iter()
+        .find(|a| a.name == attr)
+        .ok_or_else(|| format!("`{attr}` is not declared in `{entity}` here"))?;
+    if name != attr && attrs.iter().any(|x| x.name == name) {
+        return Err(format!("`{entity}` already has `{name}`"));
+    }
+    let decl = format!("{name}{}: {ty}", if optional { "?" } else { "" });
+    let mut out = splice(src, a.decl.clone(), &decl);
+    // The `@type(…)` among the annotations before the name, with the space after it.
+    let anns = &src[a.span.start..a.decl.start];
+    let existing = anns.find("@type").and_then(|at| {
+        let close = anns[at..].find(')')? + at + 1;
+        let rest = &anns[close..];
+        let space = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        Some(a.span.start + at..a.span.start + close + space)
+    });
+    let wanted = type_of.map(|t| format!("@type(\"{t}\") "));
+    match (existing, wanted) {
+        (Some(r), Some(w)) => out = splice(&out, r, &w),
+        (Some(r), None) => out = splice(&out, r, ""),
+        (None, Some(w)) => out = splice(&out, a.decl.start..a.decl.start, &w),
+        (None, None) => {}
+    }
+    Ok(out)
+}
+
 /// Append an entity declaration at the end of the file.
 pub fn add_entity(src: &str, decl: &str) -> String {
     let mut s = src.trim_end().to_string();
@@ -338,6 +383,21 @@ entity Task {
         // A body-less declaration gets one.
         let s = add_attr(SRC, "User", "nick?: String").unwrap();
         assert!(s.contains("entity User {\n  nick?: String,\n};"), "{s}");
+    }
+
+    #[test]
+    fn rewrites_an_attribute_and_its_type_annotation() {
+        let s = update_attr(SRC, "Task", "due", "deadline", false, "Long", Some("date")).unwrap();
+        assert!(s.contains(r#"  @type("date") deadline: Long,"#), "{s}");
+        let s = update_attr(SRC, "Task", "due", "due", true, "String", None).unwrap();
+        assert!(s.contains("  due?: String,\n"), "{s}");
+        let s = update_attr(SRC, "Task", "title", "title", false, "Long", Some("timestamp")).unwrap();
+        assert!(s.contains(r#"  @type("timestamp") title: Long,"#), "{s}");
+        let s = update_attr(SRC, "Workspace", "name", "label", false, "String", None).unwrap();
+        assert!(s.contains(r#"  @length("1,80") label: String,"#), "other annotations stay: {s}");
+        let s = update_attr(SRC, "Task", "tags", "tags", false, "Set<Workspace>", None).unwrap();
+        assert!(s.contains("  tags: Set<Workspace>,   // assignees"), "{s}");
+        assert!(update_attr(SRC, "Task", "title", "due", false, "Long", None).is_err());
     }
 
     #[test]

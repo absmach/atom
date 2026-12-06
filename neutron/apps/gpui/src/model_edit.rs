@@ -1,5 +1,5 @@
-//! Editing the data model from the graph: add, drop or make optional a
-//! model's attributes, add or remove a model. Each edit rewrites the one
+//! Editing the data model from the graph: add, change, drop or make
+//! optional a model's attributes, add or remove a model. Each edit rewrites the one
 //! declaration in its `.cedarschema` file, read fresh from disk; the
 //! project then reloads like after any other change.
 
@@ -14,19 +14,44 @@ use gpui_kit::component::{
     IndexPath, Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use neutron_core::schema::{FieldType, Origin};
+use neutron_core::schema::{FieldType, Origin, Scalar};
 
-/// Scalar choices and the declaration each makes.
-const SCALARS: [(&str, &str, &str); 8] = [
-    ("String", "", "String"),
-    ("Long", "", "Long"),
-    ("Bool", "", "Bool"),
-    ("timestamp", "@type(\"timestamp\") ", "Long"),
-    ("date", "@type(\"date\") ", "Long"),
-    ("money", "@type(\"money\") ", "Long"),
-    ("uuid", "@type(\"uuid\") ", "String"),
-    ("json", "@type(\"json\") ", "String"),
+/// Scalar choices: the label, its `@type` and the Cedar type it refines.
+const SCALARS: [(&str, Option<&str>, &str); 10] = [
+    ("String", None, "String"),
+    ("Long", None, "Long"),
+    ("Bool", None, "Bool"),
+    ("bigint", Some("bigint"), "Long"),
+    ("timestamp", Some("timestamp"), "Long"),
+    ("date", Some("date"), "Long"),
+    ("duration", Some("duration"), "Long"),
+    ("money", Some("money"), "Long"),
+    ("uuid", Some("uuid"), "String"),
+    ("json", Some("json"), "String"),
 ];
+
+/// The type picker's label for a field, as it was declared.
+fn type_label(ty: &FieldType) -> String {
+    match ty {
+        FieldType::Scalar { scalar } => match scalar {
+            Scalar::Text => "String",
+            Scalar::Int => "Long",
+            Scalar::BigInt => "bigint",
+            Scalar::Bool => "Bool",
+            Scalar::Money => "money",
+            Scalar::Uuid => "uuid",
+            Scalar::Timestamp => "timestamp",
+            Scalar::Date => "date",
+            Scalar::Duration => "duration",
+            Scalar::Json => "json",
+        }
+        .to_string(),
+        FieldType::Enum { name: Some(n), .. } => n.clone(),
+        FieldType::Ref { target } => target.clone(),
+        FieldType::Many { target, .. } => format!("Set<{target}>"),
+        _ => "String".to_string(),
+    }
+}
 
 pub enum ModelEditEvent {
     Created(String),
@@ -41,6 +66,8 @@ pub struct ModelEditor {
     name: Entity<InputState>,
     ty: Entity<SelectState<Vec<SharedString>>>,
     optional: bool,
+    /// The field the form is editing; none when it adds one.
+    editing: Option<String>,
     new_model: Entity<InputState>,
     message: Option<SharedString>,
 }
@@ -72,6 +99,7 @@ impl ModelEditor {
             name,
             ty,
             optional: false,
+            editing: None,
             new_model,
             message: None,
         }
@@ -81,6 +109,7 @@ impl ModelEditor {
     pub fn show(&mut self, model: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self.model != model {
             self.message = None;
+            self.editing = None;
         }
         self.model = model;
         let mut types: Vec<SharedString> = SCALARS.iter().map(|s| SharedString::from(s.0)).collect();
@@ -118,7 +147,8 @@ impl ModelEditor {
         r.is_ok()
     }
 
-    fn add_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Add the field in the form, or save the one being edited.
+    fn save_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(model) = self.model.clone() else { return };
         let name = self.name.read(cx).value().trim().to_string();
         if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
@@ -127,23 +157,48 @@ impl ModelEditor {
             return;
         }
         let ty = self.ty.read(cx).selected_value().cloned().unwrap_or_else(|| "String".into());
-        let (annotation, base) = SCALARS
+        let (type_of, base) = SCALARS
             .iter()
             .find(|s| s.0 == ty.as_ref())
-            .map_or(("", ty.to_string()), |s| (s.1, s.2.to_string()));
-        let decl = format!("{annotation}{name}{}: {base}", if self.optional { "?" } else { "" });
+            .map_or((None, ty.to_string()), |s| (s.1, s.2.to_string()));
         let ws = self.workspace.read(cx);
-        let (file, text) = match declaring(ws, &model) {
-            Some((f, t)) => (f, edit::add_attr(&t, &model, &decl)),
-            // A built-in model the project does not declare yet.
-            None => match first_schema_file(ws) {
-                Some((f, t)) => (f, Ok(edit::add_entity(&t, &format!("entity {model} {{\n  {decl},\n}};")))),
-                None => return,
-            },
+        let (file, text) = match (&self.editing, declaring(ws, &model)) {
+            (Some(old), Some((f, t))) => (f, edit::update_attr(&t, &model, old, &name, self.optional, &base, type_of)),
+            (Some(_), None) => return,
+            (None, found) => {
+                let annotation = type_of.map(|t| format!("@type(\"{t}\") ")).unwrap_or_default();
+                let decl = format!("{annotation}{name}{}: {base}", if self.optional { "?" } else { "" });
+                match found {
+                    Some((f, t)) => (f, edit::add_attr(&t, &model, &decl)),
+                    // A built-in model the project does not declare yet.
+                    None => match first_schema_file(ws) {
+                        Some((f, t)) => (f, Ok(edit::add_entity(&t, &format!("entity {model} {{\n  {decl},\n}};")))),
+                        None => return,
+                    },
+                }
+            }
         };
         if self.write(&file, text, cx) {
-            self.name.update(cx, |n, cx| n.set_value("", window, cx));
+            self.cancel(window, cx);
         }
+    }
+
+    /// Load a field into the form, to change it.
+    fn edit_field(&mut self, name: &str, ty: &FieldType, optional: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let label = SharedString::from(type_label(ty));
+        self.name.update(cx, |n, cx| n.set_value(name.to_string(), window, cx));
+        self.ty.update(cx, |s, cx| s.set_selected_value(&label, window, cx));
+        self.optional = optional;
+        self.editing = Some(name.to_string());
+        self.message = None;
+        cx.notify();
+    }
+
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing = None;
+        self.optional = false;
+        self.name.update(cx, |n, cx| n.set_value("", window, cx));
+        cx.notify();
     }
 
     fn field_edit(&mut self, field: &str, f: impl FnOnce(&str, &str, &str) -> Result<String, String>, cx: &mut Context<Self>) {
@@ -228,6 +283,8 @@ impl Render for ModelEditor {
                 let field = f.name.clone();
                 let (f1, f2) = (field.clone(), field.clone());
                 let optional = f.optional;
+                let ty = f.ty.clone();
+                let editing = self.editing.as_ref() == Some(&f.name);
                 div()
                     .flex()
                     .items_center()
@@ -235,12 +292,37 @@ impl Render for ModelEditor {
                     .font_family(mono.clone())
                     .text_xs()
                     .when(f.implicit, |d| d.opacity(0.6))
-                    .child(div().flex_1().child(f.name.clone()))
-                    .child(div().text_color(theme.muted_foreground).child(format!(
-                        "{}{}",
-                        layout::type_text(&f.ty, f.optional),
-                        if f.unique { " unique" } else { "" }
-                    )))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("name-{field}")))
+                            .flex_shrink_0()
+                            .rounded_sm()
+                            .px_0p5()
+                            .when(editing, |d| d.bg(theme.secondary))
+                            .when(editable, |d| {
+                                let field = field.clone();
+                                d.cursor_pointer().hover(|s| s.bg(theme.secondary)).on_click(cx.listener(
+                                    move |this, _, window, cx| this.edit_field(&field, &ty, optional, window, cx),
+                                ))
+                            })
+                            .child(f.name.clone()),
+                    )
+                    // Long types (enums) are cut short, so the buttons stay.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_right()
+                            .text_color(theme.muted_foreground)
+                            .child(format!(
+                                "{}{}",
+                                layout::type_text(&f.ty, f.optional),
+                                if f.unique { " unique" } else { "" }
+                            )),
+                    )
                     .when(editable, |d| {
                         d.child(
                             glyph(format!("opt-{field}").into(), "?", optional).on_click(cx.listener(
@@ -268,10 +350,22 @@ impl Render for ModelEditor {
                             cx.notify();
                         }),
                     ))
-                    .child(Button::new("add-field").small().primary().label("Add").on_click(
-                        cx.listener(|this, _, window, cx| this.add_field(window, cx)),
-                    )),
+                    .child(
+                        Button::new("save-field")
+                            .small()
+                            .primary()
+                            .label(if self.editing.is_some() { "Save" } else { "Add" })
+                            .on_click(cx.listener(|this, _, window, cx| this.save_field(window, cx))),
+                    )
+                    .when(self.editing.is_some(), |d| {
+                        d.child(Button::new("cancel-field").small().ghost().label("Cancel").on_click(
+                            cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+                        ))
+                    }),
             )
+            .when(!declared.is_empty() && self.editing.is_none(), |d| {
+                d.child(div().text_xs().text_color(theme.muted_foreground).child("Click a field's name to change it."))
+            })
             .children(message)
             .when(deletable, |d| {
                 d.child(
