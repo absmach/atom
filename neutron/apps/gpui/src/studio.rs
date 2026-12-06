@@ -6,6 +6,7 @@ use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
 use crate::proofs::{ProofsEvent, ProofsView};
+use crate::tests::{TestsEvent, TestsView};
 use crate::source::SourceView;
 use crate::split::{HasSplit, PaneId, Split};
 use crate::sql::SqlView;
@@ -34,7 +35,7 @@ const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
     ("GENERATED", &[(Tab::Cedar, "Cedar"), (Tab::Sql, "SQL")]),
     (
         "CHECKS",
-        &[(Tab::Proofs, "Proofs"), (Tab::Matrix, "Matrix"), (Tab::Tests, "Tests & explain"), (Tab::Inspect, "Inspect")],
+        &[(Tab::Proofs, "Proofs"), (Tab::Matrix, "Matrix"), (Tab::Tests, "Tests"), (Tab::Inspect, "Inspect")],
     ),
 ];
 
@@ -47,6 +48,7 @@ pub struct Studio {
     sql: Entity<SqlView>,
     proofs: Entity<ProofsView>,
     matrix: Entity<MatrixView>,
+    tests: Entity<TestsView>,
     inspect: Entity<InspectView>,
     agent: Entity<AgentPane>,
     /// The agent pane is shown (open or folded); ✕ hides it.
@@ -63,6 +65,7 @@ impl Studio {
         let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
         let proofs = cx.new(|cx| ProofsView::new(workspace.clone(), cx));
         let matrix = cx.new(|cx| MatrixView::new(workspace.clone(), cx));
+        let tests = cx.new(|cx| TestsView::new(workspace.clone(), cx));
         let inspect = cx.new(|cx| InspectView::new(workspace.clone(), window, cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
@@ -71,6 +74,12 @@ impl Studio {
                     AgentEvent::Close => this.agent_shown = false,
                     AgentEvent::Running(on) => this.source.update(cx, |s, cx| s.set_locked(on, window, cx)),
                 }
+                cx.notify();
+            }),
+            cx.subscribe_in(&tests, window, |this, _, ev: &TestsEvent, window, cx| {
+                let TestsEvent::Inspect(case) = ev;
+                this.tab = Tab::Inspect;
+                this.inspect.update(cx, |v, cx| v.show(case, window, cx));
                 cx.notify();
             }),
             cx.subscribe_in(&proofs, window, |this, _, ev: &ProofsEvent, window, cx| {
@@ -98,6 +107,7 @@ impl Studio {
             sql,
             proofs,
             matrix,
+            tests,
             inspect,
             agent,
             agent_shown: true,
@@ -212,15 +222,8 @@ impl Render for Studio {
             Tab::Sql => vec![main("SQL", self.sql.clone().into_any_element())],
             Tab::Proofs => vec![main("Proofs", self.proofs.clone().into_any_element())],
             Tab::Matrix => vec![main("Matrix", self.matrix.clone().into_any_element())],
+            Tab::Tests => vec![main("Tests", self.tests.clone().into_any_element())],
             Tab::Inspect => vec![main("Inspect", self.inspect.clone().into_any_element())],
-            _ => vec![main(
-                "View",
-                div()
-                    .p_4()
-                    .text_color(theme.muted_foreground)
-                    .child("Not ported to the native app yet.")
-                    .into_any_element(),
-            )],
         };
         if self.agent_shown {
             panes.push((PaneId::Agent, "Agent", self.agent.clone().into_any_element()));

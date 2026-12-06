@@ -16,6 +16,7 @@ mod split;
 mod sql;
 mod studio;
 mod terminal;
+mod tests;
 mod ui;
 mod workspace;
 
