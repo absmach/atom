@@ -128,6 +128,8 @@ fn tools() -> Value {
             "required": ["model"] } },
         { "name": "advise", "description": "Index advice: the indexes the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each.", "inputSchema": only_dir },
         { "name": "rls", "description": "The Postgres row-level security script for the project: a policy per table and action from the access rules, field rules as a trigger and a view, membership and roles read from the membership table. The application sets neutron.caller, neutron.caller_kind and neutron.tenant.", "inputSchema": only_dir },
+        { "name": "materialize", "description": "The access tables of the @materialize models (who may read each record, kept by triggers on the tables the read rule reads), with a first refresh, for the given dialect.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "dialect": { "type": "string", "enum": ["postgres", "sqlite"] } } } },
         { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
     ])
 }
@@ -262,6 +264,12 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let p = load(root, args, "dir")?;
             Ok(json!({ "script": neutron_core::rls::script(schema(&p)?) }))
         }
+        "materialize" => {
+            let p = load(root, args, "dir")?;
+            let d = neutron_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
+                .context("dialect is postgres or sqlite")?;
+            Ok(json!({ "script": neutron_core::materialize::script(schema(&p)?, d) }))
+        }
         "cedar" => {
             let p = load(root, args, "dir")?;
             let c = &schema(&p)?.cedar;
@@ -307,7 +315,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 11);
+        assert_eq!(tools.as_array().unwrap().len(), 12);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }

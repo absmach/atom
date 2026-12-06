@@ -86,6 +86,10 @@ impl DatabaseView {
         self.conn.as_ref().map(|_| self.described.clone())
     }
 
+    fn materialized(&self, cx: &App) -> bool {
+        self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.as_ref()).is_some_and(|s| s.models.values().any(|m| m.materialize))
+    }
+
     pub fn dialect(&self) -> Option<Dialect> {
         self.conn.as_ref().map(|c| c.lock().map_or(Dialect::Sqlite, |c| c.dialect()))
     }
@@ -288,6 +292,14 @@ impl DatabaseView {
         cx.notify();
     }
 
+    /// Build the access tables of the `@materialize` models, with their
+    /// triggers.
+    fn build_access(&mut self, cx: &mut Context<Self>) {
+        let (Some(schema), Some(d)) = (self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.clone()), self.dialect()) else { return };
+        let script = neutron_core::materialize::script(&schema, d);
+        self.run("Build access tables", move |c| c.batch(&script).map(|_| None), cx);
+    }
+
     /// Postgres only: apply the row-level security script.
     fn apply_rls(&mut self, cx: &mut Context<Self>) {
         let Some(schema) = self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.clone()) else { return };
@@ -398,6 +410,9 @@ impl Render for DatabaseView {
                         )
                         .child(Button::new("ask-seed").small().label("Ask the agent for seed data").on_click(cx.listener(|this, _, _, cx| this.ask_seed(cx))))
                         .child(Button::new("explain").small().label("Explain lists").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.explain(cx))))
+                        .when(self.materialized(cx), |d| {
+                            d.child(Button::new("build-access").small().label("Build access tables").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.build_access(cx))))
+                        })
                         .when(!sqlite, |d| {
                             d.child(Button::new("apply-rls").small().label("Apply row-level security").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.apply_rls(cx))))
                         })

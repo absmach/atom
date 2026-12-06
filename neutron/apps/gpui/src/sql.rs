@@ -29,6 +29,8 @@ struct Data {
     ddl: String,
     /// Postgres row-level security, for the Postgres dialect.
     rls: Option<String>,
+    /// The access tables of the `@materialize` models, when there are any.
+    materialize: Option<String>,
     advice: Vec<neutron_core::advise::Advice>,
     filters: Vec<Filter>,
     migrations: Migrations,
@@ -60,6 +62,7 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
     let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
     Ok(Data {
         rls: (d == Dialect::Postgres).then(|| neutron_core::rls::script(s)),
+        materialize: Some(neutron_core::materialize::script(s, d)).filter(|m| !m.is_empty()),
         advice: neutron_core::advise::advise(s),
         ddl: sql::ddl(s, d),
         filters,
@@ -395,6 +398,24 @@ impl SqlView {
                     .child(div().font_weight(FontWeight::BOLD).child("Row filters"))
                     .child(div().text_xs().text_color(theme.muted_foreground).child("generated from the policies, as proved; not editable")),
             )
+            .when_some(d.materialize.clone(), |el, script| {
+                el.child(
+                    div()
+                        .p_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_sm().font_weight(FontWeight::BOLD).child("Materialized access"))
+                        .child(div().text_xs().text_color(theme.muted_foreground).child(
+                            "Who may read each record of the @materialize models, kept in access tables by triggers; \
+                             their list queries look it up.",
+                        ))
+                        .child(div().id("materialize").max_h(px(240.)).overflow_y_scroll().font_family(mono.clone()).text_xs().child(script)),
+                )
+            })
             .when_some(d.rls.clone(), |el, rls| {
                 el.child(
                     div()
