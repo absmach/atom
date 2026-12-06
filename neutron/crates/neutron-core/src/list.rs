@@ -249,6 +249,12 @@ pub fn inline(sql: &str, params: &[(String, Value)], d: Dialect) -> String {
         Value::Int(i) => i.to_string(),
         Value::Text(s) => format!("'{}'", s.replace('\'', "''")),
     };
+    substitute(sql, |name| params.iter().find(|(n, _)| n == name).map(|(_, v)| lit(v)))
+}
+
+/// `sql` with each `:name` parameter (outside quoted strings) replaced by
+/// what `with` gives for it; parameters it gives nothing for stay.
+pub fn substitute(sql: &str, with: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(sql.len());
     let mut chars = sql.char_indices().peekable();
     let mut quoted = false;
@@ -268,8 +274,8 @@ pub fn inline(sql: &str, params: &[(String, Value)], d: Dialect) -> String {
                 }
             }
             let name = &sql[start..end];
-            match params.iter().find(|(n, _)| n == name) {
-                Some((_, v)) => out.push_str(&lit(v)),
+            match with(name) {
+                Some(v) => out.push_str(&v),
                 None => {
                     out.push(':');
                     out.push_str(name);

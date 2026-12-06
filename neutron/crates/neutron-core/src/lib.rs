@@ -10,6 +10,7 @@ pub mod eval;
 pub mod list;
 pub mod migrate;
 pub mod policy;
+pub mod rls;
 pub mod project;
 pub mod schema;
 pub mod smt;
