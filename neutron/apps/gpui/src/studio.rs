@@ -151,6 +151,18 @@ impl Studio {
         self.cedar.update(cx, |e, cx| e.set_value(text, window, cx));
     }
 
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        if self.tab == Tab::Design
+            && !self.split.is_collapsed(PaneId::Graph)
+            && key.key == "escape"
+            && !key.modifiers.modified()
+            && self.graph.update(cx, |graph, cx| graph.dismiss_card(window, cx))
+        {
+            cx.stop_propagation();
+        }
+    }
+
     /// A corner button folding or opening the outer pane on that side.
     fn corner(&self, id: Option<PaneId>, left: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -290,6 +302,8 @@ impl Render for Studio {
         let ids: Vec<PaneId> = panes.iter().map(|p| p.0).collect();
         let edges = self.split.edges(&ids);
         div()
+            // The source editor can hold focus after the graph reveals a declaration.
+            .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .flex()
             .flex_col()

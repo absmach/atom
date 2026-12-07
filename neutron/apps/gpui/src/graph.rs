@@ -85,6 +85,7 @@ pub struct GraphView {
     layout: Rc<Layout>,
     builtins: bool,
     selected: Option<String>,
+    focus: FocusHandle,
     summary: bool,
     view: Rc<RefCell<Viewport>>,
     /// The press in progress: where it started, what it drags, whether it moved.
@@ -105,7 +106,10 @@ impl GraphView {
             }),
             cx.subscribe_in(&edit, window, |this, _, ev: &ModelEditEvent, window, cx| {
                 this.selected = match ev {
-                    ModelEditEvent::Created(name) => Some(name.clone()),
+                    ModelEditEvent::Created(name) => {
+                        this.focus.focus(window, cx);
+                        Some(name.clone())
+                    }
                     ModelEditEvent::Deleted => None,
                 };
                 this.sync_editor(window, cx);
@@ -116,6 +120,7 @@ impl GraphView {
             layout: Rc::default(),
             builtins: true,
             selected: None,
+            focus: cx.focus_handle(),
             summary: true,
             view: Rc::new(RefCell::new(Viewport {
                 zoom: 1.,
@@ -137,6 +142,17 @@ impl GraphView {
         let selected = self.selected.clone();
         self.edit.update(cx, |e, cx| e.show(selected, window, cx));
         cx.notify();
+    }
+
+    pub fn dismiss_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.selected.take().is_none() {
+            return false;
+        }
+        if self.focus.contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
+        self.sync_editor(window, cx);
+        true
     }
 
     fn relayout(&mut self, cx: &mut Context<Self>) {
@@ -222,6 +238,7 @@ impl GraphView {
         }
         let hit = self.hit(ev.position).map(|i| self.layout.nodes[i].name.clone());
         if let Some(name) = &hit {
+            self.focus.focus(window, cx);
             cx.emit(GraphEvent::Select(name.clone()));
         }
         self.selected = hit;
@@ -375,8 +392,7 @@ impl GraphView {
                         .justify_between()
                         .child(div().text_base().font_weight(FontWeight::BOLD).child(m.name.clone()))
                         .child(close("close").on_click(cx.listener(|this, _, window, cx| {
-                            this.selected = None;
-                            this.sync_editor(window, cx);
+                            this.dismiss_card(window, cx);
                         }))),
                 )
                 .child(
@@ -779,6 +795,7 @@ impl Render for GraphView {
         .size_full();
         div()
             .id("graph")
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .overflow_hidden()
