@@ -21,8 +21,9 @@ use serde_json::Value as J;
 use std::str::FromStr;
 use toml::{Table, Value};
 
-/// Built-in models a schema can use or extend.
+/// Built-in models a schema can use or extend: Neutron's, and Atom's.
 pub(crate) const BUILTINS: [&str; 4] = ["User", "Device", "Product", "Membership"];
+pub(crate) const ATOM_BUILTINS: [&str; 3] = ["Human", "Device", "Membership"];
 const ROLE: &str = crate::cedar::ROLE;
 
 /// The line a Cedar error points at, for diagnostics.
@@ -71,9 +72,9 @@ fn type_name(t: &J) -> Option<&str> {
 }
 
 /// Read one `.cedarschema` file into the resolver's model table.
-/// Neutron's built-in models apply only when `builtins` is set; on Atom every
-/// name is the project's own.
-pub(crate) fn schema_table(file: &str, text: &str, builtins: bool) -> Result<Table, Vec<Diagnostic>> {
+/// `builtins` are the names that extend a built-in model rather than declare
+/// one.
+pub(crate) fn schema_table(file: &str, text: &str, builtins: &[&str]) -> Result<Table, Vec<Diagnostic>> {
     let frag = match cp::SchemaFragment::from_cedarschema_str(text) {
         Ok((f, _)) => f,
         Err(e) => {
@@ -162,7 +163,7 @@ pub(crate) fn schema_table(file: &str, text: &str, builtins: bool) -> Result<Tab
             if e.get("enum").is_some() || name == ROLE {
                 continue;
             }
-            let builtin = builtins && BUILTINS.contains(&name.as_str());
+            let builtin = builtins.contains(&name.as_str());
             let mut body = Table::new();
             let mut skip = Table::new();
             for (k, v) in annotations(e) {

@@ -288,38 +288,35 @@ mod tests {
 
     #[test]
     fn on_atom_ids_are_uuids_stored_as_atom_stores_them() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
-        let sources = crate::project::read_sources(&dir).unwrap();
-        let s = crate::schema::compile_for(&sources, crate::Runtime::Atom).schema.unwrap();
+        let s = atom_schema();
         let pg = crate::sql::ddl(&s, Dialect::Postgres);
         assert!(pg.contains("id UUID PRIMARY KEY DEFAULT gen_random_uuid()"), "{pg}");
-        assert!(pg.contains(r#""owner_id" UUID NOT NULL"#), "references are UUIDs too: {pg}");
+        assert!(pg.contains(r#""author_id" UUID NOT NULL"#), "references are UUIDs too: {pg}");
         let lite = crate::sql::ddl(&s, Dialect::Sqlite);
         assert!(lite.contains("id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex("), "{lite}");
-        assert!(lite.contains(r#""owner_id" BLOB NOT NULL"#), "{lite}");
+        assert!(lite.contains(r#""author_id" BLOB NOT NULL"#), "{lite}");
         // A cursor may carry a UUID.
-        let q = q(r#"{"model":"Project","after":{"id":"0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e"}}"#);
+        let q = q(r#"{"model":"Note","after":{"id":"0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e"}}"#);
         let p = list_plan(&s, &q, &ctx(true), Dialect::Postgres).unwrap();
         let after = p.binds.iter().find(|b| b.source == Source::Query { name: "after_id".into() }).unwrap();
         assert_eq!(after.value, Some(Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into())));
     }
 
-    /// A project compiled for Atom: its callers are its own models, each a
-    /// table registered in Atom's `principals`; the tenant is Atom's.
+    /// A project compiled for Atom: Atom's callers (`Human`, `Device`) are
+    /// built in, each a table registered in Atom's `principals`; the tenant
+    /// is Atom's `tenants`.
     fn atom_schema() -> Schema {
         let schema = r#"
-            @tenant @external @table("tenants")
+            @tenant
             entity Tenant { name: String, @includes("member") admin: Role, member: Role };
-            @principal @login("password, oauth")
-            entity User in [Tenant] { tenant?: Tenant, email?: String };
-            @principal @login("certificate")
-            entity Device in [Tenant] { tenant?: Tenant, serial: String };
-            entity Note in [Tenant] { body: String, author: User };
+            entity Human { email?: String };
+            entity Device { serial: String };
+            entity Note in [Tenant] { body: String, author: Human };
         "#;
         let policies = r#"
-            permit (principal, action == Action::"read", resource is User)
+            permit (principal, action == Action::"read", resource is Human)
             when { resource has tenant && principal in resource.tenant.member };
-            permit (principal, action == Action::"read", resource is User)
+            permit (principal, action == Action::"read", resource is Human)
             when { resource == principal };
             permit (principal, action == Action::"read", resource is Note)
             when { principal in resource.tenant.member || resource.author == principal };
@@ -336,25 +333,26 @@ mod tests {
     fn on_atom_callers_are_registered_tables_of_their_own() {
         let s = atom_schema();
         let kinds: Vec<String> = s.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
-        assert_eq!(kinds, ["device", "user"], "Neutron's built-ins are not used");
-        assert_eq!(s.models["User"].logins, ["password", "oauth"]);
-        assert!(!s.models.contains_key("Membership"), "Atom keeps memberships");
+        assert_eq!(kinds, ["device", "human"], "Atom's callers, not Neutron's");
+        assert_eq!(s.models["Human"].logins, ["password", "oauth"]);
+        assert!(s.models["Membership"].external, "Atom keeps memberships; fixtures still name them");
+        assert!(s.models["Tenant"].external && s.models["Tenant"].table == "tenants");
 
         let ddl = crate::sql::ddl(&s, Dialect::Postgres);
         assert!(!ddl.contains(r#"CREATE TABLE "tenants""#), "Atom's own tables are not created: {ddl}");
         for want in [
-            r#"CREATE TABLE "user" (
+            r#"CREATE TABLE "human" (
   id UUID PRIMARY KEY,"#,
-            r#""kind" TEXT NOT NULL DEFAULT 'user' CHECK ("kind" = 'user')"#,
+            r#""kind" TEXT NOT NULL DEFAULT 'human' CHECK ("kind" = 'human')"#,
             r#"FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
             r#""name" TEXT NOT NULL"#,
             r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended'))"#,
             r#""deleted_at" TIMESTAMPTZ"#,
             r#"FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id)"#,
-            // A user may be global, so a note's author is not tied to its tenant.
-            r#"FOREIGN KEY ("author_id") REFERENCES "user" (id)"#,
+            // A person may be global, so a note's author is not tied to its tenant.
+            r#"FOREIGN KEY ("author_id") REFERENCES "human" (id)"#,
             r#"CREATE VIEW "principal_info" AS"#,
-            r#"FROM "device" t
+            r#"FROM "human" t
 UNION ALL
 SELECT"#,
         ] {
@@ -364,7 +362,7 @@ SELECT"#,
         assert!(lite.contains(r#"CREATE TABLE "device" (
   id BLOB PRIMARY KEY,"#), "{lite}");
 
-        let users = list_plan(&s, &q(r#"{"model":"User"}"#), &ctx(true), Dialect::Postgres).unwrap();
+        let users = list_plan(&s, &q(r#"{"model":"Human"}"#), &ctx(true), Dialect::Postgres).unwrap();
         assert!(users.sql.contains(r#"t."deleted_at" IS NULL"#), "{}", users.sql);
     }
 
@@ -374,12 +372,12 @@ SELECT"#,
         // A member holding no role: only the rules that name the caller apply.
         let mut caller = ctx(true);
         caller.roles.clear();
-        caller.caller = Caller { kind: "user".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) };
-        let me = list_plan(&s, &q(r#"{"model":"User"}"#), &caller, Dialect::Postgres).unwrap();
+        caller.caller = Caller { kind: "human".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) };
+        let me = list_plan(&s, &q(r#"{"model":"Human"}"#), &caller, Dialect::Postgres).unwrap();
         assert!(!me.sql.contains("1 = 0"), "{}", me.sql);
-        assert!(me.sql.contains("('user' = $2 AND t.id = $3)"), "a user reads itself: {}", me.sql);
+        assert!(me.sql.contains("('human' = $2 AND t.id = $3)"), "a person reads itself: {}", me.sql);
         let notes = list_plan(&s, &q(r#"{"model":"Note"}"#), &caller, Dialect::Postgres).unwrap();
-        assert!(notes.sql.contains(r#"('user' = $2 AND t."author_id" = $3)"#), "{}", notes.sql);
+        assert!(notes.sql.contains(r#"('human' = $2 AND t."author_id" = $3)"#), "{}", notes.sql);
     }
 
     #[test]
@@ -390,7 +388,11 @@ SELECT"#,
         };
         let codes = |ds: Vec<crate::Diagnostic>| ds.into_iter().map(|d| d.code).collect::<Vec<_>>();
         assert_eq!(codes(compile(r#"@login("password") entity Note { body: String };"#)), ["N0173"]);
-        assert_eq!(codes(compile(r#"@principal @login("pasword") entity User { email: String };"#)), ["N0172"]);
+        assert_eq!(codes(compile(r#"@principal @login("pasword") entity Sensor { serial: String };"#)), ["N0172"]);
+        // Neutron's `User` is not a caller on Atom.
+        assert_eq!(codes(compile(r#"entity User { email: String };"#)), ["N0174"]);
+        // Atom's tenants hold a name and an alias, nothing else.
+        assert_eq!(codes(compile(r#"@tenant entity Shop { name: String, plan: String, owner: Role };"#)), ["N0175"]);
     }
 
     #[test]
