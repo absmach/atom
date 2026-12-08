@@ -1312,6 +1312,11 @@ impl Resolver {
                     m.fields.insert(f.name.clone(), f);
                 }
             }
+            // A caller's name is its username: one per tenant, or among the
+            // global callers.
+            if let Some(f) = m.fields.get_mut("name").filter(|f| f.implicit) {
+                f.unique = true;
+            }
             m.soft_delete.get_or_insert_with(|| "deleted_at".into());
             // A caller may belong to the tenant; one without is global.
             if let Some(t) = &tenant {

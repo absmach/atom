@@ -385,16 +385,17 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 (Some(deleted), tc) => {
                     let scope = match tc {
                         Some(tc) if tc != &f.column && m.fields.values().any(|x| &x.column == tc && x.optional) => {
-                            format!("COALESCE({}, {}), ", ident(tc), no_tenant(d))
+                            format!(", COALESCE({}, {})", ident(tc), no_tenant(d))
                         }
-                        Some(tc) if tc != &f.column => format!("{}, ", ident(tc)),
+                        Some(tc) if tc != &f.column => format!(", {}", ident(tc)),
                         _ => String::new(),
                     };
                     let name = format!("{}_{}_live", m.table, f.column);
                     live_unique.push((
                         name.clone(),
                         format!(
-                            "CREATE UNIQUE INDEX {} ON {} ({scope}{col}) WHERE {} IS NULL;",
+                            // The value leads, so a lookup by it alone seeks.
+                            "CREATE UNIQUE INDEX {} ON {} ({col}{scope}) WHERE {} IS NULL;",
                             ident(&name),
                             ident(&m.table),
                             ident(deleted)
