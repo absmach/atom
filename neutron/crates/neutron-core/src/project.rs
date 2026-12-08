@@ -5,16 +5,19 @@
 //! schema/*.cedar        access policies (Cedar)
 //! access.props.cedar    properties to prove, as tagged Cedar policies (optional)
 //! access.tests.toml     fixtures and expected decisions (optional)
+//! neutron.toml          settings: `runtime = "atom"` compiles for Atom (optional)
 //! ```
 
 use crate::cases::{self, Suite};
 use crate::diag::Diagnostic;
-use crate::schema::{compile, Schema, Source};
+use crate::schema::{compile_for, Runtime, Schema, Source};
 use crate::verify::{parse_props, Props};
 use std::path::{Path, PathBuf};
 
 pub struct Project {
     pub root: PathBuf,
+    /// What the project is compiled for (`neutron.toml`).
+    pub runtime: Runtime,
     pub sources: Vec<Source>,
     pub schema: Option<Schema>,
     pub props: Props,
@@ -57,14 +60,44 @@ pub fn read_sources(dir: &Path) -> std::io::Result<Vec<Source>> {
         .collect()
 }
 
+/// The runtime `neutron.toml` names (`runtime = "atom"`); Neutron's own when
+/// there is no such file or it names none.
+pub fn runtime(dir: &Path) -> Result<Runtime, Diagnostic> {
+    let Ok(text) = std::fs::read_to_string(dir.join("neutron.toml")) else {
+        return Ok(Runtime::Neutron);
+    };
+    let bad = |msg: String| Diagnostic::new("N0004", msg).in_file("neutron.toml");
+    let settings: toml::Table = text.parse().map_err(|e| bad(format!("neutron.toml: {e}")))?;
+    match settings.get("runtime").map(|v| v.as_str()) {
+        None | Some(Some("neutron")) => Ok(Runtime::Neutron),
+        Some(Some("atom")) => Ok(Runtime::Atom),
+        _ => Err(bad("runtime is \"neutron\" or \"atom\"".into()).at("runtime")),
+    }
+}
+
 pub fn load(dir: &Path) -> std::io::Result<Project> {
     let sources = read_sources(dir)?;
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
-    Ok(load_from(
+    let runtime = match runtime(dir) {
+        Ok(r) => r,
+        Err(d) => {
+            return Ok(Project {
+                root: dir.to_path_buf(),
+                runtime: Runtime::Neutron,
+                sources,
+                schema: None,
+                props: Props::default(),
+                suite: None,
+                diagnostics: vec![d],
+            })
+        }
+    };
+    Ok(load_for(
         dir.to_path_buf(),
         sources,
         read("access.props.cedar"),
         read("access.tests.toml"),
+        runtime,
     ))
 }
 
@@ -74,12 +107,24 @@ pub fn load_from(
     props: Option<String>,
     tests: Option<String>,
 ) -> Project {
+    load_for(root, sources, props, tests, Runtime::Neutron)
+}
+
+/// [`load_from`] for a given runtime.
+pub fn load_for(
+    root: PathBuf,
+    sources: Vec<Source>,
+    props: Option<String>,
+    tests: Option<String>,
+    runtime: Runtime,
+) -> Project {
     if !sources.iter().any(|s| s.name.ends_with(".cedarschema")) {
         let d = Diagnostic::new("N0003", "no Cedar schema in this folder")
             .in_file(root.join("schema").display().to_string())
             .help("models go in schema/*.cedarschema and policies in schema/*.cedar");
         return Project {
             root,
+            runtime,
             sources,
             schema: None,
             props: Props::default(),
@@ -87,10 +132,11 @@ pub fn load_from(
             diagnostics: vec![d],
         };
     }
-    let compiled = compile(&sources);
+    let compiled = compile_for(&sources, runtime);
     let mut diagnostics = compiled.diagnostics;
     let mut p = Project {
         root,
+        runtime,
         sources,
         schema: None,
         props: Props::default(),
@@ -114,4 +160,34 @@ pub fn load_from(
     }
     p.diagnostics = diagnostics;
     p
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    use super::*;
+
+    fn project(files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("neutron-runtime-{}-{}", std::process::id(), files.len()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn neutron_toml_picks_the_runtime() {
+        let schema = ("schema/app.cedarschema", "@tenant entity Shop { name: String, member: Role };");
+        let atom = load(&project(&[schema, ("neutron.toml", "runtime = \"atom\"\n")])).unwrap();
+        assert_eq!(atom.runtime, Runtime::Atom);
+        let kinds: Vec<String> = atom.schema.unwrap().principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
+        assert_eq!(kinds, ["device", "human"], "Atom's callers");
+
+        let plain = load(&project(&[schema])).unwrap();
+        assert_eq!(plain.runtime, Runtime::Neutron);
+
+        let bad = load(&project(&[schema, ("neutron.toml", "runtime = \"mars\"\n"), ("x", "")])).unwrap();
+        assert_eq!(bad.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(), ["N0004"]);
+    }
 }
