@@ -14,7 +14,7 @@ async fn database_with_app_tables() -> Database {
     let db = crate::common::pool().await;
     let ddl = App::atom().expect("Atom's project compiles").ddl(db.kind());
     let script = format!(
-        "DROP VIEW IF EXISTS principal_info;\nDROP TABLE IF EXISTS \"user\";\nDROP TABLE IF EXISTS \"device\";\n{ddl}"
+        "DROP VIEW IF EXISTS entities;\nDROP VIEW IF EXISTS principal_info;\nDROP TABLE IF EXISTS \"human\";\nDROP TABLE IF EXISTS \"device\";\n{ddl}"
     );
     match &db {
         Database::Postgres(pool) => sqlx::raw_sql(&script).execute(pool).await.map(|_| ()),
@@ -38,8 +38,8 @@ async fn register(db: &Database, id: Uuid, kind: &str) {
 
 async fn insert_user(db: &Database, id: Uuid) -> Result<(), sqlx::Error> {
     query(
-        r#"INSERT INTO "user" (id, name) VALUES ($1, $2)"#,
-        r#"INSERT INTO "user" (id, name) VALUES ($1, $2)"#,
+        r#"INSERT INTO "human" (id, name) VALUES ($1, $2)"#,
+        r#"INSERT INTO "human" (id, name) VALUES ($1, $2)"#,
     )
     .bind(id)
     .bind("Ada")
@@ -54,7 +54,7 @@ async fn callers_live_in_their_own_tables_registered_in_principals() {
     let db = database_with_app_tables().await;
 
     let ada = Uuid::new_v4();
-    register(&db, ada, "user").await;
+    register(&db, ada, "human").await;
     insert_user(&db, ada).await.expect("a registered user");
 
     assert!(
@@ -65,7 +65,7 @@ async fn callers_live_in_their_own_tables_registered_in_principals() {
     register(&db, sensor, "device").await;
     assert!(
         insert_user(&db, sensor).await.is_err(),
-        "an id registered as a device cannot be a user"
+        "an id registered as a device cannot be a person"
     );
 
     let seen: String = query_scalar(
@@ -76,7 +76,7 @@ async fn callers_live_in_their_own_tables_registered_in_principals() {
     .fetch_one(&db)
     .await
     .expect("the user is among Atom's callers");
-    assert_eq!(seen, "user:active");
+    assert_eq!(seen, "human:active");
 
     query(
         "DELETE FROM principals WHERE id = $1",
@@ -87,8 +87,8 @@ async fn callers_live_in_their_own_tables_registered_in_principals() {
     .await
     .expect("delete the principal");
     let left: i64 = query_scalar(
-        r#"SELECT COUNT(*) FROM "user" WHERE id = $1"#,
-        r#"SELECT COUNT(*) FROM "user" WHERE id = $1"#,
+        r#"SELECT COUNT(*) FROM "human" WHERE id = $1"#,
+        r#"SELECT COUNT(*) FROM "human" WHERE id = $1"#,
     )
     .bind(ada)
     .fetch_one(&db)

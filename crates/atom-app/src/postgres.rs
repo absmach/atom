@@ -1,0 +1,97 @@
+//! Installing Atom's Neutron project on PostgreSQL.
+
+use sqlx::PgPool;
+
+/// What Atom reads callers through until every reader moves to the kind
+/// tables: `entities`, as a view over `principals`. Each column is the
+/// caller's own, from its kind's table, or from `legacy_entities` for what
+/// Neutron does not hold (alias, attributes, ...) and for kinds without a
+/// table yet. It selects from `principals` alone, so `FOR UPDATE` on it locks
+/// the caller's registry row.
+fn entities_view(kinds: &[KindTable<'_>]) -> String {
+    let legacy = |col: &str| format!("(SELECT l.{col} FROM legacy_entities l WHERE l.id = p.id)");
+    // The caller's own value from its kind's table, else the legacy one.
+    let own = |col: &str| {
+        let mut parts: Vec<String> = kinds
+            .iter()
+            .map(|k| {
+                let c = match (col, k.tenant_column) {
+                    ("tenant_id", Some(t)) => format!("k.\"{t}\""),
+                    ("tenant_id", None) => "NULL".into(),
+                    _ => format!("k.\"{col}\""),
+                };
+                format!("(SELECT {c} FROM \"{}\" k WHERE k.id = p.id)", k.table)
+            })
+            .collect();
+        parts.push(legacy(col));
+        format!("COALESCE({})", parts.join(", "))
+    };
+    // In `legacy_entities`' column order.
+    let columns = [
+        "p.id".to_string(),
+        "p.kind".to_string(),
+        format!("{} AS name", own("name")),
+        format!("{} AS tenant_id", own("tenant_id")),
+        format!("{} AS status", own("status")),
+        format!(
+            "COALESCE({}, '{{}}'::jsonb) AS attributes",
+            legacy("attributes")
+        ),
+        format!("{} AS profile_id", legacy("profile_id")),
+        format!("{} AS profile_version_id", legacy("profile_version_id")),
+        format!("{} AS created_at", own("created_at")),
+        format!("{} AS updated_at", legacy("updated_at")),
+        format!("{} AS deleted_at", own("deleted_at")),
+        format!("{} AS deleted_by", legacy("deleted_by")),
+        format!("{} AS alias", legacy("alias")),
+        format!("{} AS managed_by", own("managed_by")),
+        format!("{} AS external_id", legacy("external_id")),
+        format!("COALESCE({}, 1) AS revision", legacy("revision")),
+    ];
+    format!(
+        "CREATE OR REPLACE VIEW entities AS\nSELECT {}\nFROM principals p;\n",
+        columns.join(",\n       ")
+    )
+}
+
+/// One kind table to fill from `legacy_entities`.
+pub(crate) struct KindTable<'a> {
+    pub kind: &'a str,
+    pub table: &'a str,
+    pub tenant_column: Option<&'a str>,
+}
+
+/// Create the project's tables once, copy the callers `entities` held into
+/// them, and put the `entities` view in place. Returns whether it installed.
+pub(crate) async fn install(
+    pool: &PgPool,
+    ddl: &str,
+    kinds: &[KindTable<'_>],
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let installed: bool = sqlx::query_scalar("SELECT to_regclass('principal_info') IS NOT NULL")
+        .fetch_one(&mut *tx)
+        .await?;
+    if installed {
+        return Ok(false);
+    }
+    sqlx::raw_sql(ddl).execute(&mut *tx).await?;
+    for k in kinds {
+        let (tenant_col, tenant_val) = match k.tenant_column {
+            Some(c) => (format!(", \"{c}\""), ", tenant_id"),
+            None => (String::new(), ""),
+        };
+        let copy = format!(
+            r#"INSERT INTO "{}" (id, name, status, managed_by, created_at, deleted_at{tenant_col})
+               SELECT id, name, status, managed_by, created_at, deleted_at{tenant_val}
+               FROM legacy_entities WHERE kind = $1"#,
+            k.table
+        );
+        sqlx::query(&copy).bind(k.kind).execute(&mut *tx).await?;
+    }
+    sqlx::raw_sql(&entities_view(kinds))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
+}

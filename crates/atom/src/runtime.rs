@@ -34,6 +34,19 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     database.run_migrations().await?;
     tracing::info!("migrations applied");
 
+    // Spike (neutron-no-core): Atom's callers live in the tables of its
+    // Neutron project, installed after Atom's own migrations.
+    let app = atom_app::atom_project()
+        .map_err(|e| anyhow::anyhow!("Atom's Neutron project does not compile: {e}"))?;
+    match app.install(&pool).await {
+        Ok(true) => tracing::info!("Atom's Neutron project installed"),
+        Ok(false) => {}
+        Err(atom_app::InstallError::Unsupported) => {
+            tracing::warn!("Neutron apps run on PostgreSQL only; skipping Atom's Neutron project")
+        }
+        Err(e) => return Err(e.into()),
+    }
+
     certs::authority::key_provider::validate_startup(&pool, &cfg.pki_ca_keys).await?;
 
     if let Some(ref path) = cfg.pki_root_cert_path {

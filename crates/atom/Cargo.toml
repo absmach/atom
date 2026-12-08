@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 atom-api = { workspace = true }
+atom-app = { workspace = true }
 atom-broker = { workspace = true }
 atom-callout = { workspace = true }
 atom-core = { workspace = true }
@@ -87,5 +88,4 @@ storage-gcs = ["atom-storage/storage-gcs"]
 storage-azure = ["atom-storage/storage-azure"]
 
 [dev-dependencies]
-atom-app = { workspace = true }
 insta = { workspace = true }

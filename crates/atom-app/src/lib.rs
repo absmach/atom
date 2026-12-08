@@ -7,9 +7,11 @@
 //! binds and runs the plan as it is, so the SQL that runs is the SQL Neutron
 //! checked.
 
+mod postgres;
+
 use std::path::Path;
 
-use atom_core::db::DatabaseKind;
+use atom_core::db::{Database, DatabaseKind};
 use neutron_core::contract::{self, AccessContext, Plan};
 use neutron_core::list::ListQuery;
 use neutron_core::sql::{self, Dialect};
@@ -39,6 +41,20 @@ pub enum LoadError {
     Io(#[from] std::io::Error),
     #[error("the Neutron project does not compile: {}", summary(.0))]
     Invalid(Vec<Diagnostic>),
+}
+
+/// Atom's own project, compiled once.
+pub fn atom_project() -> Result<&'static App, &'static LoadError> {
+    static APP: std::sync::OnceLock<Result<App, LoadError>> = std::sync::OnceLock::new();
+    APP.get_or_init(App::atom).as_ref()
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum InstallError {
+    #[error("Neutron apps run on PostgreSQL only, for now")]
+    Unsupported,
+    #[error("install the Neutron project: {0}")]
+    Database(#[from] sqlx::Error),
 }
 
 fn summary(diagnostics: &[Diagnostic]) -> String {
@@ -80,6 +96,32 @@ impl App {
             Some(schema) => Ok(Self { schema }),
             None => Err(LoadError::Invalid(compiled.diagnostics)),
         }
+    }
+
+    /// Install the project on Atom's database at startup, after Atom's own
+    /// migrations: its tables, the callers Atom already had copied into
+    /// their kind's table, and the `entities` view Atom reads them through.
+    /// Does nothing once installed. PostgreSQL only, for now.
+    pub async fn install(&self, db: &Database) -> Result<bool, InstallError> {
+        if db.kind() != DatabaseKind::Postgres {
+            return Err(InstallError::Unsupported);
+        }
+        let kinds: Vec<postgres::KindTable> = self
+            .schema
+            .principal_models()
+            .filter(|m| !m.external)
+            .filter_map(|m| {
+                Some(postgres::KindTable {
+                    kind: m.principal.as_ref()?.as_str(),
+                    table: &m.table,
+                    tenant_column: self
+                        .schema
+                        .tenant_field(m)
+                        .map(|f| m.fields[f].column.as_str()),
+                })
+            })
+            .collect();
+        Ok(postgres::install(db.as_postgres(), &self.ddl(DatabaseKind::Postgres), &kinds).await?)
     }
 
     /// The tables the project's models need, and the view of its callers, as
@@ -127,7 +169,7 @@ mod tests {
     fn ctx() -> AccessContext {
         AccessContext {
             caller: Caller {
-                kind: "user".into(),
+                kind: "human".into(),
                 id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()),
             },
             tenant: Some(Value::Text("7d2f5b0c-9a41-4c3e-8f6d-2b1e0a9c8d7f".into())),
@@ -142,7 +184,7 @@ mod tests {
     fn plans_follow_the_database_atom_runs_on() {
         let app = app();
         let q: ListQuery =
-            serde_json::from_value(serde_json::json!({ "model": "User" })).expect("list query");
+            serde_json::from_value(serde_json::json!({ "model": "Human" })).expect("list query");
         let pg = app
             .list_plan(&q, &ctx(), DatabaseKind::Postgres)
             .expect("postgres plan");
@@ -167,7 +209,7 @@ mod tests {
             .iter()
             .map(|k| k.as_str().to_string())
             .collect();
-        assert_eq!(kinds, ["device", "user"]);
+        assert_eq!(kinds, ["device", "human"]);
         let ddl = app.ddl(DatabaseKind::Postgres);
         assert!(
             ddl.contains(r#"REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#),

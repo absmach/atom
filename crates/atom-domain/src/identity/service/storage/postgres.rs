@@ -67,21 +67,36 @@ pub(super) async fn record_login_attempt(
     .map(|r| r.rows_affected())
 }
 
+/// Spike (neutron-no-core): a caller is registered in `principals` and kept
+/// in its kind's table, which Atom's Neutron project generates; `entities` is
+/// a view over those. Neutron holds no free-form attributes, so they are not
+/// kept.
 pub(super) async fn insert_signup_entity(
     conn: &mut sqlx::PgConnection,
     entity_id: Uuid,
     kind: EntityKind,
     name: &str,
-    attributes: &Value,
+    _attributes: &Value,
 ) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO entities (id, kind, name, tenant_id, attributes)
-           VALUES ($1, $2, $3, NULL, $4)"#,
-    )
+    let table = match kind {
+        EntityKind::Human => "human",
+        EntityKind::Device => "device",
+        other => {
+            return Err(sqlx::Error::Protocol(format!(
+                "no Neutron model holds callers of kind {other:?} yet"
+            )))
+        }
+    };
+    sqlx::query("INSERT INTO principals (id, kind) VALUES ($1, $2)")
+        .bind(entity_id)
+        .bind(table)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(&format!(
+        r#"INSERT INTO "{table}" (id, name) VALUES ($1, $2)"#
+    ))
     .bind(entity_id)
-    .bind(kind)
     .bind(name)
-    .bind(attributes)
     .execute(&mut *conn)
     .await
     .map(|r| r.rows_affected())

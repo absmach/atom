@@ -15,7 +15,7 @@ entity Tenant {
 // People: they sign in with a password or an identity provider. A user with
 // no tenant is global and joins tenants as a member.
 @principal @login("password, oauth")
-entity User in [Tenant] {
+entity Human in [Tenant] {
   tenant?: Tenant,
 };
 
