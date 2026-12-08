@@ -377,7 +377,7 @@ mod tests {
             r#""name" TEXT NOT NULL"#,
             r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended'))"#,
             r#""deleted_at" TIMESTAMPTZ"#,
-            r#"FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id)"#,
+            r#"FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE"#,
             // A person may be global, so a note's author is not tied to its tenant.
             r#"FOREIGN KEY ("author_id") REFERENCES "human" (id)"#,
             r#"CREATE VIEW "principal_info" AS"#,

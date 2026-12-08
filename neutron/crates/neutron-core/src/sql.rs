@@ -333,9 +333,12 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                         ident(&tm.table),
                         ident(&ttc)
                     )),
+                    // On Atom a tenant takes what it holds with it when it
+                    // is purged.
                     _ => cons.push(format!(
-                        "FOREIGN KEY ({col}) REFERENCES {} (id)",
-                        ident(&tm.table)
+                        "FOREIGN KEY ({col}) REFERENCES {} (id){}",
+                        ident(&tm.table),
+                        if atom && tm.scope == Scope::TenantRoot { " ON DELETE CASCADE" } else { "" }
                     )),
                 }
             }
