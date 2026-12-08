@@ -4957,6 +4957,7 @@ dependencies = [
  "neutron-z3",
  "notify 8.2.2",
  "postgres",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

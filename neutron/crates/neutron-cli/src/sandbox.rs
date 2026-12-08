@@ -300,6 +300,7 @@ impl Sandbox {
     /// A sandbox whose tables come from `ddl`, such as the migration files.
     pub fn with_tables(ddl: &str) -> Result<Sandbox> {
         let conn = Connection::open_in_memory()?;
+        add_regexp(&conn)?;
         conn.execute_batch(ddl).context("creating tables")?;
         Ok(Sandbox { conn })
     }
@@ -469,9 +470,36 @@ fn placeholder(ty: &FieldType, id: i64) -> V {
     }
 }
 
+/// `regexp(pattern, text)`, which SQLite's `REGEXP` calls: the generated
+/// tables check `@pattern` fields with it. NULL text matches, as a CHECK on
+/// NULL does.
+pub(crate) fn add_regexp(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    conn.create_scalar_function(
+        "regexp",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let pattern: String = ctx.get(0)?;
+            let text: Option<String> = ctx.get(1)?;
+            let re = regex::Regex::new(&pattern)
+                .map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))?;
+            Ok(text.map(|t| re.is_match(&t)))
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sqlite_checks_patterns() {
+        let sb = Sandbox::with_tables(r#"CREATE TABLE shop (slug TEXT CHECK (slug REGEXP '^[a-z-]+$'));"#).unwrap();
+        assert!(sb.conn.execute("INSERT INTO shop VALUES ('studio-mia')", []).is_ok());
+        assert!(sb.conn.execute("INSERT INTO shop VALUES (NULL)", []).is_ok(), "NULL passes, as in a CHECK");
+        assert!(sb.conn.execute("INSERT INTO shop VALUES ('Studio Mia')", []).is_err());
+    }
 
     /// The projects example with Project and Task materialized.
     fn materialized() -> (Schema, Suite) {

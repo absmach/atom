@@ -257,6 +257,15 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 if let Some((lo, hi)) = f.length {
                     c.push_str(&format!(" CHECK (length({col}) BETWEEN {lo} AND {hi})"));
                 }
+                // SQLite has no regular expressions of its own: the runtime
+                // registers `regexp()`, which `REGEXP` calls.
+                if let Some(p) = &f.pattern {
+                    let op = match d {
+                        Dialect::Postgres => "~",
+                        Dialect::Sqlite => "REGEXP",
+                    };
+                    c.push_str(&format!(" CHECK ({col} {op} {})", text(p)));
+                }
                 cols.push((name, c));
             }
             FieldType::Enum { values, .. } => {

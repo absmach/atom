@@ -141,6 +141,8 @@ pub struct Field {
     pub unique: bool,
     pub default: Option<Lit>,
     pub length: Option<(u32, u32)>,
+    /// `@pattern("^[a-z0-9-]+$")`: a regular expression the text must match.
+    pub pattern: Option<String>,
     /// Added by the compiler (tenant columns, join model references).
     pub implicit: bool,
 }
@@ -777,6 +779,7 @@ impl Resolver {
             unique: false,
             default: None,
             length: None,
+            pattern: None,
             implicit: false,
         };
         match v {
@@ -821,6 +824,13 @@ impl Resolver {
                             }
                         }
                         "default" => field.default = toml_lit(val),
+                        "pattern" => match val.as_str() {
+                            Some(p) if !p.is_empty() && !p.contains('\'') => field.pattern = Some(p.to_string()),
+                            _ => self.diags.push(
+                                err("N0128", "pattern is a regular expression, without quotes")
+                                    .at(format!("{path}.pattern")),
+                            ),
+                        },
                         "length" => match val.as_array().map(|a| a.as_slice()) {
                             Some([Value::Integer(lo), Value::Integer(hi)]) if lo <= hi => {
                                 field.length = Some((*lo as u32, *hi as u32));
@@ -1183,6 +1193,7 @@ impl Resolver {
                             unique: false,
                             default: None,
                             length: None,
+                            pattern: None,
                             implicit: true,
                         },
                     );
@@ -1253,6 +1264,7 @@ impl Resolver {
                         unique: false,
                         default,
                         length: None,
+                        pattern: None,
                         implicit: true,
                     },
                 );
@@ -1272,6 +1284,7 @@ impl Resolver {
                             unique: false,
                             default: None,
                             length: None,
+                            pattern: None,
                             implicit: true,
                         },
                     );
@@ -1371,6 +1384,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
                 unique: false,
                 default: None,
                 length: None,
+                pattern: None,
                 implicit: true,
             },
         );

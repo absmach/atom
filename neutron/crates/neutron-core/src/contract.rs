@@ -412,6 +412,19 @@ SELECT"#,
     }
 
     #[test]
+    fn a_pattern_is_checked_by_the_database() {
+        let sources = [crate::Source {
+            name: "schema/app.cedarschema".into(),
+            text: r#"entity Shop { @pattern("^[a-z0-9-]+$") slug: String };"#.into(),
+        }];
+        let s = crate::compile(&sources).schema.unwrap();
+        let pg = crate::sql::ddl(&s, Dialect::Postgres);
+        assert!(pg.contains(r#"CHECK ("slug" ~ '^[a-z0-9-]+$')"#), "{pg}");
+        let lite = crate::sql::ddl(&s, Dialect::Sqlite);
+        assert!(lite.contains(r#"CHECK ("slug" REGEXP '^[a-z0-9-]+$')"#), "{lite}");
+    }
+
+    #[test]
     fn refuses_what_it_cannot_honour() {
         let s = schema();
         let mut scoped = ctx(true);

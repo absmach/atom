@@ -135,7 +135,11 @@ enum Scratch {
 impl Scratch {
     fn new(d: Dialect) -> Result<Scratch> {
         Ok(match d {
-            Dialect::Sqlite => Scratch::Sqlite(rusqlite::Connection::open_in_memory()?),
+            Dialect::Sqlite => {
+                let conn = rusqlite::Connection::open_in_memory()?;
+                crate::sandbox::add_regexp(&conn)?;
+                Scratch::Sqlite(conn)
+            }
             Dialect::Postgres => {
                 let mut c = crate::pg::connect(&crate::pg::local_url()?)?;
                 let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
