@@ -274,7 +274,7 @@ struct DeniedContext {
 
 enum DecisionContext {
     Ready(Box<ReadyContext>),
-    Denied(DeniedContext),
+    Denied(Box<DeniedContext>),
 }
 
 fn denied(
@@ -282,11 +282,11 @@ fn denied(
     subject: Option<ExplainSubject>,
     resource: Option<ResourceSummary>,
 ) -> DecisionContext {
-    DecisionContext::Denied(DeniedContext {
+    DecisionContext::Denied(Box::new(DeniedContext {
         response,
         subject,
         resource,
-    })
+    }))
 }
 
 /// Shared context loader for `evaluate` and `explain`: resolves the subject, the

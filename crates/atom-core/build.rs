@@ -1,6 +1,9 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-env-changed=ATOM_BUILD_VERSION");
     println!("cargo:rerun-if-env-changed=ATOM_BUILD_REVISION");
+    // `sqlx::migrate!` embeds the migrations at compile time; without this a
+    // new migration is left out until something else rebuilds the crate.
+    println!("cargo:rerun-if-changed=../../migrations");
 
     let version = build_value("ATOM_BUILD_VERSION", env!("CARGO_PKG_VERSION"))?;
     let revision = build_value("ATOM_BUILD_REVISION", "unknown")?;
