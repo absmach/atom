@@ -1298,6 +1298,20 @@ impl Resolver {
                     },
                 );
             }
+            // A slug the caller is known by, and the id another system gives
+            // it (a device's serial): each unique among the live callers of a
+            // tenant, or of the global ones.
+            let mut alias = implicit_field("alias", FieldType::Scalar { scalar: Scalar::Text }, true);
+            alias.unique = true;
+            alias.pattern = Some(TENANT_ALIAS.into());
+            let mut external_id = implicit_field("external_id", FieldType::Scalar { scalar: Scalar::Text }, true);
+            external_id.unique = true;
+            external_id.length = Some((1, 255));
+            for f in [alias, external_id] {
+                if !m.fields.contains_key(&f.name) {
+                    m.fields.insert(f.name.clone(), f);
+                }
+            }
             m.soft_delete.get_or_insert_with(|| "deleted_at".into());
             // A caller may belong to the tenant; one without is global.
             if let Some(t) = &tenant {

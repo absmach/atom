@@ -262,6 +262,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         Scope::Tenant { field } => Some(m.fields[field].column.clone()),
         _ => None,
     };
+    let mut live_unique: Vec<(String, String)> = Vec::new();
     for f in m.fields.values() {
         let null = if f.optional { "" } else { " NOT NULL" };
         let col = ident(&f.column);
@@ -378,8 +379,29 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             FieldType::Many { .. } => {}
         }
         if f.unique {
-            match &tenant_col {
-                Some(tc) if tc != &f.column => cons.push(format!("UNIQUE ({}, {col})", ident(tc))),
+            match (&m.soft_delete, &tenant_col) {
+                // Unique among the live rows only: a deleted row frees the
+                // value. A row with no tenant counts in a scope of its own.
+                (Some(deleted), tc) => {
+                    let scope = match tc {
+                        Some(tc) if tc != &f.column && m.fields.values().any(|x| &x.column == tc && x.optional) => {
+                            format!("COALESCE({}, {}), ", ident(tc), no_tenant(d))
+                        }
+                        Some(tc) if tc != &f.column => format!("{}, ", ident(tc)),
+                        _ => String::new(),
+                    };
+                    let name = format!("{}_{}_live", m.table, f.column);
+                    live_unique.push((
+                        name.clone(),
+                        format!(
+                            "CREATE UNIQUE INDEX {} ON {} ({scope}{col}) WHERE {} IS NULL;",
+                            ident(&name),
+                            ident(&m.table),
+                            ident(deleted)
+                        ),
+                    ));
+                }
+                (None, Some(tc)) if tc != &f.column => cons.push(format!("UNIQUE ({}, {col})", ident(tc))),
                 _ => cons.push(format!("UNIQUE ({col})")),
             }
         }
@@ -394,7 +416,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         };
         cols.push((c.clone(), format!("{} {ty}", ident(c))));
     }
-    let indexes = m
+    let mut indexes: Vec<(String, String)> = m
         .indexes
         .iter()
         .enumerate()
@@ -414,11 +436,21 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             (name, sql)
         })
         .collect();
+    indexes.extend(live_unique);
     Table {
         name: m.table.clone(),
         columns: cols,
         constraints: cons,
         indexes,
+    }
+}
+
+/// The tenant of a row that has none, so such rows share a scope in a unique
+/// index instead of each being distinct.
+fn no_tenant(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Postgres => "'00000000-0000-0000-0000-000000000000'::uuid",
+        Dialect::Sqlite => "x'00000000000000000000000000000000'",
     }
 }
 

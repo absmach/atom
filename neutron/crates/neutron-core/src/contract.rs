@@ -365,6 +365,9 @@ mod tests {
             r#""alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"#,
             r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'frozen', 'deleted'))"#,
             r#""managed_by" TEXT"#,
+            // Unique among the live rows; a global caller counts as its own tenant.
+            r#"CREATE UNIQUE INDEX "tenants_alias_live" ON "tenants" ("alias") WHERE "deleted_at" IS NULL;"#,
+            r#"CREATE UNIQUE INDEX "human_external_id_live" ON "human" (COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid), "external_id") WHERE "deleted_at" IS NULL;"#,
             r#""updated_at" TIMESTAMPTZ"#,
             r#"CREATE TABLE "tenant_memberships" ("#,
             r#""roles" TEXT[] NOT NULL DEFAULT '{}'"#,
