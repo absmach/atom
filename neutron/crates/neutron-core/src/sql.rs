@@ -246,9 +246,17 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 .into(),
         );
     }
-    // Atom's callers, tenants and memberships record when they were made.
+    // Atom's callers, tenants and memberships record when they were made,
+    // and a tenant when it last changed.
     if atom && (m.principal.is_some() || m.membership || m.scope == Scope::TenantRoot) {
         cols.push(("created_at".into(), format!("\"created_at\" {}", atom_now(d))));
+    }
+    if atom && m.scope == Scope::TenantRoot {
+        let ty = match d {
+            Dialect::Postgres => "TIMESTAMPTZ",
+            Dialect::Sqlite => "TEXT",
+        };
+        cols.push(("updated_at".into(), format!("\"updated_at\" {ty}")));
     }
     let tenant_col = match &m.scope {
         Scope::Tenant { field } => Some(m.fields[field].column.clone()),

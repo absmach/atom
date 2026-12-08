@@ -1242,7 +1242,9 @@ impl Resolver {
                 false,
             );
             status.default = Some(Lit::Str("active".into()));
-            for f in [alias, status] {
+            let name = implicit_field("name", FieldType::Scalar { scalar: Scalar::Text }, false);
+            let managed_by = implicit_field("managed_by", FieldType::Scalar { scalar: Scalar::Text }, true);
+            for f in [name, alias, status, managed_by] {
                 if !tm.fields.contains_key(&f.name) {
                     tm.fields.insert(f.name.clone(), f);
                 }

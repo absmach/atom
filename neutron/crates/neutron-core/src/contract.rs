@@ -364,6 +364,8 @@ mod tests {
             r#"CREATE TABLE "tenants" ("#,
             r#""alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"#,
             r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'frozen', 'deleted'))"#,
+            r#""managed_by" TEXT"#,
+            r#""updated_at" TIMESTAMPTZ"#,
             r#"CREATE TABLE "tenant_memberships" ("#,
             r#""roles" TEXT[] NOT NULL DEFAULT '{}'"#,
             r#"FOREIGN KEY ("principal_id", "principal_kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
@@ -420,6 +422,10 @@ SELECT"#,
         assert_eq!(codes(compile(r#"entity User { email: String };"#)), ["N0174"]);
         // A tenant may hold what the app needs; Atom adds its alias and status.
         assert!(compile(r#"@tenant entity Shop { name: String, plan: String, owner: Role };"#).is_empty());
+        // Atom names its tenants, whether the app's tenant says so or not.
+        let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: "@tenant entity Shop { member: Role };".into() }];
+        let s = crate::schema::compile_for(&sources, crate::Runtime::Atom).schema.unwrap();
+        assert!(s.models["Shop"].fields["name"].implicit);
     }
 
     #[test]
