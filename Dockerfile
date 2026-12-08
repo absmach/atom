@@ -17,8 +17,13 @@ COPY Cargo.toml Cargo.lock ./
 COPY proto proto
 COPY crates/atom-proto crates/atom-proto
 COPY crates/atom-core/Cargo.toml crates/atom-core/
+COPY crates/atom-storage/Cargo.toml crates/atom-storage/
+COPY crates/atom-callout/Cargo.toml crates/atom-callout/
+COPY crates/atom-platform/Cargo.toml crates/atom-platform/
 COPY crates/atom/Cargo.toml crates/atom/
-RUN mkdir crates/atom-core/src && touch crates/atom-core/src/lib.rs \
+RUN for lib in atom-core atom-storage atom-callout atom-platform; do \
+        mkdir crates/$lib/src && touch crates/$lib/src/lib.rs; \
+    done \
     && mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs
 
 FROM base AS deps-release
@@ -47,7 +52,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch crates/atom/src/main.rs crates/atom-core/src/lib.rs \
+    touch crates/atom/src/main.rs crates/atom-*/src/lib.rs \
     && cargo build --release \
     && cp target/release/atom /usr/local/bin/atom
 
@@ -60,7 +65,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch crates/atom/src/main.rs crates/atom-core/src/lib.rs \
+    touch crates/atom/src/main.rs crates/atom-*/src/lib.rs \
     && cargo build \
     && cp target/debug/atom /usr/local/bin/atom
 

@@ -215,7 +215,7 @@ pub async fn commit_with_audit(
 /// Enqueues a domain event outbox row inside an existing DB transaction for
 /// non-audited operations (e.g. create mutations), keeping the mutation and outbox
 /// event strictly atomic.
-pub(crate) async fn observe_in_tx(
+pub async fn observe_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     meta: &AuditMeta<'_>,
@@ -283,7 +283,7 @@ pub(crate) async fn commit_observed_with_cache<T>(
 /// transaction-local repository function, then releases every cache barrier
 /// and emits the success log. Multi-category cache mutations use this helper
 /// instead of coordinating those steps in a resolver or service.
-pub(crate) async fn commit_observed_with_cache_groups<T>(
+pub async fn commit_observed_with_cache_groups<T>(
     tx: DbTransaction<'_>,
     cache: &crate::cache::CacheClient,
     leases: Vec<crate::cache::CacheLease>,
@@ -302,7 +302,7 @@ pub(crate) async fn commit_observed_with_cache_groups<T>(
 /// Completes a cache-aware mutation that also has a compliance audit event.
 /// The repository has already enqueued the observation in `tx`; this helper
 /// owns the remaining commit, audit write, and barrier release as one unit.
-pub(crate) async fn commit_observed_with_cache_and_audit<T>(
+pub async fn commit_observed_with_cache_and_audit<T>(
     pool: &Database,
     tx: DbTransaction<'_>,
     cache: &crate::cache::CacheClient,
@@ -333,7 +333,7 @@ pub(crate) async fn commit_observed_with_cache_and_audit<T>(
 
 /// Emits an audit log tracing line for a successful non-audited operation (observe path)
 /// after its database transaction has successfully committed.
-pub(crate) fn log_observe_allow(meta: &AuditMeta<'_>, details: &Value) {
+pub fn log_observe_allow(meta: &AuditMeta<'_>, details: &Value) {
     let event = AuditEvent {
         actor_entity_id: meta.actor_entity_id,
         tenant_id: meta.tenant_id,

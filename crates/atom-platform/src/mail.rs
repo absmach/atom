@@ -141,13 +141,22 @@ fn build_message(
 /// Checks the operator override directory first, then falls back to the
 /// built-in default shipped at `DEFAULT_TEMPLATES_DIR`.
 async fn read_template(cfg: &Config, template: EmailTemplate) -> Result<String, AppError> {
+    read_template_in(cfg, template, Path::new(DEFAULT_TEMPLATES_DIR)).await
+}
+
+/// [`read_template`] with the built-in templates in `default_dir`.
+async fn read_template_in(
+    cfg: &Config,
+    template: EmailTemplate,
+    default_dir: &Path,
+) -> Result<String, AppError> {
     if let Some(dir) = &cfg.email_templates_dir {
         let override_path = Path::new(dir).join(template.file_name());
         if let Ok(contents) = tokio::fs::read_to_string(&override_path).await {
             return Ok(contents);
         }
     }
-    let default_path: PathBuf = Path::new(DEFAULT_TEMPLATES_DIR).join(template.file_name());
+    let default_path: PathBuf = default_dir.join(template.file_name());
     tokio::fs::read_to_string(&default_path).await.map_err(|e| {
         AppError::Internal(anyhow::anyhow!(
             "read email template {}: {e}",
@@ -316,7 +325,11 @@ mod tests {
     #[tokio::test]
     async fn falls_back_to_default_template_when_no_override_dir_is_set() {
         let cfg = Config::for_tests();
-        let raw = read_template(&cfg, EmailTemplate::Verification)
+        // Tests run in the crate's directory; the templates are at the root.
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(DEFAULT_TEMPLATES_DIR);
+        let raw = read_template_in(&cfg, EmailTemplate::Verification, &shipped)
             .await
             .expect("default template");
         let parsed = parse_template(&raw).expect("parse");

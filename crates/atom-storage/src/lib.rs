@@ -28,7 +28,7 @@ use chrono::{DateTime, Utc};
 use futures_util::stream::BoxStream;
 use uuid::Uuid;
 
-use crate::{config::StorageConfig, error::AppError};
+use atom_core::{config::StorageConfig, error::AppError};
 
 pub mod conformance;
 pub mod memory;

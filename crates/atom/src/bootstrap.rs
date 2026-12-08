@@ -2968,8 +2968,9 @@ resources:
 
     #[test]
     fn example_and_unknown_field_policy_match_the_v1_schema() {
-        let schema: Value = serde_json::from_str(include_str!("../../../api/v1/bootstrap.schema.json"))
-            .expect("committed bootstrap schema");
+        let schema: Value =
+            serde_json::from_str(include_str!("../../../api/v1/bootstrap.schema.json"))
+                .expect("committed bootstrap schema");
         let compiled = jsonschema::JSONSchema::compile(&schema).expect("compile bootstrap schema");
 
         let example_yaml = include_str!("../../../config/examples/bootstrap.yaml");

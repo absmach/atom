@@ -9,14 +9,14 @@ use crate::rate_limit::aggregate_ip;
 /// Counts active connections by source address, grouping IPv6 sources by the
 /// configured prefix. The returned permit releases its slot on drop.
 #[derive(Clone)]
-pub(crate) struct PerIpConnectionLimiter {
+pub struct PerIpConnectionLimiter {
     max_connections_per_ip: usize,
     ipv6_prefix_len: u8,
     active: Arc<Mutex<HashMap<IpAddr, usize>>>,
 }
 
 impl PerIpConnectionLimiter {
-    pub(crate) fn new(max_connections_per_ip: usize, ipv6_prefix_len: u8) -> Self {
+    pub fn new(max_connections_per_ip: usize, ipv6_prefix_len: u8) -> Self {
         Self {
             max_connections_per_ip,
             ipv6_prefix_len,
@@ -24,7 +24,7 @@ impl PerIpConnectionLimiter {
         }
     }
 
-    pub(crate) fn try_acquire(&self, ip: IpAddr) -> Option<PerIpConnectionPermit> {
+    pub fn try_acquire(&self, ip: IpAddr) -> Option<PerIpConnectionPermit> {
         let ip = aggregate_ip(ip, self.ipv6_prefix_len);
         let mut active = self
             .active
@@ -56,7 +56,7 @@ impl PerIpConnectionLimiter {
     }
 }
 
-pub(crate) struct PerIpConnectionPermit {
+pub struct PerIpConnectionPermit {
     limiter: PerIpConnectionLimiter,
     ip: IpAddr,
 }

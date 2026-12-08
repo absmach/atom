@@ -1466,8 +1466,9 @@ mod tests {
     fn jwt_header_and_claim_serialization_match_the_v1_contract() {
         use std::collections::BTreeSet;
 
-        let contract: Value = serde_json::from_str(include_str!("../../../api/v1/jwt-contract.json"))
-            .expect("valid JWT v1 contract");
+        let contract: Value =
+            serde_json::from_str(include_str!("../../../api/v1/jwt-contract.json"))
+                .expect("valid JWT v1 contract");
         let header = Header {
             alg: Algorithm::ES256,
             kid: Some("v1-signing-key".to_string()),

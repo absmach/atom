@@ -275,7 +275,7 @@ impl CalloutsConfig {
     /// Load `callouts.yaml` from disk, apply env overrides, then build.
     /// `None` when `ATOM_CALLOUTS_ENABLED=false` or the file is missing/unset.
     pub async fn load_from_env() -> Result<Self> {
-        if !crate::config::env_bool_default("ATOM_CALLOUTS_ENABLED", true)? {
+        if !atom_core::config::env_bool_default("ATOM_CALLOUTS_ENABLED", true)? {
             tracing::info!("callouts disabled (ATOM_CALLOUTS_ENABLED=false)");
             return Ok(Self::empty());
         }

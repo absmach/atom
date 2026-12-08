@@ -4,7 +4,7 @@
 # Native driver calls belong to private domain adapters or shared DB infrastructure.
 # There is no generic query API or runtime translator. The schema checks below
 # also require paired forward migrations and matching tables/views/indexes.
-# Storage SDK access is restricted to the BlobStore adapter in crates/atom/src/storage/.
+# Storage SDK access is restricted to the BlobStore adapter in crates/atom-storage/src/.
 set -euo pipefail
 
 status=0
@@ -128,7 +128,7 @@ fi
 # --- 3. no storage SDK outside its adapter ----------------------------------
 storage_violations="$(
   grep -rnE '(^|[^A-Za-z0-9_])object_store::|\bextern crate object_store\b' crates/*/src --include='*.rs' \
-  | grep -v '^crates/atom/src/storage/object_store_adapter\.rs:' \
+  | grep -v '^crates/atom-storage/src/object_store_adapter\.rs:' \
   || true
 )"
 if [[ -n "${storage_violations}" ]]; then

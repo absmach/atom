@@ -10,8 +10,11 @@ license = "Apache-2.0"
 # Every crate takes its dependencies from here, so versions and base
 # features are set once; a crate adds `optional` or extra features itself.
 [workspace.dependencies]
+atom-callout = { path = "crates/atom-callout" }
 atom-core = { path = "crates/atom-core" }
+atom-platform = { path = "crates/atom-platform" }
 atom-proto = { path = "crates/atom-proto" }
+atom-storage = { path = "crates/atom-storage" }
 axum = { version = "0.7", features = ["json", "macros"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "server-auto", "service", "tokio"] }

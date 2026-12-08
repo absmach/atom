@@ -195,7 +195,7 @@ fn proto_to_response(resp: proto::CalloutServiceCheckResponse) -> CalloutRespons
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::callout::envelope::Actor;
+    use crate::envelope::Actor;
 
     #[test]
     fn value_to_struct_round_trips_object() {

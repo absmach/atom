@@ -4,7 +4,6 @@
 //! every test creates its own database file — so they run in the default
 //! `cargo test`.
 
-
 use std::path::{Path, PathBuf};
 
 use atom::{

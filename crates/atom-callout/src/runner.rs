@@ -136,7 +136,7 @@ impl CalloutService {
             let elapsed = start.elapsed();
             match result {
                 Ok(Ok(resp)) => {
-                    crate::metrics::record_callout(
+                    atom_core::metrics::record_callout(
                         &op.name,
                         ep_id.as_str(),
                         transport_label(&ep_cfg.transport),
@@ -158,7 +158,7 @@ impl CalloutService {
                     }
                 }
                 Ok(Err(e)) => {
-                    crate::metrics::record_callout(
+                    atom_core::metrics::record_callout(
                         &op.name,
                         ep_id.as_str(),
                         transport_label(&ep_cfg.transport),
@@ -181,7 +181,7 @@ impl CalloutService {
                     }
                 }
                 Err(_) => {
-                    crate::metrics::record_callout(
+                    atom_core::metrics::record_callout(
                         &op.name,
                         ep_id.as_str(),
                         transport_label(&ep_cfg.transport),

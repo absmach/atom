@@ -425,8 +425,11 @@ dependencies = [
  "async-graphql-axum",
  "async-graphql-value",
  "async-trait",
+ "atom-callout",
  "atom-core",
+ "atom-platform",
  "atom-proto",
+ "atom-storage",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -434,7 +437,6 @@ dependencies = [
  "cms",
  "const-oid",
  "cryptoki",
- "deadpool-redis",
  "der",
  "dotenvy",
  "futures-util",
@@ -442,19 +444,11 @@ dependencies = [
  "hyper",
  "hyper-util",
  "insta",
- "ipnet",
  "jsonschema",
  "jsonwebtoken",
  "lapin",
- "lettre",
- "libsqlite3-sys",
- "md-5",
- "minijinja",
- "object_store",
  "openidconnect",
  "p256",
- "prost",
- "prost-types",
  "rand 0.8.6",
  "rcgen",
  "redis",
@@ -491,6 +485,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "atom-callout"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "atom-core",
+ "atom-proto",
+ "chrono",
+ "prost-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tokio",
+ "tonic",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "atom-core"
 version = "1.0.0"
 dependencies = [
@@ -523,6 +537,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "atom-platform"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "atom-callout",
+ "atom-core",
+ "atom-storage",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "deadpool-redis",
+ "hyper-util",
+ "ipnet",
+ "jsonschema",
+ "lapin",
+ "lettre",
+ "minijinja",
+ "p256",
+ "rand 0.8.6",
+ "redis",
+ "reqwest",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 1.0.69",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "atom-proto"
 version = "1.0.0"
 dependencies = [
@@ -530,6 +579,24 @@ dependencies = [
  "prost-types",
  "tonic",
  "tonic-build",
+]
+
+[[package]]
+name = "atom-storage"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "atom-core",
+ "bytes",
+ "chrono",
+ "futures-util",
+ "object_store",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]

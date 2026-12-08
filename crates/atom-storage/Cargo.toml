@@ -1,0 +1,27 @@
+[package]
+name = "atom-storage"
+description = "Atom file storage: the BlobStore interface and its adapters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+atom-core = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+futures-util = { workspace = true }
+object_store = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[features]
+# Adapters; see `src/lib.rs`. Without them only the in-memory store exists.
+storage-object-store = ["dep:object_store", "object_store/fs"]
+storage-s3 = ["storage-object-store", "object_store/aws"]
+storage-gcs = ["storage-object-store", "object_store/gcp"]
+storage-azure = ["storage-object-store", "object_store/azure"]

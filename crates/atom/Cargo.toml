@@ -10,8 +10,11 @@ name = "atom"
 path = "src/main.rs"
 
 [dependencies]
+atom-callout = { workspace = true }
 atom-core = { workspace = true }
+atom-platform = { workspace = true }
 atom-proto = { workspace = true }
+atom-storage = { workspace = true }
 axum = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
@@ -20,8 +23,6 @@ async-graphql-value = { workspace = true }
 async-graphql-axum = { workspace = true }
 async-trait = { workspace = true }
 regex = { workspace = true }
-libsqlite3-sys = { workspace = true }
-md-5 = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 sqlx = { workspace = true }
@@ -48,15 +49,10 @@ anyhow = { workspace = true }
 dotenvy = { workspace = true }
 rand = { workspace = true }
 hex = { workspace = true }
-ipnet = { workspace = true }
 p256 = { workspace = true }
 base64 = { workspace = true }
 tonic = { workspace = true }
 tonic-health = { workspace = true }
-prost = { workspace = true }
-prost-types = { workspace = true }
-lettre = { workspace = true }
-minijinja = { workspace = true }
 url = { workspace = true }
 rcgen = { workspace = true }
 ring = { workspace = true }
@@ -74,28 +70,26 @@ lapin = { workspace = true }
 reqwest = { workspace = true }
 bytes = { workspace = true }
 futures-util = { workspace = true }
-object_store = { workspace = true, optional = true }
 redis = { workspace = true }
-deadpool-redis = { workspace = true }
 rmp-serde = { workspace = true }
 
 [features]
 # Metrics are on by default. Disable at compile time for maximum-performance
-# builds (`--no-default-features`): the `crate::metrics` façade then compiles to
+# builds (`--no-default-features`): the `metrics` façade in atom-core then compiles to
 # inlined no-ops and the metrics crates are not linked at all. At runtime, leave
 # the feature on but set ATOM_METRICS_ENABLED=false to skip recorder install and
 # the /metrics route (façade calls fall through to the global no-op recorder).
 default = ["metrics", "storage-s3"]
 metrics = ["atom-core/metrics"]
-# File storage adapters. `storage-object-store` is the `object_store`-backed
+# File storage adapters, implemented in atom-storage. `storage-object-store` is the `object_store`-backed
 # adapter with the local filesystem and in-memory stores; each provider adds its
 # client. Domain code depends only on `storage::BlobStore`, never on these, so
 # a build without them still compiles and runs (storage then accepts only
 # `ATOM_STORAGE_BACKEND=memory`, or none).
-storage-object-store = ["dep:object_store", "object_store/fs"]
-storage-s3 = ["storage-object-store", "object_store/aws"]
-storage-gcs = ["storage-object-store", "object_store/gcp"]
-storage-azure = ["storage-object-store", "object_store/azure"]
+storage-object-store = ["atom-storage/storage-object-store"]
+storage-s3 = ["atom-storage/storage-s3"]
+storage-gcs = ["atom-storage/storage-gcs"]
+storage-azure = ["atom-storage/storage-azure"]
 
 [dev-dependencies]
 insta = { workspace = true }

@@ -54,7 +54,7 @@ pub struct DomainEventPayload {
 /// configured. A no-op (no query at all) when
 /// [`crate::config::EventsConfig::enabled`] is `false`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn enqueue<'e, E>(
+pub async fn enqueue<'e, E>(
     executor: E,
     enabled: bool,
     actor_entity_id: Option<Uuid>,
@@ -646,12 +646,12 @@ mod tests {
         // spelling a literal beside the event. The engine's exhaustive object
         // loader is the runtime authority for the accepted kinds; `platform`
         // deliberately serializes as a null event target because it has no id.
-        let engine_source = include_str!("../authz/engine.rs");
+        let engine_source = include_str!("../../../atom/src/authz/engine.rs");
         for kind in ["resource", "tenant", "entity", "group", "credential"] {
             assert!(engine_source.contains(&format!("\"{kind}\" =>")));
         }
         assert!(engine_source.contains("object_kind.as_deref() == Some(\"platform\")"));
-        assert!(include_str!("../broker_auth/service.rs")
+        assert!(include_str!("../../../atom/src/broker_auth/service.rs")
             .contains("const OBJECT_KIND: &str = \"resource\""));
         for event in ["authz.check", "authz.explain"] {
             runtime_targets.insert(

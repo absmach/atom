@@ -34,7 +34,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
-      # Cache-gated tests (crates/atom/src/cache/mod.rs's unit tests, crates/atom/tests/it/m25_cache_invalidation.rs)
+      # Cache-gated tests (crates/atom-platform/src/cache/mod.rs's unit tests, crates/atom/tests/it/m25_cache_invalidation.rs)
       # are #[ignore]d specifically so they're skippable without Redis, but
       # `--include-ignored` below runs them anyway — they need a reachable
       # Redis. One instance serves the whole job, but it is flushed between

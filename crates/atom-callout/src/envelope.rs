@@ -39,7 +39,6 @@ pub struct Actor {
     pub user_agent: String,
 }
 
-
 /// Canonical callout envelope — the shape sent to HTTP as JSON and translated
 /// to `atom.v1.CalloutServiceCheckRequest` for gRPC.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,7 +255,7 @@ fn insert_at(target: &mut Value, segments: &[&str], value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::callout::config::{OperationConfig, SurfaceKind};
+    use crate::config::{OperationConfig, SurfaceKind};
     use serde_json::json;
 
     fn op(include: &[&str], extra: serde_json::Value) -> OperationConfig {
