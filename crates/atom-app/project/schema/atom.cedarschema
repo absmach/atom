@@ -1,26 +1,14 @@
-// Atom's tenants and callers, as Neutron sees them. Compiled for Atom, each
-// @principal model is a table of its own whose id is registered, with its
-// kind, in Atom's `principals`; Atom's sign-in tables reference that.
+// Atom's default app, for when Atom runs without one of its own
+// (ATOM_APP_DIR). Atom's callers, `Human` and `Device`, are built into the
+// Atom target; an app names its tenant, the roles a member can hold there,
+// and its own models.
 
 // The tenant is Atom's own `tenants` table. Its Role attributes are the roles
 // a member can hold; Atom keeps them on the membership
 // (`tenant_memberships.roles`) and Neutron applies `@includes`.
-@tenant @external @table("tenants")
+@tenant
 entity Tenant {
   name: String,
   @includes("member") admin: Role,
   member: Role,
-};
-
-// People: they sign in with a password or an identity provider. A user with
-// no tenant is global and joins tenants as a member.
-@principal @login("password, oauth")
-entity Human in [Tenant] {
-  tenant?: Tenant,
-};
-
-// Machines: they sign in with a certificate or a shared key.
-@principal @login("certificate, shared_key")
-entity Device in [Tenant] {
-  tenant?: Tenant,
 };

@@ -38,6 +38,10 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     // Neutron project, installed after Atom's own migrations.
     let app = atom_app::atom_project()
         .map_err(|e| anyhow::anyhow!("Atom's Neutron project does not compile: {e}"))?;
+    match std::env::var(atom_app::APP_DIR) {
+        Ok(dir) => tracing::info!(dir, "running the Neutron app"),
+        Err(_) => tracing::info!("running Atom's default Neutron app"),
+    }
     match app.install(&pool).await {
         Ok(true) => tracing::info!("Atom's Neutron project installed"),
         Ok(false) => {}

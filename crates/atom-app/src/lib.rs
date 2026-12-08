@@ -17,7 +17,8 @@ pub use neutron_core::list::ListQuery;
 use neutron_core::sql::{self, Dialect};
 use neutron_core::{Diagnostic, Runtime, Schema, Source};
 
-/// Atom's own project: its tenants and kinds of caller (`project/`).
+/// Atom's default app (`project/`): a tenant and its roles. Atom's callers,
+/// `Human` and `Device`, are built into the Atom target.
 const ATOM_PROJECT: [(&str, &str); 2] = [
     (
         "schema/atom.cedarschema",
@@ -43,11 +44,19 @@ pub enum LoadError {
     Invalid(Vec<Diagnostic>),
 }
 
-/// Atom's own project, compiled once.
+/// The app Atom runs, compiled once: the project in `ATOM_APP_DIR`, or
+/// Atom's default app.
 pub fn atom_project() -> Result<&'static App, &'static LoadError> {
     static APP: std::sync::OnceLock<Result<App, LoadError>> = std::sync::OnceLock::new();
-    APP.get_or_init(App::atom).as_ref()
+    APP.get_or_init(|| match std::env::var_os(APP_DIR) {
+        Some(dir) => App::load(Path::new(&dir)),
+        None => App::atom(),
+    })
+    .as_ref()
 }
+
+/// The environment variable naming the folder of the Neutron app Atom runs.
+pub const APP_DIR: &str = "ATOM_APP_DIR";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
@@ -80,7 +89,7 @@ fn summary(diagnostics: &[Diagnostic]) -> String {
 }
 
 impl App {
-    /// Atom's own project, built into the binary.
+    /// Atom's default app, built into the binary.
     pub fn atom() -> Result<Self, LoadError> {
         let sources = ATOM_PROJECT
             .iter()
