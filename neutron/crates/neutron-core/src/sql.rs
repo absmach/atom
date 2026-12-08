@@ -235,7 +235,15 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 let kc = ident(&k);
                 cols.push((
                     k,
-                    format!("{kc} TEXT{null} CHECK ({kc} IN ('user', 'device'))"),
+                    format!(
+                        "{kc} TEXT{null} CHECK ({kc} IN ({}))",
+                        schema
+                            .principal_kinds()
+                            .iter()
+                            .map(|k| text(k.as_str()))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
                 ));
                 cols.push((name, format!("{col} {}{null}", id_type(schema, d))));
             }
@@ -512,7 +520,7 @@ impl Lower<'_> {
                     ident(target_column),
                     e.v
                 );
-                if let (Some(k), Some(ek)) = (self.schema.models[target].principal, &e.kind) {
+                if let (Some(k), Some(ek)) = (&self.schema.models[target].principal, &e.kind) {
                     s = format!("{ek} = '{}' AND {s}", k.as_str());
                 }
                 s
@@ -548,7 +556,7 @@ impl Lower<'_> {
             },
             Term::Record => Sv {
                 v: format!("{t}.id"),
-                kind: m.principal.map(|k| format!("'{}'", k.as_str())),
+                kind: m.principal.as_ref().map(|k| format!("'{}'", k.as_str())),
                 nullable: false,
             },
             Term::CallerKind => Sv {
@@ -627,7 +635,7 @@ impl Lower<'_> {
             if let FieldType::Ref { target } = &f.ty {
                 cur = &self.schema.models[target];
                 if i + 1 == path.len() {
-                    if let Some(k) = cur.principal {
+                    if let Some(k) = &cur.principal {
                         kind = Some(format!("'{}'", k.as_str()));
                     }
                 }

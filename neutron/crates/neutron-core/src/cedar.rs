@@ -696,7 +696,7 @@ impl Tr<'_> {
                     return tr_fail("`is` is supported on the principal: `principal is User`");
                 }
                 let ty = body["entity_type"].as_str().unwrap_or_default();
-                let Some(kind) = self.schema.models.get(ty).and_then(|m| m.principal) else {
+                let Some(kind) = self.schema.models.get(ty).and_then(|m| m.principal.as_ref()) else {
                     return tr_fail(format!("`{ty}` is not a principal type"));
                 };
                 let kind = kind.as_str();

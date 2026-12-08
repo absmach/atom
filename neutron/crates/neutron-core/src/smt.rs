@@ -10,7 +10,7 @@
 use crate::eval::{principal_model, Ent, Record, Request, Val, World};
 use crate::policy::Op;
 use crate::policy::{FieldAction, Pred, Target, Term};
-use crate::schema::{FieldType, Lit, Model, PrincipalKind, Scalar, Schema, Scope};
+use crate::schema::{FieldType, Lit, Model, Scalar, Schema, Scope};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -139,6 +139,8 @@ pub struct Encoder {
     codes: BTreeMap<String, i64>,
     roles: BTreeSet<String>,
     kinds: Vec<i64>,
+    /// The kinds' names, by code.
+    kind_names: Vec<String>,
     /// Model each node holds an id of, for entity-valued nodes.
     ent_model: HashMap<usize, String>,
 }
@@ -197,17 +199,11 @@ impl Encoder {
             codes: BTreeMap::new(),
             roles: schema.roles.iter().cloned().collect(),
             kinds: Vec::new(),
+            kind_names: Vec::new(),
             ent_model: HashMap::new(),
         };
-        let mut kinds: Vec<i64> = schema
-            .principal_models()
-            .filter_map(|m| m.principal.map(PrincipalKind::code))
-            .collect();
-        if kinds.is_empty() {
-            kinds = PrincipalKind::ALL.iter().map(|k| k.code()).collect();
-        }
-        kinds.sort();
-        e.kinds = kinds;
+        e.kind_names = schema.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
+        e.kinds = (0..e.kind_names.len() as i64).collect();
         e.var("caller", Sort::Int);
         let ck = e.var("caller.kind", Sort::Int);
         let dom = or(e
@@ -499,7 +495,8 @@ impl Encoder {
                     FieldType::Ref { target } => {
                         let kind = schema.models[target]
                             .principal
-                            .map(|k| k.code().to_string());
+                            .as_ref()
+                            .map(|k| schema.kind_code(k.as_str()).to_string());
                         Tv::Ent(EntV {
                             id: self.sym(v),
                             id_node: v,
@@ -549,7 +546,8 @@ impl Encoder {
             Term::Record => {
                 let kind = schema.models[&root.model]
                     .principal
-                    .map(|k| k.code().to_string());
+                    .as_ref()
+                    .map(|k| schema.kind_code(k.as_str()).to_string());
                 (
                     Tv::Ent(EntV {
                         id: self.sym(root.node),
@@ -604,7 +602,8 @@ impl Encoder {
                 and(parts)
             }
             (Tv::CallerKind, Tv::Text(s)) | (Tv::Text(s), Tv::CallerKind) => {
-                let code = PrincipalKind::parse(s.as_str()).unwrap_or(PrincipalKind::User).code();
+                // A name no caller has matches none of them.
+                let code = self.kind_names.iter().position(|k| *k == s).map_or(-1, |i| i as i64);
                 format!("(= {} {code})", q("caller.kind"))
             }
             (a, b) => {
@@ -706,9 +705,9 @@ impl Encoder {
                 else {
                     return "false".into();
                 };
-                if let Some(k) = schema.models[target].principal {
+                if let Some(k) = &schema.models[target].principal {
                     if let Some(ek) = &e.kind {
-                        d.push(format!("(= {ek} {})", k.code()));
+                        d.push(format!("(= {ek} {})", schema.kind_code(k.as_str())));
                     }
                 }
                 let elem_name = self.nodes[e.id_node].sym.clone();
@@ -882,7 +881,7 @@ impl Encoder {
             _ => 0,
         };
         let named_bool = |s: &str| matches!(model.get(s), Some(SmtVal::Bool(true)));
-        let kind_of = PrincipalKind::from_code;
+        let kind_of = |c: i64| schema.kind_at(c);
 
         // Whether an entity node denotes an existing record.
         let defined = |n: usize| -> bool {
@@ -984,7 +983,7 @@ impl Encoder {
                                     .get(&(format!("{m}.{field}.kind{tick}"), vec![*owner]))
                                     .map_or(0, |&k| int(k));
                                 Val::Ent(Ent {
-                                    model: principal_model(schema, kind_of(k)),
+                                    model: principal_model(schema, &kind_of(k)),
                                     id: int(i),
                                 })
                             }
@@ -1083,7 +1082,7 @@ impl Encoder {
         };
         let req = Request {
             caller: Ent {
-                model: principal_model(schema, caller_kind),
+                model: principal_model(schema, &caller_kind),
                 id: named_int("caller"),
             },
             tenant: Some(named_int("tenant")),

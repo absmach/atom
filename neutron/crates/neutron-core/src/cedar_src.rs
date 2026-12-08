@@ -183,7 +183,8 @@ pub(crate) fn schema_table(file: &str, text: &str) -> Result<Table, Vec<Diagnost
                         body.insert("materialize".into(), Value::Boolean(true));
                     }
                     "principal" if !builtin => {
-                        body.insert("principal".into(), Value::String("entity".into()));
+                        let kind = crate::schema::snake(name);
+                        body.insert("principal".into(), Value::String(kind));
                     }
                     "external" if !builtin => {
                         body.insert("external".into(), Value::Boolean(true));

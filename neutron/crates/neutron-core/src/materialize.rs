@@ -102,7 +102,7 @@ pub fn refresh(schema: &Schema, m: &Model, d: Dialect) -> String {
     });
     let principals: Vec<String> = schema
         .principal_models()
-        .filter_map(|p| Some(format!("SELECT '{}' AS kind, id FROM {}", p.principal?.as_str(), ident(&p.table))))
+        .filter_map(|p| Some(format!("SELECT '{}' AS kind, id FROM {}", p.principal.as_ref()?.as_str(), ident(&p.table))))
         .collect();
     let acc = ident(&access_table(m));
     format!(

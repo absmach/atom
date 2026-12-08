@@ -113,7 +113,7 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
                         let kind = schema
                             .models
                             .get(&e.model)
-                            .and_then(|m| m.principal)
+                            .and_then(|m| m.principal.as_ref())
                             .map_or("user", |k| k.as_str());
                         cols.push(ident(&kind_column(&f.column)));
                         vals.push(V::Text(kind.into()));
@@ -188,7 +188,7 @@ pub fn probes(schema: &Schema, suite: &Suite, d: Dialect) -> Vec<Probe> {
                 schema
                     .models
                     .get(&r.caller.model)
-                    .and_then(|m| m.principal)
+                    .and_then(|m| m.principal.as_ref())
                     .map_or("user", |k| k.as_str()),
                 r.caller.id,
             ),
@@ -373,7 +373,7 @@ impl Sandbox {
             };
             let roles = schema.role_closure(&req.roles.iter().cloned().collect::<Vec<_>>());
             let ev = neutron_core::eval::Evaluator::new(schema, &suite.world, &req);
-            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal).map_or("user", |k| k.as_str());
+            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
             for m in schema.models.values().filter(|m| !m.join && suite.world.records.contains_key(&m.name)) {
                 if m.scope != Scope::Global && !req.member {
                     continue;

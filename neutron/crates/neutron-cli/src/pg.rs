@@ -223,7 +223,7 @@ impl PgSandbox {
             let Some(req) = neutron_core::cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now) else {
                 continue;
             };
-            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal).map_or("user", |k| k.as_str());
+            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
             let query = match (&c.field, c.action) {
                 (None, Action::Read) => Some(format!("SELECT count(*) FROM {t} WHERE id = {}", c.id)),
                 (None, Action::Update) => Some(format!("UPDATE {t} SET id = id WHERE id = {}", c.id)),
@@ -273,7 +273,7 @@ impl PgSandbox {
         for (caller, tenant) in who {
             let Some(req) = neutron_core::cases::request(schema, &suite.world, &caller, tenant, suite.now) else { continue };
             let ev = neutron_core::eval::Evaluator::new(schema, &suite.world, &req);
-            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal).map_or("user", |k| k.as_str());
+            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
             for (model, recs) in &suite.world.records {
                 let t = ident(&schema.models[model].table);
                 for id in recs.keys() {
@@ -335,7 +335,7 @@ impl PgSandbox {
                     continue;
                 }
                 let ev = neutron_core::eval::Evaluator::new(schema, &suite.world, &req);
-                let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal).map_or("user", |k| k.as_str());
+                let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
                 let mut expected: Vec<i64> = suite.world.records.get(&m.name).into_iter().flat_map(|r| r.keys().copied())
                     .filter(|id| ev.decide(&m.name, Action::Read, *id).allowed).collect();
                 expected.sort();

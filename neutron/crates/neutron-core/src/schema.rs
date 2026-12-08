@@ -81,51 +81,32 @@ pub enum Origin {
     Generated,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PrincipalKind {
-    User,
-    Device,
-    /// Atom's one table of callers (`entities`), marked `@principal`: humans,
-    /// devices and services alike, told apart by a field.
-    Entity,
-}
+/// The kind of caller a principal model holds: `user` and `device` for
+/// Neutron's built-ins, or the name a project gives its own (`@principal
+/// entity Sensor` holds `sensor`s). A caller's kind names its model.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct PrincipalKind(String);
 
 impl PrincipalKind {
-    /// The kinds a schema has when it declares no principal model of its own.
-    pub const ALL: [PrincipalKind; 2] = [PrincipalKind::User, PrincipalKind::Device];
-
-    pub fn code(self) -> i64 {
-        match self {
-            PrincipalKind::User => 0,
-            PrincipalKind::Device => 1,
-            PrincipalKind::Entity => 2,
-        }
+    /// A kind is a lowercase name: `user`, `sensor`, `service_account`.
+    pub fn new(name: &str) -> Option<PrincipalKind> {
+        let mut chars = name.chars();
+        let ok = chars.next().is_some_and(|c| c.is_ascii_lowercase())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        ok.then(|| PrincipalKind(name.to_string()))
     }
 
-    pub fn from_code(code: i64) -> PrincipalKind {
-        match code {
-            1 => PrincipalKind::Device,
-            2 => PrincipalKind::Entity,
-            _ => PrincipalKind::User,
-        }
+    pub fn user() -> PrincipalKind {
+        PrincipalKind("user".into())
     }
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            PrincipalKind::User => "user",
-            PrincipalKind::Device => "device",
-            PrincipalKind::Entity => "entity",
-        }
+    pub fn device() -> PrincipalKind {
+        PrincipalKind("device".into())
     }
 
-    pub fn parse(s: &str) -> Option<PrincipalKind> {
-        match s {
-            "user" => Some(PrincipalKind::User),
-            "device" => Some(PrincipalKind::Device),
-            "entity" => Some(PrincipalKind::Entity),
-            _ => None,
-        }
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -278,6 +259,37 @@ impl Schema {
 
     pub fn principal_models(&self) -> impl Iterator<Item = &Model> {
         self.models.values().filter(|m| m.principal.is_some())
+    }
+
+    /// Every kind of caller, in a fixed order (a kind's code in proofs is its
+    /// place here). A schema without principal models of its own has users
+    /// and devices.
+    pub fn principal_kinds(&self) -> Vec<PrincipalKind> {
+        let mut kinds: Vec<PrincipalKind> =
+            self.principal_models().filter_map(|m| m.principal.clone()).collect();
+        if kinds.is_empty() {
+            kinds = vec![PrincipalKind::user(), PrincipalKind::device()];
+        }
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
+    /// The code of a kind in proofs, or -1 for a name no caller has.
+    pub fn kind_code(&self, kind: &str) -> i64 {
+        self.principal_kinds()
+            .iter()
+            .position(|k| k.as_str() == kind)
+            .map_or(-1, |i| i as i64)
+    }
+
+    /// The kind with a code, or the first kind for a code out of range.
+    pub fn kind_at(&self, code: i64) -> PrincipalKind {
+        let kinds = self.principal_kinds();
+        usize::try_from(code)
+            .ok()
+            .and_then(|i| kinds.get(i).cloned())
+            .unwrap_or_else(|| kinds[0].clone())
     }
 }
 
@@ -644,10 +656,10 @@ impl Resolver {
                         .diags
                         .push(err("N0111", "table must be a string").at(path)),
                 },
-                "principal" => match v.as_str().and_then(PrincipalKind::parse) {
+                "principal" => match v.as_str().and_then(PrincipalKind::new) {
                     Some(k) => model.principal = Some(k),
                     None => self.diags.push(
-                        err("N0112", "principal must be \"user\", \"device\" or \"entity\"").at(path),
+                        err("N0112", "principal names a kind of caller: a lowercase name").at(path),
                     ),
                 },
                 "membership" => model.membership = v.as_bool().unwrap_or(false),

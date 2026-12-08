@@ -16,7 +16,7 @@ use neutron_core::cases::{self, Case, Suite};
 use neutron_core::cedar::{CedarDecision, Engine};
 use neutron_core::eval::{principal_model, Decision, Ent, Evaluator, Request, Val};
 use neutron_core::policy::{Action, FieldAction, Target};
-use neutron_core::schema::{PrincipalKind, Schema, Scope};
+use neutron_core::schema::{Schema, Scope};
 
 /// One record's row: its decisions per action, the evaluator's and Cedar's.
 struct Row {
@@ -110,11 +110,12 @@ impl InspectView {
             cx.notify();
             return;
         };
-        self.callers = PrincipalKind::ALL
-            .iter()
-            .flat_map(|&k| {
-                let model = principal_model(&schema, k);
-                let kind = format!("{k:?}").to_lowercase();
+        self.callers = schema
+            .principal_kinds()
+            .into_iter()
+            .flat_map(|k| {
+                let model = principal_model(&schema, &k);
+                let kind = k.as_str().to_string();
                 suite.world.records.get(&model).into_iter().flatten().map(move |(id, rec)| {
                     (format!("{kind}:{id}"), format!("{kind}:{id} {}", label_of(rec)))
                 })

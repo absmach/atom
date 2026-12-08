@@ -349,7 +349,10 @@ mod tests {
     #[test]
     fn on_atom_the_caller_is_an_entity() {
         let s = atom_schema();
-        assert_eq!(s.models["Entity"].principal, Some(crate::schema::PrincipalKind::Entity));
+        assert_eq!(s.models["Entity"].principal.as_ref().map(|k| k.as_str()), Some("entity"));
+        // The project's principal models are the only kinds of caller.
+        let kinds: Vec<String> = s.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
+        assert_eq!(kinds, ["entity"]);
         // A member holding no role: only the rules that name the caller apply.
         let mut caller = ctx(true);
         caller.roles.clear();
