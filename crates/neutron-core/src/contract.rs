@@ -63,12 +63,14 @@ pub struct Plan {
     pub columns: Vec<PlanColumn>,
 }
 
-/// One value to bind, and where it came from.
+/// One value to bind, where it came from, and what it is: an `Id` binds as
+/// the runtime stores ids (a UUID on Atom), whatever form the value came in.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Bind {
     pub source: Source,
     /// `None` binds NULL.
     pub value: Option<Value>,
+    pub ty: ColumnType,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -123,19 +125,35 @@ pub fn list_plan(
     }
     let l = list::list_as(schema, q, Some(&ctx.roles), Some(ctx.member), d)?;
     let (sql, binds) = bind(&l.sql, d, |name| {
-        Some(match name {
-            "caller" => (Source::Caller, Some(ctx.caller.id.clone())),
+        let (source, value, ty) = match name {
+            "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
             "caller_kind" => (
                 Source::CallerKind,
                 Some(Value::Text(ctx.caller.kind.clone())),
+                ColumnType::PrincipalKind,
             ),
-            "tenant" => (Source::Tenant, ctx.tenant.clone()),
-            "now" => (Source::Now, Some(Value::Int(ctx.now))),
+            "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+            "now" => (
+                Source::Now,
+                Some(Value::Int(ctx.now)),
+                ColumnType::Scalar {
+                    scalar: Scalar::Timestamp,
+                },
+            ),
             _ => {
-                let (_, v) = l.params.iter().find(|(n, _)| n == name)?;
-                (Source::Query { name: name.into() }, Some(v.clone()))
+                let (_, v) = l
+                    .params
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .ok_or_else(|| missing(name))?;
+                (
+                    Source::Query { name: name.into() },
+                    Some(v.clone()),
+                    query_type(schema, q, name)?,
+                )
             }
-        })
+        };
+        Ok(Bind { source, value, ty })
     })?;
     let columns = l
         .columns
@@ -159,26 +177,55 @@ pub fn list_plan(
     })
 }
 
+fn missing(name: &str) -> String {
+    format!("the plan needs `:{name}`, and nothing supplies it")
+}
+
+/// The type of a query's own parameter: that of the field it filters or
+/// sorts on (`:f2`, `:f2_0`, `:after_sort`), or an id (`:after_id`).
+fn query_type(schema: &Schema, q: &ListQuery, name: &str) -> Result<ColumnType, String> {
+    let field = match name {
+        "after_id" => return Ok(ColumnType::Id),
+        "after_sort" => q.sort.as_ref().map(|s| s.field.as_str()),
+        _ => name
+            .strip_prefix('f')
+            .and_then(|n| n.split('_').next()?.parse::<usize>().ok())
+            .and_then(|i| q.filters.get(i))
+            .map(|f| f.field.as_str()),
+    };
+    let field = field.ok_or_else(|| format!("no type for the parameter `:{name}`"))?;
+    let column = list::Column {
+        name: field.into(),
+        model: q.model.clone(),
+        field: field.into(),
+        masked: false,
+    };
+    column_type(schema, &column)
+}
+
 /// `sql` with each `:name` replaced by a numbered placeholder, and what to
 /// bind to each. A name used twice shares one placeholder.
 fn bind(
     sql: &str,
     d: Dialect,
-    resolve: impl Fn(&str) -> Option<(Source, Option<Value>)>,
+    resolve: impl Fn(&str) -> Result<Bind, String>,
 ) -> Result<(String, Vec<Bind>), String> {
     let names = RefCell::new(Vec::<String>::new());
     let binds = RefCell::new(Vec::new());
-    let missing = RefCell::new(None);
+    let error = RefCell::new(None);
     let out = list::substitute(sql, |name| {
         let mut names = names.borrow_mut();
         let i = match names.iter().position(|n| n == name) {
             Some(i) => i,
             None => {
-                let Some((source, value)) = resolve(name) else {
-                    missing.borrow_mut().get_or_insert_with(|| name.to_string());
-                    return None;
+                let b = match resolve(name) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        error.borrow_mut().get_or_insert(e);
+                        return None;
+                    }
                 };
-                binds.borrow_mut().push(Bind { source, value });
+                binds.borrow_mut().push(b);
                 names.push(name.to_string());
                 names.len() - 1
             }
@@ -188,8 +235,8 @@ fn bind(
             Dialect::Postgres => format!("${}", i + 1),
         })
     });
-    if let Some(name) = missing.into_inner() {
-        return Err(format!("the plan needs `:{name}`, and nothing supplies it"));
+    if let Some(e) = error.into_inner() {
+        return Err(e);
     }
     Ok((out, binds.into_inner()))
 }
@@ -322,6 +369,217 @@ mod tests {
     }
 
     #[test]
+    fn binds_carry_their_types() {
+        let s = schema();
+        let q = q(
+            r#"{"model":"Project","filters":[{"field":"status","op":"eq","value":"active"},{"field":"owner","op":"in","values":[7,8]}],"sort":{"field":"name"},"after":{"sort":"Launch","id":100}}"#,
+        );
+        let p = list_plan(&s, &q, &ctx(true), Dialect::Postgres).unwrap();
+        let ty = |source: Source| p.binds.iter().find(|b| b.source == source).map(|b| b.ty);
+        let query = |name: &str| ty(Source::Query { name: name.into() });
+        assert_eq!(ty(Source::Tenant), Some(ColumnType::Id));
+        assert_eq!(query("f0"), Some(ColumnType::Enum));
+        assert_eq!(
+            query("f1_1"),
+            Some(ColumnType::Id),
+            "each value of an `in` is typed"
+        );
+        assert_eq!(
+            query("after_sort"),
+            Some(ColumnType::Scalar {
+                scalar: Scalar::Text
+            })
+        );
+        assert_eq!(query("after_id"), Some(ColumnType::Id));
+    }
+
+    #[test]
+    fn on_atom_ids_are_uuids_stored_as_atom_stores_them() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/projects");
+        let sources = crate::project::read_sources(&dir).unwrap();
+        let s = crate::schema::compile_for(&sources, crate::Runtime::Atom)
+            .schema
+            .unwrap();
+        let pg = crate::sql::ddl(&s, Dialect::Postgres);
+        assert!(
+            pg.contains("id UUID PRIMARY KEY DEFAULT gen_random_uuid()"),
+            "{pg}"
+        );
+        assert!(
+            pg.contains(r#""owner_id" UUID NOT NULL"#),
+            "references are UUIDs too: {pg}"
+        );
+        let lite = crate::sql::ddl(&s, Dialect::Sqlite);
+        assert!(
+            lite.contains("id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex("),
+            "{lite}"
+        );
+        assert!(lite.contains(r#""owner_id" BLOB NOT NULL"#), "{lite}");
+        // A cursor may carry a UUID.
+        let q = q(r#"{"model":"Project","after":{"id":"0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e"}}"#);
+        let p = list_plan(&s, &q, &ctx(true), Dialect::Postgres).unwrap();
+        let after = p
+            .binds
+            .iter()
+            .find(|b| {
+                b.source
+                    == Source::Query {
+                        name: "after_id".into(),
+                    }
+            })
+            .unwrap();
+        assert_eq!(
+            after.value,
+            Some(Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()))
+        );
+    }
+
+    /// A project compiled for Atom: its callers are its own models, each a
+    /// table registered in Atom's `principals`; the tenant is Atom's.
+    fn atom_schema() -> Schema {
+        let schema = r#"
+            @tenant @external @table("tenants")
+            entity Tenant { name: String, @includes("member") admin: Role, member: Role };
+            @principal @login("password, oauth")
+            entity User in [Tenant] { tenant?: Tenant, email?: String };
+            @principal @login("certificate")
+            entity Device in [Tenant] { tenant?: Tenant, serial: String };
+            entity Note in [Tenant] { body: String, author: User };
+        "#;
+        let policies = r#"
+            permit (principal, action == Action::"read", resource is User)
+            when { resource has tenant && principal in resource.tenant.member };
+            permit (principal, action == Action::"read", resource is User)
+            when { resource == principal };
+            permit (principal, action == Action::"read", resource is Note)
+            when { principal in resource.tenant.member || resource.author == principal };
+        "#;
+        let sources = [
+            crate::Source {
+                name: "schema/app.cedarschema".into(),
+                text: schema.into(),
+            },
+            crate::Source {
+                name: "schema/app.cedar".into(),
+                text: policies.into(),
+            },
+        ];
+        let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+    }
+
+    #[test]
+    fn on_atom_callers_are_registered_tables_of_their_own() {
+        let s = atom_schema();
+        let kinds: Vec<String> = s
+            .principal_kinds()
+            .iter()
+            .map(|k| k.as_str().to_string())
+            .collect();
+        assert_eq!(
+            kinds,
+            ["device", "user"],
+            "Neutron's built-ins are not used"
+        );
+        assert_eq!(s.models["User"].logins, ["password", "oauth"]);
+        assert!(
+            !s.models.contains_key("Membership"),
+            "Atom keeps memberships"
+        );
+
+        let ddl = crate::sql::ddl(&s, Dialect::Postgres);
+        assert!(
+            !ddl.contains(r#"CREATE TABLE "tenants""#),
+            "Atom's own tables are not created: {ddl}"
+        );
+        for want in [
+            r#"CREATE TABLE "user" (
+  id UUID PRIMARY KEY,"#,
+            r#""kind" TEXT NOT NULL DEFAULT 'user' CHECK ("kind" = 'user')"#,
+            r#"FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
+            r#""name" TEXT NOT NULL"#,
+            r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended'))"#,
+            r#""deleted_at" TIMESTAMPTZ"#,
+            r#"FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id)"#,
+            // A user may be global, so a note's author is not tied to its tenant.
+            r#"FOREIGN KEY ("author_id") REFERENCES "user" (id)"#,
+            r#"CREATE VIEW "principal_info" AS"#,
+            r#"FROM "device" t
+UNION ALL
+SELECT"#,
+        ] {
+            assert!(ddl.contains(want), "{want}\n---\n{ddl}");
+        }
+        let lite = crate::sql::ddl(&s, Dialect::Sqlite);
+        assert!(
+            lite.contains(
+                r#"CREATE TABLE "device" (
+  id BLOB PRIMARY KEY,"#
+            ),
+            "{lite}"
+        );
+
+        let users =
+            list_plan(&s, &q(r#"{"model":"User"}"#), &ctx(true), Dialect::Postgres).unwrap();
+        assert!(
+            users.sql.contains(r#"t."deleted_at" IS NULL"#),
+            "{}",
+            users.sql
+        );
+    }
+
+    #[test]
+    fn on_atom_the_caller_is_one_of_the_projects_kinds() {
+        let s = atom_schema();
+        // A member holding no role: only the rules that name the caller apply.
+        let mut caller = ctx(true);
+        caller.roles.clear();
+        caller.caller = Caller {
+            kind: "user".into(),
+            id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()),
+        };
+        let me = list_plan(&s, &q(r#"{"model":"User"}"#), &caller, Dialect::Postgres).unwrap();
+        assert!(!me.sql.contains("1 = 0"), "{}", me.sql);
+        assert!(
+            me.sql.contains("('user' = $2 AND t.id = $3)"),
+            "a user reads itself: {}",
+            me.sql
+        );
+        let notes = list_plan(&s, &q(r#"{"model":"Note"}"#), &caller, Dialect::Postgres).unwrap();
+        assert!(
+            notes
+                .sql
+                .contains(r#"('user' = $2 AND t."author_id" = $3)"#),
+            "{}",
+            notes.sql
+        );
+    }
+
+    #[test]
+    fn login_is_for_principals_and_known_ways() {
+        let compile = |schema: &str| {
+            let sources = [crate::Source {
+                name: "schema/app.cedarschema".into(),
+                text: schema.into(),
+            }];
+            crate::schema::compile_for(&sources, crate::Runtime::Atom).diagnostics
+        };
+        let codes = |ds: Vec<crate::Diagnostic>| ds.into_iter().map(|d| d.code).collect::<Vec<_>>();
+        assert_eq!(
+            codes(compile(
+                r#"@login("password") entity Note { body: String };"#
+            )),
+            ["N0173"]
+        );
+        assert_eq!(
+            codes(compile(
+                r#"@principal @login("pasword") entity User { email: String };"#
+            )),
+            ["N0172"]
+        );
+    }
+
+    #[test]
     fn refuses_what_it_cannot_honour() {
         let s = schema();
         let mut scoped = ctx(true);
@@ -333,6 +591,6 @@ mod tests {
             .into(),
         );
         assert!(list_plan(&s, &q(r#"{"model":"Project"}"#), &scoped, Dialect::Sqlite).is_err());
-        assert!(bind("SELECT :nobody", Dialect::Sqlite, |_| None).is_err());
+        assert!(bind("SELECT :nobody", Dialect::Sqlite, |n| Err(missing(n))).is_err());
     }
 }

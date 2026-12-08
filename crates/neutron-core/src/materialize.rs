@@ -138,7 +138,7 @@ pub fn refresh(schema: &Schema, m: &Model, d: Dialect) -> String {
         .filter_map(|p| {
             Some(format!(
                 "SELECT '{}' AS kind, id FROM {}",
-                p.principal?.as_str(),
+                p.principal.as_ref()?.as_str(),
                 ident(&p.table)
             ))
         })

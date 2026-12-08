@@ -9,7 +9,7 @@
 
 use crate::policy::Op;
 use crate::policy::{Pred, Target, Term};
-use crate::schema::{FieldType, Lit, Model, Scalar, Schema, Scope};
+use crate::schema::{FieldType, Lit, Model, Runtime, Scalar, Schema, Scope};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 
@@ -42,6 +42,40 @@ impl Dialect {
             (Dialect::Sqlite, false) => "0",
             (Dialect::Postgres, true) => "TRUE",
             (Dialect::Postgres, false) => "FALSE",
+        }
+    }
+}
+
+/// A random version-4 UUID as 16 bytes: the default Atom's SQLite tables give
+/// their ids.
+const SQLITE_UUID_V4: &str = "unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))";
+
+/// A timestamp column set when the row is made, as Atom keeps them.
+fn atom_now(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Postgres => "TIMESTAMPTZ NOT NULL DEFAULT now()",
+        Dialect::Sqlite => "TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')",
+    }
+}
+
+/// The column type of ids and of references to them.
+fn id_type(schema: &Schema, d: Dialect) -> &'static str {
+    match (schema.runtime, d) {
+        (Runtime::Neutron, _) => d.int(),
+        (Runtime::Atom, Dialect::Postgres) => "UUID",
+        (Runtime::Atom, Dialect::Sqlite) => "BLOB",
+    }
+}
+
+/// A model's primary key column.
+fn id_column(schema: &Schema, d: Dialect) -> String {
+    match (schema.runtime, d) {
+        (Runtime::Neutron, _) => format!("id {} PRIMARY KEY", d.int()),
+        (Runtime::Atom, Dialect::Postgres) => {
+            "id UUID PRIMARY KEY DEFAULT gen_random_uuid()".into()
+        }
+        (Runtime::Atom, Dialect::Sqlite) => {
+            format!("id BLOB PRIMARY KEY NOT NULL DEFAULT ({SQLITE_UUID_V4})")
         }
     }
 }
@@ -118,26 +152,84 @@ impl Table {
     }
 }
 
-/// `CREATE TABLE` statements for every model.
+/// `CREATE TABLE` statements for every model, and on Atom the view of its
+/// callers.
 pub fn ddl(schema: &Schema, d: Dialect) -> String {
-    tables(schema, d)
+    let mut s: String = tables(schema, d)
         .iter()
         .map(|t| t.create() + "\n")
-        .collect()
+        .collect();
+    if let Some(v) = principal_view(schema, d) {
+        s.push_str(&v);
+    }
+    s
 }
 
-/// Every model's table, in an order where references point backwards.
+/// On Atom: `principal_info`, what Atom's sign-in reads of any caller, one
+/// row per caller across the principal models' tables. Recreate it whenever
+/// a principal model changes.
+pub fn principal_view(schema: &Schema, d: Dialect) -> Option<String> {
+    if schema.runtime != Runtime::Atom {
+        return None;
+    }
+    let null_id = match d {
+        Dialect::Postgres => "CAST(NULL AS UUID)",
+        Dialect::Sqlite => "NULL",
+    };
+    let parts: Vec<String> = schema
+        .principal_models()
+        .filter(|m| !m.external)
+        .map(|m| {
+            let tenant = schema
+                .tenant_field(m)
+                .map_or(null_id.to_string(), |f| format!("t.{}", ident(&m.fields[f].column)));
+            format!(
+                "SELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", {tenant} AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM {} t",
+                ident(&m.table)
+            )
+        })
+        .collect();
+    (!parts.is_empty()).then(|| {
+        format!(
+            "CREATE VIEW \"principal_info\" AS\n{};\n",
+            parts.join("\nUNION ALL\n")
+        )
+    })
+}
+
+/// Every model's table, in an order where references point backwards; not
+/// the runtime's own (`@external`) tables.
 pub fn tables(schema: &Schema, d: Dialect) -> Vec<Table> {
     table_order(schema)
         .into_iter()
+        .filter(|m| !m.external)
         .map(|m| table(schema, m, d))
         .collect()
 }
 
 fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
-    let mut cols: Vec<(String, String)> =
-        vec![("id".into(), format!("id {} PRIMARY KEY", d.int()))];
+    let mut cols: Vec<(String, String)> = vec![("id".into(), id_column(schema, d))];
     let mut cons = Vec::new();
+    let atom = schema.runtime == Runtime::Atom;
+    // On Atom a caller's id is first registered, with its kind, in Atom's
+    // `principals`, which every sign-in table references: deleting it there
+    // deletes the caller everywhere.
+    if let (true, Some(kind)) = (atom, &m.principal) {
+        cols[0].1 = format!("id {} PRIMARY KEY", id_type(schema, d));
+        let k = text(kind.as_str());
+        cols.push((
+            "kind".into(),
+            format!("\"kind\" TEXT NOT NULL DEFAULT {k} CHECK (\"kind\" = {k})"),
+        ));
+        cons.push(
+            "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE"
+                .into(),
+        );
+        cols.push((
+            "created_at".into(),
+            format!("\"created_at\" {}", atom_now(d)),
+        ));
+    }
     let tenant_col = match &m.scope {
         Scope::Tenant { field } => Some(m.fields[field].column.clone()),
         _ => None,
@@ -159,7 +251,10 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     (Scalar::Bool, Dialect::Sqlite) => "INTEGER",
                     (Scalar::Bool, Dialect::Postgres) => "BOOLEAN",
                     (Scalar::Uuid, Dialect::Postgres) => "UUID",
-                    (Scalar::Uuid, Dialect::Sqlite) => "TEXT",
+                    (Scalar::Uuid, Dialect::Sqlite) => match schema.runtime {
+                        Runtime::Neutron => "TEXT",
+                        Runtime::Atom => "BLOB",
+                    },
                     (Scalar::Json, Dialect::Postgres) => "JSONB",
                     (Scalar::Json, Dialect::Sqlite) => "TEXT",
                     _ => d.int(),
@@ -181,14 +276,21 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 ));
             }
             FieldType::Ref { target } => {
-                cols.push((name, format!("{col} {}{null}", d.int())));
+                cols.push((name, format!("{col} {}{null}", id_type(schema, d))));
                 let tm = &schema.models[target];
+                // A target whose tenant is optional may be in no tenant (a
+                // global caller on Atom), so nothing ties it to ours.
                 let target_tenant = match &tm.scope {
-                    Scope::Tenant { field } => Some(tm.fields[field].column.clone()),
+                    Scope::Tenant { field } if !tm.fields[field].optional => {
+                        Some(tm.fields[field].column.clone())
+                    }
                     _ => None,
                 };
+                // The runtime's own tables promise no `(tenant, id)` key
+                // (Atom's global entities have no tenant), so a reference to
+                // one is a plain foreign key.
                 match (&tenant_col, target_tenant) {
-                    (Some(tc), Some(ttc)) if tc != &f.column => cons.push(format!(
+                    (Some(tc), Some(ttc)) if tc != &f.column && !tm.external => cons.push(format!(
                         "FOREIGN KEY ({}, {col}) REFERENCES {} ({}, id)",
                         ident(tc),
                         ident(&tm.table),
@@ -205,9 +307,17 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 let kc = ident(&k);
                 cols.push((
                     k,
-                    format!("{kc} TEXT{null} CHECK ({kc} IN ('user', 'device'))"),
+                    format!(
+                        "{kc} TEXT{null} CHECK ({kc} IN ({}))",
+                        schema
+                            .principal_kinds()
+                            .iter()
+                            .map(|k| text(k.as_str()))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
                 ));
-                cols.push((name, format!("{col} {}{null}", d.int())));
+                cols.push((name, format!("{col} {}{null}", id_type(schema, d))));
             }
             FieldType::Roles => cols.push((name, format!("{col} TEXT NOT NULL DEFAULT '[]'"))),
             FieldType::Many { .. } => {}
@@ -221,6 +331,13 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     }
     if let Some(tc) = &tenant_col {
         cons.push(format!("UNIQUE ({}, id)", ident(tc)));
+    }
+    if let (true, Some(c)) = (atom, &m.soft_delete) {
+        let ty = match d {
+            Dialect::Postgres => "TIMESTAMPTZ",
+            Dialect::Sqlite => "TEXT",
+        };
+        cols.push((c.clone(), format!("{} {ty}", ident(c))));
     }
     let indexes = m
         .indexes
@@ -280,6 +397,9 @@ pub fn filter_on(
         n: 0,
     };
     let mut parts = Vec::new();
+    if let Some(c) = &m.soft_delete {
+        parts.push(format!("{t}.{} IS NULL", ident(c)));
+    }
     match &m.scope {
         Scope::Global => {}
         Scope::TenantRoot => parts.push(format!("{t}.id = :tenant")),
@@ -483,7 +603,7 @@ impl Lower<'_> {
                     ident(target_column),
                     e.v
                 );
-                if let (Some(k), Some(ek)) = (self.schema.models[target].principal, &e.kind) {
+                if let (Some(k), Some(ek)) = (&self.schema.models[target].principal, &e.kind) {
                     s = format!("{ek} = '{}' AND {s}", k.as_str());
                 }
                 s
@@ -519,7 +639,7 @@ impl Lower<'_> {
             },
             Term::Record => Sv {
                 v: format!("{t}.id"),
-                kind: m.principal.map(|k| format!("'{}'", k.as_str())),
+                kind: m.principal.as_ref().map(|k| format!("'{}'", k.as_str())),
                 nullable: false,
             },
             Term::CallerKind => Sv {
@@ -598,7 +718,7 @@ impl Lower<'_> {
             if let FieldType::Ref { target } = &f.ty {
                 cur = &self.schema.models[target];
                 if i + 1 == path.len() {
-                    if let Some(k) = cur.principal {
+                    if let Some(k) = &cur.principal {
                         kind = Some(format!("'{}'", k.as_str()));
                     }
                 }

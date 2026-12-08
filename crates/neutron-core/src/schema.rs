@@ -18,6 +18,8 @@ const PRELUDE: &str = include_str!("../prelude/prelude.toml");
 #[derive(Clone, Debug, Serialize)]
 pub struct Schema {
     pub version: u32,
+    /// The runtime the schema is compiled for.
+    pub runtime: Runtime,
     /// Name of the model that is the tenant boundary.
     pub tenant: Option<String>,
     pub roles: Vec<String>,
@@ -26,6 +28,28 @@ pub struct Schema {
     pub models: IndexMap<String, Model>,
     /// The generated Cedar schema and policies.
     pub cedar: CedarText,
+}
+
+/// The ways Atom lets a caller sign in, for `@login`.
+pub const LOGINS: [&str; 5] = [
+    "password",
+    "oauth",
+    "certificate",
+    "shared_key",
+    "access_token",
+];
+
+/// The runtime a schema is compiled for: it decides what ids are and how the
+/// generated SQL stores them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Runtime {
+    /// Neutron's own: integer ids.
+    #[default]
+    Neutron,
+    /// Atom: UUID ids, stored the way Atom stores its own (`UUID` on
+    /// Postgres, a 16-byte `BLOB` on SQLite).
+    Atom,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -44,6 +68,14 @@ pub struct Model {
     pub indexes: Vec<Vec<String>>,
     /// `@materialize`: who may read each record is kept in an access table.
     pub materialize: bool,
+    /// `@external`: the table belongs to the runtime (Atom's `entities`,
+    /// `tenants`); Neutron reads it but never creates or migrates it.
+    pub external: bool,
+    /// `@soft_delete("deleted_at")`: rows whose column is set are deleted and
+    /// left out of every read.
+    pub soft_delete: Option<String>,
+    /// `@login("password, oauth")`: how Atom lets callers of this kind sign in.
+    pub logins: Vec<String>,
     pub access: Access,
     /// Built-in properties switched off for this model, with the reason.
     pub skip: BTreeMap<String, String>,
@@ -60,28 +92,32 @@ pub enum Origin {
     Generated,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PrincipalKind {
-    User,
-    Device,
-}
+/// The kind of caller a principal model holds: `user` and `device` for
+/// Neutron's built-ins, or the name a project gives its own (`@principal
+/// entity Sensor` holds `sensor`s). A caller's kind names its model.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct PrincipalKind(String);
 
 impl PrincipalKind {
-    pub const ALL: [PrincipalKind; 2] = [PrincipalKind::User, PrincipalKind::Device];
-
-    pub fn code(self) -> i64 {
-        match self {
-            PrincipalKind::User => 0,
-            PrincipalKind::Device => 1,
-        }
+    /// A kind is a lowercase name: `user`, `sensor`, `service_account`.
+    pub fn new(name: &str) -> Option<PrincipalKind> {
+        let mut chars = name.chars();
+        let ok = chars.next().is_some_and(|c| c.is_ascii_lowercase())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        ok.then(|| PrincipalKind(name.to_string()))
     }
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            PrincipalKind::User => "user",
-            PrincipalKind::Device => "device",
-        }
+    pub fn user() -> PrincipalKind {
+        PrincipalKind("user".into())
+    }
+
+    pub fn device() -> PrincipalKind {
+        PrincipalKind("device".into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -235,6 +271,39 @@ impl Schema {
     pub fn principal_models(&self) -> impl Iterator<Item = &Model> {
         self.models.values().filter(|m| m.principal.is_some())
     }
+
+    /// Every kind of caller, in a fixed order (a kind's code in proofs is its
+    /// place here). A schema without principal models of its own has users
+    /// and devices.
+    pub fn principal_kinds(&self) -> Vec<PrincipalKind> {
+        let mut kinds: Vec<PrincipalKind> = self
+            .principal_models()
+            .filter_map(|m| m.principal.clone())
+            .collect();
+        if kinds.is_empty() {
+            kinds = vec![PrincipalKind::user(), PrincipalKind::device()];
+        }
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
+    /// The code of a kind in proofs, or -1 for a name no caller has.
+    pub fn kind_code(&self, kind: &str) -> i64 {
+        self.principal_kinds()
+            .iter()
+            .position(|k| k.as_str() == kind)
+            .map_or(-1, |i| i as i64)
+    }
+
+    /// The kind with a code, or the first kind for a code out of range.
+    pub fn kind_at(&self, code: i64) -> PrincipalKind {
+        let kinds = self.principal_kinds();
+        usize::try_from(code)
+            .ok()
+            .and_then(|i| kinds.get(i).cloned())
+            .unwrap_or_else(|| kinds[0].clone())
+    }
 }
 
 impl Model {
@@ -275,7 +344,15 @@ pub struct Compiled {
 /// Compile schema sources (the `.cedarschema` and `.cedar` files of
 /// `schema/`) into the Schema IR, with every policy validated and translated.
 pub fn compile(sources: &[Source]) -> Compiled {
-    let mut r = Resolver::default();
+    compile_for(sources, Runtime::Neutron)
+}
+
+/// [`compile`] for a given runtime.
+pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
+    let mut r = Resolver {
+        runtime,
+        ..Resolver::default()
+    };
     r.run(sources);
     if !r.diags.is_empty() {
         for d in &mut r.diags {
@@ -291,9 +368,19 @@ pub fn compile(sources: &[Source]) -> Compiled {
         };
     }
     let mut schema = r.finish();
+    schema.runtime = runtime;
     let mut diagnostics = cedar::compile_rules(&mut schema);
     if diagnostics.is_empty() {
         diagnostics = crate::materialize::problems(&schema);
+    }
+    if runtime == Runtime::Atom {
+        diagnostics.extend(schema.models.values().filter(|m| m.materialize).map(|m| {
+            Diagnostic::new(
+                "N0170",
+                format!("@materialize on {} is not available on Atom yet", m.name),
+            )
+            .at(m.name.clone())
+        }));
     }
     Compiled {
         schema: diagnostics.is_empty().then_some(schema),
@@ -309,6 +396,7 @@ struct RawModel {
 
 #[derive(Default)]
 struct Resolver {
+    runtime: Runtime,
     diags: Vec<Diagnostic>,
     tenant: Option<String>,
     roles: Vec<String>,
@@ -330,13 +418,18 @@ fn err(code: &'static str, msg: impl Into<String>) -> Diagnostic {
 
 impl Resolver {
     fn run(&mut self, sources: &[Source]) {
-        match PRELUDE.parse::<Table>() {
-            Ok(t) => self.read_models("prelude.toml", &t, Origin::Prelude),
-            Err(e) => self.diags.push(err("N0001", format!("prelude: {e}"))),
+        // Atom has callers of its own making; Neutron's built-ins are not used.
+        let builtins = self.runtime == Runtime::Neutron;
+        if builtins {
+            match PRELUDE.parse::<Table>() {
+                Ok(t) => self.read_models("prelude.toml", &t, Origin::Prelude),
+                Err(e) => self.diags.push(err("N0001", format!("prelude: {e}"))),
+            }
         }
         for src in sources {
             let result = if src.name.ends_with(".cedarschema") {
-                cedar_src::schema_table(&src.name, &src.text).map(|t| self.read_file(&src.name, t))
+                cedar_src::schema_table(&src.name, &src.text, builtins)
+                    .map(|t| self.read_file(&src.name, t))
             } else if src.name.ends_with(".cedar") {
                 cedar_src::policies(&src.name, &src.text).map(|ps| self.policies.extend(ps))
             } else {
@@ -355,6 +448,9 @@ impl Resolver {
         }
         self.include_prelude();
         self.build_models();
+        if self.runtime == Runtime::Atom {
+            self.atom_principals();
+        }
         if !self.diags.is_empty() {
             return;
         }
@@ -510,7 +606,9 @@ impl Resolver {
         wanted.extend(self.uses.iter().cloned());
         wanted.extend(self.tenant.iter().cloned());
         wanted.extend(self.extends.iter().map(|(_, n, _)| n.clone()));
-        if self.tenant.is_some() && !self.roles.is_empty() {
+        // Atom keeps memberships itself, and gives a caller's roles in the
+        // access context.
+        if self.tenant.is_some() && !self.roles.is_empty() && self.runtime == Runtime::Neutron {
             wanted.insert("Membership".into());
         }
         for raw in self.project.values() {
@@ -566,6 +664,9 @@ impl Resolver {
             fields: IndexMap::new(),
             indexes: Vec::new(),
             materialize: false,
+            external: false,
+            soft_delete: None,
+            logins: Vec::new(),
             access: Access::default(),
             skip: BTreeMap::new(),
             raw_rules: Vec::new(),
@@ -580,15 +681,43 @@ impl Resolver {
                         .diags
                         .push(err("N0111", "table must be a string").at(path)),
                 },
-                "principal" => match v.as_str() {
-                    Some("user") => model.principal = Some(PrincipalKind::User),
-                    Some("device") => model.principal = Some(PrincipalKind::Device),
-                    _ => self
-                        .diags
-                        .push(err("N0112", "principal must be \"user\" or \"device\"").at(path)),
+                "principal" => match v.as_str().and_then(PrincipalKind::new) {
+                    Some(k) => model.principal = Some(k),
+                    None => self.diags.push(
+                        err(
+                            "N0112",
+                            "principal names a kind of caller: a lowercase name",
+                        )
+                        .at(path),
+                    ),
                 },
                 "membership" => model.membership = v.as_bool().unwrap_or(false),
                 "materialize" => model.materialize = v.as_bool().unwrap_or(false),
+                "external" => model.external = v.as_bool().unwrap_or(false),
+                "logins" => {
+                    for way in v.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                        if LOGINS.contains(&way) {
+                            model.logins.push(way.to_string());
+                        } else {
+                            let mut d = err("N0172", format!("unknown way to log in `{way}`"))
+                                .at(path.clone());
+                            if let Some(c) = closest(way, LOGINS) {
+                                d = d.help(format!("did you mean `{c}`?"));
+                            }
+                            self.diags.push(d);
+                        }
+                    }
+                }
+                "soft_delete" => match v.as_str() {
+                    Some(c) if !c.is_empty() => model.soft_delete = Some(c.to_string()),
+                    _ => self.diags.push(
+                        err(
+                            "N0117",
+                            "soft_delete names the column that marks a row deleted",
+                        )
+                        .at(path),
+                    ),
+                },
                 "scoped" => scoped = v.as_bool().unwrap_or(false),
                 "indexes" => match v.as_array() {
                     Some(list) => {
@@ -1005,10 +1134,22 @@ impl Resolver {
                 if m.name == tenant || scoped.contains_key(&m.name) {
                     continue;
                 }
-                let direct = m.fields.values().find(|f| {
-                    !f.optional && matches!(&f.ty, FieldType::Ref { target } if *target == tenant)
-                });
+                let to_tenant =
+                    |f: &&Field| matches!(&f.ty, FieldType::Ref { target } if *target == tenant);
                 let marked = matches!(m.scope, Scope::Tenant { .. });
+                // A model marked as inside the tenant may hold it in an
+                // optional reference (Atom's entities: `tenant_id` is NULL for
+                // global ones). A record without a tenant is then never inside
+                // one.
+                let direct = m
+                    .fields
+                    .values()
+                    .find(|f| !f.optional && to_tenant(f))
+                    .or_else(|| {
+                        marked
+                            .then(|| m.fields.values().find(|f| to_tenant(f)))
+                            .flatten()
+                    });
                 let via = m.fields.values().any(|f| {
                     !f.optional
                         && matches!(&f.ty, FieldType::Ref { target }
@@ -1063,6 +1204,71 @@ impl Resolver {
                 }
                 None => m.scope = Scope::Global,
             }
+        }
+    }
+
+    /// On Atom every principal model holds what Atom's sign-in needs of a
+    /// caller: a name, a status and who manages it, and it is deleted softly.
+    /// Its id is registered in Atom's `principals` table (see `sql`).
+    fn atom_principals(&mut self) {
+        for m in self.models.values_mut() {
+            if m.principal.is_none() {
+                if !m.logins.is_empty() {
+                    self.diags.push(
+                        err("N0173", format!("@login on {} needs @principal", m.name))
+                            .at(m.name.clone()),
+                    );
+                }
+                continue;
+            }
+            let implicit = [
+                (
+                    "name",
+                    FieldType::Scalar {
+                        scalar: Scalar::Text,
+                    },
+                    false,
+                    None,
+                ),
+                (
+                    "status",
+                    FieldType::Enum {
+                        values: ["active", "inactive", "suspended"]
+                            .map(String::from)
+                            .to_vec(),
+                        name: None,
+                    },
+                    false,
+                    Some(Lit::Str("active".into())),
+                ),
+                (
+                    "managed_by",
+                    FieldType::Scalar {
+                        scalar: Scalar::Text,
+                    },
+                    true,
+                    None,
+                ),
+            ];
+            for (name, ty, optional, default) in implicit {
+                if m.fields.contains_key(name) {
+                    continue;
+                }
+                m.fields.insert(
+                    name.to_string(),
+                    Field {
+                        name: name.to_string(),
+                        column: name.to_string(),
+                        ty,
+                        optional,
+                        unique: false,
+                        default,
+                        length: None,
+                        implicit: true,
+                    },
+                );
+            }
+            m.soft_delete.get_or_insert_with(|| "deleted_at".into());
         }
     }
 
@@ -1131,6 +1337,7 @@ impl Resolver {
     fn finish(self) -> Schema {
         Schema {
             version: 1,
+            runtime: Runtime::Neutron,
             tenant: self.tenant,
             roles: self.roles,
             role_includes: self.role_includes,
@@ -1170,6 +1377,9 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         fields,
         indexes: vec![vec![src.to_string(), dst.to_string()]],
         materialize: false,
+        external: false,
+        soft_delete: None,
+        logins: Vec::new(),
         access: Access::default(),
         skip: BTreeMap::new(),
         raw_rules: Vec::new(),

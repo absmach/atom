@@ -100,14 +100,17 @@ pub struct Decision {
 }
 
 /// The model name used for a principal kind in this schema.
-pub fn principal_model(schema: &Schema, kind: PrincipalKind) -> String {
+pub fn principal_model(schema: &Schema, kind: &PrincipalKind) -> String {
     schema
         .principal_models()
-        .find(|m| m.principal == Some(kind))
+        .find(|m| m.principal.as_ref() == Some(kind))
         .map(|m| m.name.clone())
-        .unwrap_or_else(|| match kind {
-            PrincipalKind::User => "User".into(),
-            PrincipalKind::Device => "Device".into(),
+        .unwrap_or_else(|| {
+            // A built-in not in this schema: `user` is `User`.
+            let mut c = kind.as_str().chars();
+            c.next().map_or_else(String::new, |f| {
+                f.to_ascii_uppercase().to_string() + c.as_str()
+            })
         })
 }
 
@@ -341,7 +344,7 @@ impl<'a> Evaluator<'a> {
                 let kind = self
                     .schema
                     .model(&self.req.caller.model)
-                    .and_then(|m| m.principal);
+                    .and_then(|m| m.principal.as_ref());
                 V::Str(kind.map_or("user", PrincipalKind::as_str).to_string())
             }
             Term::Lit { value } => lit_v(value),
@@ -449,13 +452,12 @@ fn show(v: &V) -> String {
 /// Parse `"user:1"` / `"device:7"` into a caller reference.
 pub fn parse_principal(schema: &Schema, s: &str) -> Option<Ent> {
     let (kind, id) = s.split_once(':')?;
-    let kind = match kind {
-        "user" => PrincipalKind::User,
-        "device" => PrincipalKind::Device,
-        _ => return None,
-    };
+    let kind = schema
+        .principal_kinds()
+        .into_iter()
+        .find(|k| k.as_str() == kind)?;
     Some(Ent {
-        model: principal_model(schema, kind),
+        model: principal_model(schema, &kind),
         id: id.parse().ok()?,
     })
 }

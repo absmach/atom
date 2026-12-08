@@ -71,7 +71,13 @@ fn type_name(t: &J) -> Option<&str> {
 }
 
 /// Read one `.cedarschema` file into the resolver's model table.
-pub(crate) fn schema_table(file: &str, text: &str) -> Result<Table, Vec<Diagnostic>> {
+/// Neutron's built-in models apply only when `builtins` is set; on Atom every
+/// name is the project's own.
+pub(crate) fn schema_table(
+    file: &str,
+    text: &str,
+    builtins: bool,
+) -> Result<Table, Vec<Diagnostic>> {
     let frag = match cp::SchemaFragment::from_cedarschema_str(text) {
         Ok((f, _)) => f,
         Err(e) => {
@@ -160,7 +166,7 @@ pub(crate) fn schema_table(file: &str, text: &str) -> Result<Table, Vec<Diagnost
             if e.get("enum").is_some() || name == ROLE {
                 continue;
             }
-            let builtin = BUILTINS.contains(&name.as_str());
+            let builtin = builtins && BUILTINS.contains(&name.as_str());
             let mut body = Table::new();
             let mut skip = Table::new();
             for (k, v) in annotations(e) {
@@ -182,6 +188,20 @@ pub(crate) fn schema_table(file: &str, text: &str) -> Result<Table, Vec<Diagnost
                     "materialize" if !builtin => {
                         body.insert("materialize".into(), Value::Boolean(true));
                     }
+                    "principal" if !builtin => {
+                        let kind = crate::schema::snake(name);
+                        body.insert("principal".into(), Value::String(kind));
+                    }
+                    "login" if !builtin => {
+                        let ways = split(&v, ',').into_iter().map(Value::String).collect();
+                        body.insert("logins".into(), Value::Array(ways));
+                    }
+                    "external" if !builtin => {
+                        body.insert("external".into(), Value::Boolean(true));
+                    }
+                    "soft_delete" if !builtin => {
+                        body.insert("soft_delete".into(), Value::String(v));
+                    }
                     k if k.starts_with("skip_") => {
                         skip.insert(k["skip_".len()..].to_string(), Value::String(v));
                     }
@@ -192,7 +212,7 @@ pub(crate) fn schema_table(file: &str, text: &str) -> Result<Table, Vec<Diagnost
                             "N0109",
                             format!("unknown annotation `@{other}` on an entity"),
                         )
-                        .help("entities take @tenant, @table, @indexes, @materialize, @skip_<property> and @doc"),
+                        .help("entities take @tenant, @table, @indexes, @materialize, @principal, @login, @external, @soft_delete, @skip_<property> and @doc"),
                     ),
                 }
             }

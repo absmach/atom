@@ -81,7 +81,7 @@ pub struct Sort {
 pub struct Cursor {
     #[serde(default)]
     pub sort: Option<Value>,
-    pub id: i64,
+    pub id: Value,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -331,7 +331,7 @@ pub fn list_as(
     if let Some(c) = cursor {
         params.push((
             "after_id".into(),
-            Value::Int(q.after.as_ref().map_or(0, |a| a.id)),
+            q.after.as_ref().map_or(Value::Int(0), |a| a.id.clone()),
         ));
         wh.push(c);
     }
