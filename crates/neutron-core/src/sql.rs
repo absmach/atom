@@ -256,17 +256,26 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 .into(),
         );
     }
-    // Atom's callers, tenants and memberships record when they were made.
+    // Atom's callers, tenants and memberships record when they were made,
+    // and a tenant when it last changed.
     if atom && (m.principal.is_some() || m.membership || m.scope == Scope::TenantRoot) {
         cols.push((
             "created_at".into(),
             format!("\"created_at\" {}", atom_now(d)),
         ));
     }
+    if atom && m.scope == Scope::TenantRoot {
+        let ty = match d {
+            Dialect::Postgres => "TIMESTAMPTZ",
+            Dialect::Sqlite => "TEXT",
+        };
+        cols.push(("updated_at".into(), format!("\"updated_at\" {ty}")));
+    }
     let tenant_col = match &m.scope {
         Scope::Tenant { field } => Some(m.fields[field].column.clone()),
         _ => None,
     };
+    let mut live_unique: Vec<(String, String)> = Vec::new();
     for f in m.fields.values() {
         let null = if f.optional { "" } else { " NOT NULL" };
         let col = ident(&f.column);
@@ -338,9 +347,16 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                         ident(&tm.table),
                         ident(&ttc)
                     )),
+                    // On Atom a tenant takes what it holds with it when it
+                    // is purged.
                     _ => cons.push(format!(
-                        "FOREIGN KEY ({col}) REFERENCES {} (id)",
-                        ident(&tm.table)
+                        "FOREIGN KEY ({col}) REFERENCES {} (id){}",
+                        ident(&tm.table),
+                        if atom && tm.scope == Scope::TenantRoot {
+                            " ON DELETE CASCADE"
+                        } else {
+                            ""
+                        }
                     )),
                 }
             }
@@ -380,8 +396,35 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             FieldType::Many { .. } => {}
         }
         if f.unique {
-            match &tenant_col {
-                Some(tc) if tc != &f.column => cons.push(format!("UNIQUE ({}, {col})", ident(tc))),
+            match (&m.soft_delete, &tenant_col) {
+                // Unique among the live rows only: a deleted row frees the
+                // value. A row with no tenant counts in a scope of its own.
+                (Some(deleted), tc) => {
+                    let scope = match tc {
+                        Some(tc)
+                            if tc != &f.column
+                                && m.fields.values().any(|x| &x.column == tc && x.optional) =>
+                        {
+                            format!(", COALESCE({}, {})", ident(tc), no_tenant(d))
+                        }
+                        Some(tc) if tc != &f.column => format!(", {}", ident(tc)),
+                        _ => String::new(),
+                    };
+                    let name = format!("{}_{}_live", m.table, f.column);
+                    live_unique.push((
+                        name.clone(),
+                        format!(
+                            // The value leads, so a lookup by it alone seeks.
+                            "CREATE UNIQUE INDEX {} ON {} ({col}{scope}) WHERE {} IS NULL;",
+                            ident(&name),
+                            ident(&m.table),
+                            ident(deleted)
+                        ),
+                    ));
+                }
+                (None, Some(tc)) if tc != &f.column => {
+                    cons.push(format!("UNIQUE ({}, {col})", ident(tc)))
+                }
                 _ => cons.push(format!("UNIQUE ({col})")),
             }
         }
@@ -396,7 +439,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         };
         cols.push((c.clone(), format!("{} {ty}", ident(c))));
     }
-    let indexes = m
+    let mut indexes: Vec<(String, String)> = m
         .indexes
         .iter()
         .enumerate()
@@ -416,11 +459,21 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             (name, sql)
         })
         .collect();
+    indexes.extend(live_unique);
     Table {
         name: m.table.clone(),
         columns: cols,
         constraints: cons,
         indexes,
+    }
+}
+
+/// The tenant of a row that has none, so such rows share a scope in a unique
+/// index instead of each being distinct.
+fn no_tenant(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Postgres => "'00000000-0000-0000-0000-000000000000'::uuid",
+        Dialect::Sqlite => "x'00000000000000000000000000000000'",
     }
 }
 
@@ -782,5 +835,308 @@ impl Lower<'_> {
             }
         }
         Sv { v, kind, nullable }
+    }
+}
+
+/// What a stretch of SQL is, for colouring it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SqlToken {
+    Keyword,
+    /// A quoted string literal.
+    Text,
+    /// `:name`, `$1`, `?1`.
+    Param,
+    Comment,
+}
+
+const KEYWORDS: &[&str] = &[
+    "ADD",
+    "ALL",
+    "ALTER",
+    "AND",
+    "AS",
+    "ASC",
+    "BETWEEN",
+    "BY",
+    "CASCADE",
+    "CASE",
+    "CHECK",
+    "COLUMN",
+    "CONSTRAINT",
+    "CREATE",
+    "DEFAULT",
+    "DELETE",
+    "DESC",
+    "DISTINCT",
+    "DROP",
+    "ELSE",
+    "END",
+    "EXISTS",
+    "FALSE",
+    "FOREIGN",
+    "FROM",
+    "GROUP",
+    "IF",
+    "ILIKE",
+    "IN",
+    "INDEX",
+    "INNER",
+    "INSERT",
+    "INTO",
+    "IS",
+    "JOIN",
+    "KEY",
+    "LEFT",
+    "LIKE",
+    "LIMIT",
+    "NOT",
+    "NULL",
+    "OFFSET",
+    "ON",
+    "OR",
+    "ORDER",
+    "PRIMARY",
+    "REFERENCES",
+    "REPLACE",
+    "RETURNING",
+    "SELECT",
+    "SET",
+    "TABLE",
+    "THEN",
+    "TRUE",
+    "UNION",
+    "UNIQUE",
+    "UPDATE",
+    "VALUES",
+    "VIEW",
+    "WHEN",
+    "WHERE",
+];
+
+/// The keywords, strings, parameters and comments of `sql`, as byte ranges.
+pub fn highlight(sql: &str) -> Vec<(std::ops::Range<usize>, SqlToken)> {
+    let b = sql.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        match b[i] {
+            b'\'' => {
+                i += 1;
+                while i < b.len() && !(b[i] == b'\'' && b.get(i + 1) != Some(&b'\'')) {
+                    i += if b[i] == b'\'' { 2 } else { 1 };
+                }
+                i = (i + 1).min(b.len());
+                out.push((start..i, SqlToken::Text));
+            }
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += 1;
+                }
+                i = (i + 1).min(b.len());
+            }
+            b'-' if b.get(i + 1) == Some(&b'-') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                out.push((start..i, SqlToken::Comment));
+            }
+            b':' | b'$' | b'?'
+                if b.get(i + 1).is_some_and(|&c| word(c)) && (i == 0 || b[i - 1] != b':') =>
+            {
+                i += 1;
+                while i < b.len() && word(b[i]) {
+                    i += 1;
+                }
+                out.push((start..i, SqlToken::Param));
+            }
+            c if word(c) => {
+                while i < b.len() && word(b[i]) {
+                    i += 1;
+                }
+                if KEYWORDS.contains(&sql[start..i].to_ascii_uppercase().as_str()) {
+                    out.push((start..i, SqlToken::Keyword));
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// `sql` laid out to read: one clause of the statement per line (a subquery
+/// stays on its line), the columns of a SELECT one per line, and AND/OR on
+/// lines of their own while shallow, indented by how deep they sit in
+/// parentheses. Quoted text is left as it is.
+pub fn pretty(sql: &str) -> String {
+    const CLAUSES: &[&str] = &[
+        "SELECT",
+        "FROM",
+        "LEFT JOIN",
+        "JOIN",
+        "WHERE",
+        "GROUP BY",
+        "ORDER BY",
+        "LIMIT",
+        "UNION ALL",
+        "RETURNING",
+        "VALUES",
+        "SET",
+    ];
+    // Whitespace outside quotes to single spaces first.
+    let mut flat = String::with_capacity(sql.len());
+    let mut quote: Option<char> = None;
+    for c in sql.chars() {
+        match quote {
+            Some(q) => {
+                flat.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                flat.push(c);
+            }
+            None if c.is_whitespace() => {
+                if !flat.ends_with(' ') && !flat.is_empty() {
+                    flat.push(' ');
+                }
+            }
+            None => flat.push(c),
+        }
+    }
+    let flat = flat.trim();
+    let upper = flat.to_ascii_uppercase();
+    let b = flat.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = String::with_capacity(flat.len() + 64);
+    let (mut depth, mut quote, mut in_select, mut between) = (0usize, None::<u8>, false, false);
+    let newline = |out: &mut String, indent: usize| {
+        while out.ends_with(' ') {
+            out.pop();
+        }
+        if !out.is_empty() {
+            out.push('\n');
+            out.push_str(&"  ".repeat(indent));
+        }
+    };
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = quote {
+            out.push(c as char);
+            quote = (c != q).then_some(q);
+            i += 1;
+            continue;
+        }
+        let at_word = word(c) && (i == 0 || !word(b[i - 1]));
+        let starts =
+            |k: &str| upper[i..].starts_with(k) && !b.get(i + k.len()).is_some_and(|&n| word(n));
+        if at_word {
+            // Only the statement's own clauses: a subquery stays on its line.
+            if let Some(k) = CLAUSES.iter().find(|k| depth == 0 && starts(k)) {
+                newline(&mut out, depth);
+                in_select = *k == "SELECT";
+                out.push_str(&flat[i..i + k.len()]);
+                i += k.len();
+                if in_select {
+                    newline(&mut out, depth + 1);
+                    while b.get(i) == Some(&b' ') {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            if starts("BETWEEN") {
+                between = true;
+            } else if (starts("AND") || starts("OR")) && depth <= 2 {
+                if starts("AND") && between {
+                    between = false;
+                } else {
+                    newline(&mut out, depth + 1);
+                }
+            }
+        }
+        match c {
+            b'\'' | b'"' => quote = Some(c),
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if in_select && depth == 0 => {
+                out.push(',');
+                newline(&mut out, 1);
+                i += 1;
+                while b.get(i) == Some(&b' ') {
+                    i += 1;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c as char);
+        i += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use super::*;
+
+    #[test]
+    fn pretty_lays_a_query_out_by_clause() {
+        let sql = r#"SELECT t.id AS "id", t."name" AS "name" FROM "business" t WHERE ((t."marketplace_id" = :tenant) AND ((t."active" = TRUE) OR ('human' = :caller_kind AND t."owner_id" = :caller))) ORDER BY t.id LIMIT 50"#;
+        let want = r#"SELECT
+  t.id AS "id",
+  t."name" AS "name"
+FROM "business" t
+WHERE ((t."marketplace_id" = :tenant)
+    AND ((t."active" = TRUE)
+      OR ('human' = :caller_kind AND t."owner_id" = :caller)))
+ORDER BY t.id
+LIMIT 50"#;
+        assert_eq!(pretty(sql), want);
+        assert_eq!(
+            pretty(&pretty(sql)),
+            want,
+            "laying it out again changes nothing"
+        );
+        assert_eq!(
+            pretty("SELECT 'a  FROM  b'"),
+            "SELECT\n  'a  FROM  b'",
+            "quoted text is kept"
+        );
+        assert_eq!(
+            pretty("SELECT x FROM t WHERE n BETWEEN 1 AND 5"),
+            "SELECT\n  x\nFROM t\nWHERE n BETWEEN 1 AND 5"
+        );
+        assert_eq!(
+            pretty("SELECT t.id FROM t WHERE (SELECT a.owner FROM b a WHERE a.id = t.b) = :caller"),
+            "SELECT\n  t.id\nFROM t\nWHERE (SELECT a.owner FROM b a WHERE a.id = t.b) = :caller",
+            "a subquery stays on its line"
+        );
+    }
+
+    #[test]
+    fn highlight_finds_keywords_strings_and_parameters() {
+        let sql = "SELECT name FROM \"user\" WHERE status = 'active' AND id = :caller -- mine";
+        let found: Vec<(&str, SqlToken)> = highlight(sql)
+            .into_iter()
+            .map(|(r, t)| (&sql[r], t))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("SELECT", SqlToken::Keyword),
+                ("FROM", SqlToken::Keyword),
+                ("WHERE", SqlToken::Keyword),
+                ("'active'", SqlToken::Text),
+                ("AND", SqlToken::Keyword),
+                (":caller", SqlToken::Param),
+                ("-- mine", SqlToken::Comment),
+            ]
+        );
     }
 }

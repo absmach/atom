@@ -22,6 +22,14 @@ principal = "device"
 logins = ["certificate", "shared_key"]
 scoped = true
 
+# Services: other systems acting on their own behalf, such as an API
+# integration. Callers of kind `service`; named so as to leave `Service` to
+# apps, where it often means something else.
+[model.ServiceAccount]
+principal = "service"
+logins = ["password", "shared_key", "access_token"]
+scoped = true
+
 # Who belongs to which tenant, with which roles: Atom's tenant_memberships,
 # one per caller and tenant. Atom gives a caller's membership and roles in the
 # access context, so plans never read it.

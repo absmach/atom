@@ -635,7 +635,7 @@ impl Resolver {
         }
         // Atom signs its callers in whether the project names them or not.
         if self.runtime == Runtime::Atom {
-            wanted.extend(["Human".to_string(), "Device".to_string()]);
+            wanted.extend(["Human", "Device", "ServiceAccount"].map(String::from));
         }
         for raw in self.project.values() {
             wanted.extend(referenced_models(&raw.table));
@@ -1279,7 +1279,21 @@ impl Resolver {
                 false,
             );
             status.default = Some(Lit::Str("active".into()));
-            for f in [alias, status] {
+            let name = implicit_field(
+                "name",
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                false,
+            );
+            let managed_by = implicit_field(
+                "managed_by",
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                true,
+            );
+            for f in [name, alias, status, managed_by] {
                 if !tm.fields.contains_key(&f.name) {
                     tm.fields.insert(f.name.clone(), f);
                 }
@@ -1349,6 +1363,37 @@ impl Resolver {
                         implicit: true,
                     },
                 );
+            }
+            // A slug the caller is known by, and the id another system gives
+            // it (a device's serial): each unique among the live callers of a
+            // tenant, or of the global ones.
+            let mut alias = implicit_field(
+                "alias",
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                true,
+            );
+            alias.unique = true;
+            alias.pattern = Some(TENANT_ALIAS.into());
+            let mut external_id = implicit_field(
+                "external_id",
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                true,
+            );
+            external_id.unique = true;
+            external_id.length = Some((1, 255));
+            for f in [alias, external_id] {
+                if !m.fields.contains_key(&f.name) {
+                    m.fields.insert(f.name.clone(), f);
+                }
+            }
+            // A caller's name is its username: one per tenant, or among the
+            // global callers.
+            if let Some(f) = m.fields.get_mut("name").filter(|f| f.implicit) {
+                f.unique = true;
             }
             m.soft_delete.get_or_insert_with(|| "deleted_at".into());
             // A caller may belong to the tenant; one without is global.

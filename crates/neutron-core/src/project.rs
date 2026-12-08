@@ -201,7 +201,7 @@ mod runtime_tests {
             .iter()
             .map(|k| k.as_str().to_string())
             .collect();
-        assert_eq!(kinds, ["device", "human"], "Atom's callers");
+        assert_eq!(kinds, ["device", "human", "service"], "Atom's callers");
 
         let plain = load(&project(&[schema])).unwrap();
         assert_eq!(plain.runtime, Runtime::Neutron);

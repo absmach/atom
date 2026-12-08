@@ -10,7 +10,7 @@
         ],
         [
           "kind",
-          "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ('device', 'human'))"
+          "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ('device', 'human', 'service'))"
         ]
       ],
       "constraints": [
@@ -30,6 +30,10 @@
           "\"created_at\" TIMESTAMPTZ NOT NULL DEFAULT now()"
         ],
         [
+          "updated_at",
+          "\"updated_at\" TIMESTAMPTZ"
+        ],
+        [
           "name",
           "\"name\" TEXT NOT NULL CHECK (length(\"name\") BETWEEN 1 AND 120)"
         ],
@@ -42,14 +46,21 @@
           "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'frozen', 'deleted'))"
         ],
         [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
           "deleted_at",
           "\"deleted_at\" TIMESTAMPTZ"
         ]
       ],
-      "constraints": [
-        "UNIQUE (\"alias\")"
-      ],
-      "indexes": []
+      "constraints": [],
+      "indexes": [
+        [
+          "tenants_alias_live",
+          "CREATE UNIQUE INDEX \"tenants_alias_live\" ON \"tenants\" (\"alias\") WHERE \"deleted_at\" IS NULL;"
+        ]
+      ]
     },
     {
       "name": "human",
@@ -83,6 +94,14 @@
           "\"managed_by\" TEXT"
         ],
         [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "external_id",
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255)"
+        ],
+        [
           "tenant_id",
           "\"tenant_id\" UUID"
         ],
@@ -93,10 +112,23 @@
       ],
       "constraints": [
         "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
-        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "UNIQUE (\"tenant_id\", id)"
       ],
-      "indexes": []
+      "indexes": [
+        [
+          "human_name_live",
+          "CREATE UNIQUE INDEX \"human_name_live\" ON \"human\" (\"name\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "human_alias_live",
+          "CREATE UNIQUE INDEX \"human_alias_live\" ON \"human\" (\"alias\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "human_external_id_live",
+          "CREATE UNIQUE INDEX \"human_external_id_live\" ON \"human\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ]
+      ]
     },
     {
       "name": "device",
@@ -126,6 +158,14 @@
           "\"managed_by\" TEXT"
         ],
         [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "external_id",
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255)"
+        ],
+        [
           "tenant_id",
           "\"tenant_id\" UUID"
         ],
@@ -136,10 +176,87 @@
       ],
       "constraints": [
         "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
-        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "UNIQUE (\"tenant_id\", id)"
       ],
-      "indexes": []
+      "indexes": [
+        [
+          "device_name_live",
+          "CREATE UNIQUE INDEX \"device_name_live\" ON \"device\" (\"name\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "device_alias_live",
+          "CREATE UNIQUE INDEX \"device_alias_live\" ON \"device\" (\"alias\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "device_external_id_live",
+          "CREATE UNIQUE INDEX \"device_external_id_live\" ON \"device\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ]
+      ]
+    },
+    {
+      "name": "service_account",
+      "columns": [
+        [
+          "id",
+          "id UUID PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'service' CHECK (\"kind\" = 'service')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TIMESTAMPTZ NOT NULL DEFAULT now()"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "external_id",
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255)"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" UUID"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TIMESTAMPTZ"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": [
+        [
+          "service_account_name_live",
+          "CREATE UNIQUE INDEX \"service_account_name_live\" ON \"service_account\" (\"name\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "service_account_alias_live",
+          "CREATE UNIQUE INDEX \"service_account_alias_live\" ON \"service_account\" (\"alias\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "service_account_external_id_live",
+          "CREATE UNIQUE INDEX \"service_account_external_id_live\" ON \"service_account\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ]
+      ]
     },
     {
       "name": "tenant_memberships",
@@ -158,7 +275,7 @@
         ],
         [
           "principal_kind",
-          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('device', 'human'))"
+          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('device', 'human', 'service'))"
         ],
         [
           "principal_id",
@@ -174,7 +291,7 @@
         ]
       ],
       "constraints": [
-        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "FOREIGN KEY (\"principal_id\", \"principal_kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
         "UNIQUE (\"tenant_id\", \"principal_id\")",
         "UNIQUE (\"tenant_id\", id)"
@@ -238,7 +355,7 @@
         ]
       ],
       "constraints": [
-        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "FOREIGN KEY (\"owner_id\") REFERENCES \"human\" (id)",
         "UNIQUE (\"marketplace_id\", \"slug\")",
         "UNIQUE (\"marketplace_id\", id)"
@@ -308,7 +425,7 @@
       ],
       "constraints": [
         "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
-        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "UNIQUE (\"marketplace_id\", id)"
       ],
       "indexes": [
@@ -360,7 +477,7 @@
       ],
       "constraints": [
         "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
-        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "UNIQUE (\"marketplace_id\", id)"
       ],
       "indexes": [
@@ -400,7 +517,7 @@
       ],
       "constraints": [
         "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
-        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "UNIQUE (\"marketplace_id\", id)"
       ],
       "indexes": [
@@ -469,7 +586,7 @@
       "constraints": [
         "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
         "FOREIGN KEY (\"customer_id\") REFERENCES \"human\" (id)",
-        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "FOREIGN KEY (\"marketplace_id\", \"service_id\") REFERENCES \"service\" (\"marketplace_id\", id)",
         "UNIQUE (\"marketplace_id\", id)"
       ],
@@ -520,7 +637,7 @@
         "FOREIGN KEY (\"marketplace_id\", \"booking_id\") REFERENCES \"booking\" (\"marketplace_id\", id)",
         "UNIQUE (\"marketplace_id\", \"booking_id\")",
         "FOREIGN KEY (\"cancelled_by_id\") REFERENCES \"human\" (id)",
-        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "UNIQUE (\"marketplace_id\", id)"
       ],
       "indexes": []
@@ -563,7 +680,7 @@
       ],
       "constraints": [
         "FOREIGN KEY (\"author_id\") REFERENCES \"human\" (id)",
-        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "FOREIGN KEY (\"marketplace_id\", \"service_id\") REFERENCES \"service\" (\"marketplace_id\", id)",
         "UNIQUE (\"marketplace_id\", id)"
       ],
@@ -580,7 +697,7 @@
     }
   ],
   "files": {
-    "0001_init.sql": "9c0b4e222f7ebc02"
+    "0001_init.sql": "7bcb01451a2dca6b"
   },
-  "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t;\n"
+  "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t;\n"
 }

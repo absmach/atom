@@ -450,7 +450,7 @@ mod tests {
         );
     }
 
-    /// A project compiled for Atom: Atom's callers (`Human`, `Device`) are
+    /// A project compiled for Atom: Atom's callers (`Human`, `Device`, `ServiceAccount`) are
     /// built in, each a table registered in Atom's `principals`; the tenant
     /// is Atom's `tenants`.
     fn atom_schema() -> Schema {
@@ -491,7 +491,11 @@ mod tests {
             .iter()
             .map(|k| k.as_str().to_string())
             .collect();
-        assert_eq!(kinds, ["device", "human"], "Atom's callers, not Neutron's");
+        assert_eq!(
+            kinds,
+            ["device", "human", "service"],
+            "Atom's callers, not Neutron's"
+        );
         assert_eq!(s.models["Human"].logins, ["password", "oauth"]);
         assert_eq!(s.models["Membership"].table, "tenant_memberships");
         assert_eq!(s.models["Tenant"].table, "tenants");
@@ -501,11 +505,17 @@ mod tests {
             // Neutron generates the tables policies see: the registry first.
             r#"CREATE TABLE "principals" (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  "kind" TEXT NOT NULL CHECK ("kind" IN ('device', 'human')),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('device', 'human', 'service')),
   UNIQUE (id, "kind")"#,
             r#"CREATE TABLE "tenants" ("#,
             r#""alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"#,
             r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'frozen', 'deleted'))"#,
+            r#""managed_by" TEXT"#,
+            // Unique among the live rows; a global caller counts as its own tenant.
+            r#"CREATE UNIQUE INDEX "tenants_alias_live" ON "tenants" ("alias") WHERE "deleted_at" IS NULL;"#,
+            r#"CREATE UNIQUE INDEX "human_external_id_live" ON "human" ("external_id", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;"#,
+            r#"CREATE UNIQUE INDEX "human_name_live" ON "human" ("name", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;"#,
+            r#""updated_at" TIMESTAMPTZ"#,
             r#"CREATE TABLE "tenant_memberships" ("#,
             r#""roles" TEXT[] NOT NULL DEFAULT '{}'"#,
             r#"FOREIGN KEY ("principal_id", "principal_kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
@@ -517,7 +527,7 @@ mod tests {
             r#""name" TEXT NOT NULL"#,
             r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended'))"#,
             r#""deleted_at" TIMESTAMPTZ"#,
-            r#"FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id)"#,
+            r#"FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE"#,
             // A person may be global, so a note's author is not tied to its tenant.
             r#"FOREIGN KEY ("author_id") REFERENCES "human" (id)"#,
             r#"CREATE VIEW "principal_info" AS"#,
@@ -609,6 +619,17 @@ SELECT"#,
             compile(r#"@tenant entity Shop { name: String, plan: String, owner: Role };"#)
                 .is_empty()
         );
+        // `Service` is the app's to use; Atom's services are `ServiceAccount`s.
+        assert!(compile(r#"@indexes("name") entity Service { name: String };"#).is_empty());
+        // Atom names its tenants, whether the app's tenant says so or not.
+        let sources = [crate::Source {
+            name: "schema/app.cedarschema".into(),
+            text: "@tenant entity Shop { member: Role };".into(),
+        }];
+        let s = crate::schema::compile_for(&sources, crate::Runtime::Atom)
+            .schema
+            .unwrap();
+        assert!(s.models["Shop"].fields["name"].implicit);
     }
 
     #[test]
