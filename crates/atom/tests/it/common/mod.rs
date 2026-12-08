@@ -33,9 +33,10 @@ mod pki_db_args {
 use atom::{cache::CacheClient, config::CacheConfig, db::Database};
 
 /// Connect to the test database and run all migrations; see
-/// [`atom::db::testing::database`].
+/// [`atom_app::testing::database`]: the app's data-model migrations first,
+/// then Atom's.
 pub async fn pool() -> Database {
-    atom::db::testing::database().await
+    atom_app::testing::database().await
 }
 
 /// Connect to the test Redis with `CacheConfig::default`'s production TTLs,

@@ -161,6 +161,13 @@ impl AppError {
                 retryable: true,
                 retry_after_secs: None,
             },
+            // The app's caller tables refuse a write in words meant for the
+            // caller (a kind the app has no table for).
+            AppError::Database(sqlx::Error::Database(db))
+                if db.code().as_deref() == Some(APP_CALLER_REFUSED) =>
+            {
+                Self::not_retryable(PublicErrorCode::BadRequest, db.message())
+            }
             AppError::Database(e) => match database_constraint_violation(e) {
                 Some(DatabaseConstraintViolation::Unique) => {
                     Self::not_retryable(PublicErrorCode::Conflict, "already exists")
@@ -344,8 +351,13 @@ pub fn classify_database_error(e: &sqlx::Error) -> DatabaseErrorKind {
 /// (`migrations/001_initial.sql`). Postgres reports the index name as
 /// the violated constraint, which is what lets a 23505 be attributed to
 /// `external_id` rather than to `name` or `alias`.
-const ENTITY_EXTERNAL_ID_INDEX: &str = "idx_entities_external_id";
+/// Each caller kind's table has its own index (`device_external_id_live`).
+const EXTERNAL_ID_INDEX_SUFFIX: &str = "_external_id_live";
 const ENTITY_EMAIL_INDEX: &str = "idx_entity_emails_email";
+
+fn is_external_id_index(name: &str) -> bool {
+    name.ends_with(EXTERNAL_ID_INDEX_SUFFIX)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DatabaseConstraintViolation {
@@ -353,6 +365,10 @@ enum DatabaseConstraintViolation {
     ForeignKey,
     Check,
 }
+
+/// The SQLSTATE with which the writes through `entities` refuse what the app's
+/// caller tables cannot hold.
+pub const APP_CALLER_REFUSED: &str = "AT001";
 
 fn database_constraint_violation(e: &sqlx::Error) -> Option<DatabaseConstraintViolation> {
     let sqlx::Error::Database(db) = e else {
@@ -444,7 +460,7 @@ pub fn restore_conflict(e: sqlx::Error) -> AppError {
     // deleting an entity frees its identifier for a replacement device. That is
     // the wanted behaviour, but it means a restore can lose the race — name the
     // field so the operator knows which one to free.
-    if unique_violation_constraint(&e) == Some(ENTITY_EXTERNAL_ID_INDEX) {
+    if unique_violation_constraint(&e).is_some_and(is_external_id_index) {
         return AppError::conflict(
             "another live entity in this tenant took this entity's externalId while it was \
              deleted; clear or change that entity's externalId before restoring",
@@ -465,13 +481,13 @@ pub fn restore_conflict(e: sqlx::Error) -> AppError {
 }
 
 /// Maps the entity `external_id` unique-violation (23505 on
-/// `idx_entities_external_id`) into an actionable conflict naming the field.
+/// a kind table's `…_external_id_live`) into an actionable conflict naming the field.
 /// Without this the generic 23505 handling reports a bare "already exists",
 /// which a caller writing several unique fields at once cannot act on. Every
 /// other error — including a 23505 on `name` or `alias` — passes through
 /// `db_err` unchanged.
 pub fn entity_write_conflict(e: sqlx::Error) -> AppError {
-    if unique_violation_constraint(&e) == Some(ENTITY_EXTERNAL_ID_INDEX) {
+    if unique_violation_constraint(&e).is_some_and(is_external_id_index) {
         return AppError::conflict("externalId is already used by another entity in this tenant");
     }
     if unique_violation_constraint(&e) == Some(ENTITY_EMAIL_INDEX) {

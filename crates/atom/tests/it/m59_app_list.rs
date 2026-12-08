@@ -138,8 +138,8 @@ async fn a_member_lists_the_people_of_their_tenant() {
     local_human(&db, acme, "Grace").await;
     local_human(&db, other, "Linus").await;
     query(
-        "INSERT INTO tenant_memberships (tenant_id, entity_id, roles) VALUES ($1, $2, ARRAY['member'])",
-        "INSERT INTO tenant_memberships (tenant_id, entity_id, roles) VALUES ($1, $2, json_array('member'))",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))",
     )
     .bind(acme)
     .bind(ada)

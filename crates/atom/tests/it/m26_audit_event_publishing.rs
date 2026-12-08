@@ -504,7 +504,7 @@ async fn failure_events_publish_even_when_the_tenant_and_actor_do_not_exist() {
 #[tokio::test]
 #[ignore]
 async fn failed_savepoint_preserves_the_outer_transaction() {
-    let pool = atom::db::testing::single_connection_database().await;
+    let pool = atom_app::testing::single_connection_database().await;
     let first = Uuid::new_v4();
     let second = Uuid::new_v4();
     let mut outer = pool.begin().await.expect("begin outer transaction");

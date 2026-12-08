@@ -378,7 +378,7 @@ async fn email_invitation_acceptance_works_with_a_single_connection_pool() {
     let (_, token) = create_email_invitation(&setup_pool, tenant, inviter, &email).await;
     drop(setup_pool);
 
-    let pool = atom::db::testing::single_connection_database().await;
+    let pool = atom_app::testing::single_connection_database().await;
 
     let accepted_tenant = tokio::time::timeout(
         std::time::Duration::from_secs(2),

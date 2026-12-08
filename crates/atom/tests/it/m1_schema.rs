@@ -85,8 +85,8 @@ async fn tenant_memberships_table_exists_and_supports_insert() {
     .expect("insert entity");
 
     crate::common::db::query(
-        "INSERT INTO tenant_memberships (tenant_id, entity_id, status, local_name, attributes)
-         VALUES ($1, $2, 'active', 'alice', '{}'::jsonb)",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+         VALUES ($1, 'human', $2, 'active')",
         r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status, local_name, attributes)
          VALUES ($1, $2, 'active', 'alice', '{}')"#,
     )
@@ -97,7 +97,7 @@ async fn tenant_memberships_table_exists_and_supports_insert() {
     .expect("insert membership");
 
     let count: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND entity_id = $2",
+        "SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
         r#"SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND entity_id = $2"#,
     )
     .bind(t_id)
@@ -109,7 +109,7 @@ async fn tenant_memberships_table_exists_and_supports_insert() {
 
     // Idempotency: PRIMARY KEY rejects duplicate.
     let dup = crate::common::db::query(
-        "INSERT INTO tenant_memberships (tenant_id, entity_id) VALUES ($1, $2)
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id) SELECT $1, kind, $2 FROM principals WHERE id = $2
          ON CONFLICT DO NOTHING",
         r#"INSERT INTO tenant_memberships (tenant_id, entity_id) VALUES ($1, $2)
          ON CONFLICT DO NOTHING"#,

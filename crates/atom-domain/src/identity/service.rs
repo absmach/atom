@@ -2456,8 +2456,8 @@ enum OAuthIdentityOutcome {
     EmailVerificationRequired(Uuid),
 }
 
-/// The unique index on tenant-less entity names.
-const ENTITY_NAME_INDEX: &str = "idx_entities_name_tenant";
+/// The unique index on human names (one per tenant, or among the global ones).
+const ENTITY_NAME_INDEX: &str = "human_name_live";
 
 async fn upsert_oauth_identity(
     pool: &Database,
@@ -3594,7 +3594,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn oidc_auto_link_requires_a_previously_verified_email() {
-        let pool = crate::db::testing::database().await;
+        let pool = atom_app::testing::database().await;
 
         let entity_id = Uuid::new_v4();
         let email = format!("oidc-unverified-{entity_id}@example.test");
@@ -3788,7 +3788,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn oauth_exchange_is_browser_bound_single_use_and_returns_verified_email() {
-        let pool = crate::db::testing::database().await;
+        let pool = atom_app::testing::database().await;
         let cfg = Config::for_tests();
         let email = format!("social-{}@example.test", Uuid::new_v4());
         let OAuthIdentityOutcome::Linked(entity) = upsert_oauth_identity(
@@ -3879,7 +3879,7 @@ mod tests {
     #[ignore]
     async fn apple_authorization_requests_the_name_scope_with_form_post() {
         use axum::{routing::get, Json, Router};
-        let pool = crate::db::testing::database().await;
+        let pool = atom_app::testing::database().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("listen");
@@ -3941,7 +3941,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn github_state_is_provider_bound_and_single_use() {
-        let pool = crate::db::testing::database().await;
+        let pool = atom_app::testing::database().await;
         let mut cfg = Config::for_tests();
         cfg.oidc_providers.push(OidcProviderConfig {
             name: "github".into(),
@@ -4163,7 +4163,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn new_oauth_entity_gets_the_provider_name_and_a_linked_one_keeps_its_own() {
-        let pool = crate::db::testing::database().await;
+        let pool = atom_app::testing::database().await;
         let id = Uuid::new_v4();
         let subject = format!("subject-{id}");
         let email = format!("ada.l-{id}@example.test");
@@ -4369,7 +4369,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn new_oauth_entities_with_taken_names_get_free_ones() {
-        let pool = crate::db::testing::database().await;
+        let pool = atom_app::testing::database().await;
         let id = Uuid::new_v4();
         let provider_name = format!("John Smith {id}");
         let mut names = Vec::new();

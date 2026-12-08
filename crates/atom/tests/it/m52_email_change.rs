@@ -919,7 +919,7 @@ async fn oauth_style_auto_link_lookup_blocks_on_a_concurrent_email_change_lock_h
 /// `confirm_email_change` never borrows a second connection while its
 /// transaction is open (it would otherwise deadlock outright).
 async fn single_connection_pool() -> Database {
-    atom::db::testing::single_connection_database().await
+    atom_app::testing::single_connection_database().await
 }
 
 #[tokio::test]

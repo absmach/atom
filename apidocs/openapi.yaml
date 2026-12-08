@@ -149,6 +149,46 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /app/list:
+    post:
+      tags: [Apps]
+      operationId: appList
+      summary: List a model of the Neutron app, as the caller may read it
+      description: >
+        Takes Neutron's list query (`model`, `filters`, `sort`, `joins`,
+        `limit`, `after`) and an optional `tenant_id` (the token's tenant when
+        left out). Returns the records the caller may read, with the fields
+        they may not read as null. The SQL that runs is the plan Neutron
+        compiles for the caller.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: { type: string }
+                tenant_id: { type: string, format: uuid }
+              additionalProperties: true
+      responses:
+        "200":
+          description: The records the caller may read
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+        "400":
+          description: The query names no model or field of the app
+        "401":
+          description: No caller
+
   /auth/public-config:
     get:
       tags: [Authentication]

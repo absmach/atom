@@ -70,8 +70,8 @@ pub(super) async fn sync_tenant_membership_for_policy(
     entity_id: Uuid,
 ) -> Result<(), AppError> {
     sqlx::query(
-        r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status)
-           SELECT $1, $2, 'active'
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+           SELECT $1, 'human', $2, 'active'
            WHERE EXISTS (
                SELECT 1 FROM entities
                WHERE id = $2
@@ -79,7 +79,7 @@ pub(super) async fn sync_tenant_membership_for_policy(
                  AND status = 'active'
                  AND deleted_at IS NULL
            )
-           ON CONFLICT (tenant_id, entity_id)
+           ON CONFLICT (tenant_id, principal_id)
            DO UPDATE SET status = 'active'"#,
     )
     .bind(tenant_id)
@@ -668,7 +668,7 @@ pub(super) async fn active_membership(
     sqlx::query_scalar(
         r#"SELECT EXISTS (
                          SELECT 1 FROM tenant_memberships
-                         WHERE tenant_id = $1 AND entity_id = $2 AND status = 'active'
+                         WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'
                        )"#,
     )
     .bind(tenant_id)

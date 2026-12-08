@@ -33,7 +33,7 @@ async fn count_active_credentials(pool: &atom::db::Database, entity_id: Uuid, ki
 }
 
 async fn single_connection_pool() -> atom::db::Database {
-    atom::db::testing::single_connection_database().await
+    atom_app::testing::single_connection_database().await
 }
 
 fn credentials_config(human: Uuid, service: Uuid) -> BootstrapConfig {

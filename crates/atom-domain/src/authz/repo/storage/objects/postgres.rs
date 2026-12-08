@@ -259,8 +259,8 @@ pub(super) async fn activate_human_membership(
     member_id: &Uuid,
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status)
-                   SELECT $1, $2, 'active'
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+                   SELECT $1, 'human', $2, 'active'
                    WHERE EXISTS (
                        SELECT 1 FROM entities
                        WHERE id = $2
@@ -268,7 +268,7 @@ pub(super) async fn activate_human_membership(
                          AND status = 'active'
                          AND deleted_at IS NULL
                    )
-                   ON CONFLICT (tenant_id, entity_id)
+                   ON CONFLICT (tenant_id, principal_id)
                    DO UPDATE SET status = 'active'"#,
     )
     .bind(tenant_id)

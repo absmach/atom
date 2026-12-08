@@ -1207,7 +1207,7 @@ async fn soft_deleted_role_is_not_assignable_or_listed() {
     )
     .await;
     // Make the subject a tenant member so the subject boundary passes.
-    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')", r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')"#)
+    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2", r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')"#)
     .bind(tenant_id)
     .bind(subject)
     .execute(&pool)
@@ -1284,7 +1284,7 @@ async fn assignment_to_soft_deleted_subject_is_rejected_and_unlisted() {
         Some(tenant_id),
     )
     .await;
-    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')", r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')"#)
+    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2", r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')"#)
     .bind(tenant_id)
     .bind(subject)
     .execute(&pool)
@@ -1609,7 +1609,7 @@ async fn invitation_acceptance_rejects_deleted_tenant_subject_and_role_atomicall
         .await
         .expect("invitation accepted_at");
         let memberships = crate::common::db::query_scalar(
-            "SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND entity_id = $2",
+            "SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
             r#"SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND entity_id = $2"#,
         )
         .bind(tenant_id)

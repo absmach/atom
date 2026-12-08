@@ -1020,7 +1020,7 @@ async fn remove_tenant_member_clears_blocks_targeting_its_assignment() {
     .execute(&pool)
     .await
     .expect("insert role");
-    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')", r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')"#)
+    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2", r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')"#)
     .bind(tenant_id)
     .bind(member)
     .execute(&pool)

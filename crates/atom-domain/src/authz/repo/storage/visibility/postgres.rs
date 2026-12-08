@@ -268,7 +268,7 @@ pub(super) async fn load_authz_tenant(
     tenant_id: Uuid,
 ) -> Result<Option<AuthzTenantRecord>, AppError> {
     sqlx::query_as::<_, AuthzTenantRecord>(
-        r#"SELECT id, name, status, deleted_at, attributes
+        r#"SELECT id, name, status, deleted_at, '{}'::jsonb AS attributes
            FROM tenants
            WHERE id = $1"#,
     )

@@ -157,7 +157,7 @@ async fn non_human_creator_gets_binding_but_no_tenant_membership() {
     assert_eq!(binding_count, 1);
 
     let membership_count: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND entity_id = $2",
+        "SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
         r#"SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND entity_id = $2"#,
     )
     .bind(tenant_id)

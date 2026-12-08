@@ -1056,8 +1056,8 @@ pub(super) async fn insert_entity(
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO entities (id, kind, name, alias, tenant_id, status, attributes, managed_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-           ON CONFLICT (id) DO NOTHING"#,
+           SELECT $1, $2, $3, $4, $5, $6, $7, $8
+           WHERE NOT EXISTS (SELECT 1 FROM principals WHERE id = $1)"#,
     )
     .bind(entity_id)
     .bind(entity_kind)
@@ -1101,15 +1101,14 @@ pub(super) async fn tenant_matches(
     tenant_name: &str,
     alias: &Option<String>,
     tenant_status: &TenantStatus,
-    tenant_tags: &[String],
-    attributes: &Value,
+    _tenant_tags: &[String],
+    _attributes: &Value,
 ) -> Result<Option<bool>, sqlx::Error> {
+    // Tenants keep no tags or attributes any more.
     sqlx::query_scalar::<_, bool>(
         r#"SELECT name = $2
                   AND alias IS NOT DISTINCT FROM $3
                   AND status = $4
-                  AND tags = $5
-                  AND attributes = $6
                   AND deleted_at IS NULL
            FROM tenants
            WHERE id = $1
@@ -1119,8 +1118,6 @@ pub(super) async fn tenant_matches(
     .bind(tenant_name)
     .bind(alias)
     .bind(tenant_status)
-    .bind(tenant_tags)
-    .bind(attributes)
     .fetch_optional(&mut *conn)
     .await
 }
@@ -1132,21 +1129,19 @@ pub(super) async fn insert_tenant(
     tenant_name: &str,
     alias: &Option<String>,
     tenant_status: &TenantStatus,
-    tenant_tags: &[String],
-    attributes: &Value,
+    _tenant_tags: &[String],
+    _attributes: &Value,
     managed_by_config: &str,
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO tenants (id, name, alias, status, tags, attributes, managed_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+        r#"INSERT INTO tenants (id, name, alias, status, managed_by)
+           VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT (id) DO NOTHING"#,
     )
     .bind(tenant_id)
     .bind(tenant_name)
     .bind(alias)
     .bind(tenant_status)
-    .bind(tenant_tags)
-    .bind(attributes)
     .bind(managed_by_config)
     .execute(&mut *conn)
     .await

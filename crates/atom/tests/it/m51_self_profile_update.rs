@@ -122,8 +122,8 @@ async fn session_user_can_edit_own_global_profile_while_switched_to_a_tenant() {
     .await
     .expect("insert switched tenant");
     crate::common::db::query(
-        "INSERT INTO tenant_memberships (tenant_id, entity_id, status)
-         VALUES ($1, $2, 'active')",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+         SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2",
         r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status)
          VALUES ($1, $2, 'active')"#,
     )

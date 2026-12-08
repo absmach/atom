@@ -157,8 +157,8 @@ async fn tenant(pool: &Database) -> Uuid {
 
 async fn add_tenant_membership(pool: &Database, tenant_id: Uuid, entity_id: Uuid) {
     crate::common::db::query(
-        "INSERT INTO tenant_memberships (tenant_id, entity_id, status)
-         VALUES ($1, $2, 'active')",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+         SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2",
         r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status)
          VALUES ($1, $2, 'active')"#,
     )
@@ -1310,7 +1310,7 @@ async fn entity_and_resource_lifecycle_mutations_write_audit_events() {
 #[tokio::test]
 #[ignore]
 async fn deleting_role_assignment_works_with_a_single_connection_pool() {
-    let pool = atom::db::testing::single_connection_database().await;
+    let pool = atom_app::testing::single_connection_database().await;
     let assignment_id = Uuid::new_v4();
     crate::common::db::query(
         r#"INSERT INTO role_assignments (id, subject_kind, subject_id, role_id)
@@ -1358,7 +1358,7 @@ async fn creating_role_assignment_works_with_a_single_connection_pool() {
     .expect("insert role");
     drop(setup_pool);
 
-    let pool = atom::db::testing::single_connection_database().await;
+    let pool = atom_app::testing::single_connection_database().await;
 
     tokio::time::timeout(
         std::time::Duration::from_secs(2),

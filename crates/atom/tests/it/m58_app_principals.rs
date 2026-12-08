@@ -1,28 +1,12 @@
-//! Atom's Neutron project on Atom's own database: the caller tables it
-//! generates apply on top of Atom's migrations, and the `principals` registry
-//! keeps them whole — a caller exists only once registered with its kind, and
+//! Atom's Neutron project on Atom's database: the caller tables it generates
+//! come first, Atom's own migrations reference them, and the `principals`
+//! registry keeps them whole — a caller exists only once registered with its kind, and
 //! deleting it there deletes it everywhere.
 
 use atom::db::Database;
-use atom_app::App;
 use uuid::Uuid;
 
 use crate::common::db::{query, query_scalar};
-
-/// The project's tables, made fresh on the migrated test database.
-async fn database_with_app_tables() -> Database {
-    let db = crate::common::pool().await;
-    let ddl = App::atom().expect("Atom's project compiles").ddl(db.kind());
-    let script = format!(
-        "DROP VIEW IF EXISTS entities;\nDROP VIEW IF EXISTS principal_info;\nDROP TABLE IF EXISTS \"human\";\nDROP TABLE IF EXISTS \"device\";\n{ddl}"
-    );
-    match &db {
-        Database::Postgres(pool) => sqlx::raw_sql(&script).execute(pool).await.map(|_| ()),
-        Database::Sqlite(lite) => sqlx::raw_sql(&script).execute(&lite.pool).await.map(|_| ()),
-    }
-    .expect("the generated tables apply on Atom's schema");
-    db
-}
 
 async fn register(db: &Database, id: Uuid, kind: &str) {
     query(
@@ -51,7 +35,7 @@ async fn insert_user(db: &Database, id: Uuid) -> Result<(), sqlx::Error> {
 #[tokio::test]
 #[ignore]
 async fn callers_live_in_their_own_tables_registered_in_principals() {
-    let db = database_with_app_tables().await;
+    let db = crate::common::pool().await;
 
     let ada = Uuid::new_v4();
     register(&db, ada, "human").await;
