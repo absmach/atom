@@ -18,6 +18,8 @@ const PRELUDE: &str = include_str!("../prelude/prelude.toml");
 #[derive(Clone, Debug, Serialize)]
 pub struct Schema {
     pub version: u32,
+    /// The runtime the schema is compiled for.
+    pub runtime: Runtime,
     /// Name of the model that is the tenant boundary.
     pub tenant: Option<String>,
     pub roles: Vec<String>,
@@ -26,6 +28,19 @@ pub struct Schema {
     pub models: IndexMap<String, Model>,
     /// The generated Cedar schema and policies.
     pub cedar: CedarText,
+}
+
+/// The runtime a schema is compiled for: it decides what ids are and how the
+/// generated SQL stores them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Runtime {
+    /// Neutron's own: integer ids.
+    #[default]
+    Neutron,
+    /// Atom: UUID ids, stored the way Atom stores its own (`UUID` on
+    /// Postgres, a 16-byte `BLOB` on SQLite).
+    Atom,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -275,6 +290,11 @@ pub struct Compiled {
 /// Compile schema sources (the `.cedarschema` and `.cedar` files of
 /// `schema/`) into the Schema IR, with every policy validated and translated.
 pub fn compile(sources: &[Source]) -> Compiled {
+    compile_for(sources, Runtime::Neutron)
+}
+
+/// [`compile`] for a given runtime.
+pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
     let mut r = Resolver::default();
     r.run(sources);
     if !r.diags.is_empty() {
@@ -291,9 +311,16 @@ pub fn compile(sources: &[Source]) -> Compiled {
         };
     }
     let mut schema = r.finish();
+    schema.runtime = runtime;
     let mut diagnostics = cedar::compile_rules(&mut schema);
     if diagnostics.is_empty() {
         diagnostics = crate::materialize::problems(&schema);
+    }
+    if runtime == Runtime::Atom {
+        diagnostics.extend(schema.models.values().filter(|m| m.materialize).map(|m| {
+            Diagnostic::new("N0160", format!("@materialize on {} is not available on Atom yet", m.name))
+                .at(m.name.clone())
+        }));
     }
     Compiled {
         schema: diagnostics.is_empty().then_some(schema),
@@ -1131,6 +1158,7 @@ impl Resolver {
     fn finish(self) -> Schema {
         Schema {
             version: 1,
+            runtime: Runtime::Neutron,
             tenant: self.tenant,
             roles: self.roles,
             role_includes: self.role_includes,

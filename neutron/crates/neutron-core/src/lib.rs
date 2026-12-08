@@ -20,4 +20,4 @@ pub mod sql;
 pub mod verify;
 
 pub use diag::Diagnostic;
-pub use schema::{compile, Compiled, Schema, Source};
+pub use schema::{compile, compile_for, Compiled, Runtime, Schema, Source};

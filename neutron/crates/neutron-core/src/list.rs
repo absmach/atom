@@ -81,7 +81,7 @@ pub struct Sort {
 pub struct Cursor {
     #[serde(default)]
     pub sort: Option<Value>,
-    pub id: i64,
+    pub id: Value,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -251,7 +251,7 @@ pub fn list_as(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>,
         None => ("t.id".to_string(), q.after.as_ref().map(|_| "t.id > :after_id".to_string())),
     };
     if let Some(c) = cursor {
-        params.push(("after_id".into(), Value::Int(q.after.as_ref().map_or(0, |a| a.id))));
+        params.push(("after_id".into(), q.after.as_ref().map_or(Value::Int(0), |a| a.id.clone())));
         wh.push(c);
     }
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);

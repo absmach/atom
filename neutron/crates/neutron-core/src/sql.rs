@@ -9,7 +9,7 @@
 
 use crate::policy::Op;
 use crate::policy::{Pred, Target, Term};
-use crate::schema::{FieldType, Lit, Model, Scalar, Schema, Scope};
+use crate::schema::{FieldType, Lit, Model, Runtime, Scalar, Schema, Scope};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 
@@ -43,6 +43,28 @@ impl Dialect {
             (Dialect::Postgres, true) => "TRUE",
             (Dialect::Postgres, false) => "FALSE",
         }
+    }
+}
+
+/// A random version-4 UUID as 16 bytes: the default Atom's SQLite tables give
+/// their ids.
+const SQLITE_UUID_V4: &str = "unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))";
+
+/// The column type of ids and of references to them.
+fn id_type(schema: &Schema, d: Dialect) -> &'static str {
+    match (schema.runtime, d) {
+        (Runtime::Neutron, _) => d.int(),
+        (Runtime::Atom, Dialect::Postgres) => "UUID",
+        (Runtime::Atom, Dialect::Sqlite) => "BLOB",
+    }
+}
+
+/// A model's primary key column.
+fn id_column(schema: &Schema, d: Dialect) -> String {
+    match (schema.runtime, d) {
+        (Runtime::Neutron, _) => format!("id {} PRIMARY KEY", d.int()),
+        (Runtime::Atom, Dialect::Postgres) => "id UUID PRIMARY KEY DEFAULT gen_random_uuid()".into(),
+        (Runtime::Atom, Dialect::Sqlite) => format!("id BLOB PRIMARY KEY NOT NULL DEFAULT ({SQLITE_UUID_V4})"),
     }
 }
 
@@ -136,7 +158,7 @@ pub fn tables(schema: &Schema, d: Dialect) -> Vec<Table> {
 
 fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     let mut cols: Vec<(String, String)> =
-        vec![("id".into(), format!("id {} PRIMARY KEY", d.int()))];
+        vec![("id".into(), id_column(schema, d))];
     let mut cons = Vec::new();
     let tenant_col = match &m.scope {
         Scope::Tenant { field } => Some(m.fields[field].column.clone()),
@@ -159,7 +181,10 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     (Scalar::Bool, Dialect::Sqlite) => "INTEGER",
                     (Scalar::Bool, Dialect::Postgres) => "BOOLEAN",
                     (Scalar::Uuid, Dialect::Postgres) => "UUID",
-                    (Scalar::Uuid, Dialect::Sqlite) => "TEXT",
+                    (Scalar::Uuid, Dialect::Sqlite) => match schema.runtime {
+                        Runtime::Neutron => "TEXT",
+                        Runtime::Atom => "BLOB",
+                    },
                     (Scalar::Json, Dialect::Postgres) => "JSONB",
                     (Scalar::Json, Dialect::Sqlite) => "TEXT",
                     _ => d.int(),
@@ -181,7 +206,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 ));
             }
             FieldType::Ref { target } => {
-                cols.push((name, format!("{col} {}{null}", d.int())));
+                cols.push((name, format!("{col} {}{null}", id_type(schema, d))));
                 let tm = &schema.models[target];
                 let target_tenant = match &tm.scope {
                     Scope::Tenant { field } => Some(tm.fields[field].column.clone()),
@@ -207,7 +232,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     k,
                     format!("{kc} TEXT{null} CHECK ({kc} IN ('user', 'device'))"),
                 ));
-                cols.push((name, format!("{col} {}{null}", d.int())));
+                cols.push((name, format!("{col} {}{null}", id_type(schema, d))));
             }
             FieldType::Roles => cols.push((name, format!("{col} TEXT NOT NULL DEFAULT '[]'"))),
             FieldType::Many { .. } => {}
