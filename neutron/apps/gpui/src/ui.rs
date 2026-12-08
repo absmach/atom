@@ -108,3 +108,32 @@ pub fn world(w: &World, before: Option<&World>, cx: &App) -> AnyElement {
 pub fn heading(s: impl Into<SharedString>) -> Div {
     div().mt_3().mb_1().font_weight(FontWeight::BOLD).child(s.into())
 }
+
+/// SQL as it reads best: coloured (keywords, strings, parameters, comments)
+/// and, for a query, laid out one clause per line. Scripts and DDL keep the
+/// lines they were written with.
+pub fn sql(text: &str, query: bool, cx: &App) -> Div {
+    use neutron_core::sql::{self, SqlToken};
+    let theme = cx.theme();
+    let text = if query { sql::pretty(text) } else { text.to_string() };
+    let styles: Vec<_> = sql::highlight(&text)
+        .into_iter()
+        .map(|(range, token)| {
+            let color = match token {
+                SqlToken::Keyword => theme.blue,
+                SqlToken::Text => theme.success,
+                SqlToken::Param => theme.warning,
+                SqlToken::Comment => theme.muted_foreground,
+            };
+            let bold = (token == SqlToken::Keyword).then_some(FontWeight::SEMIBOLD);
+            (range, HighlightStyle { color: Some(color), font_weight: bold, ..Default::default() })
+        })
+        .collect();
+    div()
+        .p_2()
+        .rounded_md()
+        .bg(theme.secondary)
+        .font_family(theme.mono_font_family.clone())
+        .text_xs()
+        .child(StyledText::new(text).with_highlights(styles))
+}

@@ -176,7 +176,7 @@ impl Render for TestsView {
                                     d.child(div().text_xs().text_color(theme.muted_foreground).child("the tenant or membership check denied before Cedar"))
                                 })
                                 .when_some(s, |d, s| {
-                                    d.child(div().p_2().rounded_md().bg(theme.secondary).font_family(mono.clone()).text_xs().child(s.sql.clone()))
+                                    d.child(ui::sql(&s.sql, true, cx))
                                 }),
                         )
                     })
@@ -204,7 +204,7 @@ impl Render for TestsView {
                         l.listed,
                         if l.leaked.is_empty() { String::new() } else { format!("; hidden fields returned: {}", l.leaked.join(", ")) }
                     )))
-                    .child(div().p_2().rounded_md().bg(theme.secondary).font_family(mono.clone()).text_xs().child(l.sql.clone()))
+                    .child(ui::sql(&l.sql, true, cx))
             }))
             .child(ui::heading("Fixtures"))
             .child(ui::world(&run.world, None, cx))

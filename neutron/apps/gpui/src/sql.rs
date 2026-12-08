@@ -64,13 +64,37 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
     let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
     let seeds = db::sql_files(&ws.dir.join("seeds").join(db::dialect_dir(d))).into_iter().map(|f| f.0).collect();
     Ok(Data {
-        rls: (d == Dialect::Postgres).then(|| neutron_core::rls::script(s)),
+        // Atom applies the rules in the SQL it runs; Postgres's row-level
+        // security is for Neutron's own runtime.
+        rls: (d == Dialect::Postgres && s.runtime == neutron_core::Runtime::Neutron).then(|| neutron_core::rls::script(s)),
         materialize: Some(neutron_core::materialize::script(s, d)).filter(|m| !m.is_empty()),
         advice: neutron_core::advise::advise(s),
         filters,
         migrations,
         seeds,
     })
+}
+
+/// What a change does, for its card: a short verb and what it acts on.
+fn describe(c: &Change) -> (&'static str, String) {
+    let first = c.sql.lines().find(|l| !l.trim_start().starts_with("--")).unwrap_or("").trim();
+    let quoted: Vec<&str> = first.split('"').skip(1).step_by(2).collect();
+    let on = match quoted.as_slice() {
+        [t, col, ..] if first.contains("COLUMN") => format!("{t}.{col}"),
+        [t, ..] => t.to_string(),
+        [] => first.chars().take(60).collect(),
+    };
+    let verb = match first.split_whitespace().take(3).collect::<Vec<_>>().join(" ").to_ascii_uppercase() {
+        v if v.starts_with("CREATE TABLE") => "new table",
+        v if v.starts_with("CREATE UNIQUE INDEX") || v.starts_with("CREATE INDEX") => "new index",
+        v if v.starts_with("DROP TABLE") => "drop table",
+        v if v.starts_with("DROP INDEX") => "drop index",
+        _ if first.to_ascii_uppercase().contains("ADD COLUMN") => "new column",
+        _ if first.to_ascii_uppercase().contains("DROP COLUMN") => "drop column",
+        v if v.starts_with("ALTER TABLE") => "change table",
+        _ => "change",
+    };
+    (verb, on)
 }
 
 /// A pending change as it would read in the migration file.
@@ -334,9 +358,10 @@ impl SqlView {
             .flex_col()
             .gap_2()
             .map(|el| {
-                if m.pending.is_empty() {
+                if m.up_to_date() {
                     return el.child(div().text_sm().text_color(theme.success).child("● the migrations match the schema"));
                 }
+                let changes = m.pending.len() + usize::from(m.view_change().is_some());
                 el.child(
                     div()
                         .flex()
@@ -346,7 +371,7 @@ impl SqlView {
                         .rounded_md()
                         .border_1()
                         .border_color(theme.warning)
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(format!("{} change(s) not in a migration yet", m.pending.len())))
+                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(format!("{changes} change(s) not in a migration yet")))
                         .child(
                             div()
                                 .flex()
@@ -361,7 +386,28 @@ impl SqlView {
                                         .on_click(cx.listener(|this, _, window, cx| this.generate(window, cx))),
                                 ),
                         )
-                        .child(div().p_2().rounded_md().bg(theme.secondary).font_family(mono.clone()).text_xs().child(m.pending.iter().map(change_text).collect::<Vec<_>>().join("\n\n"))),
+                        .children(m.pending.iter().map(|c| {
+                            let (verb, on) = describe(c);
+                            let color = if c.note.is_some() { theme.warning } else { theme.primary };
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().flex().items_center().gap_2().text_sm()
+                                    .child(crate::ui::pill(if c.note.is_some() { "review" } else { verb }, color))
+                                    .child(div().font_family(mono.clone()).child(on)))
+                                .when_some(c.note.clone(), |d, n| d.child(div().text_xs().text_color(theme.warning).child(n)))
+                                .when(c.commented, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child("Left commented out: Neutron will not run it; edit the file to decide.")))
+                                .child(crate::ui::sql(&change_text(c), false, cx))
+                        }))
+                        .when_some(m.view_change(), |d, view| {
+                            d.child(div().flex().flex_col().gap_1()
+                                .child(div().flex().items_center().gap_2().text_sm()
+                                    .child(crate::ui::pill("Atom", theme.primary))
+                                    .child(div().font_family(mono.clone()).child("principal_info")))
+                                .child(div().text_xs().text_color(theme.muted_foreground).child("Atom's view of every caller, remade over the principal models' tables."))
+                                .when_some(view, |d, v| d.child(crate::ui::sql(v, false, cx))))
+                        }),
                 )
             })
             .when(!d.advice.is_empty(), |el| {
@@ -442,7 +488,7 @@ impl SqlView {
                         this.query.update(cx, |v, cx| v.set_query(q, window, cx));
                     }))
                     .child(div().flex().gap_2().text_sm().child(div().font_weight(FontWeight::BOLD).child(f.model.clone())).child(div().font_family(mono.clone()).child(f.target.clone())))
-                    .child(div().font_family(mono.clone()).text_xs().child(f.sql.clone()))
+                    .child(crate::ui::sql(&f.sql, true, cx))
             }))
             .into_any_element()
     }
@@ -455,7 +501,7 @@ fn script(text: String, note: &'static str, cx: &App) -> AnyElement {
         .flex_col()
         .gap_1()
         .child(div().text_xs().text_color(theme.muted_foreground).child(note))
-        .child(div().p_2().rounded_md().bg(theme.secondary).font_family(theme.mono_font_family.clone()).text_xs().child(text))
+        .child(crate::ui::sql(&text, false, cx))
         .into_any_element()
 }
 

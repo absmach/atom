@@ -77,6 +77,12 @@ pub fn load(root: &Path, schema: &Schema, d: Dialect) -> Result<Migrations> {
 }
 
 impl Migrations {
+    /// On Atom, the `principal_info` view when the next migration remakes
+    /// it: `Some(None)` when it drops it.
+    pub fn view_change(&self) -> Option<Option<&str>> {
+        self.view_change.as_ref().map(|v| v.as_deref())
+    }
+
     /// Nothing waits for a migration.
     pub fn up_to_date(&self) -> bool {
         self.pending.is_empty() && self.view_change.is_none()
