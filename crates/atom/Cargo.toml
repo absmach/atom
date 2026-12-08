@@ -10,15 +10,17 @@ name = "atom"
 path = "src/main.rs"
 
 [dependencies]
+atom-broker = { workspace = true }
 atom-callout = { workspace = true }
 atom-core = { workspace = true }
 atom-domain = { workspace = true }
+atom-files = { workspace = true }
+atom-pki = { workspace = true }
 atom-platform = { workspace = true }
 atom-proto = { workspace = true }
 atom-storage = { workspace = true }
 axum = { workspace = true }
 hyper = { workspace = true }
-hyper-util = { workspace = true }
 async-graphql = { workspace = true }
 async-graphql-value = { workspace = true }
 async-graphql-axum = { workspace = true }
@@ -35,7 +37,6 @@ jsonschema = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 cryptoki = { workspace = true }
-cms = { workspace = true }
 const-oid = { workspace = true }
 der = { workspace = true }
 argon2 = { workspace = true }
@@ -43,7 +44,6 @@ tower = { workspace = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-thiserror = { workspace = true }
 anyhow = { workspace = true }
 dotenvy = { workspace = true }
 rand = { workspace = true }
@@ -62,7 +62,6 @@ time = { workspace = true }
 x509-cert = { workspace = true }
 x509-ocsp = { workspace = true }
 x509-parser = { workspace = true }
-yasna = { workspace = true }
 zeroize = { workspace = true }
 tokio-rustls = { workspace = true }
 lapin = { workspace = true }

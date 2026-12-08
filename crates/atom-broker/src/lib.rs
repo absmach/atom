@@ -16,9 +16,16 @@
 //! same wire contract, so a deployment picks one by pointing the broker's
 //! `auth.external.url` at Atom or at the adapter.
 
+// Paths such as `crate::config` and `crate::state` read as they did when
+// this code lived in the `atom` crate.
+use atom_core::{config, error, models};
+use atom_domain::{authz, identity};
+use atom_pki as certs;
+use atom_platform::{audit, state};
+
 pub mod service;
 /// The grammar lives with the configuration that parses it.
-pub use crate::broker_topic as topic;
+pub use atom_core::broker_topic as topic;
 
 pub use service::BrokerAuth;
 pub use topic::{TopicAllowList, TopicMatch, TopicTemplate, TopicTemplateSet};

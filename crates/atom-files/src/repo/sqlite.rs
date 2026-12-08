@@ -11,7 +11,7 @@ use super::{NewFileObject, QueuedBlob};
 use crate::{
     db::sqlite_timestamp,
     error::{db_err, AppError},
-    files::FileObject,
+    FileObject,
 };
 
 const COLUMNS: &str = "f.resource_id, f.tenant_id, f.storage_key, f.size_bytes, f.content_type, \

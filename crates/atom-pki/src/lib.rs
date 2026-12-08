@@ -1,3 +1,12 @@
+//! Atom PKI: certificate authorities, profiles, issuance and lifecycle, and
+//! EST enrollment.
+
+// Paths such as `crate::config` and `crate::state` read as they did when
+// this code lived in the `atom` crate.
+use atom_core::{config, crypto, db, error, metrics, models, shutdown};
+use atom_domain::{auth, identity};
+use atom_platform::{audit, connection_limit, events, rate_limit, state};
+
 use crate::error::AppError;
 
 pub mod authority;

@@ -1118,9 +1118,9 @@ fn mounted_operations() -> BTreeMap<String, BTreeSet<String>> {
     let mut operations = BTreeMap::new();
     for source in [
         include_str!("../../src/routes.rs"),
-        include_str!("../../src/certs/enrollment/http.rs"),
-        include_str!("../../src/certs/enrollment/est.rs"),
-        include_str!("../../src/files/handlers.rs"),
+        include_str!("../../../atom-pki/src/enrollment/http.rs"),
+        include_str!("../../../atom-pki/src/enrollment/est.rs"),
+        include_str!("../../../atom-files/src/handlers.rs"),
     ] {
         for (path, methods) in routes_from_source(source) {
             let previous = operations.insert(path.clone(), methods);

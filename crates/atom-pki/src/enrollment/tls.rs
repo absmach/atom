@@ -14,8 +14,8 @@ use tokio::{net::TcpListener, sync::Semaphore, task::JoinSet, time::timeout};
 use tokio_rustls::TlsAcceptor;
 
 use crate::{
-    certs::authority::provisioning, config::EnrollmentTlsConfig,
-    connection_limit::PerIpConnectionLimiter, state::AppState,
+    authority::provisioning, config::EnrollmentTlsConfig, connection_limit::PerIpConnectionLimiter,
+    state::AppState,
 };
 
 use super::http;

@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn contract_native_enrollment_request_serde_matches_openapi_schema() {
         let document: serde_yaml::Value =
-            serde_yaml::from_str(include_str!("../../../../../apidocs/openapi.yaml"))
+            serde_yaml::from_str(include_str!("../../../../apidocs/openapi.yaml"))
                 .expect("valid OpenAPI YAML");
         let schema = &document["components"]["schemas"]["NativeEnrollmentRequest"];
         let required = schema["required"]

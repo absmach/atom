@@ -1084,8 +1084,7 @@ fn parse_authority_certificate(
         .ok_or_else(|| AppError::bad_request("invalid authority notBefore"))?;
     let not_after = DateTime::<Utc>::from_timestamp(cert.validity().not_after.timestamp(), 0)
         .ok_or_else(|| AppError::bad_request("invalid authority notAfter"))?;
-    let serial_number =
-        crate::certs::normalize_serial(&cert.tbs_certificate.raw_serial_as_string())?;
+    let serial_number = crate::normalize_serial(&cert.tbs_certificate.raw_serial_as_string())?;
     let fingerprint_sha256 = hex::encode(digest::digest(&digest::SHA256, &pem.contents));
     Ok(ParsedAuthorityCertificate {
         der: pem.contents.clone(),

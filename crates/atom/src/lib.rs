@@ -6,6 +6,7 @@
 
 // The modules that moved to the lower crates are re-exported at their old
 // paths, so `crate::config`, `atom::identity` and the rest read as before.
+pub use atom_broker as broker_auth;
 pub use atom_callout as callout;
 pub use atom_core::{
     broker_topic, build_info, config, crypto, db, error, metrics, models, request_id, schema,
@@ -15,17 +16,15 @@ pub use atom_domain::{
     auth, authz, guardrails, identity, managed_by, object_changes, protected_objects, purge,
     tenants,
 };
-use atom_platform::connection_limit;
+pub use atom_files as files;
+pub use atom_pki as certs;
 pub use atom_platform::{audit, cache, events, http_server, keys, mail, rate_limit, state};
 pub use atom_storage as storage;
 
 pub mod api_endpoints;
 pub mod bootstrap;
-pub mod broker_auth;
-pub mod certs;
 #[cfg(test)]
 mod contract_tests;
-pub mod files;
 pub mod graphql;
 pub mod grpc;
 pub mod health;

@@ -33,7 +33,7 @@ use super::{
     AuthorityKeyProviderHealth, AuthorityKeyProviderStatus, AuthorityPublicKey, AuthoritySignature,
     AuthoritySignatureAlgorithm, GeneratedAuthorityKey,
 };
-use crate::certs::authority::{AuthorityKeyBackend, AuthorityRecord};
+use crate::authority::{AuthorityKeyBackend, AuthorityRecord};
 
 const PROVIDER_NAME: &str = "pkcs11";
 const KEY_REFERENCE_PREFIX: &str = "pkcs11:v1:id=";
@@ -70,7 +70,7 @@ fn runtime_key(config: &PkiPkcs11Config) -> String {
 /// Return the shared runtime circuit state without creating a provider or
 /// opening a PKCS#11 session. `None` distinguishes a missing startup-validated
 /// runtime from a known-closed circuit so readiness fails closed.
-pub(crate) fn circuit_state(config: &PkiPkcs11Config) -> Option<bool> {
+pub fn circuit_state(config: &PkiPkcs11Config) -> Option<bool> {
     let runtimes = RUNTIMES.get()?;
     let runtimes = runtimes
         .lock()

@@ -82,7 +82,7 @@ pub enum RenewalKeySource {
 }
 
 impl RenewalKeySource {
-    pub(crate) fn mode(&self) -> &'static str {
+    pub fn mode(&self) -> &'static str {
         match self {
             Self::Csr(_) => "csr",
             Self::Generated => "generated",
@@ -2089,7 +2089,7 @@ fn record_lifecycle_precommit_failure<T>(operation: &'static str, result: &Resul
 /// Record an operation only after the owner of a transaction has observed its
 /// final commit result. Transactional transports use this after their audit +
 /// mutation commit; `_in_tx` helpers record only pre-commit failures.
-pub(crate) fn record_lifecycle_commit<T, E>(operation: &'static str, result: &Result<T, E>) {
+pub fn record_lifecycle_commit<T, E>(operation: &'static str, result: &Result<T, E>) {
     crate::metrics::record_pki_lifecycle_operation(
         operation,
         if result.is_ok() { "success" } else { "failure" },

@@ -15,8 +15,15 @@
 //! between, bytes nothing refers to are collected and bytes something refers
 //! to are kept.
 
+// Paths such as `crate::config` and `crate::state` read as they did when
+// this code lived in the `atom` crate.
+use atom_core::{crypto, db, error, models};
+use atom_domain::{auth, authz};
+use atom_platform::{audit, state};
+use atom_storage as storage;
+
 pub mod handlers;
-pub(crate) mod repo;
+pub mod repo;
 mod signing;
 mod sniff;
 pub mod worker;
@@ -30,7 +37,6 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
-    audit,
     auth::{require_any_capability, scope_for_tenant, AuthContext},
     authz::resources as resource_repo,
     error::{db_err, AppError},

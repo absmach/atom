@@ -1,0 +1,19 @@
+[package]
+name = "atom-broker"
+description = "Atom broker auth: answers a message broker's connect and topic access checks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+atom-core = { workspace = true }
+atom-domain = { workspace = true }
+atom-pki = { workspace = true }
+atom-platform = { workspace = true }
+atom-proto = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tonic = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }

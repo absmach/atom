@@ -651,7 +651,7 @@ mod tests {
             assert!(engine_source.contains(&format!("\"{kind}\" =>")));
         }
         assert!(engine_source.contains("object_kind.as_deref() == Some(\"platform\")"));
-        assert!(include_str!("../../../atom/src/broker_auth/service.rs")
+        assert!(include_str!("../../../atom-broker/src/service.rs")
             .contains("const OBJECT_KIND: &str = \"resource\""));
         for event in ["authz.check", "authz.explain"] {
             runtime_targets.insert(

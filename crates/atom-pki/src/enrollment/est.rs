@@ -25,12 +25,10 @@ use yasna::models::ObjectIdentifier;
 use crate::{
     audit,
     auth::{self, AuthContext},
-    certs::{
-        authority::provisioning,
-        profile::{KeyAlgorithm, KeyAlgorithmRule},
-    },
+    authority::provisioning,
     error::AppError,
     identity::service as identity_service,
+    profile::{KeyAlgorithm, KeyAlgorithmRule},
     state::AppState,
 };
 

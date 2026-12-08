@@ -723,7 +723,7 @@ fn pki_persisted_strings_match_runtime_and_database_constraints() {
     {
         assert!(profile_sql.contains(&format!("'{value}'")));
     }
-    let profile_runtime = include_str!("certs/profile/mod.rs");
+    let profile_runtime = include_str!("../../atom-pki/src/profile/mod.rs");
     for value in contract_strings(&profile["keyUsage"])
         .into_iter()
         .chain(contract_strings(&profile["extendedKeyUsage"]))
@@ -779,7 +779,7 @@ fn pki_persisted_strings_match_runtime_and_database_constraints() {
             .collect()
     );
 
-    let cert_runtime = include_str!("certs/service.rs");
+    let cert_runtime = include_str!("../../atom-pki/src/service.rs");
     for key in contract_strings(&metadata_contract["revocationKeys"]) {
         assert!(cert_runtime.contains(&format!("metadata[\"{key}\"]")));
     }

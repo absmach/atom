@@ -1304,7 +1304,7 @@ fn core_encoding_error(error: rcgen::Error) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::certs::profile::{KeyAlgorithmRule, LeafBasicConstraints, SanPolicy};
+    use crate::profile::{KeyAlgorithmRule, LeafBasicConstraints, SanPolicy};
     use p256::{
         ecdsa::{signature::Signer as _, SigningKey as P256SigningKey},
         elliptic_curve::rand_core::OsRng,

@@ -8,11 +8,11 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    certs::service::{self as certificates, CertificateRevocationSelector, RevokeCertificateV2},
     config::PkiLifecycleConfig,
     db::Database,
     error::AppError,
     models::enums::AuditOutcome,
+    service::{self as certificates, CertificateRevocationSelector, RevokeCertificateV2},
     state::AppState,
 };
 

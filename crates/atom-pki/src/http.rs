@@ -7,7 +7,7 @@ use axum::{
 use chrono::Utc;
 use uuid::Uuid;
 
-use crate::{certs::service, error::AppError, state::AppState};
+use crate::{error::AppError, service, state::AppState};
 
 use super::authority::http::etag_matches;
 

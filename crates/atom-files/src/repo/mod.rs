@@ -76,10 +76,7 @@ pub(crate) async fn insert_in_tx(
 /// and not deleted. Deleting or suspending a tenant leaves its resources
 /// untombstoned, so without the tenant check a public file or a signed link
 /// would keep serving its bytes; every access path goes through here.
-pub(crate) async fn get(
-    pool: &Database,
-    resource_id: Uuid,
-) -> Result<Option<FileObject>, AppError> {
+pub async fn get(pool: &Database, resource_id: Uuid) -> Result<Option<FileObject>, AppError> {
     match pool {
         Database::Postgres(pg) => postgres::get(pg, resource_id).await,
         Database::Sqlite(db) => sqlite::get(&db.pool, resource_id).await,

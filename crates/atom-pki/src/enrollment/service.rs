@@ -5,15 +5,15 @@ use uuid::Uuid;
 use crate::{
     audit,
     auth::AuthContext,
-    certs::profile::{self, KeyAlgorithmRule},
-    certs::service::{
+    db::DbTransaction,
+    error::AppError,
+    models::enums::AuditOutcome,
+    profile::{self, KeyAlgorithmRule},
+    service::{
         self as certificates, CertificateRenewalAuthorization, IssueCertificateFromCsrV2,
         IssueGeneratedCertificateV2, OneTimePrivateKey, RenewCertificateV2, RenewalKeySource,
         ResolveCertificateV2,
     },
-    db::DbTransaction,
-    error::AppError,
-    models::enums::AuditOutcome,
     state::AppState,
 };
 
