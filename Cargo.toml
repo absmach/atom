@@ -20,6 +20,7 @@ atom-pki = { path = "crates/atom-pki" }
 atom-platform = { path = "crates/atom-platform" }
 atom-proto = { path = "crates/atom-proto" }
 atom-storage = { path = "crates/atom-storage" }
+neutron-core = { path = "crates/neutron-core" }
 axum = { version = "0.7", features = ["json", "macros"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "server-auto", "service", "tokio"] }
@@ -35,6 +36,11 @@ tokio-util = { version = "0.7", features = ["rt"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres", "sqlite", "uuid", "chrono", "json", "migrate", "macros", "derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# neutron-core (vendored from Neutron; see crates/neutron-core/VENDOR.md)
+cedar-policy = "4.15"
+indexmap = { version = "2", features = ["serde"] }
+miette = "7"
+toml = { version = "0.8", features = ["preserve_order"] }
 serde_yaml = "0.9"
 schemars = { version = "1.2", features = ["chrono04", "uuid1"] }
 jsonschema = { version = "0.18", default-features = false }

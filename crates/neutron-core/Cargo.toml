@@ -1,0 +1,20 @@
+[package]
+name = "neutron-core"
+description = "Neutron's schema compiler, policy engine and list plans (vendored; see VENDOR.md)"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The same dependencies as Neutron's neutron-core; scripts/neutron-sync.sh fails
+# if Neutron's list changes.
+[dependencies]
+cedar-policy = { workspace = true }
+indexmap = { workspace = true }
+miette = { workspace = true }
+serde = { workspace = true }
+# Neutron relies on insertion order; cedar-policy turns this on regardless.
+serde_json = { workspace = true, features = ["preserve_order"] }
+# Neutron is on thiserror 2, the rest of Atom on 1.
+thiserror = "2"
+toml = { workspace = true }

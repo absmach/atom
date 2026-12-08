@@ -25,9 +25,10 @@ COPY crates/atom-pki/Cargo.toml crates/atom-pki/
 COPY crates/atom-files/Cargo.toml crates/atom-files/
 COPY crates/atom-broker/Cargo.toml crates/atom-broker/
 COPY crates/atom-api/Cargo.toml crates/atom-api/
+COPY crates/neutron-core/Cargo.toml crates/neutron-core/
 COPY crates/atom/Cargo.toml crates/atom/
 RUN for lib in atom-core atom-storage atom-callout atom-platform atom-domain \
-        atom-pki atom-files atom-broker atom-api; do \
+        atom-pki atom-files atom-broker atom-api neutron-core; do \
         mkdir crates/$lib/src && touch crates/$lib/src/lib.rs; \
     done \
     && mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs
@@ -58,7 +59,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch crates/atom/src/main.rs crates/atom-*/src/lib.rs \
+    touch crates/atom/src/main.rs crates/*/src/lib.rs \
     && cargo build --release \
     && cp target/release/atom /usr/local/bin/atom
 
@@ -71,7 +72,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch crates/atom/src/main.rs crates/atom-*/src/lib.rs \
+    touch crates/atom/src/main.rs crates/*/src/lib.rs \
     && cargo build \
     && cp target/debug/atom /usr/local/bin/atom
 
