@@ -159,6 +159,15 @@ impl Migrations {
 /// them, else generated. Also says which.
 pub fn tables_sql(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, String)> {
     let m = load(root, schema, d)?;
+    // Tested against, migrations that lag the model fail on what they lack:
+    // say so instead.
+    if m.ddl().is_some() && !m.up_to_date() {
+        anyhow::bail!(
+            "{} is behind the model ({} pending changes): write a migration first (`neutron migrate`, or Write migration in Studio's SQL view)",
+            m.dir,
+            m.pending.len() + usize::from(m.view_change.is_some())
+        );
+    }
     Ok(match m.ddl() {
         Some(ddl) => (
             ddl,
