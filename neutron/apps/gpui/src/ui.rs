@@ -137,3 +137,96 @@ pub fn sql(text: &str, query: bool, cx: &App) -> Div {
         .text_xs()
         .child(StyledText::new(text).with_highlights(styles))
 }
+
+/// Counts side by side, each in its colour: `53 pass  0 fail`.
+pub fn tally(items: &[(&str, usize, Hsla)], cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .items_baseline()
+        .gap_4()
+        .children(items.iter().map(|(label, n, color)| {
+            div()
+                .flex()
+                .items_baseline()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(if *n == 0 {
+                            theme.muted_foreground
+                        } else {
+                            *color
+                        })
+                        .child(n.to_string()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(label.to_string()),
+                )
+        }))
+}
+
+/// A thin bar split in proportion to the counts, in their colours.
+pub fn bar(parts: &[(usize, Hsla)], cx: &App) -> Div {
+    let total: usize = parts.iter().map(|p| p.0).sum();
+    let theme = cx.theme();
+    div()
+        .flex()
+        .w_full()
+        .h(px(6.))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(theme.secondary)
+        .children(
+            parts
+                .iter()
+                .filter(|p| p.0 > 0 && total > 0)
+                .map(|(n, color)| {
+                    div()
+                        .h_full()
+                        .w(relative(*n as f32 / total as f32))
+                        .bg(*color)
+                }),
+        )
+}
+
+/// A card that sums up a check: what it is, the counts, the bar.
+pub fn summary(title: &str, note: &str, counts: &[(&str, usize, Hsla)], cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary.opacity(0.4))
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap_3()
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .child(title.to_string()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(note.to_string()),
+                ),
+        )
+        .child(tally(counts, cx))
+        .child(bar(
+            &counts.iter().map(|c| (c.1, c.2)).collect::<Vec<_>>(),
+            cx,
+        ))
+}

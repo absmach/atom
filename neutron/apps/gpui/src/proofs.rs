@@ -138,6 +138,16 @@ impl ProofsView {
             .flex()
             .flex_col()
             .gap_1()
+            .child(div().mb_2().child(ui::summary(
+                "Proofs",
+                "for every caller and record",
+                &[
+                    ("proved", count(Status::Proved), theme.success),
+                    ("refuted", count(Status::Refuted), theme.danger),
+                    ("unknown", count(Status::Unknown), theme.warning),
+                ],
+                cx,
+            )))
             .child(
                 div()
                     .flex()
