@@ -325,11 +325,7 @@ mod tests {
     #[tokio::test]
     async fn falls_back_to_default_template_when_no_override_dir_is_set() {
         let cfg = Config::for_tests();
-        // Tests run in the crate's directory; the templates are at the root.
-        let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(DEFAULT_TEMPLATES_DIR);
-        let raw = read_template_in(&cfg, EmailTemplate::Verification, &shipped)
+        let raw = read_template_in(&cfg, EmailTemplate::Verification, &shipped_templates())
             .await
             .expect("default template");
         let parsed = parse_template(&raw).expect("parse");
@@ -349,7 +345,7 @@ mod tests {
         let mut cfg = Config::for_tests();
         cfg.email_templates_dir = Some(dir.to_string_lossy().to_string());
 
-        let raw = read_template(&cfg, EmailTemplate::Verification)
+        let raw = read_template_in(&cfg, EmailTemplate::Verification, &shipped_templates())
             .await
             .expect("overridden template");
         let parsed = parse_template(&raw).expect("parse");
@@ -359,7 +355,7 @@ mod tests {
 
         // A template not present in the override dir still falls back to
         // the built-in default rather than failing.
-        let raw = read_template(&cfg, EmailTemplate::Invitation)
+        let raw = read_template_in(&cfg, EmailTemplate::Invitation, &shipped_templates())
             .await
             .expect("default falls back");
         let parsed = parse_template(&raw).expect("parse");
@@ -388,6 +384,14 @@ mod tests {
         )
         .expect("render");
         assert_eq!(rendered, "Hello Ada, click https://example.test");
+    }
+
+    /// The built-in templates. Tests run in the crate's directory, not in the
+    /// repository root where `DEFAULT_TEMPLATES_DIR` is.
+    fn shipped_templates() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(DEFAULT_TEMPLATES_DIR)
     }
 
     fn tempfile_dir() -> PathBuf {

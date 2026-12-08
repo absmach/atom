@@ -932,19 +932,19 @@ fn callout_string_semantics_match_runtime_configuration() {
     let yaml = r#"
 callouts:
   endpoints:
-- id: http-policy
-  transport: http
-  url: https://policy.example/check
-- id: grpc-policy
-  transport: grpc
-  address: https://policy.example:9443
+    - id: http-policy
+      transport: http
+      url: https://policy.example/check
+    - id: grpc-policy
+      transport: grpc
+      address: https://policy.example:9443
   operations:
-- name: createEntity
-  surface: graphql
-  endpoints: [http-policy]
-- name: /atom.v1.AuthzService/Check
-  surface: grpc
-  endpoints: [grpc-policy]
+    - name: createEntity
+      surface: graphql
+      endpoints: [http-policy]
+    - name: /atom.v1.AuthzService/Check
+      surface: grpc
+      endpoints: [grpc-policy]
 "#;
     let file: CalloutsFile = serde_yaml::from_str(yaml).expect("callout v1 config");
     let endpoints = &file.callouts.endpoints;

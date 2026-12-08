@@ -488,6 +488,12 @@ async fn account_survives_an_unreachable_smtp_server() {
             from: "atom@example.test".into(),
             tls: atom::config::SmtpTls::None,
         }),
+        // The built-in templates, so the send fails at SMTP rather than at
+        // reading a template: tests run in the crate's directory, not the
+        // repository root the default template path is relative to.
+        email_templates_dir: Some(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../email-templates").into(),
+        ),
         // Without the dev bypass an unconfigured SMTP would short-circuit
         // before ever dialing; this forces the real send path.
         ..config(false)
