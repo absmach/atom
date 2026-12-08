@@ -108,6 +108,7 @@ pub fn principal_model(schema: &Schema, kind: PrincipalKind) -> String {
         .unwrap_or_else(|| match kind {
             PrincipalKind::User => "User".into(),
             PrincipalKind::Device => "Device".into(),
+            PrincipalKind::Entity => "Entity".into(),
         })
 }
 
@@ -449,11 +450,7 @@ fn show(v: &V) -> String {
 /// Parse `"user:1"` / `"device:7"` into a caller reference.
 pub fn parse_principal(schema: &Schema, s: &str) -> Option<Ent> {
     let (kind, id) = s.split_once(':')?;
-    let kind = match kind {
-        "user" => PrincipalKind::User,
-        "device" => PrincipalKind::Device,
-        _ => return None,
-    };
+    let kind = PrincipalKind::parse(kind)?;
     Some(Ent {
         model: principal_model(schema, kind),
         id: id.parse().ok()?,

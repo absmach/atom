@@ -86,15 +86,28 @@ pub enum Origin {
 pub enum PrincipalKind {
     User,
     Device,
+    /// Atom's one table of callers (`entities`), marked `@principal`: humans,
+    /// devices and services alike, told apart by a field.
+    Entity,
 }
 
 impl PrincipalKind {
+    /// The kinds a schema has when it declares no principal model of its own.
     pub const ALL: [PrincipalKind; 2] = [PrincipalKind::User, PrincipalKind::Device];
 
     pub fn code(self) -> i64 {
         match self {
             PrincipalKind::User => 0,
             PrincipalKind::Device => 1,
+            PrincipalKind::Entity => 2,
+        }
+    }
+
+    pub fn from_code(code: i64) -> PrincipalKind {
+        match code {
+            1 => PrincipalKind::Device,
+            2 => PrincipalKind::Entity,
+            _ => PrincipalKind::User,
         }
     }
 
@@ -102,6 +115,16 @@ impl PrincipalKind {
         match self {
             PrincipalKind::User => "user",
             PrincipalKind::Device => "device",
+            PrincipalKind::Entity => "entity",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<PrincipalKind> {
+        match s {
+            "user" => Some(PrincipalKind::User),
+            "device" => Some(PrincipalKind::Device),
+            "entity" => Some(PrincipalKind::Entity),
+            _ => None,
         }
     }
 }
@@ -621,12 +644,11 @@ impl Resolver {
                         .diags
                         .push(err("N0111", "table must be a string").at(path)),
                 },
-                "principal" => match v.as_str() {
-                    Some("user") => model.principal = Some(PrincipalKind::User),
-                    Some("device") => model.principal = Some(PrincipalKind::Device),
-                    _ => self
-                        .diags
-                        .push(err("N0112", "principal must be \"user\" or \"device\"").at(path)),
+                "principal" => match v.as_str().and_then(PrincipalKind::parse) {
+                    Some(k) => model.principal = Some(k),
+                    None => self.diags.push(
+                        err("N0112", "principal must be \"user\", \"device\" or \"entity\"").at(path),
+                    ),
                 },
                 "membership" => model.membership = v.as_bool().unwrap_or(false),
                 "materialize" => model.materialize = v.as_bool().unwrap_or(false),

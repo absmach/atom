@@ -311,15 +311,17 @@ mod tests {
             @tenant @external @table("tenants")
             entity Tenant { name: String, @includes("member") admin: Role, member: Role };
             entity Kind enum ["human", "device", "service"];
-            @external @table("entities") @soft_delete("deleted_at")
+            @principal @external @table("entities") @soft_delete("deleted_at")
             entity Entity in [Tenant] { name: String, kind: Kind, tenant?: Tenant };
             entity Note in [Tenant] { body: String, author: Entity };
         "#;
         let policies = r#"
             permit (principal, action == Action::"read", resource is Entity)
             when { resource has tenant && principal in resource.tenant.member };
+            permit (principal, action == Action::"read", resource is Entity)
+            when { resource == principal };
             permit (principal, action == Action::"read", resource is Note)
-            when { principal in resource.tenant.member };
+            when { principal in resource.tenant.member || resource.author == principal };
         "#;
         let sources = [
             crate::Source { name: "schema/atom.cedarschema".into(), text: schema.into() },
@@ -342,6 +344,23 @@ mod tests {
         // The optional reference is the tenant: a global entity (NULL) is in no tenant.
         assert!(p.sql.contains(r#"t."tenant_id" = $"#), "{}", p.sql);
         assert!(!s.models["Entity"].fields.contains_key("tenant_tenant"), "no second tenant field");
+    }
+
+    #[test]
+    fn on_atom_the_caller_is_an_entity() {
+        let s = atom_schema();
+        assert_eq!(s.models["Entity"].principal, Some(crate::schema::PrincipalKind::Entity));
+        // A member holding no role: only the rules that name the caller apply.
+        let mut caller = ctx(true);
+        caller.roles.clear();
+        caller.caller = Caller { kind: "entity".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) };
+        let me = list_plan(&s, &q(r#"{"model":"Entity"}"#), &caller, Dialect::Postgres).unwrap();
+        assert!(!me.sql.contains("1 = 0"), "{}", me.sql);
+        assert!(me.sql.contains("('entity' = $2 AND t.id = $3)"), "an entity reads itself, as an entity caller: {}", me.sql);
+        let caller_bind = me.binds.iter().find(|b| b.source == Source::Caller).unwrap();
+        assert_eq!(caller_bind.ty, ColumnType::Id);
+        let notes = list_plan(&s, &q(r#"{"model":"Note"}"#), &caller, Dialect::Postgres).unwrap();
+        assert!(notes.sql.contains(r#"('entity' = $2 AND t."author_id" = $3)"#), "{}", notes.sql);
     }
 
     #[test]

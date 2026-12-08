@@ -693,7 +693,7 @@ impl Tr<'_> {
             }
             "is" => {
                 if !matches!(self.place(&body["left"]), Some(Place::Principal)) {
-                    return tr_fail("`is` is supported as `principal is User` or `principal is Device`");
+                    return tr_fail("`is` is supported on the principal: `principal is User`");
                 }
                 let ty = body["entity_type"].as_str().unwrap_or_default();
                 let Some(kind) = self.schema.models.get(ty).and_then(|m| m.principal) else {

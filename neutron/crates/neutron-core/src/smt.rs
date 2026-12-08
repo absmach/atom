@@ -604,11 +604,7 @@ impl Encoder {
                 and(parts)
             }
             (Tv::CallerKind, Tv::Text(s)) | (Tv::Text(s), Tv::CallerKind) => {
-                let code = if s == "device" {
-                    PrincipalKind::Device.code()
-                } else {
-                    PrincipalKind::User.code()
-                };
+                let code = PrincipalKind::parse(s.as_str()).unwrap_or(PrincipalKind::User).code();
                 format!("(= {} {code})", q("caller.kind"))
             }
             (a, b) => {
@@ -886,13 +882,7 @@ impl Encoder {
             _ => 0,
         };
         let named_bool = |s: &str| matches!(model.get(s), Some(SmtVal::Bool(true)));
-        let kind_of = |c: i64| {
-            if c == PrincipalKind::Device.code() {
-                PrincipalKind::Device
-            } else {
-                PrincipalKind::User
-            }
-        };
+        let kind_of = PrincipalKind::from_code;
 
         // Whether an entity node denotes an existing record.
         let defined = |n: usize| -> bool {
