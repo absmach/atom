@@ -1,0 +1,415 @@
+---
+title: Apps with Neutron
+description: How Neutron compiles an app's data model and access rules, how Atom builds it in and runs it, what goes in and what comes out.
+---
+
+Atom is the identity and tenancy runtime. Neutron is the compiler for everything
+an app adds on top: its data model and who may read and change it. The app is
+written in [Cedar](https://www.cedarpolicy.com/): a Cedar schema for the models
+and Cedar policies for the access rules. Neutron checks the app (Cedar
+validation, tests, proofs), generates its tables, and turns each request into
+SQL for the caller. Atom authenticates the caller, knows their tenant and roles,
+and runs exactly that SQL.
+
+Status: proof of concept on Atom's `neutron` branch, with Neutron's `main`.
+Apps run on PostgreSQL; SQLite runs Atom's own tables only, for now.
+
+## The two repositories
+
+| | Neutron (`absmach/neutron`) | Atom (`neutron` branch) |
+|---|---|---|
+| Role | Authoring: compile, check, prove, generate | Runtime: sign-in, tenants, memberships, serving the app |
+| Core | `crates/neutron-core`: the compiler, pure, no I/O | `crates/neutron-core`: a vendored copy, pinned in `REF` |
+| Tools | `neutron` CLI, `neutron-z3` prover, Neutron Studio (`apps/gpui`) | none of them: Atom never links Z3 or Studio |
+| App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
+| HTTP | none | `POST /app/list` in `crates/atom-api/src/app.rs` |
+
+Neutron stays the source of truth for the compiler. Its repository uses SHA-256
+object ids, which Cargo cannot fetch as a git dependency, so Atom keeps a copy:
+`make neutron-sync` copies Neutron's committed `neutron-core` and records the
+commit in `crates/neutron-core/REF`; `make neutron-check` fails when the copy
+drifts. The copy is never edited in Atom (see `crates/neutron-core/VENDOR.md`).
+
+## The whole picture
+
+<Mermaid chart={`flowchart LR
+  subgraph author[Authoring: Neutron repo tools]
+    studio[Neutron Studio]
+    cli[neutron CLI]
+    agent[Coding agent over MCP]
+  end
+
+  subgraph app[App folder: the input]
+    toml[neutron.toml<br/>runtime = atom]
+    cschema[schema/*.cedarschema<br/>models, tenant, roles]
+    policies[schema/*.cedar<br/>access rules]
+    checks[access.tests.toml<br/>access.props.cedar]
+    migs[migrations/postgres<br/>migrations/sqlite<br/>NNNN_name.sql + schema.json]
+  end
+
+  subgraph atom[Atom process]
+    core[neutron-core<br/>vendored compiler]
+    atomapp[atom-app<br/>load, migrate, plan, run]
+    api[atom-api<br/>POST /app/list, GraphQL, REST]
+    domain[atom-domain<br/>identity, tenants, credentials]
+  end
+
+  db[(PostgreSQL)]
+
+  studio --> app
+  cli --> app
+  agent --> app
+  cli -- neutron migrate --> migs
+  app -- ATOM_APP_DIR --> atomapp
+  atomapp --> core
+  atomapp -- app migrations, entities view --> db
+  domain -- Atom migrations --> db
+  api --> atomapp
+  api --> domain
+  atomapp -- the plan SQL --> db`} />
+
+Two moments matter:
+
+1. **Authoring.** You edit the app folder in Studio (or with the CLI, or an
+   agent does). Neutron compiles it on every change, runs the tests and proofs,
+   and `neutron migrate` writes the next SQL migration into the folder. The
+   migrations are files in the repository: reviewed, edited if needed,
+   committed.
+2. **Running.** Atom compiles the same folder at startup with its copy of
+   `neutron-core`, applies the app's migrations, and for each request asks
+   Neutron for a plan and runs it.
+
+## Input: the app folder
+
+```text
+my-app/
+  neutron.toml                 runtime = "atom": compile against Atom's built-ins
+  schema/
+    app.cedarschema            the models: one Cedar entity type per table
+    access.cedar               the access rules: Cedar permit / forbid policies
+  access.tests.toml            fixtures and expected decisions (optional)
+  access.props.cedar           properties to prove (optional)
+  migrations/
+    postgres/0001_init.sql     written by `neutron migrate`, then yours
+    postgres/schema.json       the model the migrations were written from
+    sqlite/...                 the same for SQLite
+```
+
+The models are plain Cedar with a few annotations for storage:
+
+| Annotation | On | Meaning |
+|---|---|---|
+| `@tenant` | an entity | the tenant model; on Atom it becomes the `tenants` table |
+| `Role` attributes, `@includes("member")` | the tenant | the tenant's roles and which role includes which |
+| `@unique`, `@length("1,120")`, `@pattern(...)`, `@default(...)` | a field | constraints, generated into the table |
+| `@indexes("a, b; c")` | an entity | indexes |
+| `@soft_delete` | an entity | rows are marked deleted, and filtered out |
+| `@external` | an entity | a table Neutron reads but does not create |
+| `@principal`, `@login` | an entity | a caller kind of the app, and how it signs in |
+
+An excerpt of the example app (`examples/neutron-app`, a marketplace for service
+businesses):
+
+```cedar
+@tenant
+entity Marketplace {
+  @length("1,120") name: String,
+  @includes("member") admin: Role,
+  @includes("member") provider: Role,
+  member: Role,
+};
+
+// Atom's built-in Human, given one more field.
+entity Human {
+  @length("0,40") phone?: String,
+};
+
+entity Business in [Marketplace] {
+  marketplace: Marketplace,
+  owner: Human,
+  @unique @length("3,60") slug: String,
+  @length("1,120") name: String,
+  @default("true") active: Bool,
+};
+```
+
+```cedar
+permit (principal, action == Action::"read", resource is Business)
+when {
+  principal in resource.marketplace.member &&
+  (resource.active || resource.owner == principal)
+};
+```
+
+### Atom's built-in models
+
+With `runtime = "atom"` the project gets Atom's built-ins without declaring them
+(`crates/neutron-core/prelude/atom.toml`); declaring one adds fields to it, as
+`Human` above does.
+
+| Model | Table | What it is |
+|---|---|---|
+| `Human` | `human` | people; sign in with a password or an identity provider |
+| `Device` | `device` | machines; sign in with a certificate or a shared key |
+| `ServiceAccount` | `service_account` | other systems acting for themselves (kind `service`) |
+| `Membership` | `tenant_memberships` | a caller in a tenant, with its roles and status |
+| the `@tenant` model | `tenants` | the tenant, with alias, status and timestamps added |
+
+Every caller kind also gets what Atom's sign-in needs: `name` (unique per
+tenant among live callers), `status`, `managed_by`, `alias`, `external_id`,
+`created_at`, soft delete, and an optional tenant. A caller with no tenant is
+global and joins tenants as a member.
+
+## Inside the compiler
+
+<Mermaid chart={`flowchart LR
+  src[Cedar schema<br/>Cedar policies] --> parse[cedar_src<br/>read the Cedar sources]
+  prelude[prelude<br/>atom.toml on Atom] --> resolve
+  parse --> resolve[schema<br/>resolve models, fields,<br/>references, tenant scope, roles]
+  resolve --> ir[Schema IR]
+  ir --> cedar[cedar<br/>generate the full Cedar schema,<br/>validate the policies with Cedar]
+  cedar --> pir[policy<br/>Policy IR: one predicate<br/>tree per model and action]
+  ir --> sql[sql<br/>tables, indexes, foreign keys,<br/>principals and principal_info]
+  ir --> migrate[migrate<br/>diff against schema.json,<br/>next migration file]
+  pir --> list[list + contract<br/>plans: SQL, binds, columns]
+  pir --> eval[eval<br/>reference evaluator]
+  pir --> smt[smt + verify<br/>proofs with Z3]
+  pir --> rls[rls<br/>Postgres row-level security,<br/>Neutron runtime only]`} />
+
+Every check reads the same Policy IR: the SQL generator, the reference
+evaluator and the SMT encoding are three backends of it, and the tests run the
+same cases through Cedar's own authorizer, the evaluator and the generated SQL
+(on SQLite, or Postgres with `--pg`) and fail when any two disagree.
+
+`compile_for(sources, Runtime::Atom)` is the entry Atom calls. It returns the
+Schema IR or the diagnostics, each with a stable code (`N0001`...), a file and
+a place.
+
+## Output: what Neutron generates
+
+| Output | When | Where |
+|---|---|---|
+| Cedar schema (with actions, roles, tenant references) | every compile | in memory; `neutron cedar` prints it |
+| Tables, indexes, foreign keys | `neutron migrate` | `migrations/<dialect>/NNNN_*.sql` |
+| The model the migrations reflect | `neutron migrate` | `migrations/<dialect>/schema.json` |
+| `principal_info` view of all callers | `neutron migrate`, Atom only | in the migration |
+| A plan per request | each request, at runtime | `contract::list_plan` |
+| Test results, proofs, access matrix | Studio, `neutron test`, `neutron prove` | reports only |
+
+The migration for the example app starts with the caller registry and the
+tenant, then one table per caller kind, then the app's own tables:
+
+```sql
+CREATE TABLE "principals" (            -- every caller's id and kind
+  id UUID PRIMARY KEY, "kind" TEXT NOT NULL, ..., UNIQUE (id, "kind")
+);
+CREATE TABLE "tenants" (...);          -- from the @tenant model
+
+CREATE TABLE "human" (
+  id UUID PRIMARY KEY,
+  "kind" TEXT NOT NULL DEFAULT 'human' CHECK ("kind" = 'human'),
+  "phone" TEXT CHECK (length("phone") BETWEEN 0 AND 40),
+  "name" TEXT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'active' CHECK (...),
+  "alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "tenant_id" UUID,
+  "deleted_at" TIMESTAMPTZ,
+  FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
+  FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX "human_name_live" ON "human"
+  ("name", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid))
+  WHERE "deleted_at" IS NULL;
+
+CREATE TABLE "tenant_memberships" (
+  "tenant_id" UUID NOT NULL,
+  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('device', 'human', 'service')),
+  "principal_id" UUID NOT NULL,
+  "roles" TEXT[] NOT NULL DEFAULT '{}',
+  "status" TEXT NOT NULL DEFAULT 'active' CHECK (...),
+  FOREIGN KEY ("principal_id", "principal_kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
+  UNIQUE ("tenant_id", "principal_id"), ...
+);
+
+CREATE TABLE "business" (...);         -- the app's own models follow
+...
+CREATE VIEW "principal_info" AS        -- all callers, for Atom's code
+SELECT id, kind, name, status, ... FROM "human"
+UNION ALL SELECT ... FROM "device"
+UNION ALL SELECT ... FROM "service_account";
+```
+
+`principals` holds only keys. Each caller's own data lives in its kind's table,
+and the composite foreign key `(id, kind)` makes a `human` row impossible for an
+id registered as a device. Anything that refers to "a caller" references
+`principals(id)` and gets a real foreign key.
+
+### Who owns which table
+
+Neutron generates every table an access rule can see; Atom's own migrations
+(`migrations/`) keep only the plumbing, which references Neutron's tables.
+
+<Mermaid chart={`flowchart TB
+  subgraph n[Generated by Neutron from the app folder]
+    principals[principals]
+    tenants[tenants]
+    kinds[human, device, service_account]
+    tm[tenant_memberships]
+    appt[the app's tables<br/>business, service, booking, ...]
+    pinfo[principal_info view]
+  end
+  subgraph a[Atom's migrations: plumbing]
+    cred[credentials, sessions, refresh_tokens,<br/>oauth_identities, entity_emails, ...]
+    authz[permission_blocks, role_assignments,<br/>direct_policies, ...]
+    pki[pki_authorities, certificate_*]
+    other[audit_logs, file_objects, event_outbox, ...]
+  end
+  subgraph s[Put in place by Atom at startup]
+    ent[entities view + write triggers]
+    am[app_migrations]
+  end
+  kinds --> principals
+  tm --> principals
+  tm --> tenants
+  kinds --> tenants
+  appt --> tenants
+  cred --> principals
+  authz --> principals
+  authz --> tenants
+  ent --> kinds`} />
+
+## How Atom builds it in
+
+`neutron-core` is an ordinary crate of Atom's Cargo workspace, compiled into the
+`atom` binary like any other; `atom-app` depends on it, and `atom-api` and the
+`atom` crate depend on `atom-app`. There is no code generation at build time and
+no Neutron tool at runtime.
+
+- **The app is compiled at startup.** `atom_app::atom_project()` reads the
+  folder named by `ATOM_APP_DIR` and calls `compile_for(..., Runtime::Atom)`
+  once. When the app does not compile, Atom stops with Neutron's diagnostics.
+- **Without `ATOM_APP_DIR`**, Atom runs its default app
+  (`crates/atom-app/project/`: one tenant model with `admin` and `member`
+  roles), whose sources and migrations are built into the binary with
+  `include_str!`.
+
+## Startup
+
+<Mermaid chart={`sequenceDiagram
+  participant R as atom runtime
+  participant A as atom-app
+  participant N as neutron-core
+  participant D as PostgreSQL
+  R->>A: migrate(database)
+  A->>N: compile_for(app sources, Atom)
+  N-->>A: Schema IR (or diagnostics: stop)
+  A->>D: app migrations not yet in app_migrations
+  A->>D: entities view over principals and the kind tables,<br/>INSTEAD OF triggers, cleanup triggers
+  R->>D: Atom's own migrations (sqlx)
+  R->>R: start HTTP, GraphQL, gRPC`} />
+
+The order matters: Atom's own tables reference `principals` and `tenants`, so
+the app's migrations run first.
+
+**The `entities` view** is how Atom's existing code (identity, sign-in,
+GraphQL `entities`, bootstrap) keeps reading and writing callers while it moves
+to the kind tables. It selects from `principals` and takes each column from the
+caller's kind table. Writes go through `INSTEAD OF` triggers:
+
+- an insert registers the id in `principals` and inserts into the kind's table;
+  a kind the app has none of is refused with "this app has no callers of kind
+  ..." (SQLSTATE `AT001`, shown to the API caller as is);
+- an update goes to the kind's table; a caller's kind never changes;
+- a delete removes the `principals` row, which cascades to everything else;
+- a caller row removed by a cascade (its tenant purged) takes its `principals`
+  row with it.
+
+What the kind tables do not hold (entity `attributes`, profiles) reads as its
+default.
+
+## A request: `POST /app/list`
+
+<Mermaid chart={`sequenceDiagram
+  participant C as Client
+  participant H as atom-api /app/list
+  participant A as atom-app
+  participant N as neutron-core
+  participant D as PostgreSQL
+  C->>H: Bearer token, model, filters, sort, tenant_id
+  H->>A: list(caller id, tenant, query)
+  A->>D: caller's kind, membership status and roles<br/>(principals + tenant_memberships)
+  A->>N: list_plan(schema, query, AccessContext)
+  N->>N: fold the read rule for this caller's roles,<br/>add tenant, soft delete, filters, sort, page,<br/>blank fields the caller may not read
+  N-->>A: Plan: SQL, typed binds, typed columns
+  A->>D: run the SQL as it is
+  D-->>A: rows
+  A-->>H: JSON objects
+  H-->>C: items`} />
+
+Access is not decided by the database schema: the rules are a predicate tree,
+folded into SQL per caller. For a caller who holds the `member` role, the read
+rule on `Booking` becomes:
+
+```sql
+SELECT t.id AS "id",
+  CASE WHEN (('human' = :caller_kind AND t."customer_id" = :caller)
+          OR ('human' = :caller_kind
+              AND (SELECT a1."owner_id" FROM "business" a1 WHERE a1.id = t."business_id") = :caller))
+       THEN t."contact_email" END AS "contactEmail",
+  ...
+  t."starts_at" AS "startsAt"
+FROM "booking" t
+WHERE ((t."marketplace_id" = :tenant))
+ORDER BY t.id
+LIMIT 50
+```
+
+Every member sees that a slot is booked; only the customer and the business
+owner see who booked it. The caller's roles (with those they include) are
+folded in before the SQL is made: for a caller without `member` the rule folds
+to false, and the list is empty. The plan names each value to bind
+(`:caller`, `:caller_kind`, `:tenant`, filter values) with its type, and each
+column with its type, so Atom binds and decodes without guessing.
+`neutron list --model Booking --as member my-app` prints the same SQL; without
+`--as` the roles stay parameters (`:role_member`).
+
+## Checking an app
+
+| What | Where |
+|---|---|
+| Cedar validates every policy against the schema | every compile |
+| Fixtures through Cedar, the evaluator and the generated SQL agree | `neutron test --sql`, Studio's Tests |
+| Built-in properties (tenant isolation, no self-granted access) and declared ones, proved for every record and caller | `neutron prove`, Studio's Proofs |
+| Who may do what, per role | `neutron matrix`, Studio's Matrix |
+| Access gained or lost between two versions | `neutron diff` |
+| The migrations still match the model | `neutron check --migrations`; tests refuse to run on migrations behind the model |
+
+## Running your app
+
+```bash
+# in Neutron: write the next migration after changing the app
+neutron migrate --dialect postgres path/to/my-app
+
+# in Atom: a fresh database, and the app
+ATOM_APP_DIR=path/to/my-app DATABASE_URL=postgres://.../my_db cargo run -p atom
+```
+
+The database must be new: the `neutron` branch rebaselined Atom's migrations
+onto the tables Neutron generates, so a database made by `main` does not fit.
+
+## Limits and trade-offs, today
+
+- **Lists only.** `/app/list` serves the app's models; single-record decisions
+  and writes through Neutron's plans come next. Atom's own GraphQL and REST
+  APIs still serve callers and tenants.
+- **PostgreSQL only** for apps. SQLite runs Atom's own tables.
+- **Uniqueness is per caller kind.** `name`, `alias` and `external_id` are unique
+  per tenant within a kind; a human and a device may share one. The old
+  `entities` table was unique across kinds.
+- **Dropped with the generic `entities` table:** entity attributes and
+  profiles, and tenant tags and attributes. An app declares fields instead.
+- **The `entities` view is transitional.** Atom's code moves to the kind tables
+  and `principal_info`, and the view goes.
+- **Postgres row-level security** is generated only for Neutron's own runtime.
+  On Atom the rules are in the SQL Atom runs.

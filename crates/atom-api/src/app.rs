@@ -1,5 +1,5 @@
-//! Apps on Atom (spike, branch neutron-no-core): the models of Atom's Neutron
-//! project, read as the caller may read them.
+//! Apps on Atom: the models of the Neutron app Atom runs,
+//! read as the caller may read them.
 //!
 //! `POST /app/list` takes Neutron's list query (`model`, `filters`, `sort`,
 //! `joins`, `limit`, `after`) and an optional `tenant_id` (the token's tenant
