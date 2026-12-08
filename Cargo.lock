@@ -422,9 +422,8 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-graphql",
- "async-graphql-axum",
- "async-graphql-value",
  "async-trait",
+ "atom-api",
  "atom-broker",
  "atom-callout",
  "atom-core",
@@ -469,9 +468,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "tonic",
- "tonic-health",
  "tower 0.4.13",
- "tower-http 0.5.2",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -480,6 +477,40 @@ dependencies = [
  "x509-ocsp",
  "x509-parser",
  "zeroize",
+]
+
+[[package]]
+name = "atom-api"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "async-graphql",
+ "async-graphql-axum",
+ "async-graphql-value",
+ "async-trait",
+ "atom-broker",
+ "atom-callout",
+ "atom-core",
+ "atom-domain",
+ "atom-files",
+ "atom-pki",
+ "atom-platform",
+ "atom-proto",
+ "axum",
+ "chrono",
+ "jsonschema",
+ "rcgen",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tonic",
+ "tonic-health",
+ "tower 0.4.13",
+ "tower-http 0.5.2",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

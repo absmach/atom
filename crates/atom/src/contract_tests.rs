@@ -435,7 +435,7 @@ fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
     assert!(initial.contains("'object'::text AS group_type"));
     assert!(initial.contains("'principal'::text AS group_type"));
 
-    let profile_resolver = include_str!("graphql/profiles.rs");
+    let profile_resolver = include_str!("../../atom-api/src/graphql/profiles.rs");
     assert!(profile_resolver.contains("Some(\"active\" | \"deprecated\" | \"disabled\") | None"));
     assert!(profile_resolver
         .contains("Some(\"draft\" | \"active\" | \"deprecated\" | \"disabled\") | None"));
@@ -1120,7 +1120,7 @@ fn deployment_environment_surface_matches_v1_contract() {
             include_str!("../../atom-domain/src/identity/service/storage/postgres.rs")
         ),
         include_str!("../../atom-platform/src/cache/mod.rs"),
-        include_str!("grpc.rs"),
+        include_str!("../../atom-api/src/grpc.rs"),
         include_str!("../../atom-platform/src/mail.rs"),
         concat!(
             include_str!("../../atom-domain/src/tenants/repo.rs"),
@@ -1562,7 +1562,7 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
         ["health", "login", "signup", "refreshToken"].map(str::to_string)
     );
 
-    let auth_source = include_str!("graphql/auth.rs");
+    let auth_source = include_str!("../../atom-api/src/graphql/auth.rs");
     for public in ["health", "login", "signup"] {
         assert!(
             !function_section(auth_source, public).contains("require_auth(ctx)"),
@@ -1583,27 +1583,27 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
 
     for (source, names) in [
         (
-            include_str!("graphql/tenants.rs"),
+            include_str!("../../atom-api/src/graphql/tenants.rs"),
             &["restore_tenant", "purge_tenant"][..],
         ),
         (
-            include_str!("graphql/entities.rs"),
+            include_str!("../../atom-api/src/graphql/entities.rs"),
             &["restore_entity", "purge_entity"][..],
         ),
         (
-            include_str!("graphql/resources.rs"),
+            include_str!("../../atom-api/src/graphql/resources.rs"),
             &["restore_resource", "purge_resource"][..],
         ),
         (
-            include_str!("graphql/groups.rs"),
+            include_str!("../../atom-api/src/graphql/groups.rs"),
             &["restore_group", "purge_group"][..],
         ),
         (
-            include_str!("graphql/policies.rs"),
+            include_str!("../../atom-api/src/graphql/policies.rs"),
             &["restore_role", "purge_role"][..],
         ),
         (
-            include_str!("graphql/api_endpoints.rs"),
+            include_str!("../../atom-api/src/graphql/api_endpoints.rs"),
             &[
                 "create_api_endpoint",
                 "update_api_endpoint",
@@ -1619,7 +1619,7 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
         }
     }
 
-    let operations = include_str!("graphql/operations.rs");
+    let operations = include_str!("../../atom-api/src/graphql/operations.rs");
     assert!(function_section(operations, "system_status").contains("\"manage\", Scope::Platform"));
     assert!(function_section(operations, "signing_keys").contains("\"read\", Scope::Platform"));
     assert!(
@@ -1696,7 +1696,7 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
             .collect::<Vec<_>>()
     );
 
-    let entity_resolvers = include_str!("graphql/entities.rs");
+    let entity_resolvers = include_str!("../../atom-api/src/graphql/entities.rs");
     let update_resolver = function_section(entity_resolvers, "update_entity");
     assert!(update_resolver.contains("identity_service::update_entity_authorized"));
     assert!(!update_resolver.contains("self_profile::try_update"));

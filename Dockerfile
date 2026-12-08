@@ -24,9 +24,10 @@ COPY crates/atom-domain/Cargo.toml crates/atom-domain/
 COPY crates/atom-pki/Cargo.toml crates/atom-pki/
 COPY crates/atom-files/Cargo.toml crates/atom-files/
 COPY crates/atom-broker/Cargo.toml crates/atom-broker/
+COPY crates/atom-api/Cargo.toml crates/atom-api/
 COPY crates/atom/Cargo.toml crates/atom/
 RUN for lib in atom-core atom-storage atom-callout atom-platform atom-domain \
-        atom-pki atom-files atom-broker; do \
+        atom-pki atom-files atom-broker atom-api; do \
         mkdir crates/$lib/src && touch crates/$lib/src/lib.rs; \
     done \
     && mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs
@@ -35,14 +36,14 @@ FROM base AS deps-release
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build --release \
-    && rm -rf crates/atom/src crates/atom-core/src
+    && rm -rf crates/atom/src && find crates -path '*/src/lib.rs' -empty -delete
 
 FROM base AS deps-dev
 ENV CARGO_INCREMENTAL=1
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build \
-    && rm -rf crates/atom/src crates/atom-core/src
+    && rm -rf crates/atom/src && find crates -path '*/src/lib.rs' -empty -delete
 
 FROM deps-release AS builder-release
 ARG ATOM_VERSION

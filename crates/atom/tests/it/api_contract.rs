@@ -1117,7 +1117,7 @@ fn openapi_operations() -> BTreeMap<String, BTreeSet<String>> {
 fn mounted_operations() -> BTreeMap<String, BTreeSet<String>> {
     let mut operations = BTreeMap::new();
     for source in [
-        include_str!("../../src/routes.rs"),
+        include_str!("../../../atom-api/src/routes.rs"),
         include_str!("../../../atom-pki/src/enrollment/http.rs"),
         include_str!("../../../atom-pki/src/enrollment/est.rs"),
         include_str!("../../../atom-files/src/handlers.rs"),
