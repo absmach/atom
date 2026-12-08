@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(after.value, Some(Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into())));
     }
 
-    /// A project compiled for Atom: Atom's callers (`Human`, `Device`) are
+    /// A project compiled for Atom: Atom's callers (`Human`, `Device`, `Service`) are
     /// built in, each a table registered in Atom's `principals`; the tenant
     /// is Atom's `tenants`.
     fn atom_schema() -> Schema {
@@ -349,7 +349,7 @@ mod tests {
     fn on_atom_callers_are_registered_tables_of_their_own() {
         let s = atom_schema();
         let kinds: Vec<String> = s.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
-        assert_eq!(kinds, ["device", "human"], "Atom's callers, not Neutron's");
+        assert_eq!(kinds, ["device", "human", "service"], "Atom's callers, not Neutron's");
         assert_eq!(s.models["Human"].logins, ["password", "oauth"]);
         assert_eq!(s.models["Membership"].table, "tenant_memberships");
         assert_eq!(s.models["Tenant"].table, "tenants");
@@ -359,7 +359,7 @@ mod tests {
             // Neutron generates the tables policies see: the registry first.
             r#"CREATE TABLE "principals" (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  "kind" TEXT NOT NULL CHECK ("kind" IN ('device', 'human')),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('device', 'human', 'service')),
   UNIQUE (id, "kind")"#,
             r#"CREATE TABLE "tenants" ("#,
             r#""alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"#,
