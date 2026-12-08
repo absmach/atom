@@ -49,5 +49,5 @@ pub mod tenants;
 #[cfg(test)]
 extern crate self as atom;
 #[cfg(test)]
-#[path = "../tests/common/db.rs"]
+#[path = "../tests/it/common/db.rs"]
 pub(crate) mod test_db;

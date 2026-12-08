@@ -125,7 +125,7 @@ run_test_binary() {
   echo "==> Running $test_name against a fresh disposable database"
   reset_database
   DATABASE_URL="$PKI_TEST_DATABASE_URL" \
-    cargo test --locked --test "$test_name" -- \
+    cargo test --locked --test it "$test_name::" -- \
       --include-ignored --test-threads=1
 }
 

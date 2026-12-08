@@ -512,7 +512,7 @@ mod tests {
     // non-Database, non-Internal variant is covered directly here; the
     // Database-constraint-violation arm reuses `database_constraint_violation`
     // (tested above) and is additionally proven end-to-end against a real
-    // unique-violation in `tests/m55_graphql_error_contract.rs`.
+    // unique-violation in `tests/it/m55_graphql_error_contract.rs`.
     #[test]
     fn public_contract_maps_every_variant_to_its_frozen_code_and_retry_behavior() {
         use super::{AppError, PublicErrorCode};

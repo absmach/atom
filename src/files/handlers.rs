@@ -340,7 +340,7 @@ async fn download(
     Ok((status, response_headers, Body::from_stream(download.body)).into_response())
 }
 
-/// The file routes. Kept last in the file: `tests/api_contract.rs` reads the
+/// The file routes. Kept last in the file: `tests/it/api_contract.rs` reads the
 /// routes from this source to check them against `apidocs/openapi.yaml`.
 pub fn router() -> Router<AppState> {
     Router::new()

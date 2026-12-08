@@ -1566,7 +1566,7 @@ mod tests {
         // The dispatch guard in `auth_from_token` matches on this exact
         // prefix; keep the constant and the format's literal prefix in sync
         // (a DB-gated end-to-end check of the full `authenticate_token` path
-        // lives in `tests/m51_refresh_tokens.rs`).
+        // lives in `tests/it/m51_refresh_tokens.rs`).
         assert!(encoded.starts_with(super::REFRESH_TOKEN_PREFIX));
     }
 }
