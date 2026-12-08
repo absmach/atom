@@ -30,6 +30,12 @@ pub struct Schema {
     pub cedar: CedarText,
 }
 
+/// Atom's built-in models; see `prelude/atom.toml`.
+const ATOM_PRELUDE: &str = include_str!("../prelude/atom.toml");
+
+/// What Atom's `tenants` table holds that a tenant model may declare.
+const ATOM_TENANT_FIELDS: [&str; 2] = ["name", "alias"];
+
 /// The ways Atom lets a caller sign in, for `@login`.
 pub const LOGINS: [&str; 5] = [
     "password",
@@ -418,13 +424,14 @@ fn err(code: &'static str, msg: impl Into<String>) -> Diagnostic {
 
 impl Resolver {
     fn run(&mut self, sources: &[Source]) {
-        // Atom has callers of its own making; Neutron's built-ins are not used.
-        let builtins = self.runtime == Runtime::Neutron;
-        if builtins {
-            match PRELUDE.parse::<Table>() {
-                Ok(t) => self.read_models("prelude.toml", &t, Origin::Prelude),
-                Err(e) => self.diags.push(err("N0001", format!("prelude: {e}"))),
-            }
+        // Each runtime has its own built-in models.
+        let (prelude, builtins): (&str, &[&str]) = match self.runtime {
+            Runtime::Neutron => (PRELUDE, &cedar_src::BUILTINS),
+            Runtime::Atom => (ATOM_PRELUDE, &cedar_src::ATOM_BUILTINS),
+        };
+        match prelude.parse::<Table>() {
+            Ok(t) => self.read_models("prelude.toml", &t, Origin::Prelude),
+            Err(e) => self.diags.push(err("N0001", format!("prelude: {e}"))),
         }
         for src in sources {
             let result = if src.name.ends_with(".cedarschema") {
@@ -448,13 +455,13 @@ impl Resolver {
         }
         self.include_prelude();
         self.build_models();
-        if self.runtime == Runtime::Atom {
-            self.atom_principals();
-        }
         if !self.diags.is_empty() {
             return;
         }
         self.apply_extends();
+        if self.runtime == Runtime::Atom {
+            self.atom_principals();
+        }
         self.check_refs();
         if !self.diags.is_empty() {
             return;
@@ -606,10 +613,12 @@ impl Resolver {
         wanted.extend(self.uses.iter().cloned());
         wanted.extend(self.tenant.iter().cloned());
         wanted.extend(self.extends.iter().map(|(_, n, _)| n.clone()));
-        // Atom keeps memberships itself, and gives a caller's roles in the
-        // access context.
-        if self.tenant.is_some() && !self.roles.is_empty() && self.runtime == Runtime::Neutron {
+        if self.tenant.is_some() && !self.roles.is_empty() {
             wanted.insert("Membership".into());
+        }
+        // Atom signs its callers in whether the project names them or not.
+        if self.runtime == Runtime::Atom {
+            wanted.extend(["Human".to_string(), "Device".to_string()]);
         }
         for raw in self.project.values() {
             wanted.extend(referenced_models(&raw.table));
@@ -1209,8 +1218,32 @@ impl Resolver {
 
     /// On Atom every principal model holds what Atom's sign-in needs of a
     /// caller: a name, a status and who manages it, and it is deleted softly.
-    /// Its id is registered in Atom's `principals` table (see `sql`).
+    /// It may belong to the tenant, and its id is registered in Atom's
+    /// `principals` table (see `sql`). The tenant model is Atom's `tenants`.
     fn atom_principals(&mut self) {
+        let tenant = self.tenant.clone();
+        if let Some(tm) = tenant.as_ref().and_then(|t| self.models.get_mut(t)) {
+            tm.external = true;
+            tm.table = "tenants".into();
+            for f in tm
+                .fields
+                .values()
+                .filter(|f| !f.implicit && !ATOM_TENANT_FIELDS.contains(&f.name.as_str()))
+            {
+                self.diags.push(
+                    err("N0175", format!("Atom's tenants have no `{}`", f.name))
+                        .at(format!("{}.{}", tm.name, f.name))
+                        .help("a tenant on Atom holds a name and an alias; keep the rest in a model of its own"),
+                );
+            }
+        }
+        if let Some(m) = self.models.get("User").filter(|m| m.principal.is_none()) {
+            self.diags.push(
+                err("N0174", "on Atom, callers are `Human` and `Device`").at(m.name.clone()).help(
+                    "write `Human` for people; a model of your own that signs in is marked @principal",
+                ),
+            );
+        }
         for m in self.models.values_mut() {
             if m.principal.is_none() {
                 if !m.logins.is_empty() {
@@ -1269,6 +1302,31 @@ impl Resolver {
                 );
             }
             m.soft_delete.get_or_insert_with(|| "deleted_at".into());
+            // A caller may belong to the tenant; one without is global.
+            if let Some(t) = &tenant {
+                let holds = m
+                    .fields
+                    .values()
+                    .any(|f| matches!(&f.ty, FieldType::Ref { target } if target == t));
+                if !holds {
+                    m.fields.insert(
+                        "tenant".into(),
+                        Field {
+                            name: "tenant".into(),
+                            column: "tenant_id".into(),
+                            ty: FieldType::Ref { target: t.clone() },
+                            optional: true,
+                            unique: false,
+                            default: None,
+                            length: None,
+                            implicit: true,
+                        },
+                    );
+                }
+                m.scope = Scope::Tenant {
+                    field: String::new(),
+                };
+            }
         }
     }
 

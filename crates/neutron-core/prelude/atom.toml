@@ -1,0 +1,34 @@
+# Atom's built-in models: what a project compiled for Atom (Runtime::Atom) has
+# without declaring it, in place of Neutron's own prelude. Declaring one of
+# them in a project adds fields to it, as with Neutron's built-ins.
+#
+# Every caller is also given what Atom's sign-in needs (name, status,
+# managed_by, created_at, soft delete) and an optional reference to the
+# tenant: a caller with none is global and joins tenants as a member. Its id
+# is registered, with its kind, in Atom's `principals`. The project's @tenant
+# model is Atom's own `tenants`.
+
+# People: they sign in with a password or an identity provider.
+[model.Human]
+principal = "human"
+logins = ["password", "oauth"]
+scoped = true
+
+# Machines: they sign in with a certificate or a shared key.
+[model.Device]
+principal = "device"
+logins = ["certificate", "shared_key"]
+scoped = true
+
+# Who belongs to which tenant, with which roles: Atom's tenant_memberships.
+# Atom gives a caller's membership and roles in the access context, so plans
+# never read it; it is here for the fixtures that test the policies.
+[model.Membership]
+membership = true
+external = true
+table = "tenant_memberships"
+scoped = true
+[model.Membership.fields]
+principal = "principal"
+roles     = "roles"
+status    = { enum = ["active", "invited", "suspended", "left"], default = "active" }
