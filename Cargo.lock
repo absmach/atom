@@ -538,6 +538,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "atom-app"
+version = "1.0.0"
+dependencies = [
+ "atom-core",
+ "neutron-core",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "atom-broker"
 version = "1.0.0"
 dependencies = [

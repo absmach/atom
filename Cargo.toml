@@ -11,6 +11,7 @@ license = "Apache-2.0"
 # features are set once; a crate adds `optional` or extra features itself.
 [workspace.dependencies]
 atom-api = { path = "crates/atom-api" }
+atom-app = { path = "crates/atom-app" }
 atom-broker = { path = "crates/atom-broker" }
 atom-callout = { path = "crates/atom-callout" }
 atom-core = { path = "crates/atom-core" }

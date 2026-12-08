@@ -25,10 +25,11 @@ COPY crates/atom-pki/Cargo.toml crates/atom-pki/
 COPY crates/atom-files/Cargo.toml crates/atom-files/
 COPY crates/atom-broker/Cargo.toml crates/atom-broker/
 COPY crates/atom-api/Cargo.toml crates/atom-api/
+COPY crates/atom-app/Cargo.toml crates/atom-app/
 COPY crates/neutron-core/Cargo.toml crates/neutron-core/
 COPY crates/atom/Cargo.toml crates/atom/
 RUN for lib in atom-core atom-storage atom-callout atom-platform atom-domain \
-        atom-pki atom-files atom-broker atom-api neutron-core; do \
+        atom-pki atom-files atom-broker atom-api atom-app neutron-core; do \
         mkdir crates/$lib/src && touch crates/$lib/src/lib.rs; \
     done \
     && mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs
