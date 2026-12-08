@@ -105,6 +105,31 @@ impl AppState {
         }
     }
 
+    /// State for tests that must never reach a database (see
+    /// [`Database::unreachable_for_tests`]), so a guard that runs before any
+    /// query is the only thing that can answer. Like `Config::for_tests`, it
+    /// is not gated on `cfg(test)`, so other crates' tests can use it.
+    pub fn for_tests_without_database() -> Self {
+        use crate::keys::LoadedKey;
+
+        let primary = LoadedKey {
+            kid: "test".into(),
+            public_key_pem: String::new(),
+            private_key_pem: String::new(),
+            x_b64: String::new(),
+            y_b64: String::new(),
+        };
+        AppState::new(
+            Database::unreachable_for_tests(),
+            Config::for_tests(),
+            ActiveKeys {
+                primary,
+                standby: None,
+            },
+            None,
+        )
+    }
+
     /// Installs an event publisher (e.g. the AMQP-backed one, once connected
     /// in `main.rs`, or a test-only mock that records calls). Does not
     /// affect any other field.

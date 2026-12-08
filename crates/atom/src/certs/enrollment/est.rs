@@ -739,6 +739,6 @@ mod tests {
     }
 
     fn test_state() -> AppState {
-        crate::certs::test_state_without_database()
+        crate::state::AppState::for_tests_without_database()
     }
 }

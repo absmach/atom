@@ -14,7 +14,7 @@ use crate::{
     state::AppState,
 };
 
-use super::{provisioning, repo, AuthorityKind, AuthorityRecord};
+use crate::certs::authority::{provisioning, repo, AuthorityKind, AuthorityRecord};
 
 #[derive(Default)]
 pub struct AuthorityQuery;
@@ -546,7 +546,7 @@ fn authority_kind(authority: &AuthorityRecord) -> &'static str {
 }
 
 fn authority_status(authority: &AuthorityRecord) -> &'static str {
-    use super::AuthorityStatus;
+    use crate::certs::authority::AuthorityStatus;
     match authority.status {
         AuthorityStatus::Provisioning => "provisioning",
         AuthorityStatus::PendingSignature => "pending_signature",
@@ -560,7 +560,7 @@ fn authority_status(authority: &AuthorityRecord) -> &'static str {
 }
 
 fn key_backend(authority: &AuthorityRecord) -> &'static str {
-    use super::AuthorityKeyBackend;
+    use crate::certs::authority::AuthorityKeyBackend;
     match authority.key_backend {
         AuthorityKeyBackend::PublicOnly => "public_only",
         AuthorityKeyBackend::EncryptedDatabase => "encrypted_database",

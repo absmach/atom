@@ -4,15 +4,13 @@ pub mod auth;
 pub mod authz;
 pub mod callout_ext;
 pub mod certificates;
-pub mod pki_authorities {
-    pub use crate::certs::authority::graphql::*;
-}
 pub mod credentials;
 pub mod entities;
 pub mod groups;
 pub mod mutation;
 pub mod object_changes;
 pub mod operations;
+pub mod pki_authorities;
 pub mod policies;
 pub mod profiles;
 pub mod query;

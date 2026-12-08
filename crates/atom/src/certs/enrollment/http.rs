@@ -184,7 +184,7 @@ mod tests {
 
     #[tokio::test]
     async fn contract_native_enrollment_requires_auth_before_json_extraction() {
-        let app = create_router(crate::certs::test_state_without_database());
+        let app = create_router(crate::state::AppState::for_tests_without_database());
         let response = app
             .oneshot(
                 Request::post("/pki/enroll")
@@ -200,7 +200,7 @@ mod tests {
 
     #[tokio::test]
     async fn contract_native_reenrollment_requires_peer_before_json_extraction() {
-        let app = create_router(crate::certs::test_state_without_database());
+        let app = create_router(crate::state::AppState::for_tests_without_database());
         let response = app
             .oneshot(
                 Request::post("/pki/reenroll")

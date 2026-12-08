@@ -160,6 +160,23 @@ impl Database {
     /// Classifies `url`, then connects and returns the pool wrapped in this
     /// façade. Fails before any listener serves on an unsupported scheme or a
     /// connection/timeout error.
+    /// A Postgres handle for tests that must never reach a database: it
+    /// connects lazily to a closed loopback port, so the first query fails at
+    /// once instead of finding a real local database.
+    pub fn unreachable_for_tests() -> Self {
+        let pool = PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(10))
+            .connect_lazy_with(
+                PgConnectOptions::new()
+                    .host("127.0.0.1")
+                    .port(9)
+                    .username("atom")
+                    .password("atom")
+                    .database("atom_test"),
+            );
+        Database::Postgres(pool)
+    }
+
     pub async fn connect(url: &str, cfg: &DbPoolConfig) -> anyhow::Result<Self> {
         match classify_url(url)? {
             DatabaseKind::Postgres => Ok(Database::Postgres(create_pool(url, cfg).await?)),
