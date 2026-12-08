@@ -182,6 +182,12 @@ pub(crate) fn schema_table(file: &str, text: &str) -> Result<Table, Vec<Diagnost
                     "materialize" if !builtin => {
                         body.insert("materialize".into(), Value::Boolean(true));
                     }
+                    "external" if !builtin => {
+                        body.insert("external".into(), Value::Boolean(true));
+                    }
+                    "soft_delete" if !builtin => {
+                        body.insert("soft_delete".into(), Value::String(v));
+                    }
                     k if k.starts_with("skip_") => {
                         skip.insert(k["skip_".len()..].to_string(), Value::String(v));
                     }
@@ -192,7 +198,7 @@ pub(crate) fn schema_table(file: &str, text: &str) -> Result<Table, Vec<Diagnost
                             "N0109",
                             format!("unknown annotation `@{other}` on an entity"),
                         )
-                        .help("entities take @tenant, @table, @indexes, @materialize, @skip_<property> and @doc"),
+                        .help("entities take @tenant, @table, @indexes, @materialize, @external, @soft_delete, @skip_<property> and @doc"),
                     ),
                 }
             }

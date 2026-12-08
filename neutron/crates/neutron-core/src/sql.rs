@@ -148,10 +148,12 @@ pub fn ddl(schema: &Schema, d: Dialect) -> String {
         .collect()
 }
 
-/// Every model's table, in an order where references point backwards.
+/// Every model's table, in an order where references point backwards; not
+/// the runtime's own (`@external`) tables.
 pub fn tables(schema: &Schema, d: Dialect) -> Vec<Table> {
     table_order(schema)
         .into_iter()
+        .filter(|m| !m.external)
         .map(|m| table(schema, m, d))
         .collect()
 }
@@ -212,8 +214,11 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     Scope::Tenant { field } => Some(tm.fields[field].column.clone()),
                     _ => None,
                 };
+                // The runtime's own tables promise no `(tenant, id)` key
+                // (Atom's global entities have no tenant), so a reference to
+                // one is a plain foreign key.
                 match (&tenant_col, target_tenant) {
-                    (Some(tc), Some(ttc)) if tc != &f.column => cons.push(format!(
+                    (Some(tc), Some(ttc)) if tc != &f.column && !tm.external => cons.push(format!(
                         "FOREIGN KEY ({}, {col}) REFERENCES {} ({}, id)",
                         ident(tc),
                         ident(&tm.table),
@@ -305,6 +310,9 @@ pub fn filter_on(
         n: 0,
     };
     let mut parts = Vec::new();
+    if let Some(c) = &m.soft_delete {
+        parts.push(format!("{t}.{} IS NULL", ident(c)));
+    }
     match &m.scope {
         Scope::Global => {}
         Scope::TenantRoot => parts.push(format!("{t}.id = :tenant")),

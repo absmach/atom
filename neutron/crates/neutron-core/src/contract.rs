@@ -304,6 +304,46 @@ mod tests {
         assert_eq!(after.value, Some(Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into())));
     }
 
+    /// Atom's own tables described in Cedar: Neutron reads them, never
+    /// creates them, and leaves deleted rows out.
+    fn atom_schema() -> Schema {
+        let schema = r#"
+            @tenant @external @table("tenants")
+            entity Tenant { name: String, @includes("member") admin: Role, member: Role };
+            entity Kind enum ["human", "device", "service"];
+            @external @table("entities") @soft_delete("deleted_at")
+            entity Entity in [Tenant] { name: String, kind: Kind, tenant?: Tenant };
+            entity Note in [Tenant] { body: String, author: Entity };
+        "#;
+        let policies = r#"
+            permit (principal, action == Action::"read", resource is Entity)
+            when { resource has tenant && principal in resource.tenant.member };
+            permit (principal, action == Action::"read", resource is Note)
+            when { principal in resource.tenant.member };
+        "#;
+        let sources = [
+            crate::Source { name: "schema/atom.cedarschema".into(), text: schema.into() },
+            crate::Source { name: "schema/atom.cedar".into(), text: policies.into() },
+        ];
+        let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+    }
+
+    #[test]
+    fn atom_tables_are_read_but_never_created() {
+        let s = atom_schema();
+        let ddl = crate::sql::ddl(&s, Dialect::Postgres);
+        assert!(!ddl.contains(r#"CREATE TABLE "entities""#) && !ddl.contains(r#"CREATE TABLE "tenants""#), "{ddl}");
+        assert!(ddl.contains(r#"REFERENCES "entities" (id)"#), "app tables still reference them: {ddl}");
+
+        let p = list_plan(&s, &q(r#"{"model":"Entity"}"#), &ctx(true), Dialect::Postgres).unwrap();
+        assert!(p.sql.contains(r#"FROM "entities" t"#), "{}", p.sql);
+        assert!(p.sql.contains(r#"t."deleted_at" IS NULL"#), "deleted entities are left out: {}", p.sql);
+        // The optional reference is the tenant: a global entity (NULL) is in no tenant.
+        assert!(p.sql.contains(r#"t."tenant_id" = $"#), "{}", p.sql);
+        assert!(!s.models["Entity"].fields.contains_key("tenant_tenant"), "no second tenant field");
+    }
+
     #[test]
     fn refuses_what_it_cannot_honour() {
         let s = schema();

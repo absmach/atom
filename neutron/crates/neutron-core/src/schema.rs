@@ -59,6 +59,12 @@ pub struct Model {
     pub indexes: Vec<Vec<String>>,
     /// `@materialize`: who may read each record is kept in an access table.
     pub materialize: bool,
+    /// `@external`: the table belongs to the runtime (Atom's `entities`,
+    /// `tenants`); Neutron reads it but never creates or migrates it.
+    pub external: bool,
+    /// `@soft_delete("deleted_at")`: rows whose column is set are deleted and
+    /// left out of every read.
+    pub soft_delete: Option<String>,
     pub access: Access,
     /// Built-in properties switched off for this model, with the reason.
     pub skip: BTreeMap<String, String>,
@@ -295,7 +301,10 @@ pub fn compile(sources: &[Source]) -> Compiled {
 
 /// [`compile`] for a given runtime.
 pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
-    let mut r = Resolver::default();
+    let mut r = Resolver {
+        runtime,
+        ..Resolver::default()
+    };
     r.run(sources);
     if !r.diags.is_empty() {
         for d in &mut r.diags {
@@ -318,7 +327,7 @@ pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
     }
     if runtime == Runtime::Atom {
         diagnostics.extend(schema.models.values().filter(|m| m.materialize).map(|m| {
-            Diagnostic::new("N0160", format!("@materialize on {} is not available on Atom yet", m.name))
+            Diagnostic::new("N0170", format!("@materialize on {} is not available on Atom yet", m.name))
                 .at(m.name.clone())
         }));
     }
@@ -336,6 +345,7 @@ struct RawModel {
 
 #[derive(Default)]
 struct Resolver {
+    runtime: Runtime,
     diags: Vec<Diagnostic>,
     tenant: Option<String>,
     roles: Vec<String>,
@@ -537,7 +547,9 @@ impl Resolver {
         wanted.extend(self.uses.iter().cloned());
         wanted.extend(self.tenant.iter().cloned());
         wanted.extend(self.extends.iter().map(|(_, n, _)| n.clone()));
-        if self.tenant.is_some() && !self.roles.is_empty() {
+        // Atom keeps memberships itself, and gives a caller's roles in the
+        // access context.
+        if self.tenant.is_some() && !self.roles.is_empty() && self.runtime == Runtime::Neutron {
             wanted.insert("Membership".into());
         }
         for raw in self.project.values() {
@@ -593,6 +605,8 @@ impl Resolver {
             fields: IndexMap::new(),
             indexes: Vec::new(),
             materialize: false,
+            external: false,
+            soft_delete: None,
             access: Access::default(),
             skip: BTreeMap::new(),
             raw_rules: Vec::new(),
@@ -616,6 +630,14 @@ impl Resolver {
                 },
                 "membership" => model.membership = v.as_bool().unwrap_or(false),
                 "materialize" => model.materialize = v.as_bool().unwrap_or(false),
+                "external" => model.external = v.as_bool().unwrap_or(false),
+                "soft_delete" => match v.as_str() {
+                    Some(c) if !c.is_empty() => model.soft_delete = Some(c.to_string()),
+                    _ => self.diags.push(
+                        err("N0117", "soft_delete names the column that marks a row deleted")
+                            .at(path),
+                    ),
+                },
                 "scoped" => scoped = v.as_bool().unwrap_or(false),
                 "indexes" => match v.as_array() {
                     Some(list) => {
@@ -1032,10 +1054,18 @@ impl Resolver {
                 if m.name == tenant || scoped.contains_key(&m.name) {
                     continue;
                 }
-                let direct = m.fields.values().find(|f| {
-                    !f.optional && matches!(&f.ty, FieldType::Ref { target } if *target == tenant)
-                });
+                let to_tenant =
+                    |f: &&Field| matches!(&f.ty, FieldType::Ref { target } if *target == tenant);
                 let marked = matches!(m.scope, Scope::Tenant { .. });
+                // A model marked as inside the tenant may hold it in an
+                // optional reference (Atom's entities: `tenant_id` is NULL for
+                // global ones). A record without a tenant is then never inside
+                // one.
+                let direct = m
+                    .fields
+                    .values()
+                    .find(|f| !f.optional && to_tenant(f))
+                    .or_else(|| marked.then(|| m.fields.values().find(|f| to_tenant(f))).flatten());
                 let via = m.fields.values().any(|f| {
                     !f.optional
                         && matches!(&f.ty, FieldType::Ref { target }
@@ -1198,6 +1228,8 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         fields,
         indexes: vec![vec![src.to_string(), dst.to_string()]],
         materialize: false,
+        external: false,
+        soft_delete: None,
         access: Access::default(),
         skip: BTreeMap::new(),
         raw_rules: Vec::new(),
