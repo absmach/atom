@@ -293,7 +293,7 @@ async fn assignment_rule_bootstrap_stamps_managed_by_and_guards_delete() {
 async fn demo_bootstrap_capability_applicability_matches_seeded_database_contract() {
     let p = pool().await;
     let signing_keys = Config::for_tests().signing_keys;
-    let demo_yaml = include_str!("../../config/demo/bootstrap.yaml");
+    let demo_yaml = include_str!("../../../../config/demo/bootstrap.yaml");
     let demo: BootstrapConfig = serde_yaml::from_str(demo_yaml).expect("parse demo bootstrap.yaml");
     let capabilities_only = BootstrapConfig {
         capabilities: demo.capabilities,

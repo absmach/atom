@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn v1_abac_contract_matches_runtime() {
         let contract: serde_json::Value =
-            serde_json::from_str(include_str!("../../api/v1/persisted-semantics.json"))
+            serde_json::from_str(include_str!("../../../../api/v1/persisted-semantics.json"))
                 .expect("persisted-semantics contract");
         let strings = |field: &str| {
             contract["abac"][field]

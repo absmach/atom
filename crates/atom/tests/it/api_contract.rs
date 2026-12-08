@@ -1087,7 +1087,7 @@ fn contract_every_openapi_operation_has_a_stable_id_and_success_response() {
 }
 
 fn openapi_document() -> Value {
-    serde_yaml::from_str(include_str!("../../apidocs/openapi.yaml")).expect("valid OpenAPI YAML")
+    serde_yaml::from_str(include_str!("../../../../apidocs/openapi.yaml")).expect("valid OpenAPI YAML")
 }
 
 fn openapi_operations() -> BTreeMap<String, BTreeSet<String>> {

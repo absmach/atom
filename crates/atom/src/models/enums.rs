@@ -306,7 +306,7 @@ mod contract_tests {
     use super::*;
 
     fn contract() -> serde_json::Value {
-        serde_json::from_str(include_str!("../../api/v1/persisted-semantics.json"))
+        serde_json::from_str(include_str!("../../../../api/v1/persisted-semantics.json"))
             .expect("persisted-semantics contract")
     }
 
@@ -585,7 +585,7 @@ mod contract_tests {
         }
 
         let contract = contract();
-        let runtime_actions = seeded_actions(include_str!("../../migrations/001_initial.sql"));
+        let runtime_actions = seeded_actions(include_str!("../../../../migrations/001_initial.sql"));
         assert_eq!(
             runtime_actions,
             contract_strings(&contract["seededActions"])
@@ -641,7 +641,7 @@ mod contract_tests {
             include_str!("../bootstrap/storage/postgres.rs")
         );
         let managed_by_guard = include_str!("../managed_by/mod.rs");
-        let tenant_admin_migration = include_str!("../../migrations/001_initial.sql");
+        let tenant_admin_migration = include_str!("../../../../migrations/001_initial.sql");
         assert!(tenant_repo.contains("'system:tenant-admin'"));
         assert!(bootstrap.contains("managed_by = 'system:tenant-admin'"));
         assert!(managed_by_guard.contains("value == \"config\""));
@@ -701,7 +701,7 @@ mod contract_tests {
             ["platform", "tenant", "object_kind", "object_type", "object"]
         );
 
-        let initial = include_str!("../../migrations/001_initial.sql");
+        let initial = include_str!("../../../../migrations/001_initial.sql");
         for exact_constraint in [
             "CHECK (status IN ('active', 'inactive', 'frozen', 'deleted'))",
             "CHECK (object_kind IN ('entity', 'resource', 'group', 'tenant', 'credential'))",
@@ -742,9 +742,9 @@ mod contract_tests {
         );
         assert!(profile_resolver
             .contains("Some(\"draft\" | \"active\" | \"deprecated\" | \"disabled\") | None"));
-        assert!(include_str!("../../migrations/001_initial.sql")
+        assert!(include_str!("../../../../migrations/001_initial.sql")
             .contains("status IN ('active', 'revoked')"));
-        assert!(include_str!("../../migrations/001_initial.sql")
+        assert!(include_str!("../../../../migrations/001_initial.sql")
             .contains("kind = 'certificate' AND status = 'revocation_pending'"));
     }
 
@@ -978,7 +978,7 @@ mod contract_tests {
             ["identity"]
         );
 
-        let authority_sql = include_str!("../../migrations/001_initial.sql");
+        let authority_sql = include_str!("../../../../migrations/001_initial.sql");
         for value in contract_strings(&pki["authorityKind"])
             .into_iter()
             .chain(contract_strings(&pki["authorityStatus"]))
@@ -986,14 +986,14 @@ mod contract_tests {
         {
             assert!(authority_sql.contains(&format!("'{value}'")));
         }
-        assert!(include_str!("../../migrations/001_initial.sql").contains(
+        assert!(include_str!("../../../../migrations/001_initial.sql").contains(
             "CHECK (provisioning_mode IN ('imported', 'offline', 'automated', 'config_bootstrap'))"
         ));
-        assert!(include_str!("../../migrations/001_initial.sql")
+        assert!(include_str!("../../../../migrations/001_initial.sql")
             .contains("CHECK (key_mode IN ('csr', 'generated'))"));
-        assert!(include_str!("../../migrations/001_initial.sql")
+        assert!(include_str!("../../../../migrations/001_initial.sql")
             .contains("CHECK (scope_kind IN ('entity', 'tenant'))"));
-        let lifecycle = include_str!("../../migrations/001_initial.sql");
+        let lifecycle = include_str!("../../../../migrations/001_initial.sql");
         assert!(lifecycle.contains("CHECK (subject_kind IN ('credential', 'authority'))"));
         for value in contract_strings(&pki["lifecycleWindowKind"]) {
             assert!(lifecycle.contains(&format!("'{value}'")));
@@ -1008,16 +1008,16 @@ mod contract_tests {
             legacy_issuer["revocationArtifactPolicy"],
             "local_status_only_no_crl_or_ocsp"
         );
-        let authority_migration = include_str!("../../migrations/001_initial.sql");
+        let authority_migration = include_str!("../../../../migrations/001_initial.sql");
         assert!(authority_migration.contains("'{issuer_migration}'"));
         assert!(authority_migration.contains("'\"legacy_unmanaged\"'::jsonb"));
         assert!(authority_migration
             .contains("metadata->>'issuer_migration' IS NOT DISTINCT FROM 'legacy_unmanaged'"));
-        for migration in [include_str!("../../migrations/001_initial.sql")] {
+        for migration in [include_str!("../../../../migrations/001_initial.sql")] {
             assert!(migration.contains("metadata->>'issuer_migration' = 'legacy_unmanaged'"));
         }
 
-        let profile_sql = include_str!("../../migrations/001_initial.sql");
+        let profile_sql = include_str!("../../../../migrations/001_initial.sql");
         for value in contract_strings(&profile["keyUsage"])
             .into_iter()
             .chain(contract_strings(&profile["extendedKeyUsage"]))
@@ -1394,7 +1394,7 @@ callouts:
         }
 
         let artifact: serde_json::Value =
-            serde_json::from_str(include_str!("../../api/v1/deployment-config.json"))
+            serde_json::from_str(include_str!("../../../../api/v1/deployment-config.json"))
                 .expect("deployment-config v1 contract");
         let artifact_names = contract_strings(&artifact["staticEnvironmentVariables"])
             .into_iter()
@@ -1833,9 +1833,9 @@ callouts:
         }
 
         let artifact: serde_json::Value =
-            serde_json::from_str(include_str!("../../api/v1/graphql-auth-matrix.json"))
+            serde_json::from_str(include_str!("../../../../api/v1/graphql-auth-matrix.json"))
                 .expect("GraphQL auth registry");
-        let sdl = include_str!("../../apidocs/graphql-schema.graphql");
+        let sdl = include_str!("../../../../apidocs/graphql-schema.graphql");
         let queries = root_fields(sdl, "QueryRoot");
         let mutations = root_fields(sdl, "MutationRoot");
         assert_eq!(

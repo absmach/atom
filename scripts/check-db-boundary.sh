@@ -4,7 +4,7 @@
 # Native driver calls belong to private domain adapters or shared DB infrastructure.
 # There is no generic query API or runtime translator. The schema checks below
 # also require paired forward migrations and matching tables/views/indexes.
-# Storage SDK access is restricted to the BlobStore adapter in src/storage/.
+# Storage SDK access is restricted to the BlobStore adapter in crates/atom/src/storage/.
 set -euo pipefail
 
 status=0
@@ -14,17 +14,17 @@ import re
 import sys
 
 bad = []
-for legacy in ("src/db/query.rs", "src/db/translate.rs"):
+for legacy in ("crates/atom/src/db/query.rs", "crates/atom/src/db/translate.rs"):
     if Path(legacy).exists():
         bad.append(f"{legacy}: runtime query compatibility layer must not return")
 
 raw = re.compile(r"sqlx::(?:query(?:_as|_scalar)?|postgres|sqlite|Postgres|Sqlite|PgPool|PgConnection|SqlitePool|SqliteConnection|Pool|Transaction)\b|\b(?:PgPool|PgConnection|SqlitePool|SqliteConnection)\b|::migrate!")
 legacy = re.compile(r"\b(?:crate::|atom::)?db::(?:translate|query(?:_as|_scalar)?|QueryBuilder|DbArg|ArgKind)\b")
-for path in Path("src").rglob("*.rs"):
+for path in Path("crates/atom/src").rglob("*.rs"):
     source = path.read_text()
     # Ignore test module bodies, not arbitrary cfg(test) imports earlier in a file.
     production = re.split(r"#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?(?:mod\s+\w+\s*\{|(?:async\s+)?fn\s+)", source, maxsplit=1)[0]
-    infrastructure = path.is_relative_to("src/db")
+    infrastructure = path.is_relative_to("crates/atom/src/db")
     adapter = path.name in ("postgres.rs", "sqlite.rs")
     if not infrastructure and not adapter:
         for imported in re.finditer(r"\buse\s+sqlx(?:::|\s+as\s+)\s*([^;]+);", production, re.S):
@@ -42,9 +42,9 @@ for path in Path("src").rglob("*.rs"):
         public_adapter = re.search(r"\bpub(?:\([^)]*\))?\s+mod\s+(postgres|sqlite)\s*;", line)
         if public_adapter and not infrastructure:
             # These modules only share canonical SQL fragments, never execute queries.
-            if str(path) != "src/authz/sql/mod.rs" or "pub(crate)" not in line:
+            if str(path) != "crates/atom/src/authz/sql/mod.rs" or "pub(crate)" not in line:
                 bad.append(f"{path}:{number}: backend adapters must be private")
-    if path.parent == Path("src/authz/sql") and raw.search(production):
+    if path.parent == Path("crates/atom/src/authz/sql") and raw.search(production):
         bad.append(f"{path}: shared SQL fragments must not execute database operations")
 
 if bad:
@@ -127,8 +127,8 @@ fi
 
 # --- 3. no storage SDK outside its adapter ----------------------------------
 storage_violations="$(
-  grep -rnE '(^|[^A-Za-z0-9_])object_store::|\bextern crate object_store\b' src --include='*.rs' \
-  | grep -v '^src/storage/object_store_adapter\.rs:' \
+  grep -rnE '(^|[^A-Za-z0-9_])object_store::|\bextern crate object_store\b' crates/atom/src --include='*.rs' \
+  | grep -v '^crates/atom/src/storage/object_store_adapter\.rs:' \
   || true
 )"
 if [[ -n "${storage_violations}" ]]; then

@@ -10,21 +10,24 @@ RUN --mount=type=cache,target=/etc/apk/cache,sharing=locked \
 ARG CARGO_BUILD_JOBS=2
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} CARGO_INCREMENTAL=0
 WORKDIR /app
+# Build the dependencies alone first: only the manifests and an empty main,
+# so this layer stays cached until a manifest changes.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo "fn main() {}" > src/main.rs
+COPY crates/atom/Cargo.toml crates/atom/
+RUN mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs
 
 FROM base AS deps-release
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build --release \
-    && rm -rf src
+    && rm -rf crates/atom/src
 
 FROM base AS deps-dev
 ENV CARGO_INCREMENTAL=1
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build \
-    && rm -rf src
+    && rm -rf crates/atom/src
 
 FROM deps-release AS builder-release
 ARG ATOM_VERSION
@@ -39,7 +42,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch src/main.rs \
+    touch crates/atom/src/main.rs \
     && cargo build --release \
     && cp target/release/atom /usr/local/bin/atom
 
@@ -52,7 +55,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch src/main.rs \
+    touch crates/atom/src/main.rs \
     && cargo build \
     && cp target/debug/atom /usr/local/bin/atom
 

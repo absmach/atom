@@ -15,11 +15,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // client here), but tests implement a mock server against this proto.
     tonic_build::configure().compile_protos(
         &[
-            "proto/atom/v1/atom.proto",
-            "proto/broker/v1/auth.proto",
-            "proto/atom/v1/callout.proto",
+            "../../proto/atom/v1/atom.proto",
+            "../../proto/broker/v1/auth.proto",
+            "../../proto/atom/v1/callout.proto",
         ],
-        &["proto"],
+        &["../../proto"],
     )?;
     Ok(())
 }

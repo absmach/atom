@@ -177,8 +177,8 @@ impl Database {
     /// Applies the migration set belonging to this backend.
     pub async fn run_migrations(&self) -> Result<(), MigrateError> {
         match self {
-            Database::Postgres(pool) => sqlx::migrate!("./migrations").run(pool).await,
-            Database::Sqlite(db) => sqlx::migrate!("./migrations/sqlite").run(&db.pool).await,
+            Database::Postgres(pool) => sqlx::migrate!("../../migrations").run(pool).await,
+            Database::Sqlite(db) => sqlx::migrate!("../../migrations/sqlite").run(&db.pool).await,
         }
     }
 

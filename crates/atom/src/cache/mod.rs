@@ -1602,7 +1602,7 @@ mod tests {
     #[test]
     fn v1_cache_messagepack_bytes_match_frozen_goldens() {
         let expected: BTreeMap<String, String> =
-            serde_json::from_str(include_str!("../../api/v1/cache-wire-v1.json"))
+            serde_json::from_str(include_str!("../../../../api/v1/cache-wire-v1.json"))
                 .expect("parse frozen v1 cache wire fixture");
         let actual = current_v1_cache_wire_values();
         if expected.is_empty() {
@@ -1652,7 +1652,7 @@ mod tests {
 
     #[test]
     fn v1_cache_contract_matches_runtime_keys_and_positional_dtos() {
-        let contract = include_str!("../../api/v1/cache-contract.md");
+        let contract = include_str!("../../../../api/v1/cache-contract.md");
         let id = Uuid::nil();
         for (key, expected, pattern) in [
             (

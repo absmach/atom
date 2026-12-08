@@ -11,7 +11,7 @@ const ADMIN_ROLE_ASSIGNMENT_ID: &str = "00000000-0000-0000-0000-00000000000a";
 
 #[test]
 fn launch_baseline_defines_every_protected_object_source() {
-    let migration = include_str!("../../migrations/001_initial.sql");
+    let migration = include_str!("../../../../migrations/001_initial.sql");
     for (table, kind) in [
         ("tenants", "tenant"),
         ("entities", "entity"),

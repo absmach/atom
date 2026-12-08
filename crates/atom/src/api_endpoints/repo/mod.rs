@@ -430,7 +430,7 @@ mod tests {
     };
 
     fn contract() -> Value {
-        serde_json::from_str(include_str!("../../../api/v1/persisted-semantics.json"))
+        serde_json::from_str(include_str!("../../../../../api/v1/persisted-semantics.json"))
             .expect("valid persisted-semantics contract")
     }
 

@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(value["schema_version"], 1);
 
         let schema: serde_json::Value =
-            serde_json::from_str(include_str!("../../api/v1/domain-event.schema.json"))
+            serde_json::from_str(include_str!("../../../../api/v1/domain-event.schema.json"))
                 .expect("domain-event schema JSON");
         let compiled = jsonschema::JSONSchema::compile(&schema).expect("domain-event schema");
         assert!(
@@ -472,7 +472,7 @@ mod tests {
         }
 
         let catalog: serde_json::Value =
-            serde_json::from_str(include_str!("../../api/v1/domain-event-catalog.json"))
+            serde_json::from_str(include_str!("../../../../api/v1/domain-event-catalog.json"))
                 .expect("domain-event catalog JSON");
         let events = catalog["events"].as_array().expect("event catalog array");
         let catalog_names = events

@@ -90,13 +90,13 @@ smoke_test_suffixes=(
 )
 
 full_tests=()
-for test_path in tests/m*_pki*.rs; do
+for test_path in crates/atom/tests/it/m*_pki*.rs; do
   test_name="$(basename "$test_path" .rs)"
   [[ "$test_name" =~ ^m[0-9]+_pki.*$ ]] || continue
   full_tests+=("$test_name")
 done
 test "${#full_tests[@]}" -gt 0 || {
-  echo "No PKI integration test binaries found under tests/" >&2
+  echo "No PKI integration test binaries found under crates/atom/tests/it/" >&2
   exit 1
 }
 
@@ -136,8 +136,8 @@ else
 fi
 
 for test_name in "${selected_tests[@]}"; do
-  test -f "tests/$test_name.rs" || {
-    echo "Missing required test binary: tests/$test_name.rs" >&2
+  test -f "crates/atom/tests/it/$test_name.rs" || {
+    echo "Missing required test module: crates/atom/tests/it/$test_name.rs" >&2
     exit 1
   }
   run_test_binary "$test_name"

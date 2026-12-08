@@ -2961,18 +2961,18 @@ resources:
     fn generated_v1_schema_matches_the_frozen_artifact() {
         let generated = v1_json_schema().expect("generate bootstrap schema");
         let committed: Value =
-            serde_json::from_str(include_str!("../api/v1/bootstrap.schema.json"))
+            serde_json::from_str(include_str!("../../../api/v1/bootstrap.schema.json"))
                 .expect("committed bootstrap schema");
         assert_eq!(generated, committed);
     }
 
     #[test]
     fn example_and_unknown_field_policy_match_the_v1_schema() {
-        let schema: Value = serde_json::from_str(include_str!("../api/v1/bootstrap.schema.json"))
+        let schema: Value = serde_json::from_str(include_str!("../../../api/v1/bootstrap.schema.json"))
             .expect("committed bootstrap schema");
         let compiled = jsonschema::JSONSchema::compile(&schema).expect("compile bootstrap schema");
 
-        let example_yaml = include_str!("../config/examples/bootstrap.yaml");
+        let example_yaml = include_str!("../../../config/examples/bootstrap.yaml");
         parse(example_yaml).expect("example must satisfy runtime validation");
         let example: Value = serde_yaml::from_str(example_yaml).expect("example YAML");
         assert!(
@@ -3040,7 +3040,7 @@ entities:
         ]
         .map(spelling);
         let contract: Value =
-            serde_json::from_str(include_str!("../api/v1/persisted-semantics.json"))
+            serde_json::from_str(include_str!("../../../api/v1/persisted-semantics.json"))
                 .expect("persisted-semantics contract");
         let frozen = contract["bootstrapScopeModes"]
             .as_array()

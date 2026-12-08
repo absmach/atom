@@ -52,7 +52,7 @@ mod tests {
     fn checked_in_graphql_schema_matches_runtime_types() {
         assert_eq!(
             format!("{}\n", schema_sdl()),
-            include_str!("../../apidocs/graphql-schema.graphql"),
+            include_str!("../../../../apidocs/graphql-schema.graphql"),
             "GraphQL schema drifted; run `cargo run --example export-graphql-schema -- \
              apidocs/graphql-schema.graphql` and review the API change"
         );

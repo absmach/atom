@@ -185,7 +185,7 @@ release-check:
 		echo "release tag $$tag must point to a commit already merged into origin/main" >&2; \
 		exit 1; \
 	fi; \
-	package_id="$$(cargo pkgid --quiet)"; \
+	package_id="$$(cargo pkgid --quiet -p atom)"; \
 	package_version="$${package_id##*#}"; \
 	package_version="$${package_version##*@}"; \
 	if [ "$$tag" != "v$$package_version" ]; then \
