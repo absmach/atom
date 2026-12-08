@@ -13,7 +13,7 @@ use std::path::Path;
 
 use atom_core::db::{Database, DatabaseKind};
 use neutron_core::contract::{self, AccessContext, Plan};
-use neutron_core::list::ListQuery;
+pub use neutron_core::list::ListQuery;
 use neutron_core::sql::{self, Dialect};
 use neutron_core::{Diagnostic, Runtime, Schema, Source};
 
@@ -47,6 +47,20 @@ pub enum LoadError {
 pub fn atom_project() -> Result<&'static App, &'static LoadError> {
     static APP: std::sync::OnceLock<Result<App, LoadError>> = std::sync::OnceLock::new();
     APP.get_or_init(App::atom).as_ref()
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ListError {
+    #[error("Neutron apps run on PostgreSQL only, for now")]
+    Unsupported,
+    #[error("the caller is not registered")]
+    UnknownCaller,
+    #[error("{0}")]
+    Plan(String),
+    #[error("`{0}` is not an id")]
+    NotAnId(String),
+    #[error("run the list: {0}")]
+    Database(#[from] sqlx::Error),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -122,6 +136,42 @@ impl App {
             })
             .collect();
         Ok(postgres::install(db.as_postgres(), &self.ddl(DatabaseKind::Postgres), &kinds).await?)
+    }
+
+    /// The records of `q.model` the caller may read in `tenant`, as JSON
+    /// objects: the caller's kind, membership and roles are looked up, the
+    /// list is planned for them, and the plan runs as it is. PostgreSQL only.
+    pub async fn list(
+        &self,
+        db: &Database,
+        caller: uuid::Uuid,
+        tenant: Option<uuid::Uuid>,
+        q: &ListQuery,
+    ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, ListError> {
+        if db.kind() != DatabaseKind::Postgres {
+            return Err(ListError::Unsupported);
+        }
+        let pool = db.as_postgres();
+        let (kind, member, roles) = postgres::caller(pool, caller, tenant)
+            .await?
+            .ok_or(ListError::UnknownCaller)?;
+        let ctx = AccessContext {
+            caller: neutron_core::contract::Caller {
+                kind,
+                id: neutron_core::list::Value::Text(caller.to_string()),
+            },
+            tenant: tenant.map(|t| neutron_core::list::Value::Text(t.to_string())),
+            member,
+            roles: roles.into_iter().collect(),
+            scopes: None,
+            now: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64),
+        };
+        let plan = self
+            .list_plan(q, &ctx, DatabaseKind::Postgres)
+            .map_err(ListError::Plan)?;
+        postgres::run(pool, &plan).await
     }
 
     /// The tables the project's models need, and the view of its callers, as

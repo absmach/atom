@@ -95,3 +95,96 @@ pub(crate) async fn install(
     tx.commit().await?;
     Ok(true)
 }
+
+/// The caller's kind, and in `tenant` whether they are an active member and
+/// the roles they hold there.
+pub(crate) async fn caller(
+    pool: &PgPool,
+    caller: uuid::Uuid,
+    tenant: Option<uuid::Uuid>,
+) -> Result<Option<(String, bool, Vec<String>)>, sqlx::Error> {
+    sqlx::query_as(
+        r#"SELECT p.kind,
+                  COALESCE(m.status = 'active', false),
+                  COALESCE(m.roles, '{}')
+           FROM principals p
+           LEFT JOIN tenant_memberships m ON m.entity_id = p.id AND m.tenant_id = $2
+           WHERE p.id = $1"#,
+    )
+    .bind(caller)
+    .bind(tenant)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Bind a plan's values by their types and run it; each row comes back as a
+/// JSON object keyed by the plan's column names.
+pub(crate) async fn run(
+    pool: &PgPool,
+    plan: &neutron_core::contract::Plan,
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, crate::ListError> {
+    use neutron_core::contract::ColumnType;
+    use neutron_core::list::Value;
+    use neutron_core::schema::Scalar;
+    use serde_json::Value as J;
+    use sqlx::Row;
+
+    let mut query = sqlx::query(&plan.sql);
+    for b in &plan.binds {
+        query = match (b.ty, &b.value) {
+            (ColumnType::Id, None) => query.bind(None::<uuid::Uuid>),
+            (_, None) => query.bind(None::<String>),
+            (ColumnType::Id, Some(Value::Text(s))) => {
+                let id =
+                    uuid::Uuid::parse_str(s).map_err(|_| crate::ListError::NotAnId(s.clone()))?;
+                query.bind(id)
+            }
+            (ColumnType::Id, Some(other)) => {
+                return Err(crate::ListError::NotAnId(format!("{other:?}")))
+            }
+            (
+                ColumnType::Scalar {
+                    scalar: Scalar::Uuid,
+                },
+                Some(Value::Text(s)),
+            ) => {
+                let id =
+                    uuid::Uuid::parse_str(s).map_err(|_| crate::ListError::NotAnId(s.clone()))?;
+                query.bind(id)
+            }
+            (_, Some(Value::Text(s))) => query.bind(s.clone()),
+            (_, Some(Value::Int(i))) => query.bind(*i),
+            (_, Some(Value::Bool(v))) => query.bind(*v),
+        };
+    }
+    let rows = query.fetch_all(pool).await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut obj = serde_json::Map::new();
+        for (i, c) in plan.columns.iter().enumerate() {
+            let v = match c.ty {
+                ColumnType::Id
+                | ColumnType::Scalar {
+                    scalar: Scalar::Uuid,
+                } => row
+                    .try_get::<Option<uuid::Uuid>, _>(i)?
+                    .map_or(J::Null, |u| J::String(u.to_string())),
+                ColumnType::Scalar {
+                    scalar: Scalar::Bool,
+                } => row.try_get::<Option<bool>, _>(i)?.map_or(J::Null, J::Bool),
+                ColumnType::Scalar {
+                    scalar: Scalar::Json,
+                } => row.try_get::<Option<J>, _>(i)?.unwrap_or(J::Null),
+                ColumnType::Scalar { scalar } if scalar.is_numeric() => {
+                    row.try_get::<Option<i64>, _>(i)?.map_or(J::Null, J::from)
+                }
+                _ => row
+                    .try_get::<Option<String>, _>(i)?
+                    .map_or(J::Null, J::String),
+            };
+            obj.insert(c.name.clone(), v);
+        }
+        out.push(obj);
+    }
+    Ok(out)
+}

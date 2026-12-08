@@ -513,6 +513,7 @@ dependencies = [
  "async-graphql-axum",
  "async-graphql-value",
  "async-trait",
+ "atom-app",
  "atom-broker",
  "atom-callout",
  "atom-core",
@@ -547,6 +548,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "thiserror 1.0.69",
+ "uuid",
 ]
 
 [[package]]

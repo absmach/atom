@@ -104,6 +104,8 @@ pub fn create_router(state: AppState) -> Router {
                 .delete(api_endpoints::custom_endpoint)
                 .layer(DefaultBodyLimit::max(custom_body_limit)),
         )
+        // Apps on Atom: the models of Atom's Neutron project
+        .route("/app/list", post(crate::app::list))
         // Auth
         .route("/auth/public-config", get(identity::public_auth_config))
         .route(
