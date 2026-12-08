@@ -143,9 +143,16 @@ fn columns(schema: &Schema, m: &Model, roles: Option<&BTreeSet<String>>, d: Dial
 }
 
 /// The SQL of a list query for a caller (with `roles` folded in, or read
-/// from `:role_*` parameters).
+/// from `:role_*` parameters). Tenant membership is left to the caller.
 pub fn list(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>, d: Dialect) -> Result<ListSql, String> {
+    list_as(schema, q, roles, None, d)
+}
+
+/// [`list`], with tenant membership folded in when `member` is known: a
+/// non-member sees no record of a model inside a tenant, listed or joined.
+pub fn list_as(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>, member: Option<bool>, d: Dialect) -> Result<ListSql, String> {
     let m = schema.models.get(&q.model).ok_or_else(|| format!("unknown model `{}`", q.model))?;
+    let outsider = |m: &Model| member == Some(false) && m.scope != crate::schema::Scope::Global;
     let mut params = Vec::new();
     let mut cols = Vec::new();
     columns(schema, m, roles, d, "t", "", &mut cols);
@@ -158,7 +165,10 @@ pub fn list(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>, d:
         };
         let n = &schema.models[target];
         let a = format!("j{}", i + 1);
-        let read = sql::filter_on(schema, target, &Target::Action(Action::Read), roles, d, &a);
+        let mut read = sql::filter_on(schema, target, &Target::Action(Action::Read), roles, d, &a);
+        if outsider(n) {
+            read = format!("1 = 0 AND ({read})");
+        }
         joins.push_str(&format!(
             "\nLEFT JOIN {} {a} ON {a}.id = t.{} AND ({read})",
             ident(&n.table),
@@ -178,6 +188,9 @@ pub fn list(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>, d:
         _ => sql::filter_on(schema, &m.name, &Target::Action(Action::Read), roles, d, "t"),
     };
     let mut wh = vec![read];
+    if outsider(m) {
+        wh.insert(0, "1 = 0".into());
+    }
     for (i, f) in q.filters.iter().enumerate() {
         let field = column_of(m, &f.field)?;
         let col = format!("t.{}", ident(&field.column));
