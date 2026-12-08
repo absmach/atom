@@ -10,6 +10,7 @@ name = "atom"
 path = "src/main.rs"
 
 [dependencies]
+atom-core = { workspace = true }
 atom-proto = { workspace = true }
 axum = { workspace = true }
 hyper = { workspace = true }
@@ -69,8 +70,6 @@ x509-parser = { workspace = true }
 yasna = { workspace = true }
 zeroize = { workspace = true }
 tokio-rustls = { workspace = true }
-metrics = { workspace = true, optional = true }
-metrics-exporter-prometheus = { workspace = true, optional = true }
 lapin = { workspace = true }
 reqwest = { workspace = true }
 bytes = { workspace = true }
@@ -87,7 +86,7 @@ rmp-serde = { workspace = true }
 # the feature on but set ATOM_METRICS_ENABLED=false to skip recorder install and
 # the /metrics route (façade calls fall through to the global no-op recorder).
 default = ["metrics", "storage-s3"]
-metrics = ["dep:metrics", "dep:metrics-exporter-prometheus"]
+metrics = ["atom-core/metrics"]
 # File storage adapters. `storage-object-store` is the `object_store`-backed
 # adapter with the local filesystem and in-memory stores; each provider adds its
 # client. Domain code depends only on `storage::BlobStore`, never on these, so

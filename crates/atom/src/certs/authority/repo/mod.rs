@@ -35,7 +35,7 @@ pub struct EncryptedKeyRequirement {
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct LeafIssuerReadiness {
     pub active_count: i64,
-    #[sqlx(try_from = "crate::db::TextList")]
+    #[sqlx(try_from = "crate::db::TextListOf<AuthorityKeyBackend>")]
     pub active_backends: Vec<AuthorityKeyBackend>,
 }
 

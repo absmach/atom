@@ -556,7 +556,7 @@ pub struct RefreshTokenConfig {
 }
 
 impl RefreshTokenConfig {
-    pub(crate) fn default_with(access_token_expiry_secs: u64) -> Self {
+    pub fn default_with(access_token_expiry_secs: u64) -> Self {
         Self {
             enabled: false,
             refresh_token_expiry_secs: 2_592_000,
@@ -1330,7 +1330,7 @@ fn env_bool(name: &str) -> Result<bool> {
     env_bool_default(name, false)
 }
 
-pub(crate) fn env_bool_default(name: &str, default: bool) -> Result<bool> {
+pub fn env_bool_default(name: &str, default: bool) -> Result<bool> {
     Ok(env_optional_bool(name)?.unwrap_or(default))
 }
 
@@ -2164,7 +2164,7 @@ fn parse_cors_allowed_origins(public_base_url: &str) -> Vec<String> {
 }
 
 /// Apple only posts the user's name when the `name` scope is requested.
-pub(crate) const APPLE_SCOPES: [&str; 3] = ["openid", "email", "name"];
+pub const APPLE_SCOPES: [&str; 3] = ["openid", "email", "name"];
 
 fn parse_oidc_providers() -> Result<Vec<OidcProviderConfig>> {
     let mut providers: Vec<OidcProviderConfig> = match std::env::var("ATOM_OIDC_PROVIDERS") {

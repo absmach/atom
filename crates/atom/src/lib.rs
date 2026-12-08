@@ -4,22 +4,25 @@
 //! `tests/` consume this crate as a library. Module visibility mirrors the
 //! historical `mod` layout from `main.rs`.
 
+// The foundation lives in atom-core; it is re-exported at its old paths so
+// `crate::config`, `atom::db` and the rest read the same from every crate.
+pub use atom_core::{
+    broker_topic, build_info, config, crypto, db, error, metrics, models, request_id, schema,
+    shutdown,
+};
+
 pub mod api_endpoints;
 pub mod audit;
 pub mod auth;
 pub mod authz;
 pub mod bootstrap;
 pub mod broker_auth;
-pub mod broker_topic;
-pub mod build_info;
 pub mod cache;
 pub mod callout;
 pub mod certs;
-pub mod config;
+#[cfg(test)]
+mod contract_tests;
 mod connection_limit;
-pub mod crypto;
-pub mod db;
-pub mod error;
 pub mod events;
 pub mod files;
 pub mod graphql;
@@ -32,17 +35,12 @@ pub mod keys;
 pub mod mail;
 pub mod managed_by;
 pub mod mcp;
-pub mod metrics;
-pub mod models;
 pub mod object_changes;
 pub mod protected_objects;
 pub mod purge;
 pub mod rate_limit;
-pub mod request_id;
 pub mod routes;
 pub mod runtime;
-pub mod schema;
-pub mod shutdown;
 pub mod state;
 pub mod storage;
 pub mod tenants;

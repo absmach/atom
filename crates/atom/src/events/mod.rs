@@ -529,9 +529,15 @@ mod tests {
             );
         }
 
-        let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // Every crate's sources, since events are emitted from several.
+        let crates_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut files = Vec::new();
-        rust_files(&source_root, &mut files);
+        for entry in fs::read_dir(&crates_root).expect("read crates directory") {
+            let source_root = entry.expect("crate directory").path().join("src");
+            if source_root.is_dir() {
+                rust_files(&source_root, &mut files);
+            }
+        }
         let sources = files
             .iter()
             .map(|path| fs::read_to_string(path).expect("read Rust source"))

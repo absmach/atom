@@ -16,21 +16,23 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY proto proto
 COPY crates/atom-proto crates/atom-proto
+COPY crates/atom-core/Cargo.toml crates/atom-core/
 COPY crates/atom/Cargo.toml crates/atom/
-RUN mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs
+RUN mkdir crates/atom-core/src && touch crates/atom-core/src/lib.rs \
+    && mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs
 
 FROM base AS deps-release
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build --release \
-    && rm -rf crates/atom/src
+    && rm -rf crates/atom/src crates/atom-core/src
 
 FROM base AS deps-dev
 ENV CARGO_INCREMENTAL=1
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build \
-    && rm -rf crates/atom/src
+    && rm -rf crates/atom/src crates/atom-core/src
 
 FROM deps-release AS builder-release
 ARG ATOM_VERSION
@@ -45,7 +47,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch crates/atom/src/main.rs \
+    touch crates/atom/src/main.rs crates/atom-core/src/lib.rs \
     && cargo build --release \
     && cp target/release/atom /usr/local/bin/atom
 
@@ -58,7 +60,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch crates/atom/src/main.rs \
+    touch crates/atom/src/main.rs crates/atom-core/src/lib.rs \
     && cargo build \
     && cp target/debug/atom /usr/local/bin/atom
 

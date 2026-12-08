@@ -97,6 +97,57 @@ impl From<TextList> for Vec<String> {
     }
 }
 
+/// A `text[]` result column of names, each decoded into a `T` (an enum that
+/// serializes as its name). Use it as `#[sqlx(try_from = "TextListOf<T>")]`
+/// on a `Vec<T>` field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextListOf<T>(pub Vec<T>);
+
+impl<T> TextListOf<T>
+where
+    T: serde::de::DeserializeOwned,
+{
+    fn parse(list: TextList) -> Result<Self, sqlx::error::BoxDynError> {
+        let values = list
+            .0
+            .into_iter()
+            .map(|name| serde_json::from_value(serde_json::Value::String(name)))
+            .collect::<Result<_, _>>()?;
+        Ok(Self(values))
+    }
+}
+impl<T> sqlx::Type<sqlx::Postgres> for TextListOf<T> {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
+        <TextList as sqlx::Type<sqlx::Postgres>>::type_info()
+    }
+    fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
+        <TextList as sqlx::Type<sqlx::Postgres>>::compatible(ty)
+    }
+}
+impl<'r, T: serde::de::DeserializeOwned> sqlx::Decode<'r, sqlx::Postgres> for TextListOf<T> {
+    fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+        Self::parse(<TextList as sqlx::Decode<sqlx::Postgres>>::decode(value)?)
+    }
+}
+impl<T> sqlx::Type<sqlx::Sqlite> for TextListOf<T> {
+    fn type_info() -> sqlx::sqlite::SqliteTypeInfo {
+        <TextList as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+    fn compatible(ty: &sqlx::sqlite::SqliteTypeInfo) -> bool {
+        <TextList as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+    }
+}
+impl<'r, T: serde::de::DeserializeOwned> sqlx::Decode<'r, sqlx::Sqlite> for TextListOf<T> {
+    fn decode(value: sqlx::sqlite::SqliteValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+        Self::parse(<TextList as sqlx::Decode<sqlx::Sqlite>>::decode(value)?)
+    }
+}
+impl<T> From<TextListOf<T>> for Vec<T> {
+    fn from(list: TextListOf<T>) -> Self {
+        list.0
+    }
+}
+
 /// Fixed-width UTC RFC 3339 timestamp for SQLite text comparisons.
 pub fn sqlite_timestamp(value: &chrono::DateTime<chrono::Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)

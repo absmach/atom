@@ -425,6 +425,7 @@ dependencies = [
  "async-graphql-axum",
  "async-graphql-value",
  "async-trait",
+ "atom-core",
  "atom-proto",
  "axum",
  "base64 0.22.1",
@@ -448,8 +449,6 @@ dependencies = [
  "lettre",
  "libsqlite3-sys",
  "md-5",
- "metrics",
- "metrics-exporter-prometheus",
  "minijinja",
  "object_store",
  "openidconnect",
@@ -488,6 +487,38 @@ dependencies = [
  "x509-ocsp",
  "x509-parser",
  "yasna",
+ "zeroize",
+]
+
+[[package]]
+name = "atom-core"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "hex",
+ "ipnet",
+ "jsonschema",
+ "libsqlite3-sys",
+ "md-5",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "rand 0.8.6",
+ "ring",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 1.0.69",
+ "time",
+ "tokio",
+ "tonic",
+ "tower 0.4.13",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
  "zeroize",
 ]
 

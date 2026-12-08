@@ -14,17 +14,17 @@ import re
 import sys
 
 bad = []
-for legacy in ("crates/atom/src/db/query.rs", "crates/atom/src/db/translate.rs"):
+for legacy in ("crates/atom-core/src/db/query.rs", "crates/atom-core/src/db/translate.rs"):
     if Path(legacy).exists():
         bad.append(f"{legacy}: runtime query compatibility layer must not return")
 
 raw = re.compile(r"sqlx::(?:query(?:_as|_scalar)?|postgres|sqlite|Postgres|Sqlite|PgPool|PgConnection|SqlitePool|SqliteConnection|Pool|Transaction)\b|\b(?:PgPool|PgConnection|SqlitePool|SqliteConnection)\b|::migrate!")
 legacy = re.compile(r"\b(?:crate::|atom::)?db::(?:translate|query(?:_as|_scalar)?|QueryBuilder|DbArg|ArgKind)\b")
-for path in Path("crates/atom/src").rglob("*.rs"):
+for path in Path("crates").glob("*/src/**/*.rs"):
     source = path.read_text()
     # Ignore test module bodies, not arbitrary cfg(test) imports earlier in a file.
     production = re.split(r"#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?(?:mod\s+\w+\s*\{|(?:async\s+)?fn\s+)", source, maxsplit=1)[0]
-    infrastructure = path.is_relative_to("crates/atom/src/db")
+    infrastructure = path.is_relative_to("crates/atom-core/src/db")
     adapter = path.name in ("postgres.rs", "sqlite.rs")
     if not infrastructure and not adapter:
         for imported in re.finditer(r"\buse\s+sqlx(?:::|\s+as\s+)\s*([^;]+);", production, re.S):
@@ -127,7 +127,7 @@ fi
 
 # --- 3. no storage SDK outside its adapter ----------------------------------
 storage_violations="$(
-  grep -rnE '(^|[^A-Za-z0-9_])object_store::|\bextern crate object_store\b' crates/atom/src --include='*.rs' \
+  grep -rnE '(^|[^A-Za-z0-9_])object_store::|\bextern crate object_store\b' crates/*/src --include='*.rs' \
   | grep -v '^crates/atom/src/storage/object_store_adapter\.rs:' \
   || true
 )"
