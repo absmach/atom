@@ -34,19 +34,28 @@ pub fn database_url() -> String {
     }
 }
 
-fn pool_config() -> DbPoolConfig {
+pub fn pool_config() -> DbPoolConfig {
     DbPoolConfig {
         max_connections: 10,
         ..DbPoolConfig::default()
     }
 }
 
-/// Connects to the test database and applies all migrations.
+/// Connects to the test database and applies Atom's own migrations. Atom's
+/// tables reference the ones its Neutron app creates first, so tests migrate
+/// through `atom_app::testing::database` instead.
+pub async fn database() -> Database {
+    let db = connect().await;
+    db.run_migrations().await.expect("apply migrations");
+    db
+}
+
+/// Connects to the test database, migrating nothing.
 ///
 /// PostgreSQL tests share one database that CI recreates per test binary.
 /// SQLite tests share one fresh file per test process: a SQLite file admits
 /// exactly one owning process, so the pool is created once and cloned.
-pub async fn database() -> Database {
+pub async fn connect() -> Database {
     init_logging();
     if is_sqlite() {
         return SQLITE
@@ -57,20 +66,16 @@ pub async fn database() -> Database {
                     name.push(suffix);
                     let _ = std::fs::remove_file(name);
                 }
-                let db = Database::connect(&format!("sqlite://{}", path.display()), &pool_config())
+                Database::connect(&format!("sqlite://{}", path.display()), &pool_config())
                     .await
-                    .expect("open SQLite test database");
-                db.run_migrations().await.expect("apply SQLite migrations");
-                db
+                    .expect("open SQLite test database")
             })
             .await
             .clone();
     }
-    let db = Database::connect(&database_url(), &pool_config())
+    Database::connect(&database_url(), &pool_config())
         .await
-        .expect("connect to test database");
-    db.run_migrations().await.expect("apply migrations");
-    db
+        .expect("connect to test database")
 }
 
 /// A handle over the shared test database capped at one connection, so a code

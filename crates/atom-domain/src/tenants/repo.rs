@@ -1400,7 +1400,7 @@ mod tests {
     use serde_json::{json, Value};
 
     async fn pool() -> Database {
-        crate::db::testing::database().await
+        atom_app::testing::database().await
     }
 
     async fn cleanup(pool: &Database, ids: &[Uuid]) {

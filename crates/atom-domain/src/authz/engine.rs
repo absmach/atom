@@ -1740,7 +1740,7 @@ mod db_tests {
     use uuid::Uuid;
 
     async fn pool() -> Database {
-        crate::db::testing::database().await
+        atom_app::testing::database().await
     }
 
     fn admin_id() -> Uuid {

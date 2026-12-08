@@ -35,15 +35,13 @@ use sqlx::PgPool;
 
 /// What Atom reads callers through until every reader moves to the kind
 /// tables: `entities`, as a view over `principals`. Each column is the
-/// caller's own, from its kind's table, or from `legacy_entities` for what
-/// Neutron does not hold (alias, attributes, ...) and for kinds without a
-/// table yet. It selects from `principals` alone, so `FOR UPDATE` on it locks
-/// the caller's registry row.
+/// caller's own, from its kind's table; what Neutron does not hold
+/// (attributes, profiles) has its default. It selects from `principals` alone,
+/// so `FOR UPDATE` on it locks the caller's registry row.
 fn entities_view(kinds: &[KindTable<'_>]) -> String {
-    let legacy = |col: &str| format!("(SELECT l.{col} FROM legacy_entities l WHERE l.id = p.id)");
-    // The caller's own value from its kind's table, else the legacy one.
+    // The caller's own value, from whichever kind table holds it.
     let own = |col: &str| {
-        let mut parts: Vec<String> = kinds
+        let parts: Vec<String> = kinds
             .iter()
             .map(|k| {
                 let c = match (col, k.tenant_column) {
@@ -54,30 +52,26 @@ fn entities_view(kinds: &[KindTable<'_>]) -> String {
                 format!("(SELECT {c} FROM \"{}\" k WHERE k.id = p.id)", k.table)
             })
             .collect();
-        parts.push(legacy(col));
         format!("COALESCE({})", parts.join(", "))
     };
-    // In `legacy_entities`' column order.
+    // In the order of the `entities` table this view replaces.
     let columns = [
         "p.id".to_string(),
         "p.kind".to_string(),
         format!("{} AS name", own("name")),
         format!("{} AS tenant_id", own("tenant_id")),
         format!("{} AS status", own("status")),
-        format!(
-            "COALESCE({}, '{{}}'::jsonb) AS attributes",
-            legacy("attributes")
-        ),
-        format!("{} AS profile_id", legacy("profile_id")),
-        format!("{} AS profile_version_id", legacy("profile_version_id")),
+        "'{}'::jsonb AS attributes".to_string(),
+        "NULL::uuid AS profile_id".to_string(),
+        "NULL::uuid AS profile_version_id".to_string(),
         format!("{} AS created_at", own("created_at")),
-        format!("{} AS updated_at", legacy("updated_at")),
+        "NULL::timestamptz AS updated_at".to_string(),
         format!("{} AS deleted_at", own("deleted_at")),
-        format!("{} AS deleted_by", legacy("deleted_by")),
-        format!("{} AS alias", legacy("alias")),
+        "NULL::uuid AS deleted_by".to_string(),
+        format!("{} AS alias", own("alias")),
         format!("{} AS managed_by", own("managed_by")),
-        format!("{} AS external_id", legacy("external_id")),
-        format!("COALESCE({}, 1) AS revision", legacy("revision")),
+        format!("{} AS external_id", own("external_id")),
+        "1::bigint AS revision".to_string(),
     ];
     format!(
         "CREATE OR REPLACE VIEW entities AS\nSELECT {}\nFROM principals p;\n",
@@ -85,46 +79,95 @@ fn entities_view(kinds: &[KindTable<'_>]) -> String {
     )
 }
 
-/// One kind table to fill from `legacy_entities`.
+/// One kind of caller and its table.
 pub(crate) struct KindTable<'a> {
     pub kind: &'a str,
     pub table: &'a str,
     pub tenant_column: Option<&'a str>,
 }
 
-/// Create the project's tables once, copy the callers `entities` held into
-/// them, and put the `entities` view in place. Returns whether it installed.
-pub(crate) async fn install(
-    pool: &PgPool,
-    ddl: &str,
-    kinds: &[KindTable<'_>],
-) -> Result<bool, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let installed: bool = sqlx::query_scalar("SELECT to_regclass('principal_info') IS NOT NULL")
-        .fetch_one(&mut *tx)
-        .await?;
-    if installed {
-        return Ok(false);
-    }
-    sqlx::raw_sql(ddl).execute(&mut *tx).await?;
+/// Writes through the `entities` view, so Atom's code that still writes
+/// `entities` keeps working: an insert registers the caller in `principals`
+/// and adds it to its kind's table; an update changes its kind's table; a
+/// delete removes it from `principals`, which deletes it everywhere. What
+/// Neutron does not hold (attributes, profiles) is not kept.
+fn entities_writes(kinds: &[KindTable<'_>]) -> String {
+    let mut insert = String::new();
+    let mut update = String::new();
+    let mut purge = String::new();
     for k in kinds {
-        let (tenant_col, tenant_val) = match k.tenant_column {
-            Some(c) => (format!(", \"{c}\""), ", tenant_id"),
-            None => (String::new(), ""),
+        let (tcol, tval, tset) = match k.tenant_column {
+            Some(t) => (
+                format!(", \"{t}\""),
+                ", NEW.tenant_id",
+                format!(", \"{t}\" = NEW.tenant_id"),
+            ),
+            None => (String::new(), "", String::new()),
         };
-        let copy = format!(
-            r#"INSERT INTO "{}" (id, name, status, managed_by, created_at, deleted_at{tenant_col})
-               SELECT id, name, status, managed_by, created_at, deleted_at{tenant_val}
-               FROM legacy_entities WHERE kind = $1"#,
-            k.table
-        );
-        sqlx::query(&copy).bind(k.kind).execute(&mut *tx).await?;
+        insert.push_str(&format!(
+            "    IF NEW.kind = '{kind}' THEN\n        INSERT INTO principals (id, kind) VALUES (NEW.id, NEW.kind);\n        INSERT INTO \"{table}\" (id, name, status, managed_by, deleted_at, alias, external_id{tcol})\n        VALUES (NEW.id, NEW.name, NEW.status, NEW.managed_by, NEW.deleted_at, NEW.alias, NEW.external_id{tval});\n        RETURN NEW;\n    END IF;\n",
+            kind = k.kind,
+            table = k.table,
+        ));
+        update.push_str(&format!(
+            "    IF OLD.kind = '{kind}' THEN\n        UPDATE \"{table}\" SET name = NEW.name, status = NEW.status, managed_by = NEW.managed_by, deleted_at = NEW.deleted_at, alias = NEW.alias, external_id = NEW.external_id{tset}\n        WHERE id = OLD.id;\n        RETURN NEW;\n    END IF;\n",
+            kind = k.kind,
+            table = k.table,
+        ));
+        // A caller's row going (with its tenant, say) takes its registry row.
+        purge.push_str(&format!(
+            "DROP TRIGGER IF EXISTS principal_gone ON \"{table}\";\nCREATE TRIGGER principal_gone AFTER DELETE ON \"{table}\" FOR EACH ROW EXECUTE FUNCTION principal_gone();\n",
+            table = k.table,
+        ));
     }
-    sqlx::raw_sql(&entities_view(kinds))
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(true)
+    format!(
+        r#"CREATE OR REPLACE FUNCTION entities_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.id := COALESCE(NEW.id, gen_random_uuid());
+    -- What RETURNING reads back: the view's own values for what it holds.
+    NEW.status := COALESCE(NEW.status, 'active');
+    NEW.attributes := '{{}}'::jsonb;
+    NEW.created_at := COALESCE(NEW.created_at, now());
+    NEW.revision := 1;
+{insert}    RAISE EXCEPTION 'this app has no callers of kind %', NEW.kind USING ERRCODE = 'AT001';
+END;
+$$;
+CREATE OR REPLACE FUNCTION entities_update() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.kind IS DISTINCT FROM OLD.kind THEN
+        RAISE EXCEPTION 'a caller''s kind does not change' USING ERRCODE = 'AT001';
+    END IF;
+    NEW.attributes := '{{}}'::jsonb;
+    NEW.revision := OLD.revision;
+{update}    RETURN NULL;
+END;
+$$;
+CREATE OR REPLACE FUNCTION entities_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM principals WHERE id = OLD.id;
+    RETURN OLD;
+END;
+$$;
+DROP TRIGGER IF EXISTS entities_insert ON entities;
+DROP TRIGGER IF EXISTS entities_update ON entities;
+DROP TRIGGER IF EXISTS entities_delete ON entities;
+CREATE TRIGGER entities_insert INSTEAD OF INSERT ON entities FOR EACH ROW EXECUTE FUNCTION entities_insert();
+CREATE TRIGGER entities_update INSTEAD OF UPDATE ON entities FOR EACH ROW EXECUTE FUNCTION entities_update();
+CREATE TRIGGER entities_delete INSTEAD OF DELETE ON entities FOR EACH ROW EXECUTE FUNCTION entities_delete();
+CREATE OR REPLACE FUNCTION principal_gone() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM principals WHERE id = OLD.id;
+    RETURN NULL;
+END;
+$$;
+{purge}"#
+    )
+}
+
+/// Put the `entities` view in place over the callers' tables, writable.
+pub(crate) async fn entities(pool: &PgPool, kinds: &[KindTable<'_>]) -> Result<(), sqlx::Error> {
+    let sql = entities_view(kinds) + &entities_writes(kinds);
+    sqlx::raw_sql(&sql).execute(pool).await.map(|_| ())
 }
 
 /// The caller's kind, and in `tenant` whether they are an active member and
@@ -139,7 +182,7 @@ pub(crate) async fn caller(
                   COALESCE(m.status = 'active', false),
                   COALESCE(m.roles, '{}')
            FROM principals p
-           LEFT JOIN tenant_memberships m ON m.entity_id = p.id AND m.tenant_id = $2
+           LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = $2
            WHERE p.id = $1"#,
     )
     .bind(caller)

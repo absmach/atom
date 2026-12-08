@@ -94,12 +94,55 @@ pub enum MigrateError {
     Database(#[from] sqlx::Error),
 }
 
+/// Bring Atom's database up to date, in order: the app's data-model
+/// migrations and the `entities` view, then Atom's own migrations, which
+/// reference the app's `principals` and `tenants`. On SQLite only Atom's own,
+/// for now. Returns the app migrations applied.
+pub async fn migrate(db: &Database) -> Result<Vec<String>, StartError> {
+    let applied = match db.kind() {
+        DatabaseKind::Postgres => {
+            atom_project()
+                .map_err(|e| StartError::Load(e.to_string()))?
+                .install(db)
+                .await?
+        }
+        DatabaseKind::Sqlite => Vec::new(),
+    };
+    db.run_migrations().await?;
+    Ok(applied)
+}
+
 #[derive(Debug, thiserror::Error)]
-pub enum InstallError {
-    #[error("Neutron apps run on PostgreSQL only, for now")]
-    Unsupported,
-    #[error("install the Neutron project: {0}")]
-    Database(#[from] sqlx::Error),
+pub enum StartError {
+    #[error("Atom's Neutron app: {0}")]
+    Load(String),
+    #[error(transparent)]
+    App(#[from] MigrateError),
+    #[error("apply Atom's migrations: {0}")]
+    Atom(#[from] sqlx::migrate::MigrateError),
+}
+
+/// Databases for tests, migrated the way Atom starts.
+pub mod testing {
+    use atom_core::db::Database;
+
+    /// The shared test database (see `atom_core::db::testing`), migrated.
+    pub async fn database() -> Database {
+        let db = atom_core::db::testing::connect().await;
+        crate::migrate(&db)
+            .await
+            .expect("migrate the test database");
+        db
+    }
+
+    /// [`database`] capped at one connection.
+    pub async fn single_connection_database() -> Database {
+        database()
+            .await
+            .with_max_connections(1, &atom_core::db::testing::pool_config())
+            .await
+            .expect("open single-connection test pool")
+    }
 }
 
 fn summary(diagnostics: &[Diagnostic]) -> String {
@@ -172,14 +215,11 @@ impl App {
         })
     }
 
-    /// Install the project on Atom's database at startup, after Atom's own
-    /// migrations: its tables, the callers Atom already had copied into
-    /// their kind's table, and the `entities` view Atom reads them through.
-    /// Does nothing once installed. PostgreSQL only, for now.
-    pub async fn install(&self, db: &Database) -> Result<bool, InstallError> {
-        if db.kind() != DatabaseKind::Postgres {
-            return Err(InstallError::Unsupported);
-        }
+    /// Put the project on Atom's database: its data-model migrations, then
+    /// the `entities` view Atom reads callers through. Atom's own migrations
+    /// come after (see [`migrate`]). PostgreSQL only, for now.
+    pub async fn install(&self, db: &Database) -> Result<Vec<String>, MigrateError> {
+        let applied = self.migrate(db).await?;
         let kinds: Vec<postgres::KindTable> = self
             .schema
             .principal_models()
@@ -195,7 +235,8 @@ impl App {
                 })
             })
             .collect();
-        Ok(postgres::install(db.as_postgres(), &self.ddl(DatabaseKind::Postgres), &kinds).await?)
+        postgres::entities(db.as_postgres(), &kinds).await?;
+        Ok(applied)
     }
 
     /// The records of `q.model` the caller may read in `tenant`, as JSON

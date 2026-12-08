@@ -31,25 +31,15 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
         None => None,
     };
 
-    database.run_migrations().await?;
-    tracing::info!("migrations applied");
-
-    // Spike (neutron-no-core): Atom's callers live in the tables of its
-    // Neutron project, installed after Atom's own migrations.
-    let app = atom_app::atom_project()
-        .map_err(|e| anyhow::anyhow!("Atom's Neutron project does not compile: {e}"))?;
+    // The app's Neutron project holds the tables policies see (callers,
+    // tenants, memberships and the app's own); Atom's migrations reference
+    // them, so the app's migrations go first.
     match std::env::var(atom_app::APP_DIR) {
         Ok(dir) => tracing::info!(dir, "running the Neutron app"),
         Err(_) => tracing::info!("running Atom's default Neutron app"),
     }
-    match app.install(&pool).await {
-        Ok(true) => tracing::info!("Atom's Neutron project installed"),
-        Ok(false) => {}
-        Err(atom_app::InstallError::Unsupported) => {
-            tracing::warn!("Neutron apps run on PostgreSQL only; skipping Atom's Neutron project")
-        }
-        Err(e) => return Err(e.into()),
-    }
+    let applied = atom_app::migrate(&database).await?;
+    tracing::info!(app_migrations = applied.len(), "migrations applied");
 
     certs::authority::key_provider::validate_startup(&pool, &cfg.pki_ca_keys).await?;
 

@@ -628,6 +628,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-graphql",
+ "atom-app",
  "atom-callout",
  "atom-core",
  "atom-platform",
