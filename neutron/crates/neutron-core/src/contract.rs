@@ -351,12 +351,23 @@ mod tests {
         let kinds: Vec<String> = s.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
         assert_eq!(kinds, ["device", "human"], "Atom's callers, not Neutron's");
         assert_eq!(s.models["Human"].logins, ["password", "oauth"]);
-        assert!(s.models["Membership"].external, "Atom keeps memberships; fixtures still name them");
-        assert!(s.models["Tenant"].external && s.models["Tenant"].table == "tenants");
+        assert_eq!(s.models["Membership"].table, "tenant_memberships");
+        assert_eq!(s.models["Tenant"].table, "tenants");
 
         let ddl = crate::sql::ddl(&s, Dialect::Postgres);
-        assert!(!ddl.contains(r#"CREATE TABLE "tenants""#), "Atom's own tables are not created: {ddl}");
         for want in [
+            // Neutron generates the tables policies see: the registry first.
+            r#"CREATE TABLE "principals" (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('device', 'human')),
+  UNIQUE (id, "kind")"#,
+            r#"CREATE TABLE "tenants" ("#,
+            r#""alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"#,
+            r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'frozen', 'deleted'))"#,
+            r#"CREATE TABLE "tenant_memberships" ("#,
+            r#""roles" TEXT[] NOT NULL DEFAULT '{}'"#,
+            r#"FOREIGN KEY ("principal_id", "principal_kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
+            r#"UNIQUE ("tenant_id", "principal_id")"#,
             r#"CREATE TABLE "human" (
   id UUID PRIMARY KEY,"#,
             r#""kind" TEXT NOT NULL DEFAULT 'human' CHECK ("kind" = 'human')"#,
@@ -407,8 +418,8 @@ SELECT"#,
         assert_eq!(codes(compile(r#"@principal @login("pasword") entity Sensor { serial: String };"#)), ["N0172"]);
         // Neutron's `User` is not a caller on Atom.
         assert_eq!(codes(compile(r#"entity User { email: String };"#)), ["N0174"]);
-        // Atom's tenants hold a name and an alias, nothing else.
-        assert_eq!(codes(compile(r#"@tenant entity Shop { name: String, plan: String, owner: Role };"#)), ["N0175"]);
+        // A tenant may hold what the app needs; Atom adds its alias and status.
+        assert!(compile(r#"@tenant entity Shop { name: String, plan: String, owner: Role };"#).is_empty());
     }
 
     #[test]

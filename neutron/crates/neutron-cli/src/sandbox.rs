@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use neutron_core::cases::{self, Suite};
 use neutron_core::eval::Val;
 use neutron_core::policy::{Action, FieldAction, Target};
-use neutron_core::schema::{FieldType, Scalar, Schema, Scope};
+use neutron_core::schema::{FieldType, Runtime, Scalar, Schema, Scope};
 use neutron_core::sql::{self, ident, kind_column, Dialect};
 use rusqlite::types::Value as Sq;
 use rusqlite::Connection;
@@ -76,6 +76,14 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
             continue;
         };
         for (id, rec) in recs {
+            // On Atom a caller is registered with its kind before its row.
+            if let (Runtime::Atom, Some(kind)) = (schema.runtime, &m.principal) {
+                rows.push(Insert {
+                    table: "principals".into(),
+                    cols: vec!["id".to_string(), ident("kind")],
+                    vals: vec![V::Int(*id), V::Text(kind.as_str().into())],
+                });
+            }
             let mut cols = vec!["id".to_string()];
             let mut vals = vec![V::Int(*id)];
             for f in m.fields.values() {

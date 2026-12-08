@@ -33,8 +33,23 @@ pub struct Schema {
 /// Atom's built-in models; see `prelude/atom.toml`.
 const ATOM_PRELUDE: &str = include_str!("../prelude/atom.toml");
 
-/// What Atom's `tenants` table holds that a tenant model may declare.
-const ATOM_TENANT_FIELDS: [&str; 2] = ["name", "alias"];
+/// A tenant's alias on Atom: a lowercase slug, as in a URL.
+const TENANT_ALIAS: &str = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
+
+/// A field the compiler adds.
+fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
+    Field {
+        name: name.into(),
+        column: name.into(),
+        ty,
+        optional,
+        unique: false,
+        default: None,
+        length: None,
+        pattern: None,
+        implicit: true,
+    }
+}
 
 /// The ways Atom lets a caller sign in, for `@login`.
 pub const LOGINS: [&str; 5] = ["password", "oauth", "certificate", "shared_key", "access_token"];
@@ -1163,6 +1178,8 @@ impl Resolver {
                 break;
             }
         }
+        // On Atom every table names its tenant `tenant_id`, as Atom's own do.
+        let atom = self.runtime == Runtime::Atom;
         for m in self.models.values_mut() {
             if m.name == tenant {
                 m.scope = Scope::TenantRoot;
@@ -1185,7 +1202,7 @@ impl Resolver {
                         name.clone(),
                         Field {
                             name: name.clone(),
-                            column: format!("{name}_id"),
+                            column: if atom { "tenant_id".into() } else { format!("{name}_id") },
                             ty: FieldType::Ref {
                                 target: tenant.clone(),
                             },
@@ -1211,14 +1228,24 @@ impl Resolver {
     fn atom_principals(&mut self) {
         let tenant = self.tenant.clone();
         if let Some(tm) = tenant.as_ref().and_then(|t| self.models.get_mut(t)) {
-            tm.external = true;
             tm.table = "tenants".into();
-            for f in tm.fields.values().filter(|f| !f.implicit && !ATOM_TENANT_FIELDS.contains(&f.name.as_str())) {
-                self.diags.push(
-                    err("N0175", format!("Atom's tenants have no `{}`", f.name))
-                        .at(format!("{}.{}", tm.name, f.name))
-                        .help("a tenant on Atom holds a name and an alias; keep the rest in a model of its own"),
-                );
+            tm.soft_delete.get_or_insert_with(|| "deleted_at".into());
+            let mut alias = implicit_field("alias", FieldType::Scalar { scalar: Scalar::Text }, true);
+            alias.unique = true;
+            alias.pattern = Some(TENANT_ALIAS.into());
+            let mut status = implicit_field(
+                "status",
+                FieldType::Enum {
+                    values: ["active", "inactive", "frozen", "deleted"].map(String::from).to_vec(),
+                    name: None,
+                },
+                false,
+            );
+            status.default = Some(Lit::Str("active".into()));
+            for f in [alias, status] {
+                if !tm.fields.contains_key(&f.name) {
+                    tm.fields.insert(f.name.clone(), f);
+                }
             }
         }
         if let Some(m) = self.models.get("User").filter(|m| m.principal.is_none()) {

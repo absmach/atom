@@ -196,11 +196,34 @@ pub fn principal_view(schema: &Schema, d: Dialect) -> Option<String> {
 /// Every model's table, in an order where references point backwards; not
 /// the runtime's own (`@external`) tables.
 pub fn tables(schema: &Schema, d: Dialect) -> Vec<Table> {
-    table_order(schema)
-        .into_iter()
-        .filter(|m| !m.external)
-        .map(|m| table(schema, m, d))
+    let atom = (schema.runtime == Runtime::Atom).then(|| principals_table(schema, d));
+    atom.into_iter()
+        .chain(
+            table_order(schema)
+                .into_iter()
+                .filter(|m| !m.external)
+                .map(|m| table(schema, m, d)),
+        )
         .collect()
+}
+
+/// On Atom: every caller's id with its kind. Each principal model's table
+/// references its row, and so do Atom's own tables (credentials, sessions,
+/// ...): deleting a row here deletes the caller everywhere.
+fn principals_table(schema: &Schema, d: Dialect) -> Table {
+    let kinds: Vec<String> = schema.principal_kinds().iter().map(|k| text(k.as_str())).collect();
+    Table {
+        name: "principals".into(),
+        columns: vec![
+            ("id".into(), id_column(schema, d)),
+            (
+                "kind".into(),
+                format!("\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ({}))", kinds.join(", ")),
+            ),
+        ],
+        constraints: vec!["UNIQUE (id, \"kind\")".into()],
+        indexes: Vec::new(),
+    }
 }
 
 fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
@@ -222,6 +245,9 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE"
                 .into(),
         );
+    }
+    // Atom's callers, tenants and memberships record when they were made.
+    if atom && (m.principal.is_some() || m.membership || m.scope == Scope::TenantRoot) {
         cols.push(("created_at".into(), format!("\"created_at\" {}", atom_now(d))));
     }
     let tenant_col = match &m.scope {
@@ -321,8 +347,23 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     ),
                 ));
                 cols.push((name, format!("{col} {}{null}", id_type(schema, d))));
+                // On Atom a caller is registered, so the reference is real.
+                if atom {
+                    cons.push(format!(
+                        "FOREIGN KEY ({col}, {kc}) REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE"
+                    ));
+                }
             }
-            FieldType::Roles => cols.push((name, format!("{col} TEXT NOT NULL DEFAULT '[]'"))),
+            FieldType::Roles => cols.push((
+                name,
+                match (atom, d) {
+                    (true, Dialect::Postgres) => format!("{col} TEXT[] NOT NULL DEFAULT '{{}}'"),
+                    (true, Dialect::Sqlite) => {
+                        format!("{col} TEXT NOT NULL DEFAULT '[]' CHECK (json_valid({col}))")
+                    }
+                    (false, _) => format!("{col} TEXT NOT NULL DEFAULT '[]'"),
+                },
+            )),
             FieldType::Many { .. } => {}
         }
         if f.unique {
