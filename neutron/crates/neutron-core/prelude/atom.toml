@@ -23,8 +23,9 @@ logins = ["certificate", "shared_key"]
 scoped = true
 
 # Services: other systems acting on their own behalf, such as an API
-# integration.
-[model.Service]
+# integration. Callers of kind `service`; named so as to leave `Service` to
+# apps, where it often means something else.
+[model.ServiceAccount]
 principal = "service"
 logins = ["password", "shared_key", "access_token"]
 scoped = true

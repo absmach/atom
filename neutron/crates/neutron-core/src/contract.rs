@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(after.value, Some(Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into())));
     }
 
-    /// A project compiled for Atom: Atom's callers (`Human`, `Device`, `Service`) are
+    /// A project compiled for Atom: Atom's callers (`Human`, `Device`, `ServiceAccount`) are
     /// built in, each a table registered in Atom's `principals`; the tenant
     /// is Atom's `tenants`.
     fn atom_schema() -> Schema {
@@ -422,6 +422,8 @@ SELECT"#,
         assert_eq!(codes(compile(r#"entity User { email: String };"#)), ["N0174"]);
         // A tenant may hold what the app needs; Atom adds its alias and status.
         assert!(compile(r#"@tenant entity Shop { name: String, plan: String, owner: Role };"#).is_empty());
+        // `Service` is the app's to use; Atom's services are `ServiceAccount`s.
+        assert!(compile(r#"@indexes("name") entity Service { name: String };"#).is_empty());
         // Atom names its tenants, whether the app's tenant says so or not.
         let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: "@tenant entity Shop { member: Role };".into() }];
         let s = crate::schema::compile_for(&sources, crate::Runtime::Atom).schema.unwrap();
