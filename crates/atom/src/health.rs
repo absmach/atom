@@ -442,7 +442,7 @@ async fn audit_retention_status(state: &AppState) -> AuditRetentionStatus {
 }
 
 /// Checks database reachability using the configured native backend.
-pub(crate) async fn database_ping(pool: &crate::db::Database) -> Result<(), sqlx::Error> {
+async fn database_ping(pool: &crate::db::Database) -> Result<(), sqlx::Error> {
     storage::ping(pool).await
 }
 

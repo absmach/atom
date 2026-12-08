@@ -12,15 +12,15 @@ use crate::{
 };
 
 /// The complete entity-column surface available to the self-profile path.
-pub(crate) const SELF_PROFILE_ENTITY_FIELDS: &[&str] = &["name"];
+pub const SELF_PROFILE_ENTITY_FIELDS: &[&str] = &["name"];
 
 /// The complete JSON attribute surface available to the self-profile path.
 /// Email is deliberately excluded: changing a login/recovery identifier needs
 /// a separate verify-before-apply workflow.
-pub(crate) const SELF_PROFILE_ATTRIBUTE_FIELDS: &[&str] = &["first_name", "last_name", "picture"];
+pub const SELF_PROFILE_ATTRIBUTE_FIELDS: &[&str] = &["first_name", "last_name", "picture"];
 
 /// Setting one of these attributes to GraphQL `null` removes the stored key.
-pub(crate) const SELF_PROFILE_CLEARABLE_ATTRIBUTE_FIELDS: &[&str] = SELF_PROFILE_ATTRIBUTE_FIELDS;
+pub const SELF_PROFILE_CLEARABLE_ATTRIBUTE_FIELDS: &[&str] = SELF_PROFILE_ATTRIBUTE_FIELDS;
 
 /// Result of attempting the narrow authenticated self-profile path.
 ///

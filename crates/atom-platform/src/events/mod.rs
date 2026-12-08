@@ -646,7 +646,7 @@ mod tests {
         // spelling a literal beside the event. The engine's exhaustive object
         // loader is the runtime authority for the accepted kinds; `platform`
         // deliberately serializes as a null event target because it has no id.
-        let engine_source = include_str!("../../../atom/src/authz/engine.rs");
+        let engine_source = include_str!("../../../atom-domain/src/authz/engine.rs");
         for kind in ["resource", "tenant", "entity", "group", "credential"] {
             assert!(engine_source.contains(&format!("\"{kind}\" =>")));
         }

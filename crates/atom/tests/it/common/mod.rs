@@ -19,6 +19,17 @@
 pub mod db;
 pub mod pki;
 
+// PKI enums sit above the crates that also mount `db`, so they bind here.
+mod pki_db_args {
+    use super::db::arg::{enum_args, enum_text, Arg, ArgKind, DbArg};
+
+    enum_args!(
+        atom::certs::authority::AuthorityKind,
+        atom::certs::authority::AuthorityStatus,
+        atom::certs::authority::AuthorityKeyBackend,
+    );
+}
+
 use atom::{cache::CacheClient, config::CacheConfig, db::Database};
 
 /// Connect to the test database and run all migrations; see

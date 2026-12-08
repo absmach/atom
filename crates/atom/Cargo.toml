@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 atom-callout = { workspace = true }
 atom-core = { workspace = true }
+atom-domain = { workspace = true }
 atom-platform = { workspace = true }
 atom-proto = { workspace = true }
 atom-storage = { workspace = true }
@@ -37,8 +38,6 @@ cryptoki = { workspace = true }
 cms = { workspace = true }
 const-oid = { workspace = true }
 der = { workspace = true }
-jsonwebtoken = { workspace = true }
-openidconnect = { workspace = true }
 argon2 = { workspace = true }
 tower = { workspace = true }
 tower-http = { workspace = true }

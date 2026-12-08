@@ -20,8 +20,9 @@ COPY crates/atom-core/Cargo.toml crates/atom-core/
 COPY crates/atom-storage/Cargo.toml crates/atom-storage/
 COPY crates/atom-callout/Cargo.toml crates/atom-callout/
 COPY crates/atom-platform/Cargo.toml crates/atom-platform/
+COPY crates/atom-domain/Cargo.toml crates/atom-domain/
 COPY crates/atom/Cargo.toml crates/atom/
-RUN for lib in atom-core atom-storage atom-callout atom-platform; do \
+RUN for lib in atom-core atom-storage atom-callout atom-platform atom-domain; do \
         mkdir crates/$lib/src && touch crates/$lib/src/lib.rs; \
     done \
     && mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs

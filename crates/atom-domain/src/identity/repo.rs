@@ -600,7 +600,7 @@ pub(crate) async fn add_entity_to_object_group_in_tx(
 /// bootstrap transaction owns semantic reconciliation and stamps the group
 /// only after its exact declared membership has been validated, so it must be
 /// able to replay an already config-managed link idempotently.
-pub(crate) async fn add_config_entity_to_object_group_in_tx(
+pub async fn add_config_entity_to_object_group_in_tx(
     tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
     group_id: Uuid,
@@ -862,7 +862,7 @@ fn merge_profile_attributes(existing: &Value, update: Value) -> Result<Value, Ap
     Ok(Value::Object(merged))
 }
 
-pub(crate) async fn sync_entity_email_from_attrs_in_tx(
+pub async fn sync_entity_email_from_attrs_in_tx(
     tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
     kind: &EntityKind,
@@ -1461,7 +1461,7 @@ async fn ensure_group_not_config_managed_in_tx(
 /// `authz::repo::create_role_assignment_in_tx`. When the update changes
 /// `status`, the resolver must already hold this group's closure lock via
 /// `authz::repo::lock_group_closures_and_collect_grants_keys` on this `tx`.
-pub(crate) async fn update_group_in_tx(
+pub async fn update_group_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -1594,7 +1594,7 @@ pub async fn set_group_parent_with_audit(
 /// transaction-owned locks here. Reparenting only changes what `child_id` and
 /// its descendants inherit from above, never hierarchy rows below it, so the
 /// child closure is exactly what this mutation can affect.
-pub(crate) async fn set_group_parent_in_tx(
+pub async fn set_group_parent_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -1718,7 +1718,7 @@ pub async fn remove_group_parent_with_audit(
 /// Body of [`remove_group_parent`]; caller contract per
 /// [`set_group_parent_in_tx`]. Returns the group's `tenant_id` for the
 /// caller's post-commit observability log.
-pub(crate) async fn remove_group_parent_in_tx(
+pub async fn remove_group_parent_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -1796,7 +1796,7 @@ pub async fn delete_group_with_audit(
 /// so the closure is unaffected by this mutation's own effect. Returns the
 /// group's `tenant_id` for the caller's post-commit observability log — a
 /// re-read after this commits would always miss the now-deleted row.
-pub(crate) async fn delete_group_in_tx(
+pub async fn delete_group_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -1875,7 +1875,7 @@ pub async fn restore_group_with_audit(
 /// `authz::repo::create_role_assignment_in_tx`. The resolver must already
 /// hold this group's closure lock via
 /// `authz::repo::lock_group_closures_and_collect_grants_keys` on this `tx`.
-pub(crate) async fn restore_group_in_tx(
+pub async fn restore_group_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -2011,7 +2011,7 @@ pub(crate) async fn add_group_member_in_tx(
 /// Bootstrap-only replay of a declarative principal-group membership. Runtime
 /// callers use [`add_group_member_in_tx`] and cannot change a config-owned
 /// member set.
-pub(crate) async fn add_config_group_member_in_tx(
+pub async fn add_config_group_member_in_tx(
     tx: &mut DbTransaction<'_>,
     group_id: Uuid,
     entity_id: Uuid,

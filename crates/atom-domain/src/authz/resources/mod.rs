@@ -412,7 +412,7 @@ pub async fn create_resource_with_audit(
 /// validation and tenant lock as [`create_resource_with_audit`], leaving the
 /// commit (and its outbox event) to the caller. For domains that create a
 /// resource together with rows of their own, such as `crate::files`.
-pub(crate) async fn insert_resource_in_tx(
+pub async fn insert_resource_in_tx(
     tx: &mut DbTransaction<'_>,
     req: CreateResource,
 ) -> Result<Resource, AppError> {
@@ -454,7 +454,7 @@ pub(crate) async fn insert_resource_in_tx(
 /// Locks a live resource for a mutation in the caller's transaction, in the
 /// order every resource mutation uses (tenant row, then resource row), and
 /// refuses a config-managed one. Returns its tenant.
-pub(crate) async fn lock_live_resource_in_tx(
+pub async fn lock_live_resource_in_tx(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
 ) -> Result<Option<Uuid>, AppError> {
@@ -479,10 +479,7 @@ pub(crate) async fn lock_live_resource_in_tx(
 
 /// Marks a resource updated (which also advances its revision) when
 /// something it owns changed, as a file's bytes do on replacement.
-pub(crate) async fn touch_resource_in_tx(
-    tx: &mut DbTransaction<'_>,
-    id: Uuid,
-) -> Result<(), AppError> {
+pub async fn touch_resource_in_tx(tx: &mut DbTransaction<'_>, id: Uuid) -> Result<(), AppError> {
     match tx {
         DbTransaction::Postgres(pg_tx) => postgres::touch(pg_tx, id).await,
         DbTransaction::Sqlite(lite_tx) => sqlite::touch(lite_tx, id).await,

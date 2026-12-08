@@ -1,6 +1,6 @@
 use crate::{config::Config, error::AppError, mail};
 
-pub(crate) async fn send_invitation_email(
+pub async fn send_invitation_email(
     cfg: &Config,
     email: &str,
     redirect_url: &str,

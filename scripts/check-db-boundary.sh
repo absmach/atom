@@ -42,9 +42,9 @@ for path in Path("crates").glob("*/src/**/*.rs"):
         public_adapter = re.search(r"\bpub(?:\([^)]*\))?\s+mod\s+(postgres|sqlite)\s*;", line)
         if public_adapter and not infrastructure:
             # These modules only share canonical SQL fragments, never execute queries.
-            if str(path) != "crates/atom/src/authz/sql/mod.rs" or "pub(crate)" not in line:
+            if str(path) != "crates/atom-domain/src/authz/sql/mod.rs" or "pub(crate)" not in line:
                 bad.append(f"{path}:{number}: backend adapters must be private")
-    if path.parent == Path("crates/atom/src/authz/sql") and raw.search(production):
+    if path.parent == Path("crates/atom-domain/src/authz/sql") and raw.search(production):
         bad.append(f"{path}: shared SQL fragments must not execute database operations")
 
 if bad:

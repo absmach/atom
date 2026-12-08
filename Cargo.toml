@@ -12,6 +12,7 @@ license = "Apache-2.0"
 [workspace.dependencies]
 atom-callout = { path = "crates/atom-callout" }
 atom-core = { path = "crates/atom-core" }
+atom-domain = { path = "crates/atom-domain" }
 atom-platform = { path = "crates/atom-platform" }
 atom-proto = { path = "crates/atom-proto" }
 atom-storage = { path = "crates/atom-storage" }

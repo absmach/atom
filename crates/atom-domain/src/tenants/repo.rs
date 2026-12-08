@@ -127,7 +127,7 @@ pub async fn lock_optional_active_tenant(
 /// Some of those mutations deliberately operate on tombstoned objects, so the
 /// helper only proves that each referenced tenant row still exists; the caller
 /// remains responsible for any `active`/`deleted_at` policy check.
-pub(crate) async fn lock_tenant_rows_in_order(
+pub async fn lock_tenant_rows_in_order(
     tx: &mut DbTransaction<'_>,
     tenant_ids: &[Option<Uuid>],
 ) -> Result<(), AppError> {
@@ -743,7 +743,7 @@ pub async fn change_tenant_status_with_audit(
 /// session this call is about to revoke, which then survives (with
 /// `revoked_at = None`) until the tenant is re-enabled and its own
 /// `tenant_status` cache entry stops masking the stale session.
-pub(crate) async fn change_tenant_status_in_tx(
+pub async fn change_tenant_status_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,

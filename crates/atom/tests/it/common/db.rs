@@ -2,7 +2,7 @@
 //! This does not translate SQL and is never linked into the Atom service.
 #![allow(dead_code)]
 #[path = "db/arg.rs"]
-mod arg;
+pub(crate) mod arg;
 use std::marker::PhantomData;
 
 use sqlx::{

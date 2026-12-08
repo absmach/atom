@@ -361,7 +361,7 @@ pub(crate) async fn add_resource_to_object_group_in_tx(
 /// Bootstrap-only replay of a declarative object-group resource membership.
 /// Runtime callers use [`add_resource_to_object_group_in_tx`] and cannot
 /// change a config-owned member set.
-pub(crate) async fn add_config_resource_to_object_group_in_tx(
+pub async fn add_config_resource_to_object_group_in_tx(
     tx: &mut DbTransaction<'_>,
     resource_id: Uuid,
     group_id: Uuid,
@@ -724,7 +724,7 @@ pub async fn create_role_with_permission_blocks(
 /// inserting a link after another has deleted the existing set). An FK insert
 /// into role_permission_blocks takes a FOR KEY SHARE lock on the role row, which
 /// conflicts with this FOR UPDATE. Returns not-found if the role is absent.
-pub(crate) async fn lock_role(tx: &mut DbTransaction<'_>, role_id: Uuid) -> Result<(), AppError> {
+pub async fn lock_role(tx: &mut DbTransaction<'_>, role_id: Uuid) -> Result<(), AppError> {
     let tenant_id = read_live_role_tenant_id(tx, role_id).await?;
     lock_active_tenant_ids(tx, [tenant_id]).await?;
     lock_live_role_row(tx, role_id, tenant_id).await
@@ -800,7 +800,7 @@ pub async fn replace_role_permission_block_links_with_audit(
 /// caller to re-derive post-commit — cheaper than an extra query, and safe
 /// for any future case where the role itself stops existing by the time the
 /// caller wants to log.
-pub(crate) async fn replace_role_permission_block_links_in_tx(
+pub async fn replace_role_permission_block_links_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -1430,7 +1430,7 @@ pub(crate) async fn validate_permission_block_input(
     validate_permission_block_input_on_connection(&mut connection, req).await
 }
 
-pub(crate) async fn validate_permission_block_input_on_connection(
+pub async fn validate_permission_block_input_on_connection(
     connection: &mut impl DbExecutor,
     req: &CreatePermissionBlock,
 ) -> Result<(), AppError> {
@@ -1997,7 +1997,7 @@ pub async fn update_role_with_audit(
 /// [`lock_role_and_collect_grants_keys`], establish the Grants barrier, then
 /// call this helper on that same transaction. The ownership check remains
 /// here as the final defense for uncached and internal callers.
-pub(crate) async fn update_role_in_tx(
+pub async fn update_role_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -2067,7 +2067,7 @@ pub async fn delete_role_with_audit(
 /// the role's `tenant_id`, captured here rather than left for the caller to
 /// re-derive post-commit — a re-read after this commits would always miss
 /// the now-deleted row.
-pub(crate) async fn delete_role_in_tx(
+pub async fn delete_role_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -2149,7 +2149,7 @@ pub async fn restore_role_with_audit(
 /// Body of [`restore_role`]; caller contract per
 /// [`create_role_assignment_in_tx`] — the resolver must already hold the
 /// role lock via [`lock_role_and_collect_grants_keys`] on this `tx`.
-pub(crate) async fn restore_role_in_tx(
+pub async fn restore_role_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -2525,7 +2525,7 @@ pub(crate) async fn validate_and_normalize_action_assignment_rule(
     validate_and_normalize_action_assignment_rule_on_connection(&mut connection, req).await
 }
 
-pub(crate) async fn validate_and_normalize_action_assignment_rule_on_connection(
+pub async fn validate_and_normalize_action_assignment_rule_on_connection(
     connection: &mut impl DbExecutor,
     mut req: CreateActionAssignmentRule,
 ) -> Result<CreateActionAssignmentRule, AppError> {
@@ -2983,7 +2983,7 @@ async fn lock_live_subject_row(
 /// Callers may invoke this twice in one transaction (the cache barrier path
 /// prepares before `cache.begin`, and the insert helper defensively prepares
 /// again). Re-acquiring transaction-owned row/advisory locks is safe.
-pub(crate) async fn prepare_role_assignment_in_tx(
+pub async fn prepare_role_assignment_in_tx(
     tx: &mut DbTransaction<'_>,
     req: &CreateRoleAssignment,
 ) -> Result<Vec<String>, AppError> {
@@ -3014,7 +3014,7 @@ pub(crate) async fn prepare_role_assignment_in_tx(
 /// The subject's live predicate is revalidated under the resulting row lock.
 /// This prevents a membership change from racing between guardrail
 /// validation/cache-key enumeration and the policy insert.
-pub(crate) async fn prepare_direct_policy_in_tx(
+pub async fn prepare_direct_policy_in_tx(
     tx: &mut DbTransaction<'_>,
     req: &CreateDirectPolicy,
 ) -> Result<Vec<String>, AppError> {
@@ -3154,7 +3154,7 @@ pub async fn create_role_assignment_with_audit(
 /// same convention: caller locks + begins the cache barrier first, this kind
 /// of function re-acquires (never re-validates) those locks, and the caller
 /// commits.
-pub(crate) async fn create_role_assignment_in_tx(
+pub async fn create_role_assignment_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -3303,7 +3303,7 @@ pub async fn delete_role_assignment_with_audit(
 /// already hold the subject's group closure lock on this `tx`. Returns the
 /// assignment's `tenant_id`, captured here rather than left for the caller
 /// to re-derive post-commit — the row is gone by then.
-pub(crate) async fn delete_role_assignment_in_tx(
+pub async fn delete_role_assignment_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -3368,7 +3368,7 @@ pub async fn create_direct_policy_with_audit(
 /// [`create_role_assignment_in_tx`]. Always prepares the live subject and its
 /// group closure before validating on `tx`, rather than on a pooled connection
 /// — see [`replace_role_permission_block_links_in_tx`].
-pub(crate) async fn create_direct_policy_in_tx(
+pub async fn create_direct_policy_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -3544,7 +3544,7 @@ pub async fn delete_direct_policy_with_audit(
 /// [`create_role_assignment_in_tx`]. Returns the policy's `tenant_id`,
 /// captured here rather than left for the caller to re-derive post-commit —
 /// the row is gone by then.
-pub(crate) async fn delete_direct_policy_in_tx(
+pub async fn delete_direct_policy_in_tx(
     tx: &mut DbTransaction<'_>,
     events_enabled: bool,
     actor_id: Option<Uuid>,
@@ -3586,7 +3586,7 @@ pub async fn delete_direct_policy(pool: &Database, id: Uuid) -> Result<(), AppEr
     delete_direct_policy_with_audit(pool, false, None, id).await
 }
 
-pub(crate) async fn validate_role_assignment_in_tx(
+pub async fn validate_role_assignment_in_tx(
     tx: &mut DbTransaction<'_>,
     req: &CreateRoleAssignment,
 ) -> Result<(), AppError> {
@@ -3610,7 +3610,7 @@ pub(crate) async fn validate_role_assignment_in_tx(
     .await
 }
 
-pub(crate) async fn validate_direct_policy_in_tx(
+pub async fn validate_direct_policy_in_tx(
     tx: &mut DbTransaction<'_>,
     req: &CreateDirectPolicy,
 ) -> Result<(), AppError> {
@@ -4226,7 +4226,7 @@ pub async fn lock_group_closures_and_collect_member_ids(
 /// recreate the inversion while the request is on its way to being rejected.
 /// The returned keys cover the child subtree, which is exactly the set whose
 /// inherited grants can change when that child is attached or detached.
-pub(crate) async fn prepare_group_hierarchy_mutation_in_tx(
+pub async fn prepare_group_hierarchy_mutation_in_tx(
     tx: &mut DbTransaction<'_>,
     child_id: Uuid,
     parent_id: Option<Uuid>,

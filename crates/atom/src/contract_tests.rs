@@ -330,16 +330,16 @@ fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
         serde_json::json!(["system:tenant-admin"])
     );
     let tenant_repo = concat!(
-        include_str!("tenants/repo.rs"),
+        include_str!("../../atom-domain/src/tenants/repo.rs"),
         "\n",
-        include_str!("tenants/repo/storage/postgres.rs")
+        include_str!("../../atom-domain/src/tenants/repo/storage/postgres.rs")
     );
     let bootstrap = concat!(
         include_str!("bootstrap.rs"),
         "\n",
         include_str!("bootstrap/storage/postgres.rs")
     );
-    let managed_by_guard = include_str!("managed_by/mod.rs");
+    let managed_by_guard = include_str!("../../atom-domain/src/managed_by/mod.rs");
     let tenant_admin_migration = include_str!("../../../migrations/001_initial.sql");
     assert!(tenant_repo.contains("'system:tenant-admin'"));
     assert!(bootstrap.contains("managed_by = 'system:tenant-admin'"));
@@ -852,8 +852,8 @@ fn pki_persisted_strings_match_runtime_and_database_constraints() {
     );
 
     let access_tokens_source = [
-        include_str!("identity/access_tokens.rs"),
-        include_str!("identity/access_tokens/repository/postgres.rs"),
+        include_str!("../../atom-domain/src/identity/access_tokens.rs"),
+        include_str!("../../atom-domain/src/identity/access_tokens/repository/postgres.rs"),
     ]
     .concat();
     let access_tokens = access_tokens_source.as_str();
@@ -871,21 +871,21 @@ fn pki_persisted_strings_match_runtime_and_database_constraints() {
     );
     assert!(bootstrap.contains("serde_json::json!({ \"description\": description })"));
     let identity_service = concat!(
-        include_str!("identity/service.rs"),
+        include_str!("../../atom-domain/src/identity/service.rs"),
         "\n",
-        include_str!("identity/service/storage/postgres.rs")
+        include_str!("../../atom-domain/src/identity/service/storage/postgres.rs")
     );
     assert!(identity_service.contains("serde_json::json!({ \"description\": req.description })"));
 
     let tenant_repo = concat!(
-        include_str!("tenants/repo.rs"),
+        include_str!("../../atom-domain/src/tenants/repo.rs"),
         "\n",
-        include_str!("tenants/repo/storage/postgres.rs")
+        include_str!("../../atom-domain/src/tenants/repo/storage/postgres.rs")
     );
     let identity_repo = concat!(
-        include_str!("identity/repo.rs"),
+        include_str!("../../atom-domain/src/identity/repo.rs"),
         "\n",
-        include_str!("identity/repo/storage/postgres.rs")
+        include_str!("../../atom-domain/src/identity/repo/storage/postgres.rs")
     );
     assert!(tenant_repo.contains("'revocation_reason', 'tenant_deleted'"));
     assert!(identity_repo.contains("'revocation_reason', 'entity_deleted'"));
@@ -1115,19 +1115,19 @@ fn deployment_environment_surface_matches_v1_contract() {
         include_str!("../../atom-core/src/config.rs"),
         include_str!("../../atom-callout/src/config.rs"),
         concat!(
-            include_str!("identity/service.rs"),
+            include_str!("../../atom-domain/src/identity/service.rs"),
             "\n",
-            include_str!("identity/service/storage/postgres.rs")
+            include_str!("../../atom-domain/src/identity/service/storage/postgres.rs")
         ),
         include_str!("../../atom-platform/src/cache/mod.rs"),
         include_str!("grpc.rs"),
         include_str!("../../atom-platform/src/mail.rs"),
         concat!(
-            include_str!("tenants/repo.rs"),
+            include_str!("../../atom-domain/src/tenants/repo.rs"),
             "\n",
-            include_str!("tenants/repo/storage/postgres.rs")
+            include_str!("../../atom-domain/src/tenants/repo/storage/postgres.rs")
         ),
-        include_str!("authz/engine.rs"),
+        include_str!("../../atom-domain/src/authz/engine.rs"),
         include_str!("../../atom-storage/src/object_store_adapter.rs"),
     ];
     let runtime_names = sources
@@ -1461,9 +1461,9 @@ fn deployment_environment_surface_matches_v1_contract() {
     assert!(config_source.contains("ATOM_BROKER_AUTH_ENABLED=true requires gRPC mTLS"));
 
     let password_source = concat!(
-        include_str!("identity/service.rs"),
+        include_str!("../../atom-domain/src/identity/service.rs"),
         "\n",
-        include_str!("identity/service/storage/postgres.rs")
+        include_str!("../../atom-domain/src/identity/service/storage/postgres.rs")
     );
     assert!(password_source.contains("const DEFAULT_MIN_PASSWORD_CHARS: usize = 12;"));
     assert!(password_source.contains("std::env::var(\"ATOM_MIN_PASSWORD_CHARS\")"));
@@ -1626,7 +1626,7 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
         function_section(operations, "rotate_signing_keys").contains("\"rotate\", Scope::Platform")
     );
 
-    let access = include_str!("authz/access.rs");
+    let access = include_str!("../../atom-domain/src/authz/access.rs");
     assert!(access.contains("if auth.entity_id == subject_id"));
     assert!(access.contains("(\"authz.check\", scope)"));
     assert!(access.contains("(\"authz.check\", Scope::Platform)"));
@@ -1708,9 +1708,9 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
     assert!(!delete_resolver.contains("auth.entity_id != id"));
 
     let identity_service = concat!(
-        include_str!("identity/service.rs"),
+        include_str!("../../atom-domain/src/identity/service.rs"),
         "\n",
-        include_str!("identity/service/storage/postgres.rs")
+        include_str!("../../atom-domain/src/identity/service/storage/postgres.rs")
     );
     let update_service =
         top_level_async_function_section(identity_service, "update_entity_authorized");
@@ -1742,9 +1742,9 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
     assert!(!delete_service.contains("auth.entity_id != id"));
 
     let identity_repo = concat!(
-        include_str!("identity/repo.rs"),
+        include_str!("../../atom-domain/src/identity/repo.rs"),
         "\n",
-        include_str!("identity/repo/storage/postgres.rs")
+        include_str!("../../atom-domain/src/identity/repo/storage/postgres.rs")
     );
     assert!(identity_repo.contains("expected_tenant_id.is_some_and"));
     assert!(identity_repo.contains("entity tenant changed after authorization"));

@@ -86,15 +86,6 @@ async fn require_ownership_management(
     .await
 }
 
-// ─── Health ───────────────────────────────────────────────────────────────────
-
-pub async fn health(State(state): State<AppState>) -> Result<impl IntoResponse, AppError> {
-    crate::health::database_ping(state.pool())
-        .await
-        .map_err(AppError::Database)?;
-    Ok(Json(serde_json::json!({"status": "ok"})))
-}
-
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 pub async fn public_auth_config(State(state): State<AppState>) -> Json<PublicAuthConfigResponse> {

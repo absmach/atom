@@ -251,7 +251,7 @@ fn json_object_or_default(value: Value) -> Value {
     }
 }
 
-pub(crate) async fn profile_tenant_target(
+pub async fn profile_tenant_target(
     pool: &Database,
     id: Uuid,
 ) -> std::result::Result<Option<Option<Uuid>>, AppError> {
@@ -261,7 +261,7 @@ pub(crate) async fn profile_tenant_target(
     }
 }
 
-pub(crate) async fn profile_version_tenant_target(
+pub async fn profile_version_tenant_target(
     pool: &Database,
     id: Uuid,
 ) -> std::result::Result<Option<(Uuid, Option<Uuid>)>, AppError> {

@@ -232,6 +232,11 @@ macro_rules! enum_args {
         }
     )+};
 }
+// Enums of crates above atom-core bind where those crates are in reach (see
+// `common/mod.rs`), since this file is also mounted inside them.
+#[allow(unused_imports)]
+pub(crate) use enum_args;
+
 use atom::models::enums::*;
 enum_args!(
     EntityKind,
@@ -253,10 +258,4 @@ enum_args!(
     ResourceOrderField,
     GroupOrderField,
     TenantOrderField,
-);
-
-enum_args!(
-    atom::certs::authority::AuthorityKind,
-    atom::certs::authority::AuthorityStatus,
-    atom::certs::authority::AuthorityKeyBackend,
 );
