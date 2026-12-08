@@ -12,8 +12,20 @@ use std::path::Path;
 use atom_core::db::DatabaseKind;
 use neutron_core::contract::{self, AccessContext, Plan};
 use neutron_core::list::ListQuery;
-use neutron_core::sql::Dialect;
-use neutron_core::{Diagnostic, Schema};
+use neutron_core::sql::{self, Dialect};
+use neutron_core::{Diagnostic, Runtime, Schema, Source};
+
+/// Atom's own project: its tenants and kinds of caller (`project/`).
+const ATOM_PROJECT: [(&str, &str); 2] = [
+    (
+        "schema/atom.cedarschema",
+        include_str!("../project/schema/atom.cedarschema"),
+    ),
+    (
+        "schema/atom.cedar",
+        include_str!("../project/schema/atom.cedar"),
+    ),
+];
 
 /// A compiled Neutron project.
 #[derive(Clone, Debug)]
@@ -38,14 +50,43 @@ fn summary(diagnostics: &[Diagnostic]) -> String {
 }
 
 impl App {
+    /// Atom's own project, built into the binary.
+    pub fn atom() -> Result<Self, LoadError> {
+        let sources = ATOM_PROJECT
+            .iter()
+            .map(|(name, text)| Source {
+                name: (*name).into(),
+                text: (*text).into(),
+            })
+            .collect::<Vec<_>>();
+        Self::compile(&sources)
+    }
+
     /// Compile the project in `dir` (its `schema/` folder of Cedar schema and
-    /// policies).
+    /// policies) for Atom.
     pub fn load(dir: &Path) -> Result<Self, LoadError> {
-        let project = neutron_core::project::load(dir)?;
-        match project.schema {
-            Some(schema) => Ok(Self { schema }),
-            None => Err(LoadError::Invalid(project.diagnostics)),
+        Self::compile(&neutron_core::project::read_sources(dir)?)
+    }
+
+    fn compile(sources: &[Source]) -> Result<Self, LoadError> {
+        if !sources.iter().any(|s| s.name.ends_with(".cedarschema")) {
+            return Err(LoadError::Invalid(vec![Diagnostic::new(
+                "N0003",
+                "no Cedar schema in this folder",
+            )]));
         }
+        let compiled = neutron_core::compile_for(sources, Runtime::Atom);
+        match compiled.schema {
+            Some(schema) => Ok(Self { schema }),
+            None => Err(LoadError::Invalid(compiled.diagnostics)),
+        }
+    }
+
+    /// The tables the project's models need, and the view of its callers, as
+    /// `CREATE` statements for Atom's database. Atom's own tables (`tenants`,
+    /// `principals`) are not among them.
+    pub fn ddl(&self, db: DatabaseKind) -> String {
+        sql::ddl(&self.schema, dialect(db))
     }
 
     pub fn schema(&self) -> &Schema {
@@ -80,19 +121,18 @@ mod tests {
     use super::*;
 
     fn app() -> App {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../neutron-core/fixtures/projects");
-        App::load(&dir).expect("the example project compiles")
+        App::atom().expect("Atom's project compiles")
     }
 
     fn ctx() -> AccessContext {
         AccessContext {
             caller: Caller {
                 kind: "user".into(),
-                id: Value::Int(12),
+                id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()),
             },
-            tenant: Some(Value::Int(1)),
+            tenant: Some(Value::Text("7d2f5b0c-9a41-4c3e-8f6d-2b1e0a9c8d7f".into())),
             member: true,
-            roles: ["editor".to_string()].into(),
+            roles: ["member".to_string()].into(),
             scopes: None,
             now: 1_700_000_000,
         }
@@ -102,7 +142,7 @@ mod tests {
     fn plans_follow_the_database_atom_runs_on() {
         let app = app();
         let q: ListQuery =
-            serde_json::from_value(serde_json::json!({ "model": "Project" })).expect("list query");
+            serde_json::from_value(serde_json::json!({ "model": "User" })).expect("list query");
         let pg = app
             .list_plan(&q, &ctx(), DatabaseKind::Postgres)
             .expect("postgres plan");
@@ -116,6 +156,25 @@ mod tests {
             .list_plan(&q, &ctx(), DatabaseKind::Sqlite)
             .expect("sqlite plan");
         assert!(lite.sql.contains("?1"), "{}", lite.sql);
+    }
+
+    #[test]
+    fn atoms_callers_are_tables_registered_in_principals() {
+        let app = app();
+        let kinds: Vec<String> = app
+            .schema()
+            .principal_kinds()
+            .iter()
+            .map(|k| k.as_str().to_string())
+            .collect();
+        assert_eq!(kinds, ["device", "user"]);
+        let ddl = app.ddl(DatabaseKind::Postgres);
+        assert!(
+            ddl.contains(r#"REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#),
+            "{ddl}"
+        );
+        assert!(!ddl.contains(r#"CREATE TABLE "tenants""#), "{ddl}");
+        assert!(ddl.contains(r#"CREATE VIEW "principal_info""#), "{ddl}");
     }
 
     #[test]

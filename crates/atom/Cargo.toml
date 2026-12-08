@@ -87,4 +87,5 @@ storage-gcs = ["atom-storage/storage-gcs"]
 storage-azure = ["atom-storage/storage-azure"]
 
 [dev-dependencies]
+atom-app = { workspace = true }
 insta = { workspace = true }

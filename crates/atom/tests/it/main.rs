@@ -73,6 +73,7 @@ mod m53_file_storage;
 mod m55_graphql_error_contract;
 mod m56_resource_attribute_listing;
 mod m57_resource_profiles;
+mod m58_app_principals;
 mod m5_bootstrap;
 mod m6_conditions;
 mod m7_audit;

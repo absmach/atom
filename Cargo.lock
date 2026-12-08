@@ -448,6 +448,7 @@ dependencies = [
  "async-graphql",
  "async-trait",
  "atom-api",
+ "atom-app",
  "atom-broker",
  "atom-callout",
  "atom-core",
