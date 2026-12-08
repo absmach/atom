@@ -30,6 +30,9 @@ pub struct Schema {
     pub cedar: CedarText,
 }
 
+/// The ways Atom lets a caller sign in, for `@login`.
+pub const LOGINS: [&str; 5] = ["password", "oauth", "certificate", "shared_key", "access_token"];
+
 /// The runtime a schema is compiled for: it decides what ids are and how the
 /// generated SQL stores them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -65,6 +68,8 @@ pub struct Model {
     /// `@soft_delete("deleted_at")`: rows whose column is set are deleted and
     /// left out of every read.
     pub soft_delete: Option<String>,
+    /// `@login("password, oauth")`: how Atom lets callers of this kind sign in.
+    pub logins: Vec<String>,
     pub access: Access,
     /// Built-in properties switched off for this model, with the reason.
     pub skip: BTreeMap<String, String>,
@@ -402,13 +407,18 @@ fn err(code: &'static str, msg: impl Into<String>) -> Diagnostic {
 
 impl Resolver {
     fn run(&mut self, sources: &[Source]) {
-        match PRELUDE.parse::<Table>() {
-            Ok(t) => self.read_models("prelude.toml", &t, Origin::Prelude),
-            Err(e) => self.diags.push(err("N0001", format!("prelude: {e}"))),
+        // Atom has callers of its own making; Neutron's built-ins are not used.
+        let builtins = self.runtime == Runtime::Neutron;
+        if builtins {
+            match PRELUDE.parse::<Table>() {
+                Ok(t) => self.read_models("prelude.toml", &t, Origin::Prelude),
+                Err(e) => self.diags.push(err("N0001", format!("prelude: {e}"))),
+            }
         }
         for src in sources {
             let result = if src.name.ends_with(".cedarschema") {
-                cedar_src::schema_table(&src.name, &src.text).map(|t| self.read_file(&src.name, t))
+                cedar_src::schema_table(&src.name, &src.text, builtins)
+                    .map(|t| self.read_file(&src.name, t))
             } else if src.name.ends_with(".cedar") {
                 cedar_src::policies(&src.name, &src.text).map(|ps| self.policies.extend(ps))
             } else {
@@ -427,6 +437,9 @@ impl Resolver {
         }
         self.include_prelude();
         self.build_models();
+        if self.runtime == Runtime::Atom {
+            self.atom_principals();
+        }
         if !self.diags.is_empty() {
             return;
         }
@@ -642,6 +655,7 @@ impl Resolver {
             materialize: false,
             external: false,
             soft_delete: None,
+            logins: Vec::new(),
             access: Access::default(),
             skip: BTreeMap::new(),
             raw_rules: Vec::new(),
@@ -665,6 +679,19 @@ impl Resolver {
                 "membership" => model.membership = v.as_bool().unwrap_or(false),
                 "materialize" => model.materialize = v.as_bool().unwrap_or(false),
                 "external" => model.external = v.as_bool().unwrap_or(false),
+                "logins" => {
+                    for way in v.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                        if LOGINS.contains(&way) {
+                            model.logins.push(way.to_string());
+                        } else {
+                            let mut d = err("N0172", format!("unknown way to log in `{way}`")).at(path.clone());
+                            if let Some(c) = closest(way, LOGINS) {
+                                d = d.help(format!("did you mean `{c}`?"));
+                            }
+                            self.diags.push(d);
+                        }
+                    }
+                }
                 "soft_delete" => match v.as_str() {
                     Some(c) if !c.is_empty() => model.soft_delete = Some(c.to_string()),
                     _ => self.diags.push(
@@ -1157,6 +1184,54 @@ impl Resolver {
         }
     }
 
+    /// On Atom every principal model holds what Atom's sign-in needs of a
+    /// caller: a name, a status and who manages it, and it is deleted softly.
+    /// Its id is registered in Atom's `principals` table (see `sql`).
+    fn atom_principals(&mut self) {
+        for m in self.models.values_mut() {
+            if m.principal.is_none() {
+                if !m.logins.is_empty() {
+                    self.diags.push(
+                        err("N0173", format!("@login on {} needs @principal", m.name)).at(m.name.clone()),
+                    );
+                }
+                continue;
+            }
+            let implicit = [
+                ("name", FieldType::Scalar { scalar: Scalar::Text }, false, None),
+                (
+                    "status",
+                    FieldType::Enum {
+                        values: ["active", "inactive", "suspended"].map(String::from).to_vec(),
+                        name: None,
+                    },
+                    false,
+                    Some(Lit::Str("active".into())),
+                ),
+                ("managed_by", FieldType::Scalar { scalar: Scalar::Text }, true, None),
+            ];
+            for (name, ty, optional, default) in implicit {
+                if m.fields.contains_key(name) {
+                    continue;
+                }
+                m.fields.insert(
+                    name.to_string(),
+                    Field {
+                        name: name.to_string(),
+                        column: name.to_string(),
+                        ty,
+                        optional,
+                        unique: false,
+                        default,
+                        length: None,
+                        implicit: true,
+                    },
+                );
+            }
+            m.soft_delete.get_or_insert_with(|| "deleted_at".into());
+        }
+    }
+
     fn check_roles(&mut self) {
         let declared: BTreeSet<&str> = self.roles.iter().map(String::as_str).collect();
         for (role, inc) in &self.role_includes {
@@ -1264,6 +1339,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         materialize: false,
         external: false,
         soft_delete: None,
+        logins: Vec::new(),
         access: Access::default(),
         skip: BTreeMap::new(),
         raw_rules: Vec::new(),

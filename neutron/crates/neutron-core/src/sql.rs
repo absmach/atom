@@ -50,6 +50,14 @@ impl Dialect {
 /// their ids.
 const SQLITE_UUID_V4: &str = "unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))";
 
+/// A timestamp column set when the row is made, as Atom keeps them.
+fn atom_now(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Postgres => "TIMESTAMPTZ NOT NULL DEFAULT now()",
+        Dialect::Sqlite => "TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')",
+    }
+}
+
 /// The column type of ids and of references to them.
 fn id_type(schema: &Schema, d: Dialect) -> &'static str {
     match (schema.runtime, d) {
@@ -140,12 +148,49 @@ impl Table {
     }
 }
 
-/// `CREATE TABLE` statements for every model.
+/// `CREATE TABLE` statements for every model, and on Atom the view of its
+/// callers.
 pub fn ddl(schema: &Schema, d: Dialect) -> String {
-    tables(schema, d)
+    let mut s: String = tables(schema, d)
         .iter()
         .map(|t| t.create() + "\n")
-        .collect()
+        .collect();
+    if let Some(v) = principal_view(schema, d) {
+        s.push_str(&v);
+    }
+    s
+}
+
+/// On Atom: `principal_info`, what Atom's sign-in reads of any caller, one
+/// row per caller across the principal models' tables. Recreate it whenever
+/// a principal model changes.
+pub fn principal_view(schema: &Schema, d: Dialect) -> Option<String> {
+    if schema.runtime != Runtime::Atom {
+        return None;
+    }
+    let null_id = match d {
+        Dialect::Postgres => "CAST(NULL AS UUID)",
+        Dialect::Sqlite => "NULL",
+    };
+    let parts: Vec<String> = schema
+        .principal_models()
+        .filter(|m| !m.external)
+        .map(|m| {
+            let tenant = schema
+                .tenant_field(m)
+                .map_or(null_id.to_string(), |f| format!("t.{}", ident(&m.fields[f].column)));
+            format!(
+                "SELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", {tenant} AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM {} t",
+                ident(&m.table)
+            )
+        })
+        .collect();
+    (!parts.is_empty()).then(|| {
+        format!(
+            "CREATE VIEW \"principal_info\" AS\n{};\n",
+            parts.join("\nUNION ALL\n")
+        )
+    })
 }
 
 /// Every model's table, in an order where references point backwards; not
@@ -162,6 +207,23 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     let mut cols: Vec<(String, String)> =
         vec![("id".into(), id_column(schema, d))];
     let mut cons = Vec::new();
+    let atom = schema.runtime == Runtime::Atom;
+    // On Atom a caller's id is first registered, with its kind, in Atom's
+    // `principals`, which every sign-in table references: deleting it there
+    // deletes the caller everywhere.
+    if let (true, Some(kind)) = (atom, &m.principal) {
+        cols[0].1 = format!("id {} PRIMARY KEY", id_type(schema, d));
+        let k = text(kind.as_str());
+        cols.push((
+            "kind".into(),
+            format!("\"kind\" TEXT NOT NULL DEFAULT {k} CHECK (\"kind\" = {k})"),
+        ));
+        cons.push(
+            "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE"
+                .into(),
+        );
+        cols.push(("created_at".into(), format!("\"created_at\" {}", atom_now(d))));
+    }
     let tenant_col = match &m.scope {
         Scope::Tenant { field } => Some(m.fields[field].column.clone()),
         _ => None,
@@ -210,8 +272,12 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             FieldType::Ref { target } => {
                 cols.push((name, format!("{col} {}{null}", id_type(schema, d))));
                 let tm = &schema.models[target];
+                // A target whose tenant is optional may be in no tenant (a
+                // global caller on Atom), so nothing ties it to ours.
                 let target_tenant = match &tm.scope {
-                    Scope::Tenant { field } => Some(tm.fields[field].column.clone()),
+                    Scope::Tenant { field } if !tm.fields[field].optional => {
+                        Some(tm.fields[field].column.clone())
+                    }
                     _ => None,
                 };
                 // The runtime's own tables promise no `(tenant, id)` key
@@ -259,6 +325,13 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     }
     if let Some(tc) = &tenant_col {
         cons.push(format!("UNIQUE ({}, id)", ident(tc)));
+    }
+    if let (true, Some(c)) = (atom, &m.soft_delete) {
+        let ty = match d {
+            Dialect::Postgres => "TIMESTAMPTZ",
+            Dialect::Sqlite => "TEXT",
+        };
+        cols.push((c.clone(), format!("{} {ty}", ident(c))));
     }
     let indexes = m
         .indexes

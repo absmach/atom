@@ -304,66 +304,93 @@ mod tests {
         assert_eq!(after.value, Some(Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into())));
     }
 
-    /// Atom's own tables described in Cedar: Neutron reads them, never
-    /// creates them, and leaves deleted rows out.
+    /// A project compiled for Atom: its callers are its own models, each a
+    /// table registered in Atom's `principals`; the tenant is Atom's.
     fn atom_schema() -> Schema {
         let schema = r#"
             @tenant @external @table("tenants")
             entity Tenant { name: String, @includes("member") admin: Role, member: Role };
-            entity Kind enum ["human", "device", "service"];
-            @principal @external @table("entities") @soft_delete("deleted_at")
-            entity Entity in [Tenant] { name: String, kind: Kind, tenant?: Tenant };
-            entity Note in [Tenant] { body: String, author: Entity };
+            @principal @login("password, oauth")
+            entity User in [Tenant] { tenant?: Tenant, email?: String };
+            @principal @login("certificate")
+            entity Device in [Tenant] { tenant?: Tenant, serial: String };
+            entity Note in [Tenant] { body: String, author: User };
         "#;
         let policies = r#"
-            permit (principal, action == Action::"read", resource is Entity)
+            permit (principal, action == Action::"read", resource is User)
             when { resource has tenant && principal in resource.tenant.member };
-            permit (principal, action == Action::"read", resource is Entity)
+            permit (principal, action == Action::"read", resource is User)
             when { resource == principal };
             permit (principal, action == Action::"read", resource is Note)
             when { principal in resource.tenant.member || resource.author == principal };
         "#;
         let sources = [
-            crate::Source { name: "schema/atom.cedarschema".into(), text: schema.into() },
-            crate::Source { name: "schema/atom.cedar".into(), text: policies.into() },
+            crate::Source { name: "schema/app.cedarschema".into(), text: schema.into() },
+            crate::Source { name: "schema/app.cedar".into(), text: policies.into() },
         ];
         let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
         c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
     }
 
     #[test]
-    fn atom_tables_are_read_but_never_created() {
+    fn on_atom_callers_are_registered_tables_of_their_own() {
         let s = atom_schema();
-        let ddl = crate::sql::ddl(&s, Dialect::Postgres);
-        assert!(!ddl.contains(r#"CREATE TABLE "entities""#) && !ddl.contains(r#"CREATE TABLE "tenants""#), "{ddl}");
-        assert!(ddl.contains(r#"REFERENCES "entities" (id)"#), "app tables still reference them: {ddl}");
+        let kinds: Vec<String> = s.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
+        assert_eq!(kinds, ["device", "user"], "Neutron's built-ins are not used");
+        assert_eq!(s.models["User"].logins, ["password", "oauth"]);
+        assert!(!s.models.contains_key("Membership"), "Atom keeps memberships");
 
-        let p = list_plan(&s, &q(r#"{"model":"Entity"}"#), &ctx(true), Dialect::Postgres).unwrap();
-        assert!(p.sql.contains(r#"FROM "entities" t"#), "{}", p.sql);
-        assert!(p.sql.contains(r#"t."deleted_at" IS NULL"#), "deleted entities are left out: {}", p.sql);
-        // The optional reference is the tenant: a global entity (NULL) is in no tenant.
-        assert!(p.sql.contains(r#"t."tenant_id" = $"#), "{}", p.sql);
-        assert!(!s.models["Entity"].fields.contains_key("tenant_tenant"), "no second tenant field");
+        let ddl = crate::sql::ddl(&s, Dialect::Postgres);
+        assert!(!ddl.contains(r#"CREATE TABLE "tenants""#), "Atom's own tables are not created: {ddl}");
+        for want in [
+            r#"CREATE TABLE "user" (
+  id UUID PRIMARY KEY,"#,
+            r#""kind" TEXT NOT NULL DEFAULT 'user' CHECK ("kind" = 'user')"#,
+            r#"FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
+            r#""name" TEXT NOT NULL"#,
+            r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended'))"#,
+            r#""deleted_at" TIMESTAMPTZ"#,
+            r#"FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id)"#,
+            // A user may be global, so a note's author is not tied to its tenant.
+            r#"FOREIGN KEY ("author_id") REFERENCES "user" (id)"#,
+            r#"CREATE VIEW "principal_info" AS"#,
+            r#"FROM "device" t
+UNION ALL
+SELECT"#,
+        ] {
+            assert!(ddl.contains(want), "{want}\n---\n{ddl}");
+        }
+        let lite = crate::sql::ddl(&s, Dialect::Sqlite);
+        assert!(lite.contains(r#"CREATE TABLE "device" (
+  id BLOB PRIMARY KEY,"#), "{lite}");
+
+        let users = list_plan(&s, &q(r#"{"model":"User"}"#), &ctx(true), Dialect::Postgres).unwrap();
+        assert!(users.sql.contains(r#"t."deleted_at" IS NULL"#), "{}", users.sql);
     }
 
     #[test]
-    fn on_atom_the_caller_is_an_entity() {
+    fn on_atom_the_caller_is_one_of_the_projects_kinds() {
         let s = atom_schema();
-        assert_eq!(s.models["Entity"].principal.as_ref().map(|k| k.as_str()), Some("entity"));
-        // The project's principal models are the only kinds of caller.
-        let kinds: Vec<String> = s.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
-        assert_eq!(kinds, ["entity"]);
         // A member holding no role: only the rules that name the caller apply.
         let mut caller = ctx(true);
         caller.roles.clear();
-        caller.caller = Caller { kind: "entity".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) };
-        let me = list_plan(&s, &q(r#"{"model":"Entity"}"#), &caller, Dialect::Postgres).unwrap();
+        caller.caller = Caller { kind: "user".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) };
+        let me = list_plan(&s, &q(r#"{"model":"User"}"#), &caller, Dialect::Postgres).unwrap();
         assert!(!me.sql.contains("1 = 0"), "{}", me.sql);
-        assert!(me.sql.contains("('entity' = $2 AND t.id = $3)"), "an entity reads itself, as an entity caller: {}", me.sql);
-        let caller_bind = me.binds.iter().find(|b| b.source == Source::Caller).unwrap();
-        assert_eq!(caller_bind.ty, ColumnType::Id);
+        assert!(me.sql.contains("('user' = $2 AND t.id = $3)"), "a user reads itself: {}", me.sql);
         let notes = list_plan(&s, &q(r#"{"model":"Note"}"#), &caller, Dialect::Postgres).unwrap();
-        assert!(notes.sql.contains(r#"('entity' = $2 AND t."author_id" = $3)"#), "{}", notes.sql);
+        assert!(notes.sql.contains(r#"('user' = $2 AND t."author_id" = $3)"#), "{}", notes.sql);
+    }
+
+    #[test]
+    fn login_is_for_principals_and_known_ways() {
+        let compile = |schema: &str| {
+            let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: schema.into() }];
+            crate::schema::compile_for(&sources, crate::Runtime::Atom).diagnostics
+        };
+        let codes = |ds: Vec<crate::Diagnostic>| ds.into_iter().map(|d| d.code).collect::<Vec<_>>();
+        assert_eq!(codes(compile(r#"@login("password") entity Note { body: String };"#)), ["N0173"]);
+        assert_eq!(codes(compile(r#"@principal @login("pasword") entity User { email: String };"#)), ["N0172"]);
     }
 
     #[test]
