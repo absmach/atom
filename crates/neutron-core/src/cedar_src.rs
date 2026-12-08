@@ -451,13 +451,13 @@ fn field(a: &J, enums: &[(&String, Vec<String>)]) -> Result<Value, FieldError> {
             "unique" => {
                 t.insert("unique".into(), Value::Boolean(v != "false"));
             }
-            "column" | "through" => {
+            "column" | "through" | "pattern" => {
                 t.insert(k.clone(), Value::String(v));
             }
             other => return Err((
                 format!("unknown annotation `@{other}` on an attribute"),
                 Some(
-                    "attributes take @type, @length, @default, @unique, @column, @through and @doc"
+                    "attributes take @type, @length, @pattern, @default, @unique, @column, @through and @doc"
                         .into(),
                 ),
             )),

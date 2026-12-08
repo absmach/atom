@@ -493,18 +493,23 @@ mod tests {
             .collect();
         assert_eq!(kinds, ["device", "human"], "Atom's callers, not Neutron's");
         assert_eq!(s.models["Human"].logins, ["password", "oauth"]);
-        assert!(
-            s.models["Membership"].external,
-            "Atom keeps memberships; fixtures still name them"
-        );
-        assert!(s.models["Tenant"].external && s.models["Tenant"].table == "tenants");
+        assert_eq!(s.models["Membership"].table, "tenant_memberships");
+        assert_eq!(s.models["Tenant"].table, "tenants");
 
         let ddl = crate::sql::ddl(&s, Dialect::Postgres);
-        assert!(
-            !ddl.contains(r#"CREATE TABLE "tenants""#),
-            "Atom's own tables are not created: {ddl}"
-        );
         for want in [
+            // Neutron generates the tables policies see: the registry first.
+            r#"CREATE TABLE "principals" (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('device', 'human')),
+  UNIQUE (id, "kind")"#,
+            r#"CREATE TABLE "tenants" ("#,
+            r#""alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"#,
+            r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'frozen', 'deleted'))"#,
+            r#"CREATE TABLE "tenant_memberships" ("#,
+            r#""roles" TEXT[] NOT NULL DEFAULT '{}'"#,
+            r#"FOREIGN KEY ("principal_id", "principal_kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
+            r#"UNIQUE ("tenant_id", "principal_id")"#,
             r#"CREATE TABLE "human" (
   id UUID PRIMARY KEY,"#,
             r#""kind" TEXT NOT NULL DEFAULT 'human' CHECK ("kind" = 'human')"#,
@@ -599,12 +604,26 @@ SELECT"#,
             codes(compile(r#"entity User { email: String };"#)),
             ["N0174"]
         );
-        // Atom's tenants hold a name and an alias, nothing else.
-        assert_eq!(
-            codes(compile(
-                r#"@tenant entity Shop { name: String, plan: String, owner: Role };"#
-            )),
-            ["N0175"]
+        // A tenant may hold what the app needs; Atom adds its alias and status.
+        assert!(
+            compile(r#"@tenant entity Shop { name: String, plan: String, owner: Role };"#)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_pattern_is_checked_by_the_database() {
+        let sources = [crate::Source {
+            name: "schema/app.cedarschema".into(),
+            text: r#"entity Shop { @pattern("^[a-z0-9-]+$") slug: String };"#.into(),
+        }];
+        let s = crate::compile(&sources).schema.unwrap();
+        let pg = crate::sql::ddl(&s, Dialect::Postgres);
+        assert!(pg.contains(r#"CHECK ("slug" ~ '^[a-z0-9-]+$')"#), "{pg}");
+        let lite = crate::sql::ddl(&s, Dialect::Sqlite);
+        assert!(
+            lite.contains(r#"CHECK ("slug" REGEXP '^[a-z0-9-]+$')"#),
+            "{lite}"
         );
     }
 
