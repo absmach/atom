@@ -114,7 +114,9 @@ pub fn list_plan(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialect
     if ctx.scopes.is_some() {
         return Err("plans do not apply token scopes yet".into());
     }
-    let l = list::list_as(schema, q, Some(&ctx.roles), Some(ctx.member), d)?;
+    // A role holds the roles it includes (`@includes`).
+    let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
+    let l = list::list_as(schema, q, Some(&roles), Some(ctx.member), d)?;
     let (sql, binds) = bind(&l.sql, d, |name| {
         let (source, value, ty) = match name {
             "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
@@ -258,6 +260,20 @@ mod tests {
         assert!(out.sql.contains("AND (1 = 0 AND ("), "the join is closed too: {}", out.sql);
         let member = list_plan(&s, &q, &ctx(true), Dialect::Sqlite).unwrap();
         assert!(!member.sql.contains("1 = 0"), "{}", member.sql);
+    }
+
+    #[test]
+    fn a_role_holds_the_roles_it_includes() {
+        let s = schema();
+        let q = q(r#"{"model":"Project"}"#);
+        let plan = |roles: &[&str]| {
+            let mut c = ctx(true);
+            c.roles = roles.iter().map(|r| r.to_string()).collect();
+            list_plan(&s, &q, &c, Dialect::Sqlite).unwrap().sql
+        };
+        // admin includes editor, which includes viewer.
+        assert_eq!(plan(&["admin"]), plan(&["admin", "editor", "viewer"]));
+        assert_ne!(plan(&["admin"]), plan(&[]), "the roles admin includes are not ignored");
     }
 
     #[test]
