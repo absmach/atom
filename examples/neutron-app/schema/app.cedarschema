@@ -1,0 +1,137 @@
+// A marketplace for service businesses: hairdressers, nail studios, repairmen,
+// pet groomers. Business owners describe their business, list services and
+// set when they work. Visitors browse and search, book a free slot on a
+// business's calendar, cancel, and review services.
+//
+// Visitors have no account. The first time they leave their contact info
+// (to book or review) they become a guest: a Human with no password, confirmed
+// by a code or link sent to that contact. The link is the guest's session, so
+// the rules below can tell guests apart.
+
+// The tenant: one marketplace holds every business, so visitors search across
+// all of them. Guests are members; business owners are providers; admins
+// moderate.
+@tenant
+entity Marketplace {
+  @length("1,120") name: String,
+  @includes("member") admin: Role,
+  @includes("member") provider: Role,
+  member: Role,
+};
+
+// Guests and owners: Atom's people, who carry a name and a status.
+entity Human {
+  @length("0,40") phone?: String,
+};
+
+entity Category enum [
+  "hairdresser",
+  "barber",
+  "nails",
+  "beauty",
+  "massage",
+  "pet_grooming",
+  "repair",
+  "mechanic",
+  "cleaning",
+  "other"
+];
+
+// A business and its public page. Hidden from visitors while inactive.
+@indexes("marketplace, category; marketplace, city; marketplace, owner; marketplace, active; name")
+entity Business in [Marketplace] {
+  marketplace: Marketplace,
+  owner: Human,
+  @unique @length("3,60") slug: String,
+  @length("1,120") name: String,
+  category: Category,
+  @length("0,5000") description?: String,
+  @length("0,40") phone?: String,
+  @length("0,254") email?: String,
+  @length("0,240") address?: String,
+  @length("0,80") city?: String,
+  @default("UTC") timezone: String,
+  @default("true") active: Bool,
+};
+
+// What a business offers. `price` in minor units (cents), `duration` in
+// seconds. A service's rating is the average of its reviews.
+@indexes("business, active; marketplace, active; marketplace, category; name")
+entity Service in [Marketplace] {
+  marketplace: Marketplace,
+  business: Business,
+  @length("1,120") name: String,
+  @length("0,2000") description?: String,
+  category: Category,
+  @type("money") price: Long,
+  @type("duration") duration: Long,
+  @default("true") active: Bool,
+};
+
+// When the owner works: one row per interval of a weekday. `weekday` 0 is
+// Monday; `opensAt` and `closesAt` are minutes from midnight in the
+// business's timezone.
+@indexes("business, weekday")
+entity WorkingHours in [Marketplace] {
+  marketplace: Marketplace,
+  business: Business,
+  weekday: Long,
+  opensAt: Long,
+  closesAt: Long,
+};
+
+// Time the owner blocks on the calendar: a break, a day off, a holiday.
+@indexes("business, startsAt")
+entity TimeOff in [Marketplace] {
+  marketplace: Marketplace,
+  business: Business,
+  @type("timestamp") startsAt: Long,
+  @type("timestamp") endsAt: Long,
+  @length("0,240") reason?: String,
+};
+
+entity BookingStatus enum ["confirmed", "completed", "no_show"];
+
+// A slot a guest took on a business's calendar. Everyone sees that the slot
+// is taken; who took it and how to reach them is for the guest and the
+// owner. The contact is copied from what the guest entered when booking.
+// That the slot lies in working hours and overlaps no other booking or time
+// off is checked by the booking endpoint, under a lock on the business.
+@indexes("business, startsAt; marketplace, customer; service")
+entity Booking in [Marketplace] {
+  marketplace: Marketplace,
+  business: Business,
+  service: Service,
+  customer: Human,
+  @type("timestamp") startsAt: Long,
+  @type("timestamp") endsAt: Long,
+  @default("confirmed") status: BookingStatus,
+  @length("1,120") contactName: String,
+  @length("3,254") contactEmail: String,
+  @length("0,40") contactPhone?: String,
+  @length("0,1000") note?: String,
+  @type("timestamp") createdAt: Long,
+};
+
+// A booking is cancelled when it has a cancellation. The guest cancels up to
+// 30 minutes before the start; the owner cancels any time. A cancellation is
+// never undone.
+entity Cancellation in [Marketplace] {
+  marketplace: Marketplace,
+  @unique booking: Booking,
+  cancelledBy: Human,
+  @length("0,500") reason?: String,
+  @type("timestamp") createdAt: Long,
+};
+
+// A visitor's rating (1 to 5) and comment on one service.
+@indexes("service; author")
+entity Review in [Marketplace] {
+  marketplace: Marketplace,
+  service: Service,
+  author: Human,
+  @length("1,80") authorName: String,
+  rating: Long,
+  @length("0,2000") comment?: String,
+  @type("timestamp") createdAt: Long,
+};

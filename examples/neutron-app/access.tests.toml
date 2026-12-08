@@ -1,0 +1,568 @@
+# Concrete cases. Each runs through Cedar, the evaluator and, with --sql,
+# the generated SQL on SQLite; all must agree with `expect`.
+#
+# One marketplace (1). Mia (10) owns Studio Mia, a hairdresser; Ivo (11) owns
+# Paws & Suds, a pet groomer, still closed. Ana (12) and Ben (13) are guests.
+# Sam (14) is an admin. Create cases decide the rule on a fixture record as
+# if it were new.
+
+now = 1700000000
+
+[fixtures]
+Marketplace = [{ id = 1, name = "Services" }]
+Human = [
+  { id = 10, name = "Mia" },
+  { id = 11, name = "Ivo" },
+  { id = 12, name = "Ana", phone = "+381 64 111 2222" },
+  { id = 13, name = "Ben" },
+  { id = 14, name = "Sam" },
+]
+Membership = [
+  { id = 1, marketplace = 1, principal = "human:10", roles = ["provider"] },
+  { id = 2, marketplace = 1, principal = "human:11", roles = ["provider"] },
+  { id = 3, marketplace = 1, principal = "human:12", roles = ["member"] },
+  { id = 4, marketplace = 1, principal = "human:13", roles = ["member"] },
+  { id = 5, marketplace = 1, principal = "human:14", roles = ["admin"] },
+]
+Business = [
+  { id = 1, marketplace = 1, owner = 10, slug = "studio-mia", name = "Studio Mia", category = "hairdresser", city = "Belgrade", timezone = "Europe/Belgrade", active = true },
+  { id = 2, marketplace = 1, owner = 11, slug = "paws-and-suds", name = "Paws & Suds", category = "pet_grooming", timezone = "UTC", active = false },
+]
+Service = [
+  { id = 100, marketplace = 1, business = 1, name = "Haircut", category = "hairdresser", price = 2500, duration = 1800, active = true },
+  { id = 101, marketplace = 1, business = 1, name = "Balayage", category = "hairdresser", price = 12000, duration = 7200, active = false },
+  { id = 102, marketplace = 1, business = 2, name = "Dog bath", category = "pet_grooming", price = 3000, duration = 3600, active = true },
+]
+WorkingHours = [{ id = 1, marketplace = 1, business = 1, weekday = 0, opensAt = 540, closesAt = 1020 }]
+TimeOff = [{ id = 200, marketplace = 1, business = 1, startsAt = 1700100000, endsAt = 1700186400, reason = "Dentist" }]
+Booking = [
+  # Ana, tomorrow.
+  { id = 300, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1700086400, endsAt = 1700088200, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", contactPhone = "+381 64 111 2222", note = "Short on the sides", createdAt = 1699990000 },
+  # Ana, in 20 minutes: too late for her to cancel.
+  { id = 301, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1700001200, endsAt = 1700003000, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000 },
+  # Ben, last week, done.
+  { id = 302, marketplace = 1, business = 1, service = 100, customer = 13, startsAt = 1699400000, endsAt = 1699401800, status = "completed", contactName = "Ben", contactEmail = "ben@mail.test", createdAt = 1699300000 },
+  # Ana, in the past: not a valid new booking.
+  { id = 303, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1699900000, endsAt = 1699901800, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699800000 },
+  # Ana, tomorrow, but for less than the service's duration.
+  { id = 304, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1700090000, endsAt = 1700090600, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000 },
+  # Ben, tomorrow.
+  { id = 306, marketplace = 1, business = 1, service = 100, customer = 13, startsAt = 1700092000, endsAt = 1700093800, status = "confirmed", contactName = "Ben", contactEmail = "ben@mail.test", createdAt = 1699990000 },
+  # Ben, in 20 minutes.
+  { id = 307, marketplace = 1, business = 1, service = 100, customer = 13, startsAt = 1700001200, endsAt = 1700003000, status = "confirmed", contactName = "Ben", contactEmail = "ben@mail.test", createdAt = 1699990000 },
+  # Ana, at the closed business.
+  { id = 305, marketplace = 1, business = 2, service = 102, customer = 12, startsAt = 1700086400, endsAt = 1700090000, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000 },
+]
+Cancellation = [
+  { id = 500, marketplace = 1, booking = 300, cancelledBy = 12, reason = "Sick", createdAt = 1700000000 },
+  { id = 501, marketplace = 1, booking = 301, cancelledBy = 12, createdAt = 1700000000 },
+  { id = 502, marketplace = 1, booking = 307, cancelledBy = 10, reason = "Power cut", createdAt = 1700000000 },
+  { id = 503, marketplace = 1, booking = 306, cancelledBy = 12, createdAt = 1700000000 },
+  { id = 504, marketplace = 1, booking = 302, cancelledBy = 10, createdAt = 1700000000 },
+]
+Review = [
+  { id = 400, marketplace = 1, service = 100, author = 13, authorName = "Ben", rating = 5, comment = "Best cut in town", createdAt = 1699500000 },
+  { id = 401, marketplace = 1, service = 100, author = 13, authorName = "Ben", rating = 6, createdAt = 1699500000 },
+  { id = 402, marketplace = 1, service = 100, author = 10, authorName = "Mia", rating = 5, createdAt = 1699500000 },
+]
+
+# Browsing
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Business"
+id = 1
+action = "read"
+expect = true
+why = "guests see active businesses"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Business"
+id = 2
+action = "read"
+expect = false
+why = "guests never see a business that is not open yet"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Business"
+id = 2
+action = "read"
+expect = true
+why = "the owner sees their own inactive business"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Service"
+id = 100
+action = "read"
+expect = true
+why = "guests see active services"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Service"
+id = 101
+action = "read"
+expect = false
+why = "guests never see inactive services"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Service"
+id = 102
+action = "read"
+expect = false
+why = "guests never see services of an inactive business"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Service"
+id = 101
+action = "read"
+expect = true
+why = "the owner sees their inactive services"
+
+# Owners
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Business"
+id = 1
+action = "create"
+expect = true
+why = "providers open a business for themselves"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Business"
+id = 1
+action = "create"
+expect = false
+why = "guests never open a business"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Business"
+id = 2
+action = "create"
+expect = false
+why = "providers never open a business in someone else's name"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Business"
+id = 1
+action = "update"
+expect = true
+why = "the owner edits their business"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Business"
+id = 1
+action = "update"
+field = "owner"
+expect = false
+why = "a business is never handed over"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Business"
+id = 1
+action = "update"
+expect = false
+why = "providers never edit another's business"
+
+[[case]]
+caller = "human:14"
+tenant = 1
+model = "Business"
+id = 1
+action = "delete"
+expect = true
+why = "admins take a business down"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Service"
+id = 100
+action = "update"
+expect = true
+why = "the owner manages their services"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Service"
+id = 100
+action = "update"
+field = "business"
+expect = false
+why = "a service never moves to another business"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Service"
+id = 100
+action = "create"
+expect = false
+why = "providers never add services to another's business"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Service"
+id = 100
+action = "update"
+expect = false
+why = "guests never edit services"
+
+# Calendar
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "WorkingHours"
+id = 1
+action = "read"
+expect = true
+why = "guests see when the owner works"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "WorkingHours"
+id = 1
+action = "update"
+expect = false
+why = "guests never change working hours"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "WorkingHours"
+id = 1
+action = "update"
+expect = true
+why = "the owner sets working hours"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "TimeOff"
+id = 200
+action = "read"
+expect = true
+why = "guests see blocked time"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "TimeOff"
+id = 200
+action = "read"
+field = "reason"
+expect = false
+why = "guests never see why time is blocked"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "TimeOff"
+id = 200
+action = "read"
+field = "reason"
+expect = true
+why = "the owner sees why time is blocked"
+
+# Booking
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Booking"
+id = 300
+action = "read"
+expect = true
+why = "everyone sees the slot is taken"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Booking"
+id = 300
+action = "read"
+field = "contactEmail"
+expect = false
+why = "guests never see another guest's contact"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Booking"
+id = 300
+action = "read"
+field = "customer"
+expect = false
+why = "guests never see who took another slot"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 300
+action = "read"
+field = "contactPhone"
+expect = true
+why = "the guest sees their own contact"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Booking"
+id = 300
+action = "read"
+field = "contactPhone"
+expect = true
+why = "the owner sees how to reach the guest"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 300
+action = "create"
+expect = true
+why = "a guest books a future slot for themselves"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Booking"
+id = 300
+action = "create"
+expect = false
+why = "a guest never books in someone else's name"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 303
+action = "create"
+expect = false
+why = "nobody books in the past"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 304
+action = "create"
+expect = false
+why = "a booking lasts exactly the service's duration"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 305
+action = "create"
+expect = false
+why = "nobody books at an inactive business"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 300
+action = "update"
+expect = false
+why = "guests never move or change a booking"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Booking"
+id = 300
+action = "update"
+field = "status"
+expect = true
+why = "the owner marks bookings completed or no-show"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Booking"
+id = 300
+action = "update"
+field = "customer"
+expect = false
+why = "a booking never changes hands"
+
+# Cancelling
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Cancellation"
+id = 500
+action = "create"
+expect = true
+why = "a guest cancels their booking more than 30 minutes ahead"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Cancellation"
+id = 501
+action = "create"
+expect = false
+why = "a guest never cancels within 30 minutes of the start"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Cancellation"
+id = 502
+action = "create"
+expect = true
+why = "the owner cancels any time"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Cancellation"
+id = 503
+action = "create"
+expect = false
+why = "a guest never cancels another guest's booking"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Cancellation"
+id = 504
+action = "create"
+expect = false
+why = "a completed booking is never cancelled"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Cancellation"
+id = 500
+action = "read"
+field = "reason"
+expect = false
+why = "guests never see why another guest cancelled"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Cancellation"
+id = 500
+action = "delete"
+expect = false
+why = "a cancellation is never undone"
+
+# Reviews
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Review"
+id = 400
+action = "read"
+expect = true
+why = "everyone reads reviews"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Review"
+id = 400
+action = "create"
+expect = true
+why = "a guest rates a service"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Review"
+id = 400
+action = "create"
+expect = false
+why = "nobody reviews in someone else's name"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Review"
+id = 401
+action = "create"
+expect = false
+why = "ratings are 1 to 5"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Review"
+id = 402
+action = "create"
+expect = false
+why = "owners never review their own services"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Review"
+id = 400
+action = "update"
+expect = false
+why = "nobody edits another's review"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Review"
+id = 400
+action = "delete"
+expect = false
+why = "owners never delete a guest's review"
+
+[[case]]
+caller = "human:14"
+tenant = 1
+model = "Review"
+id = 400
+action = "delete"
+expect = true
+why = "admins remove abusive reviews"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Review"
+id = 400
+action = "update"
+field = "author"
+expect = false
+why = "a review never changes author"

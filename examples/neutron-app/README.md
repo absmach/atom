@@ -4,6 +4,29 @@ A Neutron project to try an app on Atom: its models and who may do what with
 them, written in Cedar. Neutron compiles it into the tables and the SQL Atom
 runs.
 
+## The app
+
+A marketplace for service businesses: hairdressers, nail studios, repairmen,
+pet groomers. One `Marketplace` tenant holds every business, so visitors
+search across all of them.
+
+- **Providers** (business owners) open a business, list services (name,
+  description, category, price, duration) and set their calendar: weekly
+  `WorkingHours` and `TimeOff`.
+- **Guests** browse and search businesses and services by name and category,
+  book a free slot, cancel it up to 30 minutes before it starts, and rate and
+  review services. A visitor needs no account: the first time they leave
+  their contact info they become a guest (a `Human` with no password,
+  confirmed by a code or link sent to that contact, holding the `member`
+  role).
+- **Admins** take down businesses and abusive reviews.
+
+Left to the endpoints, not the policies: that a booking falls in working
+hours and overlaps no other booking or time off; a service's rating, the
+average of its reviews. A booking is cancelled when it has a `Cancellation`;
+update rules cannot yet see the value being written (`new.`), so cancelling
+is a record of its own, whose create rule holds the 30-minute limit.
+
 ## Layout
 
 ```text
@@ -24,12 +47,24 @@ make run PROJECT=../atom/examples/neutron-app
 
 ## On Atom
 
-Atom brings its own models, which an app's models can reference: `Tenant`
-(Atom's tenants, with the roles `admin` and `member`), and the callers `Human`
-and `Device`. They are in `crates/atom-app/project/`.
+`neutron.toml` says the project is for Atom, so Studio and the CLI compile it
+with Atom's built-in models: the callers `Human` (people) and `Device`, which
+the project extends, and a `Membership` its test fixtures name. The `@tenant`
+model is Atom's own `tenants`, and the roles it declares are the ones Atom
+keeps on a membership.
+
+Run Atom with this app:
+
+```bash
+ATOM_APP_DIR=examples/neutron-app cargo run
+```
+
+Atom installs the app's tables at startup and serves its models at
+`POST /app/list`.
 
 Not yet:
 
-- Studio compiles for Neutron's own runtime, whose built-in `User` and
-  `Device` differ from Atom's; it does not compile for Atom yet.
-- Atom does not load this folder yet. It runs only its own project.
+- `neutron test --sql` and Studio's SQL checks need stand-ins for Atom's own
+  tables; the evaluator and the proofs work.
+- Atom only lists records; creating, updating and deleting come next.
+- Signing in without a password (the guests above) is not an Atom flow yet.
