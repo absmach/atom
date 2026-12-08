@@ -1,0 +1,586 @@
+{
+  "dialect": "sqlite",
+  "tables": [
+    {
+      "name": "principals",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ('device', 'human'))"
+        ]
+      ],
+      "constraints": [
+        "UNIQUE (id, \"kind\")"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "tenants",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL CHECK (length(\"name\") BETWEEN 1 AND 120)"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'frozen', 'deleted'))"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "UNIQUE (\"alias\")"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "human",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'human' CHECK (\"kind\" = 'human')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "phone",
+          "\"phone\" TEXT CHECK (length(\"phone\") BETWEEN 0 AND 40)"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id)",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "device",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'device' CHECK (\"kind\" = 'device')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id)",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "tenant_memberships",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB NOT NULL"
+        ],
+        [
+          "principal_kind",
+          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('device', 'human'))"
+        ],
+        [
+          "principal_id",
+          "\"principal_id\" BLOB NOT NULL"
+        ],
+        [
+          "roles",
+          "\"roles\" TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(\"roles\"))"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'invited', 'suspended', 'left'))"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"principal_id\", \"principal_kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", \"principal_id\")",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "business",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "active",
+          "\"active\" INTEGER NOT NULL DEFAULT 1"
+        ],
+        [
+          "address",
+          "\"address\" TEXT CHECK (length(\"address\") BETWEEN 0 AND 240)"
+        ],
+        [
+          "category",
+          "\"category\" TEXT NOT NULL CHECK (\"category\" IN ('hairdresser', 'barber', 'nails', 'beauty', 'massage', 'pet_grooming', 'repair', 'mechanic', 'cleaning', 'other'))"
+        ],
+        [
+          "city",
+          "\"city\" TEXT CHECK (length(\"city\") BETWEEN 0 AND 80)"
+        ],
+        [
+          "description",
+          "\"description\" TEXT CHECK (length(\"description\") BETWEEN 0 AND 5000)"
+        ],
+        [
+          "email",
+          "\"email\" TEXT CHECK (length(\"email\") BETWEEN 0 AND 254)"
+        ],
+        [
+          "marketplace_id",
+          "\"marketplace_id\" BLOB NOT NULL"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL CHECK (length(\"name\") BETWEEN 1 AND 120)"
+        ],
+        [
+          "owner_id",
+          "\"owner_id\" BLOB NOT NULL"
+        ],
+        [
+          "phone",
+          "\"phone\" TEXT CHECK (length(\"phone\") BETWEEN 0 AND 40)"
+        ],
+        [
+          "slug",
+          "\"slug\" TEXT NOT NULL CHECK (length(\"slug\") BETWEEN 3 AND 60)"
+        ],
+        [
+          "timezone",
+          "\"timezone\" TEXT NOT NULL DEFAULT 'UTC'"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"owner_id\") REFERENCES \"human\" (id)",
+        "UNIQUE (\"marketplace_id\", \"slug\")",
+        "UNIQUE (\"marketplace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "business_ix0",
+          "CREATE INDEX \"business_ix0\" ON \"business\" (\"marketplace_id\", \"category\");"
+        ],
+        [
+          "business_ix1",
+          "CREATE INDEX \"business_ix1\" ON \"business\" (\"marketplace_id\", \"city\");"
+        ],
+        [
+          "business_ix2",
+          "CREATE INDEX \"business_ix2\" ON \"business\" (\"marketplace_id\", \"owner_id\");"
+        ],
+        [
+          "business_ix3",
+          "CREATE INDEX \"business_ix3\" ON \"business\" (\"marketplace_id\", \"active\");"
+        ],
+        [
+          "business_ix4",
+          "CREATE INDEX \"business_ix4\" ON \"business\" (\"name\");"
+        ]
+      ]
+    },
+    {
+      "name": "service",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "active",
+          "\"active\" INTEGER NOT NULL DEFAULT 1"
+        ],
+        [
+          "business_id",
+          "\"business_id\" BLOB NOT NULL"
+        ],
+        [
+          "category",
+          "\"category\" TEXT NOT NULL CHECK (\"category\" IN ('hairdresser', 'barber', 'nails', 'beauty', 'massage', 'pet_grooming', 'repair', 'mechanic', 'cleaning', 'other'))"
+        ],
+        [
+          "description",
+          "\"description\" TEXT CHECK (length(\"description\") BETWEEN 0 AND 2000)"
+        ],
+        [
+          "duration",
+          "\"duration\" INTEGER NOT NULL"
+        ],
+        [
+          "marketplace_id",
+          "\"marketplace_id\" BLOB NOT NULL"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL CHECK (length(\"name\") BETWEEN 1 AND 120)"
+        ],
+        [
+          "price",
+          "\"price\" INTEGER NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "UNIQUE (\"marketplace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "service_ix0",
+          "CREATE INDEX \"service_ix0\" ON \"service\" (\"business_id\", \"active\");"
+        ],
+        [
+          "service_ix1",
+          "CREATE INDEX \"service_ix1\" ON \"service\" (\"marketplace_id\", \"active\");"
+        ],
+        [
+          "service_ix2",
+          "CREATE INDEX \"service_ix2\" ON \"service\" (\"marketplace_id\", \"category\");"
+        ],
+        [
+          "service_ix3",
+          "CREATE INDEX \"service_ix3\" ON \"service\" (\"name\");"
+        ]
+      ]
+    },
+    {
+      "name": "time_off",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "business_id",
+          "\"business_id\" BLOB NOT NULL"
+        ],
+        [
+          "ends_at",
+          "\"ends_at\" INTEGER NOT NULL"
+        ],
+        [
+          "marketplace_id",
+          "\"marketplace_id\" BLOB NOT NULL"
+        ],
+        [
+          "reason",
+          "\"reason\" TEXT CHECK (length(\"reason\") BETWEEN 0 AND 240)"
+        ],
+        [
+          "starts_at",
+          "\"starts_at\" INTEGER NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "UNIQUE (\"marketplace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "time_off_ix0",
+          "CREATE INDEX \"time_off_ix0\" ON \"time_off\" (\"business_id\", \"starts_at\");"
+        ]
+      ]
+    },
+    {
+      "name": "working_hours",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "business_id",
+          "\"business_id\" BLOB NOT NULL"
+        ],
+        [
+          "closes_at",
+          "\"closes_at\" INTEGER NOT NULL"
+        ],
+        [
+          "marketplace_id",
+          "\"marketplace_id\" BLOB NOT NULL"
+        ],
+        [
+          "opens_at",
+          "\"opens_at\" INTEGER NOT NULL"
+        ],
+        [
+          "weekday",
+          "\"weekday\" INTEGER NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "UNIQUE (\"marketplace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "working_hours_ix0",
+          "CREATE INDEX \"working_hours_ix0\" ON \"working_hours\" (\"business_id\", \"weekday\");"
+        ]
+      ]
+    },
+    {
+      "name": "booking",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "business_id",
+          "\"business_id\" BLOB NOT NULL"
+        ],
+        [
+          "contact_email",
+          "\"contact_email\" TEXT NOT NULL CHECK (length(\"contact_email\") BETWEEN 3 AND 254)"
+        ],
+        [
+          "contact_name",
+          "\"contact_name\" TEXT NOT NULL CHECK (length(\"contact_name\") BETWEEN 1 AND 120)"
+        ],
+        [
+          "contact_phone",
+          "\"contact_phone\" TEXT CHECK (length(\"contact_phone\") BETWEEN 0 AND 40)"
+        ],
+        [
+          "created_at",
+          "\"created_at\" INTEGER NOT NULL"
+        ],
+        [
+          "customer_id",
+          "\"customer_id\" BLOB NOT NULL"
+        ],
+        [
+          "ends_at",
+          "\"ends_at\" INTEGER NOT NULL"
+        ],
+        [
+          "marketplace_id",
+          "\"marketplace_id\" BLOB NOT NULL"
+        ],
+        [
+          "note",
+          "\"note\" TEXT CHECK (length(\"note\") BETWEEN 0 AND 1000)"
+        ],
+        [
+          "service_id",
+          "\"service_id\" BLOB NOT NULL"
+        ],
+        [
+          "starts_at",
+          "\"starts_at\" INTEGER NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'confirmed' CHECK (\"status\" IN ('confirmed', 'completed', 'no_show'))"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
+        "FOREIGN KEY (\"customer_id\") REFERENCES \"human\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"marketplace_id\", \"service_id\") REFERENCES \"service\" (\"marketplace_id\", id)",
+        "UNIQUE (\"marketplace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "booking_ix0",
+          "CREATE INDEX \"booking_ix0\" ON \"booking\" (\"business_id\", \"starts_at\");"
+        ],
+        [
+          "booking_ix1",
+          "CREATE INDEX \"booking_ix1\" ON \"booking\" (\"marketplace_id\", \"customer_id\");"
+        ],
+        [
+          "booking_ix2",
+          "CREATE INDEX \"booking_ix2\" ON \"booking\" (\"service_id\");"
+        ]
+      ]
+    },
+    {
+      "name": "cancellation",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "booking_id",
+          "\"booking_id\" BLOB NOT NULL"
+        ],
+        [
+          "cancelled_by_id",
+          "\"cancelled_by_id\" BLOB NOT NULL"
+        ],
+        [
+          "created_at",
+          "\"created_at\" INTEGER NOT NULL"
+        ],
+        [
+          "marketplace_id",
+          "\"marketplace_id\" BLOB NOT NULL"
+        ],
+        [
+          "reason",
+          "\"reason\" TEXT CHECK (length(\"reason\") BETWEEN 0 AND 500)"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"marketplace_id\", \"booking_id\") REFERENCES \"booking\" (\"marketplace_id\", id)",
+        "UNIQUE (\"marketplace_id\", \"booking_id\")",
+        "FOREIGN KEY (\"cancelled_by_id\") REFERENCES \"human\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "UNIQUE (\"marketplace_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "review",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "author_id",
+          "\"author_id\" BLOB NOT NULL"
+        ],
+        [
+          "author_name",
+          "\"author_name\" TEXT NOT NULL CHECK (length(\"author_name\") BETWEEN 1 AND 80)"
+        ],
+        [
+          "comment",
+          "\"comment\" TEXT CHECK (length(\"comment\") BETWEEN 0 AND 2000)"
+        ],
+        [
+          "created_at",
+          "\"created_at\" INTEGER NOT NULL"
+        ],
+        [
+          "marketplace_id",
+          "\"marketplace_id\" BLOB NOT NULL"
+        ],
+        [
+          "rating",
+          "\"rating\" INTEGER NOT NULL"
+        ],
+        [
+          "service_id",
+          "\"service_id\" BLOB NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"author_id\") REFERENCES \"human\" (id)",
+        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"marketplace_id\", \"service_id\") REFERENCES \"service\" (\"marketplace_id\", id)",
+        "UNIQUE (\"marketplace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "review_ix0",
+          "CREATE INDEX \"review_ix0\" ON \"review\" (\"service_id\");"
+        ],
+        [
+          "review_ix1",
+          "CREATE INDEX \"review_ix1\" ON \"review\" (\"author_id\");"
+        ]
+      ]
+    }
+  ],
+  "files": {
+    "0001_init.sql": "732e11ffa4ff6f9f"
+  },
+  "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t;\n"
+}

@@ -18,6 +18,7 @@ md-5 = { workspace = true }
 metrics = { workspace = true, optional = true }
 metrics-exporter-prometheus = { workspace = true, optional = true }
 rand = { workspace = true }
+regex = { workspace = true }
 ring = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }

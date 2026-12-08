@@ -112,6 +112,12 @@ const FUNCTIONS: &[Spec] = &[
         func: f_repeat,
     },
     Spec {
+        name: "regexp",
+        args: 2,
+        deterministic: true,
+        func: f_regexp,
+    },
+    Spec {
         name: "atom_uuid",
         args: 1,
         deterministic: true,
@@ -483,6 +489,19 @@ fn f_repeat(args: &[Arg<'_>]) -> Result<Ret, String> {
     }
 }
 
+/// `regexp(pattern, text)`, which `text REGEXP pattern` calls: the tables
+/// Neutron generates check `@pattern` fields with it. NULL text matches, as a
+/// CHECK on NULL does.
+fn f_regexp(args: &[Arg<'_>]) -> Result<Ret, String> {
+    match (args[0], args[1]) {
+        (Arg::Text(pattern), Arg::Text(text)) => {
+            let re = regex::Regex::new(pattern).map_err(|e| e.to_string())?;
+            Ok(Ret::Int(i64::from(re.is_match(text))))
+        }
+        _ => Ok(Ret::Null),
+    }
+}
+
 /// `timestamp ± interval`, with the interval given as seconds.
 fn f_ts_add(args: &[Arg<'_>]) -> Result<Ret, String> {
     let Arg::Text(ts) = args[0] else {
@@ -774,6 +793,18 @@ mod tests {
         let db = sqlite::connect("sqlite::memory:", &cfg).await.unwrap();
         let row = sqlx::query(sql).fetch_one(&db.pool).await.unwrap();
         row.try_get::<Option<String>, _>(0).unwrap()
+    }
+
+    #[tokio::test]
+    async fn regexp_checks_patterns() {
+        let yes = scalar("SELECT CAST('studio-mia' REGEXP '^[a-z-]+$' AS TEXT)").await;
+        assert_eq!(yes.as_deref(), Some("1"));
+        let no = scalar("SELECT CAST('Studio Mia' REGEXP '^[a-z-]+$' AS TEXT)").await;
+        assert_eq!(no.as_deref(), Some("0"));
+        assert_eq!(
+            scalar("SELECT CAST(NULL REGEXP '^[a-z-]+$' AS TEXT)").await,
+            None
+        );
     }
 
     #[test]

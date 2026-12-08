@@ -8,8 +8,9 @@
 //! checked.
 
 mod postgres;
+mod sqlite;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use atom_core::db::{Database, DatabaseKind};
 use neutron_core::contract::{self, AccessContext, Plan};
@@ -30,10 +31,23 @@ const ATOM_PROJECT: [(&str, &str); 2] = [
     ),
 ];
 
+/// The default app's data-model migrations, as `neutron migrate` wrote them
+/// into `project/migrations/`. A test keeps this list in step with the files.
+const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 1] = [(
+    "0001_init.sql",
+    include_str!("../project/migrations/postgres/0001_init.sql"),
+)];
+const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 1] = [(
+    "0001_init.sql",
+    include_str!("../project/migrations/sqlite/0001_init.sql"),
+)];
+
 /// A compiled Neutron project.
 #[derive(Clone, Debug)]
 pub struct App {
     schema: Schema,
+    /// The project's folder; `None` for Atom's default app.
+    dir: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -73,6 +87,14 @@ pub enum ListError {
 }
 
 #[derive(Debug, thiserror::Error)]
+pub enum MigrateError {
+    #[error("read the app's migrations: {0}")]
+    Read(#[from] std::io::Error),
+    #[error("apply the app's migrations: {0}")]
+    Database(#[from] sqlx::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
 pub enum InstallError {
     #[error("Neutron apps run on PostgreSQL only, for now")]
     Unsupported,
@@ -98,16 +120,19 @@ impl App {
                 text: (*text).into(),
             })
             .collect::<Vec<_>>();
-        Self::compile(&sources)
+        Self::compile(&sources, None)
     }
 
     /// Compile the project in `dir` (its `schema/` folder of Cedar schema and
     /// policies) for Atom.
     pub fn load(dir: &Path) -> Result<Self, LoadError> {
-        Self::compile(&neutron_core::project::read_sources(dir)?)
+        Self::compile(
+            &neutron_core::project::read_sources(dir)?,
+            Some(dir.to_path_buf()),
+        )
     }
 
-    fn compile(sources: &[Source]) -> Result<Self, LoadError> {
+    fn compile(sources: &[Source], dir: Option<PathBuf>) -> Result<Self, LoadError> {
         if !sources.iter().any(|s| s.name.ends_with(".cedarschema")) {
             return Err(LoadError::Invalid(vec![Diagnostic::new(
                 "N0003",
@@ -116,9 +141,35 @@ impl App {
         }
         let compiled = neutron_core::compile_for(sources, Runtime::Atom);
         match compiled.schema {
-            Some(schema) => Ok(Self { schema }),
+            Some(schema) => Ok(Self { schema, dir }),
             None => Err(LoadError::Invalid(compiled.diagnostics)),
         }
+    }
+
+    /// The project's data-model migrations for `db`, in order: the files
+    /// `neutron migrate` wrote into its `migrations/<database>/` folder.
+    pub fn migrations(&self, db: DatabaseKind) -> std::io::Result<Vec<(String, String)>> {
+        let Some(dir) = &self.dir else {
+            let built_in: &[(&str, &str)] = match db {
+                DatabaseKind::Postgres => &ATOM_MIGRATIONS_POSTGRES,
+                DatabaseKind::Sqlite => &ATOM_MIGRATIONS_SQLITE,
+            };
+            return Ok(built_in
+                .iter()
+                .map(|(n, s)| (n.to_string(), s.to_string()))
+                .collect());
+        };
+        migration_files(&dir.join("migrations").join(folder(db)))
+    }
+
+    /// Apply the project's data-model migrations not applied yet. Returns the
+    /// names of those applied.
+    pub async fn migrate(&self, db: &Database) -> Result<Vec<String>, MigrateError> {
+        let migrations = self.migrations(db.kind())?;
+        Ok(match db {
+            Database::Postgres(pool) => postgres::migrate(pool, &migrations).await?,
+            Database::Sqlite(lite) => sqlite::migrate(&lite.pool, &migrations).await?,
+        })
     }
 
     /// Install the project on Atom's database at startup, after Atom's own
@@ -206,6 +257,30 @@ impl App {
     }
 }
 
+fn folder(db: DatabaseKind) -> &'static str {
+    match db {
+        DatabaseKind::Postgres => "postgres",
+        DatabaseKind::Sqlite => "sqlite",
+    }
+}
+
+/// The `.sql` files of a migrations folder, by name; none when it is missing.
+fn migration_files(dir: &Path) -> std::io::Result<Vec<(String, String)>> {
+    let mut names: Vec<String> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.ends_with(".sql"))
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| Ok((n.clone(), std::fs::read_to_string(dir.join(&n))?)))
+        .collect()
+}
+
 /// Neutron's SQL dialect for the database Atom runs on.
 pub fn dialect(db: DatabaseKind) -> Dialect {
     match db {
@@ -274,8 +349,31 @@ mod tests {
             ddl.contains(r#"REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#),
             "{ddl}"
         );
-        assert!(!ddl.contains(r#"CREATE TABLE "tenants""#), "{ddl}");
+        assert!(
+            ddl.contains(r#"CREATE TABLE "principals""#)
+                && ddl.contains(r#"CREATE TABLE "tenants""#),
+            "{ddl}"
+        );
         assert!(ddl.contains(r#"CREATE VIEW "principal_info""#), "{ddl}");
+    }
+
+    #[test]
+    fn the_built_in_migrations_are_the_default_apps_files() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("project/migrations");
+        for (db, built_in) in [
+            ("postgres", &ATOM_MIGRATIONS_POSTGRES[..]),
+            ("sqlite", &ATOM_MIGRATIONS_SQLITE[..]),
+        ] {
+            let files = migration_files(&dir.join(db)).unwrap();
+            let built_in: Vec<(String, String)> = built_in
+                .iter()
+                .map(|(n, s)| (n.to_string(), s.to_string()))
+                .collect();
+            assert_eq!(
+                files, built_in,
+                "list every file of project/migrations/{db} in lib.rs"
+            );
+        }
     }
 
     #[test]

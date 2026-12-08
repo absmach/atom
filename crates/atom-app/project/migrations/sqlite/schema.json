@@ -1,0 +1,185 @@
+{
+  "dialect": "sqlite",
+  "tables": [
+    {
+      "name": "principals",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ('device', 'human'))"
+        ]
+      ],
+      "constraints": [
+        "UNIQUE (id, \"kind\")"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "tenants",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'frozen', 'deleted'))"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "UNIQUE (\"alias\")"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "human",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'human' CHECK (\"kind\" = 'human')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id)",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "device",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'device' CHECK (\"kind\" = 'device')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id)",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "tenant_memberships",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB NOT NULL"
+        ],
+        [
+          "principal_kind",
+          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('device', 'human'))"
+        ],
+        [
+          "principal_id",
+          "\"principal_id\" BLOB NOT NULL"
+        ],
+        [
+          "roles",
+          "\"roles\" TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(\"roles\"))"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'invited', 'suspended', 'left'))"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id)",
+        "FOREIGN KEY (\"principal_id\", \"principal_kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", \"principal_id\")",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    }
+  ],
+  "files": {
+    "0001_init.sql": "f671a46736a09337"
+  },
+  "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t;\n"
+}

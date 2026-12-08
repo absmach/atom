@@ -604,6 +604,7 @@ dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
  "rand 0.8.6",
+ "regex",
  "ring",
  "schemars 1.2.1",
  "serde",
