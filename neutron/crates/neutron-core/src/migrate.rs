@@ -23,6 +23,9 @@ pub struct Snapshot {
     pub tables: Vec<Table>,
     /// Each migration file and the checksum of the text Neutron wrote.
     pub files: BTreeMap<String, String>,
+    /// On Atom, the `principal_info` view as of the last migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal_view: Option<String>,
 }
 
 impl Snapshot {
@@ -31,6 +34,7 @@ impl Snapshot {
             dialect,
             tables: Vec::new(),
             files: BTreeMap::new(),
+            principal_view: None,
         }
     }
 }

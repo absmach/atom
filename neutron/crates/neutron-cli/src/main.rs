@@ -476,22 +476,18 @@ fn run(cli: Cli) -> Result<bool> {
             let m = migrations::load(&dir, schema, d)?;
             if check && json {
                 println!("{}", serde_json::to_string_pretty(&m)?);
-                return Ok(m.pending.is_empty());
+                return Ok(m.up_to_date());
             }
             for f in m.files.iter().filter(|f| f.edited) {
                 println!("changed by hand: {}/{}", m.dir, f.name);
             }
             if check {
-                if m.pending.is_empty() {
+                if m.up_to_date() {
                     println!("{}: up to date ({} files)", m.dir, m.files.len());
                 } else {
-                    println!(
-                        "{} change(s) not in a migration yet:\n\n{}",
-                        m.pending.len(),
-                        neutron_core::migrate::render("pending", &m.pending)
-                    );
+                    println!("changes not in a migration yet:\n\n{}", m.render("pending"));
                 }
-                return Ok(m.pending.is_empty());
+                return Ok(m.up_to_date());
             }
             let dir_name = m.dir.clone();
             match m.write(&dir, schema, &name)? {

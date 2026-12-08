@@ -25,6 +25,10 @@ pub struct Migrations {
     pub files: Vec<File>,
     /// What the next migration would contain.
     pub pending: Vec<Change>,
+    /// On Atom, the `principal_info` view when it changed since the last
+    /// migration (`Some(None)`: it is gone).
+    #[serde(skip)]
+    view_change: Option<Option<String>>,
     #[serde(skip)]
     snapshot: Snapshot,
 }
@@ -60,16 +64,44 @@ pub fn load(root: &Path, schema: &Schema, d: Dialect) -> Result<Migrations> {
         }
     }
     let pending = migrate::diff(&snapshot.tables, &sql::tables(schema, d), d);
+    let view = sql::principal_view(schema, d);
+    let view_change = (view != snapshot.principal_view).then_some(view);
     Ok(Migrations {
         dialect: d,
         dir: folder(d).into(),
         files,
         pending,
+        view_change,
         snapshot,
     })
 }
 
 impl Migrations {
+    /// Nothing waits for a migration.
+    pub fn up_to_date(&self) -> bool {
+        self.pending.is_empty() && self.view_change.is_none()
+    }
+
+    /// The pending changes as SQL, the view included: it is dropped first and
+    /// made again last, so that table changes never trip over it.
+    pub fn render(&self, title: &str) -> String {
+        let mut text = migrate::render(title, &self.pending);
+        if let Some(view) = &self.view_change {
+            let drop = "DROP VIEW IF EXISTS \"principal_info\";\n\n";
+            match text.find("\n\n") {
+                Some(i) => text.insert_str(i + 2, drop),
+                None => text.push_str(drop),
+            }
+            if let Some(v) = view {
+                if !text.ends_with("\n\n") {
+                    text.push('\n');
+                }
+                text.push_str(v);
+            }
+        }
+        text
+    }
+
     /// The tables as the migration files create them, if there are any.
     pub fn ddl(&self) -> Option<String> {
         if self.files.is_empty() {
@@ -87,7 +119,7 @@ impl Migrations {
     /// Write the pending changes as the next migration. `None` when there
     /// is nothing to write.
     pub fn write(mut self, root: &Path, schema: &Schema, name: &str) -> Result<Option<String>> {
-        if self.pending.is_empty() {
+        if self.up_to_date() {
             return Ok(None);
         }
         let first = self.files.is_empty();
@@ -100,11 +132,12 @@ impl Migrations {
             },
         );
         let title = file.trim_end_matches(".sql");
-        let text = migrate::render(title, &self.pending);
+        let text = self.render(title);
         let dir = root.join(folder(self.dialect));
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join(&file), &text)?;
         self.snapshot.tables = sql::tables(schema, self.dialect);
+        self.snapshot.principal_view = sql::principal_view(schema, self.dialect);
         self.snapshot
             .files
             .insert(file.clone(), migrate::checksum(&text));
@@ -127,4 +160,40 @@ pub fn tables_sql(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, S
         ),
         None => (sql::ddl(schema, d), "generated tables".into()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(dir: &Path, extra: &str) -> Schema {
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        std::fs::write(dir.join("neutron.toml"), "runtime = \"atom\"\n").unwrap();
+        std::fs::write(
+            dir.join("schema/app.cedarschema"),
+            format!("@tenant entity Shop {{ name: String, member: Role }};\n{extra}"),
+        )
+        .unwrap();
+        neutron_core::project::load(dir).unwrap().schema.unwrap()
+    }
+
+    #[test]
+    fn on_atom_the_view_of_callers_follows_the_principal_models() {
+        let dir = std::env::temp_dir().join(format!("neutron-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = project(&dir, "");
+        let first = load(&dir, &s, Dialect::Postgres).unwrap().write(&dir, &s, "").unwrap().unwrap();
+        let text = std::fs::read_to_string(dir.join(first)).unwrap();
+        assert!(text.contains("CREATE VIEW \"principal_info\""), "{text}");
+        assert!(load(&dir, &s, Dialect::Postgres).unwrap().up_to_date());
+
+        let s = project(&dir, "@principal entity Sensor in [Shop] { serial: String };\n");
+        let second = load(&dir, &s, Dialect::Postgres).unwrap().write(&dir, &s, "sensors").unwrap().unwrap();
+        let text = std::fs::read_to_string(dir.join(second)).unwrap();
+        let drop = text.find("DROP VIEW IF EXISTS \"principal_info\"").expect("dropped first");
+        let table = text.find("CREATE TABLE \"sensor\"").expect("the new table");
+        let view = text.find("CREATE VIEW \"principal_info\"").expect("made again");
+        assert!(drop < table && table < view, "{text}");
+        assert!(text[view..].contains("FROM \"sensor\" t"), "{text}");
+    }
 }
