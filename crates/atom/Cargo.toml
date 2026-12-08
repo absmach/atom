@@ -10,6 +10,7 @@ name = "atom"
 path = "src/main.rs"
 
 [dependencies]
+atom-proto = { workspace = true }
 axum = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
@@ -96,9 +97,6 @@ storage-object-store = ["dep:object_store", "object_store/fs"]
 storage-s3 = ["storage-object-store", "object_store/aws"]
 storage-gcs = ["storage-object-store", "object_store/gcp"]
 storage-azure = ["storage-object-store", "object_store/azure"]
-
-[build-dependencies]
-tonic-build = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }

@@ -10,9 +10,12 @@ RUN --mount=type=cache,target=/etc/apk/cache,sharing=locked \
 ARG CARGO_BUILD_JOBS=2
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} CARGO_INCREMENTAL=0
 WORKDIR /app
-# Build the dependencies alone first: only the manifests and an empty main,
-# so this layer stays cached until a manifest changes.
+# Build the dependencies alone first: the manifests, an empty main, and the
+# generated gRPC bindings (atom-proto and its protos, which rarely change), so
+# this layer stays cached until one of them does.
 COPY Cargo.toml Cargo.lock ./
+COPY proto proto
+COPY crates/atom-proto crates/atom-proto
 COPY crates/atom/Cargo.toml crates/atom/
 RUN mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs
 

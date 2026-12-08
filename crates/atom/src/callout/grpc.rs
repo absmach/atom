@@ -12,17 +12,9 @@ use tonic::transport::{Channel, ClientTlsConfig, Endpoint, Identity};
 use super::config::{EndpointConfig, GrpcTransportConfig, TlsConfig, TransportConfig};
 use super::envelope::{CalloutRequest, CalloutResponse, Decision};
 
-// Generated code from proto/atom/v1/callout.proto — client only.
-// The include! path is picked by tonic-build (package = atom.v1). callout.proto
-// shares the atom.v1 package with atom.proto, so both generate into the same
-// module; we re-include here so this file has a local `proto` for the callout
-// types without depending on src/grpc.rs's module layout.
-// Tonic generates server trait signatures too; they use the required, large
-// `tonic::Status` error type even though this module only uses the client.
-#[allow(clippy::result_large_err)]
-pub mod proto {
-    tonic::include_proto!("atom.v1");
-}
+// Generated from proto/atom/v1/callout.proto by the atom-proto crate. It
+// shares the atom.v1 package with atom.proto; this module uses the client.
+pub use atom_proto::atom::v1 as proto;
 
 use proto::callout_service_client::CalloutServiceClient;
 use proto::{

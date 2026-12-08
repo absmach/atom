@@ -425,6 +425,7 @@ dependencies = [
  "async-graphql-axum",
  "async-graphql-value",
  "async-trait",
+ "atom-proto",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -476,7 +477,6 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "tonic",
- "tonic-build",
  "tonic-health",
  "tower 0.4.13",
  "tower-http 0.5.2",
@@ -489,6 +489,16 @@ dependencies = [
  "x509-parser",
  "yasna",
  "zeroize",
+]
+
+[[package]]
+name = "atom-proto"
+version = "1.0.0"
+dependencies = [
+ "prost",
+ "prost-types",
+ "tonic",
+ "tonic-build",
 ]
 
 [[package]]

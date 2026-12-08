@@ -89,9 +89,7 @@ async fn spawn_http_mock(behaviour: Behaviour) -> (String, HttpMockState, onesho
 
 // ─── gRPC mock ────────────────────────────────────────────────────────────
 
-mod callout_proto {
-    tonic::include_proto!("atom.v1");
-}
+use atom_proto::atom::v1 as callout_proto;
 
 use callout_proto::{
     callout_service_check_response::Decision as ProtoDecision,

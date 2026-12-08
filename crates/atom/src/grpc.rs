@@ -25,13 +25,8 @@ use crate::{
     state::{AppState, GrpcRuntimeStatus},
 };
 
-// Generated code from proto/atom.proto. Tonic's public service trait uses
-// `tonic::Status` as its error type; it is intentionally large, and the
-// generated trait signatures cannot change it.
-#[allow(clippy::result_large_err)]
-pub mod proto {
-    tonic::include_proto!("atom.v1");
-}
+// Generated from proto/atom/v1/atom.proto by the atom-proto crate.
+pub use atom_proto::atom::v1 as proto;
 
 use proto::{
     alias_service_server::{AliasService, AliasServiceServer},
