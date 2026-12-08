@@ -159,16 +159,16 @@ impl BrokerTopicRef {
 #[derive(Debug, Clone)]
 pub struct BrokerAuthConfig {
     pub enabled: bool,
-    pub topic_templates: crate::broker_auth::TopicTemplateSet,
+    pub topic_templates: crate::broker_topic::TopicTemplateSet,
     pub topic_ref: BrokerTopicRef,
     /// Which credential kind a broker's username/password pair is checked
     /// against. One kind, one lookup — the callout runs on the connect path and
     /// trying both would double the cost of every rejected connection.
     pub credential_kind: crate::models::enums::CredentialKind,
     /// Topics authorized without consulting the PDP. Empty by default; see
-    /// [`crate::broker_auth::TopicAllowList`] for why it exists and how narrow
+    /// [`crate::broker_topic::TopicAllowList`] for why it exists and how narrow
     /// a pattern should be.
-    pub topic_allow: crate::broker_auth::TopicAllowList,
+    pub topic_allow: crate::broker_topic::TopicAllowList,
 }
 
 /// First segment names the object, the rest is unconstrained — the near
@@ -179,13 +179,13 @@ impl Default for BrokerAuthConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            topic_templates: crate::broker_auth::TopicTemplateSet::parse_list(&[
+            topic_templates: crate::broker_topic::TopicTemplateSet::parse_list(&[
                 DEFAULT_BROKER_TOPIC_TEMPLATE.to_string(),
             ])
             .expect("the built-in default template must parse"),
             topic_ref: BrokerTopicRef::default(),
             credential_kind: crate::models::enums::CredentialKind::Password,
-            topic_allow: crate::broker_auth::TopicAllowList::default(),
+            topic_allow: crate::broker_topic::TopicAllowList::default(),
         }
     }
 }
@@ -1985,12 +1985,12 @@ fn broker_auth_from_env() -> Result<BrokerAuthConfig> {
 
     Ok(BrokerAuthConfig {
         enabled,
-        topic_templates: crate::broker_auth::TopicTemplateSet::parse_list(&templates)?,
+        topic_templates: crate::broker_topic::TopicTemplateSet::parse_list(&templates)?,
         topic_ref: BrokerTopicRef::from_env_value(
             &std::env::var("ATOM_BROKER_TOPIC_REF").unwrap_or_default(),
         )?,
         credential_kind: broker_credential_kind_from_env()?,
-        topic_allow: crate::broker_auth::TopicAllowList::parse_list(&comma_list(
+        topic_allow: crate::broker_topic::TopicAllowList::parse_list(&comma_list(
             "ATOM_BROKER_TOPIC_ALLOW",
         ))?,
     })

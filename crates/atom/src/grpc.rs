@@ -63,7 +63,7 @@ async fn callout_check_grpc(
     operation: &'static str,
     args: serde_json::Value,
 ) -> Result<(), Status> {
-    let actor = CalloutActor::from_auth(auth);
+    let actor = CalloutActor::from(auth);
     let outcome = state
         .callouts
         .check(Surface::Grpc, operation, actor, args)

@@ -17,7 +17,8 @@
 //! `auth.external.url` at Atom or at the adapter.
 
 pub mod service;
-pub mod topic;
+/// The grammar lives with the configuration that parses it.
+pub use crate::broker_topic as topic;
 
 pub use service::BrokerAuth;
 pub use topic::{TopicAllowList, TopicMatch, TopicTemplate, TopicTemplateSet};

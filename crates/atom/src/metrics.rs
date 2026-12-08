@@ -18,6 +18,22 @@
 use crate::db::Database;
 use std::time::Duration;
 
+/// Certificates per status and expiry bucket, read for the certificate gauges.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ExpiryMetricRow {
+    pub status: String,
+    pub bucket: String,
+    pub count: i64,
+}
+
+/// Seconds until the first active or retiring authority of each kind expires,
+/// read for the authority gauge.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AuthorityMetricRow {
+    pub kind: String,
+    pub seconds: f64,
+}
+
 /// Histogram (seconds) of PDP decision latency, labelled by `result`.
 pub const DECISION_DURATION: &str = "atom_authz_decision_duration_seconds";
 /// Counter of audit-log writes that failed and were dropped.
@@ -213,8 +229,8 @@ mod backend {
     }
 
     pub fn record_pki_fleet_snapshot(
-        expiry_rows: &[crate::certs::lifecycle::repo::ExpiryMetricRow],
-        authority_rows: &[crate::certs::lifecycle::repo::AuthorityMetricRow],
+        expiry_rows: &[super::ExpiryMetricRow],
+        authority_rows: &[super::AuthorityMetricRow],
     ) {
         const STATUSES: [&str; 3] = ["active", "revoked", "revocation_pending"];
         const BUCKETS: [&str; 5] = ["expired", "lt_1h", "lt_24h", "lt_7d", "gte_7d"];
@@ -355,8 +371,8 @@ mod backend {
     pub fn record_pki_lifecycle_operation(_operation: &'static str, _outcome: &'static str) {}
     #[inline]
     pub fn record_pki_fleet_snapshot(
-        _expiry_rows: &[crate::certs::lifecycle::repo::ExpiryMetricRow],
-        _authority_rows: &[crate::certs::lifecycle::repo::AuthorityMetricRow],
+        _expiry_rows: &[super::ExpiryMetricRow],
+        _authority_rows: &[super::AuthorityMetricRow],
     ) {
     }
     #[inline]

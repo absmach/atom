@@ -961,3 +961,22 @@ pub async fn remove_ownership(
     repo::delete_ownership(state.pool(), owner_id, owned_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+// ─── Signing keys ─────────────────────────────────────────────────────────────
+
+/// GET /.well-known/jwks.json — unauthenticated, returns public keys.
+pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
+    let keys = state.keys.read().await;
+    Json(keys.to_jwks())
+}
+
+/// POST /auth/keys/rotate — requires signing-key rotation permission.
+pub async fn rotate_keys(
+    State(state): State<AppState>,
+    auth: AuthContext,
+) -> Result<impl IntoResponse, AppError> {
+    require_capability(state.pool(), &auth, "rotate", Scope::Platform).await?;
+    let new_keys = crate::keys::rotate(state.pool(), &state.config.signing_keys).await?;
+    *state.keys.write().await = new_keys;
+    Ok(StatusCode::NO_CONTENT)
+}

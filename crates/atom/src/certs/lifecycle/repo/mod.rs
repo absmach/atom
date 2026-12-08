@@ -37,18 +37,8 @@ pub struct BulkCandidate {
     pub tenant_id: Option<Uuid>,
 }
 
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub struct ExpiryMetricRow {
-    pub status: String,
-    pub bucket: String,
-    pub count: i64,
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub struct AuthorityMetricRow {
-    pub kind: String,
-    pub seconds: f64,
-}
+/// The rows the certificate gauges are refreshed from; defined beside them.
+pub use crate::metrics::{AuthorityMetricRow, ExpiryMetricRow};
 
 /// Select due certificate windows that do not already have a durable marker.
 /// The stored PR-007 snapshot wins; pre-PR-007 rows fall back to their

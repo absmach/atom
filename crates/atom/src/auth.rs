@@ -1403,6 +1403,29 @@ where
     }
 }
 
+/// Who is asking, as a callout's request describes them.
+impl From<&AuthContext> for crate::callout::envelope::Actor {
+    fn from(auth: &AuthContext) -> Self {
+        Self {
+            entity_id: auth.entity_id.to_string(),
+            tenant_id: auth.tenant_id.map(|t| t.to_string()).unwrap_or_default(),
+            scope: if auth.credential_id.is_some() {
+                "access_token".to_string()
+            } else if auth.session_id.is_some() {
+                "session".to_string()
+            } else {
+                String::new()
+            },
+            credential_id: auth
+                .credential_id
+                .map(|c| c.to_string())
+                .unwrap_or_default(),
+            source_ip: String::new(),
+            user_agent: String::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use jsonwebtoken::{Algorithm, Header};

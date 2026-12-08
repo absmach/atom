@@ -121,7 +121,7 @@ impl Extension for CalloutExtension {
         let auth = ctx.data_opt::<AuthContext>().cloned().unwrap_or_default();
         for mut p in pending {
             enrich_args(state, &p.resolver, &mut p.args).await;
-            let actor = Actor::from_auth(&auth);
+            let actor = Actor::from(&auth);
             let outcome = state
                 .callouts
                 .check(Surface::GraphQL, &p.resolver, actor, p.args)

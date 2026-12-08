@@ -39,27 +39,6 @@ pub struct Actor {
     pub user_agent: String,
 }
 
-impl Actor {
-    pub fn from_auth(auth: &crate::auth::AuthContext) -> Self {
-        Self {
-            entity_id: auth.entity_id.to_string(),
-            tenant_id: auth.tenant_id.map(|t| t.to_string()).unwrap_or_default(),
-            scope: if auth.credential_id.is_some() {
-                "access_token".to_string()
-            } else if auth.session_id.is_some() {
-                "session".to_string()
-            } else {
-                String::new()
-            },
-            credential_id: auth
-                .credential_id
-                .map(|c| c.to_string())
-                .unwrap_or_default(),
-            source_ip: String::new(),
-            user_agent: String::new(),
-        }
-    }
-}
 
 /// Canonical callout envelope — the shape sent to HTTP as JSON and translated
 /// to `atom.v1.CalloutServiceCheckRequest` for gRPC.

@@ -1,6 +1,5 @@
 mod repository;
 
-use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, Utc};
 use p256::{
@@ -13,12 +12,10 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
-    auth::{require_capability, AuthContext, Scope},
     config::SigningKeyConfig,
     crypto,
     db::{Database, DbTransaction},
     error::{db_err, AppError},
-    state::AppState,
 };
 
 const SIGNING_KEY_ENCRYPTION_ALG: &str = crypto::AEAD_ALG;
@@ -475,25 +472,6 @@ pub async fn list_metadata(pool: &Database) -> Result<Vec<SigningKeyMetadata>, A
 
 pub async fn storage_summary(pool: &Database) -> Result<SigningKeyStorageSummary, AppError> {
     repository::storage_summary(pool).await
-}
-
-// ─── Handlers ─────────────────────────────────────────────────────────────────
-
-/// GET /.well-known/jwks.json — unauthenticated, returns public keys.
-pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
-    let keys = state.keys.read().await;
-    Json(keys.to_jwks())
-}
-
-/// POST /auth/keys/rotate — requires signing-key rotation permission.
-pub async fn rotate_keys(
-    State(state): State<AppState>,
-    auth: AuthContext,
-) -> Result<impl IntoResponse, AppError> {
-    require_capability(state.pool(), &auth, "rotate", Scope::Platform).await?;
-    let new_keys = rotate(state.pool(), &state.config.signing_keys).await?;
-    *state.keys.write().await = new_keys;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

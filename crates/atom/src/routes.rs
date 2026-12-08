@@ -15,7 +15,7 @@ use tower_http::{
 
 use crate::{
     api_endpoints::handlers as api_endpoints, certs, graphql, health,
-    identity::handlers as identity, keys, rate_limit, request_id, state::AppState,
+    identity::handlers as identity, rate_limit, request_id, state::AppState,
 };
 
 pub fn create_router(state: AppState) -> Router {
@@ -64,7 +64,7 @@ pub fn create_router(state: AppState) -> Router {
 
     let app = Router::new()
         // JWKS — unauthenticated, consumed by external verifiers
-        .route("/.well-known/jwks.json", get(keys::jwks))
+        .route("/.well-known/jwks.json", get(identity::jwks))
         // Health
         .route("/health", get(health::legacy_health))
         .route("/health/live", get(health::live))
@@ -159,7 +159,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/auth/sessions/:id", get(identity::get_session))
         .route(
             "/auth/keys/rotate",
-            post(keys::rotate_keys).layer(DefaultBodyLimit::max(auth_body_limit)),
+            post(identity::rotate_keys).layer(DefaultBodyLimit::max(auth_body_limit)),
         );
 
     // Prometheus scrape endpoint. Mounted only when the operator enabled metrics

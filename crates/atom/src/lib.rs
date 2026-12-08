@@ -10,6 +10,7 @@ pub mod auth;
 pub mod authz;
 pub mod bootstrap;
 pub mod broker_auth;
+pub mod broker_topic;
 pub mod build_info;
 pub mod cache;
 pub mod callout;

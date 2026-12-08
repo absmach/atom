@@ -1309,13 +1309,13 @@ callouts:
             contract_strings(&callouts["httpMethod"])
         );
 
-        let empty = Actor::from_auth(&AuthContext::default()).scope;
-        let session = Actor::from_auth(&AuthContext {
+        let empty = Actor::from(&AuthContext::default()).scope;
+        let session = Actor::from(&AuthContext {
             session_id: Some(uuid::Uuid::nil()),
             ..Default::default()
         })
         .scope;
-        let access_token = Actor::from_auth(&AuthContext {
+        let access_token = Actor::from(&AuthContext {
             credential_id: Some(uuid::Uuid::nil()),
             ..Default::default()
         })
