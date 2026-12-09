@@ -329,9 +329,10 @@ impl<'a> Evaluator<'a> {
             Pred::HasRole { role } => Trace::leaf(p.to_string(), self.roles.contains(role)),
             Pred::Granted { grant } => {
                 let within = self.ancestors(ent);
+                let caller = self.ancestors(&self.req.caller);
                 let held = self.world.grants.iter().any(|g| {
                     self.world.gives(g, grant)
-                        && g.principal == self.req.caller
+                        && caller.contains(&g.principal)
                         && within.contains(&g.resource)
                         && g.expires.is_none_or(|t| t > self.req.now)
                 });
@@ -410,8 +411,14 @@ impl<'a> Evaluator<'a> {
             }
             let Some(m) = self.schema.models.get(&e.model) else { continue };
             for f in crate::cedar::parent_fields(self.schema, m) {
-                if let V::Ent(p) = self.path(&e, &Path(vec![f.to_string()])) {
-                    stack.push(p);
+                let path = Path(vec![f.to_string()]);
+                match &m.fields[f].ty {
+                    FieldType::Many { .. } => stack.extend(self.list(&e, &path).unwrap_or_default()),
+                    _ => {
+                        if let V::Ent(p) = self.path(&e, &path) {
+                            stack.push(p);
+                        }
+                    }
                 }
             }
         }

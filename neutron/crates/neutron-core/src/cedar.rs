@@ -127,7 +127,7 @@ pub fn schema_text(schema: &Schema, raw: &[(String, RawRule)]) -> String {
         // A caller's roles are its parents too.
         let types: BTreeSet<&str> = parent_fields(schema, m)
             .filter_map(|f| match &m.fields[f].ty {
-                FieldType::Ref { target } => Some(target.as_str()),
+                FieldType::Ref { target } | FieldType::Many { target, .. } => Some(target.as_str()),
                 _ => None,
             })
             .chain(m.principal.is_some().then_some(ROLE))
@@ -1114,10 +1114,11 @@ pub fn entities_json(schema: &Schema, world: &World, req: &Request) -> Value {
             }
             let is_caller = *model == req.caller.model && *id == req.caller.id;
             let mut parents: Vec<Value> = parent_fields(schema, m)
-                .filter_map(|f| match (&m.fields[f].ty, rec.get(f)?) {
-                    (FieldType::Ref { target }, Val::Int(i)) => Some(json!({ "type": target, "id": i.to_string() })),
-                    (_, Val::Ent(e)) => Some(json!({ "type": e.model, "id": e.id.to_string() })),
-                    _ => None,
+                .flat_map(|f| match (&m.fields[f].ty, rec.get(f)) {
+                    (FieldType::Ref { target }, Some(Val::Int(i))) => vec![json!({ "type": target, "id": i.to_string() })],
+                    (_, Some(Val::Ent(e))) => vec![json!({ "type": e.model, "id": e.id.to_string() })],
+                    (_, Some(Val::List(items))) => items.iter().map(|e| json!({ "type": e.model, "id": e.id.to_string() })).collect(),
+                    _ => vec![],
                 })
                 .collect();
             if is_caller {

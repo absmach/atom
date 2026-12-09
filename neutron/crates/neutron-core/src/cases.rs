@@ -117,13 +117,22 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
     for (i, g) in t.get("grant").and_then(Value::as_array).into_iter().flatten().enumerate() {
         let path = format!("grant[{i}]");
         let get = |k: &str| g.get(k).and_then(Value::as_str);
-        let resource = get("resource").and_then(|r| {
+        let record = |r: &str| {
             let (model, id) = r.split_once(':')?;
             schema.models.contains_key(model).then_some(())?;
             Some(Ent { model: model.to_string(), id: id.parse().ok()? })
+        };
+        let resource = get("resource").and_then(record);
+        // A caller ("user:7"), or a group callers are in ("Team:5").
+        let groups = schema.models.get(crate::schema::GRANT).and_then(|m| m.fields.get("group_type")).map(|f| &f.ty);
+        let principal = get("principal").and_then(|p| {
+            parse_principal(schema, p).or_else(|| {
+                let e = record(p)?;
+                matches!(groups, Some(FieldType::Enum { values, .. }) if values.contains(&e.model)).then_some(e)
+            })
         });
         let role = g.get("role").and_then(Value::as_integer);
-        match (get("grant").map(str::to_string), get("principal").and_then(|p| parse_principal(schema, p)), resource) {
+        match (get("grant").map(str::to_string), principal, resource) {
             (grant, Some(principal), Some(resource)) if grant.is_some() != role.is_some() => suite.world.grants.push(Grant {
                 grant,
                 role,
@@ -333,7 +342,7 @@ mod tests {
         "#;
         let policies = r#"
             @grant("viewer")
-            permit (principal == ?principal, action == Action::"read", resource is Machine in ?resource);
+            permit (principal in ?principal, action == Action::"read", resource is Machine in ?resource);
         "#;
         let tests = r#"
             now = 100
@@ -432,7 +441,7 @@ mod tests {
             Source { name: "app.cedarschema".into(), text: "@tenant entity Shop { name: String, member: Role };\nentity Rack in [Shop] { shop: Shop };".into() },
             Source {
                 name: "access.cedar".into(),
-                text: "permit (principal == ?principal, action == Action::\"read\", resource is Rack in ?resource);".into(),
+                text: "permit (principal in ?principal, action == Action::\"read\", resource is Rack in ?resource);".into(),
             },
         ]);
         assert!(c.diagnostics.iter().any(|d| d.code == "N0217"), "{:?}", c.diagnostics);

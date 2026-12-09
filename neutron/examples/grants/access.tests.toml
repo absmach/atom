@@ -5,20 +5,24 @@
 now = 100
 [fixtures]
 Shop = [{ id = 1, name = "Acme" }, { id = 2, name = "Other" }]
-User = [{ id = 7 }, { id = 8 }, { id = 9 }]
+User = [{ id = 7, teams = [] }, { id = 8, teams = [] }, { id = 9, teams = [] }, { id = 10, teams = [5] }, { id = 11, teams = [] }]
+Team = [{ id = 5, shop = 1, name = "Ops" }]
+Fleet = [{ id = 6, shop = 1, name = "Presses" }]
 Membership = [
   { id = 1, shop = 1, principal = "user:7", roles = ["member"] },
   { id = 2, shop = 1, principal = "user:8", roles = ["member"] },
   { id = 3, shop = 1, principal = "user:9", roles = ["member"] },
+  { id = 4, shop = 1, principal = "user:10", roles = ["member"] },
+  { id = 5, shop = 1, principal = "user:11", roles = ["member"] },
 ]
 # A custom role the shop's admins made: "technician" sees and changes machines.
 GrantRole = [{ id = 1, tenant = 1, name = "technician" }]
 GrantRoleTemplate = [{ id = 1, role = 1, grant = "viewer" }, { id = 2, role = 1, grant = "operator" }]
 Rack = [{ id = 3, shop = 1, name = "A" }, { id = 4, shop = 1, name = "B" }]
 Machine = [
-  { id = 30, shop = 1, rack = 3, name = "a1" },
-  { id = 40, shop = 1, rack = 4, name = "b1" },
-  { id = 41, shop = 1, rack = 4, name = "b2" },
+  { id = 30, shop = 1, rack = 3, fleets = [6], name = "a1" },
+  { id = 40, shop = 1, rack = 4, fleets = [], name = "b1" },
+  { id = 41, shop = 1, rack = 4, fleets = [], name = "b2" },
 ]
 [[grant]]
 grant = "viewer"
@@ -33,6 +37,17 @@ grant = "viewer"
 principal = "user:8"
 resource = "Shop:1"
 expires = 50
+
+# Team Ops sees rack B; user:11 sees the Presses fleet.
+[[grant]]
+grant = "viewer"
+principal = "Team:5"
+resource = "Rack:4"
+
+[[grant]]
+grant = "viewer"
+principal = "user:11"
+resource = "Fleet:6"
 
 [[grant]]
 role = 1
@@ -106,3 +121,39 @@ id = 30
 action = "update"
 expect = false
 why = "but only on rack B"
+
+[[case]]
+caller = "user:10"
+tenant = 1
+model = "Machine"
+id = 41
+action = "read"
+expect = true
+why = "user:10 is in team Ops, which sees rack B"
+
+[[case]]
+caller = "user:10"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = false
+why = "team Ops sees rack B only"
+
+[[case]]
+caller = "user:11"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = true
+why = "machine a1 is in the Presses fleet"
+
+[[case]]
+caller = "user:11"
+tenant = 1
+model = "Machine"
+id = 40
+action = "read"
+expect = false
+why = "machine b1 is in no fleet"

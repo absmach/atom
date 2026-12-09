@@ -101,12 +101,19 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
                             let tm = &schema.models[through];
                             let mut jc = vec![ident(self_column), ident(target_column)];
                             let mut jv = vec![V::Int(*id), V::Int(e.id)];
-                            if let (Scope::Tenant { field }, Scope::Tenant { field: own }) =
-                                (&tm.scope, &m.scope)
-                            {
-                                if let Some(Val::Int(t)) = rec.get(own) {
+                            if let Scope::Tenant { field } = &tm.scope {
+                                // The tenant of the owner, or of the record
+                                // it holds (a global user in a team).
+                                let own = match &m.scope {
+                                    Scope::Tenant { field: own } => match rec.get(own) {
+                                        Some(Val::Int(t)) => Some(*t),
+                                        _ => None,
+                                    },
+                                    _ => None,
+                                };
+                                if let Some(t) = own.or_else(|| tenant_of(schema, &suite.world, e)) {
                                     jc.push(ident(&tm.fields[field].column));
-                                    jv.push(V::Int(*t));
+                                    jv.push(V::Int(t));
                                 }
                             }
                             joins.push(Insert {
@@ -169,10 +176,14 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
     // Grants, each in the tenant of what it points at.
     if let Some(gm) = schema.models.get(neutron_core::schema::GRANT) {
         for (i, g) in suite.world.grants.iter().enumerate() {
-            let kind = schema.models.get(&g.principal.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
+            // To a caller, or to a group of callers.
+            let (who, whom) = match schema.models.get(&g.principal.model).and_then(|m| m.principal.as_ref()) {
+                Some(kind) => (["principal_kind", "principal_id"], V::Text(kind.as_str().into())),
+                None => (["group_type", "group_id"], V::Text(g.principal.model.clone())),
+            };
             rows.push(Insert {
                 table: gm.table.clone(),
-                cols: ["id", "tenant_id", "grant", "role_id", "principal_kind", "principal_id", "resource_type", "resource_id", "expires_at"]
+                cols: ["id", "tenant_id", "grant", "role_id", who[0], who[1], "resource_type", "resource_id", "expires_at"]
                     .map(|c| if c == "id" { c.to_string() } else { ident(c) })
                     .to_vec(),
                 vals: vec![
@@ -180,7 +191,7 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
                     tenant_of(schema, &suite.world, &g.resource).map_or(V::Null, V::Int),
                     g.grant.clone().map_or(V::Null, V::Text),
                     g.role.map_or(V::Null, V::Int),
-                    V::Text(kind.into()),
+                    whom,
                     V::Int(g.principal.id),
                     V::Text(g.resource.model.clone()),
                     V::Int(g.resource.id),

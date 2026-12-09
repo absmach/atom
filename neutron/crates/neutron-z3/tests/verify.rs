@@ -253,7 +253,7 @@ fn a_grant_that_breaks_a_property_is_found_with_its_row() {
         permit (principal, action == Action::"read", resource is Machine)
         when { principal in resource.shop.member && resource.name == "public" };
         @grant("operator")
-        permit (principal == ?principal, action == Action::"update", resource is Machine in ?resource);
+        permit (principal in ?principal, action == Action::"update", resource is Machine in ?resource);
         "#,
     );
     let z3 = Z3::default();

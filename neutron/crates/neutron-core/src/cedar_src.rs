@@ -523,7 +523,7 @@ pub(crate) fn policies(file: &str, text: &str) -> Result<Vec<(String, RawRule)>,
         };
         let bad = |msg: &str| {
             fail(file, label.clone(), "N0217", msg.to_string()).help(
-                "for example: @grant(\"viewer\") permit (principal == ?principal, action == Action::\"read\", resource is Device in ?resource);",
+                "for example: @grant(\"viewer\") permit (principal in ?principal, action == Action::\"read\", resource is Device in ?resource);",
             )
         };
         let Some(grant) = t.annotation("grant") else {
@@ -542,8 +542,9 @@ pub(crate) fn policies(file: &str, text: &str) -> Result<Vec<(String, RawRule)>,
             continue;
         }
         let p = &j["principal"];
-        if !matches!(p["op"].as_str(), Some("==" | "in")) || p["slot"] != "?principal" {
-            diags.push(bad("a grant template scopes `principal == ?principal`"));
+        // `in`, so a grant may name a caller or a group of callers.
+        if p["op"] != "in" || p["slot"] != "?principal" {
+            diags.push(bad("a grant template scopes `principal in ?principal`"));
             continue;
         }
         let r = &j["resource"];

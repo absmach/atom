@@ -100,9 +100,10 @@ pub struct Model {
     pub logins: Vec<String>,
     pub access: Access,
     /// The fields that hold the record's parents (`entity Device in
-    /// [DeviceGroup]` and a `DeviceGroup` field): a grant on a parent covers
-    /// the record, as Cedar's `resource in ?resource` does. The tenant is a
-    /// parent too, and not listed here.
+    /// [DeviceGroup]` and a `DeviceGroup` field, or a `Set<DeviceGroup>`): a
+    /// grant on a parent covers the record, as Cedar's `resource in
+    /// ?resource` does, and a grant to a caller's group covers the caller.
+    /// The tenant is a parent too, and not listed here.
     pub parents: Vec<String>,
     /// Built-in properties switched off for this model, with the reason.
     pub skip: BTreeMap<String, String>,
@@ -1161,7 +1162,7 @@ impl Resolver {
                 let holders: Vec<&Field> = m
                     .fields
                     .values()
-                    .filter(|f| matches!(&f.ty, FieldType::Ref { target } if *target == p))
+                    .filter(|f| matches!(&f.ty, FieldType::Ref { target } | FieldType::Many { target, .. } if *target == p))
                     .collect();
                 match holders.as_slice() {
                     [f] => fields.push(f.name.clone()),
@@ -1206,13 +1207,24 @@ impl Resolver {
             let Some(m) = self.models.get(&name) else { continue };
             if on.insert(name) {
                 for f in &m.parents {
-                    if let FieldType::Ref { target } = &m.fields[f].ty {
+                    if let FieldType::Ref { target } | FieldType::Many { target, .. } = &m.fields[f].ty {
                         stack.push(target.clone());
                     }
                 }
             }
         }
         let id = if self.runtime == Runtime::Atom { Scalar::Uuid } else { Scalar::BigInt };
+        // Groups callers are in: a grant may name one in place of a caller.
+        let groups: BTreeSet<String> = self
+            .models
+            .values()
+            .filter(|m| m.principal.is_some())
+            .flat_map(|m| m.parents.iter().map(move |f| &m.fields[f].ty))
+            .filter_map(|ty| match ty {
+                FieldType::Ref { target } | FieldType::Many { target, .. } => Some(target.clone()),
+                _ => None,
+            })
+            .collect();
         let enumeration = |values: BTreeSet<String>| FieldType::Enum { values: values.into_iter().collect(), name: None };
         let generated = |name: &str, table: &str, fields: Vec<(&str, &str, FieldType, bool)>, scope: &str| {
             let mut m = generated_join(name, "", "", "", "");
@@ -1255,7 +1267,7 @@ impl Resolver {
                 ("tenant", "tenant_id", FieldType::Ref { target: tenant }, false),
                 ("grant", "grant", enumeration(names), true),
                 ("role", "role_id", FieldType::Ref { target: GRANT_ROLE.into() }, true),
-                ("principal", "principal_id", FieldType::PrincipalRef, false),
+                ("principal", "principal_id", FieldType::PrincipalRef, !groups.is_empty()),
                 ("resource_type", "resource_type", enumeration(on), false),
                 ("resource_id", "resource_id", FieldType::Scalar { scalar: id }, false),
                 ("expires_at", "expires_at", FieldType::Scalar { scalar: Scalar::BigInt }, true),
@@ -1263,6 +1275,12 @@ impl Resolver {
             "tenant",
         );
         m.indexes = vec![vec!["principal".into(), "grant".into()], vec!["resource_type".into(), "resource_id".into()]];
+        if !groups.is_empty() {
+            for (name, ty) in [("group_type", enumeration(groups)), ("group_id", FieldType::Scalar { scalar: id })] {
+                m.fields.insert(name.into(), implicit_field(name, ty, true));
+            }
+            m.indexes.push(vec!["group_type".into(), "group_id".into()]);
+        }
         self.models.insert(GRANT.into(), m);
     }
 
