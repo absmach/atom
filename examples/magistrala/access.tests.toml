@@ -1,0 +1,284 @@
+# Magistrala on Atom: who sees and manages devices and channels, and who may
+# publish and subscribe. Workspace 1 holds plant/line-a (a nested group).
+
+now = 1700000000
+
+[fixtures]
+Workspace = [{ id = 1, name = "Acme" }, { id = 2, name = "Other" }]
+Human = [
+  { id = 1, name = "ada", tenant = 1 },
+  { id = 2, name = "otto", tenant = 1 },
+  { id = 3, name = "mia", tenant = 1 },
+  { id = 4, name = "eve", tenant = 2 },
+]
+Group = [
+  { id = 10, workspace = 1, name = "plant" },
+  { id = 11, workspace = 1, parent = 10, name = "line-a" },
+  { id = 12, workspace = 1, name = "office" },
+  { id = 20, workspace = 2, name = "elsewhere" },
+]
+Device = [
+  { id = 100, name = "press-1", tenant = 1, group = 11 },
+  { id = 101, name = "press-2", tenant = 1, group = 11 },
+  { id = 102, name = "printer", tenant = 1, group = 12 },
+  { id = 103, name = "sensor", tenant = 2, group = 20 },
+]
+Channel = [
+  { id = 200, workspace = 1, group = 11, name = "line-a telemetry", route = "line-a.telemetry", publishers = [100, 101], subscribers = [] },
+  { id = 201, workspace = 1, group = 10, name = "plant alerts", route = "plant.alerts", publishers = [], subscribers = [100] },
+  { id = 202, workspace = 1, group = 12, name = "office", publishers = [102], subscribers = [102] },
+  { id = 203, workspace = 2, name = "other", publishers = [103], subscribers = [] },
+]
+ServiceAccount = [{ id = 9, name = "rules-engine", tenant = 1 }]
+Rule = [
+  { id = 300, workspace = 1, group = 11, owner = 2, name = "press overheat", inputChannel = 200, logicValue = "return msg.temp > 90", createdAt = 1699000000 },
+  { id = 301, workspace = 1, owner = 3, name = "mia's printer watch", inputChannel = 202, logicValue = "return msg.paper < 5", createdAt = 1699000000 },
+  { id = 302, workspace = 2, owner = 4, name = "elsewhere", logicValue = "return false", createdAt = 1699000000 },
+]
+Alarm = [
+  { id = 400, workspace = 1, rule = 300, channel = 200, device = 100, measurement = "temp", value = "97", cause = "above 90", severity = 80, createdAt = 1699500000 },
+  { id = 401, workspace = 1, rule = 300, channel = 200, device = 101, measurement = "temp", value = "93", cause = "above 90", severity = 60, assignee = 3, createdAt = 1699600000 },
+  { id = 402, workspace = 1, rule = 301, channel = 202, device = 102, measurement = "paper", value = "2", cause = "below 5", severity = 10, createdAt = 1699700000 },
+  { id = 403, workspace = 2, rule = 302, channel = 203, measurement = "x", value = "1", cause = "none", severity = 1, createdAt = 1699700000 },
+]
+Membership = [
+  { id = 1, workspace = 1, principal = "human:1", roles = ["admin"] },
+  { id = 2, workspace = 1, principal = "human:2", roles = ["operator"] },
+  { id = 3, workspace = 1, principal = "human:3", roles = ["member"] },
+  { id = 4, workspace = 2, principal = "human:4", roles = ["admin"] },
+  { id = 5, workspace = 1, principal = "device:100", roles = [] },
+  { id = 6, workspace = 1, principal = "device:101", roles = [] },
+  { id = 7, workspace = 1, principal = "device:102", roles = [] },
+  { id = 8, workspace = 2, principal = "device:103", roles = [] },
+  { id = 9, workspace = 1, principal = "service:9", roles = ["member"] },
+]
+
+# Mia sees the plant's channels (line-a's too: it is inside the plant), and
+# manages the printer.
+[[grant]]
+grant = "channel_viewer"
+principal = "human:3"
+resource = "Group:10"
+
+[[grant]]
+grant = "device_manager"
+principal = "human:3"
+resource = "Device:102"
+
+# Otto lets Mia read every alarm of the overheat rule.
+[[grant]]
+grant = "alarm_reader"
+principal = "human:3"
+resource = "Rule:300"
+
+[[case]]
+caller = "human:2"
+tenant = 1
+model = "Device"
+id = 100
+action = "update"
+expect = true
+why = "operators manage the workspace's devices"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Device"
+id = 100
+action = "read"
+expect = false
+why = "a member sees only what she is given"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Device"
+id = 102
+action = "update"
+expect = true
+why = "Mia manages the printer by a grant"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Channel"
+id = 200
+action = "read"
+expect = true
+why = "line-a telemetry is in line-a, inside the plant she sees"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Channel"
+id = 202
+action = "read"
+expect = false
+why = "the office channel is not in the plant"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Channel"
+id = 200
+action = "update"
+expect = false
+why = "seeing a channel is not managing it"
+
+[[case]]
+caller = "device:100"
+tenant = 1
+model = "Channel"
+id = 200
+action = "publish"
+expect = true
+why = "press-1 publishes telemetry"
+
+[[case]]
+caller = "device:100"
+tenant = 1
+model = "Channel"
+id = 200
+action = "subscribe"
+expect = false
+why = "but does not subscribe to it"
+
+[[case]]
+caller = "device:100"
+tenant = 1
+model = "Channel"
+id = 201
+action = "subscribe"
+expect = true
+why = "press-1 subscribes to plant alerts"
+
+[[case]]
+caller = "device:102"
+tenant = 1
+model = "Channel"
+id = 200
+action = "publish"
+expect = false
+why = "the printer is not connected to telemetry"
+
+[[case]]
+caller = "device:103"
+tenant = 1
+model = "Channel"
+id = 200
+action = "publish"
+expect = false
+why = "a device of another workspace reaches nothing here"
+
+[[case]]
+caller = "human:4"
+tenant = 1
+model = "Channel"
+id = 200
+action = "read"
+expect = false
+why = "an admin of another workspace is not a member here"
+
+[[case]]
+caller = "human:2"
+tenant = 1
+model = "Alarm"
+id = 400
+action = "update"
+field = "assignee"
+expect = true
+why = "operators assign alarms"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Alarm"
+id = 401
+action = "update"
+field = "acknowledgedAt"
+expect = true
+why = "Mia acknowledges the alarm assigned to her"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Alarm"
+id = 401
+action = "update"
+field = "assignee"
+expect = false
+why = "but does not reassign it"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Alarm"
+id = 400
+action = "read"
+expect = true
+why = "she reads the overheat rule's alarms by a grant on the rule"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Alarm"
+id = 400
+action = "update"
+expect = false
+why = "reading is not handling"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Rule"
+id = 301
+action = "update"
+expect = true
+why = "Mia edits her own rule"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Rule"
+id = 301
+action = "update"
+field = "owner"
+expect = false
+why = "but never gives it away"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Rule"
+id = 300
+action = "read"
+expect = false
+why = "reading a rule's alarms is not reading the rule"
+
+[[case]]
+caller = "service:9"
+tenant = 1
+model = "Alarm"
+id = 402
+action = "create"
+expect = true
+why = "the rules engine raises alarms in its workspace"
+
+[[case]]
+caller = "human:2"
+tenant = 1
+model = "Alarm"
+id = 400
+action = "update"
+field = "cause"
+expect = false
+why = "what an alarm is about never changes"
+
+[[case]]
+caller = "human:4"
+tenant = 1
+model = "Alarm"
+id = 400
+action = "read"
+expect = false
+why = "another workspace's admin sees no alarm here"

@@ -1,0 +1,51 @@
+// Magistrala EE: the rules engine and the alarms its rules raise. Rules and
+// alarms were Magistrala's own tables projected into Atom's resource store
+// for authorization; here they are the app's models, and the rules below
+// decide over them directly.
+
+entity RuleStatus enum ["enabled", "disabled"];
+entity LogicType enum ["lua", "go"];
+
+// A rule reads messages of an input channel, runs its logic, and writes to
+// its outputs (a JSON list, as the rules engine stores them).
+@indexes("workspace, inputChannel; workspace, status; owner")
+entity Rule in [Workspace, Group] {
+  workspace: Workspace,
+  group?: Group,
+  owner: Human,
+  @length("1,1024") name: String,
+  inputChannel?: Channel,
+  @length("0,1024") inputTopic?: String,
+  @default("enabled") status: RuleStatus,
+  @default("lua") logicType: LogicType,
+  @length("0,65536") logicValue: String,
+  @type("json") outputs?: String,
+  @type("timestamp") createdAt: Long,
+};
+
+entity AlarmStatus enum ["active", "cleared"];
+
+// An alarm a rule raised about a device's measurement on a channel.
+@indexes("workspace, createdAt; rule, createdAt; assignee; workspace, status")
+@skip_no_self_grant("operators assign alarms, to themselves too: assigning is how an operator takes one")
+entity Alarm in [Workspace, Rule] {
+  workspace: Workspace,
+  rule: Rule,
+  channel: Channel,
+  device?: Device,
+  @length("0,1024") subtopic?: String,
+  @length("1,256") measurement: String,
+  value: String,
+  unit?: String,
+  threshold?: String,
+  cause: String,
+  @default("active") status: AlarmStatus,
+  severity: Long,
+  assignee?: Human,
+  @type("timestamp") assignedAt?: Long,
+  acknowledgedBy?: Human,
+  @type("timestamp") acknowledgedAt?: Long,
+  resolvedBy?: Human,
+  @type("timestamp") resolvedAt?: Long,
+  @type("timestamp") createdAt: Long,
+};

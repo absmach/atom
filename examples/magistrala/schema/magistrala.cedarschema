@@ -1,0 +1,42 @@
+// Magistrala on Atom, as a Neutron app: workspaces are Atom's tenants, users
+// and devices are Atom's callers, and channels connect devices. What Atom's
+// generic resource store and object groups held is now tables of the app's
+// own, and the rules that guard them are below and in magistrala.cedar.
+
+// A workspace. Admins run it; operators manage its devices and channels;
+// members see what they are given.
+@tenant
+entity Workspace {
+  name: String,
+  @includes("operator") admin: Role,
+  @includes("member") operator: Role,
+  member: Role,
+};
+
+// Groups organise devices and channels, inside a workspace, nested.
+@indexes("workspace, parent")
+entity Group in [Workspace, Group] {
+  workspace: Workspace,
+  parent?: Group,
+  @length("1,256") name: String,
+  @length("0,1024") description?: String,
+};
+
+// Devices are Atom's machine callers (they sign in with a secret or a
+// certificate), here placed in a group.
+entity Device in [Group] {
+  group?: Group,
+};
+
+// A channel carries messages. Connecting a device makes it a publisher, a
+// subscriber, or both.
+@indexes("workspace, group; workspace, route")
+entity Channel in [Workspace, Group] {
+  workspace: Workspace,
+  group?: Group,
+  @length("1,256") name: String,
+  @pattern("^[a-z0-9][a-z0-9._-]{0,63}$") route?: String,
+  publishers: Set<Device>,
+  subscribers: Set<Device>,
+};
+action "publish", "subscribe" appliesTo { principal: [Device, Human], resource: [Channel] };

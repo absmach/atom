@@ -1,0 +1,790 @@
+{
+  "dialect": "sqlite",
+  "tables": [
+    {
+      "name": "principals",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ('device', 'human', 'service'))"
+        ]
+      ],
+      "constraints": [
+        "UNIQUE (id, \"kind\")"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "tenants",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "updated_at",
+          "\"updated_at\" TEXT"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'frozen', 'deleted'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [],
+      "indexes": [
+        [
+          "tenants_alias_live",
+          "CREATE UNIQUE INDEX \"tenants_alias_live\" ON \"tenants\" (\"alias\") WHERE \"deleted_at\" IS NULL;"
+        ]
+      ]
+    },
+    {
+      "name": "grant_roles",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB NOT NULL"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", \"name\")",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "grant_role_templates",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "role_id",
+          "\"role_id\" BLOB NOT NULL"
+        ],
+        [
+          "grant",
+          "\"grant\" TEXT NOT NULL CHECK (\"grant\" IN ('alarm_handler', 'alarm_reader', 'channel_manager', 'channel_publisher', 'channel_subscriber', 'channel_viewer', 'device_manager', 'device_viewer', 'rule_editor', 'rule_viewer'))"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"role_id\") REFERENCES \"grant_roles\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"role_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "grants",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB NOT NULL"
+        ],
+        [
+          "grant",
+          "\"grant\" TEXT CHECK (\"grant\" IN ('alarm_handler', 'alarm_reader', 'channel_manager', 'channel_publisher', 'channel_subscriber', 'channel_viewer', 'device_manager', 'device_viewer', 'rule_editor', 'rule_viewer'))"
+        ],
+        [
+          "role_id",
+          "\"role_id\" BLOB"
+        ],
+        [
+          "principal_kind",
+          "\"principal_kind\" TEXT CHECK (\"principal_kind\" IN ('device', 'human', 'service'))"
+        ],
+        [
+          "principal_id",
+          "\"principal_id\" BLOB"
+        ],
+        [
+          "resource_type",
+          "\"resource_type\" TEXT NOT NULL CHECK (\"resource_type\" IN ('Alarm', 'Channel', 'Device', 'Group', 'Rule', 'Workspace'))"
+        ],
+        [
+          "resource_id",
+          "\"resource_id\" BLOB NOT NULL"
+        ],
+        [
+          "expires_at",
+          "\"expires_at\" INTEGER"
+        ],
+        [
+          "group_type",
+          "\"group_type\" TEXT CHECK (\"group_type\" IN ('Group'))"
+        ],
+        [
+          "group_id",
+          "\"group_id\" BLOB"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\", \"role_id\") REFERENCES \"grant_roles\" (\"tenant_id\", id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"principal_id\", \"principal_kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)",
+        "CHECK ((\"grant\" IS NULL) <> (\"role_id\" IS NULL))",
+        "CHECK ((\"principal_id\" IS NULL) <> (\"group_id\" IS NULL))",
+        "CHECK ((\"group_type\" IS NULL) = (\"group_id\" IS NULL))"
+      ],
+      "indexes": [
+        [
+          "grants_ix0",
+          "CREATE INDEX \"grants_ix0\" ON \"grants\" (\"principal_id\", \"grant\");"
+        ],
+        [
+          "grants_ix1",
+          "CREATE INDEX \"grants_ix1\" ON \"grants\" (\"resource_type\", \"resource_id\");"
+        ],
+        [
+          "grants_ix2",
+          "CREATE INDEX \"grants_ix2\" ON \"grants\" (\"group_type\", \"group_id\");"
+        ]
+      ]
+    },
+    {
+      "name": "human",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'human' CHECK (\"kind\" = 'human')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "external_id",
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255)"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": [
+        [
+          "human_name_live",
+          "CREATE UNIQUE INDEX \"human_name_live\" ON \"human\" (\"name\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "human_alias_live",
+          "CREATE UNIQUE INDEX \"human_alias_live\" ON \"human\" (\"alias\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "human_external_id_live",
+          "CREATE UNIQUE INDEX \"human_external_id_live\" ON \"human\" (\"external_id\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "human_tenant_id_list",
+          "CREATE INDEX \"human_tenant_id_list\" ON \"human\" (\"tenant_id\", id);"
+        ]
+      ]
+    },
+    {
+      "name": "service_account",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'service' CHECK (\"kind\" = 'service')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "external_id",
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255)"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": [
+        [
+          "service_account_name_live",
+          "CREATE UNIQUE INDEX \"service_account_name_live\" ON \"service_account\" (\"name\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "service_account_alias_live",
+          "CREATE UNIQUE INDEX \"service_account_alias_live\" ON \"service_account\" (\"alias\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "service_account_external_id_live",
+          "CREATE UNIQUE INDEX \"service_account_external_id_live\" ON \"service_account\" (\"external_id\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "service_account_tenant_id_list",
+          "CREATE INDEX \"service_account_tenant_id_list\" ON \"service_account\" (\"tenant_id\", id);"
+        ]
+      ]
+    },
+    {
+      "name": "tenant_memberships",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB NOT NULL"
+        ],
+        [
+          "principal_kind",
+          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('device', 'human', 'service'))"
+        ],
+        [
+          "principal_id",
+          "\"principal_id\" BLOB NOT NULL"
+        ],
+        [
+          "roles",
+          "\"roles\" TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(\"roles\"))"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'invited', 'suspended', 'left'))"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"principal_id\", \"principal_kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", \"principal_id\")",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "group",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "description",
+          "\"description\" TEXT CHECK (length(\"description\") BETWEEN 0 AND 1024)"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL CHECK (length(\"name\") BETWEEN 1 AND 256)"
+        ],
+        [
+          "parent_id",
+          "\"parent_id\" BLOB"
+        ],
+        [
+          "workspace_id",
+          "\"workspace_id\" BLOB NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"workspace_id\", \"parent_id\") REFERENCES \"group\" (\"workspace_id\", id)",
+        "FOREIGN KEY (\"workspace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"workspace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "group_ix0",
+          "CREATE INDEX \"group_ix0\" ON \"group\" (\"workspace_id\", \"parent_id\");"
+        ],
+        [
+          "group_parent_id_parent",
+          "CREATE INDEX \"group_parent_id_parent\" ON \"group\" (\"parent_id\");"
+        ]
+      ]
+    },
+    {
+      "name": "device",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'device' CHECK (\"kind\" = 'device')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "group_id",
+          "\"group_id\" BLOB"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "external_id",
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255)"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\", \"group_id\") REFERENCES \"group\" (\"workspace_id\", id)",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": [
+        [
+          "device_name_live",
+          "CREATE UNIQUE INDEX \"device_name_live\" ON \"device\" (\"name\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "device_alias_live",
+          "CREATE UNIQUE INDEX \"device_alias_live\" ON \"device\" (\"alias\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "device_external_id_live",
+          "CREATE UNIQUE INDEX \"device_external_id_live\" ON \"device\" (\"external_id\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "device_group_id_parent",
+          "CREATE INDEX \"device_group_id_parent\" ON \"device\" (\"group_id\");"
+        ],
+        [
+          "device_tenant_id_list",
+          "CREATE INDEX \"device_tenant_id_list\" ON \"device\" (\"tenant_id\", id);"
+        ]
+      ]
+    },
+    {
+      "name": "channel",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "group_id",
+          "\"group_id\" BLOB"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL CHECK (length(\"name\") BETWEEN 1 AND 256)"
+        ],
+        [
+          "route",
+          "\"route\" TEXT CHECK (\"route\" REGEXP '^[a-z0-9][a-z0-9._-]{0,63}$')"
+        ],
+        [
+          "workspace_id",
+          "\"workspace_id\" BLOB NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"workspace_id\", \"group_id\") REFERENCES \"group\" (\"workspace_id\", id)",
+        "FOREIGN KEY (\"workspace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"workspace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "channel_ix0",
+          "CREATE INDEX \"channel_ix0\" ON \"channel\" (\"workspace_id\", \"group_id\");"
+        ],
+        [
+          "channel_ix1",
+          "CREATE INDEX \"channel_ix1\" ON \"channel\" (\"workspace_id\", \"route\");"
+        ],
+        [
+          "channel_group_id_parent",
+          "CREATE INDEX \"channel_group_id_parent\" ON \"channel\" (\"group_id\");"
+        ]
+      ]
+    },
+    {
+      "name": "channel_publishers",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB NOT NULL"
+        ],
+        [
+          "channel_id",
+          "\"channel_id\" BLOB NOT NULL"
+        ],
+        [
+          "device_id",
+          "\"device_id\" BLOB NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\", \"channel_id\") REFERENCES \"channel\" (\"workspace_id\", id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"device_id\") REFERENCES \"device\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": [
+        [
+          "channel_publishers_ix0",
+          "CREATE INDEX \"channel_publishers_ix0\" ON \"channel_publishers\" (\"channel_id\", \"device_id\");"
+        ],
+        [
+          "channel_publishers_device_id_owners",
+          "CREATE INDEX \"channel_publishers_device_id_owners\" ON \"channel_publishers\" (\"device_id\");"
+        ]
+      ]
+    },
+    {
+      "name": "channel_subscribers",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB NOT NULL"
+        ],
+        [
+          "channel_id",
+          "\"channel_id\" BLOB NOT NULL"
+        ],
+        [
+          "device_id",
+          "\"device_id\" BLOB NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\", \"channel_id\") REFERENCES \"channel\" (\"workspace_id\", id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"device_id\") REFERENCES \"device\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": [
+        [
+          "channel_subscribers_ix0",
+          "CREATE INDEX \"channel_subscribers_ix0\" ON \"channel_subscribers\" (\"channel_id\", \"device_id\");"
+        ],
+        [
+          "channel_subscribers_device_id_owners",
+          "CREATE INDEX \"channel_subscribers_device_id_owners\" ON \"channel_subscribers\" (\"device_id\");"
+        ]
+      ]
+    },
+    {
+      "name": "rule",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "created_at",
+          "\"created_at\" INTEGER NOT NULL"
+        ],
+        [
+          "group_id",
+          "\"group_id\" BLOB"
+        ],
+        [
+          "input_channel_id",
+          "\"input_channel_id\" BLOB"
+        ],
+        [
+          "input_topic",
+          "\"input_topic\" TEXT CHECK (length(\"input_topic\") BETWEEN 0 AND 1024)"
+        ],
+        [
+          "logic_type",
+          "\"logic_type\" TEXT NOT NULL DEFAULT 'lua' CHECK (\"logic_type\" IN ('lua', 'go'))"
+        ],
+        [
+          "logic_value",
+          "\"logic_value\" TEXT NOT NULL CHECK (length(\"logic_value\") BETWEEN 0 AND 65536)"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL CHECK (length(\"name\") BETWEEN 1 AND 1024)"
+        ],
+        [
+          "outputs",
+          "\"outputs\" TEXT"
+        ],
+        [
+          "owner_id",
+          "\"owner_id\" BLOB NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'enabled' CHECK (\"status\" IN ('enabled', 'disabled'))"
+        ],
+        [
+          "workspace_id",
+          "\"workspace_id\" BLOB NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"workspace_id\", \"group_id\") REFERENCES \"group\" (\"workspace_id\", id)",
+        "FOREIGN KEY (\"workspace_id\", \"input_channel_id\") REFERENCES \"channel\" (\"workspace_id\", id)",
+        "FOREIGN KEY (\"owner_id\") REFERENCES \"human\" (id)",
+        "FOREIGN KEY (\"workspace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"workspace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "rule_ix0",
+          "CREATE INDEX \"rule_ix0\" ON \"rule\" (\"workspace_id\", \"input_channel_id\");"
+        ],
+        [
+          "rule_ix1",
+          "CREATE INDEX \"rule_ix1\" ON \"rule\" (\"workspace_id\", \"status\");"
+        ],
+        [
+          "rule_ix2",
+          "CREATE INDEX \"rule_ix2\" ON \"rule\" (\"owner_id\");"
+        ],
+        [
+          "rule_group_id_parent",
+          "CREATE INDEX \"rule_group_id_parent\" ON \"rule\" (\"group_id\");"
+        ]
+      ]
+    },
+    {
+      "name": "alarm",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "acknowledged_at",
+          "\"acknowledged_at\" INTEGER"
+        ],
+        [
+          "acknowledged_by_id",
+          "\"acknowledged_by_id\" BLOB"
+        ],
+        [
+          "assigned_at",
+          "\"assigned_at\" INTEGER"
+        ],
+        [
+          "assignee_id",
+          "\"assignee_id\" BLOB"
+        ],
+        [
+          "cause",
+          "\"cause\" TEXT NOT NULL"
+        ],
+        [
+          "channel_id",
+          "\"channel_id\" BLOB NOT NULL"
+        ],
+        [
+          "created_at",
+          "\"created_at\" INTEGER NOT NULL"
+        ],
+        [
+          "device_id",
+          "\"device_id\" BLOB"
+        ],
+        [
+          "measurement",
+          "\"measurement\" TEXT NOT NULL CHECK (length(\"measurement\") BETWEEN 1 AND 256)"
+        ],
+        [
+          "resolved_at",
+          "\"resolved_at\" INTEGER"
+        ],
+        [
+          "resolved_by_id",
+          "\"resolved_by_id\" BLOB"
+        ],
+        [
+          "rule_id",
+          "\"rule_id\" BLOB NOT NULL"
+        ],
+        [
+          "severity",
+          "\"severity\" INTEGER NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'cleared'))"
+        ],
+        [
+          "subtopic",
+          "\"subtopic\" TEXT CHECK (length(\"subtopic\") BETWEEN 0 AND 1024)"
+        ],
+        [
+          "threshold",
+          "\"threshold\" TEXT"
+        ],
+        [
+          "unit",
+          "\"unit\" TEXT"
+        ],
+        [
+          "value",
+          "\"value\" TEXT NOT NULL"
+        ],
+        [
+          "workspace_id",
+          "\"workspace_id\" BLOB NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"acknowledged_by_id\") REFERENCES \"human\" (id)",
+        "FOREIGN KEY (\"assignee_id\") REFERENCES \"human\" (id)",
+        "FOREIGN KEY (\"workspace_id\", \"channel_id\") REFERENCES \"channel\" (\"workspace_id\", id)",
+        "FOREIGN KEY (\"device_id\") REFERENCES \"device\" (id)",
+        "FOREIGN KEY (\"resolved_by_id\") REFERENCES \"human\" (id)",
+        "FOREIGN KEY (\"workspace_id\", \"rule_id\") REFERENCES \"rule\" (\"workspace_id\", id)",
+        "FOREIGN KEY (\"workspace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"workspace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "alarm_ix0",
+          "CREATE INDEX \"alarm_ix0\" ON \"alarm\" (\"workspace_id\", \"created_at\");"
+        ],
+        [
+          "alarm_ix1",
+          "CREATE INDEX \"alarm_ix1\" ON \"alarm\" (\"rule_id\", \"created_at\");"
+        ],
+        [
+          "alarm_ix2",
+          "CREATE INDEX \"alarm_ix2\" ON \"alarm\" (\"assignee_id\");"
+        ],
+        [
+          "alarm_ix3",
+          "CREATE INDEX \"alarm_ix3\" ON \"alarm\" (\"workspace_id\", \"status\");"
+        ]
+      ]
+    }
+  ],
+  "files": {
+    "0001_magistrala.sql": "dad83a3ad86f42d3",
+    "0002_rules_and_alarms.sql": "39c83db1e6211ed4"
+  },
+  "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t;\n"
+}
