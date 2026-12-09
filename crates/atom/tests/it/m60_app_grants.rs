@@ -101,7 +101,8 @@ impl World {
             "INSERT INTO tenants (id, name) VALUES ($1, $2)",
         )
         .bind(id)
-        .bind(name)
+        // Tenant names are unique: a run leaves its tenants behind.
+        .bind(format!("{name}-{id}"))
         .execute(&self.db)
         .await
         .expect("tenant");

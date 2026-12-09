@@ -256,6 +256,20 @@ async fn tenant_admin_defaults_are_safe_and_idempotent() {
     .await
     .expect_err("guardrail must reject tenant-admin default");
     assert!(format!("{err:?}").contains("guardrail rejected"));
+
+    // Leave the defaults as found: the denied default would otherwise stop
+    // every tenant created after this test.
+    crate::common::db::query(
+        "DELETE FROM action_assignment_rules WHERE action_name = $1",
+        "DELETE FROM action_assignment_rules WHERE action_name = $1",
+    )
+    .bind(&denied_capability)
+    .execute(&pool)
+    .await
+    .expect("remove the global denial");
+    apply(&pool, &signing_keys, &BootstrapConfig::default())
+        .await
+        .expect("restore the tenant-admin defaults");
 }
 
 #[tokio::test]
