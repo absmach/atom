@@ -303,7 +303,7 @@ impl GraphView {
             .occlude()
             .child(
                 Button::new("builtins").tooltip("Show or hide the built-in and generated models")
-                    .ghost()
+                    .map(|b| if self.builtins { b.primary() } else { b.ghost() })
                     .small()
                     .label("Built-in models")
                     .selected(self.builtins)
@@ -507,7 +507,7 @@ impl GraphView {
                 ))
             })
             .child(div().mt_2().text_xs().text_color(theme.muted_foreground).child(
-                "Click a model for its fields and access rules. Dashed edges are tenant columns the compiler added.",
+                "Click a model for its fields and access rules. The tenant is outlined in cyan; models inside it carry an orange bar; built-in and generated models have dashed borders and violet names. Dashed edges are tenant columns the compiler added.",
             ))
             .child(self.edit.clone());
         Some(card.into_any_element())
@@ -541,6 +541,33 @@ fn links(schema: &neutron_core::Schema, m: &Model) -> (Vec<(String, String)>, Ve
 }
 
 /// Colours the canvas needs, copied out of the theme.
+/// What the colours of the boxes mean.
+fn legend(cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let swatch = |color: Hsla, label: &'static str| {
+        div().flex().items_center().gap_1().whitespace_nowrap().child(div().w(px(10.)).h(px(10.)).rounded_sm().bg(color)).child(label)
+    };
+    div()
+        .absolute()
+        .bottom_2()
+        .left_2()
+        .flex()
+        .gap_3()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .occlude()
+        .child(swatch(theme.cyan, "tenant"))
+        .child(swatch(theme.primary, "in a tenant"))
+        .child(swatch(theme.magenta, "built-in"))
+        .child(div().child("┄ compiler-added"))
+}
+
 #[derive(Clone)]
 struct Palette {
     bg: Hsla,
@@ -551,6 +578,7 @@ struct Palette {
     muted: Hsla,
     accent: Hsla,
     root: Hsla,
+    builtin: Hsla,
     selected: Hsla,
     edge: Hsla,
     font: SharedString,
@@ -684,7 +712,7 @@ fn paint_graph(
                 bottom_left: px(0.),
                 bottom_right: px(0.),
             },
-            p.head,
+            if n.builtin { p.head.blend(p.builtin.opacity(0.18)) } else { p.head },
             px(0.),
             p.border,
             BorderStyle::Solid,
@@ -705,7 +733,7 @@ fn paint_graph(
             &n.name,
             o + point(px(10. * z), px(8. * z)),
             px(13. * z),
-            p.text.opacity(dim),
+            if n.builtin { p.builtin } else { p.text.opacity(dim) },
             bold,
             None,
             window,
@@ -760,7 +788,8 @@ impl Render for GraphView {
             text: theme.foreground,
             muted: theme.muted_foreground,
             accent: theme.primary,
-            root: theme.warning,
+            root: theme.cyan,
+            builtin: theme.magenta,
             selected: theme.primary,
             edge: theme.muted_foreground,
             font: theme.font_family.clone(),
@@ -816,6 +845,7 @@ impl Render for GraphView {
                     .child(surface),
             )
             .child(self.controls(cx))
+            .child(legend(cx))
             .when(!compiles, |d| {
                 d.child(
                     div()
