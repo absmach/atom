@@ -967,6 +967,9 @@ impl Lower<'_> {
             }
             for f in crate::cedar::parent_fields(schema, cur) {
                 match &cur.fields[f].ty {
+                    // A model nested in itself (a group in a group) is
+                    // followed by the grant lookup, down the whole tree.
+                    FieldType::Ref { target } if *target == cur.name && !path.is_empty() => {}
                     // The tenant is reached directly; the record's tenant
                     // guard already holds its parents in the same one.
                     FieldType::Ref { target }
@@ -975,7 +978,9 @@ impl Lower<'_> {
                         let mut p = path.clone();
                         p.push(f.to_string());
                         on.push((target.clone(), Way::Id(self.path(m, t, &p).v)));
-                        stack.push((&schema.models[target], p));
+                        if *target != cur.name {
+                            stack.push((&schema.models[target], p));
+                        }
                     }
                     FieldType::Many {
                         target,
@@ -1053,12 +1058,24 @@ impl Lower<'_> {
         };
         let ids = |me: &mut Self, model: &str| {
             let g = me.alias();
-            let sub = format!(
+            let mut sub = format!(
                 "SELECT {g}.resource_id FROM {} {g} WHERE {g}.resource_type = {} AND {gives} AND ({who}) AND ({g}.expires_at IS NULL OR {g}.expires_at > :now){tenant}",
                 ident(&gm.table),
                 text(model),
                 who = who.join(" OR "),
             );
+            // A grant on a group covers the groups nested in it, however deep.
+            let nm = &schema.models[model];
+            for f in &nm.parents {
+                if matches!(&nm.fields[f].ty, FieldType::Ref { target } if *target == nm.name) {
+                    let (d, c) = (me.alias(), me.alias());
+                    sub = format!(
+                        "WITH RECURSIVE {d}(id) AS ({sub} UNION SELECT {c}.id FROM {} {c} JOIN {d} ON {c}.{} = {d}.id) SELECT id FROM {d}",
+                        ident(&nm.table),
+                        ident(&nm.fields[f].column)
+                    );
+                }
+            }
             match me.d {
                 Dialect::Postgres => format!("= ANY(ARRAY({sub}))"),
                 Dialect::Sqlite => format!("IN ({sub})"),

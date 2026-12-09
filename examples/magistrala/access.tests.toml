@@ -16,6 +16,11 @@ Group = [
   { id = 11, workspace = 1, parent = 10, name = "line-a" },
   { id = 12, workspace = 1, name = "office" },
   { id = 20, workspace = 2, name = "elsewhere" },
+  # Deeper than four levels: plant / line-a / cell / station / bay / slot.
+  { id = 13, workspace = 1, parent = 11, name = "cell" },
+  { id = 14, workspace = 1, parent = 13, name = "station" },
+  { id = 15, workspace = 1, parent = 14, name = "bay" },
+  { id = 16, workspace = 1, parent = 15, name = "slot" },
 ]
 Device = [
   { id = 100, name = "press-1", tenant = 1, group = 11 },
@@ -28,6 +33,7 @@ Channel = [
   { id = 201, workspace = 1, group = 10, name = "plant alerts", route = "plant.alerts", publishers = [], subscribers = [100] },
   { id = 202, workspace = 1, group = 12, name = "office", publishers = [102], subscribers = [102] },
   { id = 203, workspace = 2, name = "other", publishers = [103], subscribers = [] },
+  { id = 204, workspace = 1, group = 16, name = "slot sensor", publishers = [], subscribers = [] },
 ]
 ServiceAccount = [{ id = 9, name = "rules-engine", tenant = 1 }]
 Rule = [
@@ -282,3 +288,21 @@ id = 400
 action = "read"
 expect = false
 why = "another workspace's admin sees no alarm here"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Channel"
+id = 204
+action = "read"
+expect = true
+why = "six groups down the plant, the slot's channel is still in it"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Group"
+id = 16
+action = "read"
+expect = true
+why = "members see groups"
