@@ -34,6 +34,20 @@ pub type Record = BTreeMap<String, Val>;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct World {
     pub records: BTreeMap<String, BTreeMap<i64, Record>>,
+    /// Grants admins made: rows of the `grants` table.
+    #[serde(default)]
+    pub grants: Vec<Grant>,
+}
+
+/// One grant: template `grant` links `principal` to `resource` (a record or
+/// one of its parents) until `expires`, in seconds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grant {
+    pub grant: String,
+    pub principal: Ent,
+    pub resource: Ent,
+    #[serde(default)]
+    pub expires: Option<i64>,
 }
 
 impl World {
@@ -298,6 +312,16 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Pred::HasRole { role } => Trace::leaf(p.to_string(), self.roles.contains(role)),
+            Pred::Granted { grant } => {
+                let within = self.ancestors(ent);
+                let held = self.world.grants.iter().any(|g| {
+                    g.grant == *grant
+                        && g.principal == self.req.caller
+                        && within.contains(&g.resource)
+                        && g.expires.is_none_or(|t| t > self.req.now)
+                });
+                Trace::leaf(p.to_string(), held)
+            }
             Pred::IsSet { path } => Trace::leaf(p.to_string(), self.path(ent, path) != V::Unset),
             Pred::Cmp { lhs, cmp, rhs } => {
                 let l = self.term(lhs, ent);
@@ -358,6 +382,25 @@ impl<'a> Evaluator<'a> {
                 }
             }
         }
+    }
+
+    /// The record and everything it is in: its parents, theirs, and so on up
+    /// to the tenant.
+    fn ancestors(&self, ent: &Ent) -> BTreeSet<Ent> {
+        let mut out = BTreeSet::new();
+        let mut stack = vec![ent.clone()];
+        while let Some(e) = stack.pop() {
+            if !out.insert(e.clone()) {
+                continue;
+            }
+            let Some(m) = self.schema.models.get(&e.model) else { continue };
+            for f in crate::cedar::parent_fields(self.schema, m) {
+                if let V::Ent(p) = self.path(&e, &Path(vec![f.to_string()])) {
+                    stack.push(p);
+                }
+            }
+        }
+        out
     }
 
     fn path(&self, ent: &Ent, path: &Path) -> V {

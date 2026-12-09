@@ -3,7 +3,7 @@
 
 use crate::cedar::{CedarDecision, Engine};
 use crate::diag::Diagnostic;
-use crate::eval::{parse_principal, Decision, Ent, Evaluator, Record, Request, Val, World};
+use crate::eval::{parse_principal, Decision, Ent, Evaluator, Grant, Record, Request, Val, World};
 use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{FieldType, Schema, Scope};
 use serde::Serialize;
@@ -109,6 +109,30 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
                 }
                 suite.world.insert(model, id, rec);
             }
+        }
+    }
+    // Grants: `[[grant]] grant = "viewer", principal = "human:7",
+    // resource = "Rack:3"`, optionally `expires = <seconds>`.
+    for (i, g) in t.get("grant").and_then(Value::as_array).into_iter().flatten().enumerate() {
+        let path = format!("grant[{i}]");
+        let get = |k: &str| g.get(k).and_then(Value::as_str);
+        let resource = get("resource").and_then(|r| {
+            let (model, id) = r.split_once(':')?;
+            schema.models.contains_key(model).then_some(())?;
+            Some(Ent { model: model.to_string(), id: id.parse().ok()? })
+        });
+        match (get("grant"), get("principal").and_then(|p| parse_principal(schema, p)), resource) {
+            (Some(grant), Some(principal), Some(resource)) => suite.world.grants.push(Grant {
+                grant: grant.to_string(),
+                principal,
+                resource,
+                expires: g.get("expires").and_then(Value::as_integer),
+            }),
+            _ => diags.push(
+                Diagnostic::new("N0408", "a grant needs grant, principal (\"human:7\") and resource (\"Rack:3\")")
+                    .in_file(file)
+                    .at(path),
+            ),
         }
     }
     for (i, c) in t
@@ -287,4 +311,127 @@ pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::{compile, Source};
+
+    /// Grants are rows; the template that gives them meaning is code. Cedar
+    /// (with each grant linked into its template) and the evaluator agree.
+    #[test]
+    fn grants_give_what_their_template_says_where_they_point() {
+        let schema = r#"
+            @tenant entity Shop { name: String, member: Role };
+            entity User;
+            entity Rack in [Shop] { shop: Shop, name: String };
+            entity Machine in [Shop, Rack] { shop: Shop, rack: Rack, name: String };
+        "#;
+        let policies = r#"
+            @grant("viewer")
+            permit (principal == ?principal, action == Action::"read", resource is Machine in ?resource);
+        "#;
+        let tests = r#"
+            now = 100
+            [fixtures]
+            Shop = [{ id = 1, name = "Acme" }, { id = 2, name = "Other" }]
+            User = [{ id = 7 }, { id = 8 }]
+            Membership = [
+              { id = 1, shop = 1, principal = "user:7", roles = ["member"] },
+              { id = 2, shop = 1, principal = "user:8", roles = ["member"] },
+            ]
+            Rack = [{ id = 3, shop = 1, name = "A" }, { id = 4, shop = 1, name = "B" }]
+            Machine = [
+              { id = 30, shop = 1, rack = 3, name = "a1" },
+              { id = 40, shop = 1, rack = 4, name = "b1" },
+              { id = 41, shop = 1, rack = 4, name = "b2" },
+            ]
+            [[grant]]
+            grant = "viewer"
+            principal = "user:7"
+            resource = "Rack:3"
+            [[grant]]
+            grant = "viewer"
+            principal = "user:7"
+            resource = "Machine:40"
+            [[grant]]
+            grant = "viewer"
+            principal = "user:8"
+            resource = "Shop:1"
+            expires = 50
+
+            [[case]]
+            caller = "user:7"
+            tenant = 1
+            model = "Machine"
+            id = 30
+            action = "read"
+            expect = true
+            why = "a grant on its rack"
+            [[case]]
+            caller = "user:7"
+            tenant = 1
+            model = "Machine"
+            id = 40
+            action = "read"
+            expect = true
+            why = "a grant on the machine itself"
+            [[case]]
+            caller = "user:7"
+            tenant = 1
+            model = "Machine"
+            id = 41
+            action = "read"
+            expect = false
+            why = "nothing grants it"
+            [[case]]
+            caller = "user:7"
+            tenant = 1
+            model = "Machine"
+            id = 30
+            action = "update"
+            expect = false
+            why = "the template gives read only"
+            [[case]]
+            caller = "user:8"
+            tenant = 1
+            model = "Machine"
+            id = 30
+            action = "read"
+            expect = false
+            why = "the grant on the whole shop has expired"
+        "#;
+        let c = compile(&[
+            Source { name: "schema/app.cedarschema".into(), text: schema.into() },
+            Source { name: "schema/access.cedar".into(), text: policies.into() },
+        ]);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let suite = parse(&s, "access.tests.toml", tests).unwrap_or_else(|d| panic!("{d:?}"));
+        for r in run(&s, &suite) {
+            assert!(
+                r.passed,
+                "{} {} #{}: expected {}, evaluator {}, Cedar {} {:?}",
+                r.case.caller,
+                r.case.action.as_str(),
+                r.case.id,
+                r.case.expect,
+                r.decision.allowed,
+                r.cedar.allowed,
+                r.cedar.errors
+            );
+        }
+    }
+
+    #[test]
+    fn a_template_must_say_what_it_grants() {
+        let c = compile(&[
+            Source { name: "app.cedarschema".into(), text: "@tenant entity Shop { name: String, member: Role };\nentity Rack in [Shop] { shop: Shop };".into() },
+            Source {
+                name: "access.cedar".into(),
+                text: "permit (principal == ?principal, action == Action::\"read\", resource is Rack in ?resource);".into(),
+            },
+        ]);
+        assert!(c.diagnostics.iter().any(|d| d.code == "N0217"), "{:?}", c.diagnostics);
+    }
 }

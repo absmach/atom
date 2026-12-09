@@ -92,6 +92,11 @@ pub struct Model {
     /// `@login("password, oauth")`: how Atom lets callers of this kind sign in.
     pub logins: Vec<String>,
     pub access: Access,
+    /// The fields that hold the record's parents (`entity Device in
+    /// [DeviceGroup]` and a `DeviceGroup` field): a grant on a parent covers
+    /// the record, as Cedar's `resource in ?resource` does. The tenant is a
+    /// parent too, and not listed here.
+    pub parents: Vec<String>,
     /// Built-in properties switched off for this model, with the reason.
     pub skip: BTreeMap<String, String>,
     #[serde(skip)]
@@ -474,6 +479,7 @@ impl Resolver {
         }
         self.resolve_many();
         self.resolve_scopes();
+        self.resolve_parents();
         self.check_roles();
         self.attach_policies();
     }
@@ -683,6 +689,7 @@ impl Resolver {
             soft_delete: None,
             logins: Vec::new(),
             access: Access::default(),
+            parents: Vec::new(),
             skip: BTreeMap::new(),
             raw_rules: Vec::new(),
         };
@@ -726,6 +733,9 @@ impl Resolver {
                     ),
                 },
                 "scoped" => scoped = v.as_bool().unwrap_or(false),
+                // Parent types for now; `resolve_parents` turns them into the
+                // fields that hold them.
+                "parents" => model.parents = string_list(v).unwrap_or_default(),
                 "indexes" => match v.as_array() {
                     Some(list) => {
                         for ix in list {
@@ -994,6 +1004,8 @@ impl Resolver {
             for f in new_fields {
                 model.fields.insert(f.name.clone(), f);
             }
+            // A built-in may be put in groups: `entity Device in [Fleet]`.
+            model.parents.extend(body.get("parents").and_then(string_list).unwrap_or_default());
         }
     }
 
@@ -1132,6 +1144,34 @@ impl Resolver {
 
     /// Decide which models live inside the tenant and give each one a tenant
     /// reference field.
+    /// Each parent type of a model is held by exactly one of its reference
+    /// fields, which then gives a record's parent.
+    fn resolve_parents(&mut self) {
+        for m in self.models.values_mut() {
+            let mut fields = Vec::new();
+            for p in std::mem::take(&mut m.parents) {
+                let holders: Vec<&Field> = m
+                    .fields
+                    .values()
+                    .filter(|f| matches!(&f.ty, FieldType::Ref { target } if *target == p))
+                    .collect();
+                match holders.as_slice() {
+                    [f] => fields.push(f.name.clone()),
+                    [] => self.diags.push(
+                        err("N0118", format!("`{}` is in `{p}` but has no field of type `{p}`", m.name))
+                            .at(m.name.clone())
+                            .help(format!("add the field that holds the parent, such as `{}: {p}`", snake(&p))),
+                    ),
+                    _ => self.diags.push(
+                        err("N0118", format!("`{}` has more than one field of type `{p}`: which is its parent?", m.name))
+                            .at(m.name.clone()),
+                    ),
+                }
+            }
+            m.parents = fields;
+        }
+    }
+
     fn resolve_scopes(&mut self) {
         let Some(tenant) = self.tenant.clone() else {
             for m in self.models.values_mut() {
@@ -1452,6 +1492,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         soft_delete: None,
         logins: Vec::new(),
         access: Access::default(),
+        parents: Vec::new(),
         skip: BTreeMap::new(),
         raw_rules: Vec::new(),
     }

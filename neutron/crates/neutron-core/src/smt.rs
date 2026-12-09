@@ -638,6 +638,8 @@ impl Encoder {
                 or(parts)
             }
             Pred::Not { arg } => not(self.pred(schema, root, arg, ns)),
+            // Encoded with the grants relation in a later step; none holds yet.
+            Pred::Granted { .. } => "false".into(),
             Pred::HasRole { role } => self.role(ns, role),
             Pred::IsSet { path } => {
                 let (_, d, _) = self.path(schema, root, &path.0);

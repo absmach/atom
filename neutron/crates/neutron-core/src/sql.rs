@@ -630,6 +630,8 @@ impl Lower<'_> {
                 parts.join(" OR ")
             }
             Pred::Not { arg } => format!("NOT ({})", self.pred(arg, m, t)),
+            // Grants reach SQL with the grants table; until then, none holds.
+            Pred::Granted { .. } => "1 = 0".into(),
             Pred::HasRole { role } => match self.roles {
                 Some(rs) if rs.contains(role) => "1 = 1".into(),
                 Some(_) => "1 = 0".into(),

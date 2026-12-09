@@ -124,10 +124,18 @@ pub fn schema_text(schema: &Schema, raw: &[(String, RawRule)]) -> String {
                 attrs.push(format!("  \"{r}\": {ROLE}"));
             }
         }
-        let parents = if m.principal.is_some() {
-            format!(" in [{ROLE}]")
-        } else {
+        // A caller's roles are its parents too.
+        let types: BTreeSet<&str> = parent_fields(schema, m)
+            .filter_map(|f| match &m.fields[f].ty {
+                FieldType::Ref { target } => Some(target.as_str()),
+                _ => None,
+            })
+            .chain(m.principal.is_some().then_some(ROLE))
+            .collect();
+        let parents = if types.is_empty() {
             String::new()
+        } else {
+            format!(" in [{}]", types.into_iter().collect::<Vec<_>>().join(", "))
         };
         if attrs.is_empty() {
             s.push_str(&format!("entity {}{parents};\n", m.name));
@@ -253,17 +261,19 @@ pub(crate) fn compile_rules(schema: &mut Schema) -> Vec<Diagnostic> {
     let mut paths: BTreeMap<String, String> = BTreeMap::new();
     let mut order = Vec::new();
     for (_, r) in &raw {
-        match cp::Policy::parse(Some(cp::PolicyId::new(&r.path)), &r.source) {
-            Ok(p) => {
-                paths.insert(r.path.clone(), r.path.clone());
-                order.push(r.path.clone());
-                if let Err(e) = pset.add(p) {
-                    diags.push(Diagnostic::new("N0211", format!("Cedar: {e}")).at(r.path.clone()));
-                }
-            }
-            Err(e) => {
-                diags.push(Diagnostic::new("N0211", format!("Cedar: {e}")).at(r.path.clone()))
-            }
+        let id = cp::PolicyId::new(&r.path);
+        let added = match &r.grant {
+            None => cp::Policy::parse(Some(id), &r.source)
+                .map_err(|e| e.to_string())
+                .and_then(|p| pset.add(p).map_err(|e| e.to_string())),
+            Some(_) => cp::Template::parse(Some(id), &r.source)
+                .map_err(|e| e.to_string())
+                .and_then(|t| pset.add_template(t).map_err(|e| e.to_string())),
+        };
+        paths.insert(r.path.clone(), r.path.clone());
+        order.push(r.path.clone());
+        if let Err(e) = added {
+            diags.push(Diagnostic::new("N0211", format!("Cedar: {e}")).at(r.path.clone()));
         }
     }
     if !diags.is_empty() {
@@ -277,10 +287,33 @@ pub(crate) fn compile_rules(schema: &mut Schema) -> Vec<Diagnostic> {
     // Policy IR, from each policy on its own.
     let mut access: BTreeMap<String, Access> = BTreeMap::new();
     for (model, r) in &raw {
-        let items = cp::Policy::parse(None, &r.source)
+        let json = match &r.grant {
+            None => cp::Policy::parse(None, &r.source)
+                .map_err(|e| e.to_string())
+                .and_then(|p| p.to_json().map_err(|e| e.to_string())),
+            Some(_) => cp::Template::parse(None, &r.source)
+                .map_err(|e| e.to_string())
+                .and_then(|t| t.to_json().map_err(|e| e.to_string())),
+        };
+        let items = json
             .map_err(|e| (format!("Cedar: {e}"), None))
-            .and_then(|p| p.to_json().map_err(|e| (format!("Cedar: {e}"), None)))
-            .and_then(|j| translate_policy(schema, model, &j));
+            .map(|mut j| {
+                // A template reads as its policy for any caller and record of
+                // its model, held only where a grant links the two.
+                if r.grant.is_some() {
+                    j["principal"] = json!({ "op": "All" });
+                    j["resource"] = json!({ "op": "is", "entity_type": model });
+                }
+                j
+            })
+            .and_then(|j| translate_policy(schema, model, &j))
+            .map(|items| match &r.grant {
+                None => items,
+                Some(g) => items
+                    .into_iter()
+                    .map(|(t, deny, p)| (t, deny, Pred::and(vec![Pred::Granted { grant: g.clone() }, p])))
+                    .collect(),
+            });
         let items = match items {
             Ok(items) => items,
             Err(e) => {
@@ -339,6 +372,8 @@ fn pset_text(pset: &cp::PolicySet, order: &[String]) -> String {
                 format!("@id({id:?})\n")
             };
             out.push_str(&format!("{ann}{p}\n\n"));
+        } else if let Some(t) = pset.template(&cp::PolicyId::new(id)) {
+            out.push_str(&format!("{t}\n\n"));
         }
     }
     out
@@ -880,6 +915,37 @@ impl Engine {
         })
     }
 
+    /// The policies with every live grant of `world` linked into its
+    /// templates: a grant is a template-linked policy, as Cedar stores them.
+    fn linked(&self, world: &World, now: i64) -> Result<std::borrow::Cow<'_, cp::PolicySet>, String> {
+        if world.grants.is_empty() {
+            return Ok(std::borrow::Cow::Borrowed(&self.policies));
+        }
+        let mut set = self.policies.clone();
+        let templates: Vec<(cp::PolicyId, String)> = self
+            .policies
+            .templates()
+            .filter_map(|t| Some((t.id().clone(), t.annotation("grant")?.to_string())))
+            .collect();
+        for (i, g) in world.grants.iter().enumerate() {
+            if g.expires.is_some_and(|t| t <= now) {
+                continue;
+            }
+            for (j, (tid, name)) in templates.iter().enumerate() {
+                if *name != g.grant {
+                    continue;
+                }
+                let vals = std::collections::HashMap::from([
+                    (cp::SlotId::principal(), uid(&g.principal.model, g.principal.id)),
+                    (cp::SlotId::resource(), uid(&g.resource.model, g.resource.id)),
+                ]);
+                set.link(tid.clone(), cp::PolicyId::new(format!("grant {i}.{j}")), vals)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(std::borrow::Cow::Owned(set))
+    }
+
     /// Decide `target` on `ent` the way the runtime does: tenant and
     /// membership first, then Cedar. A field needs the record action and,
     /// when the field has a rule, the field action.
@@ -951,7 +1017,8 @@ impl Engine {
                 None,
             )
             .map_err(|e| e.to_string())?;
-            let resp = cp::Authorizer::new().is_authorized(&request, &self.policies, &entities);
+            let policies = self.linked(world, req.now)?;
+            let resp = cp::Authorizer::new().is_authorized(&request, &policies, &entities);
             Ok(CedarDecision {
                 allowed: resp.decision() == cp::Decision::Allow,
                 reasons: resp.diagnostics().reason().map(|p| p.to_string()).collect(),
@@ -977,6 +1044,18 @@ fn uid(ty: &str, id: i64) -> cp::EntityUid {
 
 fn role_id(tenant: i64, role: &str) -> String {
     format!("{tenant}/{role}")
+}
+
+/// The fields holding a record's parents in Cedar's hierarchy: the groups it
+/// is in, and what places it in the tenant. A grant on any of them, or on
+/// their parents, covers the record.
+pub(crate) fn parent_fields<'a>(schema: &'a Schema, m: &'a Model) -> impl Iterator<Item = &'a str> {
+    m.parents
+        .iter()
+        .map(String::as_str)
+        .chain(schema.tenant_field(m))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
 }
 
 fn entity_ref(ty: &str, id: impl ToString) -> Value {
@@ -1034,11 +1113,16 @@ pub fn entities_json(schema: &Schema, world: &World, req: &Request) -> Value {
                 }
             }
             let is_caller = *model == req.caller.model && *id == req.caller.id;
-            let parents = if is_caller {
-                caller_parents.clone()
-            } else {
-                vec![]
-            };
+            let mut parents: Vec<Value> = parent_fields(schema, m)
+                .filter_map(|f| match (&m.fields[f].ty, rec.get(f)?) {
+                    (FieldType::Ref { target }, Val::Int(i)) => Some(json!({ "type": target, "id": i.to_string() })),
+                    (_, Val::Ent(e)) => Some(json!({ "type": e.model, "id": e.id.to_string() })),
+                    _ => None,
+                })
+                .collect();
+            if is_caller {
+                parents.extend(caller_parents.iter().cloned());
+            }
             have.insert((model.clone(), id.to_string()));
             out.push(json!({ "uid": { "type": model, "id": id.to_string() }, "attrs": attrs, "parents": parents }));
         }
@@ -1063,7 +1147,7 @@ pub fn entities_json(schema: &Schema, world: &World, req: &Request) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use crate::schema::{compile, Source};
+    use crate::schema::{compile, compile_for, Source};
 
     const SCHEMA: &str = r#"
         @tenant
@@ -1102,6 +1186,34 @@ mod tests {
 
     fn read(cond: &str) -> String {
         format!("permit (principal, action == Action::\"read\", resource is Project) when {{ {cond} }};")
+    }
+
+    #[test]
+    fn records_have_their_groups_and_tenant_as_parents() {
+        let build = |schema: &str| {
+            compile(&[Source {
+                name: "app.cedarschema".into(),
+                text: format!("@tenant entity Shop {{ name: String, member: Role }};\nentity Rack in [Shop] {{ shop: Shop }};\n{schema}"),
+            }])
+        };
+        let c = build("entity Machine in [Shop, Rack] { shop: Shop, rack: Rack };");
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        assert_eq!(s.models["Machine"].parents, ["rack"]);
+        assert!(s.cedar.schema.contains("entity Machine in [Rack, Shop]"), "{}", s.cedar.schema);
+        assert!(s.cedar.schema.contains("entity Rack in [Shop]"), "{}", s.cedar.schema);
+        // Built-in callers too: Atom's devices in fleets.
+        let c = compile_for(
+            &[Source {
+                name: "app.cedarschema".into(),
+                text: "@tenant entity Shop { name: String, member: Role };\nentity Fleet in [Shop] { shop: Shop };\nentity Device in [Fleet] { fleet?: Fleet };".into(),
+            }],
+            crate::Runtime::Atom,
+        );
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        assert_eq!(s.models["Device"].parents, ["fleet"]);
+        assert!(s.cedar.schema.contains("entity Device in [Fleet, Role, Shop]"), "{}", s.cedar.schema);
+        let c = build("entity Machine in [Shop, Rack] { shop: Shop };");
+        assert!(c.diagnostics.iter().any(|d| d.code == "N0118"), "{:?}", c.diagnostics);
     }
 
     #[test]

@@ -100,6 +100,9 @@ pub struct RawRule {
     /// File and policy, for diagnostics: `schema/access.cedar policy 2`.
     pub path: String,
     pub source: String,
+    /// For a grant template (`@grant("viewer")`), its name: the rule holds
+    /// where a grant of it links the caller to the record.
+    pub grant: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -173,6 +176,12 @@ pub enum Pred {
     },
     HasRole {
         role: String,
+    },
+    /// A live grant of template `grant` gives the caller this record: on the
+    /// record itself, a parent of it, or its tenant. Grants are data (rows
+    /// admins add at runtime); the template that gives them meaning is code.
+    Granted {
+        grant: String,
     },
     IsSet {
         path: Path,
@@ -388,6 +397,7 @@ impl fmt::Display for Pred {
                 write!(f, "[{}].contains({term})", vals.join(", "))
             }
             Pred::HasRole { role } => write!(f, "principal in tenant.{role}"),
+            Pred::Granted { grant } => write!(f, "granted({grant:?})"),
             Pred::IsSet { path } => match path.0.split_last() {
                 Some((last, [])) => write!(f, "resource has {last}"),
                 Some((last, prefix)) => write!(f, "resource.{} has {last}", prefix.join(".")),

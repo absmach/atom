@@ -227,6 +227,15 @@ pub(crate) fn schema_table(file: &str, text: &str, builtins: &[&str]) -> Result<
             if !builtin && !tenant.is_empty() && parents.contains(&tenant) {
                 body.insert("scoped".into(), Value::Boolean(true));
             }
+            // Other parents (groups the record is in) are held by fields.
+            let groups: Vec<Value> = parents
+                .iter()
+                .filter(|p| **p != tenant && **p != ROLE)
+                .map(|p| Value::String(p.to_string()))
+                .collect();
+            if !groups.is_empty() {
+                body.insert("parents".into(), Value::Array(groups));
+            }
             let mut fields = Table::new();
             let attrs = e["shape"]["attributes"]
                 .as_object()
@@ -496,12 +505,58 @@ pub(crate) fn policies(file: &str, text: &str) -> Result<Vec<(String, RawRule)>,
                 RawRule {
                     path: label,
                     source: p.to_string(),
+                    grant: None,
                 },
             )),
             _ => diags.push(
                 fail(file, label, "N0214", "a policy names its model with `resource is <Model>`")
                     .help("for example: permit (principal, action == Action::\"read\", resource is Project) when { ... };"),
             ),
+        }
+    }
+    // Templates are what grants mean: each grant fills ?principal and
+    // ?resource with a caller and a record (or a parent of records).
+    for (i, t) in ps.templates().enumerate() {
+        let label = match t.annotation("id") {
+            Some(id) => format!("{file} @id(\"{id}\")"),
+            None => format!("{file} template {}", i + 1),
+        };
+        let bad = |msg: &str| {
+            fail(file, label.clone(), "N0217", msg.to_string()).help(
+                "for example: @grant(\"viewer\") permit (principal == ?principal, action == Action::\"read\", resource is Device in ?resource);",
+            )
+        };
+        let Some(grant) = t.annotation("grant") else {
+            diags.push(bad("a policy with ?principal or ?resource is a grant template: name it with @grant(\"name\")"));
+            continue;
+        };
+        let j = match t.to_json() {
+            Ok(j) => j,
+            Err(e) => {
+                diags.push(fail(file, label, "N0211", format!("Cedar: {e}")));
+                continue;
+            }
+        };
+        if j["effect"] != "permit" {
+            diags.push(bad("a grant template permits; a denial is an ordinary policy"));
+            continue;
+        }
+        let p = &j["principal"];
+        if !matches!(p["op"].as_str(), Some("==" | "in")) || p["slot"] != "?principal" {
+            diags.push(bad("a grant template scopes `principal == ?principal`"));
+            continue;
+        }
+        let r = &j["resource"];
+        match (r["op"].as_str(), r["entity_type"].as_str()) {
+            (Some("is"), Some(m)) if r["in"]["slot"] == "?resource" => out.push((
+                m.to_string(),
+                RawRule {
+                    path: label,
+                    source: t.to_string(),
+                    grant: Some(grant.to_string()),
+                },
+            )),
+            _ => diags.push(bad("a grant template scopes `resource is <Model> in ?resource`")),
         }
     }
     if diags.is_empty() {
