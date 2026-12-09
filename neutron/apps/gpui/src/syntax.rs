@@ -3,7 +3,7 @@
 //! Cedar's words and the project's models and fields as one types.
 
 use gpui_kit::component::input::{
-    CompletionProvider, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, Rope,
+    CompletionProvider, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, Rope, RopeExt as _,
 };
 use gpui_kit::*;
 use lsp_types::{CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse};
@@ -204,30 +204,44 @@ pub struct CedarCompletion {
 
 impl CompletionProvider for CedarCompletion {
     fn completions(&self, text: &Rope, offset: usize, _: CompletionContext, _: &mut Window, _: &mut App) -> Task<anyhow::Result<CompletionResponse>> {
-        let before = text.slice(..offset.min(text.len())).to_string();
-        let word: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<Vec<_>>().into_iter().rev().collect();
-        let annotation = before[..before.len() - word.len()].ends_with('@');
-        let item = |label: &str, kind| CompletionItem { label: label.to_string(), kind: Some(kind), ..Default::default() };
-        let fits = |w: &str| w.to_lowercase().starts_with(&word.to_lowercase()) && w != word;
-        let items: Vec<CompletionItem> = if annotation {
-            ANNOTATIONS.iter().filter(|a| fits(a)).map(|a| item(a, CompletionItemKind::PROPERTY)).collect()
-        } else if word.is_empty() {
-            Vec::new()
-        } else {
-            let names = self.names.borrow();
-            names
-                .iter()
-                .filter(|n| fits(n))
-                .map(|n| item(n, CompletionItemKind::FIELD))
-                .chain(KEYWORDS.iter().chain(SPECIAL).filter(|k| fits(k)).map(|k| item(k, CompletionItemKind::KEYWORD)))
-                .chain(TYPES.iter().filter(|t| fits(t)).map(|t| item(t, CompletionItemKind::CLASS)))
-                .collect()
-        };
+        let items = items(text, offset, &self.names.borrow());
         Task::ready(Ok(CompletionResponse::Array(items)))
     }
 
     fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
         !new_text.is_empty() && new_text.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '@')
+    }
+}
+
+/// What completion offers at `offset`: each item replaces just the word
+/// before the caret, so an `@` before it stays.
+fn items(text: &Rope, offset: usize, names: &[String]) -> Vec<CompletionItem> {
+    let before = text.slice(..offset.min(text.len())).to_string();
+    let word: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<Vec<_>>().into_iter().rev().collect();
+    let start = before.len() - word.len();
+    let annotation = before[..start].ends_with('@');
+    // Replace just the word: the menu would otherwise replace from where
+    // it opened, the `@` included.
+    let range = lsp_types::Range { start: text.offset_to_position(start), end: text.offset_to_position(before.len()) };
+    let item = |label: &str, kind| CompletionItem {
+        label: label.to_string(),
+        kind: Some(kind),
+        text_edit: Some(lsp_types::CompletionTextEdit::Edit(lsp_types::TextEdit { range, new_text: label.to_string() })),
+        ..Default::default()
+    };
+    let fits = |w: &str| w.to_lowercase().starts_with(&word.to_lowercase()) && w != word;
+    if annotation {
+        ANNOTATIONS.iter().filter(|a| fits(a)).map(|a| item(a, CompletionItemKind::PROPERTY)).collect()
+    } else if word.is_empty() {
+        Vec::new()
+    } else {
+        names
+            .iter()
+            .filter(|n| fits(n))
+            .map(|n| item(n, CompletionItemKind::FIELD))
+            .chain(KEYWORDS.iter().chain(SPECIAL).filter(|k| fits(k)).map(|k| item(k, CompletionItemKind::KEYWORD)))
+            .chain(TYPES.iter().filter(|t| fits(t)).map(|t| item(t, CompletionItemKind::CLASS)))
+            .collect()
     }
 }
 
@@ -270,6 +284,21 @@ mod tests {
         let policy = kinds("cedar", "permit (principal, action, resource) when { resource.owner == principal };");
         assert!(policy.contains(&("principal".into(), "variable.special")), "{policy:?}");
         assert!(policy.contains(&("==".into(), "operator")), "{policy:?}");
+    }
+
+    #[test]
+    fn completing_an_annotation_keeps_its_at() {
+        use gpui_kit::component::input::{Rope, RopeExt as _};
+        let text = Rope::from("entity A { @ty");
+        let got = super::items(&text, text.len(), &[]);
+        let edit = got.iter().find(|i| i.label == "type").and_then(|i| match &i.text_edit {
+            Some(lsp_types::CompletionTextEdit::Edit(e)) => Some(e.clone()),
+            _ => None,
+        });
+        let e = edit.expect("an edit for @type");
+        let (s, end) = (text.position_to_offset(&e.range.start), text.position_to_offset(&e.range.end));
+        let done = format!("{}{}{}", &text.to_string()[..s], e.new_text, &text.to_string()[end..]);
+        assert_eq!(done, "entity A { @type");
     }
 
     #[test]
