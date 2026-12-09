@@ -32,10 +32,10 @@ fn model<'a>(schema: &'a Schema, name: &str) -> Result<&'a Model, String> {
 /// The row filter for `target` on alias `t`, with the caller's roles folded
 /// in; nothing passes for a non-member inside a tenant.
 fn filter(schema: &Schema, m: &Model, target: Target, ctx: &AccessContext, d: Dialect, t: &str) -> String {
-    if !ctx.member && m.scope != Scope::Global {
+    if !ctx.admitted(schema) && m.scope != Scope::Global {
         return "1 = 0".into();
     }
-    let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
+    let roles = ctx.plan_roles(schema);
     let rule = sql::filter_on(schema, &m.name, &target, Some(&roles), d, t);
     match ctx.reach_sql(&m.name, &target, t) {
         Some(c) => format!("({c}) AND ({rule})"),

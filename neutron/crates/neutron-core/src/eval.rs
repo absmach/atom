@@ -88,6 +88,10 @@ pub struct Request {
     /// Whether the caller is a member of the tenant.
     pub member: bool,
     pub now: i64,
+    /// Roles the caller holds on the platform, outside any tenant (Atom's
+    /// `atom-admin`).
+    #[serde(default)]
+    pub platform_roles: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -277,11 +281,24 @@ impl<'a> Evaluator<'a> {
         }
     }
 
+    /// Who passes a tenant's guard: its members, and a caller holding a
+    /// platform role the rules name.
+    fn admitted(&self) -> Trace {
+        if self.req.member {
+            return Trace::leaf("caller is a member", true);
+        }
+        match self.schema.platform_roles().into_iter().find(|r| self.req.platform_roles.contains(r)) {
+            Some(r) => Trace::leaf(format!("caller holds the platform role {r}"), true),
+            None => Trace::leaf("caller is a member", false),
+        }
+    }
+
     fn guard(&self, m: &Model, ent: &Ent) -> Trace {
+        let admitted = self.admitted();
         match &m.scope {
             Scope::Global => Trace::leaf("global model: no tenant guard", true),
             Scope::TenantRoot => {
-                let ok = self.req.tenant == Some(ent.id) && self.req.member;
+                let ok = self.req.tenant == Some(ent.id) && admitted.value;
                 Trace {
                     label: "tenant guard".into(),
                     value: ok,
@@ -290,7 +307,7 @@ impl<'a> Evaluator<'a> {
                             "record is the request tenant",
                             self.req.tenant == Some(ent.id),
                         ),
-                        Trace::leaf("caller is a member", self.req.member),
+                        admitted,
                     ],
                 }
             }
@@ -302,10 +319,10 @@ impl<'a> Evaluator<'a> {
                 let same = t.is_some() && t == self.req.tenant;
                 Trace {
                     label: "tenant guard".into(),
-                    value: same && self.req.member,
+                    value: same && admitted.value,
                     children: vec![
                         Trace::leaf(format!("{field} is the request tenant"), same),
-                        Trace::leaf("caller is a member", self.req.member),
+                        admitted,
                     ],
                 }
             }
@@ -341,6 +358,7 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Pred::HasRole { role } => Trace::leaf(p.to_string(), self.roles.contains(role)),
+            Pred::PlatformRole { role } => Trace::leaf(p.to_string(), self.req.platform_roles.contains(role)),
             Pred::Granted { grant } => {
                 let within = self.ancestors(ent);
                 let caller = self.ancestors(&self.req.caller);

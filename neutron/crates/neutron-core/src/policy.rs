@@ -195,6 +195,11 @@ pub enum Pred {
     HasRole {
         role: String,
     },
+    /// The caller holds this role of the platform, held outside any tenant
+    /// (Atom's `atom-admin`): `context.platform_roles.contains("atom-admin")`.
+    PlatformRole {
+        role: String,
+    },
     /// A live grant of template `grant` gives the caller this record: on the
     /// record itself, a parent of it, or its tenant. Grants are data (rows
     /// admins add at runtime); the template that gives them meaning is code.
@@ -256,6 +261,18 @@ impl Pred {
         }
     }
 
+    /// Platform roles a predicate names.
+    pub fn platform_roles(&self, out: &mut BTreeSet<String>) {
+        match self {
+            Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| a.platform_roles(out)),
+            Pred::Not { arg } => arg.platform_roles(out),
+            Pred::PlatformRole { role } => {
+                out.insert(role.clone());
+            }
+            _ => {}
+        }
+    }
+
     /// First field of every path the predicate reads.
     pub fn fields(&self, out: &mut BTreeSet<String>) {
         fn term(t: &Term, out: &mut BTreeSet<String>) {
@@ -290,10 +307,23 @@ impl Pred {
     }
 }
 
+/// How a platform role is named in a set of roles a plan is folded with.
+pub fn platform_key(role: &str) -> String {
+    format!("platform:{role}")
+}
+
 /// Simplify a predicate once the caller's roles are known: `has_role`
 /// becomes true or false and constants propagate.
 pub fn fold(p: &Pred, roles: &BTreeSet<String>) -> Pred {
     match p {
+        // A caller's platform roles ride in the same set, as `platform:<role>`.
+        Pred::PlatformRole { role } => {
+            if roles.contains(&platform_key(role)) {
+                Pred::True
+            } else {
+                Pred::False
+            }
+        }
         Pred::HasRole { role } => {
             if roles.contains(role) {
                 Pred::True
@@ -415,6 +445,7 @@ impl fmt::Display for Pred {
                 write!(f, "[{}].contains({term})", vals.join(", "))
             }
             Pred::HasRole { role } => write!(f, "principal in tenant.{role}"),
+            Pred::PlatformRole { role } => write!(f, "context.platform_roles.contains({role:?})"),
             Pred::Granted { grant } => write!(f, "granted({grant:?})"),
             Pred::IsSet { path } => match path.0.split_last() {
                 Some((last, [])) => write!(f, "resource has {last}"),

@@ -626,6 +626,7 @@ mod tests {
                 scopes: None,
                 scoped_records: Vec::new(),
                 now: req.now,
+                platform_roles: Default::default(),
             };
             let plan = check_plan(&schema, &c.model, &Value::Int(c.id), c.action, &ctx, Dialect::Sqlite).unwrap();
             let params: Vec<Sq> = plan
@@ -687,6 +688,7 @@ mod tests {
                 scopes: None,
                 scoped_records: Vec::new(),
                 now: req.now,
+                platform_roles: Default::default(),
             };
             for model in schema.models.keys() {
                 let q = ListQuery { model: model.clone(), limit: Some(1000), ..ListQuery::default() };
@@ -729,6 +731,7 @@ mod tests {
                     scopes: None,
                     scoped_records: Vec::new(),
                     now: req.now,
+                    platform_roles: Default::default(),
                 };
                 let m = &schema.models[&c.model];
                 let rec = suite.world.get(&neutron_core::eval::Ent { model: c.model.clone(), id: c.id }).cloned().unwrap_or_default();
@@ -804,7 +807,7 @@ mod tests {
         let ctx = |who: &str| {
             let req = cases::request(&schema, &suite.world, who, Some(1), suite.now).unwrap();
             let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
-            AccessContext { caller: Caller { kind, id: Value::Int(req.caller.id) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, scoped_records: Vec::new(), now: req.now }
+            AccessContext { caller: Caller { kind, id: Value::Int(req.caller.id) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, scoped_records: Vec::new(), now: req.now, platform_roles: Default::default() }
         };
         let run = |plan: neutron_core::contract::Plan| -> usize {
             let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
@@ -868,7 +871,7 @@ mod tests {
                     let want: BTreeSet<String> = members.iter().filter(|w| {
                         let who = format!("{}:{}", w[0], w[1]);
                         let req = cases::request(&schema, &suite.world, &who, Some(1), suite.now).unwrap();
-                        let ctx = AccessContext { caller: Caller { kind: w[0].clone(), id: Value::Int(w[1].parse().unwrap()) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, scoped_records: Vec::new(), now: req.now };
+                        let ctx = AccessContext { caller: Caller { kind: w[0].clone(), id: Value::Int(w[1].parse().unwrap()) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, scoped_records: Vec::new(), now: req.now, platform_roles: Default::default() };
                         !rows(&check_plan(&schema, &m.name, &id, action, &ctx, Dialect::Sqlite).unwrap()).is_empty()
                     }).map(|w| format!("{}:{}", w[0], w[1])).collect();
                     assert_eq!(got, want, "{} {}#{id:?}: {}", action.as_str(), m.name, plan.sql);
@@ -909,6 +912,7 @@ mod tests {
             scopes: Some(Default::default()),
             scoped_records: vec![ScopedRecord { action: Action::Read, id: Value::Int(10) }],
             now: req.now,
+            platform_roles: Default::default(),
         };
         let rows = |plan: neutron_core::contract::Plan| -> Vec<Vec<String>> {
             let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
@@ -970,6 +974,7 @@ mod tests {
                     scopes: None,
                     scoped_records: Vec::new(),
                     now: req.now,
+                    platform_roles: Default::default(),
                 };
                 let (mut guard, mut allow, mut deny) = (false, false, false);
                 for (kind, _, plan) in explain_plans(&schema, &c.model, &Value::Int(c.id), &cases::target(c), &ctx, Dialect::Sqlite).unwrap() {

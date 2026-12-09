@@ -311,6 +311,22 @@ impl Schema {
         out
     }
 
+    /// The platform roles the rules name. Holding one of them lets a caller
+    /// past a tenant's guard without being a member: the rules then decide.
+    pub fn platform_roles(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for m in self.models.values() {
+            let a = &m.access;
+            let rules = a.actions.values().chain(a.custom.values()).chain(a.fields.values().flat_map(|r| r.values()));
+            for r in rules {
+                for p in r.allow.iter().chain(r.deny.iter()) {
+                    p.platform_roles(&mut out);
+                }
+            }
+        }
+        out
+    }
+
     pub fn principal_models(&self) -> impl Iterator<Item = &Model> {
         self.models.values().filter(|m| m.principal.is_some())
     }

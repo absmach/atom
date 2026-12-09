@@ -23,6 +23,9 @@ pub struct Case {
     pub custom: Option<String>,
     pub expect: bool,
     pub why: Option<String>,
+    /// Platform roles the caller holds, outside any tenant (on Atom).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub platform_roles: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -200,6 +203,10 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
             custom: custom.map(str::to_string),
             expect,
             why: get("why").and_then(Value::as_str).map(str::to_string),
+            platform_roles: get("platform_roles")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
         });
     }
     if diags.is_empty() {
@@ -276,6 +283,7 @@ pub fn request(
         roles,
         member,
         now,
+        platform_roles: BTreeSet::new(),
     })
 }
 
@@ -308,7 +316,9 @@ pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
                     roles: BTreeSet::new(),
                     member: false,
                     now: suite.now,
+                    platform_roles: BTreeSet::new(),
                 });
+            let req = Request { platform_roles: c.platform_roles.iter().cloned().collect(), ..req };
             let ev = Evaluator::new(schema, &suite.world, &req);
             let decision = ev.decide_target(&c.model, &target(c), c.id);
             let ent = Ent {

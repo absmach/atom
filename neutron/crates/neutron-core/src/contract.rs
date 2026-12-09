@@ -41,9 +41,27 @@ pub struct AccessContext {
     pub scoped_records: Vec<ScopedRecord>,
     /// Seconds since the Unix epoch.
     pub now: i64,
+    /// Roles the caller holds on the platform, outside any tenant (Atom's
+    /// `atom-admin`); rules name them as `context.platform_roles`.
+    #[serde(default)]
+    pub platform_roles: BTreeSet<String>,
 }
 
 impl AccessContext {
+    /// Whether the caller passes a tenant's guard: it is a member, or holds
+    /// a platform role the rules name.
+    pub fn admitted(&self, schema: &Schema) -> bool {
+        self.member || schema.platform_roles().iter().any(|r| self.platform_roles.contains(r))
+    }
+
+    /// The roles a plan is folded with: the caller's tenant roles with the
+    /// ones they include, and its platform roles as `platform:<role>`.
+    pub fn plan_roles(&self, schema: &Schema) -> BTreeSet<String> {
+        let mut roles = schema.role_closure(&self.roles.iter().cloned().collect::<Vec<_>>());
+        roles.extend(self.platform_roles.iter().map(|r| crate::policy::platform_key(r)));
+        roles
+    }
+
     /// Whether the caller's token, if it is scoped, lets it do `target` on
     /// `model` at all. A field action needs its record action's scope; an
     /// app's own action (`publish`) has none a token can name, so a scoped
@@ -193,7 +211,7 @@ pub fn count_plan(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialec
 
 fn list_or_count(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialect, count: bool) -> Result<Plan, String> {
     // A role holds the roles it includes (`@includes`).
-    let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
+    let roles = ctx.plan_roles(schema);
     // A token limited to single records lists those only.
     let read = Target::Action(Action::Read);
     let reach = ctx.reach(&q.model, &read);
@@ -207,7 +225,7 @@ fn list_or_count(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialect
         }
         _ => q,
     };
-    let l = list::list_as(schema, q, Some(&roles), Some(ctx.member), d)?;
+    let l = list::list_as(schema, q, Some(&roles), Some(ctx.admitted(schema)), d)?;
     // A scoped token reads only the models it names: none of the listed
     // model, or a refusal for a related one asked for alongside it.
     if let Some(c) = l.columns.iter().find(|c| c.model != q.model && ctx.reach(&c.model, &read) != Reach::All) {
@@ -261,10 +279,10 @@ pub fn check_plan(schema: &Schema, model: &str, id: &Value, action: Action, ctx:
 /// of the app's own actions (`publish`).
 pub fn check_target_plan(schema: &Schema, model: &str, id: &Value, target: &Target, ctx: &AccessContext, d: Dialect) -> Result<Plan, String> {
     let m = schema.models.get(model).ok_or_else(|| format!("unknown model `{model}`"))?;
-    let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
+    let roles = ctx.plan_roles(schema);
     // A non-member reaches nothing inside a tenant; a scoped token nothing
     // it does not name.
-    let filter = if !ctx.member && m.scope != crate::schema::Scope::Global {
+    let filter = if !ctx.admitted(schema) && m.scope != crate::schema::Scope::Global {
         "1 = 0".to_string()
     } else {
         sql::filter(schema, model, target, Some(&roles), d)
@@ -379,7 +397,7 @@ pub fn explain_plans(
     d: Dialect,
 ) -> Result<Vec<(String, String, Plan)>, String> {
     let m = schema.models.get(model).ok_or_else(|| format!("unknown model `{model}`"))?;
-    let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
+    let roles = ctx.plan_roles(schema);
     let resolve = |name: &str| {
         let (source, value, ty) = match name {
             "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
@@ -396,7 +414,7 @@ pub fn explain_plans(
         let (sql, binds) = bind(&format!("SELECT 1 FROM {table} t WHERE t.id = :record AND ({cond})"), d, resolve)?;
         Ok(Plan { dialect: d, sql, binds, columns: Vec::new() })
     };
-    let member = if ctx.member || m.scope == crate::schema::Scope::Global { "1 = 1" } else { "1 = 0" };
+    let member = if ctx.admitted(schema) || m.scope == crate::schema::Scope::Global { "1 = 1" } else { "1 = 0" };
     let member = match ctx.reach_sql(model, target, "t") {
         Some(c) => format!("{member} AND ({c})"),
         None => member.to_string(),
@@ -519,11 +537,95 @@ mod tests {
             scopes: None,
             scoped_records: Vec::new(),
             now: 1_700_000_000,
+            platform_roles: BTreeSet::new(),
         }
     }
 
     fn q(json: &str) -> ListQuery {
         serde_json::from_str(json).unwrap()
+    }
+
+    /// A platform role named in a rule lets its holder past the tenant's
+    /// guard without being a member; the rules then decide, the same in the
+    /// plans, the evaluator, Cedar and the prover. Callers holding none, or
+    /// one no rule names, stay outside.
+    #[test]
+    fn platform_roles_pass_the_guard_where_rules_name_them() {
+        let src = |name: &str, text: &str| crate::Source { name: name.into(), text: text.into() };
+        let sources = [
+            src(
+                "schema/app.cedarschema",
+                "@tenant entity Shop { name: String, admin: Role, member: Role };\n\
+                 entity Note in [Shop] { shop: Shop, body: String };",
+            ),
+            src(
+                "schema/app.cedar",
+                r#"permit (principal, action == Action::"read", resource is Note) when { principal in resource.shop.member };
+                   permit (principal, action in [Action::"read", Action::"delete"], resource is Note) when { context.platform_roles.contains("atom-admin") };"#,
+            ),
+        ];
+        let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        assert_eq!(s.platform_roles(), BTreeSet::from(["atom-admin".to_string()]));
+        let outsider = |platform: &[&str]| AccessContext {
+            caller: Caller { kind: "human".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) },
+            tenant: Some(Value::Text("7c9e6679-7425-40de-944b-e07fc1f90ae7".into())),
+            member: false,
+            roles: BTreeSet::new(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 1_700_000_000,
+            platform_roles: platform.iter().map(|r| r.to_string()).collect(),
+        };
+        let id = Value::Text("1f0e6d3a-0000-4000-8000-000000000001".into());
+        let check = |ctx: &AccessContext, a: Action| check_plan(&s, "Note", &id, a, ctx, Dialect::Postgres).unwrap().sql;
+        let admin = outsider(&["atom-admin"]);
+        assert!(admin.admitted(&s));
+        // The rules fold to the tenant check alone: the admin reads the note.
+        let read = check(&admin, Action::Read);
+        assert!(!read.contains("1 = 0") && read.contains(r#"t."shop_id" = $2"#), "{read}");
+        assert!(check(&admin, Action::Update).contains("1 = 0"), "no rule lets it update");
+        let nobody = outsider(&[]);
+        assert!(!nobody.admitted(&s) && check(&nobody, Action::Read).contains("1 = 0"));
+        let other = outsider(&["domain-creator"]);
+        assert!(!other.admitted(&s), "a platform role no rule names opens nothing");
+
+        // The evaluator and Cedar agree, through the test cases' runner.
+        let world: crate::eval::World = serde_json::from_value(serde_json::json!({
+            "records": {
+                "Shop": { "1": { "name": "Acme" } },
+                "Note": { "10": { "shop": 1, "body": "hi" } },
+                "Human": { "5": { "name": "ada" } }
+            }
+        }))
+        .unwrap();
+        let case = |platform: &[&str], action: Action, expect: bool| crate::cases::Case {
+            caller: "human:5".into(),
+            tenant: Some(1),
+            model: "Note".into(),
+            id: 10,
+            action,
+            field: None,
+            custom: None,
+            expect,
+            why: None,
+            platform_roles: platform.iter().map(|r| r.to_string()).collect(),
+        };
+        let suite = crate::cases::Suite {
+            now: 1_700_000_000,
+            world,
+            cases: vec![
+                case(&["atom-admin"], Action::Read, true),
+                case(&["atom-admin"], Action::Delete, true),
+                case(&["atom-admin"], Action::Update, false),
+                case(&[], Action::Read, false),
+                case(&["domain-creator"], Action::Read, false),
+            ],
+        };
+        for r in crate::cases::run(&s, &suite) {
+            assert!(r.passed, "{:?} as {:?}: evaluator {}, Cedar {} {:?}", r.case.action, r.case.platform_roles, r.decision.allowed, r.cedar.allowed, r.cedar.errors);
+        }
+
     }
 
     #[test]

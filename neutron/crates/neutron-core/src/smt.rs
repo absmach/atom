@@ -246,6 +246,27 @@ impl Encoder {
         self.role_axioms(schema, Roles::Subset);
     }
 
+    /// A platform role the caller may hold: one per request, outside any
+    /// tenant, so no membership axiom ties it.
+    fn platform_role(&mut self, r: &str) -> String {
+        let name = format!("platform.{r}");
+        self.var(&name, Sort::Bool);
+        q(&name)
+    }
+
+    /// Who passes a tenant's guard: a member, or a caller holding a platform
+    /// role the rules name.
+    fn admitted(&mut self, schema: &Schema) -> String {
+        let mut any = vec![q("member")];
+        for r in schema.platform_roles() {
+            any.push(self.platform_role(&r));
+        }
+        if any.len() == 1 {
+            return any.pop().expect("member");
+        }
+        format!("(or {})", any.join(" "))
+    }
+
     fn role(&mut self, ns: Roles, r: &str) -> String {
         let name = format!("{}.{r}", ns.prefix());
         self.var(&name, Sort::Bool);
@@ -667,6 +688,7 @@ impl Encoder {
                 q(&name)
             }
             Pred::HasRole { role } => self.role(ns, role),
+            Pred::PlatformRole { role } => self.platform_role(role),
             Pred::IsSet { path } => {
                 let (_, d, _) = self.path(schema, root, &path.0);
                 and(d)
@@ -763,16 +785,15 @@ impl Encoder {
         let m = &schema.models[&root.model];
         match &m.scope {
             Scope::Global => "true".into(),
-            Scope::TenantRoot => format!(
-                "(and {} (= {} {}))",
-                q("member"),
-                self.sym(root.node),
-                q("tenant")
-            ),
+            Scope::TenantRoot => {
+                let admitted = self.admitted(schema);
+                format!("(and {admitted} (= {} {}))", self.sym(root.node), q("tenant"))
+            }
             Scope::Tenant { field } => {
+                let admitted = self.admitted(schema);
                 let (tv, _, _) = self.path(schema, root, std::slice::from_ref(field));
                 let id = self.scalar(tv);
-                format!("(and {} (= {id} {}))", q("member"), q("tenant"))
+                format!("(and {admitted} (= {id} {}))", q("tenant"))
             }
         }
     }
@@ -1118,6 +1139,11 @@ impl Encoder {
             roles: roles(Roles::Held),
             member: named_bool("member"),
             now: named_int("now"),
+            platform_roles: schema
+                .platform_roles()
+                .into_iter()
+                .filter(|r| named_bool(&format!("platform.{r}")))
+                .collect(),
         };
         let mut req2 = req.clone();
         if ns == Roles::Subset {

@@ -251,7 +251,17 @@ impl<'a> Verifier<'a> {
             group: "builtin",
             property: "tenant_isolation".into(),
             model: m.name.clone(),
-            title: format!("{} is only reachable inside its tenant, by members", m.name),
+            title: {
+                let platform = self.schema.platform_roles();
+                match platform.is_empty() {
+                    true => format!("{} is only reachable inside its tenant, by members", m.name),
+                    false => format!(
+                        "{} is only reachable inside its tenant, by members and the platform roles {}",
+                        m.name,
+                        platform.into_iter().collect::<Vec<_>>().join(", ")
+                    ),
+                }
+            },
             holds_if_unsat: true,
             pass_msg: "no action is allowed on a record outside the caller's tenant".into(),
             fail_msg: "an action is allowed outside the caller's tenant".into(),

@@ -148,7 +148,12 @@ pub fn schema_text(schema: &Schema, raw: &[(String, RawRule)]) -> String {
         }
     }
     let all: Vec<&str> = schema.models.keys().map(String::as_str).collect();
-    let ctx = "context: { \"now\": Long }";
+    // On Atom a request also carries the caller's platform roles.
+    let ctx = if schema.runtime == crate::Runtime::Atom {
+        "context: { \"now\": Long, \"platform_roles\": Set<String> }"
+    } else {
+        "context: { \"now\": Long }"
+    };
     let ps = principals.join(", ");
     s.push_str(&format!(
         "action \"read\", \"create\", \"update\", \"delete\" appliesTo {{\n  principal: [{ps}],\n  resource: [{}],\n  {ctx}\n}};\n",
@@ -615,6 +620,8 @@ enum Place {
     Record(Vec<String>),
     Principal,
     ContextNow,
+    /// `context.platform_roles`, on Atom.
+    PlatformRoles,
 }
 
 impl Tr<'_> {
@@ -637,6 +644,11 @@ impl Tr<'_> {
                 && attr == "now" =>
             {
                 Some(Place::ContextNow)
+            }
+            None if dot["left"].get("Var").and_then(Value::as_str) == Some("context")
+                && attr == "platform_roles" =>
+            {
+                Some(Place::PlatformRoles)
             }
             _ => None,
         }
@@ -716,6 +728,15 @@ impl Tr<'_> {
             }
             "contains" => {
                 let (l, r) = lr(body);
+                if let Some(Place::PlatformRoles) = self.place(&l) {
+                    if self.schema.runtime != crate::Runtime::Atom {
+                        return tr_fail("platform roles are Atom's: `context.platform_roles` needs runtime = \"atom\"");
+                    }
+                    return match self.term(&r)? {
+                        Term::Lit { value: Lit::Str(role) } => Ok(Pred::PlatformRole { role }),
+                        _ => tr_fail("name the platform role: `context.platform_roles.contains(\"atom-admin\")`"),
+                    };
+                }
                 if let Some(items) = l.get("Set").and_then(Value::as_array) {
                     let term = self.term(&r)?;
                     let mut values = Vec::new();
@@ -864,6 +885,7 @@ impl Tr<'_> {
         match self.place(e) {
             Some(Place::Principal) => Ok(Term::Caller),
             Some(Place::ContextNow) => Ok(Term::Now),
+            Some(Place::PlatformRoles) => tr_fail("ask for one role: `context.platform_roles.contains(\"atom-admin\")`"),
             Some(Place::Record(p)) if p.is_empty() => Ok(Term::Record),
             Some(Place::Record(p)) => {
                 let (_, f) = self.walk(&p)?;
@@ -908,6 +930,16 @@ impl Tr<'_> {
 // Deciding with Cedar's authorizer
 
 /// Cedar's schema and policies, ready to authorize requests.
+/// A request's Cedar context: the time, and on Atom the caller's platform
+/// roles.
+fn context_json(schema: &Schema, req: &Request) -> Value {
+    if schema.runtime == crate::Runtime::Atom {
+        json!({ "now": req.now, "platform_roles": req.platform_roles })
+    } else {
+        json!({ "now": req.now })
+    }
+}
+
 pub struct Engine {
     pub schema: cp::Schema,
     pub policies: cp::PolicySet,
@@ -1002,12 +1034,15 @@ impl Engine {
     ) -> CedarDecision {
         let m = &schema.models[&ent.model];
         let rec = world.get(ent);
+        // Members pass a tenant's guard, and callers holding a platform role
+        // the rules name.
+        let admitted = req.member || schema.platform_roles().iter().any(|r| req.platform_roles.contains(r));
         let guard = rec.is_some()
             && match &m.scope {
                 Scope::Global => true,
-                Scope::TenantRoot => req.member && req.tenant == Some(ent.id),
+                Scope::TenantRoot => admitted && req.tenant == Some(ent.id),
                 Scope::Tenant { field } => {
-                    req.member
+                    admitted
                         && matches!(rec.and_then(|r| r.get(field)), Some(Val::Int(t)) if Some(*t) == req.tenant)
                 }
             };
@@ -1034,7 +1069,7 @@ impl Engine {
                     cp::EntityId::new(&action),
                 ),
                 uid(&ent.model, ent.id),
-                cp::Context::from_json_value(json!({ "now": req.now }), None)
+                cp::Context::from_json_value(context_json(schema, req), None)
                     .map_err(|e| e.to_string())?,
                 None,
             )

@@ -737,6 +737,16 @@ impl Lower<'_> {
                 Some(_) => "1 = 0".into(),
                 None => format!(":role_{role} = {}", self.d.bool_lit(true)),
             },
+            // A caller's platform roles are folded in with its tenant roles,
+            // as `platform:<role>`; unfolded, a parameter per role.
+            Pred::PlatformRole { role } => match self.roles {
+                Some(rs) if rs.contains(&crate::policy::platform_key(role)) => "1 = 1".into(),
+                Some(_) => "1 = 0".into(),
+                None => {
+                    let name: String = role.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                    format!(":platform_{name} = {}", self.d.bool_lit(true))
+                }
+            },
             Pred::IsSet { path } => {
                 let s = self.path(m, t, &path.0);
                 format!("{} IS NOT NULL", s.v)
