@@ -6,6 +6,7 @@ use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
+    input::{Input, InputEvent, InputState},
     theme::ActiveTheme as _,
     Disableable as _, Selectable as _, Sizable as _,
 };
@@ -29,11 +30,18 @@ pub struct ProofsView {
     running: bool,
     selected: Option<String>,
     filter: Option<Status>,
+    /// Shows only the checks whose title, property or message holds this.
+    search: Entity<InputState>,
     show_smt: bool,
     /// The project version the findings are for.
     proved: u64,
     _task: Option<Task<()>>,
     _subs: Vec<Subscription>,
+}
+
+/// Whether a check's title, id, property, group or message holds `query`.
+fn found(query: &str, f: &Finding) -> bool {
+    query.is_empty() || [&f.title, &f.id, &f.property, &f.group, &f.message].iter().any(|s| s.to_lowercase().contains(query))
 }
 
 fn rank(s: Status) -> u8 {
@@ -67,8 +75,12 @@ pub fn fix_request(f: &Finding) -> String {
 }
 
 impl ProofsView {
-    pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
-        let subs = vec![cx.observe(&workspace, |this, _, cx| this.run(cx))];
+    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a check"));
+        let subs = vec![
+            cx.observe(&workspace, |this, _, cx| this.run(cx)),
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
+        ];
         let mut v = Self {
             workspace,
             findings: Vec::new(),
@@ -77,6 +89,7 @@ impl ProofsView {
             running: false,
             selected: None,
             filter: None,
+            search,
             show_smt: false,
             proved: 0,
             _task: None,
@@ -130,6 +143,7 @@ impl ProofsView {
         let theme = cx.theme().clone();
         let count = |s: Status| self.findings.iter().filter(|f| f.status == s).count();
         let filters = [None, Some(Status::Refuted), Some(Status::Proved), Some(Status::Unknown), Some(Status::Skipped)];
+        let query = self.search.read(cx).value().trim().to_lowercase();
         div()
             .id("findings")
             .h_full()
@@ -151,6 +165,7 @@ impl ProofsView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_1()
                     .child(
@@ -181,9 +196,10 @@ impl ProofsView {
                             }))
                     })),
             )
+            .child(Input::new(&self.search).small())
             .child(div().text_xs().text_color(theme.muted_foreground).child(self.solver.clone()))
             .when_some(self.error.clone(), |d, e| d.child(div().text_sm().text_color(theme.danger).child(e)))
-            .children(self.findings.iter().filter(|f| self.filter.is_none_or(|s| s == f.status)).map(|f| {
+            .children(self.findings.iter().filter(|f| self.filter.is_none_or(|s| s == f.status) && found(&query, f)).map(|f| {
                 let id = f.id.clone();
                 let color = status_color(f.status, &theme);
                 div()

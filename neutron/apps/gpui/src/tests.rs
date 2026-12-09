@@ -5,6 +5,7 @@ use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
+    input::{Input, InputEvent, InputState},
     theme::ActiveTheme as _,
     Selectable as _, Sizable as _,
 };
@@ -36,18 +37,25 @@ pub struct TestsView {
     open: Option<usize>,
     /// Show only the cases that do not pass.
     failing_only: bool,
+    /// Shows only the cases whose caller, model, action or reason holds this.
+    search: Entity<InputState>,
     _task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
 impl TestsView {
-    pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
-        let subs = vec![cx.observe(&workspace, |this, _, cx| this.start(cx))];
+    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a case: caller, model, action, field or why"));
+        let subs = vec![
+            cx.observe(&workspace, |this, _, cx| this.start(cx)),
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
+        ];
         let mut v = Self {
             workspace,
             run: None,
             open: None,
             failing_only: false,
+            search,
             _task: None,
             _subs: subs,
         };
@@ -141,8 +149,10 @@ impl Render for TestsView {
             ))
         };
         // Cases by model, in the order the file gives them.
+        let query = self.search.read(cx).value().trim().to_lowercase();
         let mut order: Vec<usize> = (0..run.results.len())
             .filter(|&i| !self.failing_only || !ok_at(i))
+            .filter(|&i| found(&query, &run.results[i].case))
             .collect();
         order.sort_by(|a, b| run.results[*a].case.model.cmp(&run.results[*b].case.model));
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -300,6 +310,7 @@ impl Render for TestsView {
             ],
             cx,
         ))
+        .child(div().w(px(480.)).child(Input::new(&self.search).small()))
         .child(div().flex().items_center().px_1()
             .child(div().w(px(320.)).flex_shrink_0().flex().child(Button::new("failing-only").small().ghost().label("Failing only").selected(self.failing_only).tooltip("Show only the cases that do not pass").on_click(cx.listener(|this, _, _, cx| {
                 this.failing_only = !this.failing_only;
@@ -336,6 +347,20 @@ impl Render for TestsView {
         .child(ui::heading("Fixtures"))
         .child(ui::world(&run.world, None, cx))
     }
+}
+
+/// Whether a case's caller, model, action, field, id or reason holds `query`.
+fn found(query: &str, c: &Case) -> bool {
+    let text = format!(
+        "{} {} {} {} #{} {}",
+        c.caller,
+        c.model,
+        c.action.as_str(),
+        c.field.as_deref().unwrap_or(""),
+        c.id,
+        c.why.as_deref().unwrap_or("")
+    );
+    query.is_empty() || text.to_lowercase().contains(query)
 }
 
 /// A problem, said in its first line; what follows (SQL, causes) is detail.

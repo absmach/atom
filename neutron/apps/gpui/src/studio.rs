@@ -70,9 +70,9 @@ impl Studio {
             e
         });
         let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
-        let proofs = cx.new(|cx| ProofsView::new(workspace.clone(), cx));
+        let proofs = cx.new(|cx| ProofsView::new(workspace.clone(), window, cx));
         let matrix = cx.new(|cx| MatrixView::new(workspace.clone(), cx));
-        let tests = cx.new(|cx| TestsView::new(workspace.clone(), cx));
+        let tests = cx.new(|cx| TestsView::new(workspace.clone(), window, cx));
         let inspect = cx.new(|cx| InspectView::new(workspace.clone(), window, cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
