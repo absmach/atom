@@ -624,6 +624,7 @@ mod tests {
                 member: req.member,
                 roles: req.roles.clone(),
                 scopes: None,
+                scoped_records: Vec::new(),
                 now: req.now,
             };
             let plan = check_plan(&schema, &c.model, &Value::Int(c.id), c.action, &ctx, Dialect::Sqlite).unwrap();
@@ -684,6 +685,7 @@ mod tests {
                 member: req.member,
                 roles: req.roles.clone(),
                 scopes: None,
+                scoped_records: Vec::new(),
                 now: req.now,
             };
             for model in schema.models.keys() {
@@ -725,6 +727,7 @@ mod tests {
                     member: req.member,
                     roles: req.roles.clone(),
                     scopes: None,
+                    scoped_records: Vec::new(),
                     now: req.now,
                 };
                 let m = &schema.models[&c.model];
@@ -801,7 +804,7 @@ mod tests {
         let ctx = |who: &str| {
             let req = cases::request(&schema, &suite.world, who, Some(1), suite.now).unwrap();
             let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
-            AccessContext { caller: Caller { kind, id: Value::Int(req.caller.id) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, now: req.now }
+            AccessContext { caller: Caller { kind, id: Value::Int(req.caller.id) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, scoped_records: Vec::new(), now: req.now }
         };
         let run = |plan: neutron_core::contract::Plan| -> usize {
             let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
@@ -865,7 +868,7 @@ mod tests {
                     let want: BTreeSet<String> = members.iter().filter(|w| {
                         let who = format!("{}:{}", w[0], w[1]);
                         let req = cases::request(&schema, &suite.world, &who, Some(1), suite.now).unwrap();
-                        let ctx = AccessContext { caller: Caller { kind: w[0].clone(), id: Value::Int(w[1].parse().unwrap()) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, now: req.now };
+                        let ctx = AccessContext { caller: Caller { kind: w[0].clone(), id: Value::Int(w[1].parse().unwrap()) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, scoped_records: Vec::new(), now: req.now };
                         !rows(&check_plan(&schema, &m.name, &id, action, &ctx, Dialect::Sqlite).unwrap()).is_empty()
                     }).map(|w| format!("{}:{}", w[0], w[1])).collect();
                     assert_eq!(got, want, "{} {}#{id:?}: {}", action.as_str(), m.name, plan.sql);
@@ -883,6 +886,61 @@ mod tests {
             let next = holders_plan(&schema, "Device", &Value::Int(10), &Target::Action(Action::Read), &Value::Int(1), &sets, Some(&Value::Int(first[1].parse().unwrap())), 1000, suite.now, Dialect::Sqlite).unwrap();
             assert_eq!(rows(&next), all[1..].to_vec());
         }
+    }
+
+    /// A token limited to single records lists, counts, checks and writes
+    /// those only, and only for the actions it names.
+    #[test]
+    fn a_token_for_single_records_reaches_those_only() {
+        use neutron_core::contract::{check_plan, count_plan, list_plan, AccessContext, Caller, ScopedRecord};
+        use neutron_core::list::{ListQuery, Value};
+        use neutron_core::policy::Action;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
+        let p = neutron_core::project::load(&dir).unwrap();
+        let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let req = cases::request(&schema, &suite.world, "human:1", Some(1), suite.now).unwrap();
+        let ctx = AccessContext {
+            caller: Caller { kind: "human".into(), id: Value::Int(1) },
+            tenant: Some(Value::Int(1)),
+            member: req.member,
+            roles: req.roles.clone(),
+            scopes: Some(Default::default()),
+            scoped_records: vec![ScopedRecord { action: Action::Read, id: Value::Int(10) }],
+            now: req.now,
+        };
+        let rows = |plan: neutron_core::contract::Plan| -> Vec<Vec<String>> {
+            let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
+                Some(Value::Int(i)) => Sq::Integer(*i),
+                Some(Value::Text(t)) => Sq::Text(t.clone()),
+                _ => Sq::Null,
+            }).collect();
+            let mut stmt = sb.conn.prepare(&plan.sql).unwrap_or_else(|e| panic!("{e}\n{}", plan.sql));
+            let n = stmt.column_count();
+            stmt.query_map(rusqlite::params_from_iter(params), |r| {
+                Ok((0..n).map(|i| match r.get_ref(i).unwrap() {
+                    rusqlite::types::ValueRef::Integer(v) => v.to_string(),
+                    rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
+                    _ => String::new(),
+                }).collect())
+            }).unwrap().map(Result::unwrap).collect()
+        };
+        let q: ListQuery = serde_json::from_str(r#"{"model":"Device"}"#).unwrap();
+        let mut open = ctx.clone();
+        open.scopes = None;
+        assert!(rows(list_plan(&schema, &q, &open, Dialect::Sqlite).unwrap()).len() > 1, "the admin sees more without the token");
+        let listed = rows(list_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap());
+        assert_eq!(listed.iter().map(|r| r[0].clone()).collect::<Vec<_>>(), ["10"]);
+        assert_eq!(rows(count_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap()), [["1"]]);
+        let may = |id: i64, a: Action| !rows(check_plan(&schema, "Device", &Value::Int(id), a, &ctx, Dialect::Sqlite).unwrap()).is_empty();
+        assert!(may(10, Action::Read) && !may(11, Action::Read) && !may(10, Action::Update));
+        let rename = [("name".to_string(), Some(Value::Text("x".into())))].into_iter().collect();
+        assert!(rows(neutron_core::write::update_plan(&schema, "Device", &Value::Int(10), &rename, &ctx, Dialect::Sqlite).unwrap()).is_empty());
+        let mut writer = ctx.clone();
+        writer.scoped_records.push(ScopedRecord { action: Action::Update, id: Value::Int(10) });
+        assert_eq!(rows(neutron_core::write::update_plan(&schema, "Device", &Value::Int(10), &rename, &writer, Dialect::Sqlite).unwrap()).len(), 1);
+        assert!(rows(neutron_core::write::update_plan(&schema, "Device", &Value::Int(11), &rename, &writer, Dialect::Sqlite).unwrap()).is_empty());
     }
 
     /// Explaining a decision: the guard, and each allow and deny that holds
@@ -910,6 +968,7 @@ mod tests {
                     member: req.member,
                     roles: req.roles.clone(),
                     scopes: None,
+                    scoped_records: Vec::new(),
                     now: req.now,
                 };
                 let (mut guard, mut allow, mut deny) = (false, false, false);

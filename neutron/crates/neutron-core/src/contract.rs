@@ -35,6 +35,10 @@ pub struct AccessContext {
     /// caller.
     #[serde(default)]
     pub scopes: Option<BTreeSet<Scope>>,
+    /// Single records a scoped token reaches, where it holds no scope for
+    /// their whole model.
+    #[serde(default)]
+    pub scoped_records: Vec<ScopedRecord>,
     /// Seconds since the Unix epoch.
     pub now: i64,
 }
@@ -45,15 +49,65 @@ impl AccessContext {
     /// app's own action (`publish`) has none a token can name, so a scoped
     /// token never does one.
     pub fn scope_allows(&self, model: &str, target: &Target) -> bool {
-        let Some(scopes) = &self.scopes else { return true };
+        !matches!(self.reach(model, target), Reach::Nothing)
+    }
+
+    /// What of `model` the caller's token lets it do `target` on: all of
+    /// it, some records, or nothing.
+    pub fn reach(&self, model: &str, target: &Target) -> Reach {
+        let Some(scopes) = &self.scopes else { return Reach::All };
         let action = match target {
             Target::Action(a) => *a,
             Target::Field(_, FieldAction::Read) => Action::Read,
             Target::Field(_, FieldAction::Update) => Action::Update,
-            Target::Custom(_) => return false,
+            Target::Custom(_) => return Reach::Nothing,
         };
-        scopes.contains(&Scope { model: model.into(), action })
+        if scopes.contains(&Scope { model: model.into(), action }) {
+            return Reach::All;
+        }
+        let ids: Vec<Value> = self.scoped_records.iter().filter(|r| r.action == action).map(|r| r.id.clone()).collect();
+        if ids.is_empty() {
+            Reach::Nothing
+        } else {
+            Reach::Records(ids)
+        }
     }
+
+    /// The condition on record alias `t` that a scoped token adds: none,
+    /// its records, or nothing.
+    pub(crate) fn reach_sql(&self, model: &str, target: &Target, t: &str) -> Option<String> {
+        match self.reach(model, target) {
+            Reach::All => None,
+            Reach::Nothing => Some("1 = 0".into()),
+            Reach::Records(ids) => {
+                let ids: Vec<String> = ids
+                    .iter()
+                    .map(|v| match v {
+                        Value::Int(i) => i.to_string(),
+                        Value::Text(s) => sql::text(s),
+                        Value::Bool(_) => "NULL".into(),
+                    })
+                    .collect();
+                Some(format!("{t}.id IN ({})", ids.join(", ")))
+            }
+        }
+    }
+}
+
+/// One record a scoped token reaches for `action`, of whichever model has
+/// it: a token limited to single records.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScopedRecord {
+    pub action: Action,
+    pub id: Value,
+}
+
+/// What a scoped token reaches of a model, for one action.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reach {
+    All,
+    Records(Vec<Value>),
+    Nothing,
 }
 
 /// A principal: its kind (`user`, `device`) and id.
@@ -140,14 +194,26 @@ pub fn count_plan(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialec
 fn list_or_count(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialect, count: bool) -> Result<Plan, String> {
     // A role holds the roles it includes (`@includes`).
     let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
+    // A token limited to single records lists those only.
+    let read = Target::Action(Action::Read);
+    let reach = ctx.reach(&q.model, &read);
+    let narrowed;
+    let q = match &reach {
+        Reach::Records(ids) => {
+            let mut n = q.clone();
+            n.filters.push(list::Filter { field: "id".into(), op: list::Op::In, value: None, values: ids.clone() });
+            narrowed = n;
+            &narrowed
+        }
+        _ => q,
+    };
     let l = list::list_as(schema, q, Some(&roles), Some(ctx.member), d)?;
     // A scoped token reads only the models it names: none of the listed
     // model, or a refusal for a related one asked for alongside it.
-    let read = Target::Action(Action::Read);
-    if let Some(c) = l.columns.iter().find(|c| c.model != q.model && !ctx.scope_allows(&c.model, &read)) {
+    if let Some(c) = l.columns.iter().find(|c| c.model != q.model && ctx.reach(&c.model, &read) != Reach::All) {
         return Err(format!("the token does not allow reading `{}`", c.model));
     }
-    let scoped_out = !ctx.scope_allows(&q.model, &read);
+    let scoped_out = reach == Reach::Nothing;
     let text = match (count, scoped_out) {
         (false, false) => l.sql.clone(),
         (true, false) => l.count_sql.clone(),
@@ -198,10 +264,14 @@ pub fn check_target_plan(schema: &Schema, model: &str, id: &Value, target: &Targ
     let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
     // A non-member reaches nothing inside a tenant; a scoped token nothing
     // it does not name.
-    let filter = if !ctx.scope_allows(model, target) || (!ctx.member && m.scope != crate::schema::Scope::Global) {
+    let filter = if !ctx.member && m.scope != crate::schema::Scope::Global {
         "1 = 0".to_string()
     } else {
         sql::filter(schema, model, target, Some(&roles), d)
+    };
+    let filter = match ctx.reach_sql(model, target, "t") {
+        Some(c) => format!("({c}) AND ({filter})"),
+        None => filter,
     };
     let text = format!("SELECT 1 FROM {} t WHERE t.id = :record AND ({filter})", sql::ident(&m.table));
     let (sql, binds) = bind(&text, d, |name| {
@@ -326,7 +396,11 @@ pub fn explain_plans(
         let (sql, binds) = bind(&format!("SELECT 1 FROM {table} t WHERE t.id = :record AND ({cond})"), d, resolve)?;
         Ok(Plan { dialect: d, sql, binds, columns: Vec::new() })
     };
-    let member = if (ctx.member || m.scope == crate::schema::Scope::Global) && ctx.scope_allows(model, target) { "1 = 1" } else { "1 = 0" };
+    let member = if ctx.member || m.scope == crate::schema::Scope::Global { "1 = 1" } else { "1 = 0" };
+    let member = match ctx.reach_sql(model, target, "t") {
+        Some(c) => format!("{member} AND ({c})"),
+        None => member.to_string(),
+    };
     let guard = if ctx.scopes.is_some() {
         "the record is in the request tenant, the caller a member, and the token allows the action"
     } else {
@@ -371,6 +445,9 @@ fn query_type(schema: &Schema, q: &ListQuery, name: &str) -> Result<ColumnType, 
             .map(|f| f.field.as_str()),
     };
     let field = field.ok_or_else(|| format!("no type for the parameter `:{name}`"))?;
+    if field == "id" {
+        return Ok(ColumnType::Id);
+    }
     let column = list::Column { name: field.into(), model: q.model.clone(), field: field.into(), masked: false };
     column_type(schema, &column)
 }
@@ -440,6 +517,7 @@ mod tests {
             member,
             roles: ["editor".to_string()].into(),
             scopes: None,
+            scoped_records: Vec::new(),
             now: 1_700_000_000,
         }
     }
