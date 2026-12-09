@@ -22,7 +22,7 @@ Apps run on PostgreSQL; SQLite runs Atom's own tables only, for now.
 | Core | `crates/neutron-core`: the compiler, pure, no I/O | `crates/neutron-core`: a vendored copy, pinned in `REF` |
 | Tools | `neutron` CLI, `neutron-z3` prover, Neutron Studio (`apps/gpui`) | none of them: Atom never links Z3 or Studio |
 | App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
-| HTTP | none | `POST /app/list` in `crates/atom-api/src/app.rs` |
+| HTTP | none | `/app/{list,check,explain,create,update,delete,members,grants,roles}` in `crates/atom-api/src/app.rs` |
 
 Neutron stays the source of truth for the compiler. Its repository uses SHA-256
 object ids, which Cargo cannot fetch as a git dependency, so Atom keeps a copy:
@@ -50,7 +50,7 @@ drifts. The copy is never edited in Atom (see `crates/neutron-core/VENDOR.md`).
   subgraph atom[Atom process]
     core[neutron-core<br/>vendored compiler]
     atomapp[atom-app<br/>load, migrate, plan, run]
-    api[atom-api<br/>POST /app/list, GraphQL, REST]
+    api[atom-api<br/>/app: lists, checks, writes, grants;<br/>GraphQL, REST]
     domain[atom-domain<br/>identity, tenants, credentials]
   end
 
@@ -400,15 +400,22 @@ onto the tables Neutron generates, so a database made by `main` does not fit.
 
 ## Limits and trade-offs, today
 
-- **Lists only.** `/app/list` serves the app's models; single-record decisions
-  and writes through Neutron's plans come next. Atom's own GraphQL and REST
-  APIs still serve callers and tenants.
+- **One API for the app's models.** `/app/list` (with an optional total),
+  `/app/check` and `/app/explain` (any action, including an app's own such as
+  `publish`), `/app/create`, `/app/update`, `/app/delete` and `/app/members`
+  (each one statement that writes only where the rules allow), `/app/grants`
+  and `/app/roles` (runtime access: grants of the app's `@grant` templates and
+  custom roles, managed by whoever may update the record, audited). Atom's own
+  GraphQL and REST APIs still serve callers and tenants.
 - **PostgreSQL only** for apps. SQLite runs Atom's own tables.
 - **Uniqueness is per caller kind.** `name`, `alias` and `external_id` are unique
   per tenant within a kind; a human and a device may share one. The old
   `entities` table was unique across kinds.
 - **Dropped with the generic `entities` table:** entity attributes and
-  profiles, and tenant tags and attributes. An app declares fields instead.
+  profiles, tenant tags and attributes, changing a caller's kind, caller
+  revisions and `updated_at`. An app declares fields instead; a bootstrap
+  configuration that sets tenant tags or attributes is refused. Atom's tests
+  of those features (10 binaries) still fail and are to be retired.
 - **The `entities` view is transitional.** Atom's code moves to the kind tables
   and `principal_info`, and the view goes.
 - **Postgres row-level security** is generated only for Neutron's own runtime.
