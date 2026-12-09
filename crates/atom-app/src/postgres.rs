@@ -134,6 +134,9 @@ END;
 $$;
 CREATE OR REPLACE FUNCTION entities_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    -- Writers of a caller serialize on its registry row, which is what
+    -- `FOR UPDATE` on this view locks (a session being made, say).
+    PERFORM 1 FROM principals WHERE id = OLD.id FOR NO KEY UPDATE;
     IF NEW.kind IS DISTINCT FROM OLD.kind THEN
         RAISE EXCEPTION 'a caller''s kind does not change' USING ERRCODE = 'AT001';
     END IF;

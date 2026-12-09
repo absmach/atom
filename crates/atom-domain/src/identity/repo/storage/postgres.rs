@@ -182,14 +182,23 @@ pub(super) async fn lock_active_entity(
     // transaction already holds the tenant lock, while the insert holds the
     // entity key lock and next needs the tenant key lock. NO KEY UPDATE still
     // serializes every entity update/delete and other active-entity guards.
+    //
+    // Lock the caller's registry row first, then read its state in a second
+    // statement: its status lives in its kind's table, and only a statement
+    // started after the lock is granted sees a write that held it (a
+    // deactivation, say).
+    sqlx::query("SELECT 1 FROM principals WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(id)
+        .execute(&mut *conn)
+        .await
+        .map_err(db_err)?;
     sqlx::query_as(
         r#"SELECT kind, tenant_id
            FROM entities
            WHERE id = $1
              AND tenant_id IS NOT DISTINCT FROM $2
              AND status = 'active'
-             AND deleted_at IS NULL
-           FOR NO KEY UPDATE"#,
+             AND deleted_at IS NULL"#,
     )
     .bind(id)
     .bind(tenant_id)
