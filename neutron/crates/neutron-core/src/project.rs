@@ -182,7 +182,7 @@ mod runtime_tests {
         let atom = load(&project(&[schema, ("neutron.toml", "runtime = \"atom\"\n")])).unwrap();
         assert_eq!(atom.runtime, Runtime::Atom);
         let kinds: Vec<String> = atom.schema.unwrap().principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
-        assert_eq!(kinds, ["device", "human", "service"], "Atom's callers");
+        assert_eq!(kinds, ["application", "device", "human", "service", "workload"], "Atom's callers");
 
         let plain = load(&project(&[schema])).unwrap();
         assert_eq!(plain.runtime, Runtime::Neutron);

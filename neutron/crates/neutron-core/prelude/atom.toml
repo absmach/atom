@@ -30,6 +30,18 @@ principal = "service"
 logins = ["password", "shared_key", "access_token"]
 scoped = true
 
+# Workloads and applications: software Atom signs in by its own credentials
+# (a workload identity, a client application), kinds Atom's API offers.
+[model.Workload]
+principal = "workload"
+logins = ["certificate", "shared_key", "access_token"]
+scoped = true
+
+[model.Application]
+principal = "application"
+logins = ["password", "shared_key", "access_token"]
+scoped = true
+
 # Who belongs to which tenant, with which roles: Atom's tenant_memberships,
 # one per caller and tenant. Atom gives a caller's membership and roles in the
 # access context, so plans never read it.

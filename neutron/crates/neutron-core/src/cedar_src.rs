@@ -23,7 +23,7 @@ use toml::{Table, Value};
 
 /// Built-in models a schema can use or extend: Neutron's, and Atom's.
 pub(crate) const BUILTINS: [&str; 4] = ["User", "Device", "Product", "Membership"];
-pub(crate) const ATOM_BUILTINS: [&str; 4] = ["Human", "Device", "ServiceAccount", "Membership"];
+pub(crate) const ATOM_BUILTINS: [&str; 6] = ["Human", "Device", "ServiceAccount", "Workload", "Application", "Membership"];
 const ROLE: &str = crate::cedar::ROLE;
 
 /// The line a Cedar error points at, for diagnostics.
