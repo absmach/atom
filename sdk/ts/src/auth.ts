@@ -247,9 +247,14 @@ function normalizeGraphqlLoginResponse(
   };
 }
 
+const DEFAULT_REFRESH_KEY = Symbol("defaultRefresh");
+
 export class AuthClient {
   private readonly transport: Transport;
-  private refreshInFlight: Promise<AuthTokens> | null = null;
+  private readonly refreshInFlight = new Map<
+    string | symbol,
+    Promise<AuthTokens>
+  >();
 
   constructor(transport: Transport) {
     this.transport = transport;
@@ -445,16 +450,21 @@ export class AuthClient {
   }
 
   async refresh(refreshTokenOverride?: string): Promise<AuthTokens> {
-    if (this.refreshInFlight) {
-      return this.refreshInFlight;
+    const key =
+      refreshTokenOverride === undefined
+        ? DEFAULT_REFRESH_KEY
+        : refreshTokenOverride;
+    const existing = this.refreshInFlight.get(key);
+    if (existing) {
+      return existing;
     }
 
     const promise = this.executeRefresh(refreshTokenOverride).finally(() => {
-      if (this.refreshInFlight === promise) {
-        this.refreshInFlight = null;
+      if (this.refreshInFlight.get(key) === promise) {
+        this.refreshInFlight.delete(key);
       }
     });
-    this.refreshInFlight = promise;
+    this.refreshInFlight.set(key, promise);
     return promise;
   }
 

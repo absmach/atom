@@ -718,21 +718,33 @@ pub async fn run_sqlite_backup(
     }
     let db = db::Database::connect_with_options(database_url, db_pool, "sqlite-backup", lock_wait)
         .await?;
-    let report = db.backup_sqlite_to(out).await;
-    db.close().await;
-    let report = report?;
+    let report = match db.backup_sqlite_to(out).await {
+        Ok(report) => report,
+        Err(err) => {
+            db.close().await;
+            return Err(err);
+        }
+    };
 
-    let mut summary = serde_json::to_value(&report)?;
+    let mut summary = match serde_json::to_value(&report) {
+        Ok(summary) => summary,
+        Err(err) => {
+            db.close().await;
+            return Err(err.into());
+        }
+    };
     if let Some(blobs_src) = blobs_dir {
         let blobs_dest = append_path_suffix(out, ".blobs");
         let manifest_path = append_path_suffix(out, ".manifest.json");
         let blobs_src_owned = blobs_src.to_path_buf();
         let blobs_dest_owned = blobs_dest.clone();
-        let blob_files = tokio::task::spawn_blocking(move || {
+        let copy_res = tokio::task::spawn_blocking(move || {
             copy_dir_snapshot(&blobs_src_owned, &blobs_dest_owned)
         })
         .await
-        .map_err(|e| anyhow::anyhow!("blob backup task failed: {e}"))??;
+        .map_err(|e| anyhow::anyhow!("blob backup task failed: {e}"));
+        db.close().await;
+        let blob_files = copy_res??;
 
         let manifest = serde_json::json!({
             "db_path": report.path,
@@ -758,6 +770,8 @@ pub async fn run_sqlite_backup(
             obj.insert("blob_count".into(), serde_json::json!(blob_files.len()));
             obj.insert("blob_files".into(), serde_json::to_value(&blob_files)?);
         }
+    } else {
+        db.close().await;
     }
     Ok(summary)
 }
@@ -969,6 +983,35 @@ fn append_path_suffix(base: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
+fn resolve_snapshot_path(path: &Path) -> anyhow::Result<PathBuf> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    let mut resolved = PathBuf::new();
+    for component in abs.components() {
+        match component {
+            std::path::Component::Prefix(prefix) => resolved.push(prefix.as_os_str()),
+            std::path::Component::RootDir => resolved.push(component.as_os_str()),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if resolved.exists() {
+                    resolved = std::fs::canonicalize(&resolved)?;
+                }
+                resolved.pop();
+            }
+            std::path::Component::Normal(part) => {
+                resolved.push(part);
+                if resolved.exists() {
+                    resolved = std::fs::canonicalize(&resolved)?;
+                }
+            }
+        }
+    }
+    Ok(resolved)
+}
+
 fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
     if !src.is_dir() {
         anyhow::bail!(
@@ -976,14 +1019,31 @@ fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
             src.display()
         );
     }
+    let src_canon = std::fs::canonicalize(src)?;
+    let dest_canon = resolve_snapshot_path(dest)?;
+    if dest_canon == src_canon || dest_canon.starts_with(&src_canon) {
+        anyhow::bail!(
+            "snapshot destination {} cannot be inside source directory {}",
+            dest.display(),
+            src.display()
+        );
+    }
     if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
     let stage = append_path_suffix(dest, &format!(".tmp.{}", Uuid::new_v4()));
+    let stage_canon = resolve_snapshot_path(&stage)?;
+    if stage_canon == src_canon || stage_canon.starts_with(&src_canon) {
+        anyhow::bail!(
+            "snapshot staging directory {} cannot be inside source directory {}",
+            stage.display(),
+            src.display()
+        );
+    }
     std::fs::create_dir_all(&stage)?;
 
     let mut files = Vec::new();
-    if let Err(err) = copy_dir_recursive(src, src, &stage, &mut files) {
+    if let Err(err) = copy_dir_recursive(&src_canon, &src_canon, &stage_canon, &mut files) {
         let _ = std::fs::remove_dir_all(&stage);
         return Err(err);
     }
@@ -1009,6 +1069,19 @@ fn copy_dir_recursive(
         let entry = entry?;
         let file_type = entry.file_type()?;
         let src_path = entry.path();
+        if src_path == dest_root
+            || (file_type.is_dir()
+                && matches!(
+                    std::fs::canonicalize(&src_path),
+                    Ok(canon) if canon == dest_root || dest_root.starts_with(&canon)
+                ))
+        {
+            anyhow::bail!(
+                "snapshot destination {} overlaps source directory {}",
+                dest_root.display(),
+                src_path.display()
+            );
+        }
         let rel = src_path
             .strip_prefix(root)
             .map_err(|e| anyhow::anyhow!("strip prefix failed: {e}"))?;
@@ -1396,5 +1469,39 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(pool.is_closed());
+    }
+
+    #[test]
+    fn copy_dir_snapshot_rejects_overlapping_destinations_and_copies_siblings() {
+        let dir = std::env::temp_dir().join(format!("atom-snapshot-test-{}", uuid::Uuid::new_v4()));
+        let src = dir.join("blobs");
+        let other = dir.join("other");
+        std::fs::create_dir_all(src.join("nested")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(src.join("nested").join("blob.bin"), b"hello-blob").unwrap();
+
+        // Reject dest == src
+        assert!(copy_dir_snapshot(&src, &src).is_err());
+
+        // Reject dest directly inside src and nested non-existent subdirs inside src
+        assert!(copy_dir_snapshot(&src, &src.join("out")).is_err());
+        assert!(copy_dir_snapshot(&src, &src.join("a").join("b").join("out")).is_err());
+
+        // Reject relative / parent-traversal paths resolving inside src
+        let traversal_from_other = other.join("..").join("blobs").join("out");
+        assert!(copy_dir_snapshot(&src, &traversal_from_other).is_err());
+        let traversal_inside_src = src.join("nonexistent").join("..").join("out");
+        assert!(copy_dir_snapshot(&src, &traversal_inside_src).is_err());
+
+        // Cleanly copy to a sibling directory
+        let dest = dir.join("blobs.bak");
+        let files = copy_dir_snapshot(&src, &dest).unwrap();
+        assert_eq!(files, vec!["nested/blob.bin".to_string()]);
+        assert_eq!(
+            std::fs::read(dest.join("nested").join("blob.bin")).unwrap(),
+            b"hello-blob"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

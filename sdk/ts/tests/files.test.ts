@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { AtomClient, AtomError, type FetchLike } from "../src/index.js";
 
@@ -194,5 +196,162 @@ describe("FilesClient", () => {
     expect(notModified.notModified).toBe(true);
 
     await client.files.delete("file-1");
+  });
+
+  it("sets duplex: half for ReadableStream upload and replace bodies", async () => {
+    const observedDuplex: Array<{ method: string; duplex: unknown }> = [];
+
+    const fetchMock = vi.fn<FetchLike>(async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      const maybeDuplex = (init as RequestInit & { duplex?: unknown })?.duplex;
+      observedDuplex.push({ method, duplex: maybeDuplex });
+
+      if (method === "POST" && url.pathname === "/files") {
+        return new Response(
+          JSON.stringify({
+            id: "file-stream",
+            tenant_id: null,
+            owner_id: null,
+            name: "stream.bin",
+            alias: null,
+            size_bytes: 5,
+            content_type: "application/octet-stream",
+            sha256: "stream-sha",
+            public: false,
+            url: "https://atom.example.test/files/file-stream",
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (method === "PUT" && url.pathname === "/files/file-stream") {
+        return new Response(
+          JSON.stringify({
+            id: "file-stream",
+            tenant_id: null,
+            owner_id: null,
+            name: "stream.bin",
+            alias: null,
+            size_bytes: 7,
+            content_type: "application/octet-stream",
+            sha256: "stream-sha-2",
+            public: false,
+            url: "https://atom.example.test/files/file-stream",
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:01Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url.toString()}`);
+    });
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      accessToken: "jwt",
+      fetch: fetchMock,
+    });
+
+    const makeStream = (bytes: Uint8Array) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes);
+          controller.close();
+        },
+      });
+
+    await client.files.upload(makeStream(new Uint8Array([1, 2, 3, 4, 5])), {
+      name: "stream.bin",
+    });
+    await client.files.replace(
+      "file-stream",
+      makeStream(new Uint8Array([6, 7, 8, 9, 10, 11, 12])),
+    );
+
+    expect(observedDuplex).toEqual([
+      { method: "POST", duplex: "half" },
+      { method: "PUT", duplex: "half" },
+    ]);
+  });
+
+  it("uploads and replaces a ReadableStream with native Node fetch against a real HTTP server", async () => {
+    const receivedBodies: Array<{ method: string; bytes: Uint8Array }> = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const payload = Buffer.concat(chunks);
+        receivedBodies.push({
+          method: req.method ?? "GET",
+          bytes: new Uint8Array(payload),
+        });
+        res.statusCode = req.method === "POST" ? 201 : 200;
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify({
+            id: "file-live",
+            tenant_id: null,
+            owner_id: null,
+            name: "live.bin",
+            alias: null,
+            size_bytes: payload.byteLength,
+            content_type: "application/octet-stream",
+            sha256: "live-sha",
+            public: false,
+            url: "http://127.0.0.1/files/file-live",
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          }),
+        );
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+
+    try {
+      const addr = server.address() as AddressInfo;
+      const client = new AtomClient({
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        accessToken: "jwt",
+      });
+
+      const makeStream = (chunks: Uint8Array[]) =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const c of chunks) {
+              controller.enqueue(c);
+            }
+            controller.close();
+          },
+        });
+
+      const uploaded = await client.files.upload(
+        makeStream([new Uint8Array([10, 20]), new Uint8Array([30, 40])]),
+        { name: "live.bin" },
+      );
+      expect(uploaded.id).toBe("file-live");
+      expect(uploaded.sizeBytes).toBe(4);
+
+      const replaced = await client.files.replace(
+        "file-live",
+        makeStream([new Uint8Array([50, 60, 70])]),
+      );
+      expect(replaced.sizeBytes).toBe(3);
+
+      expect(receivedBodies).toEqual([
+        { method: "POST", bytes: new Uint8Array([10, 20, 30, 40]) },
+        { method: "PUT", bytes: new Uint8Array([50, 60, 70]) },
+      ]);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
   });
 });

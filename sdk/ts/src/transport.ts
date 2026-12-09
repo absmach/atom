@@ -292,6 +292,24 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+type NodeRequestInit = RequestInit & {
+  duplex?: "half";
+};
+
+function isReadableStream(value: unknown): value is ReadableStream<unknown> {
+  if (
+    typeof ReadableStream !== "undefined" &&
+    value instanceof ReadableStream
+  ) {
+    return true;
+  }
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { getReader?: unknown }).getReader === "function"
+  );
+}
+
 interface ResolvedRetryPolicy {
   maxRetries: number;
   baseDelayMs: number;
@@ -491,13 +509,16 @@ export class Transport {
           body = options.body;
         }
 
-        const init: RequestInit = {
+        const init: NodeRequestInit = {
           method,
           headers,
           signal: options.signal ?? null,
         };
         if (body !== undefined) {
           init.body = body;
+          if (isReadableStream(body)) {
+            init.duplex = "half";
+          }
         }
         if (this.authMode === "cookie") {
           init.credentials = "include";

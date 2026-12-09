@@ -691,4 +691,64 @@ describe("AuthClient & TokenStore", () => {
       expect(store.get()?.accessToken).toBe("fresh-jwt");
     }
   });
+
+  it("coalesces matching refreshTokenOverride calls without mixing distinct refresh tokens", async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+    const seenTokens: string[] = [];
+
+    const fetchMock = vi.fn<FetchLike>(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        variables?: { input?: { refreshToken?: string } };
+      };
+      expect(body.query).toContain("RefreshToken");
+      const token = body.variables?.input?.refreshToken ?? "";
+      seenTokens.push(token);
+      await new Promise((r) => setTimeout(r, token === "rt-A" ? 20 : 5));
+      return jsonResponse({
+        data: {
+          refreshToken: {
+            token: `jwt-for-${token}`,
+            accessToken: `jwt-for-${token}`,
+            refreshToken: `next-${token}`,
+            accessTokenExpiresAt: future,
+            refreshTokenExpiresAt: future,
+            entityId: `ent-${token}`,
+            sessionId: `sess-${token}`,
+          },
+        },
+      });
+    });
+
+    const store = new MemoryTokenStore({
+      accessToken: "stored-jwt",
+      accessTokenExpiresAt: future,
+      refreshToken: "rt-stored",
+      refreshTokenExpiresAt: future,
+      entityId: "ent-stored",
+      sessionId: "sess-stored",
+      tenantId: null,
+    });
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      tokenStore: store,
+      fetch: fetchMock,
+    });
+
+    const [a1, a2, b1, d1, d2] = await Promise.all([
+      client.auth.refresh("rt-A"),
+      client.auth.refresh("rt-A"),
+      client.auth.refresh("rt-B"),
+      client.auth.refresh(),
+      client.auth.refresh(),
+    ]);
+
+    expect(a1.accessToken).toBe("jwt-for-rt-A");
+    expect(a2).toEqual(a1);
+    expect(b1.accessToken).toBe("jwt-for-rt-B");
+    expect(d1.accessToken).toBe("jwt-for-rt-stored");
+    expect(d2).toEqual(d1);
+    expect(seenTokens.sort()).toEqual(["rt-A", "rt-B", "rt-stored"]);
+  });
 });

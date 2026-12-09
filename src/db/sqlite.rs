@@ -94,11 +94,21 @@ pub struct SqliteVerifyReport {
 pub struct SingleOwnerLock {
     _file: File,
     lock_path: PathBuf,
+    lock_inode: Option<(u64, u64)>,
 }
 
 impl Drop for SingleOwnerLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.lock_path);
+        let should_remove = match self.lock_inode {
+            Some(expected) => match std::fs::symlink_metadata(&self.lock_path) {
+                Ok(meta) => file_dev_ino(&meta) == Some(expected),
+                Err(_) => false,
+            },
+            None => true,
+        };
+        if should_remove {
+            let _ = std::fs::remove_file(&self.lock_path);
+        }
     }
 }
 
@@ -114,6 +124,18 @@ impl SingleOwnerLock {
     }
 
     pub fn acquire_with_wait(db_path: &Path, role: &str, wait: Duration) -> anyhow::Result<Self> {
+        Self::acquire_with_wait_hook(db_path, role, wait, |_| {})
+    }
+
+    fn acquire_with_wait_hook<F>(
+        db_path: &Path,
+        role: &str,
+        wait: Duration,
+        mut after_open_before_lock: F,
+    ) -> anyhow::Result<Self>
+    where
+        F: FnMut(&Path),
+    {
         let lock_path = Self::lock_path_for(db_path);
         let deadline = Instant::now() + wait;
         let mut unlink_retries = 0_u8;
@@ -127,18 +149,26 @@ impl SingleOwnerLock {
                 .open(&lock_path)
                 .map_err(|e| anyhow::anyhow!("cannot open SQLite lock file: {e}"))?;
 
+            after_open_before_lock(&lock_path);
+
             match file.try_lock() {
                 Ok(()) => {
                     // Guard against an unlink race where the previous owner
                     // removed `lock_path` between our `open()` and `try_lock()`.
-                    let path_matches = match (file.metadata(), std::fs::metadata(&lock_path)) {
-                        (Ok(fd_meta), Ok(path_meta)) => same_inode(&fd_meta, &path_meta),
-                        _ => false,
-                    };
-                    if !path_matches && unlink_retries < 16 {
-                        unlink_retries += 1;
-                        drop(file);
-                        continue;
+                    let (path_matches, lock_inode) =
+                        match (file.metadata(), std::fs::symlink_metadata(&lock_path)) {
+                            (Ok(fd_meta), Ok(path_meta)) => {
+                                (same_inode(&fd_meta, &path_meta), file_dev_ino(&fd_meta))
+                            }
+                            _ => (false, None),
+                        };
+                    if !path_matches {
+                        if unlink_retries < 16 {
+                            unlink_retries += 1;
+                            drop(file);
+                            continue;
+                        }
+                        anyhow::bail!("SQLite lock file changed repeatedly during acquisition");
                     }
 
                     let info = LockOwnerInfo {
@@ -159,6 +189,7 @@ impl SingleOwnerLock {
                     return Ok(Self {
                         _file: file,
                         lock_path,
+                        lock_inode,
                     });
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {
@@ -213,6 +244,17 @@ fn same_inode(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn same_inode(_a: &std::fs::Metadata, _b: &std::fs::Metadata) -> bool {
     true
+}
+
+#[cfg(unix)]
+fn file_dev_ino(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_dev_ino(_meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+    None
 }
 
 /// A SQLite pool plus the ownership lock that must outlive it.
@@ -692,6 +734,45 @@ mod tests {
 
         db.close().await;
         drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refuses_lock_when_lock_file_changes_repeatedly() {
+        let dir = std::env::temp_dir().join(format!("atom-lock-churn-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("atom.db");
+
+        let err =
+            SingleOwnerLock::acquire_with_wait_hook(&db, "test", Duration::ZERO, |lock_path| {
+                let _ = std::fs::remove_file(lock_path);
+            })
+            .expect_err("must refuse after repeated unlink races")
+            .to_string();
+        assert!(
+            err.contains("SQLite lock file changed repeatedly during acquisition"),
+            "{err}"
+        );
+        assert!(!SingleOwnerLock::lock_path_for(&db).exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drop_does_not_remove_replaced_lock_file_inode() {
+        let dir = std::env::temp_dir().join(format!("atom-lock-inode-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("atom.db");
+        let lock_path = SingleOwnerLock::lock_path_for(&db);
+
+        let first = SingleOwnerLock::acquire(&db).expect("first owner");
+        std::fs::remove_file(&lock_path).unwrap();
+        std::fs::write(&lock_path, b"replacement-owner").unwrap();
+
+        drop(first);
+
+        assert!(lock_path.exists());
+        assert_eq!(std::fs::read(&lock_path).unwrap(), b"replacement-owner");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
