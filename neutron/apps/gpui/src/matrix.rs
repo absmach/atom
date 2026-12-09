@@ -106,7 +106,12 @@ impl Render for MatrixView {
                         let (text, color) = match c.map(|c| c.kind) {
                             Some(CellKind::Always) => ("always".to_string(), theme.success),
                             Some(CellKind::Never) => ("never".to_string(), theme.muted_foreground),
-                            Some(CellKind::Conditional) => (c.and_then(|c| c.condition.clone()).unwrap_or_default(), theme.warning),
+                            Some(CellKind::Conditional) => {
+                                let raw = c.and_then(|c| c.condition.clone()).unwrap_or_default();
+                                let ways = crate::condition::explain(&raw);
+                                let said = ways.iter().map(|w| w.join(" and ")).collect::<Vec<_>>().join("; or ");
+                                (format!("if {said}"), theme.warning)
+                            }
                             Some(CellKind::Unknown) => ("unknown".to_string(), theme.danger),
                             None => (String::new(), theme.muted_foreground),
                         };
