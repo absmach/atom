@@ -58,6 +58,11 @@ fn atom_now(d: Dialect) -> &'static str {
     }
 }
 
+/// SQLite's expression for a new random UUID, as Atom's ids are made.
+pub fn sqlite_uuid() -> &'static str {
+    SQLITE_UUID_V4
+}
+
 /// The column type of ids and of references to them.
 fn id_type(schema: &Schema, d: Dialect) -> &'static str {
     match (schema.runtime, d) {

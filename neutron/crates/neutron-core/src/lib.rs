@@ -18,6 +18,7 @@ pub mod schema;
 pub mod smt;
 pub mod sql;
 pub mod verify;
+pub mod write;
 
 pub use diag::Diagnostic;
 pub use schema::{compile, compile_for, Compiled, Runtime, Schema, Source};

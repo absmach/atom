@@ -697,6 +697,132 @@ mod tests {
         assert!(checked > 50);
     }
 
+    /// Every create, update and delete case of the examples, as a write plan
+    /// run on SQLite (and rolled back): it writes exactly when the evaluator
+    /// allows. A create re-creates the case's record as a new row.
+    #[test]
+    fn write_plans_write_what_the_evaluator_allows() {
+        use neutron_core::contract::{AccessContext, Caller};
+        use neutron_core::list::Value;
+        use neutron_core::write::{create_plan, delete_plan, update_plan, Values};
+        let mut checked = 0;
+        for example in ["projects", "grants", "device-fleets"] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
+            let p = neutron_core::project::load(&dir).unwrap();
+            let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+            let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+            sb.load(&schema, &suite).unwrap();
+            let results = cases::run(&schema, &suite);
+            for (i, (c, r)) in suite.cases.iter().zip(&results).enumerate() {
+                if c.custom.is_some() || (c.field.is_some() && c.action != Action::Update) || c.action == Action::Read {
+                    continue;
+                }
+                let req = cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
+                let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
+                let ctx = AccessContext {
+                    caller: Caller { kind, id: Value::Int(req.caller.id) },
+                    tenant: req.tenant.map(Value::Int),
+                    member: req.member,
+                    roles: req.roles.clone(),
+                    scopes: None,
+                    now: req.now,
+                };
+                let m = &schema.models[&c.model];
+                let rec = suite.world.get(&neutron_core::eval::Ent { model: c.model.clone(), id: c.id }).cloned().unwrap_or_default();
+                let value = |f: &neutron_core::schema::Field, v: &Val| -> Option<Option<Value>> {
+                    Some(Some(match v {
+                        Val::Int(i) => Value::Int(*i),
+                        Val::Bool(b) => Value::Bool(*b),
+                        Val::Str(s) if f.unique => Value::Text(format!("{s}~")),
+                        Val::Str(s) => Value::Text(s.clone()),
+                        Val::Ent(e) => Value::Text(format!(
+                            "{}:{}",
+                            schema.models[&e.model].principal.as_ref().map_or("user", |k| k.as_str()),
+                            e.id
+                        )),
+                        _ => return None,
+                    }))
+                };
+                let plan = match (c.action, &c.field) {
+                    (Action::Create, _) => {
+                        let mut values: Values = rec
+                            .iter()
+                            .filter_map(|(k, v)| Some((k.clone(), value(&m.fields[k], v)?)))
+                            .collect();
+                        values.insert("id".into(), Some(Value::Int(900_000 + i as i64)));
+                        create_plan(&schema, &c.model, &values, &ctx, Dialect::Sqlite)
+                    }
+                    (Action::Update, Some(f)) => {
+                        let current = rec.get(f).and_then(|v| value(&m.fields[f], v)).unwrap_or(None);
+                        update_plan(&schema, &c.model, &Value::Int(c.id), &Values::from([(f.clone(), current)]), &ctx, Dialect::Sqlite)
+                    }
+                    (Action::Update, None) => update_plan(&schema, &c.model, &Value::Int(c.id), &Values::new(), &ctx, Dialect::Sqlite),
+                    _ => delete_plan(&schema, &c.model, &Value::Int(c.id), &ctx, Dialect::Sqlite),
+                }
+                .unwrap_or_else(|e| panic!("{example} case {i}: {e}"));
+                let params: Vec<Sq> = plan
+                    .binds
+                    .iter()
+                    .map(|b| match &b.value {
+                        Some(Value::Int(i)) => Sq::Integer(*i),
+                        Some(Value::Text(t)) => Sq::Text(t.clone()),
+                        Some(Value::Bool(v)) => Sq::Integer(i64::from(*v)),
+                        _ => Sq::Null,
+                    })
+                    .collect();
+                sb.conn.execute_batch("SAVEPOINT w").unwrap();
+                let wrote = {
+                    let mut stmt = sb.conn.prepare(&plan.sql).unwrap_or_else(|e| panic!("{example} case {i}: {e}\n{}", plan.sql));
+                    let rows = stmt.query_map(rusqlite::params_from_iter(params), |_| Ok(())).unwrap();
+                    rows.count() > 0
+                };
+                sb.conn.execute_batch("ROLLBACK TO w; RELEASE w").unwrap();
+                assert_eq!(wrote, r.decision.allowed, "{example} case {i}: {} {} {}#{}\n{}", c.caller, c.action.as_str(), c.model, c.id, plan.sql);
+                checked += 1;
+            }
+        }
+        assert!(checked >= 5, "{checked}");
+    }
+
+    /// Connecting a device to a channel is adding a member to a set: an
+    /// admin may, a device may not, and the connection is what lets the
+    /// device publish, as a check plan says.
+    #[test]
+    fn adding_a_member_needs_the_right_to_update_and_shows_in_checks() {
+        use neutron_core::contract::{check_target_plan, AccessContext, Caller};
+        use neutron_core::list::Value;
+        use neutron_core::policy::Target;
+        use neutron_core::write::member_plan;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
+        let p = neutron_core::project::load(&dir).unwrap();
+        let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let ctx = |who: &str| {
+            let req = cases::request(&schema, &suite.world, who, Some(1), suite.now).unwrap();
+            let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
+            AccessContext { caller: Caller { kind, id: Value::Int(req.caller.id) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, now: req.now }
+        };
+        let run = |plan: neutron_core::contract::Plan| -> usize {
+            let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
+                Some(Value::Int(i)) => Sq::Integer(*i),
+                Some(Value::Text(t)) => Sq::Text(t.clone()),
+                _ => Sq::Null,
+            }).collect();
+            let mut stmt = sb.conn.prepare(&plan.sql).unwrap_or_else(|e| panic!("{e}\n{}", plan.sql));
+            stmt.query_map(rusqlite::params_from_iter(params), |_| Ok(())).unwrap().count()
+        };
+        let publish = |who: &str| run(check_target_plan(&schema, "Channel", &Value::Int(40), &Target::Custom("publish".into()), &ctx(who), Dialect::Sqlite).unwrap()) == 1;
+        let connect = |who: &str, add: bool| run(member_plan(&schema, "Channel", &Value::Int(40), "publishers", &Value::Int(30), add, &ctx(who), Dialect::Sqlite).unwrap());
+        assert!(!publish("device:30"), "the gateway is not connected");
+        assert_eq!(connect("device:10", true), 0, "a device may not connect another");
+        assert_eq!(connect("human:1", true), 1, "an admin connects the gateway");
+        assert_eq!(connect("human:1", true), 0, "once");
+        assert!(publish("device:30"), "and now it publishes");
+        assert_eq!(connect("human:1", false), 1, "an admin disconnects it");
+        assert!(!publish("device:30"));
+    }
+
     #[test]
     fn materialized_lists_match_the_evaluator_and_follow_writes() {
         let (schema, suite) = materialized();
