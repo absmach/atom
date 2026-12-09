@@ -41,3 +41,9 @@ Thumbs.db
 # Local demo tooling downloaded by Codex/VHS runs
 .local-tools/
 console/.pnpm-store
+
+# TypeScript SDK build/test artifacts
+/sdk/ts/node_modules/
+/sdk/ts/dist/
+/sdk/ts/coverage/
+/sdk/ts/.pnpm-store/

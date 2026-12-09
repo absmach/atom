@@ -12,6 +12,7 @@ use crate::{
 pub enum GrpcRuntimeState {
     Starting,
     Serving,
+    Disabled,
     Error,
 }
 
@@ -38,6 +39,14 @@ impl GrpcRuntimeStatus {
             state: GrpcRuntimeState::Serving,
             message: format!("serving on {address}"),
             address,
+        }
+    }
+
+    pub fn disabled() -> Self {
+        Self {
+            state: GrpcRuntimeState::Disabled,
+            address: String::new(),
+            message: "grpc listener disabled".to_string(),
         }
     }
 

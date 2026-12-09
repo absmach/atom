@@ -15,6 +15,7 @@ pub mod build_info;
 pub mod cache;
 pub mod callout;
 pub mod certs;
+pub mod cli;
 pub mod config;
 mod connection_limit;
 pub mod crypto;
