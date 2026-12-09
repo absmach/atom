@@ -55,8 +55,8 @@ switch Atom to the app, and import the existing data.
 
 ## Run it
 
-Paths: this repository is `$ATOM`, a Magistrala checkout is `$MG`
-(`~/go/src/github.com/absmach/magistrala`), and Neutron is `$NEUTRON`.
+Paths: this repository is `$ATOM` (Neutron is in it, under `neutron/`), and a
+Magistrala checkout is `$MG` (`~/go/src/github.com/absmach/magistrala`).
 
 ### 1. Build Atom locally
 
@@ -69,7 +69,7 @@ make local-image    # package that binary as atom:local
 ### 2. Check the app
 
 ```sh
-N=$NEUTRON/target/release/neutron        # cargo build --release -p neutron-cli in $NEUTRON
+N=$ATOM/neutron/target/release/neutron   # cd neutron && cargo build --release -p neutron-cli
 $N prove examples/magistrala
 $N test examples/magistrala --sql
 docker run -d --name atom-magistrala-pg -e POSTGRES_USER=atom -e POSTGRES_PASSWORD=atom \

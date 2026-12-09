@@ -41,7 +41,7 @@ COMPOSE_ENV = ATOM_IMAGE="$(ATOM_IMAGE)" ATOM_UI_IMAGE="$(ATOM_UI_IMAGE)"
 DEV_HTTP_PORT ?= 8090
 DEV_UI_PORT ?= 3000
 
-.PHONY: help migrate-dev-env db dev check build build-dev build-prod latest release release-check atom-build atom-build-prod docker_atom_dev local local-image ui-build ui-build-prod up down logs restart docker-build docker-build-prod docker-build-release docker-build-release-prod proto proto-lint proto-check neutron-sync neutron-check pki-material
+.PHONY: help migrate-dev-env db dev check build build-dev build-prod latest release release-check atom-build atom-build-prod docker_atom_dev local local-image ui-build ui-build-prod up down logs restart docker-build docker-build-prod docker-build-release docker-build-release-prod proto proto-lint proto-check pki-material
 
 help:
 	@echo "First run: create .env in the repo root — see README Quick Start"
@@ -69,8 +69,6 @@ help:
 	@echo "  make proto                     Regenerate protobuf outputs (gRPC reference docs + Rust bindings)"
 	@echo "  make proto-lint                Lint the protos Atom owns"
 	@echo "  make proto-check               Verify the vendored broker contract still matches upstream"
-	@echo "  make neutron-sync              Copy Neutron's committed neutron-core into crates/neutron-core"
-	@echo "  make neutron-check             Verify crates/neutron-core still matches Neutron at its REF"
 	@echo "  make logs                      Follow Atom + Atom UI logs"
 	@echo "  make down                      Stop the local Compose stack"
 	@echo "  make docker-build              Build the raw Atom Docker image for BUILD_TARGET (cached)"
@@ -93,7 +91,6 @@ help:
 	@echo "  ATOM_VERSION=$(ATOM_VERSION)"
 	@echo "  ATOM_REVISION=$(ATOM_REVISION)"
 	@echo "  BUILD_TARGET=$(BUILD_TARGET)"
-	@echo "  NEUTRON=$(NEUTRON)"
 	@echo "  DOCKERFILE=$(DOCKERFILE)"
 	@echo "  BUILD_CONTEXT=$(BUILD_CONTEXT)"
 	@echo "  DOCKER_ATOM_DEV_IMAGE=$(DOCKER_ATOM_DEV_IMAGE)"
@@ -320,17 +317,6 @@ proto-lint:
 # an upstream change surfaces at runtime. CI runs the same script.
 proto-check:
 	scripts/check-vendored-proto.sh
-
-# crates/neutron-core is a copy of Neutron's neutron-core, pinned in its REF.
-# Neutron stays the source of truth: change it there, commit, then sync. Both
-# need a Neutron checkout at NEUTRON. See crates/neutron-core/VENDOR.md.
-NEUTRON ?= ../neutron
-
-neutron-sync:
-	NEUTRON="$(NEUTRON)" scripts/neutron-sync.sh sync
-
-neutron-check:
-	NEUTRON="$(NEUTRON)" scripts/neutron-sync.sh check
 
 # ─── PKI trust anchor bootstrap ──────────────────────────────────────────────
 # Generate the trust-anchor material Atom's config-bootstrap needs and make

@@ -1,6 +1,8 @@
 .git
 .codex
 target
+neutron/target
+neutron/apps/studio/node_modules
 docs/node_modules
 docs/.next
 docs/out

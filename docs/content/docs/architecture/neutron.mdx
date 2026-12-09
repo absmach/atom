@@ -11,29 +11,31 @@ validation, tests, proofs), generates its tables, and turns each request into
 SQL for the caller. Atom authenticates the caller, knows their tenant and roles,
 and runs exactly that SQL.
 
-Status: proof of concept on Atom's `neutron` branch, with Neutron's `main`.
+Status: proof of concept on Atom's `neutron` branch.
 Apps run on PostgreSQL; SQLite runs Atom's own tables only, for now.
 
-## The two repositories
+## One repository, two workspaces
 
-| | Neutron (`absmach/neutron`) | Atom (`neutron` branch) |
+Neutron lives in this repository under `neutron/`, with its history. It is its
+own Cargo workspace: its CLI, prover and Studio need Z3 and GUI libraries that
+Atom does not, so Atom's workspace excludes it and builds only `neutron-core`,
+by path. A change to the compiler and the runtime that uses it is one commit.
+
+| | Neutron (`neutron/`) | Atom |
 |---|---|---|
 | Role | Authoring: compile, check, prove, generate | Runtime: sign-in, tenants, memberships, serving the app |
-| Core | `crates/neutron-core`: the compiler, pure, no I/O | `crates/neutron-core`: a vendored copy, pinned in `REF` |
-| Tools | `neutron` CLI, `neutron-z3` prover, Neutron Studio (`apps/gpui`) | none of them: Atom never links Z3 or Studio |
+| Core | `neutron/crates/neutron-core`: the compiler, pure, no I/O | depends on it by path |
+| Tools | `neutron` CLI, `neutron-z3` prover, Neutron Studio (`neutron/apps/gpui`) | none of them: Atom never links Z3 or Studio |
 | App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
 | HTTP | none | `/app/{list,check,explain,create,update,delete,members,grants,holders,roles}` in `crates/atom-api/src/app.rs` |
 
-Neutron stays the source of truth for the compiler. Its repository uses SHA-256
-object ids, which Cargo cannot fetch as a git dependency, so Atom keeps a copy:
-`make neutron-sync` copies Neutron's committed `neutron-core` and records the
-commit in `crates/neutron-core/REF`; `make neutron-check` fails when the copy
-drifts. The copy is never edited in Atom (see `crates/neutron-core/VENDOR.md`).
+Build and test Neutron from `neutron/` (`cargo test`, `make run` for Studio);
+Atom's own commands are unchanged.
 
 ## The whole picture
 
 <Mermaid chart={`flowchart LR
-  subgraph author[Authoring: Neutron repo tools]
+  subgraph author[Authoring: Neutron tools]
     studio[Neutron Studio]
     cli[neutron CLI]
     agent[Coding agent over MCP]
@@ -48,7 +50,7 @@ drifts. The copy is never edited in Atom (see `crates/neutron-core/VENDOR.md`).
   end
 
   subgraph atom[Atom process]
-    core[neutron-core<br/>vendored compiler]
+    core[neutron-core<br/>compiler]
     atomapp[atom-app<br/>load, migrate, plan, run]
     api[atom-api<br/>/app: lists, checks, writes, grants;<br/>GraphQL, REST]
     domain[atom-domain<br/>identity, tenants, credentials]
