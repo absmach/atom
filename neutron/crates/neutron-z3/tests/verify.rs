@@ -267,3 +267,28 @@ fn a_grant_that_breaks_a_property_is_found_with_its_row() {
     assert!(!cx.decoded.world.grants.is_empty(), "the counterexample holds the grant");
     assert!(cx.replay_agrees && cx.cedar_agrees, "{:?}", cx.steps);
 }
+
+/// A property says whether grants count: "nobody reads machines" is refuted
+/// (an admin may grant viewer), and holds `@without_grants`.
+#[test]
+fn properties_hold_with_or_without_grants() {
+    let p = example("grants");
+    let props = parse_props(
+        p.schema.as_ref().unwrap(),
+        "t.props.cedar",
+        r#"
+        @never("nobody reads machines")
+        permit (principal, action == Action::"read", resource is Machine);
+
+        @never("roles alone show no machine")
+        @without_grants
+        permit (principal, action == Action::"read", resource is Machine);
+        "#,
+    )
+    .unwrap();
+    let z3 = Z3::default();
+    let fs = Verifier::new(p.schema.as_ref().unwrap(), &z3).properties(&props);
+    let status = |name: &str| fs.iter().find(|f| f.title == name).map(|f| f.status.clone());
+    assert_eq!(status("nobody reads machines"), Some(Status::Refuted));
+    assert_eq!(status("roles alone show no machine"), Some(Status::Proved));
+}

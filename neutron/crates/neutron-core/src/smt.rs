@@ -313,6 +313,12 @@ impl Encoder {
         *self.codes.entry(s.to_string()).or_insert(next)
     }
 
+    /// That no grant reaches any record encoded so far: for properties about
+    /// what roles alone allow.
+    pub fn no_grants(&self) -> String {
+        and(self.grants.iter().map(|g| format!("(not {})", q(&g.3))).collect())
+    }
+
     /// The record `r` of `model`.
     pub fn root(&mut self, model: &str, name: &str) -> Root {
         let node = self.var(name, Sort::Int);

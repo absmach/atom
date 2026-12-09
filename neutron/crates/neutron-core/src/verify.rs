@@ -465,6 +465,9 @@ impl<'a> Verifier<'a> {
                 let needs = enc.pred(self.schema, &r, n, Roles::Held);
                 parts.push(format!("(not {needs})"));
             }
+            if p.without_grants {
+                parts.push(enc.no_grants());
+            }
             let goal = format!("(and {})", parts.join(" "));
             let label = target_label(&p.target);
             let (title_kind, fail) = if p.needs.is_some() {
@@ -706,11 +709,15 @@ pub struct Prop {
     pub when: Option<Pred>,
     pub needs: Option<Pred>,
     pub needs_src: Option<String>,
+    /// `@without_grants`: about what the rules allow without any grant (a
+    /// grant an admin makes at runtime may widen it).
+    pub without_grants: bool,
 }
 
 /// Parse `access.props.cedar`: permit policies tagged `@never("name")` or
 /// `@always("name")`, optionally with `@as("viewer")` (a role, or "member"
-/// for a member without roles).
+/// for a member without roles) and `@without_grants` (about the rules alone,
+/// with no grant made at runtime).
 ///
 /// - never: no allowed request matches the policy;
 /// - always: every allowed request on the policy's action meets its
@@ -801,5 +808,6 @@ fn prop(schema: &Schema, p: &cedar_policy::Policy) -> Result<Prop, Diagnostic> {
         when,
         needs_src: needs.as_ref().map(ToString::to_string),
         needs,
+        without_grants: p.annotation("without_grants").is_some(),
     })
 }
