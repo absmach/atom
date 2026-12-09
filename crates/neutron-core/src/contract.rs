@@ -517,7 +517,8 @@ mod tests {
             r#"CREATE UNIQUE INDEX "human_name_live" ON "human" ("name", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;"#,
             r#""updated_at" TIMESTAMPTZ"#,
             r#"CREATE TABLE "tenant_memberships" ("#,
-            r#""roles" TEXT[] NOT NULL DEFAULT '{}'"#,
+            // Only the tenant's roles.
+            r#""roles" TEXT[] NOT NULL DEFAULT '{}' CHECK ("roles" <@ ARRAY['admin', 'member']::text[])"#,
             r#"FOREIGN KEY ("principal_id", "principal_kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
             r#"UNIQUE ("tenant_id", "principal_id")"#,
             r#"CREATE TABLE "human" (

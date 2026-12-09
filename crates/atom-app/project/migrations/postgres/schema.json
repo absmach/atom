@@ -279,7 +279,7 @@
         ],
         [
           "roles",
-          "\"roles\" TEXT[] NOT NULL DEFAULT '{}'"
+          "\"roles\" TEXT[] NOT NULL DEFAULT '{}' CHECK (\"roles\" <@ ARRAY['admin', 'member']::text[])"
         ],
         [
           "status",
@@ -296,7 +296,7 @@
     }
   ],
   "files": {
-    "0001_init.sql": "86eef382dca3ccf6"
+    "0001_init.sql": "64d7eb2872a9d4ff"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t;\n"
 }

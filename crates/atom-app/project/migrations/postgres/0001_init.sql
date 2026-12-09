@@ -85,7 +85,7 @@ CREATE TABLE "tenant_memberships" (
   "tenant_id" UUID NOT NULL,
   "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('device', 'human', 'service')),
   "principal_id" UUID NOT NULL,
-  "roles" TEXT[] NOT NULL DEFAULT '{}',
+  "roles" TEXT[] NOT NULL DEFAULT '{}' CHECK ("roles" <@ ARRAY['admin', 'member']::text[]),
   "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'invited', 'suspended', 'left')),
   FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE,
   FOREIGN KEY ("principal_id", "principal_kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,

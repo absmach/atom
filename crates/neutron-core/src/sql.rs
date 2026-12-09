@@ -386,7 +386,18 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             FieldType::Roles => cols.push((
                 name,
                 match (atom, d) {
-                    (true, Dialect::Postgres) => format!("{col} TEXT[] NOT NULL DEFAULT '{{}}'"),
+                    // Only the tenant's roles: a misspelt role would grant
+                    // nothing, silently. (SQLite has no check for it: its
+                    // CHECK takes no subquery over the JSON.)
+                    (true, Dialect::Postgres) => format!(
+                        "{col} TEXT[] NOT NULL DEFAULT '{{}}' CHECK ({col} <@ ARRAY[{}]::text[])",
+                        schema
+                            .roles
+                            .iter()
+                            .map(|r| format!("'{}'", r.replace('\'', "''")))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
                     (true, Dialect::Sqlite) => {
                         format!("{col} TEXT NOT NULL DEFAULT '[]' CHECK (json_valid({col}))")
                     }
