@@ -188,6 +188,131 @@ paths:
           description: The query names no model or field of the app
         "401":
           description: No caller
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/grants:
+    get:
+      tags: [Apps]
+      operationId: appListGrants
+      summary: The grants on one record, for whoever may update it
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: tenant_id, in: query, schema: { type: string, format: uuid } }
+        - { name: resource_type, in: query, required: true, schema: { type: string } }
+        - { name: resource_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The grants
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+        "400": { description: Unknown model, or no tenant }
+        "403": { description: The caller may not update the record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+    post:
+      tags: [Apps]
+      operationId: appCreateGrant
+      summary: Grant a template (or a custom role) to a caller or a group, on a record
+      description: >
+        Whoever may update the record may grant access to it. Give either
+        template or role_id, and either principal (a caller, its type its
+        kind) or group (a group of callers).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resource]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                template: { type: string, description: "A @grant template of the app" }
+                role_id: { type: string, format: uuid, description: "A custom role, in place of template" }
+                principal: { $ref: "#/components/schemas/AppRecordRef" }
+                group: { $ref: "#/components/schemas/AppRecordRef" }
+                resource: { $ref: "#/components/schemas/AppRecordRef" }
+                expires_at: { type: integer, description: "Seconds since the Unix epoch" }
+      responses:
+        "201":
+          description: Granted
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string, format: uuid } } }
+        "400": { description: An unknown template, model or group, or no tenant }
+        "403": { description: The caller may not update the record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/grants/{id}:
+    delete:
+      tags: [Apps]
+      operationId: appDeleteGrant
+      summary: Take a grant back, for whoever may update what it points at
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: tenant_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Revoked }
+        "403": { description: The caller may not update the record }
+        "404": { description: No such grant in this tenant }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/roles:
+    post:
+      tags: [Apps]
+      operationId: appCreateRole
+      summary: Make a custom role bundling grant templates, for whoever may update the tenant
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, templates]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                name: { type: string }
+                templates: { type: array, items: { type: string } }
+      responses:
+        "201":
+          description: Made
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string, format: uuid } } }
+        "400": { description: An unknown template, or no tenant }
+        "403": { description: The caller may not update the tenant }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/roles/{id}:
+    delete:
+      tags: [Apps]
+      operationId: appDeleteRole
+      summary: Remove a custom role and every grant of it
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: tenant_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Removed }
+        "403": { description: The caller may not update the tenant }
+        "404": { description: No such role in this tenant }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
 
   /auth/public-config:
     get:
@@ -1893,6 +2018,12 @@ components:
             format: byte
 
   schemas:
+    AppRecordRef:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, description: "A model of the app, or for a caller its kind" }
+        id: { type: string, format: uuid }
     JsonRpcMessage:
       type: object
       description: A JSON-RPC 2.0 request, notification, or response, as defined by the MCP specification.

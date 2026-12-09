@@ -1,0 +1,262 @@
+//! Access an admin gives at runtime, through Atom's default app: grants of
+//! its `@grant` templates on a device or the whole tenant, custom roles that
+//! bundle them, expiry and revocation. Whoever may update a record manages
+//! access to it. PostgreSQL only, for now.
+
+use atom::{
+    config::{Config, SecretBytes},
+    db::Database,
+    keys,
+    routes::create_router,
+    state::AppState,
+};
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use crate::common::db::query;
+
+struct World {
+    state: AppState,
+    db: Database,
+}
+
+impl World {
+    async fn send(&self, method: Method, path: &str, token: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"));
+        if body.is_some() {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+        }
+        let body = body.map_or(Body::empty(), |b| Body::from(b.to_string()));
+        let response = create_router(self.state.clone())
+            .oneshot(request.body(body).unwrap())
+            .await
+            .expect("request");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.expect("body");
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// A person who signs up and logs in; returns their id and token.
+    async fn person(&self, name: &str) -> (Uuid, String) {
+        let email = format!("{name}-{}@example.test", Uuid::new_v4());
+        let pass = "Signup-Pass-4821!";
+        let signup = |path: &str, body: Value| {
+            let state = self.state.clone();
+            let path = path.to_string();
+            async move {
+                let response = create_router(state)
+                    .oneshot(
+                        Request::post(path)
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .body(Body::from(body.to_string()))
+                            .unwrap(),
+                    )
+                    .await
+                    .expect("request");
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.expect("body");
+                serde_json::from_slice::<Value>(&bytes).expect("json")
+            }
+        };
+        let s = signup("/auth/signup", json!({ "name": name, "email": email, "password": pass })).await;
+        let id: Uuid = s["entity_id"].as_str().expect("entity_id").parse().unwrap();
+        let l = signup("/auth/login", json!({ "identifier": email, "secret": pass })).await;
+        (id, l["token"].as_str().expect("token").to_string())
+    }
+
+    async fn tenant(&self, name: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        query("INSERT INTO tenants (id, name) VALUES ($1, $2)", "INSERT INTO tenants (id, name) VALUES ($1, $2)")
+            .bind(id)
+            .bind(name)
+            .execute(&self.db)
+            .await
+            .expect("tenant");
+        id
+    }
+
+    async fn join(&self, tenant: Uuid, who: Uuid, role: &str) {
+        query(
+            "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY[$3])",
+            "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array($3))",
+        )
+        .bind(tenant)
+        .bind(who)
+        .bind(role)
+        .execute(&self.db)
+        .await
+        .expect("join");
+    }
+
+    async fn device(&self, tenant: Uuid, name: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        query("INSERT INTO principals (id, kind) VALUES ($1, 'device')", "")
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .expect("register device");
+        query(r#"INSERT INTO "device" (id, name, tenant_id) VALUES ($1, $2, $3)"#, "")
+            .bind(id)
+            .bind(name)
+            .bind(tenant)
+            .execute(&self.db)
+            .await
+            .expect("device");
+        id
+    }
+
+    async fn devices(&self, token: &str, tenant: Uuid) -> Vec<String> {
+        let (status, body) = self
+            .send(Method::POST, "/app/list", token, Some(json!({ "model": "Device", "tenant_id": tenant })))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let mut names: Vec<String> = body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|i| i["name"].as_str().unwrap_or_default().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    async fn grant(&self, token: &str, body: Value) -> (StatusCode, Value) {
+        self.send(Method::POST, "/app/grants", token, Some(body)).await
+    }
+}
+
+fn to(who: Uuid) -> Value {
+    json!({ "type": "human", "id": who })
+}
+
+fn on(model: &str, id: Uuid) -> Value {
+    json!({ "type": model, "id": id })
+}
+
+#[tokio::test]
+#[ignore]
+async fn admins_grant_access_at_runtime() {
+    let db = crate::common::pool().await;
+    if db.kind() != atom::db::DatabaseKind::Postgres {
+        return;
+    }
+    let mut config = Config::for_tests();
+    config.self_registration_enabled = true;
+    config.dev_allow_unverified_email_login = true;
+    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
+    let active = keys::rotate(&db, &config.signing_keys).await.expect("signing key");
+    let w = World { state: AppState::new(db.clone(), config, active, None), db: db.clone() };
+
+    let acme = w.tenant("Acme").await;
+    let other = w.tenant("Other").await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, bob_t) = w.person("bob").await;
+    let (carol, carol_t) = w.person("carol").await;
+    let (linus, linus_t) = w.person("linus").await;
+    w.join(acme, ada, "admin").await;
+    w.join(acme, bob, "member").await;
+    w.join(acme, carol, "member").await;
+    w.join(other, linus, "admin").await;
+    let d1 = w.device(acme, "press-1").await;
+    let d2 = w.device(acme, "press-2").await;
+    let d3 = w.device(other, "lathe-1").await;
+    let viewer = |who: Uuid, resource: Value| json!({ "tenant_id": acme, "template": "device_viewer", "principal": to(who), "resource": resource });
+
+    // Devices are for admins: a member sees none.
+    assert_eq!(w.devices(&ada_t, acme).await, ["press-1", "press-2"]);
+    assert!(w.devices(&bob_t, acme).await.is_empty());
+
+    // Only whoever may update a device grants on it: not Bob, not another
+    // tenant's admin, not on another tenant's device.
+    let (status, _) = w.grant(&bob_t, viewer(bob, on("Device", d1))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member grants himself");
+    let (status, _) = w.grant(&linus_t, viewer(linus, on("Device", d1))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin of another tenant");
+    let (status, _) = w.grant(&ada_t, viewer(bob, on("Device", d3))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a device of another tenant");
+
+    // What a grant must name.
+    let (status, body) = w
+        .grant(&ada_t, json!({ "tenant_id": acme, "template": "device_admin", "principal": to(bob), "resource": on("Device", d1) }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an unknown template: {body}");
+    let (status, _) = w
+        .grant(&ada_t, json!({ "tenant_id": acme, "template": "device_viewer", "role_id": Uuid::new_v4(), "principal": to(bob), "resource": on("Device", d1) }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a template and a role");
+    let (status, _) = w.grant(&ada_t, viewer(bob, on("Human", bob))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "grants do not point at people here");
+    let (status, _) = w.grant(&ada_t, viewer(Uuid::new_v4(), on("Device", d1))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a caller that does not exist");
+
+    // Bob sees what he is granted, and not an expired grant.
+    let (status, body) = w.grant(&ada_t, viewer(bob, on("Device", d1))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let bob_d1: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+    let mut expired = viewer(bob, on("Device", d2));
+    expired["expires_at"] = json!(1_000);
+    assert_eq!(w.grant(&ada_t, expired).await.0, StatusCode::CREATED);
+    assert_eq!(w.devices(&bob_t, acme).await, ["press-1"]);
+    assert!(w.devices(&bob_t, other).await.is_empty(), "not a member there");
+
+    // A grant on the tenant covers every device in it.
+    assert_eq!(w.grant(&ada_t, viewer(carol, on("Tenant", acme))).await.0, StatusCode::CREATED);
+    assert_eq!(w.devices(&carol_t, acme).await, ["press-1", "press-2"]);
+
+    // Who sees the grants on a device: whoever may update it.
+    let path = format!("/app/grants?tenant_id={acme}&resource_type=Device&resource_id={d1}");
+    let (status, body) = w.send(Method::GET, &path, &ada_t, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(w.send(Method::GET, &path, &bob_t, None).await.0, StatusCode::FORBIDDEN);
+
+    // Custom roles are made by whoever may update the tenant: Ada, not Bob.
+    let ops = json!({ "tenant_id": acme, "name": "ops", "templates": ["device_operator"] });
+    let (status, _) = w.send(Method::POST, "/app/roles", &bob_t, Some(ops.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = w.send(Method::POST, "/app/roles", &ada_t, Some(ops.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let role = body["id"].as_str().unwrap().to_string();
+    let (status, _) = w.send(Method::POST, "/app/roles", &ada_t, Some(ops)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "one role of a name per tenant");
+    let (status, _) = w
+        .send(Method::POST, "/app/roles", &ada_t, Some(json!({ "tenant_id": acme, "name": "x", "templates": ["nope"] })))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Ops on press-2 lets Bob see and operate it, and so share it.
+    let (status, body) = w
+        .grant(&ada_t, json!({ "tenant_id": acme, "role_id": role, "principal": to(bob), "resource": on("Device", d2) }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(w.devices(&bob_t, acme).await, ["press-1", "press-2"]);
+    assert_eq!(w.grant(&bob_t, viewer(carol, on("Device", d2))).await.0, StatusCode::CREATED);
+
+    // Revoking: not by Bob (he may not update press-1), then by Ada.
+    let revoke = format!("/app/grants/{bob_d1}?tenant_id={acme}");
+    assert_eq!(w.send(Method::DELETE, &revoke, &bob_t, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(w.send(Method::DELETE, &revoke, &ada_t, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(w.send(Method::DELETE, &revoke, &ada_t, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(w.devices(&bob_t, acme).await, ["press-2"]);
+
+    // Removing the role takes its grants.
+    let path = format!("/app/roles/{role}?tenant_id={acme}");
+    assert_eq!(w.send(Method::DELETE, &path, &ada_t, None).await.0, StatusCode::NO_CONTENT);
+    assert!(w.devices(&bob_t, acme).await.is_empty());
+
+    // Purging the tenant takes its grants and roles with it.
+    query("DELETE FROM tenants WHERE id = $1", "").bind(acme).execute(&db).await.expect("purge Acme");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM grants WHERE tenant_id = $1")
+        .bind(acme)
+        .fetch_one(db.as_postgres())
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}

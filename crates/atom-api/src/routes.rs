@@ -3,7 +3,7 @@ use axum::{
     http::{header, HeaderValue, Method},
     middleware,
     response::IntoResponse,
-    routing::{get, post},
+    routing::{delete, get, post},
     Extension, Router,
 };
 use std::time::Duration;
@@ -106,6 +106,13 @@ pub fn create_router(state: AppState) -> Router {
         )
         // Apps on Atom: the models of Atom's Neutron project
         .route("/app/list", post(crate::app::list))
+        .route(
+            "/app/grants",
+            get(crate::app::list_grants).post(crate::app::create_grant),
+        )
+        .route("/app/grants/:id", delete(crate::app::delete_grant))
+        .route("/app/roles", post(crate::app::create_role))
+        .route("/app/roles/:id", delete(crate::app::delete_role))
         // Auth
         .route("/auth/public-config", get(identity::public_auth_config))
         .route(

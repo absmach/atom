@@ -5,9 +5,20 @@
 //! `joins`, `limit`, `after`) and an optional `tenant_id` (the token's tenant
 //! when left out), and returns the records the caller may read, with the
 //! fields they may not read as null.
+//!
+//! `/app/grants` and `/app/roles` manage the access the app's admins give at
+//! runtime: grants of its `@grant` templates, and custom roles that bundle
+//! them. Whoever may update a record manages access to it; custom roles are
+//! managed on the tenant record.
+//!
+//! A scoped access token is refused here until plans apply token scopes.
 
-use atom_app::{ListError, ListQuery};
-use axum::{extract::State, Json};
+use atom_app::{GrantError, ListError, ListQuery, NewGrant, RecordRef};
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    Json,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -22,23 +33,170 @@ pub struct ListRequest {
     query: ListQuery,
 }
 
+fn app(auth: &AuthContext) -> Result<&'static atom_app::App, AppError> {
+    if auth.scoped {
+        return Err(AppError::Forbidden);
+    }
+    atom_app::atom_project()
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Neutron project: {e}")))
+}
+
+fn list_error(e: ListError) -> AppError {
+    match e {
+        ListError::Plan(_) | ListError::NotAnId(_) | ListError::Unsupported => {
+            AppError::bad_request(e.to_string())
+        }
+        ListError::UnknownCaller => AppError::unauthorized(e.to_string()),
+        ListError::Database(e) => AppError::Database(e),
+    }
+}
+
+fn grant_error(e: GrantError) -> AppError {
+    match e {
+        GrantError::Forbidden => AppError::Forbidden,
+        GrantError::NotFound => AppError::not_found(e.to_string()),
+        GrantError::List(e) => list_error(e),
+        GrantError::Database(e) => AppError::Database(e),
+        GrantError::NoGrants | GrantError::Invalid(_) | GrantError::NoTenant => {
+            AppError::bad_request(e.to_string())
+        }
+    }
+}
+
 pub async fn list(
     State(state): State<AppState>,
     auth: AuthContext,
     Json(req): Json<ListRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let app = atom_app::atom_project()
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Neutron project: {e}")))?;
+    let app = app(&auth)?;
     let tenant = req.tenant_id.or(auth.tenant_id);
     let items = app
         .list(state.pool(), auth.entity_id, tenant, &req.query)
         .await
-        .map_err(|e| match e {
-            ListError::Plan(_) | ListError::NotAnId(_) | ListError::Unsupported => {
-                AppError::bad_request(e.to_string())
-            }
-            ListError::UnknownCaller => AppError::unauthorized(e.to_string()),
-            ListError::Database(e) => AppError::Database(e),
-        })?;
+        .map_err(list_error)?;
     Ok(Json(json!({ "items": items })))
+}
+
+#[derive(Deserialize)]
+pub struct GrantRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    #[serde(flatten)]
+    grant: NewGrant,
+}
+
+/// `POST /app/grants`: make a grant.
+pub async fn create_grant(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<GrantRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let id = app(&auth)?
+        .grant(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            tenant,
+            &req.grant,
+        )
+        .await
+        .map_err(grant_error)?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+#[derive(Deserialize)]
+pub struct GrantsQuery {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    resource_type: String,
+    resource_id: Uuid,
+}
+
+/// `GET /app/grants?resource_type=…&resource_id=…`: the grants on a record.
+pub async fn list_grants(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Query(q): Query<GrantsQuery>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = q.tenant_id.or(auth.tenant_id);
+    let r = RecordRef {
+        model: q.resource_type,
+        id: q.resource_id,
+    };
+    let items = app(&auth)?
+        .grants_on(state.pool().as_postgres(), auth.entity_id, tenant, &r)
+        .await
+        .map_err(grant_error)?;
+    Ok(Json(json!({ "items": items })))
+}
+
+#[derive(Deserialize)]
+pub struct TenantQuery {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+}
+
+/// `DELETE /app/grants/{id}`: take a grant back.
+pub async fn delete_grant(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TenantQuery>,
+) -> Result<StatusCode, AppError> {
+    app(&auth)?
+        .revoke(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            q.tenant_id.or(auth.tenant_id),
+            id,
+        )
+        .await
+        .map_err(grant_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct RoleRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    name: String,
+    templates: Vec<String>,
+}
+
+/// `POST /app/roles`: make a custom role of templates.
+pub async fn create_role(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<RoleRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let id = app(&auth)?
+        .create_role(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            req.tenant_id.or(auth.tenant_id),
+            &req.name,
+            &req.templates,
+        )
+        .await
+        .map_err(grant_error)?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+/// `DELETE /app/roles/{id}`: remove a custom role and its grants.
+pub async fn delete_role(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TenantQuery>,
+) -> Result<StatusCode, AppError> {
+    app(&auth)?
+        .delete_role(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            q.tenant_id.or(auth.tenant_id),
+            id,
+        )
+        .await
+        .map_err(grant_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
