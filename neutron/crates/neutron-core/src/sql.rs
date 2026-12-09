@@ -330,8 +330,9 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     _ => None,
                 };
                 // On Atom a tenant takes what it holds with it when it is
-                // purged; a custom role always takes its bundle and grants.
-                let cascade = if (atom && tm.scope == Scope::TenantRoot) || target == crate::schema::GRANT_ROLE {
+                // purged; a custom role always takes its bundle and grants;
+                // a join row goes with either of the records it joins.
+                let cascade = if (atom && tm.scope == Scope::TenantRoot) || target == crate::schema::GRANT_ROLE || m.join {
                     " ON DELETE CASCADE"
                 } else {
                     ""
@@ -453,7 +454,8 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     // What finding records by their parents, their tenant, or the owners of
     // a set member needs, unless a declared index already leads with it.
     let leads = |col: &str, ixs: &[(String, String)]| {
-        let lead = format!("({}", ident(col));
+        // `ON table (col`: the first column, not one inside an expression.
+        let lead = format!(" ({}", ident(col));
         ixs.iter().any(|(_, sql)| sql.contains(&lead))
     };
     let mut auto: Vec<(String, Vec<String>)> = m
@@ -469,7 +471,9 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         }
     }
     if m.join {
-        if let Some(f) = m.fields.values().nth(1) {
+        // The member: the join's last reference (the tenant and the owner
+        // come first).
+        if let Some(f) = m.fields.values().last() {
             auto.push((format!("{}_{}_owners", m.table, f.column), vec![f.column.clone()]));
         }
     }
