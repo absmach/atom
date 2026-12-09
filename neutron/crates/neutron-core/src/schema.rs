@@ -54,6 +54,10 @@ fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
 /// The ways Atom lets a caller sign in, for `@login`.
 /// The generated model whose rows are grants (table `grants`).
 pub const GRANT: &str = "Grant";
+/// Custom roles: a tenant's named bundles of grant templates, made at
+/// runtime (tables `grant_roles` and `grant_role_templates`).
+pub const GRANT_ROLE: &str = "GrantRole";
+pub const GRANT_ROLE_TEMPLATE: &str = "GrantRoleTemplate";
 
 pub const LOGINS: [&str; 5] = ["password", "oauth", "certificate", "shared_key", "access_token"];
 
@@ -1188,9 +1192,11 @@ impl Resolver {
             self.diags.push(err("N0218", "grants need a @tenant: a grant gives access inside one tenant"));
             return;
         };
-        if self.models.contains_key(GRANT) {
-            self.diags.push(err("N0219", format!("`{GRANT}` is reserved for grants")).at(GRANT));
-            return;
+        for reserved in [GRANT, GRANT_ROLE, GRANT_ROLE_TEMPLATE] {
+            if self.models.contains_key(reserved) {
+                self.diags.push(err("N0219", format!("`{reserved}` is reserved for grants")).at(reserved));
+                return;
+            }
         }
         // What a grant may point at: a template's model, and everything its
         // records are in.
@@ -1208,25 +1214,54 @@ impl Resolver {
         }
         let id = if self.runtime == Runtime::Atom { Scalar::Uuid } else { Scalar::BigInt };
         let enumeration = |values: BTreeSet<String>| FieldType::Enum { values: values.into_iter().collect(), name: None };
-        let fields = [
-            ("tenant", "tenant_id", FieldType::Ref { target: tenant }, false),
-            ("grant", "grant", enumeration(names), false),
-            ("principal", "principal_id", FieldType::PrincipalRef, false),
-            ("resource_type", "resource_type", enumeration(on), false),
-            ("resource_id", "resource_id", FieldType::Scalar { scalar: id }, false),
-            ("expires_at", "expires_at", FieldType::Scalar { scalar: Scalar::BigInt }, true),
-        ];
-        let mut m = generated_join(GRANT, "", "", "", "");
-        m.join = false;
-        m.table = "grants".into();
-        m.fields = fields
-            .into_iter()
-            .map(|(name, column, ty, optional)| {
-                let f = Field { column: column.into(), ..implicit_field(name, ty, optional) };
-                (name.to_string(), f)
-            })
-            .collect();
-        m.scope = Scope::Tenant { field: "tenant".into() };
+        let generated = |name: &str, table: &str, fields: Vec<(&str, &str, FieldType, bool)>, scope: &str| {
+            let mut m = generated_join(name, "", "", "", "");
+            m.join = false;
+            m.table = table.into();
+            m.fields = fields
+                .into_iter()
+                .map(|(name, column, ty, optional)| (name.to_string(), Field { column: column.into(), ..implicit_field(name, ty, optional) }))
+                .collect();
+            m.scope = Scope::Tenant { field: scope.into() };
+            m.indexes = Vec::new();
+            m
+        };
+        let mut role = generated(
+            GRANT_ROLE,
+            "grant_roles",
+            vec![
+                ("tenant", "tenant_id", FieldType::Ref { target: tenant.clone() }, false),
+                ("name", "name", FieldType::Scalar { scalar: Scalar::Text }, false),
+            ],
+            "tenant",
+        );
+        role.fields["name"].unique = true;
+        let bundles = generated(
+            GRANT_ROLE_TEMPLATE,
+            "grant_role_templates",
+            vec![
+                ("role", "role_id", FieldType::Ref { target: GRANT_ROLE.into() }, false),
+                ("grant", "grant", enumeration(names.clone()), false),
+            ],
+            "role",
+        );
+        self.models.insert(GRANT_ROLE.into(), role);
+        self.models.insert(GRANT_ROLE_TEMPLATE.into(), bundles);
+        // A grant gives one template, or a custom role and every template in it.
+        let mut m = generated(
+            GRANT,
+            "grants",
+            vec![
+                ("tenant", "tenant_id", FieldType::Ref { target: tenant }, false),
+                ("grant", "grant", enumeration(names), true),
+                ("role", "role_id", FieldType::Ref { target: GRANT_ROLE.into() }, true),
+                ("principal", "principal_id", FieldType::PrincipalRef, false),
+                ("resource_type", "resource_type", enumeration(on), false),
+                ("resource_id", "resource_id", FieldType::Scalar { scalar: id }, false),
+                ("expires_at", "expires_at", FieldType::Scalar { scalar: Scalar::BigInt }, true),
+            ],
+            "tenant",
+        );
         m.indexes = vec![vec!["principal".into(), "grant".into()], vec!["resource_type".into(), "resource_id".into()]];
         self.models.insert(GRANT.into(), m);
     }

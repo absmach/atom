@@ -932,7 +932,7 @@ impl Engine {
                 continue;
             }
             for (j, (tid, name)) in templates.iter().enumerate() {
-                if *name != g.grant {
+                if !world.gives(g, name) {
                     continue;
                 }
                 let vals = std::collections::HashMap::from([

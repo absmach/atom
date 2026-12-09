@@ -112,7 +112,8 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
         }
     }
     // Grants: `[[grant]] grant = "viewer", principal = "human:7",
-    // resource = "Rack:3"`, optionally `expires = <seconds>`.
+    // resource = "Rack:3"`, optionally `expires = <seconds>`; `role = <id>`
+    // in place of `grant` gives every template of a GrantRole fixture.
     for (i, g) in t.get("grant").and_then(Value::as_array).into_iter().flatten().enumerate() {
         let path = format!("grant[{i}]");
         let get = |k: &str| g.get(k).and_then(Value::as_str);
@@ -121,15 +122,17 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
             schema.models.contains_key(model).then_some(())?;
             Some(Ent { model: model.to_string(), id: id.parse().ok()? })
         });
-        match (get("grant"), get("principal").and_then(|p| parse_principal(schema, p)), resource) {
-            (Some(grant), Some(principal), Some(resource)) => suite.world.grants.push(Grant {
-                grant: grant.to_string(),
+        let role = g.get("role").and_then(Value::as_integer);
+        match (get("grant").map(str::to_string), get("principal").and_then(|p| parse_principal(schema, p)), resource) {
+            (grant, Some(principal), Some(resource)) if grant.is_some() != role.is_some() => suite.world.grants.push(Grant {
+                grant,
+                role,
                 principal,
                 resource,
                 expires: g.get("expires").and_then(Value::as_integer),
             }),
             _ => diags.push(
-                Diagnostic::new("N0408", "a grant needs grant, principal (\"human:7\") and resource (\"Rack:3\")")
+                Diagnostic::new("N0408", "a grant needs grant (or role), principal (\"human:7\") and resource (\"Rack:3\")")
                     .in_file(file)
                     .at(path),
             ),

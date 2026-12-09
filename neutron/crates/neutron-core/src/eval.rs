@@ -39,11 +39,15 @@ pub struct World {
     pub grants: Vec<Grant>,
 }
 
-/// One grant: template `grant` links `principal` to `resource` (a record or
-/// one of its parents) until `expires`, in seconds.
+/// One grant: template `grant`, or every template of custom role `role` (a
+/// `GrantRole` id), links `principal` to `resource` (a record or one of its
+/// parents) until `expires`, in seconds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
-    pub grant: String,
+    #[serde(default)]
+    pub grant: Option<String>,
+    #[serde(default)]
+    pub role: Option<i64>,
     pub principal: Ent,
     pub resource: Ent,
     #[serde(default)]
@@ -53,6 +57,17 @@ pub struct Grant {
 impl World {
     pub fn get(&self, e: &Ent) -> Option<&Record> {
         self.records.get(&e.model)?.get(&e.id)
+    }
+
+    /// Whether grant `g` gives template `grant`: by name, or through its
+    /// custom role.
+    pub fn gives(&self, g: &Grant, grant: &str) -> bool {
+        g.grant.as_deref() == Some(grant)
+            || g.role.is_some_and(|r| {
+                self.records.get(crate::schema::GRANT_ROLE_TEMPLATE).is_some_and(|rows| {
+                    rows.values().any(|t| t.get("role") == Some(&Val::Int(r)) && t.get("grant") == Some(&Val::Str(grant.into())))
+                })
+            })
     }
 
     pub fn insert(&mut self, model: &str, id: i64, rec: Record) {
@@ -315,7 +330,7 @@ impl<'a> Evaluator<'a> {
             Pred::Granted { grant } => {
                 let within = self.ancestors(ent);
                 let held = self.world.grants.iter().any(|g| {
-                    g.grant == *grant
+                    self.world.gives(g, grant)
                         && g.principal == self.req.caller
                         && within.contains(&g.resource)
                         && g.expires.is_none_or(|t| t > self.req.now)

@@ -1136,7 +1136,7 @@ impl Encoder {
                 }),
             };
             if let Some(resource) = resource {
-                let g = crate::eval::Grant { grant: grant.clone(), principal: req.caller.clone(), resource, expires: None };
+                let g = crate::eval::Grant { grant: Some(grant.clone()), role: None, principal: req.caller.clone(), resource, expires: None };
                 world.grants.push(g.clone());
                 if let Some(w) = after.as_mut() {
                     w.grants.push(g);

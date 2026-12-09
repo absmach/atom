@@ -172,13 +172,14 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
             let kind = schema.models.get(&g.principal.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
             rows.push(Insert {
                 table: gm.table.clone(),
-                cols: ["id", "tenant_id", "grant", "principal_kind", "principal_id", "resource_type", "resource_id", "expires_at"]
+                cols: ["id", "tenant_id", "grant", "role_id", "principal_kind", "principal_id", "resource_type", "resource_id", "expires_at"]
                     .map(|c| if c == "id" { c.to_string() } else { ident(c) })
                     .to_vec(),
                 vals: vec![
                     V::Int(i as i64 + 1),
                     tenant_of(schema, &suite.world, &g.resource).map_or(V::Null, V::Int),
-                    V::Text(g.grant.clone()),
+                    g.grant.clone().map_or(V::Null, V::Text),
+                    g.role.map_or(V::Null, V::Int),
                     V::Text(kind.into()),
                     V::Int(g.principal.id),
                     V::Text(g.resource.model.clone()),

@@ -811,10 +811,16 @@ impl Lower<'_> {
             .iter()
             .map(|(model, v)| format!("({g}.\"resource_type\" = {} AND {g}.\"resource_id\" = {v})", text(model)))
             .collect();
+        // The template by name, or a custom role that bundles it.
+        let r = self.alias();
+        let gives = format!(
+            "({g}.\"grant\" = {grant} OR {g}.\"role_id\" IN (SELECT {r}.\"role_id\" FROM {} {r} WHERE {r}.\"grant\" = {grant}))",
+            ident(&schema.models[crate::schema::GRANT_ROLE_TEMPLATE].table),
+            grant = text(grant),
+        );
         format!(
-            "EXISTS (SELECT 1 FROM {} {g} WHERE {g}.\"grant\" = {} AND {g}.\"principal_id\" = :caller AND {g}.\"principal_kind\" = :caller_kind AND ({g}.\"expires_at\" IS NULL OR {g}.\"expires_at\" > :now){tenant} AND ({}))",
+            "EXISTS (SELECT 1 FROM {} {g} WHERE {gives} AND {g}.\"principal_id\" = :caller AND {g}.\"principal_kind\" = :caller_kind AND ({g}.\"expires_at\" IS NULL OR {g}.\"expires_at\" > :now){tenant} AND ({}))",
             ident(&schema.models[crate::schema::GRANT].table),
-            text(grant),
             targets.join(" OR ")
         )
     }
