@@ -1,0 +1,16 @@
+[package]
+name = "neutron-z3"
+description = "Z3 backend for Neutron's solver interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neutron-core.workspace = true
+z3 = "0.25"
+
+[features]
+# Compile Z3 from source and link it statically, for packages that must run
+# without a Z3 install. Without it, the system libz3 is linked (pkg-config).
+bundled = ["z3/vendored"]

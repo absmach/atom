@@ -1,0 +1,458 @@
+//! Concrete test cases (`access.tests.toml`): fixtures and expected
+//! decisions.
+
+use crate::cedar::{CedarDecision, Engine};
+use crate::diag::Diagnostic;
+use crate::eval::{parse_principal, Decision, Ent, Evaluator, Grant, Record, Request, Val, World};
+use crate::policy::{Action, FieldAction, Target};
+use crate::schema::{FieldType, Schema, Scope};
+use serde::Serialize;
+use std::collections::BTreeSet;
+use toml::Value;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Case {
+    pub caller: String,
+    pub tenant: Option<i64>,
+    pub model: String,
+    pub id: i64,
+    pub action: Action,
+    pub field: Option<String>,
+    /// An action of the app's own (`publish`), in place of `action`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom: Option<String>,
+    pub expect: bool,
+    pub why: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Suite {
+    pub now: i64,
+    pub world: World,
+    pub cases: Vec<Case>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CaseResult {
+    pub case: Case,
+    /// The policy IR's decision, with a trace: what the proofs are about.
+    pub decision: Decision,
+    /// Cedar's decision: what the runtime does.
+    pub cedar: CedarDecision,
+    /// Both agree with `expect`.
+    pub passed: bool,
+}
+
+/// Parse `access.tests.toml`.
+pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagnostic>> {
+    let t: toml::Table = text.parse().map_err(|e: toml::de::Error| {
+        vec![Diagnostic::new("N0401", format!("invalid TOML: {}", e.message())).in_file(file)]
+    })?;
+    let mut diags = Vec::new();
+    let mut suite = Suite {
+        now: t.get("now").and_then(Value::as_integer).unwrap_or(0),
+        ..Suite::default()
+    };
+    if let Some(fx) = t.get("fixtures").and_then(Value::as_table) {
+        for (model, rows) in fx {
+            let Some(m) = schema.models.get(model) else {
+                diags.push(
+                    Diagnostic::new("N0402", format!("unknown model `{model}`"))
+                        .in_file(file)
+                        .at(format!("fixtures.{model}")),
+                );
+                continue;
+            };
+            for (i, row) in rows.as_array().into_iter().flatten().enumerate() {
+                let path = format!("fixtures.{model}[{i}]");
+                let Some(row) = row.as_table() else { continue };
+                let Some(id) = row.get("id").and_then(Value::as_integer) else {
+                    diags.push(
+                        Diagnostic::new("N0403", "every fixture needs an integer id")
+                            .in_file(file)
+                            .at(path),
+                    );
+                    continue;
+                };
+                let mut rec = Record::new();
+                for (k, v) in row {
+                    if k == "id" {
+                        continue;
+                    }
+                    let Some(f) = m.fields.get(k) else {
+                        diags.push(
+                            Diagnostic::new("N0404", format!("`{model}` has no field `{k}`"))
+                                .in_file(file)
+                                .at(format!("{path}.{k}")),
+                        );
+                        continue;
+                    };
+                    match value(schema, &f.ty, v) {
+                        Some(val) => {
+                            rec.insert(k.clone(), val);
+                        }
+                        None => diags.push(
+                            Diagnostic::new("N0405", format!("bad value for `{k}`"))
+                                .in_file(file)
+                                .at(format!("{path}.{k}")),
+                        ),
+                    }
+                }
+                // A missing value is filled in for the tables, except a
+                // reference: no placeholder points at a real record.
+                for f in m.fields.values().filter(|f| !f.optional && !f.implicit && !rec.contains_key(&f.name)) {
+                    if matches!(f.ty, FieldType::Ref { .. } | FieldType::PrincipalRef) {
+                        diags.push(
+                            Diagnostic::new("N0407", format!("{model}#{id} leaves out `{}`, a required reference", f.name))
+                                .in_file(file)
+                                .at(path.clone())
+                                .help(format!("give it the id of a record, or make `{}` optional with `?` in the schema", f.name)),
+                        );
+                    }
+                }
+                suite.world.insert(model, id, rec);
+            }
+        }
+    }
+    // Grants: `[[grant]] grant = "viewer", principal = "human:7",
+    // resource = "Rack:3"`, optionally `expires = <seconds>`; `role = <id>`
+    // in place of `grant` gives every template of a GrantRole fixture.
+    for (i, g) in t.get("grant").and_then(Value::as_array).into_iter().flatten().enumerate() {
+        let path = format!("grant[{i}]");
+        let get = |k: &str| g.get(k).and_then(Value::as_str);
+        let record = |r: &str| {
+            let (model, id) = r.split_once(':')?;
+            schema.models.contains_key(model).then_some(())?;
+            Some(Ent { model: model.to_string(), id: id.parse().ok()? })
+        };
+        let resource = get("resource").and_then(record);
+        // A caller ("user:7"), or a group callers are in ("Team:5").
+        let groups = schema.models.get(crate::schema::GRANT).and_then(|m| m.fields.get("group_type")).map(|f| &f.ty);
+        let principal = get("principal").and_then(|p| {
+            parse_principal(schema, p).or_else(|| {
+                let e = record(p)?;
+                matches!(groups, Some(FieldType::Enum { values, .. }) if values.contains(&e.model)).then_some(e)
+            })
+        });
+        let role = g.get("role").and_then(Value::as_integer);
+        match (get("grant").map(str::to_string), principal, resource) {
+            (grant, Some(principal), Some(resource)) if grant.is_some() != role.is_some() => suite.world.grants.push(Grant {
+                grant,
+                role,
+                principal,
+                resource,
+                expires: g.get("expires").and_then(Value::as_integer),
+            }),
+            _ => diags.push(
+                Diagnostic::new("N0408", "a grant needs grant (or role), principal (\"human:7\") and resource (\"Rack:3\")")
+                    .in_file(file)
+                    .at(path),
+            ),
+        }
+    }
+    for (i, c) in t
+        .get("case")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let path = format!("case[{i}]");
+        let get = |k: &str| c.get(k);
+        let named = get("action").and_then(Value::as_str);
+        // One of the model's own actions, or a record action.
+        let custom = named.filter(|a| {
+            get("model")
+                .and_then(Value::as_str)
+                .and_then(|m| schema.models.get(m))
+                .is_some_and(|m| m.actions.iter().any(|x| x == *a))
+        });
+        let action = if custom.is_some() { Some(Action::Read) } else { named.and_then(Action::parse) };
+        let (Some(caller), Some(model), Some(id), Some(action), Some(expect)) = (
+            get("caller").and_then(Value::as_str),
+            get("model").and_then(Value::as_str),
+            get("id").and_then(Value::as_integer),
+            action,
+            get("expect").and_then(Value::as_bool),
+        ) else {
+            diags.push(
+                Diagnostic::new("N0406", "a case needs caller, model, id, action and expect")
+                    .in_file(file)
+                    .at(path),
+            );
+            continue;
+        };
+        if !schema.models.contains_key(model) {
+            diags.push(
+                Diagnostic::new("N0402", format!("unknown model `{model}`"))
+                    .in_file(file)
+                    .at(path),
+            );
+            continue;
+        }
+        suite.cases.push(Case {
+            caller: caller.to_string(),
+            tenant: get("tenant").and_then(Value::as_integer),
+            model: model.to_string(),
+            id,
+            action,
+            field: get("field").and_then(Value::as_str).map(str::to_string),
+            custom: custom.map(str::to_string),
+            expect,
+            why: get("why").and_then(Value::as_str).map(str::to_string),
+        });
+    }
+    if diags.is_empty() {
+        Ok(suite)
+    } else {
+        Err(diags)
+    }
+}
+
+fn value(schema: &Schema, ty: &FieldType, v: &Value) -> Option<Val> {
+    Some(match (ty, v) {
+        (FieldType::Ref { .. }, Value::Integer(i)) => Val::Int(*i),
+        (FieldType::PrincipalRef, Value::String(s)) => Val::Ent(parse_principal(schema, s)?),
+        (FieldType::Many { target, .. }, Value::Array(items)) => Val::List(
+            items
+                .iter()
+                .map(|x| {
+                    x.as_integer().map(|id| Ent {
+                        model: target.clone(),
+                        id,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        (FieldType::Roles, Value::Array(items)) => Val::Roles(
+            items
+                .iter()
+                .map(|x| x.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        (_, Value::String(s)) => Val::Str(s.clone()),
+        (_, Value::Integer(i)) => Val::Int(*i),
+        (_, Value::Boolean(b)) => Val::Bool(*b),
+        _ => return None,
+    })
+}
+
+/// Build the request for `caller` in `tenant` from the Membership fixtures.
+pub fn request(
+    schema: &Schema,
+    world: &World,
+    caller: &str,
+    tenant: Option<i64>,
+    now: i64,
+) -> Option<Request> {
+    let caller = parse_principal(schema, caller)?;
+    let mut roles = BTreeSet::new();
+    let mut member = false;
+    if let (Some(t), Some(mm)) = (tenant, schema.models.values().find(|m| m.membership)) {
+        let tf = match &mm.scope {
+            Scope::Tenant { field } => field.clone(),
+            _ => String::new(),
+        };
+        for rec in world
+            .records
+            .get(&mm.name)
+            .into_iter()
+            .flat_map(|r| r.values())
+        {
+            let in_tenant = matches!(rec.get(&tf), Some(Val::Int(x)) if *x == t);
+            let is_caller = matches!(rec.get("principal"), Some(Val::Ent(e)) if *e == caller);
+            let active = !matches!(rec.get("status"), Some(Val::Str(s)) if s != "active");
+            if in_tenant && is_caller && active {
+                member = true;
+                if let Some(Val::Roles(rs)) = rec.get("roles") {
+                    roles.extend(rs.iter().cloned());
+                }
+            }
+        }
+    }
+    Some(Request {
+        caller,
+        tenant,
+        roles,
+        member,
+        now,
+    })
+}
+
+/// What a case asks about.
+pub fn target(c: &Case) -> Target {
+    if let Some(n) = &c.custom {
+        return Target::Custom(n.clone());
+    }
+    match (&c.field, c.action) {
+        (Some(f), Action::Read) => Target::Field(f.clone(), FieldAction::Read),
+        (Some(f), _) => Target::Field(f.clone(), FieldAction::Update),
+        (None, a) => Target::Action(a),
+    }
+}
+
+/// Run every case through the evaluator and through Cedar.
+pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
+    let engine = Engine::new(schema);
+    suite
+        .cases
+        .iter()
+        .map(|c| {
+            let req =
+                request(schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap_or(Request {
+                    caller: Ent {
+                        model: "User".into(),
+                        id: -1,
+                    },
+                    tenant: c.tenant,
+                    roles: BTreeSet::new(),
+                    member: false,
+                    now: suite.now,
+                });
+            let ev = Evaluator::new(schema, &suite.world, &req);
+            let decision = ev.decide_target(&c.model, &target(c), c.id);
+            let ent = Ent {
+                model: c.model.clone(),
+                id: c.id,
+            };
+            let cedar = match &engine {
+                Ok(e) => e.decide(schema, &suite.world, &req, &ent, &target(c)),
+                Err(err) => CedarDecision {
+                    allowed: false,
+                    reasons: vec![],
+                    errors: vec![err.clone()],
+                    reached_cedar: false,
+                },
+            };
+            CaseResult {
+                passed: decision.allowed == c.expect && cedar.allowed == c.expect,
+                case: c.clone(),
+                decision,
+                cedar,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::{compile, Source};
+
+    /// Grants are rows; the template that gives them meaning is code. Cedar
+    /// (with each grant linked into its template) and the evaluator agree.
+    #[test]
+    fn grants_give_what_their_template_says_where_they_point() {
+        let schema = r#"
+            @tenant entity Shop { name: String, member: Role };
+            entity User;
+            entity Rack in [Shop] { shop: Shop, name: String };
+            entity Machine in [Shop, Rack] { shop: Shop, rack: Rack, name: String };
+        "#;
+        let policies = r#"
+            @grant("viewer")
+            permit (principal in ?principal, action == Action::"read", resource is Machine in ?resource);
+        "#;
+        let tests = r#"
+            now = 100
+            [fixtures]
+            Shop = [{ id = 1, name = "Acme" }, { id = 2, name = "Other" }]
+            User = [{ id = 7 }, { id = 8 }]
+            Membership = [
+              { id = 1, shop = 1, principal = "user:7", roles = ["member"] },
+              { id = 2, shop = 1, principal = "user:8", roles = ["member"] },
+            ]
+            Rack = [{ id = 3, shop = 1, name = "A" }, { id = 4, shop = 1, name = "B" }]
+            Machine = [
+              { id = 30, shop = 1, rack = 3, name = "a1" },
+              { id = 40, shop = 1, rack = 4, name = "b1" },
+              { id = 41, shop = 1, rack = 4, name = "b2" },
+            ]
+            [[grant]]
+            grant = "viewer"
+            principal = "user:7"
+            resource = "Rack:3"
+            [[grant]]
+            grant = "viewer"
+            principal = "user:7"
+            resource = "Machine:40"
+            [[grant]]
+            grant = "viewer"
+            principal = "user:8"
+            resource = "Shop:1"
+            expires = 50
+
+            [[case]]
+            caller = "user:7"
+            tenant = 1
+            model = "Machine"
+            id = 30
+            action = "read"
+            expect = true
+            why = "a grant on its rack"
+            [[case]]
+            caller = "user:7"
+            tenant = 1
+            model = "Machine"
+            id = 40
+            action = "read"
+            expect = true
+            why = "a grant on the machine itself"
+            [[case]]
+            caller = "user:7"
+            tenant = 1
+            model = "Machine"
+            id = 41
+            action = "read"
+            expect = false
+            why = "nothing grants it"
+            [[case]]
+            caller = "user:7"
+            tenant = 1
+            model = "Machine"
+            id = 30
+            action = "update"
+            expect = false
+            why = "the template gives read only"
+            [[case]]
+            caller = "user:8"
+            tenant = 1
+            model = "Machine"
+            id = 30
+            action = "read"
+            expect = false
+            why = "the grant on the whole shop has expired"
+        "#;
+        let c = compile(&[
+            Source { name: "schema/app.cedarschema".into(), text: schema.into() },
+            Source { name: "schema/access.cedar".into(), text: policies.into() },
+        ]);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let suite = parse(&s, "access.tests.toml", tests).unwrap_or_else(|d| panic!("{d:?}"));
+        for r in run(&s, &suite) {
+            assert!(
+                r.passed,
+                "{} {} #{}: expected {}, evaluator {}, Cedar {} {:?}",
+                r.case.caller,
+                r.case.action.as_str(),
+                r.case.id,
+                r.case.expect,
+                r.decision.allowed,
+                r.cedar.allowed,
+                r.cedar.errors
+            );
+        }
+    }
+
+    #[test]
+    fn a_template_must_say_what_it_grants() {
+        let c = compile(&[
+            Source { name: "app.cedarschema".into(), text: "@tenant entity Shop { name: String, member: Role };\nentity Rack in [Shop] { shop: Shop };".into() },
+            Source {
+                name: "access.cedar".into(),
+                text: "permit (principal in ?principal, action == Action::\"read\", resource is Rack in ?resource);".into(),
+            },
+        ]);
+        assert!(c.diagnostics.iter().any(|d| d.code == "N0217"), "{:?}", c.diagnostics);
+    }
+}

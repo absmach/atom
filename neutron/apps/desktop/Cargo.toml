@@ -1,0 +1,23 @@
+[package]
+name = "neutron-desktop"
+description = "Neutron Studio as a desktop app, with coding agents beside the proofs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "neutron-studio"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+neutron-cli = { path = "../../crates/neutron-cli" }
+tauri = { version = "2", features = [] }
+portable-pty = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tauri-plugin-dialog = "2"

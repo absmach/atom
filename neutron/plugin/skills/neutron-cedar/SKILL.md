@@ -1,0 +1,253 @@
+---
+name: neutron-cedar
+description: Write or annotate a Neutron project in Cedar — the data model (schema/*.cedarschema with Neutron's storage annotations), access policies (schema/*.cedar), properties to prove (access.props.cedar) and test fixtures (access.tests.toml) — then check and prove it with Neutron. Use when creating a backend data model or access rules for Neutron or Atom, when turning a description, SQL tables or an existing Cedar schema into a Neutron project, or when a Neutron check or proof fails.
+---
+
+# Writing Neutron projects in Cedar
+
+Neutron reads a Cedar schema and Cedar policies, generates SQL tables and row
+filters from them, and **proves** what the policies allow. Your job is to
+write sources that compile, then make the proofs pass by fixing the policies,
+not by weakening the properties.
+
+## Project layout
+
+```text
+schema/*.cedarschema  models, the tenant and its roles
+schema/*.cedar        access policies
+access.props.cedar    properties to prove (optional)
+access.tests.toml     fixtures and expected decisions (optional)
+```
+
+## The loop
+
+1. Write or change the schema and policies.
+2. `check` (MCP tool, or `neutron check .`). Fix every problem; each has a
+   code, a file and line, and usually a hint.
+3. `prove` (or `neutron prove .`). A refuted check comes with a
+   counterexample: the caller, their roles, the records, and for self-grants
+   the write. Read it, change the **policy**, prove again.
+4. `test` (or `neutron test . --sql`) when there is an `access.tests.toml`.
+5. Before finishing a change to existing policies, `diff` against the
+   previous version (`neutron diff old new`) and report any access gained.
+
+Never mark a check passed that came back `unknown`. Only add a
+`@skip_<property>("reason")` when the user agrees the behaviour is intended,
+and give the real reason.
+
+## Schema: models
+
+Plain Cedar schema syntax, **no namespaces, no `type` aliases, no `action`
+declarations** (Neutron generates the actions). Each `entity` is a model and
+becomes a table.
+
+```cedar
+@tenant                                   // exactly one: the isolation boundary
+entity Workspace {
+  name: String,
+  @includes("editor") admin: Role,        // Role attributes are the roles
+  @includes("viewer") editor: Role,       // @includes: admin also holds editor
+  viewer: Role,
+};
+
+entity Status enum ["draft", "active", "archived"];   // an enum
+
+@indexes("status; workspace, status")
+entity Project in [Workspace] {           // `in [Tenant]`: lives in a tenant
+  workspace: Workspace,                   // a required ref to the tenant names its column
+  @length("1,120") name: String,
+  owner: User,                            // User is built in
+  @through("ProjectMember") members: Set<User>,   // join table
+  @default("draft") status: Status,
+  @type("money") budget?: Long,           // `?`: optional (nullable)
+};
+```
+
+**Types.** `String`, `Long`, `Bool`, a reference to another entity, an enum
+entity, or `Set<Entity>` (a many-to-many join table; `@through("Name")`
+names its model, otherwise one is generated). Not supported: records,
+`decimal`, `datetime`, `duration`, `ipaddr` extension types, sets of scalars.
+
+**Annotations on attributes**
+
+| Annotation | Meaning |
+|---|---|
+| `@type("money")` | on `Long`: also `int`, `bigint`, `timestamp`, `date`, `duration` |
+| `@type("uuid")` | on `String`: also `json` |
+| `@length("1,120")` | min,max length of a `String` |
+| `@default("draft")` | column default (written as a string) |
+| `@unique` | unique column (natural keys: email, serial, sku, slug) |
+| `@column("db_name")` | column name, when it differs |
+| `@through("ProjectMember")` | join model of a `Set<…>`; never `Membership` |
+| `@includes("editor")` | on a tenant `Role`: this role includes that one |
+
+**Annotations on entities:** `@tenant`, `@table("name")`,
+`@indexes("a; b, c")` (`;` between indexes, `,` between field names),
+`@materialize` (keep who may read each record in an access table, for read
+rules with deep paths; not for rules that read `context.now`),
+`@skip_<property>("reason")`.
+
+**Tenant scope.** A model lives inside a tenant when it has `in [Tenant]`, a
+required reference to the tenant, or a required reference to a model that
+does; otherwise it is global. Neutron adds the tenant column where it is
+missing (named after the tenant: `workspace`, `org`), and policies may read
+it (`resource.org.viewer`).
+
+**Built-in models.** `User` (email, name?, status), `Device` (name, serial,
+status, product?), `Product` (name, sku) and `Membership` (the tenant
+membership: principal, roles, status). Use them by referencing them;
+declaring `entity Device { location?: String };` adds attributes. Users and
+devices are the callers (principals).
+
+## Policies
+
+```cedar
+permit (principal, action == Action::"read", resource is Project)
+when {
+  principal in resource.workspace.viewer ||
+  resource.members.contains(principal) ||
+  resource.owner == principal
+};
+
+// Only the owner hands the project over or changes its members.
+permit (principal, action in [Action::"update.owner", Action::"update.members"], resource is Project)
+when { resource.owner == principal };
+
+forbid (principal, action == Action::"delete", resource is Project)
+when { resource.status == Status::"active" }
+unless { principal in resource.workspace.admin };
+
+permit (principal is Device, action == Action::"create", resource is Reading)
+when { principal == resource.device };
+```
+
+- Always `resource is <Model>`; `action == Action::"x"` or
+  `action in [Action::"x", Action::"y"]`.
+- Actions: `read`, `create`, `update`, `delete` on every model, and field
+  actions `read.<field>` / `update.<field>`. A field action is checked after
+  the record action, so `read.budget` narrows who sees `budget` among those
+  who can read the record. Without a field rule, the record rule decides.
+- Roles: `principal in resource.<tenant>.<role>`; on the tenant model itself
+  `principal in resource.<role>`.
+- Optional attributes need a guard: `resource has handler && resource.handler == principal`.
+- Enum values: `Status::"archived"`, never a bare string.
+- Readable: record attributes (and their references, `resource.project.owner`)
+  and `context.now` (seconds). Not readable yet: attributes of the caller.
+- `forbid` always wins over `permit`. With no matching `permit`, the answer is deny.
+
+## What the proofs check
+
+Built in, for every model: `tenant_isolation`, `writes_imply_reads` (who can
+update or delete can read), `no_self_grant` (writing `owner`, `members`, an
+assignee cannot give the writer access their roles would not),
+`no_dead_rules`, and `no_hidden_read` (a field with a `read.<field>` rule
+never decides whether its record can be read). The usual fixes:
+
+- **no_self_grant refuted** on `owner` or `members`: whoever may write the
+  field can set it to themselves and keep access after losing their role,
+  so a role-based field rule (even admin-only) does not fix it. Let only the
+  current holder write it: `update.owner` / `update.members` when
+  `resource.owner == principal`. If role holders must reassign it, that is
+  a deliberate exception: ask, then `@skip_no_self_grant("reason")`.
+- **writes_imply_reads refuted**: the update or delete condition must imply
+  the read condition; widen read or narrow write.
+- **no_hidden_read refuted**: the record's read rule looks at a field the
+  caller may not read, so listing the records reveals it. Take the field out
+  of the read rule, or widen the field's read rule to everyone who may read
+  the record.
+- **no_dead_rules**: a policy can never fire (a role that cannot hold, a
+  forbid covered by another); delete or correct it.
+
+Declared properties go in `access.props.cedar`, as tagged `permit` policies:
+
+```cedar
+@never("viewers never delete projects")
+@as("viewer")                     // fix the caller's role; "member" = no role
+permit (principal, action == Action::"delete", resource is Project);
+
+@always("archived projects change only through admins")
+permit (principal, action == Action::"update", resource is Project)
+when { resource.status != Status::"archived" || principal in resource.workspace.admin };
+```
+
+`@never`: no allowed request matches. `@always`: every allowed request on
+that action meets the `when` condition. Write one for each rule the user
+states in words.
+
+## Tests
+
+```toml
+now = 1700000000
+
+[fixtures]
+Workspace = [{ id = 1, name = "Acme" }]
+User = [{ id = 10, email = "ada@acme.test" }, { id = 12, email = "cy@acme.test" }]
+Membership = [
+  { id = 1, workspace = 1, principal = "user:10", roles = ["admin"] },
+  { id = 2, workspace = 1, principal = "user:12", roles = [] },
+]
+Project = [{ id = 100, workspace = 1, name = "Launch", owner = 10, members = [12], status = "active" }]
+
+[[case]]
+caller = "user:12"     # or "device:3"
+tenant = 1
+model = "Project"
+id = 100
+action = "read"        # field = "budget" for a field decision
+expect = true
+why = "members read their projects"
+```
+
+References are ids, sets are lists of ids. Every case runs through Cedar,
+Neutron's evaluator and (with `--sql` / `--pg`) the generated SQL; all must
+agree with `expect`. Save a counterexample as a case once it is fixed.
+
+## Migrations
+
+Tables reach the database through `migrations/<dialect>/NNNN_*.sql`. After a
+schema change, call `migrate` with `write: true` (or `neutron migrate .
+--name "..."`) to write the next file, then read it: `-- review:` lines are
+changes Neutron will not make on its own (dropping data, rebuilding a table);
+decide them with the user. You may edit migration files (indexes, column
+types, data backfills); `neutron test . --sql` (or `--pg`) runs the cases on the
+tables they create. After editing migrations, call `check` with
+`migrations: true` (or `neutron check . --migrations`): the files must still
+give the tables Cedar describes (columns, types, NULL, defaults, foreign keys,
+unique and check constraints; indexes and extra nullable columns are free).
+Fix drift with a new migration, not by editing one that may have run, and not
+by changing the Cedar schema unless the user asks. Never put row filters or access checks in a migration;
+access lives in the Cedar policies.
+
+## Lists, indexes and the database
+
+- `list` gives the SQL an API lists records with: readable records only,
+  fields with read rules NULL where hidden, filters and sorts only on
+  readable values, keyset paging, joined records under their own rule. Use
+  it instead of hand-written list queries; never filter or sort on a field
+  the caller may not read.
+- `advise` lists the indexes the rules lean on that the schema lacks; add
+  them as `@indexes` on the entity (field names, tenant field first) and
+  write a migration.
+- `rls` is the Postgres row-level security script: the database enforces the
+  rules itself, the application sets `neutron.caller`, `neutron.caller_kind`
+  and `neutron.tenant`. Apply it as the tables' owner.
+- `materialize` gives the access tables of `@materialize` models. Suggest
+  `@materialize` only when a read rule's paths make lists slow (Studio's
+  Explain lists, or deep references and member lists): it costs a refresh on
+  every write.
+
+## Annotating an existing Cedar schema or SQL tables
+
+1. Pick the tenant (the organisation, workspace, clinic) and mark it
+   `@tenant`; turn its roles into `Role` attributes with `@includes`.
+2. Remove namespaces, `type` aliases and `action` declarations; inline common
+   types; replace records with references to new entities.
+3. Map storage: timestamps and money stored as integers get `@type`;
+   user-entered strings get `@length`; natural keys get `@unique`; enum
+   attributes become `entity X enum [...]` with a `@default`; columns used in
+   filters get `@indexes`.
+4. Many-to-many lists become `Set<Entity>` with `@through`.
+5. Reuse `User` and `Device` instead of declaring your own person or machine
+   model; extend them with the extra attributes.
+6. Make every policy name its model with `resource is <Model>` and use the
+   generated action names, then run the loop above.

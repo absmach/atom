@@ -1,0 +1,154 @@
+//! Index advice: the indexes the generated row filters and list queries
+//! lean on, read off the rules, that the schema does not declare yet.
+//!
+//! - A field a read rule compares (with the caller, a value or `now`)
+//!   wants an index, after the tenant column when the model lives in a
+//!   tenant, since every filter starts with the tenant.
+//! - A membership check (`resource.members.contains(principal)`) looks up
+//!   the join table by both its columns.
+//!
+//! Advice already covered by the leading columns of an index, a unique
+//! constraint or the primary key is left out.
+
+use crate::policy::{Action, FieldAction, Pred, Term};
+use crate::schema::{FieldType, Model, Schema, Scope};
+use serde::Serialize;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Advice {
+    pub model: String,
+    /// Field names, in index order, as `@indexes` takes them.
+    pub fields: Vec<String>,
+    pub reason: String,
+    /// The model is declared in the sources (not generated), so the index
+    /// can be added there with `@indexes`.
+    pub declarable: bool,
+}
+
+/// The column lists an index already serves: declared indexes, unique
+/// constraints and the keys.
+fn existing(m: &Model) -> Vec<Vec<String>> {
+    let tenant = tenant_field(m);
+    let mut out: Vec<Vec<String>> = m.indexes.clone();
+    out.push(vec!["id".into()]);
+    if let Some(t) = &tenant {
+        out.push(vec![t.clone(), "id".into()]);
+    }
+    for f in m.fields.values().filter(|f| f.unique) {
+        match &tenant {
+            Some(t) if *t != f.name => out.push(vec![t.clone(), f.name.clone()]),
+            _ => out.push(vec![f.name.clone()]),
+        }
+    }
+    out
+}
+
+fn tenant_field(m: &Model) -> Option<String> {
+    match &m.scope {
+        Scope::Tenant { field } => Some(field.clone()),
+        _ => None,
+    }
+}
+
+/// Every index the read rules would use and the schema lacks.
+pub fn advise(schema: &Schema) -> Vec<Advice> {
+    let mut out: Vec<Advice> = Vec::new();
+    for m in schema.models.values() {
+        let mut rules: Vec<(&str, &Pred)> = Vec::new();
+        if let Some(r) = m.access.action(Action::Read) {
+            rules.extend(r.allow.iter().chain(r.deny.iter()).map(|p| ("read", p)));
+        }
+        for (f, rs) in &m.access.fields {
+            if let Some(r) = rs.get(&FieldAction::Read) {
+                rules.extend(r.allow.iter().chain(r.deny.iter()).map(move |p| (f.as_str(), p)));
+            }
+        }
+        for (what, p) in rules {
+            visit(schema, m, what, p, &mut out);
+        }
+    }
+    let mut kept: Vec<Advice> = Vec::new();
+    for a in out {
+        let m = &schema.models[&a.model];
+        let covered = existing(m).iter().any(|ix| ix.starts_with(&a.fields));
+        if !covered && !kept.iter().any(|k| k.model == a.model && k.fields == a.fields) {
+            kept.push(a);
+        }
+    }
+    kept
+}
+
+fn visit(schema: &Schema, m: &Model, what: &str, p: &Pred, out: &mut Vec<Advice>) {
+    let rule = if what == "read" { "the read rule".to_string() } else { format!("the read rule of `{what}`") };
+    let compared = |f: &str, out: &mut Vec<Advice>| {
+        let tenant = tenant_field(m);
+        if tenant.as_deref() == Some(f) || !m.fields.contains_key(f) {
+            return;
+        }
+        let mut fields: Vec<String> = tenant.into_iter().collect();
+        fields.push(f.to_string());
+        out.push(Advice {
+            model: m.name.clone(),
+            fields,
+            reason: format!("{rule} of {} compares `{f}`, so lists filter on it", m.name),
+            declarable: !m.join,
+        });
+    };
+    match p {
+        Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| visit(schema, m, what, a, out)),
+        Pred::Not { arg } => visit(schema, m, what, arg, out),
+        Pred::Cmp { lhs, rhs, .. } => {
+            for (a, b) in [(lhs, rhs), (rhs, lhs)] {
+                if let (Term::Field { path }, false) = (a, matches!(b, Term::Field { .. })) {
+                    if path.0.len() == 1 {
+                        compared(&path.0[0], out);
+                    }
+                }
+            }
+        }
+        Pred::InList { term: Term::Field { path }, .. } if path.0.len() == 1 => compared(&path.0[0], out),
+        Pred::In { coll, .. } => {
+            // Follow the references to the record that owns the list.
+            let (last, prefix) = coll.0.split_last().expect("non-empty path");
+            let mut owner = m;
+            for seg in prefix {
+                match owner.fields.get(seg).map(|f| &f.ty) {
+                    Some(FieldType::Ref { target }) => owner = &schema.models[target],
+                    _ => return,
+                }
+            }
+            let Some(FieldType::Many { through, self_column, target_column, .. }) = owner.fields.get(last).map(|f| &f.ty) else {
+                return;
+            };
+            let t = &schema.models[through];
+            let by_column = |c: &str| t.fields.values().find(|f| f.column == c).map(|f| f.name.clone());
+            if let (Some(a), Some(b)) = (by_column(self_column), by_column(target_column)) {
+                out.push(Advice {
+                    model: t.name.clone(),
+                    fields: vec![a, b],
+                    reason: format!("{rule} of {} checks membership in {}.{last}", m.name, owner.name),
+                    declarable: !t.join,
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advises_the_indexes_the_rules_use() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        let s = crate::project::load(&dir).unwrap().schema.unwrap();
+        let a = advise(&s);
+        let has = |m: &str, f: &[&str]| a.iter().any(|x| x.model == m && x.fields == f);
+        assert!(has("Project", &["workspace", "owner"]), "{a:#?}");
+        assert!(has("ProjectMember", &["project", "user"]), "{a:#?}");
+        // Declared already (@indexes("status")) or a key: not advised.
+        assert!(!a.iter().any(|x| x.fields.first().map(String::as_str) == Some("id")));
+        assert!(a.iter().all(|x| x.declarable), "ProjectMember is declared with @through");
+    }
+}

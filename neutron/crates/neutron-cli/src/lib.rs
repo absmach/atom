@@ -1,0 +1,12 @@
+//! The `neutron` command line and its hosts: the Studio server (run by the
+//! desktop app), the MCP server and the SQLite and Postgres sandboxes.
+
+pub mod catalog;
+pub mod drift;
+pub mod explain;
+pub mod mcp;
+pub mod migrations;
+pub mod pg;
+pub mod report;
+pub mod sandbox;
+pub mod studio;
