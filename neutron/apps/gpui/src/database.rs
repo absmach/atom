@@ -7,7 +7,7 @@ use crate::db::{self, Conn, Rows};
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    input::{Input, InputState},
+    input::InputState,
     theme::ActiveTheme as _,
     Disableable as _, Sizable as _,
 };
@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex};
 pub enum DatabaseEvent {
     /// Hand the agent this task.
     Ask(String),
+    /// Open the Database dialog.
+    Setup,
 }
 
 impl EventEmitter<DatabaseEvent> for DatabaseView {}
@@ -41,14 +43,18 @@ struct State {
 
 pub struct DatabaseView {
     workspace: Entity<Workspace>,
-    path: Entity<InputState>,
-    url: Entity<InputState>,
+    pub path: Entity<InputState>,
+    pub url: Entity<InputState>,
     conn: Option<Arc<Mutex<Conn>>>,
     described: String,
     state: State,
     plans: Option<Result<Vec<Plan>, String>>,
     message: Option<SharedString>,
     busy: bool,
+    /// Studio's Postgres container, as last looked at.
+    pub docker: Option<crate::docker_pg::State>,
+    /// The open database is the project's, in Studio's container.
+    on_docker: bool,
     _task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -72,6 +78,8 @@ impl DatabaseView {
             plans: None,
             message: None,
             busy: false,
+            docker: None,
+            on_docker: false,
             _task: None,
             _subs: subs,
         }
@@ -125,6 +133,7 @@ impl DatabaseView {
     }
 
     fn open(&mut self, opened: anyhow::Result<Conn>, cx: &mut Context<Self>) {
+        self.on_docker = false;
         match opened {
             Ok(c) => {
                 // A file in the project reads best relative to it.
@@ -140,13 +149,91 @@ impl DatabaseView {
         cx.notify();
     }
 
-    fn open_sqlite(&mut self, cx: &mut Context<Self>) {
+    pub fn open_sqlite(&mut self, cx: &mut Context<Self>) {
         let p = self.path.read(cx).value().trim().to_string();
         let path = self.workspace.read(cx).dir.join(if p.is_empty() { ".neutron/dev.sqlite" } else { &p });
         self.open(db::open_sqlite(&path), cx);
     }
 
-    fn connect_pg(&mut self, cx: &mut Context<Self>) {
+    pub fn docker_database(&self, cx: &App) -> String {
+        crate::docker_pg::database(&self.workspace.read(cx).dir)
+    }
+
+    pub fn on_docker(&self) -> bool {
+        self.on_docker && self.conn.is_some()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn message(&self) -> Option<SharedString> {
+        self.message.clone()
+    }
+
+    /// Look at Studio's container again, off the UI thread.
+    pub fn refresh_docker(&mut self, cx: &mut Context<Self>) {
+        let job = cx.background_spawn(async { crate::docker_pg::state() });
+        cx.spawn(async move |this, cx| {
+            let s = job.await;
+            let _ = this.update(cx, |v, cx| {
+                v.docker = Some(s);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Run a Docker step off the UI thread; connect to the URL it returns.
+    fn docker_step(&mut self, label: String, work: impl FnOnce() -> anyhow::Result<Option<String>> + Send + 'static, cx: &mut Context<Self>) {
+        self.busy = true;
+        self.message = Some(format!("{label}…").into());
+        let job = cx.background_spawn(async move { work().and_then(|url| url.map(|u| db::connect_pg(&u)).transpose()) });
+        self._task = Some(cx.spawn(async move |this, cx| {
+            let r = job.await;
+            let _ = this.update(cx, |v, cx| {
+                v.busy = false;
+                match r {
+                    Ok(Some(c)) => {
+                        v.open(Ok(c), cx);
+                        v.on_docker = true;
+                        v.message = Some(format!("{label}: done").into());
+                    }
+                    Ok(None) => v.message = Some(format!("{label}: done").into()),
+                    Err(e) => v.message = Some(format!("{label}: {e:#}").into()),
+                }
+                v.refresh_docker(cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Start Studio's Postgres container (creating it the first time), make
+    /// the project's database there, and connect to it.
+    pub fn start_docker(&mut self, cx: &mut Context<Self>) {
+        let db = self.docker_database(cx);
+        self.docker_step(format!("Start Postgres in Docker, database {db}"), move || crate::docker_pg::start(&db).map(Some), cx);
+    }
+
+    /// Empty the project's database in the container: drop it, make it again.
+    pub fn purge_docker(&mut self, cx: &mut Context<Self>) {
+        let db = self.docker_database(cx);
+        if self.on_docker {
+            self.conn = None;
+        }
+        self.docker_step(format!("Purge database {db}"), move || crate::docker_pg::purge(&db).map(Some), cx);
+    }
+
+    /// Remove the container and its volume.
+    pub fn remove_docker(&mut self, cx: &mut Context<Self>) {
+        if self.on_docker {
+            self.conn = None;
+            self.on_docker = false;
+        }
+        self.docker_step("Delete the Postgres container and its data".into(), || crate::docker_pg::remove().map(|_| None), cx);
+    }
+
+    pub fn connect_pg(&mut self, cx: &mut Context<Self>) {
         let url = self.url.read(cx).value().trim().to_string();
         self.open(db::connect_pg(&url), cx);
     }
@@ -189,7 +276,7 @@ impl DatabaseView {
         .detach();
     }
 
-    fn apply(&mut self, cx: &mut Context<Self>) {
+    pub fn apply(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.folder("migrations", cx) else { return };
         let pending = self.state.pending.clone();
         self.run("Apply migrations", move |c| {
@@ -200,7 +287,12 @@ impl DatabaseView {
         }, cx);
     }
 
-    fn seed(&mut self, cx: &mut Context<Self>) {
+    /// How many seed files the dialect's folder holds.
+    pub fn seed_count(&self) -> usize {
+        self.state.seeds.len()
+    }
+
+    pub fn seed(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.folder("seeds", cx) else { return };
         self.run("Load seeds", move |c| {
             for (name, text) in db::sql_files(&dir) {
@@ -311,7 +403,7 @@ impl DatabaseView {
         cx.emit(DatabaseEvent::Ask(task));
     }
 
-    fn ask_seed(&mut self, cx: &mut Context<Self>) {
+    pub fn ask_seed(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.dialect() else { return };
         let dir = db::dialect_dir(d);
         let task = format!(
@@ -347,15 +439,12 @@ impl Render for DatabaseView {
                     .items_center()
                     .gap_2()
                     .child(div().font_weight(FontWeight::BOLD).mr_2().child("Database"))
-                    .child(div().w(px(200.)).child(Input::new(&self.path).small()))
-                    .child(Button::new("open-sqlite").tooltip("Open this SQLite file, relative to the project; created when missing").small().label("Open SQLite").on_click(cx.listener(|this, _, _, cx| this.open_sqlite(cx))))
-                    .child(div().ml_2().flex_1().child(Input::new(&self.url).small()))
-                    .child(Button::new("connect-pg").tooltip("Connect to this Postgres database; the password is never shown").small().label("Connect Postgres").on_click(cx.listener(|this, _, _, cx| this.connect_pg(cx)))),
+                    .child(Button::new("setup").tooltip("Start Postgres in Docker, open a SQLite file or connect to a server; purge or delete it").small().map(|b| if connected { b.outline() } else { b.primary() }).label(if connected { "Database…" } else { "Set up a database…" }).on_click(cx.listener(|_, _, _, cx| cx.emit(DatabaseEvent::Setup)))),
             )
             .when(!connected, |d| {
                 d.child(div().text_sm().text_color(theme.muted_foreground).child(
-                    "Open (or create) a SQLite file in the project, or connect to a Postgres database, to apply the \
-                     migrations, load seed data and try the row filters on real rows.",
+                    "No database yet. Set up one to apply the migrations, load seed data and try the row filters on \
+                     real rows: Studio can run Postgres in Docker for you, or open a SQLite file.",
                 ))
             })
             .when(connected, |d| {

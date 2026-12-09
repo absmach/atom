@@ -4,6 +4,7 @@
 use crate::agent::{AgentEvent, AgentPane};
 use crate::agent_context;
 use crate::database::DatabaseEvent;
+use crate::db_dialog::DatabaseDialog;
 use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
@@ -54,6 +55,7 @@ pub struct Studio {
     tests: Entity<TestsView>,
     inspect: Entity<InspectView>,
     agent: Entity<AgentPane>,
+    database: Entity<DatabaseDialog>,
     /// The agent pane is shown (open or folded); ✕ hides it.
     agent_shown: bool,
     split: Split,
@@ -97,10 +99,11 @@ impl Studio {
                 let SqlEvent::Ask(task) = ev;
                 this.ask_agent(task, window, cx);
             }),
-            cx.subscribe_in(&sql.read(cx).database.clone(), window, |this, _, ev: &DatabaseEvent, window, cx| {
-                let DatabaseEvent::Ask(task) = ev;
-                this.ask_agent(task, window, cx);
+            cx.subscribe_in(&sql.read(cx).database.clone(), window, |this, _, ev: &DatabaseEvent, window, cx| match ev {
+                DatabaseEvent::Ask(task) => this.ask_agent(task, window, cx),
+                DatabaseEvent::Setup => DatabaseDialog::open(this.database.clone(), window, cx),
             }),
+            cx.observe(&sql.read(cx).database.clone(), |_, _, cx| cx.notify()),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
                 cx.notify();
@@ -110,7 +113,12 @@ impl Studio {
                 this.source.update(cx, |s, cx| s.reveal(name, window, cx));
             }),
         ];
+        let database = {
+            let db = sql.read(cx).database.clone();
+            cx.new(|cx| DatabaseDialog::new(db, cx))
+        };
         let mut s = Self {
+            database,
             workspace,
             tab: Tab::Design,
             source,
@@ -232,6 +240,30 @@ impl Studio {
             .child(label)
     }
 
+    /// The database in use, or none: a click opens the Database dialog.
+    fn database_chip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let described = self.sql.read(cx).database.read(cx).described();
+        let dialog = self.database.clone();
+        div()
+            .id("database-chip")
+            .tooltip(crate::ui::tip("Set up, purge or change the database"))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_0p5()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .text_xs()
+            .cursor_pointer()
+            .hover(|s| s.border_color(theme.primary))
+            .on_click(move |_, window, cx| DatabaseDialog::open(dialog.clone(), window, cx))
+            .child(div().text_color(if described.is_some() { theme.success } else { theme.muted_foreground }).child("●"))
+            .child(described.unwrap_or_else(|| "No database".into()))
+    }
+
     fn header(&self, edges: (Option<PaneId>, Option<PaneId>), cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let ws = self.workspace.read(cx);
@@ -287,6 +319,7 @@ impl Studio {
                     },
                 )))
             })
+            .child(self.database_chip(cx))
             .child(div().flex().gap_3().text_sm().child(status).child(
                 div().text_color(theme.muted_foreground).child(short),
             ))

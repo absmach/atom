@@ -6,6 +6,8 @@ mod agent;
 mod agent_context;
 mod condition;
 mod database;
+mod db_dialog;
+mod docker_pg;
 mod db;
 mod graph;
 mod inspect;
