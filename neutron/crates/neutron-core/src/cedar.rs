@@ -311,7 +311,10 @@ pub(crate) fn compile_rules(schema: &mut Schema) -> Vec<Diagnostic> {
                 None => items,
                 Some(g) => items
                     .into_iter()
-                    .map(|(t, deny, p)| (t, deny, Pred::and(vec![Pred::Granted { grant: g.clone() }, p])))
+                    .map(|(t, deny, p)| {
+                        let granted = Pred::Granted { grant: g.clone() };
+                        (t, deny, if p == Pred::True { granted } else { Pred::and(vec![granted, p]) })
+                    })
                     .collect(),
             });
         let items = match items {
