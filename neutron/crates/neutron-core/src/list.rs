@@ -97,6 +97,9 @@ pub struct Column {
 #[derive(Clone, Debug, Serialize)]
 pub struct ListSql {
     pub sql: String,
+    /// How many records the caller may read in all (filters applied, no
+    /// page): the same rows as `sql`, counted.
+    pub count_sql: String,
     /// The query's own parameters (`:f0`, `:after_id`, …); the caller's
     /// (`:caller`, `:caller_kind`, `:tenant`, `:now`, `:role_*`) come on top.
     pub params: Vec<(String, Value)>,
@@ -250,6 +253,11 @@ pub fn list_as(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>,
         }
         None => ("t.id".to_string(), q.after.as_ref().map(|_| "t.id > :after_id".to_string())),
     };
+    let count_sql = format!(
+        "SELECT count(*)\nFROM {} t{joins}\nWHERE {}",
+        ident(&m.table),
+        wh.iter().map(|w| format!("({w})")).collect::<Vec<_>>().join("\n  AND "),
+    );
     if let Some(c) = cursor {
         params.push(("after_id".into(), q.after.as_ref().map_or(Value::Int(0), |a| a.id.clone())));
         wh.push(c);
@@ -261,7 +269,7 @@ pub fn list_as(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>,
         ident(&m.table),
         wh.iter().map(|w| format!("({w})")).collect::<Vec<_>>().join("\n  AND "),
     );
-    Ok(ListSql { sql, params, columns: cols.into_iter().map(|c| c.1).collect() })
+    Ok(ListSql { sql, count_sql, params, columns: cols.into_iter().map(|c| c.1).collect() })
 }
 
 /// `sql` with `:name` parameters replaced by literals (outside quoted

@@ -639,6 +639,58 @@ mod tests {
         assert!(checked >= 10);
     }
 
+    /// A count plan counts exactly the records the list plan returns, for
+    /// every caller of the grants example and every model.
+    #[test]
+    fn count_plans_count_what_lists_return() {
+        use neutron_core::contract::{count_plan, list_plan, AccessContext, Caller};
+        use neutron_core::list::{ListQuery, Value};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/grants");
+        let p = neutron_core::project::load(&dir).unwrap();
+        let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let run = |plan: &neutron_core::contract::Plan| -> Vec<Vec<Sq>> {
+            let params: Vec<Sq> = plan
+                .binds
+                .iter()
+                .map(|b| match &b.value {
+                    Some(Value::Int(i)) => Sq::Integer(*i),
+                    Some(Value::Text(t)) => Sq::Text(t.clone()),
+                    Some(Value::Bool(v)) => Sq::Integer(i64::from(*v)),
+                    _ => Sq::Null,
+                })
+                .collect();
+            let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
+            let n = stmt.column_count();
+            stmt.query_map(rusqlite::params_from_iter(params), |r| (0..n).map(|i| r.get::<_, Sq>(i)).collect())
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let mut checked = 0;
+        for c in &suite.cases {
+            let req = cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
+            let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
+            let ctx = AccessContext {
+                caller: Caller { kind, id: Value::Int(req.caller.id) },
+                tenant: req.tenant.map(Value::Int),
+                member: req.member,
+                roles: req.roles.clone(),
+                scopes: None,
+                now: req.now,
+            };
+            for model in schema.models.keys() {
+                let q = ListQuery { model: model.clone(), limit: Some(1000), ..ListQuery::default() };
+                let listed = run(&list_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap()).len() as i64;
+                let counted = run(&count_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap());
+                assert_eq!(counted[0][0], Sq::Integer(listed), "{} counting {model}", c.caller);
+                checked += 1;
+            }
+        }
+        assert!(checked > 50);
+    }
+
     #[test]
     fn materialized_lists_match_the_evaluator_and_follow_writes() {
         let (schema, suite) = materialized();
