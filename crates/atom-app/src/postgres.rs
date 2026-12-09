@@ -215,6 +215,82 @@ pub(crate) async fn context(
     })
 }
 
+/// A plan's SQL with its values bound by their types: a NULL as its column's
+/// type, so an `INSERT ... SELECT` takes it.
+fn bound(
+    plan: &neutron_core::contract::Plan,
+) -> Result<sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>, crate::ListError> {
+    use neutron_core::contract::ColumnType;
+    use neutron_core::list::Value;
+    use neutron_core::schema::Scalar;
+
+    let uuid =
+        |s: &String| uuid::Uuid::parse_str(s).map_err(|_| crate::ListError::NotAnId(s.clone()));
+    let mut query = sqlx::query(&plan.sql);
+    for b in &plan.binds {
+        query = match (b.ty, &b.value) {
+            (
+                ColumnType::Id
+                | ColumnType::Scalar {
+                    scalar: Scalar::Uuid,
+                },
+                None,
+            ) => query.bind(None::<uuid::Uuid>),
+            (
+                ColumnType::Scalar {
+                    scalar: Scalar::Bool,
+                },
+                None,
+            ) => query.bind(None::<bool>),
+            (
+                ColumnType::Scalar {
+                    scalar: Scalar::Json,
+                },
+                None,
+            ) => query.bind(None::<serde_json::Value>),
+            (ColumnType::Scalar { scalar }, None) if scalar.is_numeric() => query.bind(None::<i64>),
+            (_, None) => query.bind(None::<String>),
+            (
+                ColumnType::Id
+                | ColumnType::Scalar {
+                    scalar: Scalar::Uuid,
+                },
+                Some(Value::Text(s)),
+            ) => query.bind(uuid(s)?),
+            (ColumnType::Id, Some(other)) => {
+                return Err(crate::ListError::NotAnId(format!("{other:?}")))
+            }
+            (
+                ColumnType::Scalar {
+                    scalar: Scalar::Json,
+                },
+                Some(Value::Text(s)),
+            ) => {
+                let v: serde_json::Value = serde_json::from_str(s)
+                    .map_err(|e| crate::ListError::Plan(format!("not JSON: {e}")))?;
+                query.bind(v)
+            }
+            (_, Some(Value::Text(s))) => query.bind(s.clone()),
+            (_, Some(Value::Int(i))) => query.bind(*i),
+            (_, Some(Value::Bool(v))) => query.bind(*v),
+        };
+    }
+    Ok(query)
+}
+
+/// Run a write plan; the ids it returns (one when it wrote).
+pub(crate) async fn run_returning_id(
+    pool: &PgPool,
+    plan: &neutron_core::contract::Plan,
+) -> Result<Vec<uuid::Uuid>, crate::ListError> {
+    use sqlx::Row;
+    let rows = bound(plan)?.fetch_all(pool).await?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| r.try_get::<uuid::Uuid, _>(0).ok())
+        .collect())
+}
+
 /// Bind a plan's values by their types and run it; each row comes back as a
 /// JSON object keyed by the plan's column names.
 pub(crate) async fn run(
@@ -222,39 +298,11 @@ pub(crate) async fn run(
     plan: &neutron_core::contract::Plan,
 ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, crate::ListError> {
     use neutron_core::contract::ColumnType;
-    use neutron_core::list::Value;
     use neutron_core::schema::Scalar;
     use serde_json::Value as J;
     use sqlx::Row;
 
-    let mut query = sqlx::query(&plan.sql);
-    for b in &plan.binds {
-        query = match (b.ty, &b.value) {
-            (ColumnType::Id, None) => query.bind(None::<uuid::Uuid>),
-            (_, None) => query.bind(None::<String>),
-            (ColumnType::Id, Some(Value::Text(s))) => {
-                let id =
-                    uuid::Uuid::parse_str(s).map_err(|_| crate::ListError::NotAnId(s.clone()))?;
-                query.bind(id)
-            }
-            (ColumnType::Id, Some(other)) => {
-                return Err(crate::ListError::NotAnId(format!("{other:?}")))
-            }
-            (
-                ColumnType::Scalar {
-                    scalar: Scalar::Uuid,
-                },
-                Some(Value::Text(s)),
-            ) => {
-                let id =
-                    uuid::Uuid::parse_str(s).map_err(|_| crate::ListError::NotAnId(s.clone()))?;
-                query.bind(id)
-            }
-            (_, Some(Value::Text(s))) => query.bind(s.clone()),
-            (_, Some(Value::Int(i))) => query.bind(*i),
-            (_, Some(Value::Bool(v))) => query.bind(*v),
-        };
-    }
+    let query = bound(plan)?;
     let rows = query.fetch_all(pool).await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {

@@ -10,6 +10,9 @@
 mod grants;
 mod postgres;
 mod sqlite;
+mod writes;
+
+pub use writes::{values as write_values, REFUSED};
 
 pub use grants::{GrantError, NewGrant, RecordRef};
 
