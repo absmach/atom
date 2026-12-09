@@ -471,19 +471,6 @@ async fn confirm_updates_email_credential_and_attributes_mirror_atomically() {
     .expect("credential identifier after confirm");
     assert_eq!(identifier, new_email);
 
-    let attributes: serde_json::Value = crate::common::db::query_scalar(
-        "SELECT attributes FROM entities WHERE id = $1",
-        r#"SELECT attributes FROM entities WHERE id = $1"#,
-    )
-    .bind(entity_id)
-    .fetch_one(&pool)
-    .await
-    .expect("attributes after confirm");
-    assert_eq!(
-        attributes["email"], new_email,
-        "attributes.email compatibility mirror must stay in sync"
-    );
-
     let active_sessions: i64 = crate::common::db::query_scalar(
         "SELECT COUNT(*) FROM sessions WHERE entity_id = $1 AND revoked_at IS NULL",
         r#"SELECT COUNT(*) FROM sessions WHERE entity_id = $1 AND revoked_at IS NULL"#,

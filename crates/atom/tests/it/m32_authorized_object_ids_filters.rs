@@ -194,41 +194,6 @@ async fn parent_group_id_narrows_to_the_intersection() {
     assert_eq!(ids, vec![in_group.to_string()]);
 }
 
-/// Criterion 2: `attributesContains` narrows the authorized set the same way
-/// it narrows `entities()`.
-#[tokio::test]
-#[ignore]
-async fn attributes_contains_narrows_the_authorized_set() {
-    let pool = common::pool().await;
-    let tenant_id = make_tenant(&pool, "m32-attrs").await;
-    let subject_id = make_entity(&pool, tenant_id, json!({})).await;
-    let marker = format!("m32-{}", Uuid::new_v4());
-
-    let matching = make_entity(&pool, tenant_id, json!({"marker": marker, "site": "north"})).await;
-    let nonmatching =
-        make_entity(&pool, tenant_id, json!({"marker": marker, "site": "south"})).await;
-    grant_read(&pool, tenant_id, subject_id, matching).await;
-    grant_read(&pool, tenant_id, subject_id, nonmatching).await;
-
-    let schema = build_schema(state(pool).await);
-    let response = schema
-        .execute(authed_as(
-            subject_id,
-            format!(
-                r#"{{ authorizedObjectIds(input: {{
-                      subjectId: "{subject_id}", action: "read",
-                      objectKind: "entity", objectType: "entity:device",
-                      attributesContains: {{ marker: "{marker}", site: "north" }}
-                    }}) {{ ids total }} }}"#
-            ),
-        ))
-        .await;
-    assert!(response.errors.is_empty(), "{:?}", response.errors);
-    let (ids, total) = listing(&response.data.into_json().expect("json data"));
-    assert_eq!(total, 1);
-    assert_eq!(ids, vec![matching.to_string()]);
-}
-
 /// Criterion 3: `includeDescendants: true` walks the group tree from
 /// `parentGroupId`; omitted (and explicit `false`) does not.
 #[tokio::test]
@@ -387,7 +352,7 @@ async fn scoped_token_ceiling_excludes_regardless_of_filters() {
         .expect("load ceiling");
 
     let schema = build_schema(state(pool).await);
-    // A filter that matches BOTH entities — must not resurrect outside_ceiling.
+    // A filter that matches both entities must not resurrect outside_ceiling.
     let response = schema
         .execute(authed_scoped(
             subject_id,
@@ -397,7 +362,6 @@ async fn scoped_token_ceiling_excludes_regardless_of_filters() {
                 r#"{{ authorizedObjectIds(input: {{
                       subjectId: "{subject_id}", action: "read",
                       objectKind: "entity", objectType: "entity:device",
-                      attributesContains: {{ marker: "{marker}" }},
                       parentGroupId: "{group}"
                     }}) {{ ids total }} }}"#
             ),

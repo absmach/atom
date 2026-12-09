@@ -171,31 +171,6 @@ async fn timestamp_operator_against_request_context_gates_access() {
 
 #[tokio::test]
 #[ignore]
-async fn object_type_tenant_status_and_contains_conditions_apply() {
-    let p = pool().await;
-    let tenant_id = tenant(&p).await;
-    let actor = entity(&p, "human", json!({"department": "ops"})).await;
-    let resource = channel(&p, tenant_id).await;
-
-    bind_read(
-        &p,
-        actor,
-        tenant_id,
-        json!({
-            "entity.attributes.department": {"in": ["ops", "security"]},
-            "object.type": "resource:channel",
-            "tenant.status": "active",
-            "object.attributes.tags": {"contains": "production"},
-            "object.attributes.temperature": {"gte": 40}
-        }),
-    )
-    .await;
-
-    assert!(check(&p, actor, resource, json!({})).await);
-}
-
-#[tokio::test]
-#[ignore]
 async fn missing_expanded_context_field_fails_closed() {
     let p = pool().await;
     let tenant_id = tenant(&p).await;

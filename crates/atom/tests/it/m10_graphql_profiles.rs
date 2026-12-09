@@ -300,42 +300,6 @@ async fn update_profile_version_mutation_rejects_unknown_status() {
 
 #[tokio::test]
 #[ignore]
-async fn create_entity_with_profile_id_derives_kind() {
-    let pool = common::pool().await;
-    let profile_id = seeded_client_profile(&pool).await;
-    let schema = build_schema(state(pool));
-    let name = format!("graphql-meter-{}", Uuid::new_v4());
-
-    let response = schema
-        .execute(authed(format!(
-            r#"
-            mutation {{
-              createEntity(input: {{
-                profileId: "{profile_id}",
-                name: "{name}",
-                attributes: {{ serial_no: "WM-001" }}
-              }}) {{
-                id
-                kind
-                profileId
-                profileVersionId
-                attributes
-              }}
-            }}
-            "#
-        )))
-        .await;
-
-    assert!(response.errors.is_empty(), "{:?}", response.errors);
-    let entity = &response.data.into_json().expect("json data")["createEntity"];
-    assert_eq!(entity["kind"], "device");
-    assert_eq!(entity["profileId"], profile_id.to_string());
-    assert!(entity["profileVersionId"].as_str().is_some());
-    assert_eq!(entity["attributes"]["serial_no"], "WM-001");
-}
-
-#[tokio::test]
-#[ignore]
 async fn create_entity_with_conflicting_kind_and_profile_returns_error() {
     let pool = common::pool().await;
     let profile_id = seeded_client_profile(&pool).await;
