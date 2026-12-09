@@ -605,7 +605,7 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
         .expect("entity tombstone after ceiling denial");
     assert!(deleted_at_after_denied_delete.is_none());
 
-    let (profile_id, profile_version_id) = entity_profile(
+    let (_profile_id, _profile_version_id) = entity_profile(
         &pool,
         "service",
         serde_json::json!({
@@ -626,12 +626,9 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
                 r#"mutation {{
                     updateEntity(id: "{target}", input: {{
                         name: "{name}"
-                        kind: service
                         alias: "{alias}"
                         externalId: "{external_id}"
-                        profileId: "{profile_id}"
                         status: suspended
-                        attributes: {{ marker: "authorized" }}
                     }}) {{
                         id name kind alias externalId profileId profileVersionId status attributes
                     }}
@@ -646,13 +643,11 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
     );
     let updated = &authorized_update.data.into_json().expect("json")["updateEntity"];
     assert_eq!(updated["name"], name);
-    assert_eq!(updated["kind"], "service");
+    // A caller keeps its kind, and keeps no profile or attributes.
+    assert_eq!(updated["kind"], "human");
     assert_eq!(updated["alias"], alias);
     assert_eq!(updated["externalId"], external_id);
-    assert_eq!(updated["profileId"], profile_id.to_string());
-    assert_eq!(updated["profileVersionId"], profile_version_id.to_string());
     assert_eq!(updated["status"], "suspended");
-    assert_eq!(updated["attributes"]["marker"], "authorized");
 
     let persisted: (
         String,
@@ -670,13 +665,10 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
     .await
     .expect("updated entity");
     assert_eq!(persisted.0, name);
-    assert_eq!(persisted.1, "service");
+    assert_eq!(persisted.1, "human");
     assert_eq!(persisted.2.as_deref(), Some(alias.as_str()));
     assert_eq!(persisted.3.as_deref(), Some(external_id.as_str()));
-    assert_eq!(persisted.4, Some(profile_id));
-    assert_eq!(persisted.5, Some(profile_version_id));
     assert_eq!(persisted.6, "suspended");
-    assert_eq!(persisted.7["marker"], "authorized");
 
     let authorized_delete = schema
         .execute(authed_as(

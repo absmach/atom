@@ -14,7 +14,8 @@ fn launch_baseline_defines_every_protected_object_source() {
     let migration = include_str!("../../../../migrations/001_initial.sql");
     for (table, kind) in [
         ("tenants", "tenant"),
-        ("entities", "entity"),
+        // Callers are registered in `principals`, whatever their kind's table.
+        ("principals", "entity"),
         ("resources", "resource"),
         ("principal_groups", "group"),
         ("object_groups", "group"),

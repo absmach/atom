@@ -10,7 +10,7 @@ FROM protected_object_ids registry
 JOIN LATERAL (
     SELECT e.tenant_id, ('entity:' || e.kind)::text AS object_type,
            e.deleted_at IS NULL AS live
-    FROM entities e WHERE registry.source_table = 'entities' AND e.id = registry.id
+    FROM entities e WHERE registry.source_table = 'principals' AND e.id = registry.id
     UNION ALL
     SELECT r.tenant_id, ('resource:' || r.kind)::text, r.deleted_at IS NULL
     FROM resources r WHERE registry.source_table = 'resources' AND r.id = registry.id
