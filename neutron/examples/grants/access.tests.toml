@@ -5,7 +5,7 @@
 now = 100
 [fixtures]
 Shop = [{ id = 1, name = "Acme" }, { id = 2, name = "Other" }]
-User = [{ id = 7, teams = [] }, { id = 8, teams = [] }, { id = 9, teams = [] }, { id = 10, teams = [5] }, { id = 11, teams = [] }]
+User = [{ id = 12, teams = [] }, { id = 7, teams = [] }, { id = 8, teams = [] }, { id = 9, teams = [] }, { id = 10, teams = [5] }, { id = 11, teams = [] }]
 Team = [{ id = 5, shop = 1, name = "Ops" }]
 Fleet = [{ id = 6, shop = 1, name = "Presses" }]
 Membership = [
@@ -14,15 +14,18 @@ Membership = [
   { id = 3, shop = 1, principal = "user:9", roles = ["member"] },
   { id = 4, shop = 1, principal = "user:10", roles = ["member"] },
   { id = 5, shop = 1, principal = "user:11", roles = ["member"] },
+  { id = 6, shop = 1, principal = "user:12", roles = ["member"] },
 ]
 # A custom role the shop's admins made: "technician" sees and changes machines.
 GrantRole = [{ id = 1, tenant = 1, name = "technician" }]
 GrantRoleTemplate = [{ id = 1, role = 1, grant = "viewer" }, { id = 2, role = 1, grant = "operator" }]
-Rack = [{ id = 3, shop = 1, name = "A" }, { id = 4, shop = 1, name = "B" }]
+Room = [{ id = 2, shop = 1, name = "Hall" }]
+Rack = [{ id = 3, shop = 1, room = 2, name = "A" }, { id = 4, shop = 1, room = 2, name = "B" }]
 Machine = [
   { id = 30, shop = 1, rack = 3, fleets = [6], name = "a1" },
   { id = 40, shop = 1, rack = 4, fleets = [], name = "b1" },
   { id = 41, shop = 1, rack = 4, fleets = [], name = "b2" },
+  { id = 42, shop = 1, rack = 4, fleets = [], name = "secret" },
 ]
 [[grant]]
 grant = "viewer"
@@ -53,6 +56,12 @@ resource = "Fleet:6"
 role = 1
 principal = "user:9"
 resource = "Rack:4"
+
+# user:12 has night shift in the whole hall: two levels above the machines.
+[[grant]]
+grant = "night_shift"
+principal = "user:12"
+resource = "Room:2"
 
 [[case]]
 caller = "user:7"
@@ -157,3 +166,21 @@ id = 40
 action = "read"
 expect = false
 why = "machine b1 is in no fleet"
+
+[[case]]
+caller = "user:12"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = true
+why = "night shift in the hall covers rack A's machines"
+
+[[case]]
+caller = "user:12"
+tenant = 1
+model = "Machine"
+id = 42
+action = "read"
+expect = false
+why = "the template leaves out secret machines"

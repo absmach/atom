@@ -6,6 +6,11 @@ when { principal in resource.shop.member };
 @grant("viewer")
 permit (principal in ?principal, action == Action::"read", resource is Machine in ?resource);
 
+// A night-shift grant shows machines, except the ones marked as secret.
+@grant("night_shift")
+permit (principal in ?principal, action == Action::"read", resource is Machine in ?resource)
+when { resource.name != "secret" };
+
 // An operator grant lets a caller see and change machines. (Update alone
 // would let them change what they cannot read: the prover refutes that.)
 @grant("operator")
