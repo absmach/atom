@@ -823,6 +823,68 @@ mod tests {
         assert!(!publish("device:30"));
     }
 
+    /// Who may do an action on a record: exactly the members whose own check
+    /// allows it, for every record and action of the device fleets.
+    #[test]
+    fn holders_are_the_members_whose_checks_pass() {
+        use neutron_core::contract::{check_plan, holders_plan, AccessContext, Caller};
+        use neutron_core::list::Value;
+        use neutron_core::policy::{Action, Target};
+        use std::collections::BTreeSet;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
+        let p = neutron_core::project::load(&dir).unwrap();
+        let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let rows = |plan: &neutron_core::contract::Plan| -> Vec<Vec<String>> {
+            let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
+                Some(Value::Int(i)) => Sq::Integer(*i),
+                Some(Value::Text(t)) => Sq::Text(t.clone()),
+                _ => Sq::Null,
+            }).collect();
+            let mut stmt = sb.conn.prepare(&plan.sql).unwrap_or_else(|e| panic!("{e}\n{}", plan.sql));
+            let n = stmt.column_count();
+            stmt.query_map(rusqlite::params_from_iter(params), |r| {
+                Ok((0..n).map(|i| match r.get_ref(i).unwrap() {
+                    rusqlite::types::ValueRef::Integer(v) => v.to_string(),
+                    rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
+                    _ => String::new(),
+                }).collect())
+            }).unwrap().map(Result::unwrap).collect()
+        };
+        let (_, members) = sb.query("SELECT principal_kind, principal_id, roles FROM tenant_memberships WHERE tenant_id = 1 AND status = 'active'").unwrap();
+        let sets: BTreeSet<BTreeSet<String>> = members.iter().map(|m| serde_json::from_str::<BTreeSet<String>>(&m[2]).unwrap()).collect();
+        let sets: Vec<BTreeSet<String>> = sets.into_iter().collect();
+        let (mut compared, mut some, mut partial) = (0, 0, 0);
+        for m in schema.models.values().filter(|m| m.scope != neutron_core::schema::Scope::Global && !m.membership) {
+            let (_, ids) = sb.query(&format!("SELECT id FROM \"{}\"", m.table)).unwrap();
+            for id in ids.iter().map(|r| Value::Int(r[0].parse().unwrap())) {
+                for action in Action::ALL {
+                    let plan = holders_plan(&schema, &m.name, &id, &Target::Action(action), &Value::Int(1), &sets, None, 1000, suite.now, Dialect::Sqlite).unwrap();
+                    let got: BTreeSet<String> = rows(&plan).into_iter().map(|r| format!("{}:{}", r[0], r[1])).collect();
+                    let want: BTreeSet<String> = members.iter().filter(|w| {
+                        let who = format!("{}:{}", w[0], w[1]);
+                        let req = cases::request(&schema, &suite.world, &who, Some(1), suite.now).unwrap();
+                        let ctx = AccessContext { caller: Caller { kind: w[0].clone(), id: Value::Int(w[1].parse().unwrap()) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, now: req.now };
+                        !rows(&check_plan(&schema, &m.name, &id, action, &ctx, Dialect::Sqlite).unwrap()).is_empty()
+                    }).map(|w| format!("{}:{}", w[0], w[1])).collect();
+                    assert_eq!(got, want, "{} {}#{id:?}: {}", action.as_str(), m.name, plan.sql);
+                    compared += 1;
+                    some += usize::from(!got.is_empty());
+                    partial += usize::from(!got.is_empty() && got.len() < members.len());
+                }
+            }
+        }
+        assert!(compared >= 20 && some > 0 && partial > 0, "{compared} {some} {partial}");
+        // Paging: one at a time, in id order.
+        let all = holders_plan(&schema, "Device", &Value::Int(10), &Target::Action(Action::Read), &Value::Int(1), &sets, None, 1000, suite.now, Dialect::Sqlite).unwrap();
+        let all = rows(&all);
+        if let Some(first) = all.first() {
+            let next = holders_plan(&schema, "Device", &Value::Int(10), &Target::Action(Action::Read), &Value::Int(1), &sets, Some(&Value::Int(first[1].parse().unwrap())), 1000, suite.now, Dialect::Sqlite).unwrap();
+            assert_eq!(rows(&next), all[1..].to_vec());
+        }
+    }
+
     /// Explaining a decision: the guard, and each allow and deny that holds
     /// on the record. Together they give the evaluator's decision.
     #[test]
