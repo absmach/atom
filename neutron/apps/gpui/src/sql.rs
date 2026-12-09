@@ -13,7 +13,7 @@ use gpui_kit::component::{
     input::{Input, InputState},
     select::{Select, SelectEvent, SelectState},
     theme::ActiveTheme as _,
-    IndexPath, Selectable as _, Sizable as _,
+    Disableable as _, IndexPath, Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use neutron_cli::migrations::{self, Migrations};
@@ -131,6 +131,8 @@ pub struct SqlView {
     pub database: Entity<DatabaseView>,
     /// The folding sections that are open.
     open: HashSet<&'static str>,
+    /// Squash was clicked once: the next click squashes.
+    squash_asked: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -168,6 +170,7 @@ impl SqlView {
             data: Err(String::new()),
             name,
             note: "".into(),
+            squash_asked: false,
             schema,
             show_schema: true,
             query,
@@ -289,7 +292,70 @@ impl SqlView {
                 "yours and the agent's to edit; Open uses your default editor. ✎ marks a migration changed by hand.",
             )))
             .child(folder("migrations", migration_files, cx))
+            .when(d.migrations.files.len() > 1, |el| el.child(self.squash_row(d, cx)))
             .child(folder("seeds", seed_files, cx))
+    }
+
+    /// Replace the dialect's migration files with one, from the model.
+    fn squash(&mut self, cx: &mut Context<Self>) {
+        let ws = self.workspace.read(cx);
+        let Some(schema) = ws.project.as_ref().and_then(|p| p.schema.clone()) else { return };
+        self.squash_asked = false;
+        self.note = match migrations::squash(&ws.dir, &schema, self.dialect, false) {
+            Ok(Some(file)) => format!("squashed into {file}: a database that applied the old files needs to start fresh (Purge in the Database dialog)").into(),
+            Ok(None) => "nothing to squash".into(),
+            Err(e) => format!("{e:#}").into(),
+        };
+        cx.notify();
+    }
+
+    /// Squash, or have the agent do it when files were changed by hand.
+    fn squash_row(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let files = &d.migrations.files;
+        let edited: Vec<String> = files.iter().filter(|f| f.edited).map(|f| f.name.clone()).collect();
+        let dir = format!("migrations/{}", db::dialect_dir(self.dialect));
+        let task = format!(
+            "Squash the migrations in {dir}/ into one file, now that the model has settled: call the neutron migrate tool \
+             with squash: true and force: true (dialect {}), which writes {dir}/0001_init.sql from the model. {}Then check \
+             with the neutron check tool (migrations: true) that the migrations match the schema. Do not change the Cedar \
+             schema or policies.",
+            db::dialect_dir(self.dialect),
+            if edited.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "These files were changed by hand: {}. Before squashing, read them (git has them too) and afterwards add \
+                     what their edits did that the new file lacks (indexes, extra statements, data fixes) to the end of \
+                     0001_init.sql. ",
+                    edited.join(", ")
+                )
+            }
+        );
+        let asked = self.squash_asked;
+        div()
+            .pl_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new("squash")
+                    .xsmall()
+                    .map(|b| if asked { b.danger() } else { b.outline() })
+                    .label(if asked { format!("Replace {} files with one? Click again", files.len()) } else { format!("Squash {} files into one", files.len()) })
+                    .tooltip("Once the model has settled: one migration that creates the tables as they stand. A database that applied the old files needs to start fresh.")
+                    .disabled(!edited.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.squash_asked {
+                            this.squash(cx);
+                        } else {
+                            this.squash_asked = true;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .child(Button::new("ask-squash").xsmall().ghost().label("Ask the agent to squash").tooltip("The agent squashes and carries hand edits over").on_click(cx.listener(move |_, _, _, cx| cx.emit(SqlEvent::Ask(task.clone())))))
+            .when(!edited.is_empty(), |d| d.child(div().text_xs().text_color(theme.warning).child("✎ files changed by hand: the agent keeps their edits")))
     }
 
     /// Where the migrations no longer give the tables Cedar describes.
