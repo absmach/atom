@@ -1,6 +1,8 @@
 //! A row of panels split by thin lines: drag a line to resize its
 //! neighbours, the button across it to swap them. The outer panels fold to
-//! a strip from the window's corners; a strip opens again when clicked.
+//! a strip from the window's corners; a strip opens again when clicked. The
+//! button in a panel's bottom corner fills the window with it, and again
+//! brings the others back.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{theme::ActiveTheme as _, Icon, Sizable as _};
@@ -42,6 +44,8 @@ pub struct Split {
     panes: HashMap<PaneId, Pane>,
     drag: Option<Drag>,
     width: Rc<Cell<Pixels>>,
+    /// The panel filling the window, when one does.
+    maximized: Option<PaneId>,
 }
 
 /// A view that holds a split.
@@ -64,6 +68,7 @@ impl Default for Split {
             panes,
             drag: None,
             width: Rc::new(Cell::new(px(0.))),
+            maximized: None,
         }
     }
 }
@@ -99,6 +104,11 @@ impl Split {
     pub fn render<V: HasSplit>(&self, mut children: Vec<(PaneId, &'static str, AnyElement)>, cx: &mut Context<V>) -> AnyElement {
         let theme = cx.theme().clone();
         children.sort_by_key(|(id, _, _)| self.order.iter().position(|x| x == id));
+        let open = children.iter().filter(|c| !self.collapsed(c.0)).count();
+        let max = self.maximized.filter(|m| children.iter().any(|c| c.0 == *m));
+        if let Some(m) = max {
+            children.retain(|c| c.0 == m);
+        }
         let ids: Vec<PaneId> = children.iter().map(|c| c.0).collect();
         let open_weight: f32 = ids.iter().filter(|id| !self.collapsed(**id)).map(|id| self.panes[id].weight).sum();
         let strips = ids.iter().filter(|id| self.collapsed(**id)).count() as f32;
@@ -113,7 +123,13 @@ impl Split {
             row = row.child(if self.collapsed(id) {
                 strip(id, title, &theme, cx).into_any_element()
             } else {
-                let mut pane = div().h_full().min_w_0().overflow_hidden().child(el);
+                let mut pane = div()
+                    .relative()
+                    .h_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(el)
+                    .when(max.is_some() || open > 1, |d| d.child(maximize(id, title, max.is_some(), &theme, cx)));
                 let s = pane.style();
                 s.flex_grow = Some(self.panes[&id].weight);
                 s.flex_shrink = Some(1.);
@@ -228,6 +244,38 @@ impl Split {
     pub fn is_collapsed(&self, id: PaneId) -> bool {
         self.collapsed(id)
     }
+}
+
+/// The corner button that fills the window with a panel, or restores the
+/// others when it already does.
+fn maximize<V: HasSplit>(id: PaneId, title: &'static str, on: bool, theme: &gpui_kit::component::theme::Theme, cx: &mut Context<V>) -> impl IntoElement {
+    div()
+        .id(SharedString::from(format!("max-{id:?}")))
+        .tooltip(crate::ui::tip(if on { "Bring the other panels back".to_string() } else { format!("Fill the window with {title}") }))
+        .absolute()
+        .bottom_2()
+        .right(px(18.))
+        .size(px(22.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background.opacity(0.85))
+        .text_color(if on { theme.primary } else { theme.muted_foreground })
+        .cursor_pointer()
+        .occlude()
+        .hover(|s| s.bg(theme.secondary).text_color(theme.primary))
+        .on_click(cx.listener(move |v, _, _, cx| {
+            let s = v.split();
+            s.maximized = if on { None } else { Some(id) };
+            if !on {
+                s.set_collapsed(id, false);
+            }
+            cx.notify();
+        }))
+        .child(Icon::new(if on { IconName::Minimize2 } else { IconName::Maximize2 }).xsmall())
 }
 
 /// A collapsed pane: its name down a narrow strip; a click opens it.
