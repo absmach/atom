@@ -718,6 +718,28 @@ pub async fn run_sqlite_backup(
     }
     let db = db::Database::connect_with_options(database_url, db_pool, "sqlite-backup", lock_wait)
         .await?;
+    if let Some(blobs_src) = blobs_dir {
+        let blobs_src_owned = blobs_src.to_path_buf();
+        let out_owned = out.to_path_buf();
+        let blobs_dest_owned = append_path_suffix(out, ".blobs");
+        let validation_res = tokio::task::spawn_blocking(move || {
+            validate_snapshot_paths(&blobs_src_owned, &out_owned)?;
+            validate_snapshot_paths(&blobs_src_owned, &blobs_dest_owned)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("blob backup pre-validation failed: {e}"));
+        match validation_res {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                db.close().await;
+                return Err(err);
+            }
+            Err(err) => {
+                db.close().await;
+                return Err(err);
+            }
+        }
+    }
     let report = match db.backup_sqlite_to(out).await {
         Ok(report) => report,
         Err(err) => {
@@ -1012,7 +1034,7 @@ fn resolve_snapshot_path(path: &Path) -> anyhow::Result<PathBuf> {
     Ok(resolved)
 }
 
-fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
+fn validate_snapshot_paths(src: &Path, dest: &Path) -> anyhow::Result<()> {
     if !src.is_dir() {
         anyhow::bail!(
             "blobs directory {} does not exist or is not a directory",
@@ -1028,6 +1050,21 @@ fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
             src.display()
         );
     }
+    let stage = append_path_suffix(dest, &format!(".tmp.{}", Uuid::new_v4()));
+    let stage_canon = resolve_snapshot_path(&stage)?;
+    if stage_canon == src_canon || stage_canon.starts_with(&src_canon) {
+        anyhow::bail!(
+            "snapshot staging directory {} cannot be inside source directory {}",
+            stage.display(),
+            src.display()
+        );
+    }
+    Ok(())
+}
+
+fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
+    validate_snapshot_paths(src, dest)?;
+    let src_canon = std::fs::canonicalize(src)?;
     if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
@@ -1503,5 +1540,138 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn run_sqlite_backup_prevalidates_blob_overlap_before_creating_backup_files() {
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "atom-backup-prevalidate-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let _guard = TempDirGuard(dir.clone());
+        let db_path = dir.join("app.db");
+        let blobs = dir.join("blobs");
+        std::fs::create_dir_all(blobs.join("nested")).unwrap();
+        std::fs::write(blobs.join("nested").join("blob.bin"), b"blob-payload").unwrap();
+
+        let database_url = format!("sqlite://{}", db_path.display());
+        let db_pool = config::DbPoolConfig::default();
+        let db = db::Database::connect_with_options(
+            &database_url,
+            &db_pool,
+            "test-migrate",
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        db.run_migrations().await.unwrap();
+        db.close().await;
+        drop(db);
+
+        let lock_path = db_path.with_file_name("app.db.atom-lock");
+        assert!(!lock_path.exists());
+
+        // 1. Reject --out directly inside blobs_dir without creating backup.db
+        let direct_inside = blobs.join("backup.db");
+        let err1 = run_sqlite_backup(
+            &database_url,
+            &db_pool,
+            &direct_inside,
+            Some(&blobs),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err1.to_string()
+                .contains("cannot be inside source directory"),
+            "unexpected err1: {err1}"
+        );
+        assert!(!direct_inside.exists());
+        assert!(!lock_path.exists());
+
+        // 2. Reject --out in a new nested subdirectory inside blobs_dir without creating dirs or .db
+        let nested_inside = blobs.join("nested").join("new").join("backup.db");
+        let err2 = run_sqlite_backup(
+            &database_url,
+            &db_pool,
+            &nested_inside,
+            Some(&blobs),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap_err();
+        assert!(err2
+            .to_string()
+            .contains("cannot be inside source directory"));
+        assert!(!blobs.join("nested").join("new").exists());
+        assert!(!nested_inside.exists());
+        assert!(!lock_path.exists());
+
+        // 3. Reject when <out>.blobs symlink points inside blobs_dir without writing <out>
+        #[cfg(unix)]
+        {
+            let sym_out = dir.join("preexisting_sym.db");
+            let sym_blobs = dir.join("preexisting_sym.db.blobs");
+            std::os::unix::fs::symlink(&blobs, &sym_blobs).unwrap();
+            let err3 = run_sqlite_backup(
+                &database_url,
+                &db_pool,
+                &sym_out,
+                Some(&blobs),
+                Duration::from_secs(2),
+            )
+            .await
+            .unwrap_err();
+            assert!(err3
+                .to_string()
+                .contains("cannot be inside source directory"));
+            assert!(!sym_out.exists());
+            assert!(!lock_path.exists());
+        }
+
+        // Verify blobs_dir contains ONLY the original nested/blob.bin entry
+        let root_entries: Vec<String> = std::fs::read_dir(&blobs)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(root_entries, vec!["nested".to_string()]);
+        let nested_entries: Vec<String> = std::fs::read_dir(blobs.join("nested"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(nested_entries, vec!["blob.bin".to_string()]);
+
+        // 4. Valid sibling backup succeeds and releases lock cleanly
+        let clean_out = dir.join("backups").join("clean.db");
+        let summary = run_sqlite_backup(
+            &database_url,
+            &db_pool,
+            &clean_out,
+            Some(&blobs),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        assert!(clean_out.is_file());
+        assert_eq!(summary["blob_count"], 1);
+        assert_eq!(
+            std::fs::read(
+                dir.join("backups")
+                    .join("clean.db.blobs")
+                    .join("nested")
+                    .join("blob.bin")
+            )
+            .unwrap(),
+            b"blob-payload"
+        );
+        assert!(!lock_path.exists());
     }
 }

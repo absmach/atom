@@ -751,4 +751,226 @@ describe("AuthClient & TokenStore", () => {
     expect(d2).toEqual(d1);
     expect(seenTokens.sort()).toEqual(["rt-A", "rt-B", "rt-stored"]);
   });
+
+  it("isolates concurrent refresh() and foreign refresh(override) without tenantId bleed or store clobbering", async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+    const jwtA = makeJwt({ sub: "ent-a", tid: "tenant-a" });
+    const jwtB = makeJwt({ sub: "ent-b", tid: "tenant-b" });
+    const jwtGlobal = makeJwt({ sub: "ent-global" });
+    const seenTokens: string[] = [];
+
+    const fetchMock = vi.fn<FetchLike>(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        variables?: { input?: { refreshToken?: string } };
+      };
+      expect(body.query).toContain("RefreshToken");
+      const token = body.variables?.input?.refreshToken ?? "";
+      seenTokens.push(token);
+
+      if (token === "rt-user-a") {
+        await new Promise((r) => setTimeout(r, 20));
+        return jsonResponse({
+          data: {
+            refreshToken: {
+              token: jwtA,
+              accessToken: jwtA,
+              refreshToken: "rt-user-a-next",
+              accessTokenExpiresAt: future,
+              refreshTokenExpiresAt: future,
+              entityId: "ent-a",
+              sessionId: "sess-a",
+            },
+          },
+        });
+      }
+      if (token === "rt-user-b") {
+        await new Promise((r) => setTimeout(r, 5));
+        return jsonResponse({
+          data: {
+            refreshToken: {
+              token: jwtB,
+              accessToken: jwtB,
+              refreshToken: "rt-user-b-next",
+              accessTokenExpiresAt: future,
+              refreshTokenExpiresAt: future,
+              entityId: "ent-b",
+              sessionId: "sess-b",
+            },
+          },
+        });
+      }
+      if (token === "rt-user-global") {
+        return jsonResponse({
+          data: {
+            refreshToken: {
+              token: jwtGlobal,
+              accessToken: jwtGlobal,
+              refreshToken: "rt-user-global-next",
+              accessTokenExpiresAt: future,
+              refreshTokenExpiresAt: future,
+              entityId: "ent-global",
+              sessionId: "sess-global",
+            },
+          },
+        });
+      }
+      throw new Error(`Unexpected refresh token ${token}`);
+    });
+
+    const store = new MemoryTokenStore({
+      accessToken: "initial-a",
+      accessTokenExpiresAt: future,
+      refreshToken: "rt-user-a",
+      refreshTokenExpiresAt: future,
+      entityId: "ent-a",
+      sessionId: "sess-a",
+      tenantId: "tenant-a",
+    });
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      tokenStore: store,
+      activeTenantId: "tenant-a",
+      fetch: fetchMock,
+    });
+
+    const [resA, resB, resGlobal] = await Promise.all([
+      client.auth.refresh(),
+      client.auth.refresh("rt-user-b"),
+      client.auth.refresh("rt-user-global"),
+    ]);
+
+    expect(resA.entityId).toBe("ent-a");
+    expect(resA.tenantId).toBe("tenant-a");
+    expect(resB.entityId).toBe("ent-b");
+    expect(resB.tenantId).toBe("tenant-b");
+    expect(resGlobal.entityId).toBe("ent-global");
+    expect(resGlobal.tenantId).toBeNull();
+
+    expect(store.get()).toEqual({
+      accessToken: jwtA,
+      accessTokenExpiresAt: future,
+      refreshToken: "rt-user-a-next",
+      refreshTokenExpiresAt: future,
+      entityId: "ent-a",
+      sessionId: "sess-a",
+      tenantId: "tenant-a",
+    });
+    expect(client.auth.getActiveWorkspaceId()).toBe("tenant-a");
+    expect(seenTokens.sort()).toEqual([
+      "rt-user-a",
+      "rt-user-b",
+      "rt-user-global",
+    ]);
+  });
+
+  it("does not clear active session or fire onSessionExpired when refresh(override) fails with UNAUTHENTICATED", async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+    const onSessionExpired = vi.fn();
+
+    const fetchMock = vi.fn<FetchLike>(async () =>
+      jsonResponse({
+        data: null,
+        errors: [
+          {
+            message: "invalid override refresh token",
+            extensions: {
+              code: "UNAUTHENTICATED",
+              retryable: false,
+              requestId: "req-bogus",
+            },
+          },
+        ],
+      }),
+    );
+
+    const initialTokens = {
+      accessToken: makeJwt({ sub: "ent-a", tid: "tenant-a" }),
+      accessTokenExpiresAt: future,
+      refreshToken: "rt-user-a",
+      refreshTokenExpiresAt: future,
+      entityId: "ent-a",
+      sessionId: "sess-a",
+      tenantId: "tenant-a",
+    };
+    const store = new MemoryTokenStore(initialTokens);
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      tokenStore: store,
+      activeTenantId: "tenant-a",
+      onSessionExpired,
+      fetch: fetchMock,
+    });
+
+    await expect(
+      client.auth.refresh("atom_rt_bogus_override"),
+    ).rejects.toMatchObject({
+      code: "UNAUTHENTICATED",
+    });
+
+    expect(store.get()).toEqual(initialTokens);
+    expect(client.auth.getActiveWorkspaceId()).toBe("tenant-a");
+    expect(onSessionExpired).not.toHaveBeenCalled();
+  });
+
+  it("coalesces concurrent refresh() and refresh(sameStoredRt) into a single RefreshToken request", async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+    const freshJwt = makeJwt({ sub: "ent-a", tid: "tenant-a" });
+    let refreshCount = 0;
+
+    const fetchMock = vi.fn<FetchLike>(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        variables?: { input?: { refreshToken?: string } };
+      };
+      expect(body.query).toContain("RefreshToken");
+      expect(body.variables?.input?.refreshToken).toBe("rt-stored-1");
+      refreshCount += 1;
+      await new Promise((r) => setTimeout(r, 15));
+      return jsonResponse({
+        data: {
+          refreshToken: {
+            token: freshJwt,
+            accessToken: freshJwt,
+            refreshToken: "rt-stored-2",
+            accessTokenExpiresAt: future,
+            refreshTokenExpiresAt: future,
+            entityId: "ent-a",
+            sessionId: "sess-a",
+          },
+        },
+      });
+    });
+
+    const store = new MemoryTokenStore({
+      accessToken: "old-jwt",
+      accessTokenExpiresAt: future,
+      refreshToken: "rt-stored-1",
+      refreshTokenExpiresAt: future,
+      entityId: "ent-a",
+      sessionId: "sess-a",
+      tenantId: "tenant-a",
+    });
+
+    const client = new AtomClient({
+      baseUrl: "https://atom.example.test",
+      tokenStore: store,
+      activeTenantId: "tenant-a",
+      fetch: fetchMock,
+    });
+
+    const [r1, r2, r3] = await Promise.all([
+      client.auth.refresh(),
+      client.auth.refresh("rt-stored-1"),
+      client.auth.refresh("rt-stored-1"),
+    ]);
+
+    expect(refreshCount).toBe(1);
+    expect(r2).toEqual(r1);
+    expect(r3).toEqual(r1);
+    expect(store.get()?.refreshToken).toBe("rt-stored-2");
+    expect(store.get()?.tenantId).toBe("tenant-a");
+  });
 });

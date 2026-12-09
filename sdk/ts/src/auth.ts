@@ -450,8 +450,14 @@ export class AuthClient {
   }
 
   async refresh(refreshTokenOverride?: string): Promise<AuthTokens> {
+    const storedRefreshToken = this.transport.getTokens()?.refreshToken;
+    const isStoredOverride =
+      refreshTokenOverride !== undefined &&
+      storedRefreshToken !== undefined &&
+      storedRefreshToken !== null &&
+      refreshTokenOverride === storedRefreshToken;
     const key =
-      refreshTokenOverride === undefined
+      refreshTokenOverride === undefined || isStoredOverride
         ? DEFAULT_REFRESH_KEY
         : refreshTokenOverride;
     const existing = this.refreshInFlight.get(key);
@@ -472,6 +478,9 @@ export class AuthClient {
     refreshTokenOverride?: string,
   ): Promise<AuthTokens> {
     const existing = this.transport.getTokens();
+    const isStoredSession =
+      refreshTokenOverride === undefined ||
+      (existing !== null && existing.refreshToken === refreshTokenOverride);
     const tokenToUse = refreshTokenOverride ?? existing?.refreshToken;
     if (!tokenToUse) {
       throw new AtomError({
@@ -492,10 +501,11 @@ export class AuthClient {
       });
 
       const pair = data.refreshToken;
-      const tenantId =
-        existing?.tenantId !== undefined
+      const tenantId = isStoredSession
+        ? existing?.tenantId !== undefined
           ? existing.tenantId
-          : decodeJwtTenantId(pair.accessToken);
+          : decodeJwtTenantId(pair.accessToken)
+        : decodeJwtTenantId(pair.accessToken);
       const updated: AuthTokens = {
         accessToken: pair.accessToken,
         accessTokenExpiresAt: pair.accessTokenExpiresAt,
@@ -505,13 +515,23 @@ export class AuthClient {
         sessionId: pair.sessionId,
         tenantId,
       };
-      this.transport.setTokens(updated);
+      const current = this.transport.getTokens();
+      if (isStoredSession) {
+        if (current !== null && current.refreshToken === tokenToUse) {
+          this.transport.setTokens(updated);
+        }
+      } else if (existing === null && current === null) {
+        this.transport.setTokens(updated);
+      }
       return updated;
     } catch (err) {
-      if (err instanceof AtomError && err.isAuthError()) {
-        this.transport.setTokens(null);
-        this.transport.setActiveTenantId(null);
-        this.transport.notifySessionExpired(err);
+      if (isStoredSession && err instanceof AtomError && err.isAuthError()) {
+        const current = this.transport.getTokens();
+        if (current !== null && current.refreshToken === tokenToUse) {
+          this.transport.setTokens(null);
+          this.transport.setActiveTenantId(null);
+          this.transport.notifySessionExpired(err);
+        }
       }
       throw err;
     }
