@@ -28,7 +28,6 @@ pub fn explain(condition: &str) -> Vec<Vec<String>> {
 }
 
 /// A one-line summary: the first clause, and how many more there are.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn summary(condition: &str) -> String {
     let alts = explain(condition);
     let first = alts.first().and_then(|a| a.first()).cloned().unwrap_or_default();
