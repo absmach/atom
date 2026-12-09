@@ -52,6 +52,13 @@ fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
 }
 
 /// The ways Atom lets a caller sign in, for `@login`.
+/// The generated model whose rows are grants (table `grants`).
+pub const GRANT: &str = "Grant";
+/// Custom roles: a tenant's named bundles of grant templates, made at
+/// runtime (tables `grant_roles` and `grant_role_templates`).
+pub const GRANT_ROLE: &str = "GrantRole";
+pub const GRANT_ROLE_TEMPLATE: &str = "GrantRoleTemplate";
+
 pub const LOGINS: [&str; 5] = [
     "password",
     "oauth",
@@ -98,6 +105,12 @@ pub struct Model {
     /// `@login("password, oauth")`: how Atom lets callers of this kind sign in.
     pub logins: Vec<String>,
     pub access: Access,
+    /// The fields that hold the record's parents (`entity Device in
+    /// [DeviceGroup]` and a `DeviceGroup` field, or a `Set<DeviceGroup>`): a
+    /// grant on a parent covers the record, as Cedar's `resource in
+    /// ?resource` does, and a grant to a caller's group covers the caller.
+    /// The tenant is a parent too, and not listed here.
+    pub parents: Vec<String>,
     /// Built-in properties switched off for this model, with the reason.
     pub skip: BTreeMap<String, String>,
     #[serde(skip)]
@@ -485,6 +498,8 @@ impl Resolver {
         }
         self.resolve_many();
         self.resolve_scopes();
+        self.resolve_parents();
+        self.add_grants();
         self.check_roles();
         self.attach_policies();
     }
@@ -694,6 +709,7 @@ impl Resolver {
             soft_delete: None,
             logins: Vec::new(),
             access: Access::default(),
+            parents: Vec::new(),
             skip: BTreeMap::new(),
             raw_rules: Vec::new(),
         };
@@ -745,6 +761,9 @@ impl Resolver {
                     ),
                 },
                 "scoped" => scoped = v.as_bool().unwrap_or(false),
+                // Parent types for now; `resolve_parents` turns them into the
+                // fields that hold them.
+                "parents" => model.parents = string_list(v).unwrap_or_default(),
                 "indexes" => match v.as_array() {
                     Some(list) => {
                         for ix in list {
@@ -1015,6 +1034,12 @@ impl Resolver {
             for f in new_fields {
                 model.fields.insert(f.name.clone(), f);
             }
+            // A built-in may be put in groups: `entity Device in [Fleet]`.
+            model.parents.extend(
+                body.get("parents")
+                    .and_then(string_list)
+                    .unwrap_or_default(),
+            );
         }
     }
 
@@ -1153,6 +1178,241 @@ impl Resolver {
 
     /// Decide which models live inside the tenant and give each one a tenant
     /// reference field.
+    /// Each parent type of a model is held by exactly one of its reference
+    /// fields, which then gives a record's parent.
+    fn resolve_parents(&mut self) {
+        for m in self.models.values_mut() {
+            let mut fields = Vec::new();
+            for p in std::mem::take(&mut m.parents) {
+                let holders: Vec<&Field> = m
+                    .fields
+                    .values()
+                    .filter(|f| matches!(&f.ty, FieldType::Ref { target } | FieldType::Many { target, .. } if *target == p))
+                    .collect();
+                match holders.as_slice() {
+                    [f] => fields.push(f.name.clone()),
+                    [] => self.diags.push(
+                        err(
+                            "N0118",
+                            format!("`{}` is in `{p}` but has no field of type `{p}`", m.name),
+                        )
+                        .at(m.name.clone())
+                        .help(format!(
+                            "add the field that holds the parent, such as `{}: {p}`",
+                            snake(&p)
+                        )),
+                    ),
+                    _ => self.diags.push(
+                        err(
+                            "N0118",
+                            format!(
+                                "`{}` has more than one field of type `{p}`: which is its parent?",
+                                m.name
+                            ),
+                        )
+                        .at(m.name.clone()),
+                    ),
+                }
+            }
+            m.parents = fields;
+        }
+    }
+
+    /// With grant templates, the `grants` table their grants are rows of:
+    /// which template, the caller it gives to, the record (or parent of
+    /// records) it gives on, in which tenant, until when.
+    fn add_grants(&mut self) {
+        let names: BTreeSet<String> = self
+            .policies
+            .iter()
+            .filter_map(|(_, r)| r.grant.clone())
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        let Some(tenant) = self.tenant.clone() else {
+            self.diags.push(err(
+                "N0218",
+                "grants need a @tenant: a grant gives access inside one tenant",
+            ));
+            return;
+        };
+        for reserved in [GRANT, GRANT_ROLE, GRANT_ROLE_TEMPLATE] {
+            if self.models.contains_key(reserved) {
+                self.diags.push(
+                    err("N0219", format!("`{reserved}` is reserved for grants")).at(reserved),
+                );
+                return;
+            }
+        }
+        // What a grant may point at: a template's model, and everything its
+        // records are in.
+        let mut on: BTreeSet<String> = BTreeSet::from([tenant.clone()]);
+        let mut stack: Vec<String> = self
+            .policies
+            .iter()
+            .filter(|(_, r)| r.grant.is_some())
+            .map(|(m, _)| m.clone())
+            .collect();
+        while let Some(name) = stack.pop() {
+            let Some(m) = self.models.get(&name) else {
+                continue;
+            };
+            if on.insert(name) {
+                for f in &m.parents {
+                    if let FieldType::Ref { target } | FieldType::Many { target, .. } =
+                        &m.fields[f].ty
+                    {
+                        stack.push(target.clone());
+                    }
+                }
+            }
+        }
+        let id = if self.runtime == Runtime::Atom {
+            Scalar::Uuid
+        } else {
+            Scalar::BigInt
+        };
+        // Groups callers are in: a grant may name one in place of a caller.
+        let groups: BTreeSet<String> = self
+            .models
+            .values()
+            .filter(|m| m.principal.is_some())
+            .flat_map(|m| m.parents.iter().map(move |f| &m.fields[f].ty))
+            .filter_map(|ty| match ty {
+                FieldType::Ref { target } | FieldType::Many { target, .. } => Some(target.clone()),
+                _ => None,
+            })
+            .collect();
+        let enumeration = |values: BTreeSet<String>| FieldType::Enum {
+            values: values.into_iter().collect(),
+            name: None,
+        };
+        let generated =
+            |name: &str, table: &str, fields: Vec<(&str, &str, FieldType, bool)>, scope: &str| {
+                let mut m = generated_join(name, "", "", "", "");
+                m.join = false;
+                m.table = table.into();
+                m.fields = fields
+                    .into_iter()
+                    .map(|(name, column, ty, optional)| {
+                        (
+                            name.to_string(),
+                            Field {
+                                column: column.into(),
+                                ..implicit_field(name, ty, optional)
+                            },
+                        )
+                    })
+                    .collect();
+                m.scope = Scope::Tenant {
+                    field: scope.into(),
+                };
+                m.indexes = Vec::new();
+                m
+            };
+        let mut role = generated(
+            GRANT_ROLE,
+            "grant_roles",
+            vec![
+                (
+                    "tenant",
+                    "tenant_id",
+                    FieldType::Ref {
+                        target: tenant.clone(),
+                    },
+                    false,
+                ),
+                (
+                    "name",
+                    "name",
+                    FieldType::Scalar {
+                        scalar: Scalar::Text,
+                    },
+                    false,
+                ),
+            ],
+            "tenant",
+        );
+        role.fields["name"].unique = true;
+        let bundles = generated(
+            GRANT_ROLE_TEMPLATE,
+            "grant_role_templates",
+            vec![
+                (
+                    "role",
+                    "role_id",
+                    FieldType::Ref {
+                        target: GRANT_ROLE.into(),
+                    },
+                    false,
+                ),
+                ("grant", "grant", enumeration(names.clone()), false),
+            ],
+            "role",
+        );
+        self.models.insert(GRANT_ROLE.into(), role);
+        self.models.insert(GRANT_ROLE_TEMPLATE.into(), bundles);
+        // A grant gives one template, or a custom role and every template in it.
+        let mut m = generated(
+            GRANT,
+            "grants",
+            vec![
+                (
+                    "tenant",
+                    "tenant_id",
+                    FieldType::Ref { target: tenant },
+                    false,
+                ),
+                ("grant", "grant", enumeration(names), true),
+                (
+                    "role",
+                    "role_id",
+                    FieldType::Ref {
+                        target: GRANT_ROLE.into(),
+                    },
+                    true,
+                ),
+                (
+                    "principal",
+                    "principal_id",
+                    FieldType::PrincipalRef,
+                    !groups.is_empty(),
+                ),
+                ("resource_type", "resource_type", enumeration(on), false),
+                (
+                    "resource_id",
+                    "resource_id",
+                    FieldType::Scalar { scalar: id },
+                    false,
+                ),
+                (
+                    "expires_at",
+                    "expires_at",
+                    FieldType::Scalar {
+                        scalar: Scalar::BigInt,
+                    },
+                    true,
+                ),
+            ],
+            "tenant",
+        );
+        m.indexes = vec![
+            vec!["principal".into(), "grant".into()],
+            vec!["resource_type".into(), "resource_id".into()],
+        ];
+        if !groups.is_empty() {
+            for (name, ty) in [
+                ("group_type", enumeration(groups)),
+                ("group_id", FieldType::Scalar { scalar: id }),
+            ] {
+                m.fields.insert(name.into(), implicit_field(name, ty, true));
+            }
+            m.indexes.push(vec!["group_type".into(), "group_id".into()]);
+        }
+        self.models.insert(GRANT.into(), m);
+    }
+
     fn resolve_scopes(&mut self) {
         let Some(tenant) = self.tenant.clone() else {
             for m in self.models.values_mut() {
@@ -1535,6 +1795,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         soft_delete: None,
         logins: Vec::new(),
         access: Access::default(),
+        parents: Vec::new(),
         skip: BTreeMap::new(),
         raw_rules: Vec::new(),
     }

@@ -143,6 +143,9 @@ pub struct Encoder {
     kind_names: Vec<String>,
     /// Model each node holds an id of, for entity-valued nodes.
     ent_model: HashMap<usize, String>,
+    /// Grant variables: template, record node, the parent field a write
+    /// replaced (if any), and the variable.
+    grants: Vec<(String, usize, Option<String>, String)>,
 }
 
 fn q(s: &str) -> String {
@@ -201,6 +204,7 @@ impl Encoder {
             kinds: Vec::new(),
             kind_names: Vec::new(),
             ent_model: HashMap::new(),
+            grants: Vec::new(),
         };
         e.kind_names = schema
             .principal_kinds()
@@ -646,6 +650,28 @@ impl Encoder {
                 or(parts)
             }
             Pred::Not { arg } => not(self.pred(schema, root, arg, ns)),
+            // Grants are data: any row may exist. One free variable per
+            // template and record says whether a grant reaches it, the same
+            // for every action, and after a write unless the write moved the
+            // record to another parent.
+            Pred::Granted { grant } => {
+                let m = &schema.models[&root.model];
+                let moved = root
+                    .over
+                    .clone()
+                    .filter(|f| crate::cedar::parent_fields(schema, m).any(|p| p == f));
+                let base = root.name.trim_end_matches('\'');
+                let name = match &moved {
+                    None => format!("granted.{grant}.{base}"),
+                    Some(f) => format!("granted.{grant}.{base}.after.{f}"),
+                };
+                self.var(&name, Sort::Bool);
+                if !self.grants.iter().any(|g| g.3 == name) {
+                    self.grants
+                        .push((grant.clone(), root.node, moved, name.clone()));
+                }
+                q(&name)
+            }
             Pred::HasRole { role } => self.role(ns, role),
             Pred::IsSet { path } => {
                 let (_, d, _) = self.path(schema, root, &path.0);
@@ -1101,6 +1127,52 @@ impl Encoder {
         let mut req2 = req.clone();
         if ns == Roles::Subset {
             req2.roles = roles(Roles::Subset);
+        }
+        // A grant the solver needed: on the record itself, or on the parent
+        // a write moved it to. Grants are the same rows before and after.
+        let mut after = after;
+        for (grant, node, moved, var) in &self.grants {
+            if !named_bool(var) {
+                continue;
+            }
+            let Some(model) = self.ent_model.get(node) else {
+                continue;
+            };
+            let record = Ent {
+                model: model.clone(),
+                id: int(*node),
+            };
+            let resource = match moved {
+                None => Some(record),
+                Some(f) => overrides
+                    .iter()
+                    .find(|(e, field, _)| *e == record && field == f)
+                    .and_then(|(_, _, v)| {
+                        let FieldType::Ref { target } = &schema.models[model].fields[f].ty else {
+                            return None;
+                        };
+                        match v {
+                            Val::Int(id) => Some(Ent {
+                                model: target.clone(),
+                                id: *id,
+                            }),
+                            _ => None,
+                        }
+                    }),
+            };
+            if let Some(resource) = resource {
+                let g = crate::eval::Grant {
+                    grant: Some(grant.clone()),
+                    role: None,
+                    principal: req.caller.clone(),
+                    resource,
+                    expires: None,
+                };
+                world.grants.push(g.clone());
+                if let Some(w) = after.as_mut() {
+                    w.grants.push(g);
+                }
+            }
         }
         Decoded {
             world,

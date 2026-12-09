@@ -661,6 +661,7 @@ impl Lower<'_> {
                 parts.join(" OR ")
             }
             Pred::Not { arg } => format!("NOT ({})", self.pred(arg, m, t)),
+            Pred::Granted { grant } => self.granted(grant, m, t),
             Pred::HasRole { role } => match self.roles {
                 Some(rs) if rs.contains(role) => "1 = 1".into(),
                 Some(_) => "1 = 0".into(),
@@ -807,6 +808,134 @@ impl Lower<'_> {
 
     /// Value of a field path from alias `t`: scalar subqueries for each
     /// reference followed.
+    /// A live grant of `grant` to the caller (or a group the caller is in),
+    /// in the record's tenant, on the record or on anything it is in (up to
+    /// four levels of parents held by references, one held by a set).
+    fn granted(&mut self, grant: &str, m: &Model, t: &str) -> String {
+        let schema = self.schema;
+        // What a grant may point at, each as a test on its id.
+        let mut on = vec![(m.name.clone(), format!("= {t}.id"))];
+        let mut stack: Vec<(&Model, Vec<String>)> = vec![(m, Vec::new())];
+        while let Some((cur, path)) = stack.pop() {
+            if path.len() >= 4 {
+                continue;
+            }
+            for f in crate::cedar::parent_fields(schema, cur) {
+                match &cur.fields[f].ty {
+                    // The tenant is reached directly; the record's tenant
+                    // guard already holds its parents in the same one.
+                    FieldType::Ref { target }
+                        if path.is_empty() || schema.tenant.as_deref() != Some(target.as_str()) =>
+                    {
+                        let mut p = path.clone();
+                        p.push(f.to_string());
+                        on.push((target.clone(), format!("= {}", self.path(m, t, &p).v)));
+                        stack.push((&schema.models[target], p));
+                    }
+                    FieldType::Many { target, .. } => {
+                        let owner = if path.is_empty() {
+                            format!("{t}.id")
+                        } else {
+                            self.path(m, t, &path).v
+                        };
+                        on.push((
+                            target.clone(),
+                            format!("IN ({})", self.members(cur, f, &owner)),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let g = self.alias();
+        let tenant = match (&schema.tenant, &m.scope) {
+            (Some(_), Scope::TenantRoot) => Some(format!("{t}.id")),
+            (Some(tn), _) => on
+                .iter()
+                .find(|(model, _)| model == tn)
+                .map(|(_, v)| v.trim_start_matches("= ").to_string()),
+            _ => None,
+        };
+        let tenant = tenant
+            .map(|v| format!(" AND {g}.\"tenant_id\" = {v}"))
+            .unwrap_or_default();
+        let targets: Vec<String> = on
+            .iter()
+            .map(|(model, test)| {
+                format!(
+                    "({g}.\"resource_type\" = {} AND {g}.\"resource_id\" {test})",
+                    text(model)
+                )
+            })
+            .collect();
+        // To the caller, or to a group the caller is in.
+        let gm = &schema.models[crate::schema::GRANT];
+        let mut who = vec![format!(
+            "({g}.\"principal_id\" = :caller AND {g}.\"principal_kind\" = :caller_kind)"
+        )];
+        if gm.fields.contains_key("group_type") {
+            for c in schema.models.values().filter(|c| c.principal.is_some()) {
+                let kind = text(c.principal.as_ref().map_or("", |k| k.as_str()));
+                for f in &c.parents {
+                    let (target, test) = match &c.fields[f].ty {
+                        FieldType::Ref { target } => {
+                            let a = self.alias();
+                            (
+                                target,
+                                format!(
+                                    "= (SELECT {a}.{} FROM {} {a} WHERE {a}.id = :caller)",
+                                    ident(&c.fields[f].column),
+                                    ident(&c.table)
+                                ),
+                            )
+                        }
+                        FieldType::Many { target, .. } => {
+                            (target, format!("IN ({})", self.members(c, f, ":caller")))
+                        }
+                        _ => continue,
+                    };
+                    who.push(format!(
+                        "(:caller_kind = {kind} AND {g}.\"group_type\" = {} AND {g}.\"group_id\" {test})",
+                        text(target)
+                    ));
+                }
+            }
+        }
+        // The template by name, or a custom role that bundles it.
+        let r = self.alias();
+        let gives = format!(
+            "({g}.\"grant\" = {grant} OR {g}.\"role_id\" IN (SELECT {r}.\"role_id\" FROM {} {r} WHERE {r}.\"grant\" = {grant}))",
+            ident(&schema.models[crate::schema::GRANT_ROLE_TEMPLATE].table),
+            grant = text(grant),
+        );
+        format!(
+            "EXISTS (SELECT 1 FROM {} {g} WHERE {gives} AND ({}) AND ({g}.\"expires_at\" IS NULL OR {g}.\"expires_at\" > :now){tenant} AND ({}))",
+            ident(&gm.table),
+            who.join(" OR "),
+            targets.join(" OR ")
+        )
+    }
+
+    /// The ids in set field `f` of the `m` record whose id is `owner`.
+    fn members(&mut self, m: &Model, f: &str, owner: &str) -> String {
+        let FieldType::Many {
+            through,
+            self_column,
+            target_column,
+            ..
+        } = &m.fields[f].ty
+        else {
+            return "SELECT NULL".into();
+        };
+        let a = self.alias();
+        format!(
+            "SELECT {a}.{} FROM {} {a} WHERE {a}.{} = {owner}",
+            ident(target_column),
+            ident(&self.schema.models[through].table),
+            ident(self_column)
+        )
+    }
+
     fn path(&mut self, m: &Model, t: &str, path: &[String]) -> Sv {
         let mut cur = m;
         let mut v = String::new();

@@ -34,11 +34,45 @@ pub type Record = BTreeMap<String, Val>;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct World {
     pub records: BTreeMap<String, BTreeMap<i64, Record>>,
+    /// Grants admins made: rows of the `grants` table.
+    #[serde(default)]
+    pub grants: Vec<Grant>,
+}
+
+/// One grant: template `grant`, or every template of custom role `role` (a
+/// `GrantRole` id), links `principal` to `resource` (a record or one of its
+/// parents) until `expires`, in seconds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grant {
+    #[serde(default)]
+    pub grant: Option<String>,
+    #[serde(default)]
+    pub role: Option<i64>,
+    pub principal: Ent,
+    pub resource: Ent,
+    #[serde(default)]
+    pub expires: Option<i64>,
 }
 
 impl World {
     pub fn get(&self, e: &Ent) -> Option<&Record> {
         self.records.get(&e.model)?.get(&e.id)
+    }
+
+    /// Whether grant `g` gives template `grant`: by name, or through its
+    /// custom role.
+    pub fn gives(&self, g: &Grant, grant: &str) -> bool {
+        g.grant.as_deref() == Some(grant)
+            || g.role.is_some_and(|r| {
+                self.records
+                    .get(crate::schema::GRANT_ROLE_TEMPLATE)
+                    .is_some_and(|rows| {
+                        rows.values().any(|t| {
+                            t.get("role") == Some(&Val::Int(r))
+                                && t.get("grant") == Some(&Val::Str(grant.into()))
+                        })
+                    })
+            })
     }
 
     pub fn insert(&mut self, model: &str, id: i64, rec: Record) {
@@ -300,6 +334,17 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Pred::HasRole { role } => Trace::leaf(p.to_string(), self.roles.contains(role)),
+            Pred::Granted { grant } => {
+                let within = self.ancestors(ent);
+                let caller = self.ancestors(&self.req.caller);
+                let held = self.world.grants.iter().any(|g| {
+                    self.world.gives(g, grant)
+                        && caller.contains(&g.principal)
+                        && within.contains(&g.resource)
+                        && g.expires.is_none_or(|t| t > self.req.now)
+                });
+                Trace::leaf(p.to_string(), held)
+            }
             Pred::IsSet { path } => Trace::leaf(p.to_string(), self.path(ent, path) != V::Unset),
             Pred::Cmp { lhs, cmp, rhs } => {
                 let l = self.term(lhs, ent);
@@ -360,6 +405,35 @@ impl<'a> Evaluator<'a> {
                 }
             }
         }
+    }
+
+    /// The record and everything it is in: its parents, theirs, and so on up
+    /// to the tenant.
+    fn ancestors(&self, ent: &Ent) -> BTreeSet<Ent> {
+        let mut out = BTreeSet::new();
+        let mut stack = vec![ent.clone()];
+        while let Some(e) = stack.pop() {
+            if !out.insert(e.clone()) {
+                continue;
+            }
+            let Some(m) = self.schema.models.get(&e.model) else {
+                continue;
+            };
+            for f in crate::cedar::parent_fields(self.schema, m) {
+                let path = Path(vec![f.to_string()]);
+                match &m.fields[f].ty {
+                    FieldType::Many { .. } => {
+                        stack.extend(self.list(&e, &path).unwrap_or_default())
+                    }
+                    _ => {
+                        if let V::Ent(p) = self.path(&e, &path) {
+                            stack.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 
     fn path(&self, ent: &Ent, path: &Path) -> V {

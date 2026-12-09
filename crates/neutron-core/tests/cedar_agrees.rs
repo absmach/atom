@@ -12,7 +12,7 @@ use std::path::Path;
 #[test]
 fn cedar_and_the_policy_ir_agree_on_the_examples() {
     let mut checked = 0;
-    for name in ["projects", "projects-fixed"] {
+    for name in ["projects", "projects-fixed", "grants"] {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("fixtures")
             .join(name);
