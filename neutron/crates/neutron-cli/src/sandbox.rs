@@ -166,7 +166,45 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
         j.vals.insert(0, V::Int(i as i64 + 1));
         rows.push(j);
     }
+    // Grants, each in the tenant of what it points at.
+    if let Some(gm) = schema.models.get(neutron_core::schema::GRANT) {
+        for (i, g) in suite.world.grants.iter().enumerate() {
+            let kind = schema.models.get(&g.principal.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
+            rows.push(Insert {
+                table: gm.table.clone(),
+                cols: ["id", "tenant_id", "grant", "principal_kind", "principal_id", "resource_type", "resource_id", "expires_at"]
+                    .map(|c| if c == "id" { c.to_string() } else { ident(c) })
+                    .to_vec(),
+                vals: vec![
+                    V::Int(i as i64 + 1),
+                    tenant_of(schema, &suite.world, &g.resource).map_or(V::Null, V::Int),
+                    V::Text(g.grant.clone()),
+                    V::Text(kind.into()),
+                    V::Int(g.principal.id),
+                    V::Text(g.resource.model.clone()),
+                    V::Int(g.resource.id),
+                    g.expires.map_or(V::Null, V::Int),
+                ],
+            });
+        }
+    }
     Ok(rows)
+}
+
+/// The tenant a record is in, following what holds it there.
+fn tenant_of(schema: &Schema, world: &neutron_core::eval::World, e: &neutron_core::eval::Ent) -> Option<i64> {
+    let mut cur = e.clone();
+    for _ in 0..8 {
+        if schema.tenant.as_deref() == Some(cur.model.as_str()) {
+            return Some(cur.id);
+        }
+        let m = schema.models.get(&cur.model)?;
+        let field = schema.tenant_field(m)?;
+        let FieldType::Ref { target } = &m.fields[field].ty else { return None };
+        let Val::Int(id) = world.get(&cur)?.get(field)? else { return None };
+        cur = neutron_core::eval::Ent { model: target.clone(), id: *id };
+    }
+    None
 }
 
 /// Every test case as a query in dialect `d`, with its parameters.
@@ -525,6 +563,23 @@ mod tests {
         assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
         let _ = std::fs::remove_dir_all(&dir);
         (p.schema.unwrap(), p.suite.unwrap())
+    }
+
+    /// Grants as rows of the grants table: the SQL agrees with the evaluator
+    /// on every case and every list of the grants example.
+    #[test]
+    fn grants_in_sql_agree_with_the_evaluator() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/grants");
+        let p = neutron_core::project::load(&dir).unwrap();
+        let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        for c in sb.run(&schema, &suite).unwrap() {
+            assert_eq!(c.sql_allowed, c.eval_allowed, "case {}: {}", c.index, c.sql);
+        }
+        for l in sb.lists(&schema, &suite).unwrap() {
+            assert!(l.passed, "{} as {}: expected {:?}, listed {:?}", l.model, l.caller, l.expected, l.listed);
+        }
     }
 
     #[test]

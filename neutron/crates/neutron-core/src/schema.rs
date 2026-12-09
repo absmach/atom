@@ -52,6 +52,9 @@ fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
 }
 
 /// The ways Atom lets a caller sign in, for `@login`.
+/// The generated model whose rows are grants (table `grants`).
+pub const GRANT: &str = "Grant";
+
 pub const LOGINS: [&str; 5] = ["password", "oauth", "certificate", "shared_key", "access_token"];
 
 /// The runtime a schema is compiled for: it decides what ids are and how the
@@ -480,6 +483,7 @@ impl Resolver {
         self.resolve_many();
         self.resolve_scopes();
         self.resolve_parents();
+        self.add_grants();
         self.check_roles();
         self.attach_policies();
     }
@@ -1170,6 +1174,61 @@ impl Resolver {
             }
             m.parents = fields;
         }
+    }
+
+    /// With grant templates, the `grants` table their grants are rows of:
+    /// which template, the caller it gives to, the record (or parent of
+    /// records) it gives on, in which tenant, until when.
+    fn add_grants(&mut self) {
+        let names: BTreeSet<String> = self.policies.iter().filter_map(|(_, r)| r.grant.clone()).collect();
+        if names.is_empty() {
+            return;
+        }
+        let Some(tenant) = self.tenant.clone() else {
+            self.diags.push(err("N0218", "grants need a @tenant: a grant gives access inside one tenant"));
+            return;
+        };
+        if self.models.contains_key(GRANT) {
+            self.diags.push(err("N0219", format!("`{GRANT}` is reserved for grants")).at(GRANT));
+            return;
+        }
+        // What a grant may point at: a template's model, and everything its
+        // records are in.
+        let mut on: BTreeSet<String> = BTreeSet::from([tenant.clone()]);
+        let mut stack: Vec<String> = self.policies.iter().filter(|(_, r)| r.grant.is_some()).map(|(m, _)| m.clone()).collect();
+        while let Some(name) = stack.pop() {
+            let Some(m) = self.models.get(&name) else { continue };
+            if on.insert(name) {
+                for f in &m.parents {
+                    if let FieldType::Ref { target } = &m.fields[f].ty {
+                        stack.push(target.clone());
+                    }
+                }
+            }
+        }
+        let id = if self.runtime == Runtime::Atom { Scalar::Uuid } else { Scalar::BigInt };
+        let enumeration = |values: BTreeSet<String>| FieldType::Enum { values: values.into_iter().collect(), name: None };
+        let fields = [
+            ("tenant", "tenant_id", FieldType::Ref { target: tenant }, false),
+            ("grant", "grant", enumeration(names), false),
+            ("principal", "principal_id", FieldType::PrincipalRef, false),
+            ("resource_type", "resource_type", enumeration(on), false),
+            ("resource_id", "resource_id", FieldType::Scalar { scalar: id }, false),
+            ("expires_at", "expires_at", FieldType::Scalar { scalar: Scalar::BigInt }, true),
+        ];
+        let mut m = generated_join(GRANT, "", "", "", "");
+        m.join = false;
+        m.table = "grants".into();
+        m.fields = fields
+            .into_iter()
+            .map(|(name, column, ty, optional)| {
+                let f = Field { column: column.into(), ..implicit_field(name, ty, optional) };
+                (name.to_string(), f)
+            })
+            .collect();
+        m.scope = Scope::Tenant { field: "tenant".into() };
+        m.indexes = vec![vec!["principal".into(), "grant".into()], vec!["resource_type".into(), "resource_id".into()]];
+        self.models.insert(GRANT.into(), m);
     }
 
     fn resolve_scopes(&mut self) {

@@ -630,8 +630,7 @@ impl Lower<'_> {
                 parts.join(" OR ")
             }
             Pred::Not { arg } => format!("NOT ({})", self.pred(arg, m, t)),
-            // Grants reach SQL with the grants table; until then, none holds.
-            Pred::Granted { .. } => "1 = 0".into(),
+            Pred::Granted { grant } => self.granted(grant, m, t),
             Pred::HasRole { role } => match self.roles {
                 Some(rs) if rs.contains(role) => "1 = 1".into(),
                 Some(_) => "1 = 0".into(),
@@ -778,6 +777,48 @@ impl Lower<'_> {
 
     /// Value of a field path from alias `t`: scalar subqueries for each
     /// reference followed.
+    /// A live grant of `grant` to the caller, in the record's tenant, on the
+    /// record or on anything it is in (up to four levels of parents).
+    fn granted(&mut self, grant: &str, m: &Model, t: &str) -> String {
+        let schema = self.schema;
+        let mut on = vec![(m.name.clone(), format!("{t}.id"))];
+        let mut stack: Vec<(&Model, Vec<String>)> = vec![(m, Vec::new())];
+        while let Some((cur, path)) = stack.pop() {
+            if path.len() >= 4 {
+                continue;
+            }
+            for f in crate::cedar::parent_fields(schema, cur) {
+                let FieldType::Ref { target } = &cur.fields[f].ty else { continue };
+                // The tenant is reached directly; the record's tenant guard
+                // already holds its parents in the same one.
+                if !path.is_empty() && schema.tenant.as_deref() == Some(target.as_str()) {
+                    continue;
+                }
+                let mut p = path.clone();
+                p.push(f.to_string());
+                on.push((target.clone(), self.path(m, t, &p).v));
+                stack.push((&schema.models[target], p));
+            }
+        }
+        let g = self.alias();
+        let tenant = match (&schema.tenant, &m.scope) {
+            (Some(_), Scope::TenantRoot) => Some(format!("{t}.id")),
+            (Some(tn), _) => on.iter().find(|(model, _)| model == tn).map(|(_, v)| v.clone()),
+            _ => None,
+        };
+        let tenant = tenant.map(|v| format!(" AND {g}.\"tenant_id\" = {v}")).unwrap_or_default();
+        let targets: Vec<String> = on
+            .iter()
+            .map(|(model, v)| format!("({g}.\"resource_type\" = {} AND {g}.\"resource_id\" = {v})", text(model)))
+            .collect();
+        format!(
+            "EXISTS (SELECT 1 FROM {} {g} WHERE {g}.\"grant\" = {} AND {g}.\"principal_id\" = :caller AND {g}.\"principal_kind\" = :caller_kind AND ({g}.\"expires_at\" IS NULL OR {g}.\"expires_at\" > :now){tenant} AND ({}))",
+            ident(&schema.models[crate::schema::GRANT].table),
+            text(grant),
+            targets.join(" OR ")
+        )
+    }
+
     fn path(&mut self, m: &Model, t: &str, path: &[String]) -> Sv {
         let mut cur = m;
         let mut v = String::new();

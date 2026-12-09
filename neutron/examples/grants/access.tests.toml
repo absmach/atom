@@ -1,0 +1,72 @@
+# Grants: rows admins add at runtime. Each fills a @grant template's
+# ?principal and ?resource: a caller, and a record or something it is in.
+
+
+now = 100
+[fixtures]
+Shop = [{ id = 1, name = "Acme" }, { id = 2, name = "Other" }]
+User = [{ id = 7 }, { id = 8 }]
+Membership = [
+  { id = 1, shop = 1, principal = "user:7", roles = ["member"] },
+  { id = 2, shop = 1, principal = "user:8", roles = ["member"] },
+]
+Rack = [{ id = 3, shop = 1, name = "A" }, { id = 4, shop = 1, name = "B" }]
+Machine = [
+  { id = 30, shop = 1, rack = 3, name = "a1" },
+  { id = 40, shop = 1, rack = 4, name = "b1" },
+  { id = 41, shop = 1, rack = 4, name = "b2" },
+]
+[[grant]]
+grant = "viewer"
+principal = "user:7"
+resource = "Rack:3"
+[[grant]]
+grant = "viewer"
+principal = "user:7"
+resource = "Machine:40"
+[[grant]]
+grant = "viewer"
+principal = "user:8"
+resource = "Shop:1"
+expires = 50
+
+[[case]]
+caller = "user:7"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = true
+why = "a grant on its rack"
+[[case]]
+caller = "user:7"
+tenant = 1
+model = "Machine"
+id = 40
+action = "read"
+expect = true
+why = "a grant on the machine itself"
+[[case]]
+caller = "user:7"
+tenant = 1
+model = "Machine"
+id = 41
+action = "read"
+expect = false
+why = "nothing grants it"
+[[case]]
+caller = "user:7"
+tenant = 1
+model = "Machine"
+id = 30
+action = "update"
+expect = false
+why = "the template gives read only"
+[[case]]
+caller = "user:8"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = false
+why = "the grant on the whole shop has expired"
