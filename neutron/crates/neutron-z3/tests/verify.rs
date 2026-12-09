@@ -229,3 +229,41 @@ fn hidden_fields_do_not_decide_reads() {
     let f = fs.iter().find(|f| f.id == "builtin.no_hidden_read.Job.salary").unwrap();
     assert_eq!(f.status, Status::Proved, "{}", f.message);
 }
+
+#[test]
+fn grants_example_proves_everything() {
+    let fs = prove(&example("grants"));
+    assert!(refuted(&fs).is_empty(), "{:?}", refuted(&fs));
+    assert!(fs.iter().all(|f| f.status != Status::Unknown));
+}
+
+/// Grants are data, so the solver may assume any of them. A template that
+/// lets a caller update what no rule lets them read is found, and the
+/// counterexample, with its grant, replays through Cedar and the evaluator.
+#[test]
+fn a_grant_that_breaks_a_property_is_found_with_its_row() {
+    let s = schema(
+        r#"
+        @tenant entity Shop { name: String, member: Role };
+        entity User;
+        entity Rack in [Shop] { shop: Shop, name: String };
+        entity Machine in [Shop, Rack] { shop: Shop, rack: Rack, name: String };
+        "#,
+        r#"
+        permit (principal, action == Action::"read", resource is Machine)
+        when { principal in resource.shop.member && resource.name == "public" };
+        @grant("operator")
+        permit (principal == ?principal, action == Action::"update", resource is Machine in ?resource);
+        "#,
+    );
+    let z3 = Z3::default();
+    let fs = Verifier::new(&s, &z3).builtins();
+    let f = fs
+        .iter()
+        .find(|f| f.id == "builtin.writes_imply_reads.Machine.update")
+        .expect("the property is checked");
+    assert_eq!(f.status, Status::Refuted, "{f:?}");
+    let cx = f.counterexample.as_ref().expect("a counterexample");
+    assert!(!cx.decoded.world.grants.is_empty(), "the counterexample holds the grant");
+    assert!(cx.replay_agrees && cx.cedar_agrees, "{:?}", cx.steps);
+}
