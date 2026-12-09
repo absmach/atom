@@ -545,6 +545,7 @@ version = "1.0.0"
 dependencies = [
  "atom-core",
  "neutron-core",
+ "serde",
  "serde_json",
  "sqlx",
  "thiserror 1.0.69",

@@ -191,6 +191,30 @@ pub(crate) async fn caller(
     .await
 }
 
+/// The caller's access context in `tenant`: kind, membership, roles, now.
+pub(crate) async fn context(
+    pool: &PgPool,
+    caller: uuid::Uuid,
+    tenant: Option<uuid::Uuid>,
+) -> Result<neutron_core::contract::AccessContext, crate::ListError> {
+    let (kind, member, roles) = self::caller(pool, caller, tenant)
+        .await?
+        .ok_or(crate::ListError::UnknownCaller)?;
+    Ok(neutron_core::contract::AccessContext {
+        caller: neutron_core::contract::Caller {
+            kind,
+            id: neutron_core::list::Value::Text(caller.to_string()),
+        },
+        tenant: tenant.map(|t| neutron_core::list::Value::Text(t.to_string())),
+        member,
+        roles: roles.into_iter().collect(),
+        scopes: None,
+        now: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64),
+    })
+}
+
 /// Bind a plan's values by their types and run it; each row comes back as a
 /// JSON object keyed by the plan's column names.
 pub(crate) async fn run(

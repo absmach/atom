@@ -7,8 +7,11 @@
 //! binds and runs the plan as it is, so the SQL that runs is the SQL Neutron
 //! checked.
 
+mod grants;
 mod postgres;
 mod sqlite;
+
+pub use grants::{GrantError, NewGrant, RecordRef};
 
 use std::path::{Path, PathBuf};
 
@@ -307,22 +310,7 @@ impl App {
             return Err(ListError::Unsupported);
         }
         let pool = db.as_postgres();
-        let (kind, member, roles) = postgres::caller(pool, caller, tenant)
-            .await?
-            .ok_or(ListError::UnknownCaller)?;
-        let ctx = AccessContext {
-            caller: neutron_core::contract::Caller {
-                kind,
-                id: neutron_core::list::Value::Text(caller.to_string()),
-            },
-            tenant: tenant.map(|t| neutron_core::list::Value::Text(t.to_string())),
-            member,
-            roles: roles.into_iter().collect(),
-            scopes: None,
-            now: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64),
-        };
+        let ctx = postgres::context(pool, caller, tenant).await?;
         let plan = self
             .list_plan(q, &ctx, DatabaseKind::Postgres)
             .map_err(ListError::Plan)?;
