@@ -973,4 +973,282 @@ describe("AuthClient & TokenStore", () => {
     expect(store.get()?.refreshToken).toBe("rt-stored-2");
     expect(store.get()?.tenantId).toBe("tenant-a");
   });
+
+  it("does not refresh or replay non-idempotent mutations on resolver-level UNAUTHENTICATED errors", async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+
+    for (const scenario of [
+      {
+        name: "multi-field mutation with partialData and path",
+        payload: {
+          data: {
+            createResource: { id: "res-1" },
+            login: null,
+          },
+          errors: [
+            {
+              message: "invalid credentials",
+              path: ["login"],
+              locations: [{ line: 1, column: 42 }],
+              extensions: {
+                code: "UNAUTHENTICATED",
+                retryable: false,
+                requestId: "req-multi",
+              },
+            },
+          ],
+        },
+        expectedPartialData: {
+          createResource: { id: "res-1" },
+          login: null,
+        },
+      },
+      {
+        name: "single-field mutation with path and null data",
+        payload: {
+          data: null,
+          errors: [
+            {
+              message: "invalid credentials",
+              path: ["login"],
+              extensions: {
+                code: "UNAUTHENTICATED",
+                retryable: false,
+                requestId: "req-single",
+              },
+            },
+          ],
+        },
+        expectedPartialData: undefined,
+      },
+    ]) {
+      let mutationCount = 0;
+      let refreshCount = 0;
+      const fetchMock = vi.fn<FetchLike>(async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as { query: string };
+        if (body.query.includes("RefreshToken")) {
+          refreshCount += 1;
+          throw new Error(`Unexpected RefreshToken for ${scenario.name}`);
+        }
+        mutationCount += 1;
+        return jsonResponse(scenario.payload);
+      });
+
+      const store = new MemoryTokenStore({
+        accessToken: "valid-jwt",
+        accessTokenExpiresAt: future,
+        refreshToken: "atom_rt_1",
+        refreshTokenExpiresAt: future,
+        entityId: "ent-1",
+        sessionId: "sess-1",
+        tenantId: null,
+      });
+
+      const client = new AtomClient({
+        baseUrl: "https://atom.example.test",
+        tokenStore: store,
+        fetch: fetchMock,
+      });
+
+      let caught: unknown;
+      try {
+        await client.graphql({
+          query:
+            "mutation { createResource(input: {}) { id } login(input: {}) { token } }",
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(AtomError);
+      const atomErr = caught as AtomError;
+      expect(atomErr.code).toBe("UNAUTHENTICATED");
+      expect(atomErr.partialData).toEqual(scenario.expectedPartialData);
+      expect(mutationCount).toBe(1);
+      expect(refreshCount).toBe(0);
+      expect(store.get()?.accessToken).toBe("valid-jwt");
+    }
+  });
+
+  it("refreshes and replays a non-idempotent mutation once on pre-execution 401 or 200 UNAUTHENTICATED", async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+
+    for (const preExecResponse of [
+      () =>
+        jsonResponse(
+          {
+            data: null,
+            errors: [
+              {
+                message: "expired token",
+                extensions: {
+                  code: "UNAUTHENTICATED",
+                  retryable: false,
+                  requestId: "req-pre-401",
+                },
+              },
+            ],
+          },
+          { status: 401 },
+        ),
+      () =>
+        jsonResponse({
+          data: null,
+          errors: [
+            {
+              message: "expired token",
+              extensions: {
+                code: "UNAUTHENTICATED",
+                retryable: false,
+                requestId: "req-pre-200",
+              },
+            },
+          ],
+        }),
+    ]) {
+      let mutationCount = 0;
+      let refreshCount = 0;
+
+      const fetchMock = vi.fn<FetchLike>(async (_input, init) => {
+        const headers = new Headers(init?.headers);
+        const auth = headers.get("authorization");
+        const body = JSON.parse(String(init?.body)) as { query: string };
+        if (body.query.includes("RefreshToken")) {
+          refreshCount += 1;
+          expect(auth).toBeNull();
+          return jsonResponse({
+            data: {
+              refreshToken: {
+                token: "fresh-jwt",
+                accessToken: "fresh-jwt",
+                refreshToken: "atom_rt_new",
+                accessTokenExpiresAt: future,
+                refreshTokenExpiresAt: future,
+                entityId: "ent-1",
+                sessionId: "sess-1",
+              },
+            },
+          });
+        }
+
+        mutationCount += 1;
+        if (auth === "Bearer stale-jwt") {
+          return preExecResponse();
+        }
+        expect(auth).toBe("Bearer fresh-jwt");
+        return jsonResponse({
+          data: { createResource: { id: "res-created" } },
+        });
+      });
+
+      const store = new MemoryTokenStore({
+        accessToken: "stale-jwt",
+        accessTokenExpiresAt: future,
+        refreshToken: "atom_rt_old",
+        refreshTokenExpiresAt: future,
+        entityId: "ent-1",
+        sessionId: "sess-1",
+        tenantId: null,
+      });
+
+      const client = new AtomClient({
+        baseUrl: "https://atom.example.test",
+        tokenStore: store,
+        fetch: fetchMock,
+      });
+
+      const res = await client.graphql<{ createResource: { id: string } }>({
+        query: "mutation { createResource(input: {}) { id } }",
+      });
+      expect(res).toEqual({ createResource: { id: "res-created" } });
+      expect(mutationCount).toBe(2);
+      expect(refreshCount).toBe(1);
+    }
+  });
+
+  it("refreshes and replays queries and idempotent: true mutations on UNAUTHENTICATED", async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+
+    for (const op of [
+      {
+        query: "query { viewer { id } }",
+        idempotent: undefined,
+        expected: { viewer: { id: "ent-1" } },
+      },
+      {
+        query: "mutation { commitObjectChanges(input: {}) { applied } }",
+        idempotent: true,
+        expected: { commitObjectChanges: { applied: true } },
+      },
+    ]) {
+      let opCount = 0;
+      let refreshCount = 0;
+
+      const fetchMock = vi.fn<FetchLike>(async (_input, init) => {
+        const headers = new Headers(init?.headers);
+        const auth = headers.get("authorization");
+        const body = JSON.parse(String(init?.body)) as { query: string };
+        if (body.query.includes("RefreshToken")) {
+          refreshCount += 1;
+          return jsonResponse({
+            data: {
+              refreshToken: {
+                token: "fresh-jwt",
+                accessToken: "fresh-jwt",
+                refreshToken: "atom_rt_new",
+                accessTokenExpiresAt: future,
+                refreshTokenExpiresAt: future,
+                entityId: "ent-1",
+                sessionId: "sess-1",
+              },
+            },
+          });
+        }
+
+        opCount += 1;
+        if (auth === "Bearer stale-jwt") {
+          return jsonResponse({
+            data: null,
+            errors: [
+              {
+                message: "unauthenticated",
+                path: [op.idempotent ? "commitObjectChanges" : "viewer"],
+                extensions: {
+                  code: "UNAUTHENTICATED",
+                  retryable: false,
+                  requestId: "req-idemp",
+                },
+              },
+            ],
+          });
+        }
+        expect(auth).toBe("Bearer fresh-jwt");
+        return jsonResponse({ data: op.expected });
+      });
+
+      const store = new MemoryTokenStore({
+        accessToken: "stale-jwt",
+        accessTokenExpiresAt: future,
+        refreshToken: "atom_rt_old",
+        refreshTokenExpiresAt: future,
+        entityId: "ent-1",
+        sessionId: "sess-1",
+        tenantId: null,
+      });
+
+      const client = new AtomClient({
+        baseUrl: "https://atom.example.test",
+        tokenStore: store,
+        fetch: fetchMock,
+      });
+
+      const res = await client.graphql({
+        query: op.query,
+        ...(op.idempotent !== undefined ? { idempotent: op.idempotent } : {}),
+      });
+      expect(res).toEqual(op.expected);
+      expect(opCount).toBe(2);
+      expect(refreshCount).toBe(1);
+    }
+  });
 });

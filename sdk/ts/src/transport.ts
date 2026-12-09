@@ -316,6 +316,30 @@ interface ResolvedRetryPolicy {
   maxRetryAfterSeconds: number;
 }
 
+function isPreExecutionAuthError<TData>(
+  parsed: GraphqlRawResult<TData>,
+  status: number,
+): boolean {
+  if (status !== 200 && status !== 401) {
+    return false;
+  }
+  if (parsed.data !== null) {
+    return false;
+  }
+  const hasAuthError = parsed.errors.some(
+    (entry) => entry.extensions?.code === "UNAUTHENTICATED",
+  );
+  if (!hasAuthError) {
+    return false;
+  }
+  const hasResolverSite = parsed.errors.some(
+    (entry) =>
+      (Array.isArray(entry.path) && entry.path.length > 0) ||
+      (Array.isArray(entry.locations) && entry.locations.length > 0),
+  );
+  return !hasResolverSite;
+}
+
 export class Transport {
   readonly baseUrl: string;
   readonly authMode: AuthMode;
@@ -691,9 +715,12 @@ export class Transport {
           const hasAuthError = parsed.errors.some(
             (entry) => entry.extensions?.code === "UNAUTHENTICATED",
           );
+          const canReplayAuthError =
+            isIdempotent || isPreExecutionAuthError(parsed, response.status);
 
           if (
             hasAuthError &&
+            canReplayAuthError &&
             !authRetried &&
             this.canAutoRefresh(request.skipAuth, request.skipAutoRefresh)
           ) {

@@ -1050,11 +1050,25 @@ fn validate_snapshot_paths(src: &Path, dest: &Path) -> anyhow::Result<()> {
             src.display()
         );
     }
+    if src_canon.starts_with(&dest_canon) {
+        anyhow::bail!(
+            "snapshot destination {} cannot contain source directory {}",
+            dest.display(),
+            src.display()
+        );
+    }
     let stage = append_path_suffix(dest, &format!(".tmp.{}", Uuid::new_v4()));
     let stage_canon = resolve_snapshot_path(&stage)?;
     if stage_canon == src_canon || stage_canon.starts_with(&src_canon) {
         anyhow::bail!(
             "snapshot staging directory {} cannot be inside source directory {}",
+            stage.display(),
+            src.display()
+        );
+    }
+    if src_canon.starts_with(&stage_canon) {
+        anyhow::bail!(
+            "snapshot staging directory {} cannot contain source directory {}",
             stage.display(),
             src.display()
         );
@@ -1073,6 +1087,13 @@ fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
     if stage_canon == src_canon || stage_canon.starts_with(&src_canon) {
         anyhow::bail!(
             "snapshot staging directory {} cannot be inside source directory {}",
+            stage.display(),
+            src.display()
+        );
+    }
+    if src_canon.starts_with(&stage_canon) {
+        anyhow::bail!(
+            "snapshot staging directory {} cannot contain source directory {}",
             stage.display(),
             src.display()
         );
@@ -1107,10 +1128,14 @@ fn copy_dir_recursive(
         let file_type = entry.file_type()?;
         let src_path = entry.path();
         if src_path == dest_root
+            || src_path.starts_with(dest_root)
             || (file_type.is_dir()
                 && matches!(
                     std::fs::canonicalize(&src_path),
-                    Ok(canon) if canon == dest_root || dest_root.starts_with(&canon)
+                    Ok(canon)
+                        if canon == dest_root
+                            || dest_root.starts_with(&canon)
+                            || canon.starts_with(dest_root)
                 ))
         {
             anyhow::bail!(
@@ -1673,5 +1698,153 @@ mod tests {
             b"blob-payload"
         );
         assert!(!lock_path.exists());
+    }
+
+    #[test]
+    fn copy_dir_snapshot_rejects_ancestor_destinations() {
+        let dir = std::env::temp_dir().join(format!(
+            "atom-snapshot-ancestor-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let blobs_ancestor = dir.join("snapshot.db.blobs");
+        let live_src = blobs_ancestor.join("live");
+        std::fs::create_dir_all(live_src.join("nested")).unwrap();
+        std::fs::write(live_src.join("nested").join("blob.bin"), b"live-blob").unwrap();
+
+        let err_parent = copy_dir_snapshot(&live_src, &blobs_ancestor).unwrap_err();
+        assert!(
+            err_parent
+                .to_string()
+                .contains("cannot contain source directory"),
+            "unexpected err_parent: {err_parent}"
+        );
+
+        let err_grandparent = copy_dir_snapshot(&live_src, &dir).unwrap_err();
+        assert!(
+            err_grandparent
+                .to_string()
+                .contains("cannot contain source directory"),
+            "unexpected err_grandparent: {err_grandparent}"
+        );
+
+        let traversal_ancestor = blobs_ancestor.join("other").join("..");
+        let err_traversal = copy_dir_snapshot(&live_src, &traversal_ancestor).unwrap_err();
+        assert!(
+            err_traversal
+                .to_string()
+                .contains("cannot contain source directory"),
+            "unexpected err_traversal: {err_traversal}"
+        );
+
+        let ancestor_entries: Vec<String> = std::fs::read_dir(&blobs_ancestor)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(ancestor_entries, vec!["live".to_string()]);
+        assert_eq!(
+            std::fs::read(live_src.join("nested").join("blob.bin")).unwrap(),
+            b"live-blob"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn run_sqlite_backup_rejects_ancestor_blob_snapshot_destination() {
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "atom-backup-ancestor-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let _guard = TempDirGuard(dir.clone());
+        let db_path = dir.join("app.db");
+        let blobs_ancestor = dir.join("snapshot.db.blobs");
+        let live_src = blobs_ancestor.join("live");
+        std::fs::create_dir_all(live_src.join("nested")).unwrap();
+        std::fs::write(live_src.join("nested").join("blob.bin"), b"live-payload").unwrap();
+
+        let database_url = format!("sqlite://{}", db_path.display());
+        let db_pool = config::DbPoolConfig::default();
+        let db = db::Database::connect_with_options(
+            &database_url,
+            &db_pool,
+            "test-migrate",
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        db.run_migrations().await.unwrap();
+        db.close().await;
+        drop(db);
+
+        let lock_path = db_path.with_file_name("app.db.atom-lock");
+        assert!(!lock_path.exists());
+
+        // 1. --blobs-dir <dir>/snapshot.db.blobs/live --out <dir>/snapshot.db
+        let out_path = dir.join("snapshot.db");
+        let err = run_sqlite_backup(
+            &database_url,
+            &db_pool,
+            &out_path,
+            Some(&live_src),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("cannot contain source directory"),
+            "unexpected err: {err}"
+        );
+        assert!(!out_path.exists());
+        assert!(!dir.join("snapshot.db.manifest.json").exists());
+        assert!(!lock_path.exists());
+
+        let ancestor_entries: Vec<String> = std::fs::read_dir(&blobs_ancestor)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(ancestor_entries, vec!["live".to_string()]);
+        assert_eq!(
+            std::fs::read(live_src.join("nested").join("blob.bin")).unwrap(),
+            b"live-payload"
+        );
+
+        // 2. --blobs-dir <dir>/snapshot.db/live --out <dir>/snapshot.db
+        let out_as_ancestor_live = out_path.join("live");
+        std::fs::create_dir_all(out_as_ancestor_live.join("nested")).unwrap();
+        std::fs::write(
+            out_as_ancestor_live.join("nested").join("blob.bin"),
+            b"live-out-payload",
+        )
+        .unwrap();
+        let err2 = run_sqlite_backup(
+            &database_url,
+            &db_pool,
+            &out_path,
+            Some(&out_as_ancestor_live),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err2.to_string().contains("cannot contain source directory"),
+            "unexpected err2: {err2}"
+        );
+        assert!(!lock_path.exists());
+        let out_entries: Vec<String> = std::fs::read_dir(&out_path)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(out_entries, vec!["live".to_string()]);
+        assert_eq!(
+            std::fs::read(out_as_ancestor_live.join("nested").join("blob.bin")).unwrap(),
+            b"live-out-payload"
+        );
     }
 }
