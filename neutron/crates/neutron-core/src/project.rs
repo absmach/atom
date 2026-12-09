@@ -181,7 +181,7 @@ mod runtime_tests {
 
     #[test]
     fn neutron_toml_picks_the_runtime() {
-        let schema = ("schema/app.cedarschema", "@tenant entity Shop { name: String, member: Role };");
+        let schema = ("schema/app.cedarschema", "@tenant entity Shop { name: String, admin: Role, member: Role };");
         let atom = project(&[schema, ("neutron.toml", "runtime = \"atom\"\n")]);
         assert_eq!(atom.runtime, Runtime::Atom);
         let kinds: Vec<String> = atom.schema.unwrap().principal_kinds().iter().map(|k| k.as_str().to_string()).collect();

@@ -210,7 +210,7 @@ mod tests {
         std::fs::write(dir.join("neutron.toml"), "runtime = \"atom\"\n").unwrap();
         std::fs::write(
             dir.join("schema/app.cedarschema"),
-            format!("@tenant entity Shop {{ name: String, member: Role }};\n{extra}"),
+            format!("@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{extra}"),
         )
         .unwrap();
         neutron_core::project::load(dir).unwrap().schema.unwrap()

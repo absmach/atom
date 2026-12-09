@@ -1228,7 +1228,7 @@ mod tests {
         let c = compile_for(
             &[Source {
                 name: "app.cedarschema".into(),
-                text: "@tenant entity Shop { name: String, member: Role };\nentity Fleet in [Shop] { shop: Shop };\nentity Device in [Fleet] { fleet?: Fleet };".into(),
+                text: "@tenant entity Shop { name: String, admin: Role, member: Role };\nentity Fleet in [Shop] { shop: Shop };\nentity Device in [Fleet] { fleet?: Fleet };".into(),
             }],
             crate::Runtime::Atom,
         );

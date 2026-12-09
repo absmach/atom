@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn migrations_are_behind_until_they_give_the_model() {
         let compile = |extra: &str| {
-            let schema = format!("@tenant entity Shop {{ name: String, member: Role }};\n{extra}");
+            let schema = format!("@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{extra}");
             let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: schema }];
             let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
             c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))

@@ -716,12 +716,17 @@ SELECT"#,
         assert_eq!(codes(compile(r#"@principal @login("pasword") entity Sensor { serial: String };"#)), ["N0172"]);
         // Neutron's `User` is not a caller on Atom.
         assert_eq!(codes(compile(r#"entity User { email: String };"#)), ["N0174"]);
+        assert_eq!(
+            codes(compile("@tenant entity Shop { name: String, owner: Role };")),
+            ["N0175"],
+            "Atom's tenant administrators need an admin role"
+        );
         // A tenant may hold what the app needs; Atom adds its alias and status.
-        assert!(compile(r#"@tenant entity Shop { name: String, plan: String, owner: Role };"#).is_empty());
+        assert!(compile(r#"@tenant entity Shop { name: String, plan: String, admin: Role };"#).is_empty());
         // `Service` is the app's to use; Atom's services are `ServiceAccount`s.
         assert!(compile(r#"@indexes("name") entity Service { name: String };"#).is_empty());
         // Atom names its tenants, whether the app's tenant says so or not.
-        let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: "@tenant entity Shop { member: Role };".into() }];
+        let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: "@tenant entity Shop { admin: Role };".into() }];
         let s = crate::schema::compile_for(&sources, crate::Runtime::Atom).schema.unwrap();
         assert!(s.models["Shop"].fields["name"].implicit);
     }
