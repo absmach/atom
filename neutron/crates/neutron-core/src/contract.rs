@@ -762,8 +762,8 @@ SELECT"#,
         );
         // What it does not name, nothing passes.
         let del = Target::Action(Action::Delete);
-        assert!(check_target_plan(&s, "Project", &id, &del, &reader, d).unwrap().sql.ends_with("AND (1 = 0)"));
-        assert!(crate::write::delete_plan(&s, "Project", &id, &reader, d).unwrap().sql.contains("AND (1 = 0)"));
+        assert!(check_target_plan(&s, "Project", &id, &del, &reader, d).unwrap().sql.contains("((1 = 0) AND ("));
+        assert!(crate::write::delete_plan(&s, "Project", &id, &reader, d).unwrap().sql.contains("((1 = 0) AND ("));
         let mut writer = ctx(true);
         writer.scopes = Some([Scope { model: "Project".into(), action: Action::Update }].into());
         assert!(list_plan(&s, &list, &writer, d).unwrap().sql.ends_with("scoped WHERE 1 = 0"));
