@@ -166,28 +166,31 @@ pub fn load_for(
 mod runtime_tests {
     use super::*;
 
-    fn project(files: &[(&str, &str)]) -> PathBuf {
+    /// Loads a throwaway project made of the given files.
+    fn project(files: &[(&str, &str)]) -> Project {
         let dir = std::env::temp_dir().join(format!("neutron-runtime-{}-{}", std::process::id(), files.len()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("schema")).unwrap();
         for (name, text) in files {
             std::fs::write(dir.join(name), text).unwrap();
         }
-        dir
+        let p = load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        p
     }
 
     #[test]
     fn neutron_toml_picks_the_runtime() {
         let schema = ("schema/app.cedarschema", "@tenant entity Shop { name: String, member: Role };");
-        let atom = load(&project(&[schema, ("neutron.toml", "runtime = \"atom\"\n")])).unwrap();
+        let atom = project(&[schema, ("neutron.toml", "runtime = \"atom\"\n")]);
         assert_eq!(atom.runtime, Runtime::Atom);
         let kinds: Vec<String> = atom.schema.unwrap().principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
         assert_eq!(kinds, ["application", "device", "human", "service", "workload"], "Atom's callers");
 
-        let plain = load(&project(&[schema])).unwrap();
+        let plain = project(&[schema]);
         assert_eq!(plain.runtime, Runtime::Neutron);
 
-        let bad = load(&project(&[schema, ("neutron.toml", "runtime = \"mars\"\n"), ("x", "")])).unwrap();
+        let bad = project(&[schema, ("neutron.toml", "runtime = \"mars\"\n"), ("x", "")]);
         assert_eq!(bad.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(), ["N0004"]);
     }
 }

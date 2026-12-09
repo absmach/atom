@@ -205,6 +205,7 @@ mod tests {
         let s = project(&dir, "@principal entity Sensor in [Shop] { serial: String };\n");
         let second = load(&dir, &s, Dialect::Postgres).unwrap().write(&dir, &s, "sensors").unwrap().unwrap();
         let text = std::fs::read_to_string(dir.join(second)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
         let drop = text.find("DROP VIEW IF EXISTS \"principal_info\"").expect("dropped first");
         let table = text.find("CREATE TABLE \"sensor\"").expect("the new table");
         let view = text.find("CREATE VIEW \"principal_info\"").expect("made again");

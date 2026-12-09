@@ -263,6 +263,7 @@ mod tests {
         let s = schema();
         let dir = project("clean", &[("0001_init.sql", sql::ddl(&s, Dialect::Sqlite))]);
         let r = check(&dir, &s, Dialect::Sqlite).unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(r.findings.is_empty(), "{:#?}", r.findings);
     }
 
@@ -281,6 +282,7 @@ mod tests {
         let bad = format!("DROP TABLE task;\nCREATE TABLE \"task\"{loose});");
         let dir = project("edits", &[("0001_init.sql", init), ("0002_fine.sql", fine.into()), ("0003_bad.sql", bad)]);
         let r = check(&dir, &s, Dialect::Sqlite).unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
         let got: Vec<(&str, Option<&str>, Option<&str>)> = r.findings.iter().map(|f| (f.code, f.column.as_deref(), f.file.as_deref())).collect();
         assert!(got.contains(&("D0104", Some("title"), Some("0003_bad.sql"))), "{got:?}");
         assert!(got.contains(&("D0107", Some("code"), Some("0003_bad.sql"))), "{got:?}");
@@ -295,6 +297,7 @@ mod tests {
         let without = init.split("CREATE TABLE \"task\"").next().unwrap().to_string();
         let dir = project("pending", &[("0001_init.sql", without)]);
         let r = check(&dir, &s, Dialect::Sqlite).unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
         let task = r.findings.iter().find(|f| f.code == "D0101" && f.table == "task").unwrap();
         assert_eq!(task.file, None, "not migrated yet, rather than undone");
     }
