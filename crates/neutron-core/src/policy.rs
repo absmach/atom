@@ -60,6 +60,8 @@ impl FieldAction {
 pub enum Target {
     Action(Action),
     Field(String, FieldAction),
+    /// An action of the app's own, declared in its schema: `publish`.
+    Custom(String),
 }
 
 impl fmt::Display for Target {
@@ -67,6 +69,7 @@ impl fmt::Display for Target {
         match self {
             Target::Action(a) => write!(f, "{}", a.as_str()),
             Target::Field(name, fa) => write!(f, "{} .{name}", fa.as_action().as_str()),
+            Target::Custom(name) => write!(f, "{name}"),
         }
     }
 }
@@ -117,6 +120,8 @@ pub struct Rule {
 pub struct Access {
     pub actions: BTreeMap<Action, Rule>,
     pub fields: BTreeMap<String, BTreeMap<FieldAction, Rule>>,
+    /// Rules of the app's own actions, by name.
+    pub custom: BTreeMap<String, Rule>,
 }
 
 impl Access {
@@ -128,8 +133,21 @@ impl Access {
         self.fields.get(f)?.get(&fa)
     }
 
+    pub fn custom(&self, name: &str) -> Option<&Rule> {
+        self.custom.get(name)
+    }
+
+    /// The target's own rule (a field's, without its record action's).
+    pub fn rule(&self, t: &Target) -> Option<&Rule> {
+        match t {
+            Target::Action(a) => self.action(*a),
+            Target::Field(f, fa) => self.field(f, *fa),
+            Target::Custom(n) => self.custom(n),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.actions.is_empty() && self.fields.is_empty()
+        self.actions.is_empty() && self.fields.is_empty() && self.custom.is_empty()
     }
 }
 

@@ -58,6 +58,11 @@ fn atom_now(d: Dialect) -> &'static str {
     }
 }
 
+/// SQLite's expression for a new random UUID, as Atom's ids are made.
+pub fn sqlite_uuid() -> &'static str {
+    SQLITE_UUID_V4
+}
+
 /// The column type of ids and of references to them.
 fn id_type(schema: &Schema, d: Dialect) -> &'static str {
     match (schema.runtime, d) {
@@ -338,9 +343,11 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     _ => None,
                 };
                 // On Atom a tenant takes what it holds with it when it is
-                // purged; a custom role always takes its bundle and grants.
+                // purged; a custom role always takes its bundle and grants;
+                // a join row goes with either of the records it joins.
                 let cascade = if (atom && tm.scope == Scope::TenantRoot)
                     || target == crate::schema::GRANT_ROLE
+                    || m.join
                 {
                     " ON DELETE CASCADE"
                 } else {
@@ -473,6 +480,57 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         })
         .collect();
     indexes.extend(live_unique);
+    // What finding records by their parents, their tenant, or the owners of
+    // a set member needs, unless a declared index already leads with it.
+    let leads = |col: &str, ixs: &[(String, String)]| {
+        // `ON table (col`: the first column, not one inside an expression.
+        let lead = format!(" ({}", ident(col));
+        ixs.iter().any(|(_, sql)| sql.contains(&lead))
+    };
+    let mut auto: Vec<(String, Vec<String>)> = m
+        .parents
+        .iter()
+        .filter(|f| matches!(m.fields[*f].ty, FieldType::Ref { .. }))
+        .map(|f| {
+            (
+                format!("{}_{}_parent", m.table, m.fields[f].column),
+                vec![m.fields[f].column.clone()],
+            )
+        })
+        .collect();
+    if let Scope::Tenant { field } = &m.scope {
+        if m.fields[field].optional {
+            let c = m.fields[field].column.clone();
+            auto.push((format!("{}_{c}_list", m.table), vec![c, "id".into()]));
+        }
+    }
+    if m.join {
+        // The member: the join's last reference (the tenant and the owner
+        // come first).
+        if let Some(f) = m.fields.values().last() {
+            auto.push((
+                format!("{}_{}_owners", m.table, f.column),
+                vec![f.column.clone()],
+            ));
+        }
+    }
+    for (name, cols) in auto {
+        if !leads(&cols[0], &indexes) {
+            let list = cols
+                .iter()
+                .map(|c| if c == "id" { c.clone() } else { ident(c) })
+                .collect::<Vec<_>>()
+                .join(", ");
+            indexes.push((
+                name.clone(),
+                format!(
+                    "CREATE INDEX {} ON {} ({list});",
+                    ident(&name),
+                    ident(&m.table)
+                ),
+            ));
+        }
+    }
     // A grant gives one template or one role, to one caller or one group.
     if m.name == crate::schema::GRANT {
         cons.push(r#"CHECK (("grant" IS NULL) <> ("role_id" IS NULL))"#.into());
@@ -540,6 +598,7 @@ pub fn filter_on(
     }
     let rules = match target {
         Target::Action(a) => vec![m.access.action(*a)],
+        Target::Custom(n) => vec![m.access.custom(n)],
         Target::Field(f, fa) => vec![m.access.action(fa.as_action()), m.access.field(f, *fa)],
     };
     for (i, r) in rules.into_iter().enumerate() {
@@ -832,13 +891,27 @@ impl Lower<'_> {
 
     /// Value of a field path from alias `t`: scalar subqueries for each
     /// reference followed.
-    /// A live grant of `grant` to the caller (or a group the caller is in),
+    /// A live grant of `grants` to the caller (or a group the caller is in),
     /// in the record's tenant, on the record or on anything it is in (up to
     /// four levels of parents held by references, one held by a set).
+    ///
+    /// The grants of each kind of target are looked up once, apart from the
+    /// record (`ANY(ARRAY(...))` on Postgres, `IN (...)` on SQLite), so each
+    /// way to the record is an index lookup rather than a lookup per row.
     fn granted(&mut self, grants: &[&str], m: &Model, t: &str) -> String {
         let schema = self.schema;
-        // What a grant may point at, each as a test on its id.
-        let mut on = vec![(m.name.clone(), format!("= {t}.id"))];
+        // What a grant may point at: the record, a parent held by a
+        // reference (an id), or a parent held by a set (a join table).
+        enum Way {
+            Id(String),
+            Set {
+                join: String,
+                own: String,
+                other: String,
+                owner: String,
+            },
+        }
+        let mut on: Vec<(String, Way)> = vec![(m.name.clone(), Way::Id(format!("{t}.id")))];
         let mut stack: Vec<(&Model, Vec<String>)> = vec![(m, Vec::new())];
         while let Some((cur, path)) = stack.pop() {
             if path.len() >= 4 {
@@ -853,10 +926,15 @@ impl Lower<'_> {
                     {
                         let mut p = path.clone();
                         p.push(f.to_string());
-                        on.push((target.clone(), format!("= {}", self.path(m, t, &p).v)));
+                        on.push((target.clone(), Way::Id(self.path(m, t, &p).v)));
                         stack.push((&schema.models[target], p));
                     }
-                    FieldType::Many { target, .. } => {
+                    FieldType::Many {
+                        target,
+                        through,
+                        self_column,
+                        target_column,
+                    } => {
                         let owner = if path.is_empty() {
                             format!("{t}.id")
                         } else {
@@ -864,39 +942,22 @@ impl Lower<'_> {
                         };
                         on.push((
                             target.clone(),
-                            format!("IN ({})", self.members(cur, f, &owner)),
+                            Way::Set {
+                                join: ident(&schema.models[through].table),
+                                own: ident(self_column),
+                                other: ident(target_column),
+                                owner,
+                            },
                         ));
                     }
                     _ => {}
                 }
             }
         }
-        let g = self.alias();
-        let tenant = match (&schema.tenant, &m.scope) {
-            (Some(_), Scope::TenantRoot) => Some(format!("{t}.id")),
-            (Some(tn), _) => on
-                .iter()
-                .find(|(model, _)| model == tn)
-                .map(|(_, v)| v.trim_start_matches("= ").to_string()),
-            _ => None,
-        };
-        let tenant = tenant
-            .map(|v| format!(" AND {g}.\"tenant_id\" = {v}"))
-            .unwrap_or_default();
-        let targets: Vec<String> = on
-            .iter()
-            .map(|(model, test)| {
-                format!(
-                    "({g}.\"resource_type\" = {} AND {g}.\"resource_id\" {test})",
-                    text(model)
-                )
-            })
-            .collect();
         // To the caller, or to a group the caller is in.
         let gm = &schema.models[crate::schema::GRANT];
-        let mut who = vec![format!(
-            "({g}.\"principal_id\" = :caller AND {g}.\"principal_kind\" = :caller_kind)"
-        )];
+        let mut who =
+            vec!["(principal_id = :caller AND principal_kind = :caller_kind)".to_string()];
         if gm.fields.contains_key("group_type") {
             for c in schema.models.values().filter(|c| c.principal.is_some()) {
                 let kind = text(c.principal.as_ref().map_or("", |k| k.as_str()));
@@ -919,29 +980,64 @@ impl Lower<'_> {
                         _ => continue,
                     };
                     who.push(format!(
-                        "(:caller_kind = {kind} AND {g}.\"group_type\" = {} AND {g}.\"group_id\" {test})",
+                        "(:caller_kind = {kind} AND group_type = {} AND group_id {test})",
                         text(target)
                     ));
                 }
             }
         }
         // The template by name, or a custom role that bundles it.
-        let r = self.alias();
         let names = grants
             .iter()
             .map(|g| text(g))
             .collect::<Vec<_>>()
             .join(", ");
+        let r = self.alias();
         let gives = format!(
-            "({g}.\"grant\" IN ({names}) OR {g}.\"role_id\" IN (SELECT {r}.\"role_id\" FROM {} {r} WHERE {r}.\"grant\" IN ({names})))",
+            "(\"grant\" IN ({names}) OR role_id IN (SELECT {r}.role_id FROM {} {r} WHERE {r}.\"grant\" IN ({names})))",
             ident(&schema.models[crate::schema::GRANT_ROLE_TEMPLATE].table),
         );
-        format!(
-            "EXISTS (SELECT 1 FROM {} {g} WHERE {gives} AND ({}) AND ({g}.\"expires_at\" IS NULL OR {g}.\"expires_at\" > :now){tenant} AND ({}))",
-            ident(&gm.table),
-            who.join(" OR "),
-            targets.join(" OR ")
-        )
+        // Inside a tenant the record's tenant is the request's (its guard says
+        // so), which keeps the lookup apart from the record.
+        let tenant = match (&schema.tenant, &m.scope) {
+            (Some(_), Scope::TenantRoot | Scope::Tenant { .. }) => " AND tenant_id = :tenant",
+            _ => "",
+        };
+        let ids = |me: &mut Self, model: &str| {
+            let g = me.alias();
+            let sub = format!(
+                "SELECT {g}.resource_id FROM {} {g} WHERE {g}.resource_type = {} AND {gives} AND ({who}) AND ({g}.expires_at IS NULL OR {g}.expires_at > :now){tenant}",
+                ident(&gm.table),
+                text(model),
+                who = who.join(" OR "),
+            );
+            match me.d {
+                Dialect::Postgres => format!("= ANY(ARRAY({sub}))"),
+                Dialect::Sqlite => format!("IN ({sub})"),
+            }
+        };
+        let mut ways = Vec::new();
+        for (model, way) in &on {
+            let test = ids(self, model);
+            ways.push(match way {
+                Way::Id(expr) => format!("{expr} {test}"),
+                Way::Set {
+                    join,
+                    own,
+                    other,
+                    owner,
+                } => {
+                    let a = self.alias();
+                    let inner =
+                        format!("SELECT {a}.{own} FROM {join} {a} WHERE {a}.{other} {test}");
+                    match self.d {
+                        Dialect::Postgres => format!("{owner} = ANY(ARRAY({inner}))"),
+                        Dialect::Sqlite => format!("{owner} IN ({inner})"),
+                    }
+                }
+            });
+        }
+        format!("({})", ways.join(" OR "))
     }
 
     /// The ids in set field `f` of the `m` record whose id is `owner`.

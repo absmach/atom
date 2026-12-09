@@ -226,6 +226,10 @@
         [
           "human_external_id_live",
           "CREATE UNIQUE INDEX \"human_external_id_live\" ON \"human\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "human_tenant_id_list",
+          "CREATE INDEX \"human_tenant_id_list\" ON \"human\" (\"tenant_id\", id);"
         ]
       ]
     },
@@ -290,6 +294,10 @@
         [
           "device_external_id_live",
           "CREATE UNIQUE INDEX \"device_external_id_live\" ON \"device\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "device_tenant_id_list",
+          "CREATE INDEX \"device_tenant_id_list\" ON \"device\" (\"tenant_id\", id);"
         ]
       ]
     },
@@ -354,6 +362,10 @@
         [
           "service_account_external_id_live",
           "CREATE UNIQUE INDEX \"service_account_external_id_live\" ON \"service_account\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "service_account_tenant_id_list",
+          "CREATE INDEX \"service_account_tenant_id_list\" ON \"service_account\" (\"tenant_id\", id);"
         ]
       ]
     },
@@ -399,7 +411,7 @@
     }
   ],
   "files": {
-    "0001_init.sql": "2ee564029bb5150c"
+    "0001_init.sql": "a24d2daf215a681e"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t;\n"
 }

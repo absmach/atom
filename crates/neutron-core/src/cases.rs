@@ -18,6 +18,9 @@ pub struct Case {
     pub id: i64,
     pub action: Action,
     pub field: Option<String>,
+    /// An action of the app's own (`publish`), in place of `action`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom: Option<String>,
     pub expect: bool,
     pub why: Option<String>,
 }
@@ -174,9 +177,19 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
     {
         let path = format!("case[{i}]");
         let get = |k: &str| c.get(k);
-        let action = get("action")
-            .and_then(Value::as_str)
-            .and_then(Action::parse);
+        let named = get("action").and_then(Value::as_str);
+        // One of the model's own actions, or a record action.
+        let custom = named.filter(|a| {
+            get("model")
+                .and_then(Value::as_str)
+                .and_then(|m| schema.models.get(m))
+                .is_some_and(|m| m.actions.iter().any(|x| x == *a))
+        });
+        let action = if custom.is_some() {
+            Some(Action::Read)
+        } else {
+            named.and_then(Action::parse)
+        };
         let (Some(caller), Some(model), Some(id), Some(action), Some(expect)) = (
             get("caller").and_then(Value::as_str),
             get("model").and_then(Value::as_str),
@@ -206,6 +219,7 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
             id,
             action,
             field: get("field").and_then(Value::as_str).map(str::to_string),
+            custom: custom.map(str::to_string),
             expect,
             why: get("why").and_then(Value::as_str).map(str::to_string),
         });
@@ -289,6 +303,9 @@ pub fn request(
 
 /// What a case asks about.
 pub fn target(c: &Case) -> Target {
+    if let Some(n) = &c.custom {
+        return Target::Custom(n.clone());
+    }
     match (&c.field, c.action) {
         (Some(f), Action::Read) => Target::Field(f.clone(), FieldAction::Read),
         (Some(f), _) => Target::Field(f.clone(), FieldAction::Update),
@@ -315,11 +332,7 @@ pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
                     now: suite.now,
                 });
             let ev = Evaluator::new(schema, &suite.world, &req);
-            let decision = match (&c.field, c.action) {
-                (Some(f), Action::Read) => ev.decide_field(&c.model, f, FieldAction::Read, c.id),
-                (Some(f), _) => ev.decide_field(&c.model, f, FieldAction::Update, c.id),
-                (None, a) => ev.decide(&c.model, a, c.id),
-            };
+            let decision = ev.decide_target(&c.model, &target(c), c.id);
             let ent = Ent {
                 model: c.model.clone(),
                 id: c.id,

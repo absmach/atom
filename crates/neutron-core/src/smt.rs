@@ -798,6 +798,7 @@ impl Encoder {
         let m: &Model = &schema.models[&root.model];
         let (rule, base) = match target {
             Target::Action(a) => (m.access.action(*a), None),
+            Target::Custom(n) => (m.access.custom(n), None),
             Target::Field(f, fa) => (m.access.field(f, *fa), Some(Target::Action(fa.as_action()))),
         };
         let rule = rule.cloned();
@@ -812,10 +813,10 @@ impl Encoder {
                 None => "false".into(),
             };
             parts.push(ok);
+            // A field with rules of its own needs one of them to allow it, as
+            // the evaluator, the SQL and Cedar decide: a deny alone locks it.
             if let Some(r) = rule {
-                if r.allow.is_some() {
-                    parts.push(self.rule(schema, root, &r, ns));
-                }
+                parts.push(self.rule(schema, root, &r, ns));
             }
         } else {
             parts.push(match rule {
@@ -1228,5 +1229,6 @@ pub fn target_label(t: &Target) -> String {
         Target::Action(a) => a.as_str().to_string(),
         Target::Field(f, FieldAction::Read) => format!("read .{f}"),
         Target::Field(f, FieldAction::Update) => format!("update .{f}"),
+        Target::Custom(n) => n.clone(),
     }
 }

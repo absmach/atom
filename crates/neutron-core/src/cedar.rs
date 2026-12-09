@@ -154,6 +154,19 @@ pub fn schema_text(schema: &Schema, raw: &[(String, RawRule)]) -> String {
         "action \"read\", \"create\", \"update\", \"delete\" appliesTo {{\n  principal: [{ps}],\n  resource: [{}],\n  {ctx}\n}};\n",
         all.join(", ")
     ));
+    // The app's own actions, on the models that declare them.
+    let mut custom: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for m in schema.models.values() {
+        for a in &m.actions {
+            custom.entry(a).or_default().push(&m.name);
+        }
+    }
+    for (action, ms) in custom {
+        s.push_str(&format!(
+            "action \"{action}\" appliesTo {{\n  principal: [{ps}],\n  resource: [{}],\n  {ctx}\n}};\n",
+            ms.join(", ")
+        ));
+    }
     for (action, models) in field_actions(raw) {
         let ms: Vec<&str> = models
             .iter()
@@ -337,6 +350,7 @@ pub(crate) fn compile_rules(schema: &mut Schema) -> Vec<Diagnostic> {
             let src = pred.to_string();
             let rule: &mut Rule = match &target {
                 Target::Action(a) => acc.actions.entry(*a).or_default(),
+                Target::Custom(n) => acc.custom.entry(n.clone()).or_default(),
                 Target::Field(f, fa) => acc
                     .fields
                     .entry(f.clone())
@@ -469,6 +483,7 @@ fn targets(schema: &Schema, model: &str, action: &Value) -> Result<Vec<Target>, 
     };
     ids.into_iter()
         .map(|id| match id.split_once('.') {
+            None if schema.models[model].actions.iter().any(|a| a == id) => Ok(Target::Custom(id.to_string())),
             None => Action::parse(id)
                 .map(Target::Action)
                 .ok_or_else(|| (format!("unknown action `{id}`"), Some("actions are read, create, update and delete, or read.<field> and update.<field>".into()))),
@@ -568,11 +583,15 @@ pub(crate) fn property(
     // Validate on the record action: a field action exists in the schema
     // only when a policy uses it.
     let base = match &target {
-        Target::Action(a) => *a,
-        Target::Field(_, fa) => fa.as_action(),
+        Target::Action(a) => Some(*a),
+        Target::Field(_, fa) => Some(fa.as_action()),
+        Target::Custom(_) => None,
     };
     let mut check = j.clone();
-    check["action"] = json!({ "op": "==", "entity": { "type": "Action", "id": base.as_str() } });
+    if let Some(base) = base {
+        check["action"] =
+            json!({ "op": "==", "entity": { "type": "Action", "id": base.as_str() } });
+    }
     check["annotations"] = json!({});
     let check = cp::Policy::from_json(Some(cp::PolicyId::new("property")), check)
         .map_err(|e| Diagnostic::new("N0211", format!("Cedar: {e}")))?;
@@ -1026,6 +1045,7 @@ impl Engine {
         let action = match target {
             Target::Action(a) => a.as_str().to_string(),
             Target::Field(f, fa) => field_action(f, *fa),
+            Target::Custom(n) => n.clone(),
         };
         let result = (|| -> Result<CedarDecision, String> {
             let entities = cp::Entities::from_json_value(entities_json(schema, world, req), None)

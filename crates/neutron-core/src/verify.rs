@@ -149,10 +149,7 @@ impl<'a> Verifier<'a> {
                 continue;
             }
             let ev = Evaluator::new(schema, world, req);
-            let decision = match &c.target {
-                Target::Action(a) => ev.decide(&rec.model, *a, rec.id),
-                Target::Field(f, fa) => ev.decide_field(&rec.model, f, *fa, rec.id),
-            };
+            let decision = ev.decide_target(&rec.model, &c.target, rec.id);
             let cedar = Engine::new(schema)
                 .ok()
                 .map(|e| e.decide(schema, world, req, rec, &c.target));
@@ -237,6 +234,10 @@ impl<'a> Verifier<'a> {
         let mut any = Vec::new();
         for a in Self::actions(m) {
             any.push(enc.allowed(self.schema, &r, &Target::Action(a), Roles::Held));
+        }
+        // And the app's own actions: a publish reaches no other tenant either.
+        for n in &m.actions {
+            any.push(enc.allowed(self.schema, &r, &Target::Custom(n.clone()), Roles::Held));
         }
         let inside = enc.guard(self.schema, &r);
         let goal = format!("(and (or false {}) (not {inside}))", any.join(" "));
@@ -391,37 +392,52 @@ impl<'a> Verifier<'a> {
                 targets.push(Target::Field(f.clone(), *fa));
             }
         }
+        for n in &m.actions {
+            targets.push(Target::Custom(n.clone()));
+        }
         for t in targets {
             let label = target_label(&t);
             let mut enc = Encoder::new(self.schema);
             let r = enc.root(&m.name, "r");
             let goal = enc.allowed(self.schema, &r, &t, Roles::Held);
-            out.push(Query {
-                id: format!("builtin.no_dead_rules.{}.{label}", m.name),
-                group: "builtin",
-                property: "no_dead_rules".into(),
-                model: m.name.clone(),
-                title: format!("`{label}` on {} can be granted", m.name),
-                holds_if_unsat: false,
-                pass_msg: "some caller and record satisfy the rule (example attached)".into(),
-                fail_msg: "no caller can ever be granted this: the rule is dead".into(),
-                claims: vec![claim(&label, t.clone(), true)],
-                script: enc.script(&goal),
-                enc,
-                ns: Roles::Held,
-            });
-            let deny = match &t {
-                Target::Action(a) => m.access.action(*a).and_then(|r| r.deny.clone()),
-                Target::Field(f, fa) => m.access.field(f, *fa).and_then(|r| r.deny.clone()),
-            };
+            // A field with only a deny is locked on purpose: that nobody may
+            // write it is the point, not a dead rule.
+            let locked = matches!(&t, Target::Field(..))
+                && m.access.rule(&t).is_some_and(|r| r.allow.is_none());
+            if !locked {
+                out.push(Query {
+                    id: format!("builtin.no_dead_rules.{}.{label}", m.name),
+                    group: "builtin",
+                    property: "no_dead_rules".into(),
+                    model: m.name.clone(),
+                    title: format!("`{label}` on {} can be granted", m.name),
+                    holds_if_unsat: false,
+                    pass_msg: "some caller and record satisfy the rule (example attached)".into(),
+                    fail_msg: "no caller can ever be granted this: the rule is dead".into(),
+                    claims: vec![claim(&label, t.clone(), true)],
+                    script: enc.script(&goal),
+                    enc,
+                    ns: Roles::Held,
+                });
+            }
+            let deny = m.access.rule(&t).and_then(|r| r.deny.clone());
             if let Some(deny) = deny {
                 let mut enc = Encoder::new(self.schema);
                 let r = enc.root(&m.name, "r");
-                let rule = match &t {
-                    Target::Action(a) => m.access.action(*a),
-                    Target::Field(f, fa) => m.access.field(f, *fa),
+                let rule = m.access.rule(&t);
+                // A field with only a deny is locked by it: without the deny
+                // the record action's allow would decide the field.
+                let inherited = match &t {
+                    Target::Field(_, fa) => m
+                        .access
+                        .action(fa.as_action())
+                        .and_then(|r| r.allow.clone()),
+                    _ => None,
                 };
-                let allow = rule.and_then(|r| r.allow.clone()).unwrap_or(Pred::False);
+                let allow = rule
+                    .and_then(|r| r.allow.clone())
+                    .or(inherited)
+                    .unwrap_or(Pred::False);
                 let g = enc.guard(self.schema, &r);
                 let a = enc.pred(self.schema, &r, &allow, Roles::Held);
                 let d = enc.pred(self.schema, &r, &deny, Roles::Held);
@@ -647,10 +663,7 @@ fn claim(label: &str, target: Target, expect: bool) -> Claim {
 }
 
 fn condition(m: &Model, t: &Target, roles: &BTreeSet<String>) -> String {
-    let rule_of = |t: &Target| match t {
-        Target::Action(a) => m.access.action(*a),
-        Target::Field(f, fa) => m.access.field(f, *fa),
-    };
+    let rule_of = |t: &Target| m.access.rule(t);
     let mut parts = Vec::new();
     let mut add = |rule: Option<&policy::Rule>| {
         if let Some(r) = rule {

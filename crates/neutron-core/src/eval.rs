@@ -3,7 +3,7 @@
 //! here, and the SQL sandbox is compared against it.
 
 use crate::policy::Op;
-use crate::policy::{Action, FieldAction, Path, Pred, Rule, Term};
+use crate::policy::{Action, FieldAction, Path, Pred, Rule, Target, Term};
 use crate::schema::{FieldType, Lit, Model, PrincipalKind, Schema, Scope};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -192,6 +192,23 @@ impl<'a> Evaluator<'a> {
             action.as_str().to_string(),
             m.access.action(action),
         )
+    }
+
+    /// Decide any target: a record action, a field action or one of the
+    /// app's own actions.
+    pub fn decide_target(&self, model: &str, target: &Target, id: i64) -> Decision {
+        match target {
+            Target::Action(a) => self.decide(model, *a, id),
+            Target::Field(f, fa) => self.decide_field(model, f, *fa, id),
+            Target::Custom(n) => {
+                let m = &self.schema.models[model];
+                let ent = Ent {
+                    model: model.to_string(),
+                    id,
+                };
+                self.decide_rule(m, &ent, n.clone(), m.access.custom(n))
+            }
+        }
     }
 
     /// Decide reading or updating one field: the action must be allowed and

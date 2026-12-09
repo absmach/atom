@@ -83,6 +83,21 @@ fn review(note: String, sql: String, commented: bool) -> Change {
     }
 }
 
+/// Whether column definition `new` is `old` with its `IN (...)` list of
+/// allowed values grown, and nothing else changed.
+fn widens(old: &str, new: &str) -> bool {
+    fn split(def: &str) -> Option<(String, std::collections::BTreeSet<String>)> {
+        let start = def.find(" IN (")? + 5;
+        let end = start + def[start..].find(')')?;
+        let values = def[start..end].split(", ").map(str::to_string).collect();
+        Some((format!("{}{}", &def[..start], &def[end..]), values))
+    }
+    match (split(old), split(new)) {
+        (Some((rest_o, vo)), Some((rest_n, vn))) => rest_o == rest_n && vo.is_subset(&vn),
+        _ => false,
+    }
+}
+
 /// What turns the `old` tables into the `new` ones.
 /// SQLite's way to change a column: a new table with the new definition,
 /// the rows copied over, the old one dropped and the new one renamed, with
@@ -132,17 +147,30 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
                 (odef != def && odef.replacen(" NOT NULL", "", 1) == *def).then_some(c)
             })
             .collect();
-        // SQLite cannot alter a column: rebuild the table, when relaxing is
-        // all that changed in its columns and constraints.
-        let only_relaxed = !relaxed.is_empty()
+        // Columns whose list of allowed values only grew (a new enum value,
+        // a new grant template): every row still satisfies the new check.
+        let widened: Vec<&String> = t
+            .columns
+            .iter()
+            .filter_map(|(c, def)| {
+                let (_, odef) = o.columns.iter().find(|(oc, _)| oc == c)?;
+                (odef != def && widens(odef, def)).then_some(c)
+            })
+            .collect();
+        // SQLite cannot alter a column: rebuild the table, when relaxing and
+        // widening are all that changed in its columns and constraints.
+        let only_safe = !(relaxed.is_empty() && widened.is_empty())
             && t.columns.len() == o.columns.len()
             && t.columns.iter().all(|(c, def)| {
-                relaxed.contains(&c) || o.columns.iter().any(|(oc, od)| oc == c && od == def)
+                relaxed.contains(&c)
+                    || widened.contains(&c)
+                    || o.columns.iter().any(|(oc, od)| oc == c && od == def)
             })
             && t.constraints == o.constraints;
-        if d == Dialect::Sqlite && only_relaxed {
+        if d == Dialect::Sqlite && only_safe {
+            let cols: Vec<String> = relaxed.iter().chain(&widened).map(|c| ident(c)).collect();
             out.push(review(
-                format!("{name}: {} no longer NOT NULL; SQLite rebuilds the table to change that, keeping every row", relaxed.iter().map(|c| ident(c)).collect::<Vec<_>>().join(", ")),
+                format!("{name}: {} accept more than before; SQLite rebuilds the table to change that, keeping every row", cols.join(", ")),
                 rebuild(t),
                 false,
             ));
@@ -158,6 +186,12 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
                 None => out.push(run(format!("ALTER TABLE {name} ADD COLUMN {def};"))),
                 Some(_) if d == Dialect::Postgres && relaxed.contains(&c) => {
                     out.push(run(format!("ALTER TABLE {name} ALTER COLUMN {} DROP NOT NULL;", ident(c))))
+                }
+                // Postgres names a column's check `<table>_<column>_check`.
+                Some(_) if d == Dialect::Postgres && widened.contains(&c) => {
+                    let check = def.find(" CHECK (").map(|i| &def[i + 1..]).unwrap_or_default();
+                    let con = ident(&format!("{}_{c}_check", t.name));
+                    out.push(run(format!("ALTER TABLE {name} DROP CONSTRAINT IF EXISTS {con}, ADD CONSTRAINT {con} {check};")))
                 }
                 Some((_, odef)) if odef != def => out.push(review(
                     format!("{name}.{c} changed from `{odef}`"),
@@ -311,6 +345,35 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_list_of_allowed_values_that_grows_is_altered_and_one_that_shrinks_is_left_to_a_person() {
+        let col = |vals: &str| {
+            table(
+                "grants",
+                &[
+                    ("id", "id BIGINT PRIMARY KEY"),
+                    (
+                        "grant",
+                        &format!("\"grant\" TEXT CHECK (\"grant\" IN ({vals}))"),
+                    ),
+                ],
+                &[],
+            )
+        };
+        let old = vec![col("'viewer'")];
+        let grown = vec![col("'editor', 'viewer'")];
+        let pg = diff(&old, &grown, Dialect::Postgres);
+        assert_eq!(pg.len(), 1);
+        assert!(!pg[0].commented && pg[0].sql.contains(r#"DROP CONSTRAINT IF EXISTS "grants_grant_check", ADD CONSTRAINT "grants_grant_check" CHECK ("grant" IN ('editor', 'viewer'))"#), "{pg:?}");
+        let lite = diff(&old, &grown, Dialect::Sqlite);
+        assert!(
+            lite.len() == 1 && !lite[0].commented && lite[0].sql.contains("RENAME TO"),
+            "{lite:?}"
+        );
+        let shrunk = diff(&grown, &old, Dialect::Postgres);
+        assert!(shrunk.iter().all(|c| c.commented), "{shrunk:?}");
     }
 
     #[test]

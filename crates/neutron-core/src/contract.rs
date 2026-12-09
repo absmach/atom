@@ -230,6 +230,19 @@ pub fn check_plan(
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
+    check_target_plan(schema, model, id, &Target::Action(action), ctx, d)
+}
+
+/// [`check_plan`] for any target: a record action, a field action, or one
+/// of the app's own actions (`publish`).
+pub fn check_target_plan(
+    schema: &Schema,
+    model: &str,
+    id: &Value,
+    target: &Target,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
     if ctx.scopes.is_some() {
         return Err("plans do not apply token scopes yet".into());
     }
@@ -242,7 +255,7 @@ pub fn check_plan(
     let filter = if !ctx.member && m.scope != crate::schema::Scope::Global {
         "1 = 0".to_string()
     } else {
-        sql::filter(schema, model, &Target::Action(action), Some(&roles), d)
+        sql::filter(schema, model, target, Some(&roles), d)
     };
     let text = format!(
         "SELECT 1 FROM {} t WHERE t.id = :record AND ({filter})",
@@ -283,7 +296,7 @@ pub fn check_plan(
     })
 }
 
-fn missing(name: &str) -> String {
+pub(crate) fn missing(name: &str) -> String {
     format!("the plan needs `:{name}`, and nothing supplies it")
 }
 
@@ -311,7 +324,7 @@ fn query_type(schema: &Schema, q: &ListQuery, name: &str) -> Result<ColumnType, 
 
 /// `sql` with each `:name` replaced by a numbered placeholder, and what to
 /// bind to each. A name used twice shares one placeholder.
-fn bind(
+pub(crate) fn bind(
     sql: &str,
     d: Dialect,
     resolve: impl Fn(&str) -> Result<Bind, String>,
@@ -347,7 +360,7 @@ fn bind(
     Ok((out, binds.into_inner()))
 }
 
-fn column_type(schema: &Schema, c: &list::Column) -> Result<ColumnType, String> {
+pub(crate) fn column_type(schema: &Schema, c: &list::Column) -> Result<ColumnType, String> {
     if c.field == "id" {
         return Ok(ColumnType::Id);
     }

@@ -77,6 +77,7 @@ CREATE TABLE "human" (
 CREATE UNIQUE INDEX "human_name_live" ON "human" ("name", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
 CREATE UNIQUE INDEX "human_alias_live" ON "human" ("alias", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
 CREATE UNIQUE INDEX "human_external_id_live" ON "human" ("external_id", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
+CREATE INDEX "human_tenant_id_list" ON "human" ("tenant_id", id);
 
 CREATE TABLE "device" (
   id BLOB PRIMARY KEY,
@@ -96,6 +97,7 @@ CREATE TABLE "device" (
 CREATE UNIQUE INDEX "device_name_live" ON "device" ("name", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
 CREATE UNIQUE INDEX "device_alias_live" ON "device" ("alias", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
 CREATE UNIQUE INDEX "device_external_id_live" ON "device" ("external_id", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
+CREATE INDEX "device_tenant_id_list" ON "device" ("tenant_id", id);
 
 CREATE TABLE "service_account" (
   id BLOB PRIMARY KEY,
@@ -115,6 +117,7 @@ CREATE TABLE "service_account" (
 CREATE UNIQUE INDEX "service_account_name_live" ON "service_account" ("name", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
 CREATE UNIQUE INDEX "service_account_alias_live" ON "service_account" ("alias", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
 CREATE UNIQUE INDEX "service_account_external_id_live" ON "service_account" ("external_id", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
+CREATE INDEX "service_account_tenant_id_list" ON "service_account" ("tenant_id", id);
 
 CREATE TABLE "tenant_memberships" (
   id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))),

@@ -47,10 +47,7 @@ fn cedar_and_the_policy_ir_agree_on_the_examples() {
                             id,
                         };
                         for t in &targets {
-                            let ir = match t {
-                                Target::Action(a) => ev.decide(model, *a, id),
-                                Target::Field(f, fa) => ev.decide_field(model, f, *fa, id),
-                            };
+                            let ir = ev.decide_target(model, t, id);
                             let c = engine.decide(schema, &suite.world, &req, &ent, t);
                             assert!(
                                 c.errors.is_empty(),
