@@ -784,7 +784,7 @@ async fn the_external_id_filter_uses_the_index_rather_than_scanning() {
     .execute(&p)
     .await
     .expect("seed filler entities");
-    crate::common::db::query("ANALYZE entities", r#"ANALYZE entities"#)
+    crate::common::db::query("ANALYZE device", r#"ANALYZE device"#)
         .execute(&p)
         .await
         .expect("analyze");
@@ -820,7 +820,7 @@ async fn the_external_id_filter_uses_the_index_rather_than_scanning() {
              FROM entities e
              WHERE e.deleted_at IS NULL
                AND ($1::uuid IS NULL OR e.tenant_id = $1)
-               AND ($2::text IS NULL OR e.external_id = $2)",
+               AND ($2::text IS NULL OR e.id = ANY(ARRAY(SELECT pi.id FROM principal_info pi WHERE pi.external_id = $2 AND pi.deleted_at IS NULL)))",
             r#"EXPLAIN SELECT e.id
              FROM entities e
              WHERE e.deleted_at IS NULL
@@ -847,7 +847,9 @@ async fn the_external_id_filter_uses_the_index_rather_than_scanning() {
     .expect("remove filler entities");
 
     assert!(
-        plan.contains("idx_entities_external_id"),
+        // Each caller kind's own index (`device_external_id_live`); SQLite
+        // still reads Atom's own entities table.
+        plan.contains("device_external_id_live") || plan.contains("idx_entities_external_id"),
         "the externalId filter must seek the index, not scan the table. Plan was:\n{plan}"
     );
     assert!(

@@ -529,7 +529,9 @@ pub(super) async fn authorized_entity_ids(
                              WHERE gep.entity_id = e.id
                                AND gep.group_id IN (SELECT id FROM target_groups)))
                      AND ($13::jsonb IS NULL OR e.attributes @> $13::jsonb)
-                     AND ($14::text IS NULL OR e.external_id = $14)
+                     -- Through principal_info (a UNION ALL of the callers'
+                     -- tables) so the lookup seeks each table's index.
+                     AND ($14::text IS NULL OR e.id = ANY(ARRAY(SELECT pi.id FROM principal_info pi WHERE pi.external_id = $14 AND pi.deleted_at IS NULL)))
                      AND ($15::text IS NULL OR e.id::text ILIKE $15)
                ),
                candidate_ancestors(object_id, ancestor_id) AS (

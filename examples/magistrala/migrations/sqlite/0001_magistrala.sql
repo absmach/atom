@@ -71,7 +71,7 @@ CREATE TABLE "human" (
   "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended')),
   "managed_by" TEXT,
   "alias" TEXT CHECK ("alias" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
-  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255) CHECK ("external_id" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$'),
   "tenant_id" BLOB,
   "deleted_at" TEXT,
   FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
@@ -91,7 +91,7 @@ CREATE TABLE "service_account" (
   "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended')),
   "managed_by" TEXT,
   "alias" TEXT CHECK ("alias" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
-  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255) CHECK ("external_id" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$'),
   "tenant_id" BLOB,
   "deleted_at" TEXT,
   FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
@@ -111,7 +111,7 @@ CREATE TABLE "workload" (
   "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended')),
   "managed_by" TEXT,
   "alias" TEXT CHECK ("alias" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
-  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255) CHECK ("external_id" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$'),
   "tenant_id" BLOB,
   "deleted_at" TEXT,
   FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
@@ -131,7 +131,7 @@ CREATE TABLE "application" (
   "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended')),
   "managed_by" TEXT,
   "alias" TEXT CHECK ("alias" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
-  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255) CHECK ("external_id" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$'),
   "tenant_id" BLOB,
   "deleted_at" TEXT,
   FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
@@ -179,7 +179,7 @@ CREATE TABLE "device" (
   "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended')),
   "managed_by" TEXT,
   "alias" TEXT CHECK ("alias" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
-  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255) CHECK ("external_id" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$'),
   "tenant_id" BLOB,
   "deleted_at" TEXT,
   FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
@@ -234,12 +234,12 @@ CREATE INDEX "channel_subscribers_ix0" ON "channel_subscribers" ("channel_id", "
 CREATE INDEX "channel_subscribers_device_id_owners" ON "channel_subscribers" ("device_id");
 
 CREATE VIEW "principal_info" AS
-SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "human" t
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."alias", t."external_id", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "human" t
 UNION ALL
-SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "device" t
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."alias", t."external_id", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "device" t
 UNION ALL
-SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "service_account" t
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."alias", t."external_id", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "service_account" t
 UNION ALL
-SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "workload" t
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."alias", t."external_id", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "workload" t
 UNION ALL
-SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "application" t;
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."alias", t."external_id", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "application" t;

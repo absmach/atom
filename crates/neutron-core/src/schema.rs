@@ -1665,6 +1665,8 @@ impl Resolver {
             );
             external_id.unique = true;
             external_id.length = Some((1, 255));
+            // Opaque, but neither starting nor ending with white space.
+            external_id.pattern = Some("(?s)^[^[:space:]](.*[^[:space:]])?$".into());
             for f in [alias, external_id] {
                 if !m.fields.contains_key(&f.name) {
                     m.fields.insert(f.name.clone(), f);
