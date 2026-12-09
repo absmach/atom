@@ -317,6 +317,30 @@ impl App {
         postgres::run(pool, &plan).await
     }
 
+    /// How many records of `q.model` the caller may read in `tenant`, filters
+    /// applied. PostgreSQL only.
+    pub async fn count(
+        &self,
+        db: &Database,
+        caller: uuid::Uuid,
+        tenant: Option<uuid::Uuid>,
+        q: &ListQuery,
+    ) -> Result<i64, ListError> {
+        if db.kind() != DatabaseKind::Postgres {
+            return Err(ListError::Unsupported);
+        }
+        let pool = db.as_postgres();
+        let ctx = postgres::context(pool, caller, tenant).await?;
+        let plan = contract::count_plan(&self.schema, q, &ctx, Dialect::Postgres)
+            .map_err(ListError::Plan)?;
+        let rows = postgres::run(pool, &plan).await?;
+        Ok(rows
+            .first()
+            .and_then(|r| r.get("count"))
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0))
+    }
+
     /// The tables the project's models need, and the view of its callers, as
     /// `CREATE` statements for Atom's database. Atom's own tables (`tenants`,
     /// `principals`) are not among them.

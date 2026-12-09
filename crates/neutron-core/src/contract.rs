@@ -120,13 +120,35 @@ pub fn list_plan(
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
+    list_or_count(schema, q, ctx, d, false)
+}
+
+/// How many records of `q.model` the caller may read in all, filters
+/// applied: a plan returning one row of one count.
+pub fn count_plan(
+    schema: &Schema,
+    q: &ListQuery,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
+    list_or_count(schema, q, ctx, d, true)
+}
+
+fn list_or_count(
+    schema: &Schema,
+    q: &ListQuery,
+    ctx: &AccessContext,
+    d: Dialect,
+    count: bool,
+) -> Result<Plan, String> {
     if ctx.scopes.is_some() {
         return Err("plans do not apply token scopes yet".into());
     }
     // A role holds the roles it includes (`@includes`).
     let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
     let l = list::list_as(schema, q, Some(&roles), Some(ctx.member), d)?;
-    let (sql, binds) = bind(&l.sql, d, |name| {
+    let text = if count { &l.count_sql } else { &l.sql };
+    let (sql, binds) = bind(text, d, |name| {
         let (source, value, ty) = match name {
             "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
             "caller_kind" => (
@@ -157,6 +179,24 @@ pub fn list_plan(
         };
         Ok(Bind { source, value, ty })
     })?;
+    if count {
+        let ty = ColumnType::Scalar {
+            scalar: Scalar::BigInt,
+        };
+        let columns = vec![PlanColumn {
+            name: "count".into(),
+            model: q.model.clone(),
+            field: "count".into(),
+            ty,
+            masked: false,
+        }];
+        return Ok(Plan {
+            dialect: d,
+            sql,
+            binds,
+            columns,
+        });
+    }
     let columns = l
         .columns
         .into_iter()

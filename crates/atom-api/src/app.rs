@@ -29,6 +29,9 @@ use crate::{auth::AuthContext, error::AppError, state::AppState};
 pub struct ListRequest {
     #[serde(default)]
     tenant_id: Option<Uuid>,
+    /// Also count every record the caller may read, filters applied.
+    #[serde(default)]
+    total: bool,
     #[serde(flatten)]
     query: ListQuery,
 }
@@ -74,7 +77,14 @@ pub async fn list(
         .list(state.pool(), auth.entity_id, tenant, &req.query)
         .await
         .map_err(list_error)?;
-    Ok(Json(json!({ "items": items })))
+    if !req.total {
+        return Ok(Json(json!({ "items": items })));
+    }
+    let total = app
+        .count(state.pool(), auth.entity_id, tenant, &req.query)
+        .await
+        .map_err(list_error)?;
+    Ok(Json(json!({ "items": items, "total": total })))
 }
 
 #[derive(Deserialize)]

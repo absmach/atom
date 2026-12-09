@@ -172,6 +172,7 @@ paths:
               properties:
                 model: { type: string }
                 tenant_id: { type: string, format: uuid }
+                total: { type: boolean, description: "Also count every record the caller may read" }
               additionalProperties: true
       responses:
         "200":
