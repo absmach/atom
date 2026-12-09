@@ -1,39 +1,215 @@
 # Magistrala on Atom, as a Neutron app
 
-Magistrala's model — workspaces, users, devices, groups, channels and their
-connections — and Magistrala EE's rules engine and alarms, written as Cedar
-models and rules. Atom runs it: `ATOM_APP_DIR=examples/magistrala`.
+Magistrala's model (workspaces, people, devices, groups, channels and their
+connections), Magistrala EE's rules engine and alarms, and the UI's
+dashboards, written as Cedar models and rules. Atom runs it with
+`ATOM_APP_DIR=examples/magistrala`: the app's tables live in Atom's
+database, and every read, write and check goes through Neutron's plans.
+
+This folder also shows the way there from Magistrala as it runs today, on
+Atom's generic resource store: run Magistrala's stack and UI on this Atom,
+switch Atom to the app, and import the existing data.
 
 | File | What it is |
 |---|---|
 | `schema/magistrala.cedarschema`, `magistrala.cedar` | the core: workspaces (Atom tenants), groups (nested), devices in groups, channels with publishers and subscribers, `publish` and `subscribe` |
 | `schema/magistrala-ee.cedarschema`, `magistrala-ee.cedar` | the EE rules engine and alarms: rules on input channels, alarms a rule raises, assigning, acknowledging and resolving them |
-| `migrations/*/0001_magistrala.sql` | the core's tables, as `neutron migrate` wrote them |
-| `migrations/*/0002_rules_and_alarms.sql` | what adding the EE models changed: two tables, and grant checks that now allow the new templates |
-| `access.tests.toml` | 25 cases, run through Cedar, Neutron's evaluator, and the SQL on SQLite and Postgres (`neutron test --pg`) |
-| `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 59 steps |
+| `schema/magistrala-dashboards.cedarschema`, `magistrala-dashboards.cedar` | dashboards: private to their author, shared with the workspace, or granted to chosen people to view or edit |
+| `migrations/postgres/0001_init.sql` | Atom's own first migration, as Atom runs it without an app: a Magistrala database today already has it |
+| `migrations/postgres/0002_magistrala.sql` | the core on top of it: groups, channels, connections, the operator role; existing grants and memberships carried over |
+| `migrations/postgres/0003_rules_and_alarms.sql`, `0004_dashboards.sql` | the EE models, then dashboards |
+| `migrations/sqlite/` | the same model from scratch, for `neutron test --sql` |
+| `access.tests.toml` | 36 cases, run through Cedar, Neutron's evaluator, and the SQL on SQLite and Postgres |
+| `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 71 steps |
+| `docker-compose.neutron.yaml` | over Magistrala's Compose file: its Atom runs this app |
+| `import-from-magistrala.sql`, `.sh` | moves a running Magistrala's data into the app's tables, once |
 
-What changes against Magistrala today:
+## Results
 
-- **No projection.** Rules and alarms are rows of the app's own tables in
-  Atom's database, read and written through Neutron's plans. Magistrala EE
-  writes a rule to its own database and projects it into Atom's resource
-  store, rolling the rule back when the projection fails.
-- **No id lists.** Listing alarms is one query. Magistrala EE first asks Atom
-  for every id of the rules a caller may read, 100 per round trip, then
-  filters alarms by that list in its own database: the cost grows with the
-  number of rules a caller may read, before the first alarm is read.
-- **Grants and custom roles at runtime**, in Cedar templates the prover checks:
-  `channel_viewer` on a group covers every channel in it and its subgroups;
-  `alarm_reader` on a rule covers its alarms.
-- **The broker's question** — may this device publish on this channel — is
-  `POST /app/check` with `action: "publish"`, the same rule the tests prove.
-- **Connections and members** — who may publish on a channel, who may read it
-  — are `GET /app/holders`: the workspace's members whose rules allow the
-  action, from the same rules, with no second relation store to keep in step.
-- **Personal access tokens** are Atom's scoped tokens: a ceiling naming
+- **Proofs:** 83 checks, 80 proved, 0 refuted, 3 skipped, each with its
+  reason. Operators assign alarms to themselves too: that is how one takes
+  an alarm.
+- **Test cases:** all 36 agree across Cedar, the evaluator, SQLite and
+  Postgres. All 70 lists match the evaluator, and hidden fields stay hidden.
+- **Migrations:** both chains give the tables Cedar describes (`neutron check --migrations`).
+- **Scenario:** 71 of 71 steps, over HTTP on Postgres. It covers:
+  - groups, channels and connections;
+  - what the broker asks (may this device publish or subscribe);
+  - grants;
+  - rules, and alarms raised by the rules engine as a service account;
+  - dashboards: private, shared with the workspace, and given to an editor;
+  - who holds an action on a record;
+  - scoped tokens (Magistrala's PATs);
+  - audit;
+  - the workspace boundary.
+- **Magistrala's own stack and UI on this Atom** (Docker, `atom:local`):
+  - Signing in, creating a workspace, a device, a channel, the connection
+    (publish and subscribe), a group, a dashboard and a rule, and the alarms
+    and members pages all work.
+  - Switching that running Atom to this app applied `0002`–`0004` on the
+    live database, and the UI kept working.
+  - The import moved the group, channel, connections, rule and dashboard
+    into the app's tables. Running it again changes nothing.
+  - Through `/app`, the admin sees them, and `holders` answers who may
+    publish on the channel (the device).
+
+## Run it
+
+Paths: this repository is `$ATOM`, a Magistrala checkout is `$MG`
+(`~/go/src/github.com/absmach/magistrala`), and Neutron is `$NEUTRON`.
+
+### 1. Build Atom locally
+
+```sh
+cd $ATOM
+make local          # compile: target/release/atom
+make local-image    # package that binary as atom:local
+```
+
+### 2. Check the app
+
+```sh
+N=$NEUTRON/target/release/neutron        # cargo build --release -p neutron-cli in $NEUTRON
+$N prove examples/magistrala
+$N test examples/magistrala --sql
+docker run -d --name atom-magistrala-pg -e POSTGRES_USER=atom -e POSTGRES_PASSWORD=atom \
+  -p 127.0.0.1:55432:5432 postgres:18.4-alpine
+$N test examples/magistrala --pg --pg-url postgres://atom:atom@127.0.0.1:55432/postgres
+$N check examples/magistrala --migrations
+```
+
+### 3. The scenario
+
+Atom runs on the host against a fresh database in that Postgres:
+
+```sh
+PG=postgres://atom:atom@127.0.0.1:55432 BIN=target/release/atom examples/magistrala/run-scenario.sh
+```
+
+### 4. Magistrala's stack and UI on this Atom
+
+This is Magistrala as it runs today: its services keep devices in Atom's
+callers, and channels, rules and groups in Atom's generic store. Run it as a
+Compose project of its own (`mgneutron` here), so the containers and volumes
+of another Magistrala on the machine stay as they are.
+
+```sh
+cd $MG
+make check_certs docker/.env.tokens      # once: certificates and service tokens
+C="docker compose -f docker/docker-compose.yaml --env-file docker/.env --env-file docker/.env.tokens -p mgneutron"
+# Atom needs nginx's AMQP proxy, which needs Atom: start that chain first
+# without Atom's events, then everything.
+ATOM_IMAGE=atom:local ATOM_EVENTS_AMQP_URL= $C up -d nginx
+ATOM_IMAGE=atom:local $C up -d
+```
+
+The UI is on http://localhost:3000. Sign in as `admin` with
+`ATOM_ADMIN_SECRET` from `$MG/docker/.env`. Then create a workspace,
+devices, channels, connections, groups, rules and dashboards there.
+
+After a change to Atom: `make local-image` in `$ATOM`, then
+`ATOM_IMAGE=atom:local $C up -d --no-deps --force-recreate atom`.
+
+### 5. Switch Atom to the app, and import
+
+```sh
+O="-f $ATOM/examples/magistrala/docker-compose.neutron.yaml"
+ATOM_IMAGE=atom:local ATOM_MAGISTRALA_APP=$ATOM/examples/magistrala \
+  docker compose -f docker/docker-compose.yaml $O --env-file docker/.env --env-file docker/.env.tokens \
+  -p mgneutron up -d --no-deps atom
+$ATOM/examples/magistrala/import-from-magistrala.sh $MG
+```
+
+**On start, Atom applies the app's migrations it has not run yet.** A
+database that ran Atom without an app has `0001_init.sql`, so these run:
+
+- `0002_magistrala.sql`: groups, channels and their connections, devices in
+  groups, and the operator role. Atom's `device_operator` grants become
+  `device_manager` grants (both read and update a device). Grants on the
+  tenant become grants on the workspace.
+- `0003_rules_and_alarms.sql`
+- `0004_dashboards.sql`
+
+**The import is one transaction, and running it again changes nothing.** It
+brings over:
+
+| From | To |
+|---|---|
+| Atom's `tenant-admin` role | the workspace's `admin` |
+| every member, and every device of a workspace | members of that workspace |
+| object groups and their nesting | `group` |
+| resources of kind `channel` | `channel`, in its group |
+| entity groups | `device.group` |
+| direct policies to publish or subscribe | `channel_publishers`, `channel_subscribers` |
+| the rules engine's rules | `rule` |
+| the alarms service's alarms | `alarm` |
+| the UI backend's dashboards | `dashboard` |
+| dashboards shared with chosen people | `dashboard_viewer` or `dashboard_editor` grants |
+
+It reads the other services' databases through `dblink`, with their settings
+from `$MG/docker/.env`.
+
+### 6. Stop or remove
+
+```sh
+$C down       # stop, keep the data
+$C down -v    # stop and delete this project's volumes
+docker rm -fv atom-magistrala-pg
+```
+
+## What changes against Magistrala today
+
+- **No projection.** Rules, alarms and dashboards are rows of the app's own
+  tables in Atom's database, read and written through Neutron's plans.
+  Today Magistrala EE writes a rule to its own database and projects it into
+  Atom's resource store, rolling the rule back when the projection fails.
+- **No id lists.** Listing alarms is one query. Today Magistrala EE first
+  asks Atom for every id of the rules a caller may read, 100 per round trip,
+  then filters alarms by that list in its own database. The cost grows with
+  the number of rules a caller may read, before the first alarm is read.
+- **Grants and custom roles at runtime,** in Cedar templates the prover
+  checks:
+  - `channel_viewer` on a group covers every channel in it and its subgroups;
+  - `alarm_reader` on a rule covers its alarms;
+  - `dashboard_editor` on a dashboard lets someone change it, but not whom
+    it is shared with.
+- **The broker's question,** whether this device may publish on this
+  channel, is `POST /app/check` with `action: "publish"`: the same rule the
+  tests prove.
+- **Connections and members** are `GET /app/holders`: who may publish on a
+  channel, and who may read it. The answer is the workspace's members whose
+  rules allow the action, worked out from the same rules, with no second
+  relation store to keep in step.
+- **Personal access tokens** are Atom's scoped tokens. A ceiling naming
   `app:Channel` and `read` in one workspace reads that workspace's channels
   and nothing else. A PAT naming single entities is an `object` limit: it
   reaches those records only.
 
-Run the scenario: `PG=postgres://user:pass@host:5432 examples/magistrala/run-scenario.sh`.
+## Not done yet
+
+- **Magistrala's services still write to the old places.** They use Atom's
+  generic resources, object groups and direct policies, and their own
+  databases. After the import, what they create goes there, not to the
+  app's tables, until each service calls Atom's `/app` API instead. The
+  change per service:
+
+  | Today | On the app |
+  |---|---|
+  | channel, group and device CRUD | `/app/create`, `/app/update`, `/app/delete` |
+  | connect and disconnect | `/app/members` |
+  | the broker's auth | `/app/check` with `publish` or `subscribe` |
+  | the rules engine | `Rule` |
+  | the alarms service | `Alarm`, created by the rules engine's service account |
+  | the UI backend's dashboards | `Dashboard` |
+  | sharing a dashboard | `/app/grants` |
+
+  The import is meant for the moment a service switches over.
+- **Public dashboards.** A public dashboard (no sign-in) has no equivalent:
+  every request here has a caller. The import shares those with the
+  workspace instead.
+- **Channels card on the UI's home page.** It counted one enabled channel as
+  both enabled and disabled. I have not checked whether stock Atom does the
+  same.
+- **Atom's events.** In this stack they have no queue bound behind nginx, so
+  Atom logs `NO_ROUTE` and retries. That is the stack's AMQP setup, not the
+  app.
