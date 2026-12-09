@@ -11,7 +11,7 @@ models and rules. Atom runs it: `ATOM_APP_DIR=examples/magistrala`.
 | `migrations/*/0001_magistrala.sql` | the core's tables, as `neutron migrate` wrote them |
 | `migrations/*/0002_rules_and_alarms.sql` | what adding the EE models changed: two tables, and grant checks that now allow the new templates |
 | `access.tests.toml` | 25 cases, run through Cedar, Neutron's evaluator, and the SQL on SQLite and Postgres (`neutron test --pg`) |
-| `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 56 steps |
+| `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 58 steps |
 
 What changes against Magistrala today:
 

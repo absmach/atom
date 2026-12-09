@@ -165,6 +165,9 @@ expect("the token lists the channels otto sees", names(pat, "Channel"), names(ot
 expect("but no device", names(pat, "Device"), ([], 0))
 update(pat, "Channel", tele, {"name": "renamed"}, 403, "through the read-only token")
 create(pat, "Channel", {"name": "sneaky", "route": "sneaky"}, 403)
+one = gql(otto_t, f'mutation {{ createAccessToken(input: {{name: "otto-alerts", scoped: true, permissions: [{{actions: ["read"], scopeMode: "object", objectId: "{alerts}"}}]}}) {{ token }} }}')["createAccessToken"]["token"]
+expect("a token for one channel lists that channel", names(one, "Channel"), (["alerts"], 1))
+expect("and reads no other", check(one, "Channel", tele, "read"), False)
 expect("nor anything in another workspace", call("POST", "/app/list", pat, {"tenant_id": str(uuid.uuid4()), "model": "Channel"})[1].get("items", []), [])
 
 # Deletions and the tenant boundary.
