@@ -226,9 +226,10 @@ async fn limits(
         Option<uuid::Uuid>,
         Option<String>,
         Option<String>,
+        Option<uuid::Uuid>,
         String,
     )> = sqlx::query_as(
-        r#"SELECT l.scope_mode, l.tenant_id, l.object_kind, l.object_type, a.name
+        r#"SELECT l.scope_mode, l.tenant_id, l.object_kind, l.object_type, l.object_id, a.name
            FROM credential_permission_limits l
            JOIN credential_permission_limit_actions la ON la.limit_id = l.id
            JOIN actions a ON a.id = la.action_id
@@ -240,11 +241,12 @@ async fn limits(
     Ok(rows
         .into_iter()
         .map(
-            |(mode, tenant, kind, object_type, action)| crate::scopes::Limit {
+            |(mode, tenant, kind, object_type, object, action)| crate::scopes::Limit {
                 mode,
                 tenant,
                 kind,
                 object_type,
+                object,
                 action,
             },
         )
@@ -262,13 +264,15 @@ pub(crate) async fn context(
     let (kind, member, roles) = self::caller(pool, caller, tenant)
         .await?
         .ok_or(crate::ListError::UnknownCaller)?;
-    let scopes = match who.token {
-        Some(token) => Some(crate::scopes::scopes(
-            schema,
-            &limits(pool, token).await?,
-            tenant,
-        )),
-        None => None,
+    let (scopes, scoped_records) = match who.token {
+        Some(token) => {
+            let limits = limits(pool, token).await?;
+            (
+                Some(crate::scopes::scopes(schema, &limits, tenant)),
+                crate::scopes::records(&limits),
+            )
+        }
+        None => (None, Vec::new()),
     };
     Ok(neutron_core::contract::AccessContext {
         caller: neutron_core::contract::Caller {
@@ -279,6 +283,7 @@ pub(crate) async fn context(
         member,
         roles: roles.into_iter().collect(),
         scopes,
+        scoped_records,
         now: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64),

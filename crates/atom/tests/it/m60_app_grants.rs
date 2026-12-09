@@ -549,7 +549,7 @@ async fn admins_grant_access_at_runtime() {
 
     // A scoped token does only what its ceiling names: Ada's token that reads
     // devices lists what she does, and changes nothing; a token for another
-    // tenant, or for one record, reads nothing of Acme's.
+    // tenant reads nothing of Acme's.
     let token = |permissions: Vec<AccessTokenPermission>| {
         let db = db.clone();
         async move {
@@ -612,8 +612,22 @@ async fn admins_grant_access_at_runtime() {
     )])
     .await;
     assert!(w.devices(&elsewhere, acme).await.is_empty());
+    // A token for one device reads that device, and only reads it.
     let one = token(vec![limit("object", None, None, Some(d1), &["read"])]).await;
-    assert!(w.devices(&one, acme).await.is_empty());
+    assert_eq!(w.devices(&one, acme).await.len(), 1);
+    assert!(may(one.clone(), "read").await && !may(one.clone(), "update").await);
+    let (status, body) = w
+        .send(
+            Method::POST,
+            "/app/check",
+            &one,
+            Some(json!({ "tenant_id": acme, "model": "Device", "id": d2, "action": "read" })),
+        )
+        .await;
+    assert_eq!(
+        (status, body["allowed"].as_bool()),
+        (StatusCode::OK, Some(false))
+    );
     let (status, body) = w
         .send(
             Method::POST,

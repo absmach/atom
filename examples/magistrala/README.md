@@ -33,7 +33,7 @@ What changes against Magistrala today:
   action, from the same rules, with no second relation store to keep in step.
 - **Personal access tokens** are Atom's scoped tokens: a ceiling naming
   `app:Channel` and `read` in one workspace reads that workspace's channels
-  and nothing else. Magistrala's PATs can also name single entities; a limit
-  on one record allows nothing here yet.
+  and nothing else. A PAT naming single entities is an `object` limit: it
+  reaches those records only.
 
 Run the scenario: `PG=postgres://user:pass@host:5432 examples/magistrala/run-scenario.sh`.

@@ -252,8 +252,12 @@ pub fn list_as(
         wh.insert(0, "1 = 0".into());
     }
     for (i, f) in q.filters.iter().enumerate() {
-        let field = column_of(m, &f.field)?;
-        let col = format!("t.{}", ident(&field.column));
+        // A record's id is no field, and anyone who reads the record reads it.
+        let col = if f.field == "id" {
+            "t.id".to_string()
+        } else {
+            format!("t.{}", ident(&column_of(m, &f.field)?.column))
+        };
         let p = format!("f{i}");
         let mut one = |v: &Value, name: String| {
             params.push((name.clone(), v.clone()));

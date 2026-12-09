@@ -1,11 +1,12 @@
 //! What a scoped access token allows on the app's models, as Neutron's
 //! scopes. A token names app models in its ceiling as `object_type`
 //! `app:<Model>` (object kind `app`); `platform` and `tenant` limits cover
-//! every model, and an `object_kind` limit of `app` too. A limit naming one
-//! record (`object`), another kind of object, or an action a model does not
-//! have allows nothing here: a scoped token fails closed.
+//! every model, and an `object_kind` limit of `app` too; an `object` limit
+//! reaches the one record of that id. A limit naming another kind of object,
+//! or an action a model does not have, allows nothing here: a scoped token
+//! fails closed.
 
-use neutron_core::contract::Scope;
+use neutron_core::contract::{Scope, ScopedRecord};
 use neutron_core::policy::Action;
 use neutron_core::schema::Schema;
 use std::collections::BTreeSet;
@@ -35,20 +36,38 @@ pub(crate) struct Limit {
     pub tenant: Option<Uuid>,
     pub kind: Option<String>,
     pub object_type: Option<String>,
+    pub object: Option<Uuid>,
     pub action: String,
+}
+
+/// The single records `limits` reach.
+pub(crate) fn records(limits: &[Limit]) -> Vec<ScopedRecord> {
+    limits
+        .iter()
+        .filter(|l| l.mode == "object")
+        .filter_map(|l| {
+            Some(ScopedRecord {
+                action: action(&l.action)?,
+                id: neutron_core::list::Value::Text(l.object?.to_string()),
+            })
+        })
+        .collect()
+}
+
+/// Atom's name for an action, as Neutron's: Atom changes a record by `write`.
+fn action(name: &str) -> Option<Action> {
+    match name {
+        "write" => Some(Action::Update),
+        a => Action::parse(a),
+    }
 }
 
 /// The scopes `limits` allow in `tenant`.
 pub(crate) fn scopes(schema: &Schema, limits: &[Limit], tenant: Option<Uuid>) -> BTreeSet<Scope> {
     let mut out = BTreeSet::new();
     for l in limits {
-        // Atom's own name for changing a record is `write`.
-        let action = match l.action.as_str() {
-            "write" => Action::Update,
-            a => match Action::parse(a) {
-                Some(a) => a,
-                None => continue,
-            },
+        let Some(action) = action(&l.action) else {
+            continue;
         };
         if l.tenant.is_some() && l.tenant != tenant {
             continue;
@@ -89,6 +108,7 @@ mod tests {
             tenant,
             kind: kind.map(Into::into),
             object_type: ty.map(Into::into),
+            object: (mode == "object").then(Uuid::new_v4),
             action: action.into(),
         }
     }
@@ -154,5 +174,16 @@ mod tests {
         ] {
             assert!(scopes(s, &[l], Some(t)).is_empty());
         }
+        // A limit on one record reaches that record, for the actions it names.
+        let one_record = records(&[
+            limit("object", None, None, None, "read"),
+            limit("object", None, None, None, "write"),
+            limit("object", None, None, None, "manage"),
+            limit("tenant", Some(t), None, None, "read"),
+        ]);
+        assert_eq!(
+            one_record.iter().map(|r| r.action).collect::<Vec<_>>(),
+            [Action::Read, Action::Update]
+        );
     }
 }

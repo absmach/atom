@@ -42,11 +42,15 @@ fn filter(
     d: Dialect,
     t: &str,
 ) -> String {
-    if !ctx.scope_allows(&m.name, &target) || (!ctx.member && m.scope != Scope::Global) {
+    if !ctx.member && m.scope != Scope::Global {
         return "1 = 0".into();
     }
     let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
-    sql::filter_on(schema, &m.name, &target, Some(&roles), d, t)
+    let rule = sql::filter_on(schema, &m.name, &target, Some(&roles), d, t);
+    match ctx.reach_sql(&m.name, &target, t) {
+        Some(c) => format!("({c}) AND ({rule})"),
+        None => rule,
+    }
 }
 
 /// Bind `text`: the caller's context, the record, and the plan's own values.

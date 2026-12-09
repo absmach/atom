@@ -424,6 +424,7 @@ mod tests {
             member: true,
             roles: ["member".to_string()].into(),
             scopes: None,
+            scoped_records: Vec::new(),
             now: 1_700_000_000,
         }
     }

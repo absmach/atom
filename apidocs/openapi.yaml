@@ -160,8 +160,9 @@ paths:
         left out). Returns the records the caller may read, with the fields
         they may not read as null. The SQL that runs is the plan Neutron
         compiles for the caller. A scoped access token reaches only the models
-        and actions its ceiling names (`object_type` `app:<Model>`, or a
-        `platform` or `tenant` limit for every model), on every `/app` route.
+        and actions its ceiling names (`object_type` `app:<Model>`, a
+        `platform` or `tenant` limit for every model, an `object` limit for
+        one record), on every `/app` route.
       security:
         - bearerAuth: []
       requestBody:

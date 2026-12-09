@@ -14,8 +14,8 @@
 //! A scoped access token does here only what its ceiling names: an
 //! `object_type` limit of `app:<Model>` (object kind `app`) for one model, a
 //! `platform` or `tenant` limit for every model, in its tenant if it names
-//! one. Its `write` is an update. A limit on one record, or on Atom's own
-//! objects, allows nothing here.
+//! one, and an `object` limit the one record of that id. Its `write` is an
+//! update. A limit on Atom's own objects allows nothing here.
 
 use atom_app::{GrantError, ListError, ListQuery, NewGrant, RecordRef};
 use axum::{
