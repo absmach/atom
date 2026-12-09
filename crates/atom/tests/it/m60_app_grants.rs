@@ -189,6 +189,8 @@ async fn admins_grant_access_at_runtime() {
     config.self_registration_enabled = true;
     config.dev_allow_unverified_email_login = true;
     config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
+    // Events on, so writes and grants go to the outbox (nothing delivers it).
+    config.events.amqp_url = Some("amqp://test.invalid".into());
     let active = keys::rotate(&db, &config.signing_keys)
         .await
         .expect("signing key");
@@ -666,6 +668,31 @@ async fn admins_grant_access_at_runtime() {
         .0,
         StatusCode::OK
     );
+
+    // Writes of records are audited, made and refused, with who wrote what.
+    let audited: Vec<(String, String)> = sqlx::query_as(
+        "SELECT outcome, details->>'model' FROM audit_logs WHERE event = 'app.record.update' AND target_id = $1 ORDER BY outcome",
+    )
+    .bind(d1)
+    .fetch_all(db.as_postgres())
+    .await
+    .unwrap();
+    assert!(
+        audited.contains(&("allow".into(), "Device".into())),
+        "{audited:?}"
+    );
+    assert!(
+        audited.contains(&("deny".into(), "Device".into())),
+        "{audited:?}"
+    );
+    let sent: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM event_outbox WHERE event = 'app.record.update' AND payload->>'target_id' = $1",
+    )
+    .bind(d1.to_string())
+    .fetch_one(db.as_postgres())
+    .await
+    .unwrap();
+    assert!(sent > 0, "updates go out as events");
 
     // Purging the tenant takes its grants and roles with it.
     query("DELETE FROM tenants WHERE id = $1", "")

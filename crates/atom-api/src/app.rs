@@ -395,9 +395,66 @@ pub async fn create(
             &values,
         )
         .await
-        .map_err(list_error)?
-        .ok_or(AppError::Forbidden)?;
+        .map_err(list_error)?;
+    let event = "app.record.create";
+    wrote(&state, &auth, tenant, event, id, fields(&req), id.is_some()).await;
+    let id = id.ok_or(AppError::Forbidden)?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+/// A write of an app record, made or refused. Updates, deletes and changes
+/// to a set are audited, creates only observed, as Atom's own objects are;
+/// each goes out as an event when events are on. Like Atom's other audit
+/// writes, it follows the write rather than sharing its transaction.
+async fn wrote(
+    state: &AppState,
+    auth: &AuthContext,
+    tenant: Option<Uuid>,
+    event: &str,
+    target_id: Option<Uuid>,
+    details: Value,
+    allowed: bool,
+) {
+    let enabled = state.config.events.enabled();
+    if allowed && event == "app.record.create" {
+        let meta = audit::AuditMeta {
+            actor_entity_id: Some(auth.entity_id),
+            tenant_id: tenant,
+            target_kind: "app_record",
+            target_id,
+            event,
+        };
+        let observed = match state.pool().begin().await {
+            Ok(tx) => audit::commit_with_observation(tx, enabled, &meta, &details).await,
+            Err(e) => Err(AppError::Database(e)),
+        };
+        if let Err(e) = observed {
+            tracing::error!("observing {event} failed: {e}");
+        }
+        return;
+    }
+    audit::write(
+        state.pool(),
+        enabled,
+        audit::AuditEvent {
+            actor_entity_id: Some(auth.entity_id),
+            tenant_id: tenant,
+            target_kind: Some("app_record"),
+            target_id,
+            event,
+            outcome: if allowed {
+                AuditOutcome::Allow
+            } else {
+                AuditOutcome::Deny
+            },
+            details,
+        },
+    )
+    .await;
+}
+
+fn fields(req: &WriteRequest) -> Value {
+    json!({ "model": req.model, "fields": req.values.keys().collect::<Vec<_>>() })
 }
 
 fn target_id(req: &WriteRequest) -> Result<Uuid, AppError> {
@@ -425,6 +482,17 @@ pub async fn update(
         )
         .await
         .map_err(list_error)?;
+    let event = "app.record.update";
+    wrote(
+        &state,
+        &auth,
+        tenant,
+        event,
+        Some(id),
+        fields(&req),
+        written,
+    )
+    .await;
     if !written {
         return Err(AppError::Forbidden);
     }
@@ -449,6 +517,17 @@ pub async fn delete(
         )
         .await
         .map_err(list_error)?;
+    let details = json!({ "model": req.model });
+    wrote(
+        &state,
+        &auth,
+        tenant,
+        "app.record.delete",
+        Some(id),
+        details,
+        written,
+    )
+    .await;
     if !written {
         return Err(AppError::Forbidden);
     }
@@ -490,6 +569,17 @@ pub async fn members(
         )
         .await
         .map_err(list_error)?;
+    let details = json!({ "model": req.model, "field": req.field, "member": req.member, "removed": req.remove });
+    wrote(
+        &state,
+        &auth,
+        tenant,
+        "app.record.members",
+        Some(req.id),
+        details,
+        written,
+    )
+    .await;
     if !written {
         return Err(AppError::Forbidden);
     }
