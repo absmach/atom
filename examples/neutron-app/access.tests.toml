@@ -68,6 +68,12 @@ Review = [
 
 # Browsing
 
+# Mia makes Sam staff of Studio Mia: Sam works its bookings.
+[[grant]]
+grant = "staff"
+principal = "human:14"
+resource = "Business:1"
+
 [[case]]
 caller = "human:12"
 tenant = 1
@@ -566,3 +572,42 @@ action = "update"
 field = "author"
 expect = false
 why = "a review never changes author"
+
+[[case]]
+caller = "human:14"
+tenant = 1
+model = "Booking"
+id = 300
+action = "read"
+field = "contactEmail"
+expect = true
+why = "staff of Studio Mia see how to reach its guests"
+
+[[case]]
+caller = "human:14"
+tenant = 1
+model = "Booking"
+id = 300
+action = "update"
+expect = true
+why = "staff move bookings of Studio Mia"
+
+[[case]]
+caller = "human:14"
+tenant = 1
+model = "Booking"
+id = 300
+action = "update"
+field = "customer"
+expect = false
+why = "but never change who booked: a forbid outranks a grant"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Booking"
+id = 300
+action = "read"
+field = "contactEmail"
+expect = false
+why = "another guest is not staff"
