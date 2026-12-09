@@ -5,6 +5,7 @@ import type {
   DownloadFileOptions,
   FileDownloadResult,
   FileRecord,
+  FileUploadBody,
   ReplaceFileOptions,
   ResourceWithFile,
   SignedUrlResponse,
@@ -65,13 +66,18 @@ function normalizeFileResponse(raw: RawFileResponse): FileRecord {
 }
 
 function resolveContentType(
-  body: BodyInit | Uint8Array,
+  body: FileUploadBody,
   explicitContentType?: string,
 ): string {
   if (explicitContentType) {
     return explicitContentType;
   }
-  if (typeof Blob !== "undefined" && body instanceof Blob && body.type) {
+  if (
+    typeof body !== "function" &&
+    typeof Blob !== "undefined" &&
+    body instanceof Blob &&
+    body.type
+  ) {
     return body.type;
   }
   return "application/octet-stream";
@@ -85,7 +91,7 @@ export class FilesClient {
   }
 
   async upload(
-    body: BodyInit | Uint8Array,
+    body: FileUploadBody,
     options: UploadFileOptions = {},
   ): Promise<FileRecord> {
     const tenantId =
@@ -107,7 +113,7 @@ export class FilesClient {
         headers: {
           "Content-Type": resolveContentType(body, options.contentType),
         },
-        body,
+        ...(typeof body === "function" ? { bodyFactory: body } : { body }),
         signal: options.signal,
       },
     );
@@ -116,7 +122,7 @@ export class FilesClient {
 
   async replace(
     id: string,
-    body: BodyInit | Uint8Array,
+    body: FileUploadBody,
     options: ReplaceFileOptions = {},
   ): Promise<FileRecord> {
     const raw = await this.transport.requestRestJson<RawFileResponse>(
@@ -126,7 +132,7 @@ export class FilesClient {
         headers: {
           "Content-Type": resolveContentType(body, options.contentType),
         },
-        body,
+        ...(typeof body === "function" ? { bodyFactory: body } : { body }),
         signal: options.signal,
       },
     );

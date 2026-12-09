@@ -27,6 +27,11 @@ export interface GraphqlRequestOptions {
   idempotent?: boolean | undefined;
 }
 
+export type RestBodyFactory = () =>
+  | BodyInit
+  | Uint8Array
+  | Promise<BodyInit | Uint8Array>;
+
 export interface RestRequestOptions {
   method?: string | undefined;
   query?:
@@ -34,6 +39,7 @@ export interface RestRequestOptions {
     | undefined;
   headers?: Record<string, string> | undefined;
   body?: BodyInit | Uint8Array | undefined;
+  bodyFactory?: RestBodyFactory | undefined;
   json?: unknown;
   signal?: AbortSignal | undefined;
   skipAuth?: boolean | undefined;
@@ -498,87 +504,132 @@ export class Transport {
     path: string,
     options: RestRequestOptions = {},
   ): Promise<Response> {
+    if (options.body !== undefined && options.bodyFactory !== undefined) {
+      throw new AtomError({
+        code: "BAD_REQUEST",
+        message: "Pass either body or bodyFactory, not both",
+      });
+    }
     const method = (options.method ?? "GET").toUpperCase();
     const isIdempotent =
       options.idempotent ?? (method === "GET" || method === "HEAD");
+    const hasNonReplayableBody =
+      options.json === undefined &&
+      options.bodyFactory === undefined &&
+      isReadableStream(options.body);
+    const canRetryTransient = isIdempotent && !hasNonReplayableBody;
     const url = this.buildUrl(path, options.query);
 
-    return this.executeWithRetry(isIdempotent, options.signal, async () => {
-      await this.maybePreRefresh(options.skipAuth, options.skipAutoRefresh);
+    return this.executeWithRetry(
+      canRetryTransient,
+      options.signal,
+      async () => {
+        await this.maybePreRefresh(options.skipAuth, options.skipAutoRefresh);
 
-      let authRetried = false;
-      for (;;) {
-        const requestId = this.requestIdFactory();
-        const headers = new Headers(options.headers);
-        headers.set("X-Request-ID", requestId);
+        let authRetried = false;
+        for (;;) {
+          const requestId = this.requestIdFactory();
+          const headers = new Headers(options.headers);
+          headers.set("X-Request-ID", requestId);
 
-        const bearer = this.resolveBearerToken(options.skipAuth);
-        if (bearer) {
-          headers.set("Authorization", `Bearer ${bearer}`);
-        } else {
-          headers.delete("Authorization");
-        }
-
-        let body: BodyInit | undefined;
-        if (options.json !== undefined) {
-          if (!headers.has("Content-Type")) {
-            headers.set("Content-Type", "application/json");
+          const bearer = this.resolveBearerToken(options.skipAuth);
+          if (bearer) {
+            headers.set("Authorization", `Bearer ${bearer}`);
+          } else {
+            headers.delete("Authorization");
           }
-          body = JSON.stringify(options.json);
-        } else if (options.body instanceof Uint8Array) {
-          const copy = new Uint8Array(options.body.byteLength);
-          copy.set(options.body);
-          body = copy.buffer;
-        } else if (options.body !== undefined) {
-          body = options.body;
-        }
 
-        const init: NodeRequestInit = {
-          method,
-          headers,
-          signal: options.signal ?? null,
-        };
-        if (body !== undefined) {
-          init.body = body;
-          if (isReadableStream(body)) {
-            init.duplex = "half";
+          const rawBody =
+            options.json === undefined && options.bodyFactory !== undefined
+              ? await options.bodyFactory()
+              : options.body;
+
+          let body: BodyInit | undefined;
+          if (options.json !== undefined) {
+            if (!headers.has("Content-Type")) {
+              headers.set("Content-Type", "application/json");
+            }
+            body = JSON.stringify(options.json);
+          } else if (rawBody instanceof Uint8Array) {
+            const copy = new Uint8Array(rawBody.byteLength);
+            copy.set(rawBody);
+            body = copy.buffer;
+          } else if (rawBody !== undefined) {
+            body = rawBody;
           }
-        }
-        if (this.authMode === "cookie") {
-          init.credentials = "include";
-        }
 
-        let response: Response;
-        try {
-          response = await this.fetchFn(url, init);
-        } catch (cause) {
-          throw new AtomError({
-            code: "SERVICE_UNAVAILABLE",
-            message:
-              cause instanceof Error ? cause.message : "Network request failed",
-            retryable: true,
-            requestId,
-            cause,
-          });
-        }
+          const init: NodeRequestInit = {
+            method,
+            headers,
+            signal: options.signal ?? null,
+          };
+          if (body !== undefined) {
+            if (
+              options.bodyFactory !== undefined &&
+              isReadableStream(body) &&
+              body.locked
+            ) {
+              throw new AtomError({
+                code: "BAD_REQUEST",
+                message:
+                  "bodyFactory returned an already-locked ReadableStream; return a fresh stream on each invocation",
+                requestId,
+              });
+            }
+            init.body = body;
+            if (isReadableStream(body)) {
+              init.duplex = "half";
+            }
+          }
+          if (this.authMode === "cookie") {
+            init.credentials = "include";
+          }
 
-        if (response.ok || response.status === 304) {
-          return response;
-        }
+          let response: Response;
+          try {
+            response = await this.fetchFn(url, init);
+          } catch (cause) {
+            throw new AtomError({
+              code: "SERVICE_UNAVAILABLE",
+              message:
+                cause instanceof Error
+                  ? cause.message
+                  : "Network request failed",
+              retryable: true,
+              requestId,
+              cause,
+            });
+          }
 
-        const atomErr = await decodeRestError(response, requestId);
-        if (
-          atomErr.isAuthError() &&
-          !authRetried &&
-          this.canAutoRefresh(options.skipAuth, options.skipAutoRefresh)
-        ) {
-          authRetried = true;
-          await this.refreshHandler?.();
-          continue;
+          if (response.ok || response.status === 304) {
+            return response;
+          }
+
+          const atomErr = await decodeRestError(response, requestId);
+          if (
+            atomErr.isAuthError() &&
+            !authRetried &&
+            this.canAutoRefresh(options.skipAuth, options.skipAutoRefresh)
+          ) {
+            if (hasNonReplayableBody) {
+              throw new AtomError({
+                code: atomErr.code,
+                message: `${atomErr.message}. Non-replayable ReadableStream request bodies cannot be replayed after token refresh; pass a replayable body (such as Uint8Array, ArrayBuffer, or Blob), provide a body factory function, or refresh authentication before sending.`,
+                retryable: false,
+                retryAfterSeconds: atomErr.retryAfterSeconds,
+                requestId: atomErr.requestId,
+                status: atomErr.status,
+                cause: atomErr,
+              });
+            }
+            authRetried = true;
+            await this.refreshHandler?.();
+            continue;
+          }
+          throw atomErr;
         }
-        throw atomErr;
-      }
-    });
+      },
+    );
   }
 
   async requestRestJson<T>(

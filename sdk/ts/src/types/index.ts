@@ -45,6 +45,7 @@ export type {
   FileDownloadResult,
   FileInfo,
   FileRecord,
+  FileUploadBody,
   ReplaceFileOptions,
   ResourceWithFile,
   SignedUrlResponse,

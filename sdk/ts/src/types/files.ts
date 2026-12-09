@@ -1,5 +1,10 @@
 import type { Resource } from "./resource.js";
 
+export type FileUploadBody =
+  | BodyInit
+  | Uint8Array
+  | (() => BodyInit | Uint8Array | Promise<BodyInit | Uint8Array>);
+
 export interface FileInfo {
   sizeBytes: number;
   contentType: string;

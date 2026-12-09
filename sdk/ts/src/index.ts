@@ -38,6 +38,7 @@ export {
 } from "./token-store.js";
 export {
   type GraphqlRequestOptions,
+  type RestBodyFactory,
   type RestRequestOptions,
   Transport,
 } from "./transport.js";

@@ -716,30 +716,66 @@ pub async fn run_sqlite_backup(
     if db::classify_url(database_url)? != db::DatabaseKind::Sqlite {
         anyhow::bail!("`atom sqlite backup` requires a SQLite DATABASE_URL");
     }
-    let db = db::Database::connect_with_options(database_url, db_pool, "sqlite-backup", lock_wait)
-        .await?;
-    if let Some(blobs_src) = blobs_dir {
-        let blobs_src_owned = blobs_src.to_path_buf();
-        let out_owned = out.to_path_buf();
-        let blobs_dest_owned = append_path_suffix(out, ".blobs");
-        let validation_res = tokio::task::spawn_blocking(move || {
-            validate_snapshot_paths(&blobs_src_owned, &out_owned)?;
-            validate_snapshot_paths(&blobs_src_owned, &blobs_dest_owned)
+    let protected_paths = sqlite_protected_paths(database_url)?;
+    let out_owned = out.to_path_buf();
+    let blobs_src_owned = blobs_dir.map(Path::to_path_buf);
+    let blobs_dest_owned = blobs_dir.map(|_| append_path_suffix(out, ".blobs"));
+    let blobs_stage_owned = blobs_dest_owned
+        .as_ref()
+        .map(|dest| append_path_suffix(dest, &format!(".tmp.{}", Uuid::new_v4())));
+    let manifest_owned = blobs_dir.map(|_| append_path_suffix(out, ".manifest.json"));
+
+    {
+        let protected_for_check = protected_paths.clone();
+        let out_for_check = out_owned.clone();
+        let blobs_src_for_check = blobs_src_owned.clone();
+        let blobs_dest_for_check = blobs_dest_owned.clone();
+        let blobs_stage_for_check = blobs_stage_owned.clone();
+        let manifest_for_check = manifest_owned.clone();
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            validate_target_against_protected(
+                "backup output",
+                &out_for_check,
+                &protected_for_check,
+            )?;
+            let out_stage = append_path_suffix(&out_for_check, &format!(".tmp.{}", Uuid::new_v4()));
+            validate_target_against_protected(
+                "backup output staging path",
+                &out_stage,
+                &protected_for_check,
+            )?;
+            if let Some(blobs_src) = blobs_src_for_check.as_deref() {
+                let blobs_dest = blobs_dest_for_check
+                    .as_deref()
+                    .expect("blobs_dest present when blobs_dir is Some");
+                let blobs_stage = blobs_stage_for_check
+                    .as_deref()
+                    .expect("blobs_stage present when blobs_dir is Some");
+                let manifest_path = manifest_for_check
+                    .as_deref()
+                    .expect("manifest_path present when blobs_dir is Some");
+                validate_snapshot_paths(blobs_src, &out_for_check)?;
+                validate_snapshot_paths_with_stage(
+                    blobs_src,
+                    blobs_dest,
+                    blobs_stage,
+                    &protected_for_check,
+                )?;
+                validate_snapshot_paths(blobs_src, manifest_path)?;
+                validate_target_against_protected(
+                    "backup manifest",
+                    manifest_path,
+                    &protected_for_check,
+                )?;
+            }
+            Ok(())
         })
         .await
-        .map_err(|e| anyhow::anyhow!("blob backup pre-validation failed: {e}"));
-        match validation_res {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => {
-                db.close().await;
-                return Err(err);
-            }
-            Err(err) => {
-                db.close().await;
-                return Err(err);
-            }
-        }
+        .map_err(|e| anyhow::anyhow!("backup path pre-validation failed: {e}"))??;
     }
+
+    let db = db::Database::connect_with_options(database_url, db_pool, "sqlite-backup", lock_wait)
+        .await?;
     let report = match db.backup_sqlite_to(out).await {
         Ok(report) => report,
         Err(err) => {
@@ -755,13 +791,20 @@ pub async fn run_sqlite_backup(
             return Err(err.into());
         }
     };
-    if let Some(blobs_src) = blobs_dir {
-        let blobs_dest = append_path_suffix(out, ".blobs");
-        let manifest_path = append_path_suffix(out, ".manifest.json");
-        let blobs_src_owned = blobs_src.to_path_buf();
-        let blobs_dest_owned = blobs_dest.clone();
+    if let (Some(blobs_src), Some(blobs_dest), Some(blobs_stage), Some(manifest_path)) = (
+        blobs_src_owned,
+        blobs_dest_owned,
+        blobs_stage_owned,
+        manifest_owned,
+    ) {
+        let blobs_dest_for_copy = blobs_dest.clone();
         let copy_res = tokio::task::spawn_blocking(move || {
-            copy_dir_snapshot(&blobs_src_owned, &blobs_dest_owned)
+            copy_dir_snapshot_with_stage(
+                &blobs_src,
+                &blobs_dest_for_copy,
+                &blobs_stage,
+                &protected_paths,
+            )
         })
         .await
         .map_err(|e| anyhow::anyhow!("blob backup task failed: {e}"));
@@ -1034,7 +1077,87 @@ fn resolve_snapshot_path(path: &Path) -> anyhow::Result<PathBuf> {
     Ok(resolved)
 }
 
+fn sqlite_protected_paths(database_url: &str) -> anyhow::Result<Vec<(&'static str, PathBuf)>> {
+    match db::sqlite::parse_location(database_url)? {
+        db::sqlite::SqliteLocation::Memory => Ok(Vec::new()),
+        db::sqlite::SqliteLocation::File(db_path) => Ok(vec![
+            ("live SQLite database", db_path.clone()),
+            (
+                "live SQLite lock file",
+                db::sqlite::SingleOwnerLock::lock_path_for(&db_path),
+            ),
+            ("live SQLite WAL file", append_path_suffix(&db_path, "-wal")),
+            ("live SQLite SHM file", append_path_suffix(&db_path, "-shm")),
+        ]),
+    }
+}
+
+fn check_paths_disjoint(
+    target_label: &str,
+    target: &Path,
+    target_canon: &Path,
+    protected_label: &str,
+    protected: &Path,
+    protected_canon: &Path,
+) -> anyhow::Result<()> {
+    if target_canon == protected_canon {
+        anyhow::bail!(
+            "{target_label} {} overlaps {protected_label} {}",
+            target.display(),
+            protected.display()
+        );
+    }
+    if protected_canon.starts_with(target_canon) {
+        anyhow::bail!(
+            "{target_label} {} cannot contain {protected_label} {}",
+            target.display(),
+            protected.display()
+        );
+    }
+    if target_canon.starts_with(protected_canon) {
+        anyhow::bail!(
+            "{target_label} {} cannot be inside {protected_label} {}",
+            target.display(),
+            protected.display()
+        );
+    }
+    Ok(())
+}
+
+fn validate_target_against_protected(
+    target_label: &str,
+    target: &Path,
+    protected_paths: &[(&'static str, PathBuf)],
+) -> anyhow::Result<()> {
+    if protected_paths.is_empty() {
+        return Ok(());
+    }
+    let target_canon = resolve_snapshot_path(target)?;
+    for (protected_label, protected) in protected_paths {
+        let protected_canon = resolve_snapshot_path(protected)?;
+        check_paths_disjoint(
+            target_label,
+            target,
+            &target_canon,
+            protected_label,
+            protected,
+            &protected_canon,
+        )?;
+    }
+    Ok(())
+}
+
 fn validate_snapshot_paths(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    let stage = append_path_suffix(dest, &format!(".tmp.{}", Uuid::new_v4()));
+    validate_snapshot_paths_with_stage(src, dest, &stage, &[])
+}
+
+fn validate_snapshot_paths_with_stage(
+    src: &Path,
+    dest: &Path,
+    stage: &Path,
+    protected_paths: &[(&'static str, PathBuf)],
+) -> anyhow::Result<()> {
     if !src.is_dir() {
         anyhow::bail!(
             "blobs directory {} does not exist or is not a directory",
@@ -1057,8 +1180,7 @@ fn validate_snapshot_paths(src: &Path, dest: &Path) -> anyhow::Result<()> {
             src.display()
         );
     }
-    let stage = append_path_suffix(dest, &format!(".tmp.{}", Uuid::new_v4()));
-    let stage_canon = resolve_snapshot_path(&stage)?;
+    let stage_canon = resolve_snapshot_path(stage)?;
     if stage_canon == src_canon || stage_canon.starts_with(&src_canon) {
         anyhow::bail!(
             "snapshot staging directory {} cannot be inside source directory {}",
@@ -1072,37 +1194,53 @@ fn validate_snapshot_paths(src: &Path, dest: &Path) -> anyhow::Result<()> {
             stage.display(),
             src.display()
         );
+    }
+    for (protected_label, protected) in protected_paths {
+        let protected_canon = resolve_snapshot_path(protected)?;
+        check_paths_disjoint(
+            "snapshot destination",
+            dest,
+            &dest_canon,
+            protected_label,
+            protected,
+            &protected_canon,
+        )?;
+        check_paths_disjoint(
+            "snapshot staging directory",
+            stage,
+            &stage_canon,
+            protected_label,
+            protected,
+            &protected_canon,
+        )?;
     }
     Ok(())
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
-    validate_snapshot_paths(src, dest)?;
+    let stage = append_path_suffix(dest, &format!(".tmp.{}", Uuid::new_v4()));
+    copy_dir_snapshot_with_stage(src, dest, &stage, &[])
+}
+
+fn copy_dir_snapshot_with_stage(
+    src: &Path,
+    dest: &Path,
+    stage: &Path,
+    protected_paths: &[(&'static str, PathBuf)],
+) -> anyhow::Result<Vec<String>> {
+    validate_snapshot_paths_with_stage(src, dest, stage, protected_paths)?;
     let src_canon = std::fs::canonicalize(src)?;
     if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
-    let stage = append_path_suffix(dest, &format!(".tmp.{}", Uuid::new_v4()));
-    let stage_canon = resolve_snapshot_path(&stage)?;
-    if stage_canon == src_canon || stage_canon.starts_with(&src_canon) {
-        anyhow::bail!(
-            "snapshot staging directory {} cannot be inside source directory {}",
-            stage.display(),
-            src.display()
-        );
-    }
-    if src_canon.starts_with(&stage_canon) {
-        anyhow::bail!(
-            "snapshot staging directory {} cannot contain source directory {}",
-            stage.display(),
-            src.display()
-        );
-    }
-    std::fs::create_dir_all(&stage)?;
+    validate_snapshot_paths_with_stage(src, dest, stage, protected_paths)?;
+    let stage_canon = resolve_snapshot_path(stage)?;
+    std::fs::create_dir_all(stage)?;
 
     let mut files = Vec::new();
     if let Err(err) = copy_dir_recursive(&src_canon, &src_canon, &stage_canon, &mut files) {
-        let _ = std::fs::remove_dir_all(&stage);
+        let _ = std::fs::remove_dir_all(stage);
         return Err(err);
     }
     files.sort();
@@ -1110,8 +1248,8 @@ fn copy_dir_snapshot(src: &Path, dest: &Path) -> anyhow::Result<Vec<String>> {
     if dest.exists() {
         std::fs::remove_dir_all(dest)?;
     }
-    if let Err(err) = std::fs::rename(&stage, dest) {
-        let _ = std::fs::remove_dir_all(&stage);
+    if let Err(err) = std::fs::rename(stage, dest) {
+        let _ = std::fs::remove_dir_all(stage);
         return Err(err.into());
     }
     Ok(files)
@@ -1845,6 +1983,176 @@ mod tests {
         assert_eq!(
             std::fs::read(out_as_ancestor_live.join("nested").join("blob.bin")).unwrap(),
             b"live-out-payload"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_sqlite_backup_rejects_blob_destination_and_stage_overlapping_live_database() {
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "atom-backup-db-overlap-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let _guard = TempDirGuard(dir.clone());
+        let blobs_dest_dir = dir.join("snapshot.db.blobs");
+        let db_path = blobs_dest_dir.join("atom.db");
+        let live_blobs = dir.join("live-blobs");
+        std::fs::create_dir_all(&blobs_dest_dir).unwrap();
+        std::fs::create_dir_all(live_blobs.join("nested")).unwrap();
+        std::fs::write(live_blobs.join("nested").join("blob.bin"), b"live-blob").unwrap();
+
+        let database_url = format!("sqlite://{}", db_path.display());
+        let db_pool = config::DbPoolConfig::default();
+        let db = db::Database::connect_with_options(
+            &database_url,
+            &db_pool,
+            "test-migrate",
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        db.run_migrations().await.unwrap();
+        db.close().await;
+        drop(db);
+
+        let db_bytes_before = std::fs::read(&db_path).unwrap();
+        let lock_path = db_path.with_file_name("atom.db.atom-lock");
+        assert!(!lock_path.exists());
+
+        // 1. db_path = <dir>/snapshot.db.blobs/atom.db, out = <dir>/snapshot.db, blobs_dir = <dir>/live-blobs
+        let out_path = dir.join("snapshot.db");
+        let err = run_sqlite_backup(
+            &database_url,
+            &db_pool,
+            &out_path,
+            Some(&live_blobs),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("cannot contain live SQLite database"),
+            "unexpected err: {err}"
+        );
+        assert!(db_path.is_file());
+        assert_eq!(std::fs::read(&db_path).unwrap(), db_bytes_before);
+        assert!(!lock_path.exists());
+        assert!(!out_path.exists());
+        assert!(!dir.join("snapshot.db.manifest.json").exists());
+
+        // 2. Symlinked <dir>/sym.db.blobs -> <dir>/snapshot.db.blobs must also be rejected
+        #[cfg(unix)]
+        {
+            let sym_out = dir.join("sym.db");
+            let sym_blobs = dir.join("sym.db.blobs");
+            std::os::unix::fs::symlink(&blobs_dest_dir, &sym_blobs).unwrap();
+            let sym_err = run_sqlite_backup(
+                &database_url,
+                &db_pool,
+                &sym_out,
+                Some(&live_blobs),
+                Duration::from_secs(2),
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                sym_err
+                    .to_string()
+                    .contains("cannot contain live SQLite database"),
+                "unexpected sym_err: {sym_err}"
+            );
+            assert!(db_path.is_file());
+            assert!(!sym_out.exists());
+            assert!(!lock_path.exists());
+        }
+
+        // 3. Reject out overlapping live database or its lock/wal/shm companion files
+        for (label, bad_out) in [
+            ("db", db_path.clone()),
+            ("lock", lock_path.clone()),
+            ("wal", append_path_suffix(&db_path, "-wal")),
+            ("shm", append_path_suffix(&db_path, "-shm")),
+        ] {
+            let err_out = run_sqlite_backup(
+                &database_url,
+                &db_pool,
+                &bad_out,
+                None,
+                Duration::from_secs(2),
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err_out.to_string().contains("overlaps live SQLite"),
+                "unexpected err for {label}: {err_out}"
+            );
+            assert!(db_path.is_file());
+            assert!(!lock_path.exists());
+        }
+
+        // 4. Reject staging directory overlapping live database or its lock/wal/shm files
+        let protected = sqlite_protected_paths(&database_url).unwrap();
+        let safe_dest = dir.join("safe.db.blobs");
+        let overlapping_stage = dir.join("snapshot.db.blobs");
+        let stage_err = validate_snapshot_paths_with_stage(
+            &live_blobs,
+            &safe_dest,
+            &overlapping_stage,
+            &protected,
+        )
+        .unwrap_err();
+        assert!(
+            stage_err.to_string().contains("snapshot staging directory")
+                && stage_err
+                    .to_string()
+                    .contains("cannot contain live SQLite database"),
+            "unexpected stage_err: {stage_err}"
+        );
+        assert!(db_path.is_file());
+        assert!(!safe_dest.exists());
+
+        // 5. Valid sibling backup layout still works even when sharing the parent directory
+        let sibling_db = dir.join("atom.db");
+        let sibling_url = format!("sqlite://{}", sibling_db.display());
+        let sibling_conn = db::Database::connect_with_options(
+            &sibling_url,
+            &db_pool,
+            "test-migrate-sibling",
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        sibling_conn.run_migrations().await.unwrap();
+        sibling_conn.close().await;
+        drop(sibling_conn);
+
+        let sibling_out = dir.join("sibling_snapshot.db");
+        let summary = run_sqlite_backup(
+            &sibling_url,
+            &db_pool,
+            &sibling_out,
+            Some(&live_blobs),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        assert!(sibling_out.is_file());
+        assert_eq!(summary["blob_count"], 1);
+        assert_eq!(
+            std::fs::read(
+                dir.join("sibling_snapshot.db.blobs")
+                    .join("nested")
+                    .join("blob.bin")
+            )
+            .unwrap(),
+            b"live-blob"
         );
     }
 }
