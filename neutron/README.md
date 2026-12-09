@@ -219,7 +219,7 @@ caller's role (`"member"` for a member with none).
 | `neutron explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
 | `neutron cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `neutron sql [dir] --dialect sqlite --as editor` | tables and row filters |
-| `neutron migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand |
+| `neutron migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--squash` replaces the files with one |
 | `neutron list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
 | `neutron advise [dir]` | the indexes the access rules lean on that the schema does not declare yet |
 | `neutron rls [dir]` | the Postgres row-level security script |
@@ -272,7 +272,10 @@ Neutron Studio is a native desktop app built with
 project with Neutron's own crates, in process, and reloads whenever a file in
 the folder changes, whoever changed it.
 
-**Source & model** shows the Cedar sources beside the model graph; the
+**Source & model** shows the Cedar sources beside the model graph. The
+editor colours Cedar and completes its keywords, Neutron's annotations
+after `@`, and the project's models, fields and roles. The graph marks the
+tenant, the models inside it and the built-in ones, with a legend. The
 graph's card also edits the model (add, drop or make optional an attribute,
 add or remove a model), rewriting just that declaration in the schema file.
 **Cedar** shows the effective Cedar schema and policies Neutron generated,
@@ -283,13 +286,18 @@ container), and in the connected database, each marked against the step
 before. Beside it are the migration and seed files (opened in your editor,
 with what the database has applied), drift from Cedar (each difference with
 its migration), pending table changes and index advice,
-the database (open or create SQLite, connect to Postgres, apply migrations,
-load seeds the agent writes, explain the list queries, apply row-level
-security, build access tables), and one query box for the sandbox or the
+the database (apply migrations, load seeds the agent writes, explain the
+list queries, apply row-level security, build access tables). The
+**Database** dialog, from the header or the SQL view, gets one: Studio runs
+Postgres in Docker for you (one `neutron-studio-postgres` container, its
+data in the `neutron-studio-pgdata` volume, a database per project named
+after its folder), empties the project's database to start fresh or deletes
+the container; or it opens a SQLite file or any Postgres by URL, and one query box for the sandbox or the
 database, with completion and Ctrl+Enter. Row filters and list queries
 (click one to put it in the query box) and the generated scripts fold below.
 **Proofs** proves the properties on every change and shows each
-counterexample; **Matrix** shows what each role may do; **Tests** runs
+counterexample; **Matrix** shows what each role may do: yes, no, or only
+when a condition holds, said in words beside the table; **Tests** runs
 `access.tests.toml` through Cedar, the evaluator and SQLite, and checks every list query; **Inspect**
 picks a caller from the fixtures, shows every record and action it may
 touch, and explains any one decision (which rules held, what Cedar
@@ -298,7 +306,10 @@ matched, what each field allows), saving it as a test case if you like.
 The **Agent** pane runs your own Claude Code or Codex in a terminal in the
 project folder, with Neutron's tools for that run only; while it runs, the
 source editor is read-only. Panels resize and swap from the lines between
-them, and the outer ones fold from the window's corners. Opening another folder is being moved over from the earlier
+them, the outer ones fold from the window's corners, and the button in a
+panel's bottom corner fills the window with it. Proofs, Tests and Inspect
+have a search box. The sun or moon in the header switches between the
+black and orange theme and a light one. Opening another folder is being moved over from the earlier
 web UI (kept on the `tauri` branch). `neutron-studio mcp [dir]` is Neutron's MCP server, so an agent
 started from the app needs nothing else installed.
 
@@ -319,6 +330,13 @@ only what the schema changed, and `neutron test --sql` / `--pg` build their
 tables from these files, so your edits run against the test cases. Row
 filters are generated from the policies on every query and never written to
 a migration: they are what the proofs are about.
+
+**Squash.** Once the model has settled, `neutron migrate --squash` (or
+**Squash** in Studio's SQL view, or the `migrate` MCP tool) replaces the
+files with one `0001_init.sql` that creates the tables as they stand. A file
+changed by hand would lose its edits, so squashing refuses unless
+`--force`; Studio's **Ask the agent to squash** squashes and carries the
+edits over. A database that applied the old files needs to start fresh.
 
 **Drift.** Edited migrations must still give the tables Cedar describes.
 `neutron check --migrations` (and `neutron test --sql` / `--pg` for their
