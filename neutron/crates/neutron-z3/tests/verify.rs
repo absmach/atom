@@ -292,3 +292,31 @@ fn properties_hold_with_or_without_grants() {
     assert_eq!(status("nobody reads machines"), Some(Status::Refuted));
     assert_eq!(status("roles alone show no machine"), Some(Status::Proved));
 }
+
+/// A built-in property skipped on one attribute is skipped for that field
+/// only; the same property is still checked for the others.
+#[test]
+fn a_property_skipped_on_an_attribute_is_skipped_for_that_field_only() {
+    let s = schema(
+        r#"
+        @tenant entity Shop { name: String, member: Role };
+        entity User;
+        entity Ticket in [Shop] {
+          shop: Shop,
+          @skip_no_self_grant("assigning is how one takes a ticket") assignee?: User,
+          reviewer?: User,
+        };
+        "#,
+        r#"
+        permit (principal, action in [Action::"read", Action::"update"], resource is Ticket)
+        when { principal in resource.shop.member && ((resource has assignee && resource.assignee == principal) || (resource has reviewer && resource.reviewer == principal)) };
+        "#,
+    );
+    let z3 = Z3::default();
+    let fs = Verifier::new(&s, &z3).builtins();
+    let status = |id: &str| fs.iter().find(|f| f.id == id).map(|f| f.status);
+    assert_eq!(status("builtin.no_self_grant.Ticket.assignee.read"), Some(Status::Skipped));
+    // Checked, not skipped (and it holds: writing a reviewer takes being one
+    // already, or the assignee).
+    assert_eq!(status("builtin.no_self_grant.Ticket.reviewer.read"), Some(Status::Proved));
+}
