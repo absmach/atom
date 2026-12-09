@@ -521,6 +521,38 @@ pub fn filter(
 }
 
 /// [`filter`] over the table aliased `alias`.
+/// The tenant guard (and soft delete) of `model` over `alias`, alone.
+pub fn guard_on(schema: &Schema, model: &str, alias: &str) -> String {
+    let m = &schema.models[model];
+    let mut parts = Vec::new();
+    if let Some(c) = &m.soft_delete {
+        parts.push(format!("{alias}.{} IS NULL", ident(c)));
+    }
+    match &m.scope {
+        Scope::Global => {}
+        Scope::TenantRoot => parts.push(format!("{alias}.id = :tenant")),
+        Scope::Tenant { field } => parts.push(format!("{alias}.{} = :tenant", ident(&m.fields[field].column))),
+    }
+    if parts.is_empty() {
+        return "1 = 1".into();
+    }
+    parts.join(" AND ")
+}
+
+/// One predicate of `model`'s rules over `alias`, with roles folded in.
+pub fn pred_on(schema: &Schema, model: &str, p: &Pred, roles: Option<&BTreeSet<String>>, d: Dialect, alias: &str) -> String {
+    let m = &schema.models[model];
+    let p = match roles {
+        Some(rs) => crate::policy::fold(p, rs),
+        None => p.clone(),
+    };
+    match p {
+        Pred::True => "1 = 1".into(),
+        Pred::False => "1 = 0".into(),
+        p => Lower { schema, roles, d, n: 0 }.pred(&p, m, alias),
+    }
+}
+
 pub fn filter_on(
     schema: &Schema,
     model: &str,

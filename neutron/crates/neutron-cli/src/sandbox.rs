@@ -823,6 +823,55 @@ mod tests {
         assert!(!publish("device:30"));
     }
 
+    /// Explaining a decision: the guard, and each allow and deny that holds
+    /// on the record. Together they give the evaluator's decision.
+    #[test]
+    fn explanations_add_up_to_the_decision() {
+        use neutron_core::contract::{explain_plans, AccessContext, Caller};
+        use neutron_core::list::Value;
+        let mut checked = 0;
+        for example in ["projects", "grants", "device-fleets"] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
+            let p = neutron_core::project::load(&dir).unwrap();
+            let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+            let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+            sb.load(&schema, &suite).unwrap();
+            for (c, r) in suite.cases.iter().zip(cases::run(&schema, &suite)) {
+                if c.field.is_some() {
+                    continue;
+                }
+                let req = cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
+                let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
+                let ctx = AccessContext {
+                    caller: Caller { kind, id: Value::Int(req.caller.id) },
+                    tenant: req.tenant.map(Value::Int),
+                    member: req.member,
+                    roles: req.roles.clone(),
+                    scopes: None,
+                    now: req.now,
+                };
+                let (mut guard, mut allow, mut deny) = (false, false, false);
+                for (kind, _, plan) in explain_plans(&schema, &c.model, &Value::Int(c.id), &cases::target(c), &ctx, Dialect::Sqlite).unwrap() {
+                    let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
+                        Some(Value::Int(i)) => Sq::Integer(*i),
+                        Some(Value::Text(t)) => Sq::Text(t.clone()),
+                        Some(Value::Bool(v)) => Sq::Integer(i64::from(*v)),
+                        _ => Sq::Null,
+                    }).collect();
+                    let holds = sb.conn.prepare(&plan.sql).unwrap().exists(rusqlite::params_from_iter(params)).unwrap();
+                    match kind.as_str() {
+                        "guard" => guard = holds,
+                        "allow" => allow |= holds,
+                        _ => deny |= holds,
+                    }
+                }
+                assert_eq!(guard && allow && !deny, r.decision.allowed, "{example}: {} {} {}#{}", c.caller, cases::target(c), c.model, c.id);
+                checked += 1;
+            }
+        }
+        assert!(checked > 20, "{checked}");
+    }
+
     #[test]
     fn materialized_lists_match_the_evaluator_and_follow_writes() {
         let (schema, suite) = materialized();
