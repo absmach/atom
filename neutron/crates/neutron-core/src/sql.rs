@@ -185,7 +185,7 @@ pub fn principal_view(schema: &Schema, d: Dialect) -> Option<String> {
                 .tenant_field(m)
                 .map_or(null_id.to_string(), |f| format!("t.{}", ident(&m.fields[f].column)));
             format!(
-                "SELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", {tenant} AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM {} t",
+                "SELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", {tenant} AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM {} t",
                 ident(&m.table)
             )
         })
