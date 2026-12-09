@@ -306,6 +306,13 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     };
                     c.push_str(&format!(" CHECK ({col} {op} {})", text(p)));
                 }
+                if let Some(p) = &f.reject {
+                    let op = match d {
+                        Dialect::Postgres => "~",
+                        Dialect::Sqlite => "REGEXP",
+                    };
+                    c.push_str(&format!(" CHECK (NOT ({col} {op} {}))", text(p)));
+                }
                 cols.push((name, c));
             }
             FieldType::Enum { values, .. } => {

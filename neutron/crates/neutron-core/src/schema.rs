@@ -36,6 +36,11 @@ const ATOM_PRELUDE: &str = include_str!("../prelude/atom.toml");
 /// A tenant's alias on Atom: a lowercase slug, as in a URL.
 const TENANT_ALIAS: &str = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
 
+/// What an alias on Atom must not look like: a UUID, which Atom reads as an
+/// id wherever it takes an id or an alias.
+const UUID_SHAPED: &str =
+    "^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$";
+
 /// A field the compiler adds.
 fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
     Field {
@@ -47,6 +52,7 @@ fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
         default: None,
         length: None,
         pattern: None,
+        reject: None,
         implicit: true,
     }
 }
@@ -174,6 +180,10 @@ pub struct Field {
     pub length: Option<(u32, u32)>,
     /// `@pattern("^[a-z0-9-]+$")`: a regular expression the text must match.
     pub pattern: Option<String>,
+    /// A regular expression the text must not match: the compiler's own,
+    /// for an alias that must not look like an id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reject: Option<String>,
     /// Added by the compiler (tenant columns, join model references).
     pub implicit: bool,
 }
@@ -819,6 +829,7 @@ impl Resolver {
             default: None,
             length: None,
             pattern: None,
+            reject: None,
             implicit: false,
         };
         match v {
@@ -1370,6 +1381,7 @@ impl Resolver {
                             default: None,
                             length: None,
                             pattern: None,
+                            reject: None,
                             implicit: true,
                         },
                     );
@@ -1392,6 +1404,7 @@ impl Resolver {
             let mut alias = implicit_field("alias", FieldType::Scalar { scalar: Scalar::Text }, true);
             alias.unique = true;
             alias.pattern = Some(TENANT_ALIAS.into());
+            alias.reject = Some(UUID_SHAPED.into());
             let mut status = implicit_field(
                 "status",
                 FieldType::Enum {
@@ -1453,6 +1466,7 @@ impl Resolver {
                         default,
                         length: None,
                         pattern: None,
+                        reject: None,
                         implicit: true,
                     },
                 );
@@ -1463,6 +1477,7 @@ impl Resolver {
             let mut alias = implicit_field("alias", FieldType::Scalar { scalar: Scalar::Text }, true);
             alias.unique = true;
             alias.pattern = Some(TENANT_ALIAS.into());
+            alias.reject = Some(UUID_SHAPED.into());
             let mut external_id = implicit_field("external_id", FieldType::Scalar { scalar: Scalar::Text }, true);
             external_id.unique = true;
             external_id.length = Some((1, 255));
@@ -1494,6 +1509,7 @@ impl Resolver {
                             default: None,
                             length: None,
                             pattern: None,
+                            reject: None,
                             implicit: true,
                         },
                     );
@@ -1594,6 +1610,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
                 default: None,
                 length: None,
                 pattern: None,
+                reject: None,
                 implicit: true,
             },
         );
