@@ -92,6 +92,16 @@ fn lit(v: &V) -> String {
 pub struct PgSandbox {
     client: Client,
     schema: String,
+    /// The UUID columns, by table: on Atom ids are UUIDs, and a fixture's
+    /// integer id stands for [`uuid_of`] it.
+    uuids: std::collections::HashSet<(String, String)>,
+    /// The array columns (roles), which fixtures give as JSON.
+    arrays: std::collections::HashSet<(String, String)>,
+}
+
+/// The UUID an integer fixture id stands for, on a runtime with UUID ids.
+fn uuid_of(n: i64) -> String {
+    format!("00000000-0000-4000-8000-{:012x}", (n as u64) & 0xffff_ffff_ffff)
 }
 
 impl PgSandbox {
@@ -106,18 +116,46 @@ impl PgSandbox {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let name = format!("neutron_{}_{nanos}", std::process::id());
         client.batch_execute(&format!("CREATE SCHEMA {name}; SET search_path TO {name};"))?;
-        let sb = PgSandbox {
+        let mut sb = PgSandbox {
             client,
             schema: name,
+            uuids: Default::default(),
+            arrays: Default::default(),
         };
-        let mut sb = sb;
         sb.client.batch_execute(ddl).context("creating tables")?;
+        let columns = |c: &mut Client, ty: &str| -> Result<std::collections::HashSet<(String, String)>> {
+            Ok(c.query(
+                "SELECT table_name::text, column_name::text FROM information_schema.columns WHERE table_schema = current_schema() AND data_type = $1",
+                &[&ty],
+            )?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect())
+        };
+        sb.uuids = columns(&mut sb.client, "uuid")?;
+        sb.arrays = columns(&mut sb.client, "ARRAY")?;
         Ok(sb)
     }
 
     pub fn load(&mut self, schema: &Schema, suite: &Suite) -> Result<()> {
         for r in inserts(schema, suite)? {
-            let vals: Vec<String> = r.vals.iter().map(lit).collect();
+            let vals: Vec<String> = r
+                .vals
+                .iter()
+                .zip(&r.cols)
+                .map(|(v, c)| {
+                    let col = (r.table.clone(), c.trim_matches('"').to_string());
+                    match v {
+                        V::Int(n) if self.uuids.contains(&col) => format!("'{}'", uuid_of(*n)),
+                        V::Text(t) if self.arrays.contains(&col) => {
+                            let items: Vec<String> = serde_json::from_str(t).unwrap_or_default();
+                            let items: Vec<String> = items.iter().map(|i| lit(&V::Text(i.clone()))).collect();
+                            format!("ARRAY[{}]::text[]", items.join(", "))
+                        }
+                        v => lit(v),
+                    }
+                })
+                .collect();
             let q = format!(
                 "INSERT INTO {} ({}) VALUES ({})",
                 ident(&r.table),
@@ -140,7 +178,10 @@ impl PgSandbox {
             let mut args: Vec<Box<dyn ToSql + Sync>> = Vec::new();
             let mut casts: Vec<(String, String)> = Vec::new();
             for (i, (name, v)) in p.params.iter().enumerate() {
+                let ids = !self.uuids.is_empty() && matches!(name.as_str(), "id" | "caller" | "tenant");
                 let (ty, arg): (&str, Box<dyn ToSql + Sync>) = match v {
+                    V::Int(n) if ids => ("text::uuid", Box::new(uuid_of(*n))),
+                    V::Null if ids => ("text::uuid", Box::new(None::<String>)),
                     V::Text(s) => ("text", Box::new(s.clone())),
                     V::Bool(b) => ("boolean", Box::new(*b)),
                     V::Int(n) => ("bigint", Box::new(*n)),

@@ -559,8 +559,15 @@ fn run(cli: Cli) -> Result<bool> {
                     let mut sb = pg::PgSandbox::new(pg_url.as_deref(), &ddl)?;
                     sb.load(schema, suite)?;
                     let rows = sb.run(schema, suite)?;
-                    rls = sb.rls(schema, suite)?;
-                    let (n, mut wrong) = sb.rls_sweep(schema, suite)?;
+                    // Row-level security is Neutron's own runtime's; on Atom
+                    // the rules are in the statements Atom runs.
+                    let own = schema.runtime == neutron_core::schema::Runtime::Neutron;
+                    let (n, mut wrong) = if own {
+                        rls = sb.rls(schema, suite)?;
+                        sb.rls_sweep(schema, suite)?
+                    } else {
+                        (0, Vec::new())
+                    };
                     let (lists, stale) = sb.materialized(schema, suite)?;
                     if lists > 0 && stale.is_empty() && !json {
                         println!("every access table matches the evaluator ({lists} lists)");
@@ -570,7 +577,7 @@ fn run(cli: Cli) -> Result<bool> {
                         for w in &wrong {
                             println!("\x1b[31m✗ {w}\x1b[0m");
                         }
-                        if wrong.is_empty() {
+                        if wrong.is_empty() && own {
                             println!("row-level security agrees with the evaluator on all {n} requests of the sweep");
                         }
                     }
