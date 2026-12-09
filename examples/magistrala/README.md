@@ -20,8 +20,9 @@ What changes against Magistrala today:
   writes a rule to its own database and projects it into Atom's resource
   store, rolling the rule back when the projection fails.
 - **No id lists.** Listing alarms is one query. Magistrala EE first asks Atom
-  for the ids of the rules a caller may read (up to 100), then filters alarms
-  by them: a caller with more than 100 readable rules sees only some alarms.
+  for every id of the rules a caller may read, 100 per round trip, then
+  filters alarms by that list in its own database: the cost grows with the
+  number of rules a caller may read, before the first alarm is read.
 - **Grants and custom roles at runtime**, in Cedar templates the prover checks:
   `channel_viewer` on a group covers every channel in it and its subgroups;
   `alarm_reader` on a rule covers its alarms.
