@@ -20,6 +20,7 @@ CREATE TABLE "tenants" (
   "managed_by" TEXT,
   "deleted_at" TIMESTAMPTZ
 );
+CREATE UNIQUE INDEX "tenants_name_live" ON "tenants" ("name") WHERE "deleted_at" IS NULL;
 CREATE UNIQUE INDEX "tenants_alias_live" ON "tenants" ("alias") WHERE "deleted_at" IS NULL;
 
 CREATE TABLE "grant_roles" (

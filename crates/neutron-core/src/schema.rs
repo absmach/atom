@@ -1572,13 +1572,15 @@ impl Resolver {
                 false,
             );
             status.default = Some(Lit::Str("active".into()));
-            let name = implicit_field(
+            // Unique among live tenants: Atom finds a tenant by its name.
+            let mut name = implicit_field(
                 "name",
                 FieldType::Scalar {
                     scalar: Scalar::Text,
                 },
                 false,
             );
+            name.unique = true;
             let managed_by = implicit_field(
                 "managed_by",
                 FieldType::Scalar {

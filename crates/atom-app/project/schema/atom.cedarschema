@@ -8,7 +8,7 @@
 // (`tenant_memberships.roles`) and Neutron applies `@includes`.
 @tenant
 entity Tenant {
-  name: String,
+  @unique name: String,
   @includes("member") admin: Role,
   member: Role,
 };
