@@ -106,12 +106,14 @@ fn tools() -> Value {
               "field": { "type": "string", "description": "For a field decision: read or update this field" } },
             "required": ["caller", "model", "id"] } },
         { "name": "test", "description": "Run access.tests.toml through Cedar and the evaluator. Returns failed cases and counts.", "inputSchema": only_dir },
-        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. Destructive changes are written as `-- review:` comments for a person.",
+        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. Destructive changes are written as `-- review:` comments for a person. With squash: replace every file with one 0001_init.sql that creates the tables as they stand (refused when a file was edited by hand, unless force; then carry the hand edits over yourself).",
           "inputSchema": { "type": "object", "properties": {
               "dir": dir,
               "dialect": { "type": "string", "enum": ["postgres", "sqlite"] },
               "write": { "type": "boolean" },
-              "name": { "type": "string", "description": "What the migration does, for its file name" } } } },
+              "name": { "type": "string", "description": "What the migration does, for its file name" },
+              "squash": { "type": "boolean" },
+              "force": { "type": "boolean", "description": "With squash: squash files edited by hand too, losing their edits" } } } },
         { "name": "list", "description": "The SQL of a list query: the records of a model a caller may read, with filters, a sort, keyset paging and joined references. Fields with read rules of their own come back NULL where the caller may not read them, and filters and sorts on them only see readable values. Returns the SQL, its own parameters and the columns (masked ones flagged); the caller's parameters (:caller, :caller_kind, :tenant, :now, :role_<name>) are bound by the application.",
           "inputSchema": { "type": "object", "properties": {
               "dir": dir,
@@ -248,6 +250,10 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let d =
                 neutron_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
                     .context("dialect is postgres or sqlite")?;
+            if args["squash"].as_bool().unwrap_or(false) {
+                let force = args["force"].as_bool().unwrap_or(false);
+                return Ok(json!({ "wrote": migrations::squash(&p.root, s, d, force)? }));
+            }
             let m = migrations::load(&p.root, s, d)?;
             if args["write"].as_bool().unwrap_or(false) {
                 let name = args["name"].as_str().unwrap_or_default();

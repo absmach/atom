@@ -155,6 +155,30 @@ impl Migrations {
     }
 }
 
+/// Replace the migration files with one that creates the tables as they
+/// stand, for when the model has settled. A file edited by hand would lose
+/// its edits: refused unless `force`. `None` when there is one file or none,
+/// and nothing pending.
+pub fn squash(root: &Path, schema: &Schema, d: Dialect, force: bool) -> Result<Option<String>> {
+    let m = load(root, schema, d)?;
+    if m.files.len() < 2 && m.up_to_date() {
+        return Ok(None);
+    }
+    let edited: Vec<&str> = m.files.iter().filter(|f| f.edited).map(|f| f.name.as_str()).collect();
+    if !edited.is_empty() && !force {
+        anyhow::bail!(
+            "changed by hand: {}; squashing writes the tables from the model and loses those edits (--force to squash anyway)",
+            edited.join(", ")
+        );
+    }
+    let dir = root.join(folder(d));
+    for f in &m.files {
+        std::fs::remove_file(dir.join(&f.name))?;
+    }
+    let _ = std::fs::remove_file(snapshot_path(root, d));
+    load(root, schema, d)?.write(root, schema, "init")
+}
+
 /// The tables for a sandbox: from the migration files when the project has
 /// them, else generated. Also says which.
 pub fn tables_sql(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, String)> {
@@ -190,6 +214,31 @@ mod tests {
         )
         .unwrap();
         neutron_core::project::load(dir).unwrap().schema.unwrap()
+    }
+
+    #[test]
+    fn squashing_leaves_one_file_that_makes_the_same_tables() {
+        let dir = std::env::temp_dir().join(format!("neutron-squash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = project(&dir, "");
+        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "").unwrap();
+        let s = project(&dir, "@principal entity Sensor in [Shop] { serial: String };\n");
+        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "sensors").unwrap();
+        assert_eq!(load(&dir, &s, Dialect::Sqlite).unwrap().files.len(), 2);
+
+        // A file changed by hand would lose its edits.
+        let second = dir.join("migrations/sqlite").join(&load(&dir, &s, Dialect::Sqlite).unwrap().files[1].name);
+        let text = std::fs::read_to_string(&second).unwrap();
+        std::fs::write(&second, format!("{text}\n-- mine\n")).unwrap();
+        assert!(squash(&dir, &s, Dialect::Sqlite, false).unwrap_err().to_string().contains("changed by hand"));
+
+        assert_eq!(squash(&dir, &s, Dialect::Sqlite, true).unwrap().as_deref(), Some("migrations/sqlite/0001_init.sql"));
+        let m = load(&dir, &s, Dialect::Sqlite).unwrap();
+        assert_eq!(m.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["0001_init.sql"]);
+        assert!(m.up_to_date() && !m.files[0].edited);
+        assert!(m.files[0].text.contains("CREATE TABLE \"sensor\""), "{}", m.files[0].text);
+        assert_eq!(squash(&dir, &s, Dialect::Sqlite, false).unwrap(), None, "one file: nothing to squash");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

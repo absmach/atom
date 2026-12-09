@@ -74,6 +74,13 @@ enum Cmd {
         /// hand; fails when there are pending changes.
         #[arg(long)]
         check: bool,
+        /// Replace the migration files with one that creates the tables as
+        /// they stand, once the model has settled.
+        #[arg(long)]
+        squash: bool,
+        /// With --squash: squash files changed by hand too, losing the edits.
+        #[arg(long)]
+        force: bool,
         #[arg(long)]
         json: bool,
     },
@@ -484,6 +491,8 @@ fn run(cli: Cli) -> Result<bool> {
             dialect,
             name,
             check,
+            squash,
+            force,
             json,
         } => {
             let p = load(&dir)?;
@@ -491,6 +500,13 @@ fn run(cli: Cli) -> Result<bool> {
             let Some(d) = Dialect::parse(&dialect) else {
                 bail!("dialect is sqlite or postgres");
             };
+            if squash {
+                match migrations::squash(&dir, schema, d, force)? {
+                    Some(file) => println!("squashed into {file}; databases that applied the old files need to start fresh"),
+                    None => println!("nothing to squash"),
+                }
+                return Ok(true);
+            }
             let m = migrations::load(&dir, schema, d)?;
             if check && json {
                 println!("{}", serde_json::to_string_pretty(&m)?);
