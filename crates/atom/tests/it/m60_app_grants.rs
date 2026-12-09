@@ -400,6 +400,14 @@ async fn admins_grant_access_at_runtime() {
         .0,
         StatusCode::OK
     );
+    // A write through the app's plans counts in the caller's revision, as
+    // one through Atom's own API does.
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM entities WHERE id = $1")
+        .bind(d1)
+        .fetch_one(db.as_postgres())
+        .await
+        .unwrap();
+    assert_eq!(revision, 2);
     assert_eq!(
         w.send(Method::POST, "/app/update", &carol_t, Some(rename("mine")))
             .await

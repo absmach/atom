@@ -215,6 +215,10 @@
           "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" ~ '(?s)^[^[:space:]](.*[^[:space:]])?$')"
         ],
         [
+          "revision",
+          "\"revision\" BIGINT NOT NULL DEFAULT 1"
+        ],
+        [
           "tenant_id",
           "\"tenant_id\" UUID"
         ],
@@ -281,6 +285,10 @@
         [
           "external_id",
           "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" ~ '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+        ],
+        [
+          "revision",
+          "\"revision\" BIGINT NOT NULL DEFAULT 1"
         ],
         [
           "tenant_id",
@@ -351,6 +359,10 @@
           "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" ~ '(?s)^[^[:space:]](.*[^[:space:]])?$')"
         ],
         [
+          "revision",
+          "\"revision\" BIGINT NOT NULL DEFAULT 1"
+        ],
+        [
           "tenant_id",
           "\"tenant_id\" UUID"
         ],
@@ -417,6 +429,10 @@
         [
           "external_id",
           "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" ~ '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+        ],
+        [
+          "revision",
+          "\"revision\" BIGINT NOT NULL DEFAULT 1"
         ],
         [
           "tenant_id",
@@ -569,6 +585,10 @@
         [
           "external_id",
           "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" ~ '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+        ],
+        [
+          "revision",
+          "\"revision\" BIGINT NOT NULL DEFAULT 1"
         ],
         [
           "tenant_id",
@@ -919,7 +939,7 @@
     }
   ],
   "files": {
-    "0001_magistrala.sql": "72b1d79b3ec79c20",
+    "0001_magistrala.sql": "dfe7186ff9b54ef4",
     "0002_rules_and_alarms.sql": "d4e8215308da25ee"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t;\n"

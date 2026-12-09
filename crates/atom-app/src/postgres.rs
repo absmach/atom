@@ -71,7 +71,7 @@ fn entities_view(kinds: &[KindTable<'_>]) -> String {
         format!("{} AS alias", own("alias")),
         format!("{} AS managed_by", own("managed_by")),
         format!("{} AS external_id", own("external_id")),
-        "1::bigint AS revision".to_string(),
+        format!("{} AS revision", own("revision")),
     ];
     format!(
         "CREATE OR REPLACE VIEW entities AS\nSELECT {}\nFROM principals p;\n",
@@ -119,6 +119,11 @@ fn entities_writes(kinds: &[KindTable<'_>]) -> String {
             "DROP TRIGGER IF EXISTS principal_gone ON \"{table}\";\nCREATE TRIGGER principal_gone AFTER DELETE ON \"{table}\" FOR EACH ROW EXECUTE FUNCTION principal_gone();\n",
             table = k.table,
         ));
+        // Every write of a caller counts, through this view or Neutron's plans.
+        purge.push_str(&format!(
+            "DROP TRIGGER IF EXISTS caller_revision ON \"{table}\";\nCREATE TRIGGER caller_revision BEFORE UPDATE ON \"{table}\" FOR EACH ROW EXECUTE FUNCTION caller_revision();\n",
+            table = k.table,
+        ));
         // A caller holding certificates its tenant's authority issued stays
         // in that tenant.
         if let Some(t) = k.tenant_column {
@@ -149,7 +154,8 @@ BEGIN
         RAISE EXCEPTION 'a caller''s kind does not change' USING ERRCODE = 'AT001';
     END IF;
     NEW.attributes := '{{}}'::jsonb;
-    NEW.revision := OLD.revision;
+    -- What RETURNING reads back; the caller's table counts the write itself.
+    NEW.revision := OLD.revision + 1;
 {update}    RETURN NULL;
 END;
 $$;
@@ -165,6 +171,12 @@ DROP TRIGGER IF EXISTS entities_delete ON entities;
 CREATE TRIGGER entities_insert INSTEAD OF INSERT ON entities FOR EACH ROW EXECUTE FUNCTION entities_insert();
 CREATE TRIGGER entities_update INSTEAD OF UPDATE ON entities FOR EACH ROW EXECUTE FUNCTION entities_update();
 CREATE TRIGGER entities_delete INSTEAD OF DELETE ON entities FOR EACH ROW EXECUTE FUNCTION entities_delete();
+CREATE OR REPLACE FUNCTION caller_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.revision := OLD.revision + 1;
+    RETURN NEW;
+END;
+$$;
 CREATE OR REPLACE FUNCTION prevent_issuer_bound_entity_tenant_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id

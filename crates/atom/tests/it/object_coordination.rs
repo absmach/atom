@@ -546,8 +546,7 @@ async fn batch_creates_are_observed_but_only_updates_and_deletes_are_audited() {
     commit(
         &schema,
         json!([
-            // Callers keep no revision of their own: theirs stays 1.
-            {"objectKind":"entity","operation":"delete","id":app,"expectedRevision":1},
+            {"objectKind":"entity","operation":"delete","id":app,"expectedRevision":2},
             {"objectKind":"resource","operation":"delete","id":data,"expectedRevision":2}
         ]),
     )
