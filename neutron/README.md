@@ -309,7 +309,7 @@ source editor is read-only. Panels resize and swap from the lines between
 them, the outer ones fold from the window's corners, and the button in a
 panel's bottom corner fills the window with it. Proofs, Tests and Inspect
 have a search box. The sun or moon in the header switches between the
-black and orange theme and a light one. Opening another folder is being moved over from the earlier
+black and yellow theme and a light one. Opening another folder is being moved over from the earlier
 web UI (kept on the `tauri` branch). `neutron-studio mcp [dir]` is Neutron's MCP server, so an agent
 started from the app needs nothing else installed.
 

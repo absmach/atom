@@ -1,4 +1,4 @@
-//! Studio's look: black and orange, or white and orange. The choice is kept
+//! Studio's look: black and yellow, or white and yellow. The choice is kept
 //! between launches in `~/.config/neutron/studio-theme`.
 
 use gpui_kit::component::theme::{Theme, ThemeMode, ThemeSet};

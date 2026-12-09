@@ -507,7 +507,7 @@ impl GraphView {
                 ))
             })
             .child(div().mt_2().text_xs().text_color(theme.muted_foreground).child(
-                "Click a model for its fields and access rules. The tenant is outlined in cyan; models inside it carry an orange bar; built-in and generated models have dashed borders and violet names. Dashed edges are tenant columns the compiler added.",
+                "Click a model for its fields and access rules. The tenant is outlined in cyan; models inside it carry a yellow bar; built-in and generated models have dashed borders and violet names. Dashed edges are tenant columns the compiler added.",
             ))
             .child(self.edit.clone());
         Some(card.into_any_element())
