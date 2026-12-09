@@ -140,7 +140,7 @@ async fn tenant_creation_bootstraps_admin_role_capabilities_binding_and_membersh
 
 #[tokio::test]
 #[ignore]
-async fn non_human_creator_gets_binding_but_no_tenant_membership() {
+async fn non_human_creator_administers_the_tenant() {
     let p = pool().await;
     let creator = device(&p).await;
     let tenant_id = create_tenant(&p, creator).await;
@@ -165,7 +165,24 @@ async fn non_human_creator_gets_binding_but_no_tenant_membership() {
     .fetch_one(&p)
     .await
     .expect("membership count");
-    assert_eq!(membership_count, 0);
+    // On PostgreSQL a tenant's administrators are one fact: holding the
+    // tenant-admin role makes the creator, a device here, an `admin` member,
+    // which is what Neutron apps read. SQLite has no app memberships yet.
+    if p.kind() == atom::db::DatabaseKind::Postgres {
+        assert_eq!(membership_count, 1);
+        let admin: bool = crate::common::db::query_scalar(
+            "SELECT 'admin' = ANY (roles) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
+            "",
+        )
+        .bind(tenant_id)
+        .bind(creator)
+        .fetch_one(&p)
+        .await
+        .expect("roles");
+        assert!(admin, "the creating device is an admin member");
+    } else {
+        assert_eq!(membership_count, 0);
+    }
 }
 
 #[tokio::test]

@@ -430,6 +430,19 @@ pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
             )
             .at(m.name.clone())
         }));
+        // Atom's tenant administrators are the members holding `admin`: Atom
+        // keeps its own tenant-admin role in step with that role.
+        if let Some(t) = schema
+            .tenant
+            .clone()
+            .filter(|_| !schema.roles.iter().any(|r| r == "admin"))
+        {
+            diagnostics.push(
+                Diagnostic::new("N0175", format!("on Atom, the tenant {t} declares an `admin` role"))
+                    .at(t)
+                    .help("Atom's tenant administrators are the members holding `admin`: add `admin: Role` to the tenant"),
+            );
+        }
     }
     Compiled {
         schema: diagnostics.is_empty().then_some(schema),
