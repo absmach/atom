@@ -204,7 +204,7 @@ neutron-studio examples/projects</pre></div>
 </div></header>
 
 <div class="band" style="padding-block:0"><div class="wrap"><nav aria-label="Plan sections">
-<a href="#ap-today">Atom today</a><a href="#ap-after">Atom after</a><a href="#ap-modules">Module by module</a><a href="#ap-path">Request path</a><a href="#ap-seams">Contracts</a><a href="#ap-access">Access at runtime</a><a href="#ap-compare">Compared</a><a href="#ap-load">Load test</a><a href="#ap-magistrala">Magistrala</a><a href="#ap-suite">Atom suite</a><a href="#ap-next">After this round</a><a href="#ap-ready">Ready?</a><a href="#ap-decisions">Decisions</a><a href="#ap-risks">Risks</a><a href="#ap-plan">Plan</a><a href="#ap-later">Not now</a><a href="#ap-prior">Prior art</a>
+<a href="#ap-today">Atom today</a><a href="#ap-after">Atom after</a><a href="#ap-modules">Module by module</a><a href="#ap-path">Request path</a><a href="#ap-seams">Contracts</a><a href="#ap-access">Access at runtime</a><a href="#ap-compare">Compared</a><a href="#ap-load">Load test</a><a href="#ap-magistrala">Magistrala</a><a href="#ap-suite">Atom suite</a><a href="#ap-next">After this round</a><a href="#ap-ready">Ready?</a><a href="#ap-unify">Unify</a><a href="#ap-decisions">Decisions</a><a href="#ap-risks">Risks</a><a href="#ap-plan">Plan</a><a href="#ap-later">Not now</a><a href="#ap-prior">Prior art</a>
 </nav></div></div>
 
 <section class="band" id="ap-thesis"><div class="wrap">
@@ -487,7 +487,7 @@ ORDER BY d.name LIMIT 50</pre>
 <div class="col">
 <p>Yes, for a pilot app on Postgres. Where it stands at the end of this round:</p>
 <ul>
-<li><b>Proven and tested together.</b> Neutron's proofs (Magistrala: 70 checks, 67 proved, 3 skipped with a reason), the test cases through Cedar, the evaluator, SQLite and Postgres, and the same plans running in Atom: Atom's 77 test binaries pass, and the Magistrala scenario passes 59 of 59 steps over HTTP.</li>
+<li><b>Proven and tested together.</b> Neutron's proofs (Magistrala with rules, alarms and dashboards: 83 checks, 80 proved, 3 skipped with a reason), the test cases through Cedar, the evaluator, SQLite and Postgres, and the same plans running in Atom: Atom's 77 test binaries pass, and the Magistrala scenario passes 71 of 71 steps over HTTP. Magistrala's own stack and UI run on a locally built Atom, which switched to the app on a live database and imported its data.</li>
 <li><b>Everything an app needs from access control is there:</b> lists with totals, checks of any action including the app's own, explanations, writes that only happen where the rules allow, grants and custom roles at runtime, who may do what on a record, scoped tokens down to single records, audit and change events.</li>
 <li><b>Fast where Atom today is slow:</b> a page with its total 29 to 350 times faster, a decision 2 to 5 times; this round's fixes cost nothing measurable.</li>
 </ul>
@@ -500,6 +500,65 @@ ORDER BY d.name LIMIT 50</pre>
 <li><b>Grants and roles have an API, no UI</b>: Studio shows the model, not who holds what.</li>
 <li><b>Atom's own API still serves callers and tenants</b> through the transitional <code>entities</code> view; moving that code onto the kind tables is still to do.</li>
 </ul>
+</div>
+</div></section>
+
+<section class="band" id="ap-unify"><div class="wrap">
+<h2>Next: one model, agent-ready</h2>
+<div class="col">
+<p><b>Why Atom has two models.</b> Atom grew up as an IAM service configured at runtime: generic entities and resources with JSON attributes, permission blocks, direct policies, roles and role assignments, and capabilities declared in a bootstrap YAML. Products such as Magistrala could define "channel" or "rule" with no code. The price: no typed tables, lists filtered by id lists, row-by-row checks, nothing provable. Neutron came later from the other side: typed models, Cedar compiled to SQL, proofs, generated migrations. It sits beside the generic layer instead of under it, because Magistrala and its UI use the generic APIs. Magistrala's data import had to translate roles, groups and connections between the two; the transitional <code>entities</code> view is the same split inside Atom's own code.</p>
+</div>
+<h3>How others do it</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Product</th><th>How data and permissions meet</th><th>What we take</th><th>Where it stops short</th></tr></thead>
+<tbody>
+<tr><td>Supabase</td><td>One store: every surface (REST, Realtime, Storage, Auth) is Postgres rows under row-level security</td><td>One engine; everything is a row; an MCP server made it an agents' default</td><td>Hand-written SQL policies, no proofs or explanations; agents often get the service key or the user's token, no delegation</td></tr>
+<tr><td>Firebase, PocketBase</td><td>One rules language over all collections</td><td>One place to read the rules</td><td>Shallow relations, no runtime sharing model</td></tr>
+<tr><td>Hasura, PostgREST</td><td>Per table and role permissions in the engine</td><td>A typed API from the schema</td><td>Static roles; sharing becomes app tables and conditions</td></tr>
+<tr><td>SpiceDB, OpenFGA</td><td>A separate relationship store and one schema</td><td>Groups, inheritance, who can access a record</td><td>Every write twice; lists filtered by id lists, Magistrala's pain today</td></tr>
+<tr><td>Cerbos, Permit.io</td><td>A decision service; the data stays in the app</td><td>Policy as code</td><td>Lists still need ids or a translated query</td></tr>
+<tr><td>Auth0/Okta for AI, Stytch, WorkOS, Descope</td><td>Agent identity: OAuth for MCP clients, token vaults, asynchronous user approval</td><td>Agents as OAuth clients, a human approving</td><td>Identity only; data and rules live elsewhere</td></tr>
+</tbody></table></div>
+<div class="col">
+<p><b>The opening:</b> Supabase's single store, plus Zanzibar-style sharing (grants, nested groups, who holds an action), plus Cedar rules with proofs and explanations, plus agent-native identity. No one ships all four.</p>
+</div>
+<h3>One engine: the generic layer becomes a Neutron model</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Atom today</th><th>Unified</th></tr></thead>
+<tbody>
+<tr><td>Resources with a kind and JSON attributes</td><td>A built-in Neutron model <code>Resource</code> for kinds not yet typed; typed tables are the default, the generic one the escape hatch</td></tr>
+<tr><td>Permission blocks, direct policies</td><td>Grants from Cedar templates</td></tr>
+<tr><td>Roles, role assignments, tenant-admin</td><td>Membership roles plus Neutron's custom roles (<code>grant_roles</code>)</td></tr>
+<tr><td>Bootstrap capabilities and applicability</td><td>Generated from the actions each model declares</td></tr>
+<tr><td>Object and entity groups</td><td>Neutron group models, nesting included</td></tr>
+<tr><td>The <code>entities</code> view</td><td>Atom's code on repositories generated per kind</td></tr>
+<tr><td>Legacy REST and GraphQL for resources, policies, roles</td><td>Thin adapters that write Neutron rows, until Magistrala's services move</td></tr>
+</tbody></table></div>
+<div class="col">
+<p>One decision path then serves Atom's own API, apps, the broker, row-level security and MCP: one audit and event pipeline, one migration chain, and the prover covers all of it.</p>
+</div>
+<h3>Agent-friendly and MCP-first</h3>
+<div class="col">
+<ul>
+<li><b>Agents are callers of their own</b>, acting for someone: Cedar sees the agent as <code>principal</code> and the person in <code>context.on_behalf_of</code>; what an agent may do is its own grants, intersected with the person's rights and the token's ceiling (scoped tokens already intersect).</li>
+<li><b>Atom is the OAuth server for MCP</b>: OAuth 2.1 with dynamic client registration, PKCE, resource metadata, token exchange for delegation; consent lists scopes generated from the models and actions.</li>
+<li><b>An MCP server generated per app</b>: list, get, create, update, check, explain and holders for each model, described from the Cedar comments, with the schema and rules as resources; an agent asks what it may do, and why, before it acts.</li>
+<li><b>Guardrails you can prove</b>: "no agent deletes" or "agents update only alarms assigned to their person" are properties the prover checks.</li>
+<li><b>A person approves what matters</b>: a forbid unless the change was approved, on Atom's change requests, audited with the chain of actors.</li>
+</ul>
+</div>
+<h3>Plan</h3>
+<div class="col">
+<ol>
+<li><b>Roles</b> onto membership roles and custom roles; role assignments retired (Magistrala's import already maps them).</li>
+<li><b>Generic resources as a Neutron model</b>; permission blocks as grants; Atom's legacy APIs as adapters; a migration that moves existing data, generalized from Magistrala's import.</li>
+<li><b>Capabilities generated from Cedar</b>, none declared in the bootstrap file.</li>
+<li><b>The <code>entities</code> view retired</b>: Atom's core on repositories per kind.</li>
+<li><b>Agents and delegation</b>: the Agent kind, <code>on_behalf_of</code>, the intersection, approvals.</li>
+<li><b>MCP</b>: Atom as the OAuth server, a generated MCP server per app.</li>
+<li><b>Magistrala's services on typed APIs</b>; the adapters retired.</li>
+</ol>
+<p>Steps 1 to 4 unify; 5 and 6 are the pitch, cheap with one engine and costly with two. Decided: Atom's legacy APIs stay, as adapters, until Magistrala's services have moved; Agent is a caller kind of its own.</p>
 </div>
 </div></section>
 
