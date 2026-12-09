@@ -1019,13 +1019,21 @@ pub(super) async fn entity_state(
     attributes: &Value,
 ) -> Result<Option<EntityState>, sqlx::Error> {
     sqlx::query_as::<_, EntityState>(
-        r#"SELECT kind, attributes,
+        // Callers keep no attributes (an app declares fields instead), so the
+        // configured ones are what identity syncing reads: the login email
+        // lives in `entity_emails`.
+        r#"SELECT kind, $7::jsonb AS attributes,
                   kind = $2
                   AND name = $3
                   AND alias IS NOT DISTINCT FROM $4
                   AND tenant_id IS NOT DISTINCT FROM $5
                   AND status = $6
-                  AND attributes = $7
+                  -- The login email is kept in entity_emails: one other
+                  -- than the configured one is drift.
+                  AND NOT EXISTS (
+                      SELECT 1 FROM entity_emails e
+                      WHERE e.entity_id = $1 AND e.email IS DISTINCT FROM lower($7::jsonb ->> 'email')
+                  )
                   AND deleted_at IS NULL AS matches
            FROM entities
            WHERE id = $1

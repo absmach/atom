@@ -563,6 +563,19 @@ impl BootstrapConfig {
                 bail!("bootstrap tenant {} has an empty name", tenant.id);
             }
             check_object_attributes(&tenant.attributes, "tenant", tenant.id)?;
+            // A tenant is the app's tenant model: it keeps no tags or
+            // attributes, so a configuration that sets them is refused
+            // rather than silently dropped.
+            let has_attributes = tenant
+                .attributes
+                .as_ref()
+                .is_some_and(|a| a.as_object().is_none_or(|o| !o.is_empty()));
+            if !tenant.tags.is_empty() || has_attributes {
+                bail!(
+                    "bootstrap tenant {} sets tags or attributes, which tenants no longer keep: declare fields on the app's tenant model instead",
+                    tenant.id
+                );
+            }
         }
         for entity in &self.entities {
             entity.validate()?;
@@ -815,6 +828,7 @@ pub async fn apply_with_cache(
     cfg: &BootstrapConfig,
     cache: Option<&crate::cache::CacheClient>,
 ) -> Result<()> {
+    cfg.validate()?;
     let mut tx = pool
         .begin()
         .await

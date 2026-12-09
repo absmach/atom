@@ -20,7 +20,7 @@ use atom::models::enums::{
 use atom::models::policy::AuthzRequest;
 use atom::models::token::CreateSharedKey;
 use common::pool;
-use serde_json::json;
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 async fn count_active_credentials(pool: &atom::db::Database, entity_id: Uuid, kind: &str) -> i64 {
@@ -489,7 +489,7 @@ fn rbac_config(
             id: tenant,
             name: format!("bootstrap-tenant-{tenant}"),
             alias: None,
-            tags: vec!["demo".to_string()],
+            tags: vec![],
             attributes: None,
             status: TenantStatus::Active,
         }],
@@ -1781,40 +1781,38 @@ async fn bootstrap_existing_object_group_parent_must_match_declaration() {
 /// textual key order or whitespace, just as PostgreSQL's jsonb comparison does.
 #[tokio::test]
 #[ignore]
-async fn bootstrap_replay_compares_json_semantics_on_both_backends() {
+async fn bootstrap_refuses_tenant_attributes_it_cannot_keep() {
+    // Tenants are the app's tenant model and keep no tags or attributes; a
+    // configuration that sets them fails rather than losing them.
     let p = pool().await;
     let signing_keys = Config::for_tests().signing_keys;
     let tenant_id = Uuid::new_v4();
-    let cfg = BootstrapConfig {
+    let tenant = |tags: Vec<String>, attributes: Option<Value>| BootstrapConfig {
         tenants: vec![BootstrapTenant {
             id: tenant_id,
             name: format!("bootstrap-json-{tenant_id}"),
             alias: None,
-            tags: vec![],
-            attributes: Some(json!({ "alpha": 1, "nested": { "enabled": true } })),
+            tags,
+            attributes,
             status: TenantStatus::Active,
         }],
         ..Default::default()
     };
-    apply(&p, &signing_keys, &cfg)
-        .await
-        .expect("initial bootstrap");
-    crate::common::db::query(
-        "UPDATE tenants SET attributes = $2::jsonb WHERE id = $1",
-        "UPDATE tenants SET attributes = $2 WHERE id = $1",
+    let err = apply(
+        &p,
+        &signing_keys,
+        &tenant(vec![], Some(json!({ "alpha": 1 }))),
     )
-    .bind(tenant_id)
-    .bind(r#"{ "nested": { "enabled": true }, "alpha": 1 }"#)
-    .execute(&p)
     .await
-    .expect("equivalent JSON with different text encoding");
-    apply(&p, &signing_keys, &cfg)
+    .expect_err("attributes refused");
+    assert!(err.to_string().contains("no longer keep"), "{err:#}");
+    apply(&p, &signing_keys, &tenant(vec!["pilot".into()], None))
         .await
-        .expect("equivalent JSON is idempotent");
-
-    let mut drifted = cfg;
-    drifted.tenants[0].attributes = Some(json!({ "alpha": 2, "nested": { "enabled": true } }));
-    apply(&p, &signing_keys, &drifted)
+        .expect_err("tags refused");
+    apply(&p, &signing_keys, &tenant(vec![], Some(json!({}))))
         .await
-        .expect_err("different JSON remains drift");
+        .expect("an empty object is no attributes");
+    apply(&p, &signing_keys, &tenant(vec![], None))
+        .await
+        .expect("and replaying it is idempotent");
 }
