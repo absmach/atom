@@ -56,8 +56,6 @@ pub struct Studio {
     inspect: Entity<InspectView>,
     agent: Entity<AgentPane>,
     database: Entity<DatabaseDialog>,
-    /// The agent pane is shown (open or folded); ✕ hides it.
-    agent_shown: bool,
     split: Split,
     _subs: Vec<Subscription>,
 }
@@ -80,7 +78,7 @@ impl Studio {
         let subs = vec![
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
                 match *ev {
-                    AgentEvent::Close => this.agent_shown = false,
+                    AgentEvent::Fold => this.split.set_collapsed(PaneId::Agent, true),
                     AgentEvent::Running(on) => this.source.update(cx, |s, cx| s.set_locked(on, window, cx)),
                 }
                 cx.notify();
@@ -130,7 +128,6 @@ impl Studio {
             tests,
             inspect,
             agent,
-            agent_shown: true,
             split: Split::default(),
             _subs: subs,
         };
@@ -144,7 +141,6 @@ impl Studio {
         let database = self.sql.read(cx).database.read(cx).described();
         let ws = self.workspace.read(cx);
         let text = agent_context::request(&agent_context::brief(&ws.dir, ws.project.as_ref(), database.as_deref()), task);
-        self.agent_shown = true;
         self.split.set_collapsed(PaneId::Agent, false);
         self.agent.update(cx, |a, cx| a.ask(&text, window, cx));
         cx.notify();
@@ -310,15 +306,6 @@ impl Studio {
             .child(div().font_weight(FontWeight::BOLD).child("◉ Neutron Studio"))
             .child(nav)
             .child(div().flex_1())
-            .when(!self.agent_shown, |d| {
-                d.child(Button::new("agent").tooltip("Show the agent pane").ghost().small().label("Agent").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.agent_shown = true;
-                        this.split.set_collapsed(PaneId::Agent, false);
-                        cx.notify();
-                    },
-                )))
-            })
             .child(self.database_chip(cx))
             .child(div().flex().gap_3().text_sm().child(status).child(
                 div().text_color(theme.muted_foreground).child(short),
@@ -360,9 +347,7 @@ impl Render for Studio {
             Tab::Tests => vec![main("Tests", self.tests.clone().into_any_element())],
             Tab::Inspect => vec![main("Inspect", self.inspect.clone().into_any_element())],
         };
-        if self.agent_shown {
-            panes.push((PaneId::Agent, "Agent", self.agent.clone().into_any_element()));
-        }
+        panes.push((PaneId::Agent, "Agent", self.agent.clone().into_any_element()));
         let ids: Vec<PaneId> = panes.iter().map(|p| p.0).collect();
         let edges = self.split.edges(&ids);
         div()

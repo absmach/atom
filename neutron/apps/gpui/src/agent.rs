@@ -10,6 +10,7 @@ use gpui_kit::component::{
     theme::ActiveTheme as _,
     IndexPath, Sizable as _,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::json;
 use std::collections::HashMap;
@@ -18,8 +19,8 @@ use std::path::{Path, PathBuf};
 const AGENTS: [(&str, &str); 2] = [("Claude Code", "claude"), ("Codex", "codex")];
 
 pub enum AgentEvent {
-    /// Close the pane.
-    Close,
+    /// Fold the pane to its strip; the agent keeps running.
+    Fold,
     /// The agent started (true) or stopped or ended (false).
     Running(bool),
 }
@@ -184,11 +185,8 @@ impl Render for AgentPane {
                         ))
                     })
                     .child(div().flex_1())
-                    .child(Button::new("close").tooltip("Stop the agent and close this pane").danger().small().label("✕").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.stop(cx);
-                            cx.emit(AgentEvent::Close);
-                        }),
+                    .child(Button::new("fold").tooltip("Fold this pane; the agent keeps running. Click the strip to open it again").ghost().small().icon(IconName::PanelRightClose).on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(AgentEvent::Fold)),
                     )),
             )
             .when_some(self.message.clone(), |d, m| {
