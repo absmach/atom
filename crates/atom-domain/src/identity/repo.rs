@@ -91,7 +91,7 @@ pub async fn create_entity_with_audit(
             tenant_id: req.tenant_id,
             profile_id,
             profile_version_id,
-            attributes: attrs,
+            attributes: attrs.clone(),
         },
     )
     .await?;
@@ -99,8 +99,9 @@ pub async fn create_entity_with_audit(
     if is_human {
         add_authenticated_user_membership_in_tx(&mut tx, entity.id).await?;
     }
-    sync_entity_email_from_attrs_in_tx(&mut tx, entity.id, &entity.kind, &entity.attributes)
-        .await?;
+    // From the attributes given: callers keep none of their own, and the
+    // login email is kept in `entity_emails`.
+    sync_entity_email_from_attrs_in_tx(&mut tx, entity.id, &entity.kind, &attrs).await?;
 
     let event = crate::audit::AuditEvent {
         actor_entity_id: actor_id,
@@ -408,6 +409,7 @@ async fn update_entity_with_audit_inner(
             .attributes
             .as_ref()
             .is_some_and(|attributes| attributes.get("email").is_some());
+    let given = attributes.clone();
     let entity = storage::update_entity(
         &mut tx,
         storage::EntityChanges {
@@ -423,8 +425,8 @@ async fn update_entity_with_audit_inner(
     .await?;
 
     if sync_email {
-        sync_entity_email_from_attrs_in_tx(&mut tx, entity.id, &entity.kind, &entity.attributes)
-            .await?;
+        let attrs = given.as_ref().unwrap_or(&entity.attributes);
+        sync_entity_email_from_attrs_in_tx(&mut tx, entity.id, &entity.kind, attrs).await?;
     }
 
     // The caller builds `audit_details` before the write, so it cannot know the

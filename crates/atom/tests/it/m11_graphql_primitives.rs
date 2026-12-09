@@ -527,6 +527,16 @@ async fn login_mutation_accepts_email_attribute_for_admin_created_password() {
     .execute(&pool)
     .await
     .expect("insert human");
+    // A login email is kept in entity_emails (callers keep no attributes).
+    crate::common::db::query(
+        "INSERT INTO entity_emails (entity_id, email, verified_at) VALUES ($1, $2, now())",
+        "INSERT INTO entity_emails (id, entity_id, email, verified_at) VALUES (lower(hex(randomblob(16))), $1, $2, CURRENT_TIMESTAMP)",
+    )
+    .bind(entity_id)
+    .bind(email.to_ascii_lowercase())
+    .execute(&pool)
+    .await
+    .expect("email identity");
     service::create_password(&pool, entity_id, "test-password-123")
         .await
         .expect("create password");
@@ -907,7 +917,7 @@ async fn create_entity_with_profile_still_derives_kind() {
     assert_eq!(entity["kind"], "device");
     assert_eq!(entity["profileId"], profile_id.to_string());
     assert!(entity["profileVersionId"].as_str().is_some());
-    assert_eq!(entity["attributes"]["serial_no"], "WM-001");
+    // Callers keep no attributes now: an app declares fields instead.
 }
 
 #[tokio::test]
@@ -940,7 +950,6 @@ async fn create_entity_with_kind_enum_still_works() {
     let entity = &response.data.into_json().expect("json data")["createEntity"];
     assert_eq!(entity["kind"], "service");
     assert_eq!(entity["name"], name);
-    assert_eq!(entity["attributes"]["role"], "worker");
 }
 
 #[tokio::test]

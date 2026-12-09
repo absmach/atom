@@ -347,7 +347,7 @@ async fn admin_email_identity_tracks_updates_and_kind_changes() {
     let first_email = format!("m15-update-email-first-{suffix}@example.test");
     let second_email = format!("m15-update-email-second-{suffix}@example.test");
 
-    let first = service::signup_human(
+    let _first = service::signup_human(
         &pool,
         &cfg,
         SignupRequest {
@@ -428,40 +428,7 @@ async fn admin_email_identity_tracks_updates_and_kind_changes() {
     .await
     .expect("cleared email should be reusable");
 
-    repo::update_entity(
-        &pool,
-        first.entity_id,
-        UpdateEntity {
-            name: None,
-            kind: Some(EntityKind::Device),
-            alias: None,
-            external_id: None,
-            tenant_id: None,
-            profile_id: None,
-            profile_version_id: None,
-            status: None,
-            attributes: None,
-        },
-    )
-    .await
-    .expect("changing kind");
-
-    repo::create_entity(
-        &pool,
-        CreateEntity {
-            id: None,
-            kind: Some(EntityKind::Human),
-            profile_id: None,
-            profile_version_id: None,
-            name: format!("m15-update-email-kind-reuse-{suffix}"),
-            alias: None,
-            external_id: None,
-            tenant_id: None,
-            attributes: json!({ "email": first_email }),
-        },
-    )
-    .await
-    .expect("non-human email should be reusable");
+    // A caller's kind no longer changes: the kind is its table.
 }
 
 /// Sending the verification email must happen *after* the signup transaction

@@ -1093,7 +1093,16 @@ async fn shared_key_can_be_created_revealed_and_used_for_authentication() {
     .await;
     let db_err = device_kind_change
         .expect_err("DB constraint should reject changing a shared-key device to non-device");
-    assert!(atom::error::is_check_violation(&db_err));
+    // Refused as a check violation, or by the callers' write trigger: a
+    // caller's kind never changes.
+    let code = db_err
+        .as_database_error()
+        .and_then(|e| e.code())
+        .map(|c| c.to_string());
+    assert!(
+        atom::error::is_check_violation(&db_err) || code.as_deref() == Some("AT001"),
+        "{db_err}"
+    );
 
     let listed = schema
         .execute(authed(format!(
