@@ -113,7 +113,7 @@ impl Studio {
         ];
         let database = {
             let db = sql.read(cx).database.clone();
-            cx.new(|cx| DatabaseDialog::new(db, cx))
+            cx.new(|cx| DatabaseDialog::new(db, window, cx))
         };
         let mut s = Self {
             database,

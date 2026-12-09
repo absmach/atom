@@ -288,11 +288,13 @@ with what the database has applied), drift from Cedar (each difference with
 its migration), pending table changes and index advice,
 the database (apply migrations, load seeds the agent writes, explain the
 list queries, apply row-level security, build access tables). The
-**Database** dialog, from the header or the SQL view, gets one: Studio runs
-Postgres in Docker for you (one `neutron-studio-postgres` container, its
-data in the `neutron-studio-pgdata` volume, a database per project named
-after its folder), empties the project's database to start fresh or deletes
-the container; or it opens a SQLite file or any Postgres by URL, and one query box for the sandbox or the
+**Database** dialog, from the header or the SQL view, gets one: pick
+Postgres or SQLite. Postgres is a server Studio runs in Docker for you (one
+`neutron-studio-postgres` container, its data in the `neutron-studio-pgdata`
+volume, a database per project named after its folder; a server of your own
+is under Advanced); SQLite is a file in the project. Either starts fresh
+with one click, then the dialog applies the migrations and loads the seeds.
+There is also one query box for the sandbox or the
 database, with completion and Ctrl+Enter. Row filters and list queries
 (click one to put it in the query box) and the generated scripts fold below.
 **Proofs** proves the properties on every change and shows each

@@ -302,20 +302,16 @@ impl DatabaseView {
         }, cx);
     }
 
-    /// SQLite only: delete the file and start over from an empty one.
-    fn reset(&mut self, cx: &mut Context<Self>) {
-        let path = {
-            let Some(c) = &self.conn else { return };
-            let guard = c.lock().ok();
-            match guard.as_deref() {
-                Some(Conn::Sqlite(_, p)) => p.clone(),
-                _ => return,
-            }
-        };
-        self.conn = None;
+    /// The SQLite file in the path box, deleted and opened again empty.
+    pub fn reset_sqlite(&mut self, cx: &mut Context<Self>) {
+        let p = self.path.read(cx).value().trim().to_string();
+        let path = self.workspace.read(cx).dir.join(if p.is_empty() { ".neutron/dev.sqlite" } else { &p });
+        if matches!(self.conn.as_ref().and_then(|c| c.lock().ok()).as_deref(), Some(Conn::Sqlite(_, open)) if *open == path) {
+            self.conn = None;
+        }
         let _ = std::fs::remove_file(&path);
         self.open(db::open_sqlite(&path), cx);
-        self.message = Some("reset: an empty database; apply the migrations".into());
+        self.message = Some("started fresh: an empty database; apply the migrations".into());
     }
 
     /// Run every model's list query through the database's planner, with
@@ -473,9 +469,7 @@ impl Render for DatabaseView {
                         .when(!sqlite, |d| {
                             d.child(Button::new("apply-rls").tooltip("Install row-level security: Postgres then enforces the access rules itself").small().label("Apply row-level security").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.apply_rls(cx))))
                         })
-                        .when(sqlite, |d| {
-                            d.child(Button::new("reset").tooltip("Delete the SQLite file and start over from an empty database").small().ghost().label("Reset (delete the file)").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.reset(cx))))
-                        }),
+,
                 )
                 .child(div().flex().flex_wrap().gap_x_3().text_xs().text_color(theme.muted_foreground).children(s.counts.iter().map(|(t, n)| {
                     div().child(match n {
