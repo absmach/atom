@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use neutron_core::cases::{self, Suite};
 use neutron_core::eval::Val;
-use neutron_core::policy::{Action, FieldAction, Target};
+use neutron_core::policy::{Action, FieldAction};
 use neutron_core::schema::{FieldType, Runtime, Scalar, Schema, Scope};
 use neutron_core::sql::{self, ident, kind_column, Dialect};
 use rusqlite::types::Value as Sq;
@@ -233,11 +233,7 @@ pub fn probes(schema: &Schema, suite: &Suite, d: Dialect) -> Vec<Probe> {
     let mut out = Vec::new();
     for (i, (c, ev)) in suite.cases.iter().zip(&evals).enumerate() {
         let req = cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now);
-        let target = match (&c.field, c.action) {
-            (Some(f), Action::Read) => Target::Field(f.clone(), FieldAction::Read),
-            (Some(f), _) => Target::Field(f.clone(), FieldAction::Update),
-            (None, a) => Target::Action(a),
-        };
+        let target = cases::target(c);
         let m = &schema.models[&c.model];
         let roles: BTreeSet<String> = req
             .as_ref()

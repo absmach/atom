@@ -9,6 +9,7 @@ Device = [
   { id = 20, name = "lathe-1", tenant = 1, fleet = 6 },
   { id = 30, name = "gateway", tenant = 1 },
 ]
+Channel = [{ id = 40, tenant = 1, name = "telemetry", publishers = [10], subscribers = [20] }]
 Membership = [
   { id = 1, tenant = 1, principal = "human:1", roles = ["admin"] },
   { id = 2, tenant = 1, principal = "device:10", roles = ["member"] },
@@ -20,6 +21,12 @@ Membership = [
 grant = "device_viewer"
 principal = "Fleet:5"
 resource = "Device:30"
+
+# The lathes publish on telemetry through a grant to their fleet.
+[[grant]]
+grant = "publisher"
+principal = "Fleet:6"
+resource = "Channel:40"
 
 [[case]]
 caller = "device:10"
@@ -47,3 +54,39 @@ id = 30
 action = "read"
 expect = true
 why = "admins see devices"
+
+[[case]]
+caller = "device:10"
+tenant = 1
+model = "Channel"
+id = 40
+action = "publish"
+expect = true
+why = "press-1 is a publisher of telemetry"
+
+[[case]]
+caller = "device:10"
+tenant = 1
+model = "Channel"
+id = 40
+action = "subscribe"
+expect = false
+why = "but not a subscriber"
+
+[[case]]
+caller = "device:20"
+tenant = 1
+model = "Channel"
+id = 40
+action = "publish"
+expect = true
+why = "lathe-1 publishes through its fleet's grant"
+
+[[case]]
+caller = "device:30"
+tenant = 1
+model = "Channel"
+id = 40
+action = "publish"
+expect = false
+why = "the gateway is neither connected nor granted"

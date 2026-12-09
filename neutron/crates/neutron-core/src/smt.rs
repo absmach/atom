@@ -782,6 +782,7 @@ impl Encoder {
         let m: &Model = &schema.models[&root.model];
         let (rule, base) = match target {
             Target::Action(a) => (m.access.action(*a), None),
+            Target::Custom(n) => (m.access.custom(n), None),
             Target::Field(f, fa) => (m.access.field(f, *fa), Some(Target::Action(fa.as_action()))),
         };
         let rule = rule.cloned();
@@ -1193,5 +1194,6 @@ pub fn target_label(t: &Target) -> String {
         Target::Action(a) => a.as_str().to_string(),
         Target::Field(f, FieldAction::Read) => format!("read .{f}"),
         Target::Field(f, FieldAction::Update) => format!("update .{f}"),
+        Target::Custom(n) => n.clone(),
     }
 }

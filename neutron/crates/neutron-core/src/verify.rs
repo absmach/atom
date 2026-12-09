@@ -149,10 +149,7 @@ impl<'a> Verifier<'a> {
                 continue;
             }
             let ev = Evaluator::new(schema, world, req);
-            let decision = match &c.target {
-                Target::Action(a) => ev.decide(&rec.model, *a, rec.id),
-                Target::Field(f, fa) => ev.decide_field(&rec.model, f, *fa, rec.id),
-            };
+            let decision = ev.decide_target(&rec.model, &c.target, rec.id);
             let cedar = Engine::new(schema)
                 .ok()
                 .map(|e| e.decide(schema, world, req, rec, &c.target));
@@ -237,6 +234,10 @@ impl<'a> Verifier<'a> {
         let mut any = Vec::new();
         for a in Self::actions(m) {
             any.push(enc.allowed(self.schema, &r, &Target::Action(a), Roles::Held));
+        }
+        // And the app's own actions: a publish reaches no other tenant either.
+        for n in &m.actions {
+            any.push(enc.allowed(self.schema, &r, &Target::Custom(n.clone()), Roles::Held));
         }
         let inside = enc.guard(self.schema, &r);
         let goal = format!("(and (or false {}) (not {inside}))", any.join(" "));
@@ -410,17 +411,11 @@ impl<'a> Verifier<'a> {
                 enc,
                 ns: Roles::Held,
             });
-            let deny = match &t {
-                Target::Action(a) => m.access.action(*a).and_then(|r| r.deny.clone()),
-                Target::Field(f, fa) => m.access.field(f, *fa).and_then(|r| r.deny.clone()),
-            };
+            let deny = m.access.rule(&t).and_then(|r| r.deny.clone());
             if let Some(deny) = deny {
                 let mut enc = Encoder::new(self.schema);
                 let r = enc.root(&m.name, "r");
-                let rule = match &t {
-                    Target::Action(a) => m.access.action(*a),
-                    Target::Field(f, fa) => m.access.field(f, *fa),
-                };
+                let rule = m.access.rule(&t);
                 let allow = rule.and_then(|r| r.allow.clone()).unwrap_or(Pred::False);
                 let g = enc.guard(self.schema, &r);
                 let a = enc.pred(self.schema, &r, &allow, Roles::Held);
@@ -647,10 +642,7 @@ fn claim(label: &str, target: Target, expect: bool) -> Claim {
 }
 
 fn condition(m: &Model, t: &Target, roles: &BTreeSet<String>) -> String {
-    let rule_of = |t: &Target| match t {
-        Target::Action(a) => m.access.action(*a),
-        Target::Field(f, fa) => m.access.field(f, *fa),
-    };
+    let rule_of = |t: &Target| m.access.rule(t);
     let mut parts = Vec::new();
     let mut add = |rule: Option<&policy::Rule>| {
         if let Some(r) = rule {

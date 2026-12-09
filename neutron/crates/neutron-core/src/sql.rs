@@ -512,6 +512,7 @@ pub fn filter_on(
     }
     let rules = match target {
         Target::Action(a) => vec![m.access.action(*a)],
+        Target::Custom(n) => vec![m.access.custom(n)],
         Target::Field(f, fa) => vec![m.access.action(fa.as_action()), m.access.field(f, *fa)],
     };
     for (i, r) in rules.into_iter().enumerate() {

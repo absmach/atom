@@ -105,6 +105,9 @@ pub struct Model {
     /// ?resource` does, and a grant to a caller's group covers the caller.
     /// The tenant is a parent too, and not listed here.
     pub parents: Vec<String>,
+    /// Actions of the app's own on this model, beyond read, create, update
+    /// and delete: `publish` on a Channel.
+    pub actions: Vec<String>,
     /// Built-in properties switched off for this model, with the reason.
     pub skip: BTreeMap<String, String>,
     #[serde(skip)]
@@ -699,6 +702,7 @@ impl Resolver {
             logins: Vec::new(),
             access: Access::default(),
             parents: Vec::new(),
+            actions: Vec::new(),
             skip: BTreeMap::new(),
             raw_rules: Vec::new(),
         };
@@ -745,6 +749,7 @@ impl Resolver {
                 // Parent types for now; `resolve_parents` turns them into the
                 // fields that hold them.
                 "parents" => model.parents = string_list(v).unwrap_or_default(),
+                "actions" => model.actions = string_list(v).unwrap_or_default(),
                 "indexes" => match v.as_array() {
                     Some(list) => {
                         for ix in list {
@@ -1013,8 +1018,10 @@ impl Resolver {
             for f in new_fields {
                 model.fields.insert(f.name.clone(), f);
             }
-            // A built-in may be put in groups: `entity Device in [Fleet]`.
+            // A built-in may be put in groups: `entity Device in [Fleet]`,
+            // and given actions of the app's own.
             model.parents.extend(body.get("parents").and_then(string_list).unwrap_or_default());
+            model.actions.extend(body.get("actions").and_then(string_list).unwrap_or_default());
         }
     }
 
@@ -1605,6 +1612,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         logins: Vec::new(),
         access: Access::default(),
         parents: Vec::new(),
+        actions: Vec::new(),
         skip: BTreeMap::new(),
         raw_rules: Vec::new(),
     }
@@ -1775,7 +1783,7 @@ mod tests {
             ("entity A { @type(\"money\") s: String };", "N0121"),
             ("entity A { @colour(\"red\") s: String };", "N0121"),
             (
-                "entity A; action \"go\" appliesTo { principal: A, resource: A };",
+                "entity A; action \"read\" appliesTo { principal: A, resource: A };",
                 "N0108",
             ),
             ("entity A {", "N0001"),

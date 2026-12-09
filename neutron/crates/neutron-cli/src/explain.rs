@@ -54,10 +54,7 @@ pub fn explain(schema: &Schema, suite: &Suite, ask: Ask) -> Result<Explained> {
         None => Target::Action(a),
     };
     let ev = Evaluator::new(schema, &suite.world, &request);
-    let decision = match &target {
-        Target::Field(f, fa) => ev.decide_field(&ask.model, f, *fa, ask.id),
-        Target::Action(a) => ev.decide(&ask.model, *a, ask.id),
-    };
+    let decision = ev.decide_target(&ask.model, &target, ask.id);
     let engine = Engine::new(schema).map_err(anyhow::Error::msg)?;
     let ent = Ent {
         model: ask.model,

@@ -8,3 +8,12 @@ entity Tenant {
 };
 entity Fleet in [Tenant] { tenant: Tenant, name: String };
 entity Device in [Fleet] { fleet?: Fleet };
+
+// Channels carry messages: devices publish and subscribe, as Magistrala's do.
+entity Channel in [Tenant] {
+  tenant: Tenant,
+  name: String,
+  publishers: Set<Device>,
+  subscribers: Set<Device>,
+};
+action "publish", "subscribe" appliesTo { principal: [Device, Human], resource: [Channel] };

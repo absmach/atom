@@ -12,3 +12,18 @@ when { principal in resource.admin };
 
 @grant("device_viewer")
 permit (principal in ?principal, action == Action::"read", resource is Device in ?resource);
+
+// A device publishes on a channel it is connected to as a publisher, and
+// subscribes where it is a subscriber; admins see and manage channels.
+permit (principal, action == Action::"publish", resource is Channel)
+when { principal is Device && resource.publishers.contains(principal) };
+
+permit (principal, action == Action::"subscribe", resource is Channel)
+when { principal is Device && resource.subscribers.contains(principal) };
+
+permit (principal, action in [Action::"read", Action::"update"], resource is Channel)
+when { principal in resource.tenant.admin };
+
+// Or through a grant: a fleet of devices publishing on a channel.
+@grant("publisher")
+permit (principal in ?principal, action == Action::"publish", resource is Channel in ?resource);

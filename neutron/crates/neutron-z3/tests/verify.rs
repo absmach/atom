@@ -288,7 +288,7 @@ fn properties_hold_with_or_without_grants() {
     .unwrap();
     let z3 = Z3::default();
     let fs = Verifier::new(p.schema.as_ref().unwrap(), &z3).properties(&props);
-    let status = |name: &str| fs.iter().find(|f| f.title == name).map(|f| f.status.clone());
+    let status = |name: &str| fs.iter().find(|f| f.title == name).map(|f| f.status);
     assert_eq!(status("nobody reads machines"), Some(Status::Refuted));
     assert_eq!(status("roles alone show no machine"), Some(Status::Proved));
 }

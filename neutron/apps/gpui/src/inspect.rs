@@ -207,10 +207,7 @@ impl InspectView {
         let (schema, suite) = self.data(cx)?;
         let req = self.request.as_ref()?;
         let ev = Evaluator::new(&schema, &suite.world, req);
-        let d = match &p.target {
-            Target::Action(a) => ev.decide(&p.model, *a, p.id),
-            Target::Field(f, fa) => ev.decide_field(&p.model, f, *fa, p.id),
-        };
+        let d = ev.decide_target(&p.model, &p.target, p.id);
         let ent = Ent { model: p.model.clone(), id: p.id };
         let cedar = Engine::new(&schema).ok().map(|e| e.decide(&schema, &suite.world, req, &ent, &p.target));
         Some((d, cedar))
@@ -222,6 +219,7 @@ impl InspectView {
         let (action, field) = match &p.target {
             Target::Action(a) => (a.as_str(), None),
             Target::Field(f, fa) => (fa.as_action().as_str(), Some(f.clone())),
+            Target::Custom(n) => (n.as_str(), None),
         };
         let mut case = format!("\n[[case]]\ncaller = \"{caller}\"\n");
         if let Some(t) = tenant {
@@ -245,10 +243,7 @@ impl InspectView {
     fn explain(&self, p: &Pick, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let Some((d, cedar)) = self.decide(p, cx) else { return div().into_any_element() };
-        let what = match &p.target {
-            Target::Action(a) => a.as_str().to_string(),
-            Target::Field(f, fa) => format!("{} .{f}", fa.as_action().as_str()),
-        };
+        let what = p.target.to_string();
         let caller = self.chosen(cx).map(|c| c.0).unwrap_or_default();
         let fields: Vec<(String, FieldAction)> = self
             .data(cx)
