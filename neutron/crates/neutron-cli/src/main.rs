@@ -233,6 +233,24 @@ fn load(dir: &Path) -> Result<Project> {
     project::load(dir).with_context(|| format!("reading {}", dir.display()))
 }
 
+/// The schema alone: problems in the test or property files do not stop
+/// what only needs the models (writing a migration while the tests already
+/// name models still to come).
+fn models_of(p: &Project) -> Result<&Schema> {
+    let schema_problems: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|d| !matches!(d.file.as_deref(), Some("access.tests.toml" | "access.props.cedar")))
+        .collect();
+    if !schema_problems.is_empty() || p.schema.is_none() {
+        return schema_of(p);
+    }
+    for d in &p.diagnostics {
+        eprintln!("warning: {d}\n");
+    }
+    p.schema.as_ref().context("no schema")
+}
+
 /// Load and fail on diagnostics, printing them.
 fn schema_of(p: &Project) -> Result<&Schema> {
     if !p.diagnostics.is_empty() {
@@ -469,7 +487,7 @@ fn run(cli: Cli) -> Result<bool> {
             json,
         } => {
             let p = load(&dir)?;
-            let schema = schema_of(&p)?;
+            let schema = models_of(&p)?;
             let Some(d) = Dialect::parse(&dialect) else {
                 bail!("dialect is sqlite or postgres");
             };
