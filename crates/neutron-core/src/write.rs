@@ -42,7 +42,7 @@ fn filter(
     d: Dialect,
     t: &str,
 ) -> String {
-    if !ctx.member && m.scope != Scope::Global {
+    if !ctx.scope_allows(&m.name, &target) || (!ctx.member && m.scope != Scope::Global) {
         return "1 = 0".into();
     }
     let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());

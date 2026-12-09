@@ -13,13 +13,14 @@ impl App {
     pub async fn may(
         &self,
         pool: &PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         id: Uuid,
         action: Action,
     ) -> Result<bool, ListError> {
-        let ctx = crate::postgres::context(pool, caller, tenant).await?;
+        let caller: crate::Who = caller.into();
+        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         let plan = neutron_core::contract::check_plan(
             self.schema(),
             model,
@@ -35,10 +36,11 @@ impl App {
     async fn manages(
         &self,
         pool: &PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Uuid,
         r: &RecordRef,
     ) -> Result<(), GrantError> {
+        let caller: crate::Who = caller.into();
         if !self.schema().models.contains_key(&r.model) {
             return Err(GrantError::Invalid(format!("unknown model `{}`", r.model)));
         }
@@ -56,10 +58,11 @@ impl App {
     pub async fn grant(
         &self,
         pool: &PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         g: &NewGrant,
     ) -> Result<Uuid, GrantError> {
+        let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
         if g.template.is_some() == g.role_id.is_some() {
@@ -134,10 +137,11 @@ impl App {
     pub async fn grants_on(
         &self,
         pool: &PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         r: &RecordRef,
     ) -> Result<Vec<serde_json::Value>, GrantError> {
+        let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
         self.manages(pool, caller, tenant, r).await?;
@@ -156,10 +160,11 @@ impl App {
     pub async fn revoke(
         &self,
         pool: &PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         id: Uuid,
     ) -> Result<(), GrantError> {
+        let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
         let (model, rid): (String, Uuid) = sqlx::query_as(&format!(
@@ -187,11 +192,12 @@ impl App {
     pub async fn create_role(
         &self,
         pool: &PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         name: &str,
         templates: &[String],
     ) -> Result<Uuid, GrantError> {
+        let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let (roles, bundles) = (table(self, GRANT_ROLE)?, table(self, GRANT_ROLE_TEMPLATE)?);
         if templates.is_empty() {
@@ -231,10 +237,11 @@ impl App {
     pub async fn delete_role(
         &self,
         pool: &PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         id: Uuid,
     ) -> Result<(), GrantError> {
+        let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let (roles, bundles, grants) = (
             table(self, GRANT_ROLE)?,
@@ -272,9 +279,10 @@ impl App {
     async fn manages_tenant(
         &self,
         pool: &PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Uuid,
     ) -> Result<(), GrantError> {
+        let caller: crate::Who = caller.into();
         let model = self.schema().tenant.clone().ok_or(GrantError::NoGrants)?;
         self.manages(pool, caller, tenant, &RecordRef { model, id: tenant })
             .await

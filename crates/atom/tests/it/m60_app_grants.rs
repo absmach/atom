@@ -6,7 +6,9 @@
 use atom::{
     config::{Config, SecretBytes},
     db::Database,
+    identity::service::create_access_token,
     keys,
+    models::token::{AccessTokenPermission, CreateAccessToken},
     routes::create_router,
     state::AppState,
 };
@@ -504,6 +506,104 @@ async fn admins_grant_access_at_runtime() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A scoped token does only what its ceiling names: Ada's token that reads
+    // devices lists what she does, and changes nothing; a token for another
+    // tenant, or for one record, reads nothing of Acme's.
+    let token = |permissions: Vec<AccessTokenPermission>| {
+        let db = db.clone();
+        async move {
+            create_access_token(
+                &db,
+                &Default::default(),
+                ada,
+                CreateAccessToken {
+                    name: format!("m60-scoped-{}", Uuid::new_v4()),
+                    description: None,
+                    expires_at: None,
+                    permissions,
+                },
+                true,
+            )
+            .await
+            .expect("scoped token")
+            .token
+        }
+    };
+    let limit =
+        |mode: &str, tenant: Option<Uuid>, ty: Option<&str>, id: Option<Uuid>, actions: &[&str]| {
+            AccessTokenPermission {
+                actions: actions.iter().map(|a| a.to_string()).collect(),
+                scope_mode: mode.into(),
+                tenant_id: tenant,
+                object_kind: ty.map(|_| "app".to_string()),
+                object_type: ty.map(String::from),
+                object_id: id,
+                conditions: None,
+            }
+        };
+    let reads = token(vec![limit(
+        "object_type",
+        None,
+        Some("app:Device"),
+        None,
+        &["read"],
+    )])
+    .await;
+    assert_eq!(w.devices(&reads, acme).await, w.devices(&ada_t, acme).await);
+    assert!(may(reads.clone(), "read").await && !may(reads.clone(), "update").await);
+    assert_eq!(
+        w.send(Method::POST, "/app/update", &reads, Some(rename("scoped")))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        w.grant(&reads, viewer(bob, on("Device", d2))).await.0,
+        StatusCode::FORBIDDEN,
+        "managing access takes update"
+    );
+    let elsewhere = token(vec![limit(
+        "tenant",
+        Some(other),
+        None,
+        None,
+        &["read", "write"],
+    )])
+    .await;
+    assert!(w.devices(&elsewhere, acme).await.is_empty());
+    let one = token(vec![limit("object", None, None, Some(d1), &["read"])]).await;
+    assert!(w.devices(&one, acme).await.is_empty());
+    let (status, body) = w
+        .send(
+            Method::POST,
+            "/app/list",
+            &reads,
+            Some(json!({ "model": "Device", "tenant_id": acme, "total": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let all = w.devices(&ada_t, acme).await.len() as i64;
+    assert_eq!(body["total"].as_i64(), Some(all));
+    let writes = token(vec![limit(
+        "tenant",
+        Some(acme),
+        None,
+        None,
+        &["read", "write"],
+    )])
+    .await;
+    assert_eq!(
+        w.send(
+            Method::POST,
+            "/app/update",
+            &writes,
+            Some(rename("press-one"))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
 
     // Purging the tenant takes its grants and roles with it.
     query("DELETE FROM tenants WHERE id = $1", "")

@@ -9,12 +9,14 @@
 
 mod grants;
 mod postgres;
+mod scopes;
 mod sqlite;
 mod writes;
 
 pub use writes::{values as write_values, REFUSED};
 
 pub use grants::{GrantError, NewGrant, RecordRef};
+pub use scopes::Who;
 
 use std::path::{Path, PathBuf};
 
@@ -305,15 +307,16 @@ impl App {
     pub async fn list(
         &self,
         db: &Database,
-        caller: uuid::Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<uuid::Uuid>,
         q: &ListQuery,
     ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, ListError> {
+        let caller: crate::Who = caller.into();
         if db.kind() != DatabaseKind::Postgres {
             return Err(ListError::Unsupported);
         }
         let pool = db.as_postgres();
-        let ctx = postgres::context(pool, caller, tenant).await?;
+        let ctx = postgres::context(pool, self.schema(), caller, tenant).await?;
         let plan = self
             .list_plan(q, &ctx, DatabaseKind::Postgres)
             .map_err(ListError::Plan)?;
@@ -325,15 +328,16 @@ impl App {
     pub async fn count(
         &self,
         db: &Database,
-        caller: uuid::Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<uuid::Uuid>,
         q: &ListQuery,
     ) -> Result<i64, ListError> {
+        let caller: crate::Who = caller.into();
         if db.kind() != DatabaseKind::Postgres {
             return Err(ListError::Unsupported);
         }
         let pool = db.as_postgres();
-        let ctx = postgres::context(pool, caller, tenant).await?;
+        let ctx = postgres::context(pool, self.schema(), caller, tenant).await?;
         let plan = contract::count_plan(&self.schema, q, &ctx, Dialect::Postgres)
             .map_err(ListError::Plan)?;
         let rows = postgres::run(pool, &plan).await?;

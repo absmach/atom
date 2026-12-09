@@ -11,7 +11,11 @@
 //! them. Whoever may update a record manages access to it; custom roles are
 //! managed on the tenant record.
 //!
-//! A scoped access token is refused here until plans apply token scopes.
+//! A scoped access token does here only what its ceiling names: an
+//! `object_type` limit of `app:<Model>` (object kind `app`) for one model, a
+//! `platform` or `tenant` limit for every model, in its tenant if it names
+//! one. Its `write` is an update. A limit on one record, or on Atom's own
+//! objects, allows nothing here.
 
 use atom_app::{GrantError, ListError, ListQuery, NewGrant, RecordRef};
 use axum::{
@@ -69,10 +73,22 @@ pub struct ListRequest {
     query: ListQuery,
 }
 
-fn app(auth: &AuthContext) -> Result<&'static atom_app::App, AppError> {
-    if auth.scoped {
-        return Err(AppError::Forbidden);
-    }
+/// Who asks: the caller, and its token when the token is scoped, so plans
+/// apply the token's scopes. A scoped token whose credential is unknown is
+/// refused.
+fn who(auth: &AuthContext) -> Result<atom_app::Who, AppError> {
+    let token = match (auth.scoped, auth.credential_id) {
+        (false, _) => None,
+        (true, Some(c)) => Some(c),
+        (true, None) => return Err(AppError::Forbidden),
+    };
+    Ok(atom_app::Who {
+        caller: auth.entity_id,
+        token,
+    })
+}
+
+fn app() -> Result<&'static atom_app::App, AppError> {
     atom_app::atom_project()
         .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Neutron project: {e}")))
 }
@@ -104,17 +120,17 @@ pub async fn list(
     auth: AuthContext,
     Json(req): Json<ListRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let app = app(&auth)?;
+    let app = app()?;
     let tenant = req.tenant_id.or(auth.tenant_id);
     let items = app
-        .list(state.pool(), auth.entity_id, tenant, &req.query)
+        .list(state.pool(), who(&auth)?, tenant, &req.query)
         .await
         .map_err(list_error)?;
     if !req.total {
         return Ok(Json(json!({ "items": items })));
     }
     let total = app
-        .count(state.pool(), auth.entity_id, tenant, &req.query)
+        .count(state.pool(), who(&auth)?, tenant, &req.query)
         .await
         .map_err(list_error)?;
     Ok(Json(json!({ "items": items, "total": total })))
@@ -135,13 +151,8 @@ pub async fn create_grant(
     Json(req): Json<GrantRequest>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
-    let result = app(&auth)?
-        .grant(
-            state.pool().as_postgres(),
-            auth.entity_id,
-            tenant,
-            &req.grant,
-        )
+    let result = app()?
+        .grant(state.pool().as_postgres(), who(&auth)?, tenant, &req.grant)
         .await;
     let g = &req.grant;
     let details = json!({
@@ -177,8 +188,8 @@ pub async fn list_grants(
         model: q.resource_type,
         id: q.resource_id,
     };
-    let items = app(&auth)?
-        .grants_on(state.pool().as_postgres(), auth.entity_id, tenant, &r)
+    let items = app()?
+        .grants_on(state.pool().as_postgres(), who(&auth)?, tenant, &r)
         .await
         .map_err(grant_error)?;
     Ok(Json(json!({ "items": items })))
@@ -198,8 +209,8 @@ pub async fn delete_grant(
     Query(q): Query<TenantQuery>,
 ) -> Result<StatusCode, AppError> {
     let tenant = q.tenant_id.or(auth.tenant_id);
-    let result = app(&auth)?
-        .revoke(state.pool().as_postgres(), auth.entity_id, tenant, id)
+    let result = app()?
+        .revoke(state.pool().as_postgres(), who(&auth)?, tenant, id)
         .await;
     record(
         &state,
@@ -230,10 +241,10 @@ pub async fn create_role(
     Json(req): Json<RoleRequest>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
-    let result = app(&auth)?
+    let result = app()?
         .create_role(
             state.pool().as_postgres(),
-            auth.entity_id,
+            who(&auth)?,
             tenant,
             &req.name,
             &req.templates,
@@ -263,8 +274,8 @@ pub async fn delete_role(
     Query(q): Query<TenantQuery>,
 ) -> Result<StatusCode, AppError> {
     let tenant = q.tenant_id.or(auth.tenant_id);
-    let result = app(&auth)?
-        .delete_role(state.pool().as_postgres(), auth.entity_id, tenant, id)
+    let result = app()?
+        .delete_role(state.pool().as_postgres(), who(&auth)?, tenant, id)
         .await;
     record(
         &state,
@@ -297,10 +308,10 @@ pub async fn check(
     Json(req): Json<CheckRequest>,
 ) -> Result<Json<Value>, AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
-    let allowed = app(&auth)?
+    let allowed = app()?
         .check(
             state.pool().as_postgres(),
-            auth.entity_id,
+            who(&auth)?,
             tenant,
             &req.model,
             req.id,
@@ -331,10 +342,10 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
     let values = atom_app::write_values(&req.values).map_err(list_error)?;
-    let id = app(&auth)?
+    let id = app()?
         .create(
             state.pool().as_postgres(),
-            auth.entity_id,
+            who(&auth)?,
             tenant,
             &req.model,
             &values,
@@ -359,10 +370,10 @@ pub async fn update(
     let tenant = req.tenant_id.or(auth.tenant_id);
     let id = target_id(&req)?;
     let values = atom_app::write_values(&req.values).map_err(list_error)?;
-    let written = app(&auth)?
+    let written = app()?
         .update(
             state.pool().as_postgres(),
-            auth.entity_id,
+            who(&auth)?,
             tenant,
             &req.model,
             id,
@@ -384,10 +395,10 @@ pub async fn delete(
 ) -> Result<StatusCode, AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
     let id = target_id(&req)?;
-    let written = app(&auth)?
+    let written = app()?
         .delete(
             state.pool().as_postgres(),
-            auth.entity_id,
+            who(&auth)?,
             tenant,
             &req.model,
             id,
@@ -422,10 +433,10 @@ pub async fn members(
     Json(req): Json<MemberRequest>,
 ) -> Result<StatusCode, AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
-    let written = app(&auth)?
+    let written = app()?
         .member(
             state.pool().as_postgres(),
-            auth.entity_id,
+            who(&auth)?,
             tenant,
             &req.model,
             req.id,
@@ -449,10 +460,10 @@ pub async fn explain(
     Json(req): Json<CheckRequest>,
 ) -> Result<Json<Value>, AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
-    let why = app(&auth)?
+    let why = app()?
         .explain(
             state.pool().as_postgres(),
-            auth.entity_id,
+            who(&auth)?,
             tenant,
             &req.model,
             req.id,

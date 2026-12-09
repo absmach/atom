@@ -20,14 +20,15 @@ impl App {
     pub async fn check(
         &self,
         pool: &sqlx::PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         id: Uuid,
         action: &str,
     ) -> Result<bool, ListError> {
+        let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
-        let ctx = crate::postgres::context(pool, caller, tenant).await?;
+        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         let plan = neutron_core::contract::check_target_plan(
             self.schema(),
             model,
@@ -43,12 +44,13 @@ impl App {
     pub async fn create(
         &self,
         pool: &sqlx::PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         values: &Values,
     ) -> Result<Option<Uuid>, ListError> {
-        let ctx = crate::postgres::context(pool, caller, tenant).await?;
+        let caller: crate::Who = caller.into();
+        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         let plan = neutron_core::write::create_plan(
             self.schema(),
             model,
@@ -65,13 +67,14 @@ impl App {
     pub async fn update(
         &self,
         pool: &sqlx::PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         id: Uuid,
         values: &Values,
     ) -> Result<bool, ListError> {
-        let ctx = crate::postgres::context(pool, caller, tenant).await?;
+        let caller: crate::Who = caller.into();
+        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
         let plan = neutron_core::write::update_plan(
             self.schema(),
@@ -88,12 +91,13 @@ impl App {
     pub async fn delete(
         &self,
         pool: &sqlx::PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         id: Uuid,
     ) -> Result<bool, ListError> {
-        let ctx = crate::postgres::context(pool, caller, tenant).await?;
+        let caller: crate::Who = caller.into();
+        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
         let plan = neutron_core::write::delete_plan(
             self.schema(),
@@ -110,7 +114,7 @@ impl App {
     pub async fn member(
         &self,
         pool: &sqlx::PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         id: Uuid,
@@ -118,7 +122,8 @@ impl App {
         member: Uuid,
         add: bool,
     ) -> Result<bool, ListError> {
-        let ctx = crate::postgres::context(pool, caller, tenant).await?;
+        let caller: crate::Who = caller.into();
+        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         let plan = neutron_core::write::member_plan(
             self.schema(),
             model,
@@ -138,14 +143,15 @@ impl App {
     pub async fn explain(
         &self,
         pool: &sqlx::PgPool,
-        caller: Uuid,
+        caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         id: Uuid,
         action: &str,
     ) -> Result<serde_json::Value, ListError> {
+        let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
-        let ctx = crate::postgres::context(pool, caller, tenant).await?;
+        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         let plans = neutron_core::contract::explain_plans(
             self.schema(),
             model,

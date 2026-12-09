@@ -215,15 +215,61 @@ pub(crate) async fn caller(
     .await
 }
 
+/// The limits of a scoped token's ceiling, one row per action. A token whose
+/// limits are gone has none, and is allowed nothing.
+async fn limits(
+    pool: &PgPool,
+    token: uuid::Uuid,
+) -> Result<Vec<crate::scopes::Limit>, crate::ListError> {
+    let rows: Vec<(
+        String,
+        Option<uuid::Uuid>,
+        Option<String>,
+        Option<String>,
+        String,
+    )> = sqlx::query_as(
+        r#"SELECT l.scope_mode, l.tenant_id, l.object_kind, l.object_type, a.name
+           FROM credential_permission_limits l
+           JOIN credential_permission_limit_actions la ON la.limit_id = l.id
+           JOIN actions a ON a.id = la.action_id
+           WHERE l.credential_id = $1"#,
+    )
+    .bind(token)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(mode, tenant, kind, object_type, action)| crate::scopes::Limit {
+                mode,
+                tenant,
+                kind,
+                object_type,
+                action,
+            },
+        )
+        .collect())
+}
+
 /// The caller's access context in `tenant`: kind, membership, roles, now.
 pub(crate) async fn context(
     pool: &PgPool,
-    caller: uuid::Uuid,
+    schema: &neutron_core::schema::Schema,
+    who: crate::Who,
     tenant: Option<uuid::Uuid>,
 ) -> Result<neutron_core::contract::AccessContext, crate::ListError> {
+    let caller = who.caller;
     let (kind, member, roles) = self::caller(pool, caller, tenant)
         .await?
         .ok_or(crate::ListError::UnknownCaller)?;
+    let scopes = match who.token {
+        Some(token) => Some(crate::scopes::scopes(
+            schema,
+            &limits(pool, token).await?,
+            tenant,
+        )),
+        None => None,
+    };
     Ok(neutron_core::contract::AccessContext {
         caller: neutron_core::contract::Caller {
             kind,
@@ -232,7 +278,7 @@ pub(crate) async fn context(
         tenant: tenant.map(|t| neutron_core::list::Value::Text(t.to_string())),
         member,
         roles: roles.into_iter().collect(),
-        scopes: None,
+        scopes,
         now: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64),

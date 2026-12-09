@@ -10,7 +10,7 @@
 //! anyone else, and running it needs no other check.
 
 use crate::list::{self, ListQuery, Value};
-use crate::policy::{Action, Target};
+use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{FieldType, Scalar, Schema};
 use crate::sql::{self, Dialect};
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,28 @@ pub struct AccessContext {
     pub scopes: Option<BTreeSet<Scope>>,
     /// Seconds since the Unix epoch.
     pub now: i64,
+}
+
+impl AccessContext {
+    /// Whether the caller's token, if it is scoped, lets it do `target` on
+    /// `model` at all. A field action needs its record action's scope; an
+    /// app's own action (`publish`) has none a token can name, so a scoped
+    /// token never does one.
+    pub fn scope_allows(&self, model: &str, target: &Target) -> bool {
+        let Some(scopes) = &self.scopes else {
+            return true;
+        };
+        let action = match target {
+            Target::Action(a) => *a,
+            Target::Field(_, FieldAction::Read) => Action::Read,
+            Target::Field(_, FieldAction::Update) => Action::Update,
+            Target::Custom(_) => return false,
+        };
+        scopes.contains(&Scope {
+            model: model.into(),
+            action,
+        })
+    }
 }
 
 /// A principal: its kind (`user`, `device`) and id.
@@ -141,13 +163,30 @@ fn list_or_count(
     d: Dialect,
     count: bool,
 ) -> Result<Plan, String> {
-    if ctx.scopes.is_some() {
-        return Err("plans do not apply token scopes yet".into());
-    }
     // A role holds the roles it includes (`@includes`).
     let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
     let l = list::list_as(schema, q, Some(&roles), Some(ctx.member), d)?;
-    let text = if count { &l.count_sql } else { &l.sql };
+    // A scoped token reads only the models it names: none of the listed
+    // model, or a refusal for a related one asked for alongside it.
+    let read = Target::Action(Action::Read);
+    if let Some(c) = l
+        .columns
+        .iter()
+        .find(|c| c.model != q.model && !ctx.scope_allows(&c.model, &read))
+    {
+        return Err(format!("the token does not allow reading `{}`", c.model));
+    }
+    let scoped_out = !ctx.scope_allows(&q.model, &read);
+    let text = match (count, scoped_out) {
+        (false, false) => l.sql.clone(),
+        (true, false) => l.count_sql.clone(),
+        (false, true) => format!("SELECT * FROM ({}) scoped WHERE 1 = 0", l.sql),
+        (true, true) => format!(
+            "SELECT count(*) AS count FROM ({}) scoped WHERE 1 = 0",
+            l.count_sql
+        ),
+    };
+    let text = &text;
     let (sql, binds) = bind(text, d, |name| {
         let (source, value, ty) = match name {
             "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
@@ -243,16 +282,16 @@ pub fn check_target_plan(
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
-    if ctx.scopes.is_some() {
-        return Err("plans do not apply token scopes yet".into());
-    }
     let m = schema
         .models
         .get(model)
         .ok_or_else(|| format!("unknown model `{model}`"))?;
     let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
-    // A non-member reaches nothing inside a tenant.
-    let filter = if !ctx.member && m.scope != crate::schema::Scope::Global {
+    // A non-member reaches nothing inside a tenant; a scoped token nothing
+    // it does not name.
+    let filter = if !ctx.scope_allows(model, target)
+        || (!ctx.member && m.scope != crate::schema::Scope::Global)
+    {
         "1 = 0".to_string()
     } else {
         sql::filter(schema, model, target, Some(&roles), d)
@@ -353,14 +392,21 @@ pub fn explain_plans(
             columns: Vec::new(),
         })
     };
-    let member = if ctx.member || m.scope == crate::schema::Scope::Global {
+    let member = if (ctx.member || m.scope == crate::schema::Scope::Global)
+        && ctx.scope_allows(model, target)
+    {
         "1 = 1"
     } else {
         "1 = 0"
     };
+    let guard = if ctx.scopes.is_some() {
+        "the record is in the request tenant, the caller a member, and the token allows the action"
+    } else {
+        "the record is in the request tenant, and the caller a member"
+    };
     let mut out = vec![(
         "guard".to_string(),
-        "the record is in the request tenant, and the caller a member".to_string(),
+        guard.to_string(),
         plan(format!(
             "{member} AND {}",
             sql::guard_on(schema, model, "t")
@@ -863,16 +909,71 @@ SELECT"#,
 
     #[test]
     fn refuses_what_it_cannot_honour() {
+        assert!(bind("SELECT :nobody", Dialect::Sqlite, |n| Err(missing(n))).is_err());
+    }
+
+    #[test]
+    fn a_scoped_token_does_only_what_it_names() {
         let s = schema();
-        let mut scoped = ctx(true);
-        scoped.scopes = Some(
+        let open = ctx(true);
+        let mut reader = ctx(true);
+        reader.scopes = Some(
             [Scope {
                 model: "Project".into(),
                 action: Action::Read,
             }]
             .into(),
         );
-        assert!(list_plan(&s, &q(r#"{"model":"Project"}"#), &scoped, Dialect::Sqlite).is_err());
-        assert!(bind("SELECT :nobody", Dialect::Sqlite, |n| Err(missing(n))).is_err());
+        let list = q(r#"{"model":"Project"}"#);
+        let d = Dialect::Sqlite;
+        // What the token names, the caller does as without a token.
+        assert_eq!(
+            list_plan(&s, &list, &reader, d).unwrap().sql,
+            list_plan(&s, &list, &open, d).unwrap().sql
+        );
+        let id = Value::Int(7);
+        let read = Target::Action(Action::Read);
+        assert_eq!(
+            check_target_plan(&s, "Project", &id, &read, &reader, d)
+                .unwrap()
+                .sql,
+            check_target_plan(&s, "Project", &id, &read, &open, d)
+                .unwrap()
+                .sql
+        );
+        // What it does not name, nothing passes.
+        let del = Target::Action(Action::Delete);
+        assert!(check_target_plan(&s, "Project", &id, &del, &reader, d)
+            .unwrap()
+            .sql
+            .ends_with("AND (1 = 0)"));
+        assert!(crate::write::delete_plan(&s, "Project", &id, &reader, d)
+            .unwrap()
+            .sql
+            .contains("AND (1 = 0)"));
+        let mut writer = ctx(true);
+        writer.scopes = Some(
+            [Scope {
+                model: "Project".into(),
+                action: Action::Update,
+            }]
+            .into(),
+        );
+        assert!(list_plan(&s, &list, &writer, d)
+            .unwrap()
+            .sql
+            .ends_with("scoped WHERE 1 = 0"));
+        assert!(count_plan(&s, &list, &writer, d)
+            .unwrap()
+            .sql
+            .ends_with("scoped WHERE 1 = 0"));
+        let guard = &explain_plans(&s, "Project", &id, &read, &writer, d).unwrap()[0];
+        assert!(
+            guard.2.sql.contains("1 = 0") && guard.1.contains("token"),
+            "{guard:?}"
+        );
+        // An app's own action is one no token names.
+        assert!(!reader.scope_allows("Project", &Target::Custom("publish".into())));
+        assert!(open.scope_allows("Project", &Target::Custom("publish".into())));
     }
 }
