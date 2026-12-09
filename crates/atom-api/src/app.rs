@@ -23,7 +23,40 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::{auth::AuthContext, error::AppError, state::AppState};
+use crate::{
+    audit, auth::AuthContext, error::AppError, models::enums::AuditOutcome, state::AppState,
+};
+
+/// Record a change to who may do what, made or refused.
+async fn record<T>(
+    state: &AppState,
+    auth: &AuthContext,
+    tenant: Option<Uuid>,
+    event: &str,
+    target_id: Option<Uuid>,
+    details: Value,
+    result: &Result<T, GrantError>,
+) {
+    let outcome = match result {
+        Ok(_) => AuditOutcome::Allow,
+        Err(GrantError::Forbidden) => AuditOutcome::Deny,
+        Err(_) => return,
+    };
+    audit::write(
+        state.pool(),
+        state.config.events.enabled(),
+        audit::AuditEvent {
+            actor_entity_id: Some(auth.entity_id),
+            tenant_id: tenant,
+            target_kind: Some("app_access"),
+            target_id,
+            event,
+            outcome,
+            details,
+        },
+    )
+    .await;
+}
 
 #[derive(Deserialize)]
 pub struct ListRequest {
@@ -102,15 +135,26 @@ pub async fn create_grant(
     Json(req): Json<GrantRequest>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
-    let id = app(&auth)?
+    let result = app(&auth)?
         .grant(
             state.pool().as_postgres(),
             auth.entity_id,
             tenant,
             &req.grant,
         )
-        .await
-        .map_err(grant_error)?;
+        .await;
+    let g = &req.grant;
+    let details = json!({
+        "template": g.template,
+        "role_id": g.role_id,
+        "principal": g.principal.as_ref().map(|p| json!({ "type": p.model, "id": p.id })),
+        "group": g.group.as_ref().map(|p| json!({ "type": p.model, "id": p.id })),
+        "resource": { "type": g.resource.model, "id": g.resource.id },
+        "expires_at": g.expires_at,
+    });
+    let target = result.as_ref().ok().copied();
+    record(&state, &auth, tenant, "app.grant", target, details, &result).await;
+    let id = result.map_err(grant_error)?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
@@ -153,15 +197,21 @@ pub async fn delete_grant(
     Path(id): Path<Uuid>,
     Query(q): Query<TenantQuery>,
 ) -> Result<StatusCode, AppError> {
-    app(&auth)?
-        .revoke(
-            state.pool().as_postgres(),
-            auth.entity_id,
-            q.tenant_id.or(auth.tenant_id),
-            id,
-        )
-        .await
-        .map_err(grant_error)?;
+    let tenant = q.tenant_id.or(auth.tenant_id);
+    let result = app(&auth)?
+        .revoke(state.pool().as_postgres(), auth.entity_id, tenant, id)
+        .await;
+    record(
+        &state,
+        &auth,
+        tenant,
+        "app.revoke",
+        Some(id),
+        json!({}),
+        &result,
+    )
+    .await;
+    result.map_err(grant_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -179,16 +229,29 @@ pub async fn create_role(
     auth: AuthContext,
     Json(req): Json<RoleRequest>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    let id = app(&auth)?
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let result = app(&auth)?
         .create_role(
             state.pool().as_postgres(),
             auth.entity_id,
-            req.tenant_id.or(auth.tenant_id),
+            tenant,
             &req.name,
             &req.templates,
         )
-        .await
-        .map_err(grant_error)?;
+        .await;
+    let details = json!({ "name": req.name, "templates": req.templates });
+    let target = result.as_ref().ok().copied();
+    record(
+        &state,
+        &auth,
+        tenant,
+        "app.role.create",
+        target,
+        details,
+        &result,
+    )
+    .await;
+    let id = result.map_err(grant_error)?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
@@ -199,14 +262,20 @@ pub async fn delete_role(
     Path(id): Path<Uuid>,
     Query(q): Query<TenantQuery>,
 ) -> Result<StatusCode, AppError> {
-    app(&auth)?
-        .delete_role(
-            state.pool().as_postgres(),
-            auth.entity_id,
-            q.tenant_id.or(auth.tenant_id),
-            id,
-        )
-        .await
-        .map_err(grant_error)?;
+    let tenant = q.tenant_id.or(auth.tenant_id);
+    let result = app(&auth)?
+        .delete_role(state.pool().as_postgres(), auth.entity_id, tenant, id)
+        .await;
+    record(
+        &state,
+        &auth,
+        tenant,
+        "app.role.delete",
+        Some(id),
+        json!({}),
+        &result,
+    )
+    .await;
+    result.map_err(grant_error)?;
     Ok(StatusCode::NO_CONTENT)
 }

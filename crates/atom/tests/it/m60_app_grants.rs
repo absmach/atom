@@ -360,6 +360,29 @@ async fn admins_grant_access_at_runtime() {
     );
     assert!(w.devices(&bob_t, acme).await.is_empty());
 
+    // Every change, and every refusal, is in the audit log.
+    let audited: Vec<(String, String)> = sqlx::query_as(
+        "SELECT event, outcome FROM audit_logs WHERE tenant_id = $1 AND event LIKE 'app.%' ORDER BY created_at",
+    )
+    .bind(acme)
+    .fetch_all(db.as_postgres())
+    .await
+    .unwrap();
+    for (event, outcome) in [
+        ("app.grant", "allow"),
+        ("app.grant", "deny"),
+        ("app.revoke", "allow"),
+        ("app.revoke", "deny"),
+        ("app.role.create", "allow"),
+        ("app.role.create", "deny"),
+        ("app.role.delete", "allow"),
+    ] {
+        assert!(
+            audited.iter().any(|(e, o)| e == event && o == outcome),
+            "{event} {outcome} in {audited:?}"
+        );
+    }
+
     // Purging the tenant takes its grants and roles with it.
     query("DELETE FROM tenants WHERE id = $1", "")
         .bind(acme)
