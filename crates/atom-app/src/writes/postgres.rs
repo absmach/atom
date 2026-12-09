@@ -131,4 +131,41 @@ impl App {
         );
         self.written(pool, plan).await
     }
+
+    /// Why `caller` may or may not do `action` on record `id`: the tenant
+    /// guard, and every allow and deny of the rule, each with whether it
+    /// holds. Allowed is the guard, some allow, and no deny.
+    pub async fn explain(
+        &self,
+        pool: &sqlx::PgPool,
+        caller: Uuid,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        action: &str,
+    ) -> Result<serde_json::Value, ListError> {
+        let target = self.target(model, action)?;
+        let ctx = crate::postgres::context(pool, caller, tenant).await?;
+        let plans = neutron_core::contract::explain_plans(
+            self.schema(),
+            model,
+            &Value::Text(id.to_string()),
+            &target,
+            &ctx,
+            neutron_core::sql::Dialect::Postgres,
+        )
+        .map_err(ListError::Plan)?;
+        let (mut guard, mut allow, mut deny) = (false, false, false);
+        let mut steps = Vec::new();
+        for (kind, rule, plan) in plans {
+            let holds = !crate::postgres::run(pool, &plan).await?.is_empty();
+            match kind.as_str() {
+                "guard" => guard = holds,
+                "allow" => allow |= holds,
+                _ => deny |= holds,
+            }
+            steps.push(serde_json::json!({ "kind": kind, "rule": rule, "holds": holds }));
+        }
+        Ok(serde_json::json!({ "allowed": guard && allow && !deny, "steps": steps }))
+    }
 }

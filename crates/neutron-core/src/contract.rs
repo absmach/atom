@@ -296,6 +296,101 @@ pub fn check_target_plan(
     })
 }
 
+/// Why a decision comes out as it does: the tenant guard, and each policy
+/// that allows or denies the target, each as a plan returning one row when it
+/// holds on the record. The decision is the guard, some allow, and no deny.
+pub fn explain_plans(
+    schema: &Schema,
+    model: &str,
+    id: &Value,
+    target: &Target,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Vec<(String, String, Plan)>, String> {
+    let m = schema
+        .models
+        .get(model)
+        .ok_or_else(|| format!("unknown model `{model}`"))?;
+    let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
+    let resolve = |name: &str| {
+        let (source, value, ty) = match name {
+            "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
+            "caller_kind" => (
+                Source::CallerKind,
+                Some(Value::Text(ctx.caller.kind.clone())),
+                ColumnType::PrincipalKind,
+            ),
+            "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+            "now" => (
+                Source::Now,
+                Some(Value::Int(ctx.now)),
+                ColumnType::Scalar {
+                    scalar: Scalar::Timestamp,
+                },
+            ),
+            "record" => (
+                Source::Query {
+                    name: "record".into(),
+                },
+                Some(id.clone()),
+                ColumnType::Id,
+            ),
+            other => return Err(missing(other)),
+        };
+        Ok(Bind { source, value, ty })
+    };
+    let table = sql::ident(&m.table);
+    let plan = |cond: String| -> Result<Plan, String> {
+        let (sql, binds) = bind(
+            &format!("SELECT 1 FROM {table} t WHERE t.id = :record AND ({cond})"),
+            d,
+            resolve,
+        )?;
+        Ok(Plan {
+            dialect: d,
+            sql,
+            binds,
+            columns: Vec::new(),
+        })
+    };
+    let member = if ctx.member || m.scope == crate::schema::Scope::Global {
+        "1 = 1"
+    } else {
+        "1 = 0"
+    };
+    let mut out = vec![(
+        "guard".to_string(),
+        "the record is in the request tenant, and the caller a member".to_string(),
+        plan(format!(
+            "{member} AND {}",
+            sql::guard_on(schema, model, "t")
+        ))?,
+    )];
+    // A field action needs its record action too.
+    let mut rules = Vec::new();
+    if let Target::Field(_, fa) = target {
+        rules.push(m.access.action(fa.as_action()));
+    }
+    rules.push(m.access.rule(target));
+    for rule in rules.into_iter().flatten() {
+        for (kind, p) in [("allow", &rule.allow), ("deny", &rule.deny)] {
+            let Some(p) = p else { continue };
+            let alternatives = match p {
+                crate::policy::Pred::Or { args } => args.clone(),
+                p => vec![p.clone()],
+            };
+            for a in alternatives {
+                out.push((
+                    kind.to_string(),
+                    a.to_string(),
+                    plan(sql::pred_on(schema, model, &a, Some(&roles), d, "t"))?,
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn missing(name: &str) -> String {
     format!("the plan needs `:{name}`, and nothing supplies it")
 }

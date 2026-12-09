@@ -222,6 +222,50 @@ paths:
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
+  /app/explain:
+    post:
+      tags: [Apps]
+      operationId: appExplain
+      summary: Why the caller may or may not do an action on a record
+      description: >
+        The tenant guard, and every allow and deny of the rule for the action,
+        each with whether it holds on the record. Allowed is the guard, some
+        allow, and no deny.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id, action]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+                action: { type: string }
+      responses:
+        "200":
+          description: The decision and its steps
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  allowed: { type: boolean }
+                  steps:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: { type: string, enum: [guard, allow, deny] }
+                        rule: { type: string }
+                        holds: { type: boolean }
+        "400": { description: An unknown model or action }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
   /app/create:
     post:
       tags: [Apps]

@@ -440,3 +440,25 @@ pub async fn members(
     }
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// `POST /app/explain`: why the caller may or may not do an action on a
+/// record: the tenant guard and each allow and deny, with whether it holds.
+pub async fn explain(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<CheckRequest>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let why = app(&auth)?
+        .explain(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            tenant,
+            &req.model,
+            req.id,
+            &req.action,
+        )
+        .await
+        .map_err(list_error)?;
+    Ok(Json(why))
+}

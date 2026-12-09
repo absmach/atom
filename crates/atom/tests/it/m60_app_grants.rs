@@ -425,6 +425,36 @@ async fn admins_grant_access_at_runtime() {
     let op = json!({ "tenant_id": acme, "template": "device_operator", "principal": to(carol), "resource": on("Device", d1) });
     assert_eq!(w.grant(&ada_t, op).await.0, StatusCode::CREATED);
     assert!(may(carol_t.clone(), "update").await);
+    // Why: the guard holds, and the operator grant is the allow that does.
+    let (status, why) = w
+        .send(
+            Method::POST,
+            "/app/explain",
+            &carol_t,
+            Some(json!({ "tenant_id": acme, "model": "Device", "id": d1, "action": "update" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{why}");
+    assert_eq!(why["allowed"], json!(true), "{why}");
+    let holds: Vec<(String, String)> = why["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["holds"] == json!(true))
+        .map(|s| {
+            (
+                s["kind"].as_str().unwrap().to_string(),
+                s["rule"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert!(holds.iter().any(|(k, _)| k == "guard"), "{why}");
+    assert!(
+        holds
+            .iter()
+            .any(|(k, r)| k == "allow" && r.contains("granted")),
+        "{why}"
+    );
     assert_eq!(
         w.send(
             Method::POST,
