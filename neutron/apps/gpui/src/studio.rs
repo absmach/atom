@@ -17,7 +17,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState},
     theme::ActiveTheme as _,
-    Icon, Selectable as _, Sizable as _,
+    Icon, Sizable as _,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -200,6 +200,34 @@ impl Studio {
         })
     }
 
+    /// A view's tab: the open one in the accent colour, underlined.
+    fn tab_button(&self, tab: Tab, label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let active = self.tab == tab;
+        div()
+            .id(label)
+            .px_3()
+            .py_1()
+            .rounded_t_md()
+            .border_b_2()
+            .text_sm()
+            .cursor_pointer()
+            .map(|d| {
+                if active {
+                    d.border_color(theme.primary).bg(theme.secondary).text_color(theme.primary).font_weight(FontWeight::SEMIBOLD)
+                } else {
+                    d.border_color(theme.transparent)
+                        .text_color(theme.muted_foreground)
+                        .hover(|s| s.text_color(theme.foreground).bg(theme.secondary.opacity(0.5)))
+                }
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.tab = tab;
+                cx.notify();
+            }))
+            .child(label)
+    }
+
     fn header(&self, edges: (Option<PaneId>, Option<PaneId>), cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let ws = self.workspace.read(cx);
@@ -230,16 +258,7 @@ impl Studio {
                 );
             }
             for (tab, label) in tabs.iter().copied() {
-                nav = nav.child(
-                    Button::new(label)
-                        .ghost()
-                        .label(label)
-                        .selected(self.tab == tab)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.tab = tab;
-                            cx.notify();
-                        })),
-                );
+                nav = nav.child(self.tab_button(tab, label, cx));
             }
         }
         div()
@@ -267,6 +286,14 @@ impl Studio {
             .child(div().flex().gap_3().text_sm().child(status).child(
                 div().text_color(theme.muted_foreground).child(short),
             ))
+            .child(
+                Button::new("theme")
+                    .tooltip(if theme.is_dark() { "Switch to the light theme" } else { "Switch to the dark theme" })
+                    .ghost()
+                    .small()
+                    .icon(if theme.is_dark() { IconName::Sun } else { IconName::Moon })
+                    .on_click(|_, window, cx| crate::theme::toggle(window, cx)),
+            )
             .child(self.corner(edges.1, false, cx))
     }
 }

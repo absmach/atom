@@ -22,10 +22,10 @@ mod sql;
 mod studio;
 mod terminal;
 mod tests;
+mod theme;
 mod ui;
 mod workspace;
 
-use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::*;
 use std::path::PathBuf;
 
@@ -46,7 +46,7 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
         gpui_kit::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
+        theme::init(cx);
         source::init(cx);
         let workspace = cx.new(|cx| workspace::Workspace::new(dir, cx));
         let title = format!("Neutron Studio · {}", workspace.read(cx).dir.display());
