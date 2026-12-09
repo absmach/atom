@@ -1,0 +1,49 @@
+now = 100
+[fixtures]
+Tenant = [{ id = 1, name = "Acme" }]
+Fleet = [{ id = 5, tenant = 1, name = "presses" }, { id = 6, tenant = 1, name = "lathes" }]
+Human = [{ id = 1, name = "ada", tenant = 1 }]
+Device = [
+  { id = 10, name = "press-1", tenant = 1, fleet = 5 },
+  { id = 11, name = "press-2", tenant = 1, fleet = 5 },
+  { id = 20, name = "lathe-1", tenant = 1, fleet = 6 },
+  { id = 30, name = "gateway", tenant = 1 },
+]
+Membership = [
+  { id = 1, tenant = 1, principal = "human:1", roles = ["admin"] },
+  { id = 2, tenant = 1, principal = "device:10", roles = ["member"] },
+  { id = 3, tenant = 1, principal = "device:20", roles = ["member"] },
+  { id = 4, tenant = 1, principal = "device:30", roles = ["member"] },
+]
+# Every press sees the gateway: a grant to the fleet of callers.
+[[grant]]
+grant = "device_viewer"
+principal = "Fleet:5"
+resource = "Device:30"
+
+[[case]]
+caller = "device:10"
+tenant = 1
+model = "Device"
+id = 30
+action = "read"
+expect = true
+why = "press-1 is in the presses fleet"
+
+[[case]]
+caller = "device:20"
+tenant = 1
+model = "Device"
+id = 30
+action = "read"
+expect = false
+why = "lathe-1 is not"
+
+[[case]]
+caller = "human:1"
+tenant = 1
+model = "Device"
+id = 30
+action = "read"
+expect = true
+why = "admins see devices"

@@ -71,19 +71,27 @@ pub struct SqlCase {
 pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
     let mut rows = Vec::new();
     let mut joins: Vec<Insert> = Vec::new();
-    for m in sql::table_order(schema) {
-        let Some(recs) = suite.world.records.get(&m.name) else {
-            continue;
-        };
-        for (id, rec) in recs {
-            // On Atom a caller is registered with its kind before its row.
-            if let (Runtime::Atom, Some(kind)) = (schema.runtime, &m.principal) {
+    // On Atom every caller is registered with its kind first: memberships
+    // and grants point at callers whose own tables may come later.
+    if schema.runtime == Runtime::Atom {
+        for m in schema.models.values() {
+            let (Some(kind), Some(recs)) = (&m.principal, suite.world.records.get(&m.name)) else {
+                continue;
+            };
+            for id in recs.keys() {
                 rows.push(Insert {
                     table: "principals".into(),
                     cols: vec!["id".to_string(), ident("kind")],
                     vals: vec![V::Int(*id), V::Text(kind.as_str().into())],
                 });
             }
+        }
+    }
+    for m in sql::table_order(schema) {
+        let Some(recs) = suite.world.records.get(&m.name) else {
+            continue;
+        };
+        for (id, rec) in recs {
             let mut cols = vec!["id".to_string()];
             let mut vals = vec![V::Int(*id)];
             for f in m.fields.values() {
@@ -581,16 +589,18 @@ mod tests {
     /// on every case and every list of the grants example.
     #[test]
     fn grants_in_sql_agree_with_the_evaluator() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/grants");
-        let p = neutron_core::project::load(&dir).unwrap();
-        let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
-        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
-        sb.load(&schema, &suite).unwrap();
-        for c in sb.run(&schema, &suite).unwrap() {
-            assert_eq!(c.sql_allowed, c.eval_allowed, "case {}: {}", c.index, c.sql);
-        }
-        for l in sb.lists(&schema, &suite).unwrap() {
-            assert!(l.passed, "{} as {}: expected {:?}, listed {:?}", l.model, l.caller, l.expected, l.listed);
+        for example in ["grants", "device-fleets"] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
+            let p = neutron_core::project::load(&dir).unwrap();
+            let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+            let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+            sb.load(&schema, &suite).unwrap();
+            for c in sb.run(&schema, &suite).unwrap() {
+                assert_eq!(c.sql_allowed, c.eval_allowed, "{example} case {}: {}", c.index, c.sql);
+            }
+            for l in sb.lists(&schema, &suite).unwrap() {
+                assert!(l.passed, "{example}: {} as {}: expected {:?}, listed {:?}", l.model, l.caller, l.expected, l.listed);
+            }
         }
     }
 
