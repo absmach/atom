@@ -147,6 +147,26 @@ update(otto_t, "Alarm", a1, {"cause": "rewritten"}, 403, "anyone rewrites the ca
 update(mia_t, "Alarm", a1, {"status": "cleared", "resolvedAt": now, "resolvedBy": mia}, label="mia resolves a1")
 expect("a1 is cleared, by mia", sql(f"SELECT status || ' ' || (resolved_by_id = '{mia}') FROM alarm WHERE id = '{a1}'"), "cleared true")
 
+# Who is connected, and who may read: Magistrala's connection and member
+# listings, as Atom's holders of an action on a record.
+def holders(token, model, i, action):
+    s, b = call("GET", f"/app/holders?tenant_id={T}&model={model}&id={i}&action={action}", token)
+    return sorted(h["name"] for h in b["items"]) if s == 200 else s
+expect("who may publish on telemetry: press-1", holders(otto_t, "Channel", tele, "publish"), ["press-1"])
+everyone = [("ada", ada_t), ("otto", otto_t), ("mia", mia_t), ("press-1", d1_t), ("press-2", d2_t), ("rules-engine", svc_t)]
+expect("who may read telemetry: exactly those whose check passes", holders(otto_t, "Channel", tele, "read"), sorted(n for n, t in everyone if check(t, "Channel", tele, "read") is True))
+expect("mia (may not update telemetry) may not ask", holders(mia_t, "Channel", tele, "read"), 403)
+
+# A personal access token that reads channels in this workspace only, as
+# Magistrala's PATs scope an entity type and an operation to a domain.
+pat = gql(otto_t, f'mutation {{ createAccessToken(input: {{name: "otto-channels", scoped: true, permissions: [{{actions: ["read"], scopeMode: "object_type", objectKind: "app", objectType: "app:Channel", tenantId: "{T}"}}]}}) {{ token }} }}')["createAccessToken"]["token"]
+expect("otto himself sees channels and devices", (names(otto_t, "Channel")[1] > 0, names(otto_t, "Device")[1] > 0), (True, True))
+expect("the token lists the channels otto sees", names(pat, "Channel"), names(otto_t, "Channel"))
+expect("but no device", names(pat, "Device"), ([], 0))
+update(pat, "Channel", tele, {"name": "renamed"}, 403, "through the read-only token")
+create(pat, "Channel", {"name": "sneaky", "route": "sneaky"}, 403)
+expect("nor anything in another workspace", call("POST", "/app/list", pat, {"tenant_id": str(uuid.uuid4()), "model": "Channel"})[1].get("items", []), [])
+
 # Deletions and the tenant boundary.
 s, _ = call("POST", "/app/delete", mia_t, {"tenant_id": T, "model": "Channel", "id": tele})
 expect("mia deletes telemetry -> 403", s, 403)
