@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use atom_core::db::{Database, DatabaseKind};
 use neutron_core::contract::{self, AccessContext, Plan};
 pub use neutron_core::list::ListQuery;
+use neutron_core::migrate::Snapshot;
 use neutron_core::sql::{self, Dialect};
 use neutron_core::{Diagnostic, Runtime, Schema, Source};
 
@@ -41,6 +42,9 @@ const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 1] = [(
     "0001_init.sql",
     include_str!("../project/migrations/sqlite/0001_init.sql"),
 )];
+/// What the default app's migrations give, as `neutron migrate` recorded it.
+const ATOM_SNAPSHOT_POSTGRES: &str = include_str!("../project/migrations/postgres/schema.json");
+const ATOM_SNAPSHOT_SQLITE: &str = include_str!("../project/migrations/sqlite/schema.json");
 
 /// A compiled Neutron project.
 #[derive(Clone, Debug)]
@@ -92,6 +96,17 @@ pub enum MigrateError {
     Read(#[from] std::io::Error),
     #[error("apply the app's migrations: {0}")]
     Database(#[from] sqlx::Error),
+    #[error("read the app's migrations/{folder}/schema.json: {error}")]
+    Snapshot { folder: &'static str, error: String },
+    #[error(
+        "the app's migrations/{folder} are behind its model ({count} changes, the first: {first}); \
+         write the next migration with `neutron migrate --dialect {folder}` and start again"
+    )]
+    Behind {
+        folder: &'static str,
+        count: usize,
+        first: String,
+    },
 }
 
 /// Bring Atom's database up to date, in order: the app's data-model
@@ -205,9 +220,48 @@ impl App {
         migration_files(&dir.join("migrations").join(folder(db)))
     }
 
-    /// Apply the project's data-model migrations not applied yet. Returns the
-    /// names of those applied.
+    /// Fail unless the project's migrations for `db` give its model: Atom
+    /// would otherwise serve a model its tables do not hold, and fail only
+    /// when a request reaches what is missing.
+    pub fn check_migrations(&self, db: DatabaseKind) -> Result<(), MigrateError> {
+        let folder = folder(db);
+        let text = match &self.dir {
+            None => Some(match db {
+                DatabaseKind::Postgres => ATOM_SNAPSHOT_POSTGRES.to_string(),
+                DatabaseKind::Sqlite => ATOM_SNAPSHOT_SQLITE.to_string(),
+            }),
+            Some(dir) => match std::fs::read_to_string(
+                dir.join("migrations").join(folder).join("schema.json"),
+            ) {
+                Ok(t) => Some(t),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e.into()),
+            },
+        };
+        let snapshot = match text {
+            Some(t) => {
+                serde_json::from_str::<Snapshot>(&t).map_err(|e| MigrateError::Snapshot {
+                    folder,
+                    error: e.to_string(),
+                })?
+            }
+            None => Snapshot::new(dialect(db)),
+        };
+        let behind = snapshot.behind(&self.schema);
+        match behind.first() {
+            None => Ok(()),
+            Some(c) => Err(MigrateError::Behind {
+                folder,
+                count: behind.len(),
+                first: c.sql.lines().next().unwrap_or_default().to_string(),
+            }),
+        }
+    }
+
+    /// Apply the project's data-model migrations not applied yet, once they
+    /// give its model. Returns the names of those applied.
     pub async fn migrate(&self, db: &Database) -> Result<Vec<String>, MigrateError> {
+        self.check_migrations(db.kind())?;
         let migrations = self.migrations(db.kind())?;
         Ok(match db {
             Database::Postgres(pool) => postgres::migrate(pool, &migrations).await?,
@@ -384,7 +438,7 @@ mod tests {
             .iter()
             .map(|k| k.as_str().to_string())
             .collect();
-        assert_eq!(kinds, ["device", "human"]);
+        assert_eq!(kinds, ["device", "human", "service"]);
         let ddl = app.ddl(DatabaseKind::Postgres);
         assert!(
             ddl.contains(r#"REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#),
@@ -421,5 +475,51 @@ mod tests {
     fn a_project_that_does_not_compile_is_refused() {
         let empty = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         assert!(matches!(App::load(&empty), Err(LoadError::Invalid(_))));
+    }
+
+    #[test]
+    fn atom_starts_only_on_migrations_that_give_the_model() {
+        for db in [DatabaseKind::Postgres, DatabaseKind::Sqlite] {
+            app().check_migrations(db).expect("the default app");
+            let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/neutron-app");
+            App::load(&example)
+                .expect("the example app")
+                .check_migrations(db)
+                .expect("the example app's migrations");
+        }
+
+        // The default app's migrations, with a model that has grown a field.
+        let dir = std::env::temp_dir().join(format!("atom-app-behind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        std::fs::create_dir_all(dir.join("migrations/postgres")).unwrap();
+        let (schema, policies) = (ATOM_PROJECT[0].1, ATOM_PROJECT[1].1);
+        std::fs::write(
+            dir.join("schema/atom.cedarschema"),
+            format!("{schema}\nentity Human {{ phone?: String }};\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("schema/atom.cedar"), policies).unwrap();
+        std::fs::write(
+            dir.join("migrations/postgres/schema.json"),
+            ATOM_SNAPSHOT_POSTGRES,
+        )
+        .unwrap();
+        let app = App::load(&dir).unwrap();
+        let err = app
+            .check_migrations(DatabaseKind::Postgres)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("behind its model") && err.contains("phone"),
+            "{err}"
+        );
+        // No migrations at all is behind as well.
+        let err = app
+            .check_migrations(DatabaseKind::Sqlite)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("migrations/sqlite are behind"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
