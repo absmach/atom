@@ -137,20 +137,25 @@ pub async fn update_api_endpoint_with_audit(
         validate_json_object("response_mapping", value)?;
     }
 
-    let existing = get_api_endpoint(pool, id).await?;
-    let auth_mode = req
-        .auth_mode
-        .clone()
-        .unwrap_or_else(|| existing.auth_mode.clone());
-    let service_entity_id = req.service_entity_id.or(existing.service_entity_id);
-    validate_auth_mode(&auth_mode, service_entity_id)?;
-
     req.method = req.method.map(|method| method.to_uppercase());
     req.variables_mapping = req.variables_mapping.map(json_object_or_default);
     req.request_schema = req.request_schema.map(json_object_or_default);
     req.response_mapping = req.response_mapping.map(json_object_or_default);
 
     let mut tx = pool.begin().await.map_err(db_err)?;
+    crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "api_endpoints", id).await?;
+    let existing = match &mut tx {
+        crate::db::DbTransaction::Postgres(conn) => {
+            postgres::get_api_endpoint_in_tx(conn, id).await?
+        }
+        crate::db::DbTransaction::Sqlite(conn) => sqlite::get_api_endpoint_in_tx(conn, id).await?,
+    };
+    let auth_mode = req
+        .auth_mode
+        .clone()
+        .unwrap_or_else(|| existing.auth_mode.clone());
+    let service_entity_id = req.service_entity_id.or(existing.service_entity_id);
+    validate_auth_mode(&auth_mode, service_entity_id)?;
     let endpoint = match &mut tx {
         crate::db::DbTransaction::Postgres(conn) => {
             postgres::update_endpoint(conn, id, req, actor_id).await?
@@ -189,8 +194,6 @@ pub async fn enable_api_endpoint_with_audit(
     actor_id: Option<Uuid>,
     id: Uuid,
 ) -> Result<ApiEndpoint, AppError> {
-    let existing = get_api_endpoint(pool, id).await?;
-    validate_graphql_endpoint(&existing.graphql)?;
     set_api_endpoint_status_with_audit(
         pool,
         events_enabled,
@@ -299,6 +302,18 @@ async fn set_api_endpoint_status_with_audit(
 ) -> Result<ApiEndpoint, AppError> {
     validate_status(status)?;
     let mut tx = pool.begin().await.map_err(db_err)?;
+    crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "api_endpoints", id).await?;
+    if status == "active" {
+        let existing = match &mut tx {
+            crate::db::DbTransaction::Postgres(conn) => {
+                postgres::get_api_endpoint_in_tx(conn, id).await?
+            }
+            crate::db::DbTransaction::Sqlite(conn) => {
+                sqlite::get_api_endpoint_in_tx(conn, id).await?
+            }
+        };
+        validate_graphql_endpoint(&existing.graphql)?;
+    }
     let endpoint = match &mut tx {
         crate::db::DbTransaction::Postgres(conn) => {
             postgres::set_status(conn, id, status, actor_id).await?

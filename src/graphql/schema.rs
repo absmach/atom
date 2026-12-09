@@ -240,6 +240,9 @@ mod tests {
             "expiringCredentials",
             "systemStatus",
             "signingKeys",
+            "atomCapabilities",
+            "appSpec",
+            "planAppSpec",
         ] {
             assert!(query_fields.contains(name), "missing query field {name}");
         }
@@ -316,6 +319,7 @@ mod tests {
             "authzExplain",
             "authzBulkCheck",
             "rotateSigningKeys",
+            "applyAppSpec",
         ] {
             assert!(
                 mutation_fields.contains(name),

@@ -5,6 +5,7 @@
 //! historical `mod` layout from `main.rs`.
 
 pub mod api_endpoints;
+pub mod appspec;
 pub mod audit;
 pub mod auth;
 pub mod authz;

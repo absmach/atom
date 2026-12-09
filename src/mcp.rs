@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use crate::{
     auth::{
-        authenticate_token, require_trusted_origin, token_from_headers, AuthContext,
+        authenticate_token_with_source, require_trusted_origin, token_from_headers, AuthContext,
         AuthTokenSource,
     },
     build_info,
@@ -122,7 +122,9 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthConte
         }
         Err(err) => return Err(unauthorized(err)),
     };
-    authenticate_token(state, token).await.map_err(unauthorized)
+    authenticate_token_with_source(state, token, AuthTokenSource::Authorization)
+        .await
+        .map_err(unauthorized)
 }
 
 /// MCP clients start their auth flow from `WWW-Authenticate` on a 401.
@@ -673,6 +675,71 @@ const TOOLS: &[Tool] = &[
         field: "orphanPolicies",
         wrap_input: false,
     },
+    // --- AppSpec Builder ---------------------------------------------------
+    Tool {
+        name: "get_capabilities",
+        title: "Get Atom capabilities",
+        description: "Inspect Atom's kernel version, object coordination version, supported \
+                      AppSpec capabilities, configured OIDC providers, SMTP, file storage, \
+                      and event publishing status.",
+        input_schema: empty_object_input_schema,
+        access: Access::Read,
+        query: "query McpGetCapabilities { atomCapabilities { schemaVersion kernelVersion \
+                objectCoordinationVersion supportedCapabilities configuredOidcProviders \
+                smtpConfigured fileStorageEnabled eventsEnabled } }",
+        field: "atomCapabilities",
+        wrap_input: false,
+    },
+    Tool {
+        name: "get_appspec",
+        title: "Get AppSpec state",
+        description: "Fetch the currently applied AppSpec v1 state, revision, SHA-256 digest, \
+                      and managed objects manifest for a tenant or app id.",
+        input_schema: get_appspec_input_schema,
+        access: Access::Read,
+        query: "query McpGetAppSpec($tenantId: ID, $appId: ID) { \
+                appSpec(tenantId: $tenantId, appId: $appId) { appId tenantId appKey \
+                environment currentRevision spec specSha256 managedObjects { profileIds \
+                profileVersionIds actionIds actionAssignmentRuleIds objectGroupIds \
+                permissionBlockIds roleIds roleAssignmentIds defaultMemberRoleIds \
+                apiEndpointIds } createdBy updatedBy createdAt updatedAt } }",
+        field: "appSpec",
+        wrap_input: false,
+    },
+    Tool {
+        name: "plan_appspec",
+        title: "Plan AppSpec changes",
+        description: "Validate an AppSpec v1 document and compute a zero-side-effect dry-run \
+                      diff (create, update, noop, remove, blocked_incompatible) against the \
+                      live Atom state.",
+        input_schema: plan_appspec_input_schema,
+        access: Access::Read,
+        query: "query McpPlanAppSpec($input: PlanAppSpecInput!) { \
+                planAppSpec(input: $input) { appId appKey tenantId environment \
+                currentRevision targetRevision revisionMatches compatible hasChanges \
+                creates updates noops removes blocked specSha256 items { action \
+                resourceKind key targetId path summary reason affectedCount sampleIds } } }",
+        field: "planAppSpec",
+        wrap_input: true,
+    },
+    Tool {
+        name: "apply_appspec",
+        title: "Apply AppSpec",
+        description: "Idempotently apply an AppSpec v1 document to create or update \
+                      collections, actions, object groups, permission blocks, roles, default \
+                      member roles, and custom API endpoints.",
+        input_schema: apply_appspec_input_schema,
+        access: Access::Write,
+        query: "mutation McpApplyAppSpec($input: ApplyAppSpecInput!) { \
+                applyAppSpec(input: $input) { appId appKey tenantId environment revision \
+                requestId idempotentReplay specSha256 appliedAt plan { appId appKey \
+                tenantId environment currentRevision targetRevision revisionMatches \
+                compatible hasChanges creates updates noops removes blocked specSha256 \
+                items { action resourceKind key targetId path summary reason \
+                affectedCount sampleIds } } } }",
+        field: "applyAppSpec",
+        wrap_input: true,
+    },
 ];
 
 fn object_schema(properties: Value, required: &[&str]) -> Value {
@@ -941,6 +1008,63 @@ fn expiring_credentials_input_schema() -> Value {
             "offset": offset(),
         }),
         &[],
+    )
+}
+
+fn empty_object_input_schema() -> Value {
+    object_schema(json!({}), &[])
+}
+
+fn get_appspec_input_schema() -> Value {
+    object_schema(
+        json!({
+            "tenantId": gated_tenant(),
+            "appId": uuid("AppSpec app id."),
+        }),
+        &[],
+    )
+}
+
+fn plan_appspec_input_schema() -> Value {
+    object_schema(
+        json!({
+            "spec": {
+                "type": "object",
+                "description": "AppSpec v1 JSON document.",
+            },
+            "expectedRevision": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Optional optimistic concurrency revision check.",
+            },
+            "allowDestructive": {
+                "type": "boolean",
+                "description": "Allow removing previously AppSpec-managed objects.",
+            },
+        }),
+        &["spec"],
+    )
+}
+
+fn apply_appspec_input_schema() -> Value {
+    object_schema(
+        json!({
+            "requestId": uuid("Idempotency request UUID."),
+            "spec": {
+                "type": "object",
+                "description": "AppSpec v1 JSON document.",
+            },
+            "expectedRevision": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Optional optimistic concurrency revision check.",
+            },
+            "allowDestructive": {
+                "type": "boolean",
+                "description": "Allow removing previously AppSpec-managed objects.",
+            },
+        }),
+        &["requestId", "spec"],
     )
 }
 

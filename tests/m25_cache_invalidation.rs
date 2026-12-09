@@ -70,6 +70,7 @@ fn auth_context(entity_id: Uuid, cache: Arc<CacheClient>) -> AuthContext {
         scoped: false,
         ceiling: None,
         cache: Some(cache),
+        ..Default::default()
     }
 }
 

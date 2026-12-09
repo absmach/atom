@@ -10,6 +10,7 @@ on:
       - "api/v1/**"
       - "migrations/**"
       - "examples/export-graphql-schema.rs"
+      - "examples/export-appspec-schema.rs"
       - "scripts/check-v1-contracts.sh"
       - "scripts/test-v1-contracts.py"
       - "scripts/check-vendored-proto.sh"

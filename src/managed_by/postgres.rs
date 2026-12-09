@@ -24,6 +24,9 @@ pub(super) async fn marker(
         "direct_policies" => "SELECT managed_by FROM direct_policies WHERE id = $1",
         "actions" => "SELECT managed_by FROM actions WHERE id = $1",
         "action_assignment_rules" => "SELECT managed_by FROM action_assignment_rules WHERE id = $1",
+        "profiles" => "SELECT managed_by FROM profiles WHERE id = $1",
+        "profile_versions" => "SELECT managed_by FROM profile_versions WHERE id = $1",
+        "api_endpoints" => "SELECT managed_by FROM api_endpoints WHERE id = $1",
         _ => {
             return Err(AppError::Internal(anyhow::anyhow!(
                 "ensure_not_config_managed called with unknown table {table}"
@@ -58,6 +61,9 @@ pub(super) async fn locked_marker(
         "action_assignment_rules" => {
             "SELECT managed_by FROM action_assignment_rules WHERE id = $1 FOR UPDATE"
         }
+        "profiles" => "SELECT managed_by FROM profiles WHERE id = $1 FOR UPDATE",
+        "profile_versions" => "SELECT managed_by FROM profile_versions WHERE id = $1 FOR UPDATE",
+        "api_endpoints" => "SELECT managed_by FROM api_endpoints WHERE id = $1 FOR UPDATE",
         _ => {
             return Err(AppError::Internal(anyhow::anyhow!(
                 "ensure_not_config_managed_in_tx called with unknown or non-lockable table {table}"

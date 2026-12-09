@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-const API_ENDPOINT_COLS: &str = "id, tenant_id, key, name, description, method, path, operation_kind, graphql, auth_mode, service_entity_id, variables_mapping, request_schema, response_mapping, status, created_by, updated_by, created_at, updated_at";
+const API_ENDPOINT_COLS: &str = "id, tenant_id, key, name, description, method, path, operation_kind, graphql, auth_mode, service_entity_id, variables_mapping, request_schema, response_mapping, status, created_by, updated_by, created_at, updated_at, managed_by";
 const API_ENDPOINT_EXECUTION_COLS: &str = "id, endpoint_id, caller_entity_id, status, request_summary, response_summary, error, created_at";
 
 pub(super) async fn get_api_endpoint(pool: &Database, id: Uuid) -> Result<ApiEndpoint, AppError> {
@@ -21,6 +21,22 @@ pub(super) async fn get_api_endpoint(pool: &Database, id: Uuid) -> Result<ApiEnd
     ))
     .bind(id)
     .fetch_one(pool)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::RowNotFound => AppError::not_found(format!("api endpoint {id} not found")),
+        other => endpoint_db_err(other),
+    })
+}
+
+pub(super) async fn get_api_endpoint_in_tx(
+    conn: &mut Connection,
+    id: Uuid,
+) -> Result<ApiEndpoint, AppError> {
+    sqlx::query_as::<_, ApiEndpoint>(&format!(
+        "SELECT {API_ENDPOINT_COLS} FROM api_endpoints WHERE id = $1",
+    ))
+    .bind(id)
+    .fetch_one(conn)
     .await
     .map_err(|e| match e {
         sqlx::Error::RowNotFound => AppError::not_found(format!("api endpoint {id} not found")),

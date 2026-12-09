@@ -16,7 +16,7 @@ use super::{LockedProfile, LockedProfileVersion};
 pub(super) async fn get_profile(pool: &Database, id: Uuid) -> Result<Profile, AppError> {
     sqlx::query_as::<_, Profile>(
         r#"SELECT id, tenant_id, object_kind, kind, key, display_name, description,
-                  status, enforced, created_at, updated_at
+                  status, enforced, created_at, updated_at, managed_by
            FROM profiles
            WHERE id = $1"#,
     )
@@ -43,7 +43,7 @@ pub(super) async fn list_profiles(
 
     let items = sqlx::query_as::<_, Profile>(
         r#"SELECT id, tenant_id, object_kind, kind, key, display_name, description,
-                  status, enforced, created_at, updated_at
+                  status, enforced, created_at, updated_at, managed_by
            FROM profiles
            WHERE ($1 IS NULL OR tenant_id = $1)
              AND ($2 IS NULL OR object_kind = $2)
@@ -89,7 +89,7 @@ pub(super) async fn get_profile_version(
     id: Uuid,
 ) -> Result<ProfileVersion, AppError> {
     sqlx::query_as::<_, ProfileVersion>(
-        r#"SELECT id, profile_id, version, json_schema, ui_schema, status, created_at
+        r#"SELECT id, profile_id, version, json_schema, ui_schema, status, created_at, managed_by
            FROM profile_versions
            WHERE id = $1"#,
     )
@@ -107,7 +107,7 @@ pub(super) async fn get_active_profile_version(
     profile_id: Uuid,
 ) -> Result<Option<ProfileVersion>, AppError> {
     sqlx::query_as::<_, ProfileVersion>(
-        r#"SELECT id, profile_id, version, json_schema, ui_schema, status, created_at
+        r#"SELECT id, profile_id, version, json_schema, ui_schema, status, created_at, managed_by
            FROM profile_versions
            WHERE profile_id = $1
              AND status = 'active'
@@ -125,7 +125,7 @@ pub(super) async fn list_profile_versions(
     profile_id: Uuid,
 ) -> Result<Vec<ProfileVersion>, AppError> {
     sqlx::query_as::<_, ProfileVersion>(
-        r#"SELECT id, profile_id, version, json_schema, ui_schema, status, created_at
+        r#"SELECT id, profile_id, version, json_schema, ui_schema, status, created_at, managed_by
            FROM profile_versions
            WHERE profile_id = $1
            ORDER BY version DESC"#,
@@ -169,7 +169,7 @@ pub(super) async fn insert_profile(
            (id, tenant_id, object_kind, kind, key, display_name, description, status, enforced)
            VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, 'active'), COALESCE($9, 0))
            RETURNING id, tenant_id, object_kind, kind, key, display_name, description,
-                     status, enforced, created_at, updated_at"#,
+                     status, enforced, created_at, updated_at, managed_by"#,
     )
     .bind(id)
     .bind(req.tenant_id)
@@ -209,7 +209,7 @@ pub(super) async fn update_profile(
                updated_at   = now()
            WHERE id = $1
            RETURNING id, tenant_id, object_kind, kind, key, display_name, description,
-                     status, enforced, created_at, updated_at"#,
+                     status, enforced, created_at, updated_at, managed_by"#,
     )
     .bind(id)
     .bind(req.display_name)
@@ -234,7 +234,7 @@ pub(super) async fn insert_profile_version(
         r#"INSERT INTO profile_versions
            (id, profile_id, version, json_schema, ui_schema, status)
            VALUES ($1, $2, $3, $4, $5, COALESCE($6, 'active'))
-           RETURNING id, profile_id, version, json_schema, ui_schema, status, created_at"#,
+           RETURNING id, profile_id, version, json_schema, ui_schema, status, created_at, managed_by"#,
     )
     .bind(id)
     .bind(profile_id)
@@ -245,6 +245,17 @@ pub(super) async fn insert_profile_version(
     .fetch_one(conn)
     .await
     .map_err(db_err)
+}
+
+pub(super) async fn version_profile_id(
+    conn: &mut Connection,
+    id: Uuid,
+) -> Result<Option<Uuid>, AppError> {
+    sqlx::query_scalar("SELECT profile_id FROM profile_versions WHERE id = $1")
+        .bind(id)
+        .fetch_optional(conn)
+        .await
+        .map_err(db_err)
 }
 
 pub(super) async fn update_profile_version(
@@ -258,7 +269,7 @@ pub(super) async fn update_profile_version(
                ui_schema   = COALESCE($3, ui_schema),
                status      = COALESCE($4, status)
            WHERE id = $1
-           RETURNING id, profile_id, version, json_schema, ui_schema, status, created_at"#,
+           RETURNING id, profile_id, version, json_schema, ui_schema, status, created_at, managed_by"#,
     )
     .bind(id)
     .bind(req.json_schema.map(|value| value.to_string()))

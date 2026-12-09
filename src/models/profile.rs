@@ -16,6 +16,8 @@ pub struct Profile {
     pub enforced: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
+    #[sqlx(default)]
+    pub managed_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -27,6 +29,8 @@ pub struct ProfileVersion {
     pub ui_schema: Value,
     pub status: String,
     pub created_at: DateTime<Utc>,
+    #[sqlx(default)]
+    pub managed_by: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

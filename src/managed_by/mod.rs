@@ -31,17 +31,7 @@ pub async fn ensure_not_config_managed(
         Database::Postgres(pool) => postgres::marker(pool, table, id).await?,
         Database::Sqlite(db) => sqlite::marker(&db.pool, table, id).await?,
     };
-    match managed_by {
-        None => Err(AppError::not_found(format!(
-            "{singular} {id} not found",
-            singular = singular(table),
-        ))),
-        Some(Some(value)) if value == "config" => Err(AppError::conflict(format!(
-            "{singular} is managed by the bootstrap config file and cannot be modified via the API",
-            singular = singular(table),
-        ))),
-        _ => Ok(()),
-    }
+    reject_config_managed(table, id, managed_by)
 }
 
 /// Transactional form of [`ensure_not_config_managed`]. The owner row is
@@ -67,7 +57,72 @@ pub(crate) async fn ensure_not_config_managed_in_tx(
     reject_config_managed(table, id, managed_by)
 }
 
+/// Transactional ownership guard for runtime group membership mutations
+/// (`object_group_resources` / `object_group_entities`). Locks the owning
+/// `object_groups` row and rejects only `managed_by = 'config'` (where the
+/// bootstrap YAML owns the member list), while allowing runtime membership
+/// mutations on `'appspec'`-managed and API-managed (`NULL`) groups.
+pub(crate) async fn ensure_not_config_managed_membership_in_tx(
+    tx: &mut DbTransaction<'_>,
+    table: &'static str,
+    id: Uuid,
+) -> Result<(), AppError> {
+    let managed_by = match tx {
+        DbTransaction::Postgres(conn) => postgres::locked_marker(conn, table, id).await?,
+        DbTransaction::Sqlite(conn) => sqlite::locked_marker(conn, table, id).await?,
+    };
+    reject_config_managed_membership(table, id, managed_by)
+}
+
+/// Transactional ownership guard for mutations that allow additive API
+/// extensions on `'config'`-managed rows (such as `add_capability_applicability`
+/// per `m26_config_managed_capabilities`) while forbidding mutations on
+/// `'appspec'`-managed rows.
+pub(crate) async fn ensure_not_appspec_managed_in_tx(
+    tx: &mut DbTransaction<'_>,
+    table: &'static str,
+    id: Uuid,
+) -> Result<(), AppError> {
+    let managed_by = match tx {
+        DbTransaction::Postgres(conn) => postgres::locked_marker(conn, table, id).await?,
+        DbTransaction::Sqlite(conn) => sqlite::locked_marker(conn, table, id).await?,
+    };
+    match managed_by {
+        None => Err(AppError::not_found(format!(
+            "{singular} {id} not found",
+            singular = singular(table),
+        ))),
+        Some(Some(value)) if value == "appspec" => Err(AppError::conflict(format!(
+            "{singular} is managed by AppSpec and cannot be modified via the API",
+            singular = singular(table),
+        ))),
+        _ => Ok(()),
+    }
+}
+
 fn reject_config_managed(
+    table: &'static str,
+    id: Uuid,
+    managed_by: Option<Option<String>>,
+) -> Result<(), AppError> {
+    match managed_by {
+        None => Err(AppError::not_found(format!(
+            "{singular} {id} not found",
+            singular = singular(table),
+        ))),
+        Some(Some(value)) if value == "config" => Err(AppError::conflict(format!(
+            "{singular} is managed by the bootstrap config file and cannot be modified via the API",
+            singular = singular(table),
+        ))),
+        Some(Some(value)) if value == "appspec" => Err(AppError::conflict(format!(
+            "{singular} is managed by AppSpec and cannot be modified via the API",
+            singular = singular(table),
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn reject_config_managed_membership(
     table: &'static str,
     id: Uuid,
     managed_by: Option<Option<String>>,
@@ -98,6 +153,9 @@ fn singular(table: &str) -> &'static str {
         "permission_blocks" => "permission block",
         "role_assignments" => "role assignment",
         "direct_policies" => "direct policy",
+        "profiles" => "profile",
+        "profile_versions" => "profile version",
+        "api_endpoints" => "api endpoint",
         _ => "row",
     }
 }
