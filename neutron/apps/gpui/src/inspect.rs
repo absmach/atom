@@ -7,6 +7,7 @@ use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::Button,
+    input::{Input, InputEvent, InputState},
     select::{Select, SelectEvent, SelectState},
     theme::ActiveTheme as _,
     IndexPath, Sizable as _,
@@ -38,11 +39,22 @@ pub struct InspectView {
     tenants: Vec<(Option<i64>, String)>,
     caller: Entity<SelectState<Vec<SharedString>>>,
     tenant: Entity<SelectState<Vec<SharedString>>>,
+    /// Shows only the records whose model, id or name holds this text.
+    search: Entity<InputState>,
     grid: Vec<(String, Vec<Row>)>,
     request: Option<Request>,
     pick: Option<Pick>,
     note: Option<SharedString>,
     _subs: Vec<Subscription>,
+}
+
+/// Whether a record's model, `#id` or name holds the search text.
+fn matches(query: &str, model: &str, r: &Row) -> bool {
+    query.is_empty()
+        || model.to_lowercase().contains(query)
+        || format!("#{}", r.id).contains(query)
+        || r.id.to_string() == query
+        || r.label.to_lowercase().contains(query)
 }
 
 /// A short name for a record: its name, title or email when it has one.
@@ -76,7 +88,9 @@ impl InspectView {
         let empty = || vec![SharedString::from("")];
         let caller = cx.new(|cx| SelectState::new(empty(), Some(IndexPath::new(0)), window, cx));
         let tenant = cx.new(|cx| SelectState::new(empty(), Some(IndexPath::new(0)), window, cx));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a record: model, id or name"));
         let subs = vec![
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.observe_in(&workspace, window, |this, _, window, cx| this.load(window, cx)),
             cx.subscribe(&caller, |this, _, _: &SelectEvent<Vec<SharedString>>, cx| this.compute(cx)),
             cx.subscribe(&tenant, |this, _, _: &SelectEvent<Vec<SharedString>>, cx| this.compute(cx)),
@@ -87,6 +101,7 @@ impl InspectView {
             tenants: Vec::new(),
             caller,
             tenant,
+            search,
             grid: Vec::new(),
             request: None,
             pick: None,
@@ -240,6 +255,47 @@ impl InspectView {
         cx.notify();
     }
 
+    /// One row per field: may the caller read it, may they update it. A
+    /// click explains that decision.
+    fn field_rows(&self, p: &Pick, fields: &[(String, FieldAction)], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let mut names: Vec<&String> = fields.iter().map(|f| &f.0).collect();
+        names.dedup();
+        names
+            .into_iter()
+            .map(|f| {
+                let cell = |fa: FieldAction, this: &Self, cx: &mut Context<Self>| {
+                    let sub = Pick { model: p.model.clone(), id: p.id, target: Target::Field(f.clone(), fa) };
+                    let ruled = fields.iter().any(|(n, a)| n == f && *a == fa);
+                    let ok = this.decide(&sub, cx).is_some_and(|(d, _)| d.allowed);
+                    div()
+                        .id(SharedString::from(format!("f-{f}-{fa:?}")))
+                        .w(px(70.))
+                        .flex()
+                        .when(ruled, |d| {
+                            d.cursor_pointer().tooltip(ui::tip("Explain this decision")).on_click(cx.listener(move |this, _, _, cx| {
+                                this.pick = Some(sub.clone());
+                                cx.notify();
+                            }))
+                            .child(ui::yes_no(&theme, ok))
+                        })
+                        .when(!ruled, |d| d.text_xs().text_color(theme.muted_foreground).child("as record"))
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .py_0p5()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(f.clone()))
+                    .child(cell(FieldAction::Read, self, cx))
+                    .child(cell(FieldAction::Update, self, cx))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     fn explain(&self, p: &Pick, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let Some((d, cedar)) = self.decide(p, cx) else { return div().into_any_element() };
@@ -277,22 +333,9 @@ impl InspectView {
             .child(ui::heading("Why"))
             .child(ui::trace(&d.trace, cx))
             .when(!fields.is_empty() && matches!(p.target, Target::Action(_)), |el| {
-                el.child(ui::heading("Fields")).children(fields.into_iter().map(|(f, fa)| {
-                    let sub = Pick { model: p.model.clone(), id: p.id, target: Target::Field(f.clone(), fa) };
-                    let ok = self.decide(&sub, cx).is_some_and(|(d, _)| d.allowed);
-                    div()
-                        .id(SharedString::from(format!("f-{f}-{fa:?}")))
-                        .flex()
-                        .gap_2()
-                        .text_sm()
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.pick = Some(sub.clone());
-                            cx.notify();
-                        }))
-                        .child(div().w(px(160.)).font_family(theme.mono_font_family.clone()).child(format!("{} .{f}", fa.as_action().as_str())))
-                        .child(ui::yes_no(&theme, ok))
-                }))
+                el.child(ui::heading("Fields"))
+                    .child(div().flex().text_xs().text_color(theme.muted_foreground).child(div().flex_1().child("field")).child(div().w(px(70.)).child("read")).child(div().w(px(70.)).child("update")))
+                    .children(self.field_rows(p, &fields, cx))
             })
             .child(div().mt_2().flex().gap_2().items_center()
                 .child(Button::new("save-case").tooltip("Append this request and its decision to access.tests.toml").small().label("Save as test case").on_click(cx.listener(move |this, _, _, cx| this.save_case(&pick, allowed, cx))))
@@ -316,6 +359,7 @@ impl Render for InspectView {
             .child(div().w(px(240.)).child(Select::new(&self.caller).small()))
             .child(div().ml_2().text_sm().child("Tenant"))
             .child(div().w(px(220.)).child(Select::new(&self.tenant).small()))
+            .child(div().ml_2().w(px(260.)).child(Input::new(&self.search).small()))
             .when_some(self.request.as_ref(), |d, r| {
                 let roles: Vec<String> = r.roles.iter().cloned().collect();
                 d.child(div().ml_3().text_xs().text_color(theme.muted_foreground).child(format!(
@@ -324,15 +368,19 @@ impl Render for InspectView {
                     if roles.is_empty() { "none".into() } else { roles.join(", ") }
                 )))
             });
+        let query = self.search.read(cx).value().trim().to_lowercase();
         let left = div().id("grid").flex_1().min_w_0().h_full().overflow_y_scroll().p_3().flex().flex_col().gap_3()
             .when(self.callers.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).child("Inspect needs fixtures with callers in access.tests.toml.")))
-            .children(self.grid.iter().map(|(model, rows)| {
+            .children(self.grid.iter().filter_map(|(model, rows)| {
+                let rows: Vec<&Row> = rows.iter().filter(|r| matches(&query, model, r)).collect();
+                (!rows.is_empty()).then_some((model, rows))
+            }).map(|(model, rows)| {
                 div()
                     .flex()
                     .flex_col()
                     .child(div().font_weight(FontWeight::BOLD).child(model.clone()))
                     .child(div().flex().text_xs().text_color(theme.muted_foreground).child(div().w(px(200.))).children(Action::ALL.map(|a| div().w(px(80.)).flex().justify_center().child(a.as_str()))))
-                    .children(rows.iter().map(|r| {
+                    .children(rows.into_iter().map(|r| {
                         div()
                             .flex()
                             .items_center()
@@ -360,7 +408,7 @@ impl Render for InspectView {
                             }))
                     }))
             }));
-        let right = div().id("explain").w(px(440.)).flex_shrink_0().h_full().overflow_y_scroll().p_3().border_l_1().border_color(theme.border)
+        let right = div().id("explain").w(relative(0.45)).min_w(px(420.)).flex_shrink_0().h_full().overflow_y_scroll().p_3().border_l_1().border_color(theme.border)
             .map(|d| match self.pick.clone() {
                 Some(p) => d.child(self.explain(&p, cx)),
                 None => d.child(div().text_sm().text_color(theme.muted_foreground).child("Click a decision to see why.")),

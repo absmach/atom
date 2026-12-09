@@ -66,13 +66,7 @@ pub fn trace(t: &Trace, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mut out = Vec::new();
     rows(t, 0, theme, &mut out);
-    div()
-        .flex()
-        .flex_col()
-        .font_family(theme.mono_font_family.clone())
-        .text_xs()
-        .children(out)
-        .into_any_element()
+    div().flex().flex_col().gap_0p5().text_sm().children(out).into_any_element()
 }
 
 /// The records of a world, one block per model; values that differ from
