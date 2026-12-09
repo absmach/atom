@@ -97,14 +97,15 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
         .with_callouts(callout_service)
         .with_storage(storage);
     if cfg.events.enabled() {
-        let publisher = events::publisher::AmqpPublisher::connect(&cfg.events)
+        // Atom starts without the broker: the first delivery tick connects,
+        // and events wait in the outbox until it is reachable. Only a
+        // mistake in the configuration stops startup.
+        let publisher = events::publisher::LazyAmqpPublisher::start(&cfg.events)
             .await
-            .with_context(|| {
-                "failed to connect to the configured AMQP broker for event publishing"
-            })?;
+            .context("the AMQP configuration for event publishing is invalid")?;
         state = state.with_event_publisher(std::sync::Arc::new(publisher));
         tracing::info!(
-            "event publishing enabled (AMQP exchange {:?}, routing key {})",
+            "event publishing enabled (AMQP exchange {:?}, routing key {}); the broker is connected on first delivery",
             cfg.events.amqp_exchange,
             cfg.events.amqp_routing_key
         );

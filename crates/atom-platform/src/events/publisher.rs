@@ -223,6 +223,64 @@ impl AmqpPublisher {
     }
 }
 
+/// An [`AmqpPublisher`] that connects when it can rather than at startup.
+///
+/// Atom must not need the broker to boot: in a stack where the broker's own
+/// auth calls Atom (Magistrala's FluxMQ behind nginx), requiring it would be
+/// a cycle nobody can start. Events are written to the outbox either way;
+/// while the broker is away a delivery tick fails, the rows stay queued and
+/// are retried, and the next tick connects again.
+pub struct LazyAmqpPublisher {
+    cfg: EventsConfig,
+    inner: tokio::sync::Mutex<Option<AmqpPublisher>>,
+}
+
+impl std::fmt::Debug for LazyAmqpPublisher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazyAmqpPublisher")
+            .field("exchange", &self.cfg.amqp_exchange)
+            .field("routing_key", &self.cfg.amqp_routing_key)
+            .finish()
+    }
+}
+
+impl LazyAmqpPublisher {
+    /// Checks what can be wrong in the configuration itself: the TLS
+    /// material, which no wait will fix, is an error. The broker is not
+    /// contacted here; the first delivery tick connects, so startup never
+    /// waits on it.
+    pub async fn start(cfg: &EventsConfig) -> anyhow::Result<Self> {
+        amqp_tls_config(cfg).await?;
+        Ok(Self {
+            cfg: cfg.clone(),
+            inner: tokio::sync::Mutex::new(None),
+        })
+    }
+}
+
+#[async_trait]
+impl EventPublisher for LazyAmqpPublisher {
+    async fn publish(
+        &self,
+        events: &[DomainEventPayload],
+    ) -> Result<Vec<Result<(), PublishError>>, PublishError> {
+        let mut inner = self.inner.lock().await;
+        if inner.is_none() {
+            let publisher = AmqpPublisher::connect(&self.cfg)
+                .await
+                .map_err(|e| PublishError(format!("the broker is not reachable yet: {e:#}")))?;
+            tracing::info!("connected to the AMQP broker for event publishing");
+            *inner = Some(publisher);
+        }
+        let result = inner.as_ref().expect("connected above").publish(events).await;
+        if result.is_err() {
+            // A failed batch may be a broken connection: connect again next tick.
+            *inner = None;
+        }
+        result
+    }
+}
+
 /// Reads the TLS material through `tokio::fs`, never `std::fs`.
 ///
 /// This runs inside [`AmqpPublisher::connect`]'s timeout. A blocking read is
@@ -515,5 +573,37 @@ mod tests {
             elapsed < std::time::Duration::from_secs(5),
             "connect must return promptly once its timeout elapses, took {elapsed:?}"
         );
+    }
+
+    /// Nothing listens on the broker's port: Atom still starts, and a
+    /// delivery tick fails as a whole, leaving the events queued.
+    #[tokio::test]
+    async fn atom_starts_without_the_broker_and_events_wait() {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = free.local_addr().expect("addr");
+        drop(free);
+        let cfg = EventsConfig {
+            amqp_url: Some(format!("amqp://guest:guest@{addr}/%2f")),
+            publish_timeout_secs: 1,
+            ..EventsConfig::default()
+        };
+        let publisher = LazyAmqpPublisher::start(&cfg).await.expect("starts anyway");
+        let err = publisher
+            .publish(&[sample_event()])
+            .await
+            .expect_err("the batch fails, so its rows stay in the outbox");
+        assert!(err.0.contains("not reachable"), "{}", err.0);
+    }
+
+    /// A mistake in the configuration is still an error at startup.
+    #[tokio::test]
+    async fn a_bad_tls_configuration_still_stops_startup() {
+        let cfg = EventsConfig {
+            amqp_url: Some("amqps://guest:guest@127.0.0.1:1/%2f".into()),
+            amqp_tls_client_cert_path: Some("/tmp/does-not-matter.pem".to_string()),
+            amqp_tls_client_key_path: None,
+            ..EventsConfig::default()
+        };
+        assert!(LazyAmqpPublisher::start(&cfg).await.is_err());
     }
 }

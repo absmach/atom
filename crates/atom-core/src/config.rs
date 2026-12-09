@@ -882,7 +882,8 @@ impl Default for RateLimitConfig {
 pub struct EventsConfig {
     /// AMQP broker URL (e.g. `amqp://user:pass@host:5672/%2f`, or
     /// `amqps://user:pass@host:port/%2f` for TLS). `None` (the default)
-    /// disables event publishing entirely.
+    /// disables event publishing entirely. Atom starts without the broker
+    /// reachable: events wait in the outbox and are delivered once it is.
     pub amqp_url: Option<String>,
     /// AMQP exchange events are published to. Empty string (the default)
     /// means the default exchange — every event is published with

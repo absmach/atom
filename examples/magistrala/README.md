@@ -97,11 +97,13 @@ of another Magistrala on the machine stay as they are.
 cd $MG
 make check_certs docker/.env.tokens      # once: certificates and service tokens
 C="docker compose -f docker/docker-compose.yaml --env-file docker/.env --env-file docker/.env.tokens -p mgneutron"
-# Atom needs nginx's AMQP proxy, which needs Atom: start that chain first
-# without Atom's events, then everything.
-ATOM_IMAGE=atom:local ATOM_EVENTS_AMQP_URL= $C up -d nginx
 ATOM_IMAGE=atom:local $C up -d
 ```
+
+Atom starts without the broker (nginx's AMQP proxy, which needs Atom
+itself), so one `up` brings the whole stack up; Atom's events wait in its
+outbox until the broker is there. Magistrala's own `make run_latest` starts
+the chain up to nginx first, for Atoms that still need the broker at boot.
 
 The UI is on http://localhost:3000. Sign in as `admin` with
 `ATOM_ADMIN_SECRET` from `$MG/docker/.env`. Then create a workspace,
