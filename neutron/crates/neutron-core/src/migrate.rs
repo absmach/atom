@@ -37,6 +37,19 @@ impl Snapshot {
             principal_view: None,
         }
     }
+
+    /// What the model has that these migrations do not give yet: the
+    /// changes the next migration would hold, a remade view of callers
+    /// included. Empty when the migrations are up to date, which is what a
+    /// runtime checks before it serves the model.
+    pub fn behind(&self, schema: &crate::Schema) -> Vec<Change> {
+        let mut changes = diff(&self.tables, &crate::sql::tables(schema, self.dialect), self.dialect);
+        let view = crate::sql::principal_view(schema, self.dialect);
+        if view != self.principal_view {
+            changes.push(run(view.unwrap_or_else(|| "DROP VIEW principal_info".into())));
+        }
+        changes
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -332,5 +345,24 @@ mod tests {
         assert!(text.contains("-- ALTER TABLE \"project\" DROP COLUMN \"old\";"));
         assert_eq!(file_name(2, "Add notes!"), "0002_add_notes.sql");
         assert_ne!(checksum(&text), checksum(&(text.clone() + " ")));
+    }
+
+    #[test]
+    fn migrations_are_behind_until_they_give_the_model() {
+        let compile = |extra: &str| {
+            let schema = format!("@tenant entity Shop {{ name: String, member: Role }};\n{extra}");
+            let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: schema }];
+            let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+            c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+        };
+        let s = compile("");
+        let mut snap = Snapshot::new(Dialect::Postgres);
+        assert!(!snap.behind(&s).is_empty(), "no migrations yet");
+        snap.tables = crate::sql::tables(&s, Dialect::Postgres);
+        snap.principal_view = crate::sql::principal_view(&s, Dialect::Postgres);
+        assert_eq!(snap.behind(&s), vec![], "the migrations give the model");
+        let more = compile("entity Human { phone?: String };");
+        let behind = snap.behind(&more);
+        assert!(behind.iter().any(|c| c.sql.contains("\"phone\"")), "{behind:?}");
     }
 }
