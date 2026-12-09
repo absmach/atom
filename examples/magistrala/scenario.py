@@ -48,7 +48,7 @@ def person(name):
 
 s, b = call("POST", "/auth/login", body={"identifier": "admin", "secret": ADMIN_SECRET})
 root = b["token"]
-expect("both migrations of the app are applied", sql("SELECT string_agg(name, ',' ORDER BY name) FROM app_migrations"), "0001_magistrala.sql,0002_rules_and_alarms.sql")
+expect("the app's migrations are applied", sql("SELECT string_agg(name, ',' ORDER BY name) FROM app_migrations"), "0001_init.sql,0002_magistrala.sql,0003_rules_and_alarms.sql,0004_dashboards.sql")
 
 # A workspace, its people and their roles.
 T = gql(root, 'mutation { createTenant(input: {name: "Acme", alias: "acme"}) { id } }')["createTenant"]["id"]
@@ -147,6 +147,23 @@ update(otto_t, "Alarm", a1, {"cause": "rewritten"}, 403, "anyone rewrites the ca
 update(mia_t, "Alarm", a1, {"status": "cleared", "resolvedAt": now, "resolvedBy": mia}, label="mia resolves a1")
 expect("each change to a1 is audited, refusals too", sql(f"SELECT string_agg(DISTINCT outcome, ',' ORDER BY outcome) FROM audit_logs WHERE event = 'app.record.update' AND target_id = '{a1}'"), "allow,deny")
 expect("a1 is cleared, by mia", sql(f"SELECT status || ' ' || (resolved_by_id = '{mia}') FROM alarm WHERE id = '{a1}'"), "cleared true")
+
+# Dashboards: what Magistrala's UI backend kept in its own database, now
+# the app's records under the same rules: private, shared with the
+# workspace, or granted to someone as viewer or editor.
+mine = create(mia_t, "Dashboard", {"name": "mia's alarms", "author": mia, "layout": '{"widgets": []}', "createdAt": now})
+create(mia_t, "Dashboard", {"name": "in otto's name", "author": otto, "createdAt": now}, 403)
+overview = create(otto_t, "Dashboard", {"name": "plant overview", "author": otto, "createdAt": now})
+expect("mia sees her own dashboard only", names(mia_t, "Dashboard"), (["mia's alarms"], 1))
+update(otto_t, "Dashboard", overview, {"share": "workspace"}, label="otto shares the overview with the workspace")
+expect("now mia sees it too", names(mia_t, "Dashboard")[1], 2)
+update(mia_t, "Dashboard", overview, {"name": "mine now"}, 403, "mia renames otto's dashboard")
+s, _ = call("POST", "/app/grants", otto_t, {"tenant_id": T, "template": "dashboard_editor", "principal": {"type": "human", "id": mia}, "resource": {"type": "Dashboard", "id": overview}})
+expect("otto makes mia an editor of the overview", s, 201)
+update(mia_t, "Dashboard", overview, {"layout": '{"widgets": [{"channel": "telemetry"}]}'}, label="mia, an editor, changes its layout")
+update(mia_t, "Dashboard", overview, {"share": "private"}, 403, "mia unshares otto's dashboard")
+expect("ada (admin) sees both dashboards", names(ada_t, "Dashboard")[1], 2)
+update(ada_t, "Dashboard", mine, {"name": "renamed"}, 403, "ada edits mia's dashboard")
 
 # Who is connected, and who may read: Magistrala's connection and member
 # listings, as Atom's holders of an action on a record.

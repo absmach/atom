@@ -57,6 +57,10 @@
       "constraints": [],
       "indexes": [
         [
+          "tenants_name_live",
+          "CREATE UNIQUE INDEX \"tenants_name_live\" ON \"tenants\" (\"name\") WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
           "tenants_alias_live",
           "CREATE UNIQUE INDEX \"tenants_alias_live\" ON \"tenants\" (\"alias\") WHERE \"deleted_at\" IS NULL;"
         ]
@@ -98,7 +102,7 @@
         ],
         [
           "grant",
-          "\"grant\" TEXT NOT NULL CHECK (\"grant\" IN ('alarm_handler', 'alarm_reader', 'channel_manager', 'channel_publisher', 'channel_subscriber', 'channel_viewer', 'device_manager', 'device_viewer', 'rule_editor', 'rule_viewer'))"
+          "\"grant\" TEXT NOT NULL CHECK (\"grant\" IN ('alarm_handler', 'alarm_reader', 'channel_manager', 'channel_publisher', 'channel_subscriber', 'channel_viewer', 'dashboard_editor', 'dashboard_viewer', 'device_manager', 'device_viewer', 'rule_editor', 'rule_viewer'))"
         ]
       ],
       "constraints": [
@@ -120,7 +124,7 @@
         ],
         [
           "grant",
-          "\"grant\" TEXT CHECK (\"grant\" IN ('alarm_handler', 'alarm_reader', 'channel_manager', 'channel_publisher', 'channel_subscriber', 'channel_viewer', 'device_manager', 'device_viewer', 'rule_editor', 'rule_viewer'))"
+          "\"grant\" TEXT CHECK (\"grant\" IN ('alarm_handler', 'alarm_reader', 'channel_manager', 'channel_publisher', 'channel_subscriber', 'channel_viewer', 'dashboard_editor', 'dashboard_viewer', 'device_manager', 'device_viewer', 'rule_editor', 'rule_viewer'))"
         ],
         [
           "role_id",
@@ -136,7 +140,7 @@
         ],
         [
           "resource_type",
-          "\"resource_type\" TEXT NOT NULL CHECK (\"resource_type\" IN ('Alarm', 'Channel', 'Device', 'Group', 'Rule', 'Workspace'))"
+          "\"resource_type\" TEXT NOT NULL CHECK (\"resource_type\" IN ('Alarm', 'Channel', 'Dashboard', 'Device', 'Group', 'Rule', 'Workspace'))"
         ],
         [
           "resource_id",
@@ -506,6 +510,70 @@
         "UNIQUE (\"tenant_id\", id)"
       ],
       "indexes": []
+    },
+    {
+      "name": "dashboard",
+      "columns": [
+        [
+          "id",
+          "id UUID PRIMARY KEY DEFAULT gen_random_uuid()"
+        ],
+        [
+          "author_id",
+          "\"author_id\" UUID NOT NULL"
+        ],
+        [
+          "created_at",
+          "\"created_at\" BIGINT NOT NULL"
+        ],
+        [
+          "description",
+          "\"description\" TEXT CHECK (length(\"description\") BETWEEN 0 AND 1024)"
+        ],
+        [
+          "layout",
+          "\"layout\" JSONB"
+        ],
+        [
+          "metadata",
+          "\"metadata\" JSONB"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL CHECK (length(\"name\") BETWEEN 1 AND 254)"
+        ],
+        [
+          "share",
+          "\"share\" TEXT NOT NULL DEFAULT 'private' CHECK (\"share\" IN ('private', 'workspace'))"
+        ],
+        [
+          "tags",
+          "\"tags\" JSONB"
+        ],
+        [
+          "thumbnail",
+          "\"thumbnail\" TEXT"
+        ],
+        [
+          "workspace_id",
+          "\"workspace_id\" UUID NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"author_id\") REFERENCES \"human\" (id)",
+        "FOREIGN KEY (\"workspace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"workspace_id\", id)"
+      ],
+      "indexes": [
+        [
+          "dashboard_ix0",
+          "CREATE INDEX \"dashboard_ix0\" ON \"dashboard\" (\"workspace_id\", \"author_id\");"
+        ],
+        [
+          "dashboard_ix1",
+          "CREATE INDEX \"dashboard_ix1\" ON \"dashboard\" (\"workspace_id\", \"share\");"
+        ]
+      ]
     },
     {
       "name": "group",
@@ -939,8 +1007,10 @@
     }
   ],
   "files": {
-    "0001_magistrala.sql": "dfe7186ff9b54ef4",
-    "0002_rules_and_alarms.sql": "d4e8215308da25ee"
+    "0001_init.sql": "16e67bb1e77503e6",
+    "0002_magistrala.sql": "38cb49a361f91d7d",
+    "0003_rules_and_alarms.sql": "f5ffa39365686345",
+    "0004_dashboards.sql": "b748d1f60aae697e"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t;\n"
 }

@@ -7,7 +7,7 @@
 // members see what they are given.
 @tenant
 entity Workspace {
-  name: String,
+  @unique name: String,
   @includes("operator") admin: Role,
   @includes("member") operator: Role,
   member: Role,
