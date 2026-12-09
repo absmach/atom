@@ -8,6 +8,8 @@ BUILD_TARGET ?= release
 DOCKERFILE ?= Dockerfile
 BUILD_CONTEXT ?= .
 DOCKER_ATOM_DEV_IMAGE ?= $(ATOM_IMAGE)
+# The image `make local-image` builds from a binary compiled on this machine.
+LOCAL_IMAGE ?= atom:local
 DOCKER_ATOM_DEV_CONTEXT ?= target/docker_atom_dev
 GIT_DESCRIBE := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GIT_REVISION := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
@@ -39,7 +41,7 @@ COMPOSE_ENV = ATOM_IMAGE="$(ATOM_IMAGE)" ATOM_UI_IMAGE="$(ATOM_UI_IMAGE)"
 DEV_HTTP_PORT ?= 8090
 DEV_UI_PORT ?= 3000
 
-.PHONY: help migrate-dev-env db dev check build build-dev build-prod latest release release-check atom-build atom-build-prod docker_atom_dev ui-build ui-build-prod up down logs restart docker-build docker-build-prod docker-build-release docker-build-release-prod proto proto-lint proto-check neutron-sync neutron-check pki-material
+.PHONY: help migrate-dev-env db dev check build build-dev build-prod latest release release-check atom-build atom-build-prod docker_atom_dev local local-image ui-build ui-build-prod up down logs restart docker-build docker-build-prod docker-build-release docker-build-release-prod proto proto-lint proto-check neutron-sync neutron-check pki-material
 
 help:
 	@echo "First run: create .env in the repo root — see README Quick Start"
@@ -54,6 +56,9 @@ help:
 	@echo "  make atom-build                Rebuild only the Atom backend image (cached)"
 	@echo "  make atom-build-prod           Rebuild only the Atom backend image (--no-cache)"
 	@echo "  make docker_atom_dev           Build Atom on the host, then copy the binary into a Docker image"
+	@echo "  make local                     Compile Atom on this machine (release): target/release/atom"
+	@echo "  make local-image               make local, then package that binary as $(LOCAL_IMAGE) (no compile in Docker)"
+	@echo "                                 Run anything on it with ATOM_IMAGE=$(LOCAL_IMAGE), e.g. ATOM_IMAGE=$(LOCAL_IMAGE) make up"
 	@echo "  make ui-build                  Rebuild only the Atom UI image (cached)"
 	@echo "  make ui-build-prod             Rebuild only the Atom UI image (--no-cache)"
 	@echo "  make up                        Start Postgres, Atom, and Atom UI (builds images only if missing)"
@@ -93,6 +98,7 @@ help:
 	@echo "  BUILD_CONTEXT=$(BUILD_CONTEXT)"
 	@echo "  DOCKER_ATOM_DEV_IMAGE=$(DOCKER_ATOM_DEV_IMAGE)"
 	@echo "  DOCKER_ATOM_DEV_CONTEXT=$(DOCKER_ATOM_DEV_CONTEXT)"
+	@echo "  LOCAL_IMAGE=$(LOCAL_IMAGE)"
 
 # Copies .env.example → .env on first bring-up so a fresh clone Just Works.
 # Prints a hint about rotating the local-only KEKs before any shared use.
@@ -228,6 +234,15 @@ docker_atom_dev:
 		$(DOCKER_BUILD_ARGS) \
 		-t "$(DOCKER_ATOM_DEV_IMAGE)" \
 		"$(DOCKER_ATOM_DEV_CONTEXT)"
+
+# Compile on this machine, with the build metadata the image would carry.
+local:
+	ATOM_BUILD_VERSION="$(ATOM_VERSION)" ATOM_BUILD_REVISION="$(ATOM_REVISION)" cargo build --release -p atom
+
+# The binary `make local` compiled, packaged without compiling again in Docker:
+# minutes faster than `make atom-build` after a small change.
+local-image:
+	$(MAKE) docker_atom_dev DOCKER_ATOM_DEV_IMAGE="$(LOCAL_IMAGE)"
 
 ui-build:
 	docker build \
