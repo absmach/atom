@@ -632,14 +632,28 @@ impl Lower<'_> {
                 parts.join(" AND ")
             }
             Pred::Or { args } => {
-                let parts: Vec<String> = args
+                // Templates that allow the same thing share one grant lookup.
+                let grants: Vec<&str> = args
                     .iter()
-                    .map(|a| format!("({})", self.pred(a, m, t)))
+                    .filter_map(|a| match a {
+                        Pred::Granted { grant } => Some(grant.as_str()),
+                        _ => None,
+                    })
                     .collect();
+                let mut parts: Vec<String> = Vec::new();
+                if grants.len() > 1 {
+                    parts.push(format!("({})", self.granted(&grants, m, t)));
+                }
+                for a in args {
+                    if grants.len() > 1 && matches!(a, Pred::Granted { .. }) {
+                        continue;
+                    }
+                    parts.push(format!("({})", self.pred(a, m, t)));
+                }
                 parts.join(" OR ")
             }
             Pred::Not { arg } => format!("NOT ({})", self.pred(arg, m, t)),
-            Pred::Granted { grant } => self.granted(grant, m, t),
+            Pred::Granted { grant } => self.granted(&[grant.as_str()], m, t),
             Pred::HasRole { role } => match self.roles {
                 Some(rs) if rs.contains(role) => "1 = 1".into(),
                 Some(_) => "1 = 0".into(),
@@ -789,7 +803,7 @@ impl Lower<'_> {
     /// A live grant of `grant` to the caller (or a group the caller is in),
     /// in the record's tenant, on the record or on anything it is in (up to
     /// four levels of parents held by references, one held by a set).
-    fn granted(&mut self, grant: &str, m: &Model, t: &str) -> String {
+    fn granted(&mut self, grants: &[&str], m: &Model, t: &str) -> String {
         let schema = self.schema;
         // What a grant may point at, each as a test on its id.
         let mut on = vec![(m.name.clone(), format!("= {t}.id"))];
@@ -851,10 +865,10 @@ impl Lower<'_> {
         }
         // The template by name, or a custom role that bundles it.
         let r = self.alias();
+        let names = grants.iter().map(|g| text(g)).collect::<Vec<_>>().join(", ");
         let gives = format!(
-            "({g}.\"grant\" = {grant} OR {g}.\"role_id\" IN (SELECT {r}.\"role_id\" FROM {} {r} WHERE {r}.\"grant\" = {grant}))",
+            "({g}.\"grant\" IN ({names}) OR {g}.\"role_id\" IN (SELECT {r}.\"role_id\" FROM {} {r} WHERE {r}.\"grant\" IN ({names})))",
             ident(&schema.models[crate::schema::GRANT_ROLE_TEMPLATE].table),
-            grant = text(grant),
         );
         format!(
             "EXISTS (SELECT 1 FROM {} {g} WHERE {gives} AND ({}) AND ({g}.\"expires_at\" IS NULL OR {g}.\"expires_at\" > :now){tenant} AND ({}))",
