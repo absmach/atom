@@ -797,10 +797,10 @@ impl Encoder {
                 None => "false".into(),
             };
             parts.push(ok);
+            // A field with rules of its own needs one of them to allow it, as
+            // the evaluator, the SQL and Cedar decide: a deny alone locks it.
             if let Some(r) = rule {
-                if r.allow.is_some() {
-                    parts.push(self.rule(schema, root, &r, ns));
-                }
+                parts.push(self.rule(schema, root, &r, ns));
             }
         } else {
             parts.push(match rule {

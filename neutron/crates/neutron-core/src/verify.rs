@@ -392,11 +392,18 @@ impl<'a> Verifier<'a> {
                 targets.push(Target::Field(f.clone(), *fa));
             }
         }
+        for n in &m.actions {
+            targets.push(Target::Custom(n.clone()));
+        }
         for t in targets {
             let label = target_label(&t);
             let mut enc = Encoder::new(self.schema);
             let r = enc.root(&m.name, "r");
             let goal = enc.allowed(self.schema, &r, &t, Roles::Held);
+            // A field with only a deny is locked on purpose: that nobody may
+            // write it is the point, not a dead rule.
+            let locked = matches!(&t, Target::Field(..)) && m.access.rule(&t).is_some_and(|r| r.allow.is_none());
+            if !locked {
             out.push(Query {
                 id: format!("builtin.no_dead_rules.{}.{label}", m.name),
                 group: "builtin",
@@ -411,12 +418,19 @@ impl<'a> Verifier<'a> {
                 enc,
                 ns: Roles::Held,
             });
+            }
             let deny = m.access.rule(&t).and_then(|r| r.deny.clone());
             if let Some(deny) = deny {
                 let mut enc = Encoder::new(self.schema);
                 let r = enc.root(&m.name, "r");
                 let rule = m.access.rule(&t);
-                let allow = rule.and_then(|r| r.allow.clone()).unwrap_or(Pred::False);
+                // A field with only a deny is locked by it: without the deny
+                // the record action's allow would decide the field.
+                let inherited = match &t {
+                    Target::Field(_, fa) => m.access.action(fa.as_action()).and_then(|r| r.allow.clone()),
+                    _ => None,
+                };
+                let allow = rule.and_then(|r| r.allow.clone()).or(inherited).unwrap_or(Pred::False);
                 let g = enc.guard(self.schema, &r);
                 let a = enc.pred(self.schema, &r, &allow, Roles::Held);
                 let d = enc.pred(self.schema, &r, &deny, Roles::Held);
