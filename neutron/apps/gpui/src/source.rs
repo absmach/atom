@@ -11,6 +11,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::base::input::Position;
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 actions!(source, [Save]);
 
@@ -33,6 +35,8 @@ pub struct SourceView {
     message: SharedString,
     select: Entity<SelectState<Vec<SharedString>>>,
     editor: Entity<EditorState>,
+    /// What completion offers besides Cedar's own words.
+    names: Rc<RefCell<Vec<String>>>,
     _subs: Vec<Subscription>,
 }
 
@@ -41,7 +45,13 @@ impl SourceView {
         let files = workspace.read(cx).inputs();
         let labels: Vec<SharedString> = files.iter().map(|f| f.label.clone().into()).collect();
         let select = cx.new(|cx| SelectState::new(labels, Some(IndexPath::new(0)), window, cx));
-        let editor = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
+        let names = Rc::new(RefCell::new(Vec::new()));
+        let editor = cx.new(|cx| {
+            let mut e = EditorState::new(window, cx).soft_wrap(false);
+            crate::syntax::install(&mut e, "cedar", cx);
+            e.lsp_mut().completion_provider = Some(Rc::new(crate::syntax::CedarCompletion { names: names.clone() }));
+            e
+        });
         let subs = vec![
             cx.subscribe_in(&select, window, |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
                 let SelectEvent::Confirm(Some(label)) = ev else { return };
@@ -69,6 +79,7 @@ impl SourceView {
             message: "".into(),
             select,
             editor,
+            names,
             _subs: subs,
         };
         view.open(0, window, cx);
@@ -87,8 +98,20 @@ impl SourceView {
         self.dirty = false;
         self.message = "".into();
         let text = f.text.clone();
-        self.editor.update(cx, |e, cx| e.set_value(text, window, cx));
+        let lang = crate::syntax::language_of(&f.name);
+        self.editor.update(cx, |e, cx| {
+            e.set_highlighter(lang, cx);
+            e.set_value(text, window, cx);
+        });
+        self.update_names(cx);
         cx.notify();
+    }
+
+    /// Completion offers the models, fields and roles of the last compile.
+    fn update_names(&mut self, cx: &App) {
+        if let Some(s) = self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.as_ref()) {
+            *self.names.borrow_mut() = crate::syntax::names(s);
+        }
     }
 
     /// After a reload: new file list; the open file follows the disk unless
@@ -96,6 +119,7 @@ impl SourceView {
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.files.get(self.current).map(|f| f.name.clone());
         self.files = self.workspace.read(cx).inputs();
+        self.update_names(cx);
         let labels: Vec<SharedString> = self.files.iter().map(|f| f.label.clone().into()).collect();
         self.current = name
             .and_then(|n| self.files.iter().position(|f| f.name == n))

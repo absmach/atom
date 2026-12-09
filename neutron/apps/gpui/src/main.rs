@@ -20,6 +20,7 @@ mod split;
 mod query;
 mod sql;
 mod studio;
+mod syntax;
 mod terminal;
 mod tests;
 mod theme;

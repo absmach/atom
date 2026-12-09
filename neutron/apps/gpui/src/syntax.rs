@@ -1,0 +1,289 @@
+//! Colour for the editors: Cedar (schemas, policies, properties), the TOML
+//! of the test cases, and SQL, each by a small lexer, and completion of
+//! Cedar's words and the project's models and fields as one types.
+
+use gpui_kit::component::input::{
+    CompletionProvider, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, Rope,
+};
+use gpui_kit::*;
+use lsp_types::{CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse};
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
+const KEYWORDS: &[&str] = &[
+    "entity", "enum", "in", "type", "action", "appliesTo", "namespace", "permit", "forbid", "when", "unless", "if",
+    "then", "else", "has", "like", "is", "tags",
+];
+const TYPES: &[&str] = &["String", "Long", "Bool", "Boolean", "Set", "Record", "Role", "Entity", "decimal", "ipaddr", "datetime", "duration"];
+const SPECIAL: &[&str] = &["principal", "resource", "context"];
+const ANNOTATIONS: &[&str] = &[
+    "tenant", "principal", "unique", "length", "default", "includes", "indexes", "materialize", "soft_delete", "table",
+    "column", "through", "type", "pattern", "grant", "grants", "login", "id", "as", "always", "never", "actions",
+];
+
+/// The language of a file, by its name.
+pub fn language_of(name: &str) -> &'static str {
+    if name.ends_with(".toml") {
+        "toml"
+    } else if name.ends_with(".sql") {
+        "sql"
+    } else {
+        "cedar"
+    }
+}
+
+/// Make `editor` colour `language` with these lexers.
+pub fn install(editor: &mut EditorState, language: &'static str, cx: &mut Context<EditorState>) {
+    editor.set_highlighter_factory(Rc::new(|lang: &str| Some(Box::new(Lexed::new(lang)) as Box<dyn InputHighlighter>)), cx);
+    editor.set_highlighter(language, cx);
+}
+
+/// The kinds of token of a text, by byte range, in order.
+fn lex(lang: &str, text: &str) -> Vec<(Range<usize>, &'static str)> {
+    match lang {
+        "sql" => neutron_core::sql::highlight(text)
+            .into_iter()
+            .map(|(r, t)| {
+                use neutron_core::sql::SqlToken::*;
+                (r, match t {
+                    Keyword => "keyword",
+                    Text => "string",
+                    Param => "variable.special",
+                    Comment => "comment",
+                })
+            })
+            .collect(),
+        "toml" => lex_with(text, b'#', |line_start, word| if line_start { "property" } else { word_kind(word) }),
+        _ => lex_with(text, b'/', |_, word| word_kind(word)),
+    }
+}
+
+fn word_kind(w: &str) -> &'static str {
+    if KEYWORDS.contains(&w) {
+        "keyword"
+    } else if w == "true" || w == "false" {
+        "boolean"
+    } else if SPECIAL.contains(&w) {
+        "variable.special"
+    } else if TYPES.contains(&w) || w.starts_with(|c: char| c.is_ascii_uppercase()) {
+        "type"
+    } else {
+        ""
+    }
+}
+
+/// A lexer for Cedar (`//` comments) and TOML (`#` comments, `[sections]`,
+/// keys at the start of a line).
+fn lex_with(text: &str, comment: u8, word: impl Fn(bool, &str) -> &'static str) -> Vec<(Range<usize>, &'static str)> {
+    let b = text.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = Vec::new();
+    let (mut i, mut line_start) = (0, true);
+    while i < b.len() {
+        let s = i;
+        let c = b[i];
+        let kind = if c == comment && (comment == b'#' || b.get(i + 1) == Some(&b'/')) {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            "comment"
+        } else if c == b'"' {
+            i += 1;
+            while i < b.len() && b[i] != b'"' && b[i] != b'\n' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i = (i + 1).min(b.len());
+            "string"
+        } else if c == b'[' && comment == b'#' && line_start {
+            while i < b.len() && b[i] != b'\n' && b[i] != b']' {
+                i += 1;
+            }
+            while i < b.len() && b[i] == b']' {
+                i += 1;
+            }
+            "keyword"
+        } else if c == b'@' {
+            i += 1;
+            while i < b.len() && ident(b[i]) {
+                i += 1;
+            }
+            "attribute"
+        } else if c.is_ascii_digit() {
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+                i += 1;
+            }
+            "number"
+        } else if ident(c) {
+            while i < b.len() && ident(b[i]) {
+                i += 1;
+            }
+            word(line_start, &text[s..i])
+        } else if b"=!<>&|".contains(&c) {
+            while i < b.len() && b"=!<>&|".contains(&b[i]) {
+                i += 1;
+            }
+            "operator"
+        } else {
+            i += 1;
+            ""
+        };
+        if !kind.is_empty() {
+            out.push((s..i, kind));
+        }
+        if c == b'\n' {
+            line_start = true;
+        } else if !c.is_ascii_whitespace() {
+            line_start = false;
+        }
+    }
+    out
+}
+
+/// The editor's highlighter: the whole text lexed again on every change
+/// (project files are small).
+struct Lexed {
+    lang: &'static str,
+    tokens: Vec<(Range<usize>, &'static str)>,
+}
+
+impl Lexed {
+    fn new(lang: &str) -> Self {
+        let lang = match lang {
+            "sql" => "sql",
+            "toml" => "toml",
+            _ => "cedar",
+        };
+        Self { lang, tokens: Vec::new() }
+    }
+}
+
+impl InputHighlighter for Lexed {
+    fn language(&self) -> SharedString {
+        self.lang.into()
+    }
+
+    fn update(&mut self, _: Option<InputEdit>, text: &Rope, _: bool, _: &mut Window, _: &mut Context<EditorState>) {
+        self.tokens = lex(self.lang, &text.to_string());
+    }
+
+    fn styles(&self, range: &Range<usize>, resolver: &dyn HighlightStyleResolver) -> Vec<(Range<usize>, HighlightStyle)> {
+        let mut out = Vec::new();
+        let mut at = range.start;
+        let first = self.tokens.partition_point(|(r, _)| r.end <= range.start);
+        for (r, kind) in &self.tokens[first..] {
+            if r.start >= range.end {
+                break;
+            }
+            let (s, e) = (r.start.max(at), r.end.min(range.end));
+            if s >= e {
+                continue;
+            }
+            if s > at {
+                out.push((at..s, HighlightStyle::default()));
+            }
+            out.push((s..e, resolver.style(kind).unwrap_or_default()));
+            at = e;
+        }
+        if at < range.end {
+            out.push((at..range.end, HighlightStyle::default()));
+        }
+        out
+    }
+
+    fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
+        Vec::new()
+    }
+}
+
+/// Completes Cedar: its keywords and types, Neutron's annotations after `@`,
+/// and the names the project defines (models, fields, roles, actions).
+pub struct CedarCompletion {
+    pub names: Rc<RefCell<Vec<String>>>,
+}
+
+impl CompletionProvider for CedarCompletion {
+    fn completions(&self, text: &Rope, offset: usize, _: CompletionContext, _: &mut Window, _: &mut App) -> Task<anyhow::Result<CompletionResponse>> {
+        let before = text.slice(..offset.min(text.len())).to_string();
+        let word: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<Vec<_>>().into_iter().rev().collect();
+        let annotation = before[..before.len() - word.len()].ends_with('@');
+        let item = |label: &str, kind| CompletionItem { label: label.to_string(), kind: Some(kind), ..Default::default() };
+        let fits = |w: &str| w.to_lowercase().starts_with(&word.to_lowercase()) && w != word;
+        let items: Vec<CompletionItem> = if annotation {
+            ANNOTATIONS.iter().filter(|a| fits(a)).map(|a| item(a, CompletionItemKind::PROPERTY)).collect()
+        } else if word.is_empty() {
+            Vec::new()
+        } else {
+            let names = self.names.borrow();
+            names
+                .iter()
+                .filter(|n| fits(n))
+                .map(|n| item(n, CompletionItemKind::FIELD))
+                .chain(KEYWORDS.iter().chain(SPECIAL).filter(|k| fits(k)).map(|k| item(k, CompletionItemKind::KEYWORD)))
+                .chain(TYPES.iter().filter(|t| fits(t)).map(|t| item(t, CompletionItemKind::CLASS)))
+                .collect()
+        };
+        Task::ready(Ok(CompletionResponse::Array(items)))
+    }
+
+    fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
+        !new_text.is_empty() && new_text.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '@')
+    }
+}
+
+/// The names a project defines, for completion.
+pub fn names(schema: &neutron_core::Schema) -> Vec<String> {
+    let mut out: Vec<String> = schema.models.keys().cloned().collect();
+    for m in schema.models.values() {
+        out.extend(m.fields.keys().cloned());
+    }
+    out.extend(schema.roles.iter().cloned());
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lex;
+
+    fn kinds(lang: &str, text: &str) -> Vec<(String, &'static str)> {
+        lex(lang, text).into_iter().map(|(r, k)| (text[r].to_string(), k)).collect()
+    }
+
+    #[test]
+    fn cedar_words_annotations_strings_and_comments() {
+        let got = kinds("cedar", "// a note\n@tenant\nentity Shop { @length(\"1,80\") name: String, owner: Role };");
+        for want in [
+            ("// a note", "comment"),
+            ("@tenant", "attribute"),
+            ("entity", "keyword"),
+            ("Shop", "type"),
+            ("@length", "attribute"),
+            ("\"1,80\"", "string"),
+            ("String", "type"),
+            ("Role", "type"),
+        ] {
+            assert!(got.contains(&(want.0.to_string(), want.1)), "{want:?} in {got:?}");
+        }
+        assert!(!got.iter().any(|(t, _)| t == "name"), "fields stay plain: {got:?}");
+        let policy = kinds("cedar", "permit (principal, action, resource) when { resource.owner == principal };");
+        assert!(policy.contains(&("principal".into(), "variable.special")), "{policy:?}");
+        assert!(policy.contains(&("==".into(), "operator")), "{policy:?}");
+    }
+
+    #[test]
+    fn toml_sections_keys_and_values() {
+        let got = kinds("toml", "# cases\n[[case]]\ncaller = \"user:1\"\nexpect = true\nid = 3\n");
+        for want in [
+            ("# cases", "comment"),
+            ("[[case]]", "keyword"),
+            ("caller", "property"),
+            ("\"user:1\"", "string"),
+            ("true", "boolean"),
+            ("3", "number"),
+        ] {
+            assert!(got.contains(&(want.0.to_string(), want.1)), "{want:?} in {got:?}");
+        }
+    }
+}

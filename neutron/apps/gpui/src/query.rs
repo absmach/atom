@@ -84,6 +84,7 @@ impl QueryView {
         let names = Rc::new(RefCell::new(Vec::new()));
         let editor = cx.new(|cx| {
             let mut e = EditorState::new(window, cx).soft_wrap(false);
+            crate::syntax::install(&mut e, "sql", cx);
             e.set_value("-- Ctrl+Enter runs the query\nSELECT 1", window, cx);
             e.lsp_mut().completion_provider = Some(Rc::new(SqlCompletion { names: names.clone() }));
             e
