@@ -200,11 +200,13 @@ impl InputHighlighter for Lexed {
 /// and the names the project defines (models, fields, roles, actions).
 pub struct CedarCompletion {
     pub names: Rc<RefCell<Vec<String>>>,
+    /// The open file is Cedar: the test cases file gets no completion.
+    pub cedar: Rc<std::cell::Cell<bool>>,
 }
 
 impl CompletionProvider for CedarCompletion {
     fn completions(&self, text: &Rope, offset: usize, _: CompletionContext, _: &mut Window, _: &mut App) -> Task<anyhow::Result<CompletionResponse>> {
-        let items = items(text, offset, &self.names.borrow());
+        let items = if self.cedar.get() { items(text, offset, &self.names.borrow()) } else { Vec::new() };
         Task::ready(Ok(CompletionResponse::Array(items)))
     }
 
@@ -213,22 +215,55 @@ impl CompletionProvider for CedarCompletion {
     }
 }
 
-/// What completion offers at `offset`: each item replaces just the word
-/// before the caret, so an `@` before it stays.
-fn items(text: &Rope, offset: usize, names: &[String]) -> Vec<CompletionItem> {
-    let before = text.slice(..offset.min(text.len())).to_string();
+/// The word (letters, digits, `_`) that ends at byte `offset`, and its range.
+pub fn word_before(text: &Rope, offset: usize) -> (String, lsp_types::Range) {
+    let offset = offset.min(text.len());
+    let before = text.slice(..offset).to_string();
     let word: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<Vec<_>>().into_iter().rev().collect();
-    let start = before.len() - word.len();
-    let annotation = before[..start].ends_with('@');
-    // Replace just the word: the menu would otherwise replace from where
-    // it opened, the `@` included.
-    let range = lsp_types::Range { start: text.offset_to_position(start), end: text.offset_to_position(before.len()) };
-    let item = |label: &str, kind| CompletionItem {
+    let range = lsp_types::Range { start: text.offset_to_position(offset - word.len()), end: text.offset_to_position(offset) };
+    (word, range)
+}
+
+/// Whether the end of `line` is inside a `//` comment or a string: no
+/// completion there (an email in a string is not an annotation).
+fn in_comment_or_string(line: &str) -> bool {
+    let (mut quoted, mut escaped) = (false, false);
+    let b = line.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
+        match c {
+            _ if escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b'/' if !quoted && b.get(i + 1) == Some(&b'/') => return true,
+            _ => {}
+        }
+    }
+    quoted
+}
+
+/// An item that replaces `range`, the whole word before the caret. Without
+/// it the menu replaces from where it opened: from an `@` it was opened by,
+/// or from the middle of a word typed into.
+pub fn completion(label: &str, kind: CompletionItemKind, range: lsp_types::Range) -> CompletionItem {
+    CompletionItem {
         label: label.to_string(),
         kind: Some(kind),
         text_edit: Some(lsp_types::CompletionTextEdit::Edit(lsp_types::TextEdit { range, new_text: label.to_string() })),
         ..Default::default()
-    };
+    }
+}
+
+/// What completion offers at `offset`: each item replaces just the word
+/// before the caret, so an `@` before it stays.
+fn items(text: &Rope, offset: usize, names: &[String]) -> Vec<CompletionItem> {
+    let (word, range) = word_before(text, offset);
+    let before = text.slice(..offset.min(text.len())).to_string();
+    let before = &before[..before.len() - word.len()];
+    if in_comment_or_string(before.rsplit('\n').next().unwrap_or("")) {
+        return Vec::new();
+    }
+    let annotation = before.ends_with('@');
+    let item = |label: &str, kind| completion(label, kind, range);
     let fits = |w: &str| w.to_lowercase().starts_with(&word.to_lowercase()) && w != word;
     if annotation {
         ANNOTATIONS.iter().filter(|a| fits(a)).map(|a| item(a, CompletionItemKind::PROPERTY)).collect()
@@ -299,6 +334,30 @@ mod tests {
         let (s, end) = (text.position_to_offset(&e.range.start), text.position_to_offset(&e.range.end));
         let done = format!("{}{}{}", &text.to_string()[..s], e.new_text, &text.to_string()[end..]);
         assert_eq!(done, "entity A { @type");
+    }
+
+    #[test]
+    fn no_completion_in_comments_or_strings() {
+        use gpui_kit::component::input::Rope;
+        let names = vec!["owner".to_string()];
+        for text in ["// the ow", "@length(\"1,8\") name: String, // @ty", "context.email == \"mia@fad", "x == \"a \\\" ow"] {
+            let rope = Rope::from(text);
+            assert!(super::items(&rope, rope.len(), &names).is_empty(), "{text}");
+        }
+        let rope = Rope::from("x == \"a\" && resource.ow");
+        assert_eq!(super::items(&rope, rope.len(), &names).len(), 1, "after a closed string");
+    }
+
+    /// Typing into a word already there: the whole word is replaced, not
+    /// only what was typed since the menu opened.
+    #[test]
+    fn completing_inside_a_word_replaces_all_of_it() {
+        use gpui_kit::component::input::{Rope, RopeExt as _};
+        let text = Rope::from("resource.own");
+        let names = vec!["owner".to_string()];
+        let got = super::items(&text, text.len(), &names);
+        let Some(lsp_types::CompletionTextEdit::Edit(e)) = &got[0].text_edit else { panic!("{got:?}") };
+        assert_eq!(text.position_to_offset(&e.range.start), "resource.".len());
     }
 
     #[test]

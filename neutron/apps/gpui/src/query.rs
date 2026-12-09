@@ -29,20 +29,16 @@ struct SqlCompletion {
     names: Rc<RefCell<Vec<String>>>,
 }
 
-/// The word (letters, digits, `_`) that ends at byte `offset`.
-fn word_before(text: &Rope, offset: usize) -> String {
-    let before = text.slice(..offset.min(text.len())).to_string();
-    let mut word: Vec<char> = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-    word.reverse();
-    word.into_iter().collect()
-}
-
-fn matches(prefix: &str, names: &[String]) -> Vec<CompletionItem> {
+/// The keywords and names that complete the word before `offset`; each
+/// replaces the whole word.
+fn matches(text: &Rope, offset: usize, names: &[String]) -> Vec<CompletionItem> {
+    let (prefix, range) = crate::syntax::word_before(text, offset);
+    let prefix = prefix.as_str();
     if prefix.is_empty() {
         return Vec::new();
     }
     let p = prefix.to_lowercase();
-    let item = |label: &str, kind| CompletionItem { label: label.to_string(), kind: Some(kind), ..Default::default() };
+    let item = |label: &str, kind| crate::syntax::completion(label, kind, range);
     names
         .iter()
         .filter(|n| n.to_lowercase().starts_with(&p) && n.as_str() != prefix)
@@ -58,7 +54,7 @@ fn matches(prefix: &str, names: &[String]) -> Vec<CompletionItem> {
 
 impl CompletionProvider for SqlCompletion {
     fn completions(&self, text: &Rope, offset: usize, _: CompletionContext, _: &mut Window, _: &mut App) -> Task<anyhow::Result<CompletionResponse>> {
-        let items = matches(&word_before(text, offset), &self.names.borrow());
+        let items = matches(text, offset, &self.names.borrow());
         Task::ready(Ok(CompletionResponse::Array(items)))
     }
 
@@ -211,17 +207,29 @@ impl Render for QueryView {
 
 #[cfg(test)]
 mod tests {
-    use super::{matches, word_before, Rope};
+    use super::{matches, Rope};
+    use gpui_kit::component::input::RopeExt as _;
+
+    fn labels(text: &str, names: &[String]) -> Vec<String> {
+        let text = Rope::from(text);
+        matches(&text, text.len(), names).into_iter().map(|i| i.label).collect()
+    }
 
     #[test]
     fn completes_the_word_before_the_cursor() {
-        let text = Rope::from("SELECT * FROM proj");
-        assert_eq!(word_before(&text, text.len()), "proj");
         let names = vec!["project".to_string(), "project_member".to_string(), "status".to_string()];
-        let labels: Vec<String> = matches("proj", &names).into_iter().map(|i| i.label).collect();
-        assert_eq!(labels, ["project", "project_member"]);
-        let labels: Vec<String> = matches("wh", &names).into_iter().map(|i| i.label).collect();
-        assert_eq!(labels, ["WHERE", "WHEN"]);
-        assert!(matches("", &names).is_empty());
+        assert_eq!(labels("SELECT * FROM proj", &names), ["project", "project_member"]);
+        assert_eq!(labels("SELECT * FROM t wh", &names), ["WHERE", "WHEN"]);
+        assert!(labels("SELECT ", &names).is_empty());
+    }
+
+    /// The whole word is replaced, even when the menu opened partway into it.
+    #[test]
+    fn a_completion_replaces_the_whole_word() {
+        let text = Rope::from("SELECT * FROM proj");
+        let items = matches(&text, text.len(), &["project".to_string()]);
+        let Some(lsp_types::CompletionTextEdit::Edit(e)) = &items[0].text_edit else { panic!("{items:?}") };
+        assert_eq!(text.position_to_offset(&e.range.start), "SELECT * FROM ".len());
+        assert_eq!(e.new_text, "project");
     }
 }

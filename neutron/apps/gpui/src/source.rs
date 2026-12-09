@@ -37,6 +37,8 @@ pub struct SourceView {
     editor: Entity<EditorState>,
     /// What completion offers besides Cedar's own words.
     names: Rc<RefCell<Vec<String>>>,
+    /// The open file is Cedar, so completion offers Cedar.
+    cedar: Rc<std::cell::Cell<bool>>,
     _subs: Vec<Subscription>,
 }
 
@@ -46,10 +48,11 @@ impl SourceView {
         let labels: Vec<SharedString> = files.iter().map(|f| f.label.clone().into()).collect();
         let select = cx.new(|cx| SelectState::new(labels, Some(IndexPath::new(0)), window, cx));
         let names = Rc::new(RefCell::new(Vec::new()));
+        let cedar = Rc::new(std::cell::Cell::new(true));
         let editor = cx.new(|cx| {
             let mut e = EditorState::new(window, cx).soft_wrap(false);
             crate::syntax::install(&mut e, "cedar", cx);
-            e.lsp_mut().completion_provider = Some(Rc::new(crate::syntax::CedarCompletion { names: names.clone() }));
+            e.lsp_mut().completion_provider = Some(Rc::new(crate::syntax::CedarCompletion { names: names.clone(), cedar: cedar.clone() }));
             e
         });
         let subs = vec![
@@ -80,6 +83,7 @@ impl SourceView {
             select,
             editor,
             names,
+            cedar,
             _subs: subs,
         };
         view.open(0, window, cx);
@@ -99,6 +103,7 @@ impl SourceView {
         self.message = "".into();
         let text = f.text.clone();
         let lang = crate::syntax::language_of(&f.name);
+        self.cedar.set(lang == "cedar");
         self.editor.update(cx, |e, cx| {
             e.set_highlighter(lang, cx);
             e.set_value(text, window, cx);
