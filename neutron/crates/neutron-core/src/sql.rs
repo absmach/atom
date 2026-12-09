@@ -324,23 +324,24 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     }
                     _ => None,
                 };
+                // On Atom a tenant takes what it holds with it when it is
+                // purged; a custom role always takes its bundle and grants.
+                let cascade = if (atom && tm.scope == Scope::TenantRoot) || target == crate::schema::GRANT_ROLE {
+                    " ON DELETE CASCADE"
+                } else {
+                    ""
+                };
                 // The runtime's own tables promise no `(tenant, id)` key
                 // (Atom's global entities have no tenant), so a reference to
                 // one is a plain foreign key.
                 match (&tenant_col, target_tenant) {
                     (Some(tc), Some(ttc)) if tc != &f.column && !tm.external => cons.push(format!(
-                        "FOREIGN KEY ({}, {col}) REFERENCES {} ({}, id)",
+                        "FOREIGN KEY ({}, {col}) REFERENCES {} ({}, id){cascade}",
                         ident(tc),
                         ident(&tm.table),
                         ident(&ttc)
                     )),
-                    // On Atom a tenant takes what it holds with it when it
-                    // is purged.
-                    _ => cons.push(format!(
-                        "FOREIGN KEY ({col}) REFERENCES {} (id){}",
-                        ident(&tm.table),
-                        if atom && tm.scope == Scope::TenantRoot { " ON DELETE CASCADE" } else { "" }
-                    )),
+                    _ => cons.push(format!("FOREIGN KEY ({col}) REFERENCES {} (id){cascade}", ident(&tm.table))),
                 }
             }
             FieldType::PrincipalRef => {
@@ -444,6 +445,14 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         })
         .collect();
     indexes.extend(live_unique);
+    // A grant gives one template or one role, to one caller or one group.
+    if m.name == crate::schema::GRANT {
+        cons.push(r#"CHECK (("grant" IS NULL) <> ("role_id" IS NULL))"#.into());
+        if m.fields.contains_key("group_type") {
+            cons.push(r#"CHECK (("principal_id" IS NULL) <> ("group_id" IS NULL))"#.into());
+            cons.push(r#"CHECK (("group_type" IS NULL) = ("group_id" IS NULL))"#.into());
+        }
+    }
     Table {
         name: m.table.clone(),
         columns: cols,
