@@ -145,6 +145,7 @@ update(mia_t, "Alarm", a1, {"acknowledgedAt": now, "acknowledgedBy": mia}, label
 update(mia_t, "Alarm", a1, {"assignee": otto}, 403, "mia reassigns")
 update(otto_t, "Alarm", a1, {"cause": "rewritten"}, 403, "anyone rewrites the cause")
 update(mia_t, "Alarm", a1, {"status": "cleared", "resolvedAt": now, "resolvedBy": mia}, label="mia resolves a1")
+expect("each change to a1 is audited, refusals too", sql(f"SELECT string_agg(DISTINCT outcome, ',' ORDER BY outcome) FROM audit_logs WHERE event = 'app.record.update' AND target_id = '{a1}'"), "allow,deny")
 expect("a1 is cleared, by mia", sql(f"SELECT status || ' ' || (resolved_by_id = '{mia}') FROM alarm WHERE id = '{a1}'"), "cleared true")
 
 # Who is connected, and who may read: Magistrala's connection and member
