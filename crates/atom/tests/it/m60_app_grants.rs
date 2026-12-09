@@ -82,7 +82,8 @@ impl World {
         };
         let s = signup(
             "/auth/signup",
-            json!({ "name": name, "email": email, "password": pass }),
+            // A person's name is unique: tests run again leave theirs behind.
+            json!({ "name": format!("{name}-{}", &Uuid::new_v4().to_string()[..8]), "email": email, "password": pass }),
         )
         .await;
         let id: Uuid = s["entity_id"].as_str().expect("entity_id").parse().unwrap();
@@ -707,4 +708,73 @@ async fn admins_grant_access_at_runtime() {
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+/// Atom's platform administrators reach a tenant they are not members of,
+/// where the app's rules name their role (`context.platform_roles`); a
+/// caller who is neither a member nor holds such a role reaches nothing.
+#[tokio::test]
+#[ignore]
+async fn platform_admins_reach_every_tenant_where_rules_name_them() {
+    let db = crate::common::pool().await;
+    if db.kind() != atom::db::DatabaseKind::Postgres {
+        return;
+    }
+    let mut config = Config::for_tests();
+    config.self_registration_enabled = true;
+    config.dev_allow_unverified_email_login = true;
+    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
+    let active = keys::rotate(&db, &config.signing_keys)
+        .await
+        .expect("signing key");
+    let w = World {
+        state: AppState::new(db.clone(), config, active, None),
+        db: db.clone(),
+    };
+    let acme = w.tenant("Acme").await;
+    let (ada, _) = w.person("ada").await;
+    w.join(acme, ada, "admin").await;
+    let press = w.device(acme, "press-1").await;
+    let (_, outsider_t) = w.person("outsider").await;
+
+    // Atom's admin holds `atom-admin`, outside any tenant, and is no member
+    // of Acme.
+    let admin = atom::config::ADMIN_ENTITY_ID;
+    let admin_t = create_access_token(
+        &db,
+        &Default::default(),
+        admin,
+        CreateAccessToken {
+            name: format!("m60-platform-{}", Uuid::new_v4()),
+            description: None,
+            expires_at: None,
+            permissions: vec![],
+        },
+        false,
+    )
+    .await
+    .expect("admin token")
+    .token;
+
+    assert_eq!(w.devices(&admin_t, acme).await, ["press-1"], "the platform admin lists Acme's devices");
+    let check = |token: &str, model: &str, id: Uuid, action: &str| {
+        let token = token.to_string();
+        let body = json!({ "tenant_id": acme, "model": model, "id": id, "action": action });
+        let w = &w;
+        async move {
+            let (status, body) = w.send(Method::POST, "/app/check", &token, Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["allowed"].as_bool().expect("allowed")
+        }
+    };
+    assert!(check(&admin_t, "Device", press, "update").await);
+    assert!(check(&admin_t, "Tenant", acme, "update").await);
+    assert!(!check(&admin_t, "Device", press, "delete").await, "no rule lets it delete");
+    let (status, body) = w
+        .send(Method::POST, "/app/explain", &admin_t, Some(json!({ "tenant_id": acme, "model": "Device", "id": press, "action": "read" })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.to_string().contains("platform role atom-admin"), "the explanation says how it passed: {body}");
+
+    assert!(w.devices(&outsider_t, acme).await.is_empty(), "an outsider sees nothing");
 }

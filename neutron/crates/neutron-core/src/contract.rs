@@ -419,12 +419,17 @@ pub fn explain_plans(
         Some(c) => format!("{member} AND ({c})"),
         None => member.to_string(),
     };
-    let guard = if ctx.scopes.is_some() {
-        "the record is in the request tenant, the caller a member, and the token allows the action"
-    } else {
-        "the record is in the request tenant, and the caller a member"
+    // Who passed: a member, or the platform role a rule names.
+    let who = match (ctx.member, schema.platform_roles().into_iter().find(|r| ctx.platform_roles.contains(r))) {
+        (false, Some(r)) => format!("the caller holds the platform role {r}"),
+        _ => "the caller a member".to_string(),
     };
-    let mut out = vec![("guard".to_string(), guard.to_string(), plan(format!("{member} AND {}", sql::guard_on(schema, model, "t")))?)];
+    let guard = if ctx.scopes.is_some() {
+        format!("the record is in the request tenant, {who}, and the token allows the action")
+    } else {
+        format!("the record is in the request tenant, and {who}")
+    };
+    let mut out = vec![("guard".to_string(), guard, plan(format!("{member} AND {}", sql::guard_on(schema, model, "t")))?)];
     // A field action needs its record action too.
     let mut rules = Vec::new();
     if let Target::Field(_, fa) = target {

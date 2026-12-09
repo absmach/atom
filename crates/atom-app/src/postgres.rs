@@ -206,23 +206,45 @@ pub(crate) async fn entities(pool: &PgPool, kinds: &[KindTable<'_>]) -> Result<(
     sqlx::raw_sql(&sql).execute(pool).await.map(|_| ())
 }
 
-/// The caller's kind, and in `tenant` whether they are an active member and
-/// the roles they hold there.
+/// The caller's kind; in `tenant` whether they are an active member and the
+/// roles they hold there; and which of `platform`, the platform roles the
+/// app's rules name, they hold: assigned outside any tenant, to them or to an
+/// active group they are in. One round trip.
 pub(crate) async fn caller(
     pool: &PgPool,
     caller: uuid::Uuid,
     tenant: Option<uuid::Uuid>,
-) -> Result<Option<(String, bool, Vec<String>)>, sqlx::Error> {
+    platform: &[String],
+) -> Result<Option<(String, bool, Vec<String>, Vec<String>)>, sqlx::Error> {
     sqlx::query_as(
         r#"SELECT p.kind,
                   COALESCE(m.status = 'active', false),
-                  COALESCE(m.roles, '{}')
+                  COALESCE(m.roles, '{}'),
+                  CASE WHEN cardinality($3::text[]) = 0 THEN '{}'::text[] ELSE ARRAY(
+                      WITH RECURSIVE held(id) AS (
+                          SELECT gm.group_id FROM group_members gm
+                          JOIN groups g ON g.id = gm.group_id AND g.status = 'active' AND g.deleted_at IS NULL
+                          WHERE gm.entity_id = p.id
+                          UNION
+                          SELECT gh.parent_id FROM group_hierarchy gh
+                          JOIN held ON held.id = gh.child_id
+                          JOIN groups g ON g.id = gh.parent_id AND g.status = 'active' AND g.deleted_at IS NULL
+                      )
+                      SELECT DISTINCT r.name
+                      FROM role_assignments ra
+                      JOIN roles r ON r.id = ra.role_id AND r.deleted_at IS NULL
+                      WHERE ra.tenant_id IS NULL
+                        AND r.name = ANY($3)
+                        AND ((ra.subject_kind = 'entity' AND ra.subject_id = p.id)
+                             OR (ra.subject_kind = 'group' AND ra.subject_id IN (SELECT id FROM held)))
+                  ) END
            FROM principals p
            LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = $2
            WHERE p.id = $1"#,
     )
     .bind(caller)
     .bind(tenant)
+    .bind(platform)
     .fetch_optional(pool)
     .await
 }
@@ -273,7 +295,9 @@ pub(crate) async fn context(
     tenant: Option<uuid::Uuid>,
 ) -> Result<neutron_core::contract::AccessContext, crate::ListError> {
     let caller = who.caller;
-    let (kind, member, roles) = self::caller(pool, caller, tenant)
+    // Only the platform roles the rules name matter.
+    let named: Vec<String> = schema.platform_roles().into_iter().collect();
+    let (kind, member, roles, platform_roles) = self::caller(pool, caller, tenant, &named)
         .await?
         .ok_or(crate::ListError::UnknownCaller)?;
     let (scopes, scoped_records) = match who.token {
@@ -299,6 +323,7 @@ pub(crate) async fn context(
         now: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64),
+        platform_roles: platform_roles.into_iter().collect(),
     })
 }
 
