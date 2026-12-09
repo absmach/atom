@@ -507,7 +507,7 @@ impl GraphView {
                 ))
             })
             .child(div().mt_2().text_xs().text_color(theme.muted_foreground).child(
-                "Click a model for its fields and access rules. The tenant is outlined in cyan; models inside it carry a yellow bar; built-in and generated models have dashed borders and violet names. Dashed edges are tenant columns the compiler added.",
+                "Click a model for its fields and access rules. Borders and headers say what a model is: cyan the tenant, yellow the models inside it, violet the built-in and generated ones (dashed); the selected one is outlined white. Dashed edges are tenant columns the compiler added.",
             ))
             .child(self.edit.clone());
         Some(card.into_any_element())
@@ -686,20 +686,25 @@ fn paint_graph(
         let o = at(n.x, n.y);
         let bounds = Bounds::new(o, size(px(WIDTH * z), px(n.h * z)));
         let is_sel = selected == Some(n.name.as_str());
-        let border = if is_sel {
-            p.selected
-        } else if n.tone == Tone::Root {
-            p.root
+        // What the model is shows in its border and header: the tenant, a
+        // model inside it, a built-in one; a selected one is outlined white.
+        let tone = if n.builtin {
+            Some(p.builtin)
         } else {
-            p.border
+            match n.tone {
+                Tone::Root => Some(p.root),
+                Tone::Scoped => Some(p.accent),
+                Tone::Global => None,
+            }
         };
+        let border = if is_sel { p.text } else { tone.map_or(p.border, |c| c.opacity(0.75)) };
         let dim = if n.builtin { 0.75 } else { 1. };
         let r = px(8. * z);
         window.paint_quad(quad(
             bounds,
             r,
             p.panel,
-            px(if is_sel { 2. } else { 1. }),
+            px(if is_sel { 2.5 } else { 1. }),
             border,
             if n.builtin { BorderStyle::Dashed } else { BorderStyle::Solid },
         ));
@@ -712,15 +717,11 @@ fn paint_graph(
                 bottom_left: px(0.),
                 bottom_right: px(0.),
             },
-            if n.builtin { p.head.blend(p.builtin.opacity(0.18)) } else { p.head },
+            tone.map_or(p.head, |c| p.head.blend(c.opacity(0.2))),
             px(0.),
             p.border,
             BorderStyle::Solid,
         ));
-        if n.tone != Tone::Global {
-            let bar = Bounds::new(o + point(px(1.), px(1.)), size(px(3.), px(HEADER * z)));
-            window.paint_quad(fill(bar, if n.tone == Tone::Root { p.root } else { p.accent }));
-        }
         if !text {
             continue;
         }
@@ -733,7 +734,7 @@ fn paint_graph(
             &n.name,
             o + point(px(10. * z), px(8. * z)),
             px(13. * z),
-            if n.builtin { p.builtin } else { p.text.opacity(dim) },
+            p.text.opacity(dim),
             bold,
             None,
             window,
