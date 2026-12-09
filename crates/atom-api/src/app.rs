@@ -279,3 +279,164 @@ pub async fn delete_role(
     result.map_err(grant_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+#[derive(Deserialize)]
+pub struct CheckRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
+    /// `read`, `update.name`, or one of the app's own actions (`publish`).
+    action: String,
+}
+
+/// `POST /app/check`: whether the caller may do an action on a record.
+pub async fn check(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<CheckRequest>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let allowed = app(&auth)?
+        .check(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            tenant,
+            &req.model,
+            req.id,
+            &req.action,
+        )
+        .await
+        .map_err(list_error)?;
+    Ok(Json(json!({ "allowed": allowed })))
+}
+
+#[derive(Deserialize)]
+pub struct WriteRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    /// The record to update or delete; none to create one.
+    #[serde(default)]
+    id: Option<Uuid>,
+    #[serde(default)]
+    values: serde_json::Map<String, Value>,
+}
+
+/// `POST /app/create`: create a record where the caller's rules allow it.
+pub async fn create(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<WriteRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let values = atom_app::write_values(&req.values).map_err(list_error)?;
+    let id = app(&auth)?
+        .create(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            tenant,
+            &req.model,
+            &values,
+        )
+        .await
+        .map_err(list_error)?
+        .ok_or(AppError::Forbidden)?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+fn target_id(req: &WriteRequest) -> Result<Uuid, AppError> {
+    req.id
+        .ok_or_else(|| AppError::bad_request("name the record: id"))
+}
+
+/// `POST /app/update`: update a record where the caller's rules allow it.
+pub async fn update(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<WriteRequest>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let id = target_id(&req)?;
+    let values = atom_app::write_values(&req.values).map_err(list_error)?;
+    let written = app(&auth)?
+        .update(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            tenant,
+            &req.model,
+            id,
+            &values,
+        )
+        .await
+        .map_err(list_error)?;
+    if !written {
+        return Err(AppError::Forbidden);
+    }
+    Ok(Json(json!({ "id": id })))
+}
+
+/// `POST /app/delete`: delete a record where the caller's rules allow it.
+pub async fn delete(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<WriteRequest>,
+) -> Result<StatusCode, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let id = target_id(&req)?;
+    let written = app(&auth)?
+        .delete(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            tenant,
+            &req.model,
+            id,
+        )
+        .await
+        .map_err(list_error)?;
+    if !written {
+        return Err(AppError::Forbidden);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct MemberRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
+    /// A set field of the model: `publishers`.
+    field: String,
+    member: Uuid,
+    /// Remove the member, in place of adding it.
+    #[serde(default)]
+    remove: bool,
+}
+
+/// `POST /app/members`: add a member to a set field of a record (connect a
+/// device to a channel), or remove it, where the caller's rules allow it.
+pub async fn members(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<MemberRequest>,
+) -> Result<StatusCode, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let written = app(&auth)?
+        .member(
+            state.pool().as_postgres(),
+            auth.entity_id,
+            tenant,
+            &req.model,
+            req.id,
+            &req.field,
+            req.member,
+            !req.remove,
+        )
+        .await
+        .map_err(list_error)?;
+    if !written {
+        return Err(AppError::Forbidden);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}

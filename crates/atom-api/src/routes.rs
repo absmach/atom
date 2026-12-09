@@ -106,6 +106,11 @@ pub fn create_router(state: AppState) -> Router {
         )
         // Apps on Atom: the models of Atom's Neutron project
         .route("/app/list", post(crate::app::list))
+        .route("/app/check", post(crate::app::check))
+        .route("/app/create", post(crate::app::create))
+        .route("/app/update", post(crate::app::update))
+        .route("/app/delete", post(crate::app::delete))
+        .route("/app/members", post(crate::app::members))
         .route(
             "/app/grants",
             get(crate::app::list_grants).post(crate::app::create_grant),

@@ -192,6 +192,148 @@ paths:
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
+  /app/check:
+    post:
+      tags: [Apps]
+      operationId: appCheck
+      summary: Whether the caller may do an action on a record (read, update.<field>, or an action of the app such as publish)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id, action]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+                action: { type: string }
+      responses:
+        "200":
+          description: Decided
+          content:
+            application/json:
+              schema: { type: object, properties: { allowed: { type: boolean } } }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/create:
+    post:
+      tags: [Apps]
+      operationId: appCreate
+      summary: Create a record where the caller's create rule holds on it
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, values]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                values: { type: object, additionalProperties: true, description: "Field values; a principal reference is \"kind:id\"" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string, format: uuid } } }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/update:
+    post:
+      tags: [Apps]
+      operationId: appUpdate
+      summary: Update a record where the caller's update rules hold
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+                values: { type: object, additionalProperties: true, description: "Field values; a principal reference is \"kind:id\"" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string, format: uuid } } }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/delete:
+    post:
+      tags: [Apps]
+      operationId: appDelete
+      summary: Delete a record where the caller's delete rule holds
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+      responses:
+        "204": { description: Deleted }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/members:
+    post:
+      tags: [Apps]
+      operationId: appMembers
+      summary: Add a member to a set field of a record (connect a device to a channel), or remove it
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id, field, member]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+                field: { type: string }
+                member: { type: string, format: uuid }
+                remove: { type: boolean }
+      responses:
+        "204": { description: Done }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
   /app/grants:
     get:
       tags: [Apps]

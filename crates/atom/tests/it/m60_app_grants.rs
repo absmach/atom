@@ -383,6 +383,98 @@ async fn admins_grant_access_at_runtime() {
         );
     }
 
+    // Checks and writes go through the same rules. Ada (admin) renames a
+    // device; Carol (member, viewer of the tenant) may not, until she is
+    // made an operator of it.
+    let rename = |name: &str| json!({ "tenant_id": acme, "model": "Device", "id": d1, "values": { "name": name } });
+    assert_eq!(
+        w.send(
+            Method::POST,
+            "/app/update",
+            &ada_t,
+            Some(rename("press-one"))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        w.send(Method::POST, "/app/update", &carol_t, Some(rename("mine")))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let may = |token: String, action: &'static str| {
+        let w = &w;
+        async move {
+            let (status, body) = w
+                .send(
+                    Method::POST,
+                    "/app/check",
+                    &token,
+                    Some(
+                        json!({ "tenant_id": acme, "model": "Device", "id": d1, "action": action }),
+                    ),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["allowed"].as_bool().unwrap()
+        }
+    };
+    assert!(may(carol_t.clone(), "read").await && !may(carol_t.clone(), "update").await);
+    let op = json!({ "tenant_id": acme, "template": "device_operator", "principal": to(carol), "resource": on("Device", d1) });
+    assert_eq!(w.grant(&ada_t, op).await.0, StatusCode::CREATED);
+    assert!(may(carol_t.clone(), "update").await);
+    assert_eq!(
+        w.send(
+            Method::POST,
+            "/app/update",
+            &carol_t,
+            Some(rename("carols"))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(w.devices(&ada_t, acme).await, ["carols", "press-2"]);
+    // No rule creates or deletes devices here; a bad action or value says so.
+    let (status, _) = w
+        .send(
+            Method::POST,
+            "/app/create",
+            &ada_t,
+            Some(json!({ "tenant_id": acme, "model": "Device", "values": { "name": "x" } })),
+        )
+        .await;
+    assert_ne!(status, StatusCode::CREATED);
+    let del = json!({ "tenant_id": acme, "model": "Device", "id": d2 });
+    assert_eq!(
+        w.send(Method::POST, "/app/delete", &ada_t, Some(del))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, _) = w
+        .send(
+            Method::POST,
+            "/app/check",
+            &ada_t,
+            Some(json!({ "tenant_id": acme, "model": "Device", "id": d1, "action": "fly" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = w
+        .send(
+            Method::POST,
+            "/app/update",
+            &ada_t,
+            Some(
+                json!({ "tenant_id": acme, "model": "Device", "id": d1, "values": { "nope": 1 } }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     // Purging the tenant takes its grants and roles with it.
     query("DELETE FROM tenants WHERE id = $1", "")
         .bind(acme)
