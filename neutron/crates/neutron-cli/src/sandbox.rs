@@ -594,6 +594,51 @@ mod tests {
         }
     }
 
+    /// A check plan (may this caller do this to that record?) decides every
+    /// case of the grants example as the evaluator does.
+    #[test]
+    fn check_plans_decide_as_the_evaluator() {
+        use neutron_core::contract::{check_plan, AccessContext, Caller};
+        use neutron_core::list::Value;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/grants");
+        let p = neutron_core::project::load(&dir).unwrap();
+        let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let mut checked = 0;
+        for (c, r) in suite.cases.iter().zip(cases::run(&schema, &suite)) {
+            if c.field.is_some() {
+                continue;
+            }
+            let req = cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
+            let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
+            let ctx = AccessContext {
+                caller: Caller { kind, id: Value::Int(req.caller.id) },
+                tenant: req.tenant.map(Value::Int),
+                member: req.member,
+                roles: req.roles.clone(),
+                scopes: None,
+                now: req.now,
+            };
+            let plan = check_plan(&schema, &c.model, &Value::Int(c.id), c.action, &ctx, Dialect::Sqlite).unwrap();
+            let params: Vec<Sq> = plan
+                .binds
+                .iter()
+                .map(|b| match &b.value {
+                    Some(Value::Int(i)) => Sq::Integer(*i),
+                    Some(Value::Text(t)) => Sq::Text(t.clone()),
+                    Some(Value::Bool(v)) => Sq::Integer(i64::from(*v)),
+                    _ => Sq::Null,
+                })
+                .collect();
+            let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
+            let allowed = stmt.exists(rusqlite::params_from_iter(params)).unwrap();
+            assert_eq!(allowed, r.decision.allowed, "{} {} {}#{}: {}", c.caller, c.action.as_str(), c.model, c.id, plan.sql);
+            checked += 1;
+        }
+        assert!(checked >= 10);
+    }
+
     #[test]
     fn materialized_lists_match_the_evaluator_and_follow_writes() {
         let (schema, suite) = materialized();

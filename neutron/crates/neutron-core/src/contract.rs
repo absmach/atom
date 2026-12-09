@@ -10,9 +10,9 @@
 //! anyone else, and running it needs no other check.
 
 use crate::list::{self, ListQuery, Value};
-use crate::policy::Action;
+use crate::policy::{Action, Target};
 use crate::schema::{FieldType, Scalar, Schema};
-use crate::sql::Dialect;
+use crate::sql::{self, Dialect};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -139,6 +139,36 @@ pub fn list_plan(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialect
         })
         .collect::<Result<_, String>>()?;
     Ok(Plan { dialect: d, sql, binds, columns })
+}
+
+/// Whether the caller in `ctx` may do `action` on record `id` of `model`, as
+/// a plan: it returns one row when they may, none when they may not. The
+/// filter is the one lists use, so a check and a list never disagree.
+pub fn check_plan(schema: &Schema, model: &str, id: &Value, action: Action, ctx: &AccessContext, d: Dialect) -> Result<Plan, String> {
+    if ctx.scopes.is_some() {
+        return Err("plans do not apply token scopes yet".into());
+    }
+    let m = schema.models.get(model).ok_or_else(|| format!("unknown model `{model}`"))?;
+    let roles = schema.role_closure(&ctx.roles.iter().cloned().collect::<Vec<_>>());
+    // A non-member reaches nothing inside a tenant.
+    let filter = if !ctx.member && m.scope != crate::schema::Scope::Global {
+        "1 = 0".to_string()
+    } else {
+        sql::filter(schema, model, &Target::Action(action), Some(&roles), d)
+    };
+    let text = format!("SELECT 1 FROM {} t WHERE t.id = :record AND ({filter})", sql::ident(&m.table));
+    let (sql, binds) = bind(&text, d, |name| {
+        let (source, value, ty) = match name {
+            "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
+            "caller_kind" => (Source::CallerKind, Some(Value::Text(ctx.caller.kind.clone())), ColumnType::PrincipalKind),
+            "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+            "now" => (Source::Now, Some(Value::Int(ctx.now)), ColumnType::Scalar { scalar: Scalar::Timestamp }),
+            "record" => (Source::Query { name: "record".into() }, Some(id.clone()), ColumnType::Id),
+            other => return Err(missing(other)),
+        };
+        Ok(Bind { source, value, ty })
+    })?;
+    Ok(Plan { dialect: d, sql, binds, columns: Vec::new() })
 }
 
 fn missing(name: &str) -> String {
