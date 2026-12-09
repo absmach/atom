@@ -39,7 +39,7 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" ~ '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
         ],
         [
           "status",
@@ -198,7 +198,7 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" ~ '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
         ],
         [
           "external_id",
@@ -266,7 +266,7 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" ~ '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
         ],
         [
           "external_id",
@@ -334,7 +334,7 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" ~ '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
         ],
         [
           "external_id",
@@ -402,7 +402,7 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" ~ '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
         ],
         [
           "external_id",
@@ -470,7 +470,7 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" ~ '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
         ],
         [
           "external_id",
@@ -948,7 +948,7 @@
     }
   ],
   "files": {
-    "0001_init.sql": "ca27730973186821"
+    "0001_init.sql": "1a02300b97324c89"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t;\n"
 }
