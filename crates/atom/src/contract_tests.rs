@@ -400,7 +400,14 @@ fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
         ["platform", "tenant", "object_kind", "object_type", "object"]
     );
 
-    let initial = include_str!("../../../migrations/001_initial.sql");
+    // Atom's migrations, and the tables Neutron generates for Atom's default
+    // app: callers, tenants and memberships now live in the latter, with
+    // quoted names and value lists in order.
+    let initial = normalized(&format!(
+        "{}\n{}",
+        include_str!("../../../migrations/001_initial.sql"),
+        include_str!("../../atom-app/project/migrations/postgres/0001_init.sql")
+    ));
     for exact_constraint in [
         "CHECK (status IN ('active', 'inactive', 'frozen', 'deleted'))",
         "CHECK (object_kind IN ('entity', 'resource', 'group', 'tenant', 'credential'))",
@@ -426,7 +433,7 @@ fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
         "CHECK (status IN ('success', 'error', 'denied'))",
     ] {
         assert!(
-            initial.contains(exact_constraint),
+            initial.contains(&normalized(exact_constraint)),
             "missing persisted constraint {exact_constraint}"
         );
     }
@@ -2133,4 +2140,31 @@ mod cache_wire {
                 .expect("ceiling positions");
         assert_eq!(ceiling_positional, (vec![expected_grant],));
     }
+}
+
+/// SQL without identifier quotes, and every `IN (...)` list of literals in
+/// order: two spellings of one constraint compare equal.
+#[cfg(test)]
+fn normalized(sql: &str) -> String {
+    let sql = sql.replace('"', "");
+    let mut out = String::new();
+    let mut rest = sql.as_str();
+    while let Some(i) = rest.find(" IN (") {
+        let start = i + 5;
+        let Some(len) = rest[start..].find(')') else {
+            break;
+        };
+        let items = &rest[start..start + len];
+        out.push_str(&rest[..start]);
+        if items.starts_with('\'') {
+            let mut v: Vec<&str> = items.split(", ").collect();
+            v.sort_unstable();
+            out.push_str(&v.join(", "));
+        } else {
+            out.push_str(items);
+        }
+        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    out
 }

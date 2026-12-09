@@ -705,7 +705,7 @@ mod tests {
             .collect();
         assert_eq!(
             kinds,
-            ["device", "human", "service"],
+            ["application", "device", "human", "service", "workload"],
             "Atom's callers, not Neutron's"
         );
         assert_eq!(s.models["Human"].logins, ["password", "oauth"]);
@@ -717,7 +717,7 @@ mod tests {
             // Neutron generates the tables policies see: the registry first.
             r#"CREATE TABLE "principals" (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  "kind" TEXT NOT NULL CHECK ("kind" IN ('device', 'human', 'service')),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('application', 'device', 'human', 'service', 'workload')),
   UNIQUE (id, "kind")"#,
             r#"CREATE TABLE "tenants" ("#,
             r#""alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"#,

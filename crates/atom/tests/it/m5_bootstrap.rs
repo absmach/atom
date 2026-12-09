@@ -129,7 +129,7 @@ async fn tenant_creation_bootstraps_admin_role_capabilities_binding_and_membersh
     .expect("binding count");
     assert_eq!(binding_count, 1);
 
-    let membership_count: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND entity_id = $2 AND status = 'active'", r#"SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND entity_id = $2 AND status = 'active'"#)
+    let membership_count: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'", r#"SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'"#)
     .bind(tenant_id)
     .bind(creator)
     .fetch_one(&p)
@@ -158,7 +158,7 @@ async fn non_human_creator_gets_binding_but_no_tenant_membership() {
 
     let membership_count: i64 = crate::common::db::query_scalar(
         "SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
-        r#"SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND entity_id = $2"#,
+        r#"SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2"#,
     )
     .bind(tenant_id)
     .bind(creator)

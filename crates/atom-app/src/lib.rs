@@ -453,7 +453,7 @@ mod tests {
             .iter()
             .map(|k| k.as_str().to_string())
             .collect();
-        assert_eq!(kinds, ["device", "human", "service"]);
+        assert_eq!(kinds, ["application", "device", "human", "service", "workload"]);
         let ddl = app.ddl(DatabaseKind::Postgres);
         assert!(
             ddl.contains(r#"REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#),

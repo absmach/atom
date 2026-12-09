@@ -6,7 +6,7 @@ DROP VIEW IF EXISTS "principal_info";
 
 CREATE TABLE "principals" (
   id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))),
-  "kind" TEXT NOT NULL CHECK ("kind" IN ('device', 'human', 'service')),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('application', 'device', 'human', 'service', 'workload')),
   UNIQUE (id, "kind")
 );
 
@@ -44,7 +44,7 @@ CREATE TABLE "grants" (
   "tenant_id" BLOB NOT NULL,
   "grant" TEXT CHECK ("grant" IN ('device_operator', 'device_viewer')),
   "role_id" BLOB,
-  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('device', 'human', 'service')),
+  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('application', 'device', 'human', 'service', 'workload')),
   "principal_id" BLOB NOT NULL,
   "resource_type" TEXT NOT NULL CHECK ("resource_type" IN ('Device', 'Tenant')),
   "resource_id" BLOB NOT NULL,
@@ -118,11 +118,51 @@ CREATE UNIQUE INDEX "service_account_alias_live" ON "service_account" ("alias", 
 CREATE UNIQUE INDEX "service_account_external_id_live" ON "service_account" ("external_id", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
 CREATE INDEX "service_account_tenant_id_list" ON "service_account" ("tenant_id", id);
 
+CREATE TABLE "workload" (
+  id BLOB PRIMARY KEY,
+  "kind" TEXT NOT NULL DEFAULT 'workload' CHECK ("kind" = 'workload'),
+  "created_at" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
+  "name" TEXT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended')),
+  "managed_by" TEXT,
+  "alias" TEXT CHECK ("alias" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "tenant_id" BLOB,
+  "deleted_at" TEXT,
+  FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
+  FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE,
+  UNIQUE ("tenant_id", id)
+);
+CREATE UNIQUE INDEX "workload_name_live" ON "workload" ("name", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
+CREATE UNIQUE INDEX "workload_alias_live" ON "workload" ("alias", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
+CREATE UNIQUE INDEX "workload_external_id_live" ON "workload" ("external_id", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
+CREATE INDEX "workload_tenant_id_list" ON "workload" ("tenant_id", id);
+
+CREATE TABLE "application" (
+  id BLOB PRIMARY KEY,
+  "kind" TEXT NOT NULL DEFAULT 'application' CHECK ("kind" = 'application'),
+  "created_at" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
+  "name" TEXT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended')),
+  "managed_by" TEXT,
+  "alias" TEXT CHECK ("alias" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "tenant_id" BLOB,
+  "deleted_at" TEXT,
+  FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
+  FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE,
+  UNIQUE ("tenant_id", id)
+);
+CREATE UNIQUE INDEX "application_name_live" ON "application" ("name", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
+CREATE UNIQUE INDEX "application_alias_live" ON "application" ("alias", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
+CREATE UNIQUE INDEX "application_external_id_live" ON "application" ("external_id", COALESCE("tenant_id", x'00000000000000000000000000000000')) WHERE "deleted_at" IS NULL;
+CREATE INDEX "application_tenant_id_list" ON "application" ("tenant_id", id);
+
 CREATE TABLE "tenant_memberships" (
   id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))),
   "created_at" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
   "tenant_id" BLOB NOT NULL,
-  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('device', 'human', 'service')),
+  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('application', 'device', 'human', 'service', 'workload')),
   "principal_id" BLOB NOT NULL,
   "roles" TEXT NOT NULL DEFAULT '[]' CHECK (json_valid("roles")),
   "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'invited', 'suspended', 'left')),
@@ -137,4 +177,8 @@ SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS te
 UNION ALL
 SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "device" t
 UNION ALL
-SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "service_account" t;
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "service_account" t
+UNION ALL
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "workload" t
+UNION ALL
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "application" t;

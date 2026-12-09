@@ -10,7 +10,7 @@
         ],
         [
           "kind",
-          "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ('device', 'human', 'service'))"
+          "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ('application', 'device', 'human', 'service', 'workload'))"
         ]
       ],
       "constraints": [
@@ -128,7 +128,7 @@
         ],
         [
           "principal_kind",
-          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('device', 'human', 'service'))"
+          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('application', 'device', 'human', 'service', 'workload'))"
         ],
         [
           "principal_id",
@@ -374,6 +374,142 @@
       ]
     },
     {
+      "name": "workload",
+      "columns": [
+        [
+          "id",
+          "id UUID PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'workload' CHECK (\"kind\" = 'workload')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TIMESTAMPTZ NOT NULL DEFAULT now()"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "external_id",
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255)"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" UUID"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TIMESTAMPTZ"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": [
+        [
+          "workload_name_live",
+          "CREATE UNIQUE INDEX \"workload_name_live\" ON \"workload\" (\"name\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "workload_alias_live",
+          "CREATE UNIQUE INDEX \"workload_alias_live\" ON \"workload\" (\"alias\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "workload_external_id_live",
+          "CREATE UNIQUE INDEX \"workload_external_id_live\" ON \"workload\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "workload_tenant_id_list",
+          "CREATE INDEX \"workload_tenant_id_list\" ON \"workload\" (\"tenant_id\", id);"
+        ]
+      ]
+    },
+    {
+      "name": "application",
+      "columns": [
+        [
+          "id",
+          "id UUID PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'application' CHECK (\"kind\" = 'application')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TIMESTAMPTZ NOT NULL DEFAULT now()"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"
+        ],
+        [
+          "external_id",
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255)"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" UUID"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TIMESTAMPTZ"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": [
+        [
+          "application_name_live",
+          "CREATE UNIQUE INDEX \"application_name_live\" ON \"application\" (\"name\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "application_alias_live",
+          "CREATE UNIQUE INDEX \"application_alias_live\" ON \"application\" (\"alias\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "application_external_id_live",
+          "CREATE UNIQUE INDEX \"application_external_id_live\" ON \"application\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "application_tenant_id_list",
+          "CREATE INDEX \"application_tenant_id_list\" ON \"application\" (\"tenant_id\", id);"
+        ]
+      ]
+    },
+    {
       "name": "tenant_memberships",
       "columns": [
         [
@@ -390,7 +526,7 @@
         ],
         [
           "principal_kind",
-          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('device', 'human', 'service'))"
+          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('application', 'device', 'human', 'service', 'workload'))"
         ],
         [
           "principal_id",
@@ -812,7 +948,7 @@
     }
   ],
   "files": {
-    "0001_init.sql": "247c3c57a223519e"
+    "0001_init.sql": "cbeae7d85fe7a257"
   },
-  "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t;\n"
+  "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t;\n"
 }

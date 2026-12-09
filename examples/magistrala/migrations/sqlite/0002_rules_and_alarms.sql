@@ -23,7 +23,7 @@ CREATE TABLE "grants__neutron_new" (
   "tenant_id" BLOB NOT NULL,
   "grant" TEXT CHECK ("grant" IN ('alarm_handler', 'alarm_reader', 'channel_manager', 'channel_publisher', 'channel_subscriber', 'channel_viewer', 'device_manager', 'device_viewer', 'rule_editor', 'rule_viewer')),
   "role_id" BLOB,
-  "principal_kind" TEXT CHECK ("principal_kind" IN ('device', 'human', 'service')),
+  "principal_kind" TEXT CHECK ("principal_kind" IN ('application', 'device', 'human', 'service', 'workload')),
   "principal_id" BLOB,
   "resource_type" TEXT NOT NULL CHECK ("resource_type" IN ('Alarm', 'Channel', 'Device', 'Group', 'Rule', 'Workspace')),
   "resource_id" BLOB NOT NULL,

@@ -653,7 +653,16 @@ impl Resolver {
         }
         // Atom signs its callers in whether the project names them or not.
         if self.runtime == Runtime::Atom {
-            wanted.extend(["Human", "Device", "ServiceAccount"].map(String::from));
+            wanted.extend(
+                [
+                    "Human",
+                    "Device",
+                    "ServiceAccount",
+                    "Workload",
+                    "Application",
+                ]
+                .map(String::from),
+            );
         }
         for raw in self.project.values() {
             wanted.extend(referenced_models(&raw.table));

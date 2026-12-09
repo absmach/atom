@@ -6,7 +6,7 @@ DROP VIEW IF EXISTS "principal_info";
 
 CREATE TABLE "principals" (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  "kind" TEXT NOT NULL CHECK ("kind" IN ('device', 'human', 'service')),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('application', 'device', 'human', 'service', 'workload')),
   UNIQUE (id, "kind")
 );
 
@@ -44,7 +44,7 @@ CREATE TABLE "grants" (
   "tenant_id" UUID NOT NULL,
   "grant" TEXT CHECK ("grant" IN ('channel_manager', 'channel_publisher', 'channel_subscriber', 'channel_viewer', 'device_manager', 'device_viewer')),
   "role_id" UUID,
-  "principal_kind" TEXT CHECK ("principal_kind" IN ('device', 'human', 'service')),
+  "principal_kind" TEXT CHECK ("principal_kind" IN ('application', 'device', 'human', 'service', 'workload')),
   "principal_id" UUID,
   "resource_type" TEXT NOT NULL CHECK ("resource_type" IN ('Channel', 'Device', 'Group', 'Workspace')),
   "resource_id" UUID NOT NULL,
@@ -103,11 +103,51 @@ CREATE UNIQUE INDEX "service_account_alias_live" ON "service_account" ("alias", 
 CREATE UNIQUE INDEX "service_account_external_id_live" ON "service_account" ("external_id", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;
 CREATE INDEX "service_account_tenant_id_list" ON "service_account" ("tenant_id", id);
 
+CREATE TABLE "workload" (
+  id UUID PRIMARY KEY,
+  "kind" TEXT NOT NULL DEFAULT 'workload' CHECK ("kind" = 'workload'),
+  "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+  "name" TEXT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended')),
+  "managed_by" TEXT,
+  "alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "tenant_id" UUID,
+  "deleted_at" TIMESTAMPTZ,
+  FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
+  FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE,
+  UNIQUE ("tenant_id", id)
+);
+CREATE UNIQUE INDEX "workload_name_live" ON "workload" ("name", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;
+CREATE UNIQUE INDEX "workload_alias_live" ON "workload" ("alias", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;
+CREATE UNIQUE INDEX "workload_external_id_live" ON "workload" ("external_id", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;
+CREATE INDEX "workload_tenant_id_list" ON "workload" ("tenant_id", id);
+
+CREATE TABLE "application" (
+  id UUID PRIMARY KEY,
+  "kind" TEXT NOT NULL DEFAULT 'application' CHECK ("kind" = 'application'),
+  "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+  "name" TEXT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended')),
+  "managed_by" TEXT,
+  "alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  "external_id" TEXT CHECK (length("external_id") BETWEEN 1 AND 255),
+  "tenant_id" UUID,
+  "deleted_at" TIMESTAMPTZ,
+  FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
+  FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE,
+  UNIQUE ("tenant_id", id)
+);
+CREATE UNIQUE INDEX "application_name_live" ON "application" ("name", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;
+CREATE UNIQUE INDEX "application_alias_live" ON "application" ("alias", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;
+CREATE UNIQUE INDEX "application_external_id_live" ON "application" ("external_id", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;
+CREATE INDEX "application_tenant_id_list" ON "application" ("tenant_id", id);
+
 CREATE TABLE "tenant_memberships" (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
   "tenant_id" UUID NOT NULL,
-  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('device', 'human', 'service')),
+  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('application', 'device', 'human', 'service', 'workload')),
   "principal_id" UUID NOT NULL,
   "roles" TEXT[] NOT NULL DEFAULT '{}' CHECK ("roles" <@ ARRAY['admin', 'member', 'operator']::text[]),
   "status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'invited', 'suspended', 'left')),
@@ -198,4 +238,8 @@ SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS te
 UNION ALL
 SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "device" t
 UNION ALL
-SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "service_account" t;
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "service_account" t
+UNION ALL
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "workload" t
+UNION ALL
+SELECT t.id, t."kind", t."name", t."status", t."managed_by", t."tenant_id" AS tenant_id, t."created_at", t."deleted_at" FROM "application" t;

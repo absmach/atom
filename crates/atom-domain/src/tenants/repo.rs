@@ -1462,7 +1462,8 @@ mod tests {
         };
         let created = create_tenant(&pool, req, None).await.expect("create");
         assert_eq!(created.status, TenantStatus::Active);
-        assert_eq!(created.tags, vec!["pilot".to_string()]);
+        // Tenants keep no tags since they became the app's tenant model.
+        assert!(created.tags.is_empty());
         let fetched = get_tenant(&pool, created.id).await.expect("get");
         assert_eq!(fetched.id, created.id);
         cleanup(&pool, &[created.id]).await;
@@ -1655,7 +1656,7 @@ mod tests {
         .expect("update");
         assert_eq!(upd.name, "renamed");
         assert_eq!(upd.alias.as_deref(), Some("orig-alias"));
-        assert_eq!(upd.tags, vec!["x".to_string()]);
+        assert!(upd.tags.is_empty(), "tenants keep no tags");
         cleanup(&pool, &[t.id]).await;
     }
 
