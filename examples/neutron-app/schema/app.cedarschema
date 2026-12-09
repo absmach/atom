@@ -98,7 +98,7 @@ entity BookingStatus enum ["confirmed", "completed", "no_show"];
 // That the slot lies in working hours and overlaps no other booking or time
 // off is checked by the booking endpoint, under a lock on the business.
 @indexes("business, startsAt; marketplace, customer; service")
-entity Booking in [Marketplace] {
+entity Booking in [Marketplace, Business] {
   marketplace: Marketplace,
   business: Business,
   service: Service,

@@ -1,5 +1,7 @@
 // Rules of the marketplace, proved for every caller and record. "member" is
-// a guest: a visitor who left their contact info.
+// a guest: a visitor who left their contact info. A property marked
+// @without_grants is about the rules alone: an owner's staff grant widens it,
+// on purpose.
 
 // Businesses and services
 
@@ -54,19 +56,23 @@ when {
   resource.business.active && resource.service.active
 };
 
-@never("guests never move or change a booking")
+@never("guests never move or change a booking, without a grant")
+@without_grants
 @as("member")
 permit (principal, action == Action::"update", resource is Booking);
 
-@never("nobody but the guest and the owner sees a guest's email")
+@never("nobody but the guest and the owner sees a guest's email, without a grant")
+@without_grants
 permit (principal, action == Action::"read.contactEmail", resource is Booking)
 when { resource.customer != principal && resource.business.owner != principal };
 
-@never("nobody but the guest and the owner sees a guest's phone")
+@never("nobody but the guest and the owner sees a guest's phone, without a grant")
+@without_grants
 permit (principal, action == Action::"read.contactPhone", resource is Booking)
 when { resource.customer != principal && resource.business.owner != principal };
 
-@never("nobody but the guest and the owner sees who booked")
+@never("nobody but the guest and the owner sees who booked, without a grant")
+@without_grants
 permit (principal, action == Action::"read.customer", resource is Booking)
 when { resource.customer != principal && resource.business.owner != principal };
 

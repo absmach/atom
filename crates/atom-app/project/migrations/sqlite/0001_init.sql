@@ -22,6 +22,42 @@ CREATE TABLE "tenants" (
 );
 CREATE UNIQUE INDEX "tenants_alias_live" ON "tenants" ("alias") WHERE "deleted_at" IS NULL;
 
+CREATE TABLE "grant_roles" (
+  id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))),
+  "tenant_id" BLOB NOT NULL,
+  "name" TEXT NOT NULL,
+  FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE,
+  UNIQUE ("tenant_id", "name"),
+  UNIQUE ("tenant_id", id)
+);
+
+CREATE TABLE "grant_role_templates" (
+  id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))),
+  "role_id" BLOB NOT NULL,
+  "grant" TEXT NOT NULL CHECK ("grant" IN ('device_operator', 'device_viewer')),
+  FOREIGN KEY ("role_id") REFERENCES "grant_roles" (id) ON DELETE CASCADE,
+  UNIQUE ("role_id", id)
+);
+
+CREATE TABLE "grants" (
+  id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))),
+  "tenant_id" BLOB NOT NULL,
+  "grant" TEXT CHECK ("grant" IN ('device_operator', 'device_viewer')),
+  "role_id" BLOB,
+  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('device', 'human', 'service')),
+  "principal_id" BLOB NOT NULL,
+  "resource_type" TEXT NOT NULL CHECK ("resource_type" IN ('Device', 'Tenant')),
+  "resource_id" BLOB NOT NULL,
+  "expires_at" INTEGER,
+  FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE,
+  FOREIGN KEY ("tenant_id", "role_id") REFERENCES "grant_roles" ("tenant_id", id) ON DELETE CASCADE,
+  FOREIGN KEY ("principal_id", "principal_kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE,
+  UNIQUE ("tenant_id", id),
+  CHECK (("grant" IS NULL) <> ("role_id" IS NULL))
+);
+CREATE INDEX "grants_ix0" ON "grants" ("principal_id", "grant");
+CREATE INDEX "grants_ix1" ON "grants" ("resource_type", "resource_id");
+
 CREATE TABLE "human" (
   id BLOB PRIMARY KEY,
   "kind" TEXT NOT NULL DEFAULT 'human' CHECK ("kind" = 'human'),

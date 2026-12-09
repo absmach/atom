@@ -63,6 +63,109 @@
       ]
     },
     {
+      "name": "grant_roles",
+      "columns": [
+        [
+          "id",
+          "id UUID PRIMARY KEY DEFAULT gen_random_uuid()"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" UUID NOT NULL"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", \"name\")",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "grant_role_templates",
+      "columns": [
+        [
+          "id",
+          "id UUID PRIMARY KEY DEFAULT gen_random_uuid()"
+        ],
+        [
+          "role_id",
+          "\"role_id\" UUID NOT NULL"
+        ],
+        [
+          "grant",
+          "\"grant\" TEXT NOT NULL CHECK (\"grant\" IN ('staff'))"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"role_id\") REFERENCES \"grant_roles\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"role_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "grants",
+      "columns": [
+        [
+          "id",
+          "id UUID PRIMARY KEY DEFAULT gen_random_uuid()"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" UUID NOT NULL"
+        ],
+        [
+          "grant",
+          "\"grant\" TEXT CHECK (\"grant\" IN ('staff'))"
+        ],
+        [
+          "role_id",
+          "\"role_id\" UUID"
+        ],
+        [
+          "principal_kind",
+          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('device', 'human', 'service'))"
+        ],
+        [
+          "principal_id",
+          "\"principal_id\" UUID NOT NULL"
+        ],
+        [
+          "resource_type",
+          "\"resource_type\" TEXT NOT NULL CHECK (\"resource_type\" IN ('Booking', 'Business', 'Marketplace'))"
+        ],
+        [
+          "resource_id",
+          "\"resource_id\" UUID NOT NULL"
+        ],
+        [
+          "expires_at",
+          "\"expires_at\" BIGINT"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\", \"role_id\") REFERENCES \"grant_roles\" (\"tenant_id\", id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"principal_id\", \"principal_kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)",
+        "CHECK ((\"grant\" IS NULL) <> (\"role_id\" IS NULL))"
+      ],
+      "indexes": [
+        [
+          "grants_ix0",
+          "CREATE INDEX \"grants_ix0\" ON \"grants\" (\"principal_id\", \"grant\");"
+        ],
+        [
+          "grants_ix1",
+          "CREATE INDEX \"grants_ix1\" ON \"grants\" (\"resource_type\", \"resource_id\");"
+        ]
+      ]
+    },
+    {
       "name": "human",
       "columns": [
         [
@@ -697,7 +800,7 @@
     }
   ],
   "files": {
-    "0001_init.sql": "d8e756f0132e6767"
+    "0001_init.sql": "e8661268ae6fea44"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t;\n"
 }

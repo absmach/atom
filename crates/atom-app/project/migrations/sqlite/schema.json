@@ -63,6 +63,109 @@
       ]
     },
     {
+      "name": "grant_roles",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB NOT NULL"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", \"name\")",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "grant_role_templates",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "role_id",
+          "\"role_id\" BLOB NOT NULL"
+        ],
+        [
+          "grant",
+          "\"grant\" TEXT NOT NULL CHECK (\"grant\" IN ('device_operator', 'device_viewer'))"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"role_id\") REFERENCES \"grant_roles\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"role_id\", id)"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "grants",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB NOT NULL"
+        ],
+        [
+          "grant",
+          "\"grant\" TEXT CHECK (\"grant\" IN ('device_operator', 'device_viewer'))"
+        ],
+        [
+          "role_id",
+          "\"role_id\" BLOB"
+        ],
+        [
+          "principal_kind",
+          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('device', 'human', 'service'))"
+        ],
+        [
+          "principal_id",
+          "\"principal_id\" BLOB NOT NULL"
+        ],
+        [
+          "resource_type",
+          "\"resource_type\" TEXT NOT NULL CHECK (\"resource_type\" IN ('Device', 'Tenant'))"
+        ],
+        [
+          "resource_id",
+          "\"resource_id\" BLOB NOT NULL"
+        ],
+        [
+          "expires_at",
+          "\"expires_at\" INTEGER"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\", \"role_id\") REFERENCES \"grant_roles\" (\"tenant_id\", id) ON DELETE CASCADE",
+        "FOREIGN KEY (\"principal_id\", \"principal_kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)",
+        "CHECK ((\"grant\" IS NULL) <> (\"role_id\" IS NULL))"
+      ],
+      "indexes": [
+        [
+          "grants_ix0",
+          "CREATE INDEX \"grants_ix0\" ON \"grants\" (\"principal_id\", \"grant\");"
+        ],
+        [
+          "grants_ix1",
+          "CREATE INDEX \"grants_ix1\" ON \"grants\" (\"resource_type\", \"resource_id\");"
+        ]
+      ]
+    },
+    {
       "name": "human",
       "columns": [
         [
@@ -296,7 +399,7 @@
     }
   ],
   "files": {
-    "0001_init.sql": "b2005c125e72fc01"
+    "0001_init.sql": "dbcdf74bc7cfd27d"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t;\n"
 }

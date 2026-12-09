@@ -114,6 +114,24 @@ when {
 permit (principal, action == Action::"update", resource is Booking)
 when { principal in resource.marketplace.member && resource.business.owner == principal };
 
+// Staff: at runtime, the owner gives people (or a team) what they need to
+// work the business's bookings: who booked, how to reach them, and changing
+// them. A grant on the business covers all its bookings.
+@grant("staff")
+permit (
+  principal in ?principal,
+  action in [
+    Action::"read",
+    Action::"update",
+    Action::"read.customer",
+    Action::"read.contactName",
+    Action::"read.contactEmail",
+    Action::"read.contactPhone",
+    Action::"read.note"
+  ],
+  resource is Booking in ?resource
+);
+
 // Whose booking it is, for what, and when it was made never change.
 forbid (
   principal,
