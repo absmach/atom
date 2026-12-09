@@ -31,10 +31,8 @@ tenants:
   - id: 33333333-3333-3333-3333-333333333333
     name: factory
     alias: factory
-    tags: [demo, factory]
-    attributes:
-      region: eu
-      plan: gold
+    # Tenants keep no tags or attributes: an app declares fields on its tenant
+    # model instead.
     # status: active   # active | inactive | frozen (default active)
 
 # --- Entities (+ credentials) --------------------------------------------
