@@ -1485,7 +1485,11 @@ impl Resolver {
             external_id.length = Some((1, 255));
             // Opaque, but neither starting nor ending with white space.
             external_id.pattern = Some("(?s)^[^[:space:]](.*[^[:space:]])?$".into());
-            for f in [alias, external_id] {
+            // How many times the caller was written: Atom's optimistic
+            // concurrency compares it, and its triggers count each write.
+            let mut revision = implicit_field("revision", FieldType::Scalar { scalar: Scalar::Int }, false);
+            revision.default = Some(Lit::Int(1));
+            for f in [alias, external_id, revision] {
                 if !m.fields.contains_key(&f.name) {
                     m.fields.insert(f.name.clone(), f);
                 }
