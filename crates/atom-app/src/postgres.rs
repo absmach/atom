@@ -119,6 +119,14 @@ fn entities_writes(kinds: &[KindTable<'_>]) -> String {
             "DROP TRIGGER IF EXISTS principal_gone ON \"{table}\";\nCREATE TRIGGER principal_gone AFTER DELETE ON \"{table}\" FOR EACH ROW EXECUTE FUNCTION principal_gone();\n",
             table = k.table,
         ));
+        // A caller holding certificates its tenant's authority issued stays
+        // in that tenant.
+        if let Some(t) = k.tenant_column {
+            purge.push_str(&format!(
+                "DROP TRIGGER IF EXISTS issuer_bound_tenant ON \"{table}\";\nCREATE TRIGGER issuer_bound_tenant BEFORE UPDATE OF \"{t}\" ON \"{table}\" FOR EACH ROW EXECUTE FUNCTION prevent_issuer_bound_entity_tenant_change();\n",
+                table = k.table,
+            ));
+        }
     }
     format!(
         r#"CREATE OR REPLACE FUNCTION entities_insert() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -157,6 +165,19 @@ DROP TRIGGER IF EXISTS entities_delete ON entities;
 CREATE TRIGGER entities_insert INSTEAD OF INSERT ON entities FOR EACH ROW EXECUTE FUNCTION entities_insert();
 CREATE TRIGGER entities_update INSTEAD OF UPDATE ON entities FOR EACH ROW EXECUTE FUNCTION entities_update();
 CREATE TRIGGER entities_delete INSTEAD OF DELETE ON entities FOR EACH ROW EXECUTE FUNCTION entities_delete();
+CREATE OR REPLACE FUNCTION prevent_issuer_bound_entity_tenant_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       AND EXISTS (
+           SELECT 1 FROM credentials
+           WHERE entity_id = OLD.id AND kind = 'certificate' AND issuer_id IS NOT NULL
+       ) THEN
+        RAISE EXCEPTION 'entity tenant cannot change while issuer-bound certificates exist'
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 CREATE OR REPLACE FUNCTION principal_gone() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM principals WHERE id = OLD.id;
