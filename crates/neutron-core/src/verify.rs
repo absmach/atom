@@ -187,9 +187,17 @@ impl<'a> Verifier<'a> {
     pub fn builtins(&self) -> Vec<Finding> {
         let mut out = Vec::new();
         for m in self.models() {
-            let skip = |p: &str| m.skip.get(p).cloned();
+            // Skipped for the model, or for the field a check is about
+            // (`builtin.no_self_grant.Alarm.assignee.read`: `assignee`).
+            let skip = |q: &Query| {
+                let field = q.id.split('.').nth(3).unwrap_or_default();
+                m.skip
+                    .get(&q.property)
+                    .or_else(|| m.skip.get(&format!("{}.{field}", q.property)))
+                    .cloned()
+            };
             let push = |q: Query, out: &mut Vec<Finding>| {
-                if let Some(reason) = skip(&q.property) {
+                if let Some(reason) = skip(&q) {
                     out.push(Finding {
                         id: q.id,
                         group: "builtin".into(),

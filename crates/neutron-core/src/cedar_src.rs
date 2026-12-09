@@ -236,11 +236,6 @@ pub(crate) fn schema_table(
                     ),
                 }
             }
-            if !skip.is_empty() {
-                let mut v = Table::new();
-                v.insert("skip".into(), Value::Table(skip));
-                body.insert("verify".into(), Value::Table(v));
-            }
             let parents: Vec<&str> = e["memberOfTypes"]
                 .as_array()
                 .into_iter()
@@ -295,6 +290,13 @@ pub(crate) fn schema_table(
                     }
                     continue;
                 }
+                // `@skip_no_self_grant("why")` on an attribute skips that
+                // property for this field only.
+                for (k, v) in annotations(a) {
+                    if let Some(p) = k.strip_prefix("skip_") {
+                        skip.insert(format!("{p}.{aname}"), Value::String(v));
+                    }
+                }
                 match field(a, &enums) {
                     Ok(f) => {
                         fields.insert(aname.clone(), f);
@@ -310,6 +312,11 @@ pub(crate) fn schema_table(
             }
             if !fields.is_empty() {
                 body.insert("fields".into(), Value::Table(fields));
+            }
+            if !skip.is_empty() {
+                let mut v = Table::new();
+                v.insert("skip".into(), Value::Table(skip));
+                body.insert("verify".into(), Value::Table(v));
             }
             if builtin {
                 if body.is_empty() {
@@ -485,10 +492,12 @@ fn field(a: &J, enums: &[(&String, Vec<String>)]) -> Result<Value, FieldError> {
             "column" | "through" | "pattern" => {
                 t.insert(k.clone(), Value::String(v));
             }
+            // Read by the model: a built-in property skipped for this field.
+            k if k.starts_with("skip_") => {}
             other => return Err((
                 format!("unknown annotation `@{other}` on an attribute"),
                 Some(
-                    "attributes take @type, @length, @pattern, @default, @unique, @column, @through and @doc"
+                    "attributes take @type, @length, @pattern, @default, @unique, @column, @through, @skip_<property> and @doc"
                         .into(),
                 ),
             )),

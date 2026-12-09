@@ -27,7 +27,6 @@ entity AlarmStatus enum ["active", "cleared"];
 
 // An alarm a rule raised about a device's measurement on a channel.
 @indexes("workspace, createdAt; rule, createdAt; assignee; workspace, status")
-@skip_no_self_grant("operators assign alarms, to themselves too: assigning is how an operator takes one")
 entity Alarm in [Workspace, Rule] {
   workspace: Workspace,
   rule: Rule,
@@ -41,6 +40,7 @@ entity Alarm in [Workspace, Rule] {
   cause: String,
   @default("active") status: AlarmStatus,
   severity: Long,
+  @skip_no_self_grant("operators assign alarms, to themselves too: assigning is how an operator takes one")
   assignee?: Human,
   @type("timestamp") assignedAt?: Long,
   acknowledgedBy?: Human,
