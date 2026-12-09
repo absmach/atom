@@ -117,6 +117,7 @@ pub fn create_router(state: AppState) -> Router {
             get(crate::app::list_grants).post(crate::app::create_grant),
         )
         .route("/app/grants/:id", delete(crate::app::delete_grant))
+        .route("/app/holders", get(crate::app::holders))
         .route("/app/roles", post(crate::app::create_role))
         .route("/app/roles/:id", delete(crate::app::delete_role))
         // Auth

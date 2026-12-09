@@ -196,6 +196,50 @@ pub async fn list_grants(
 }
 
 #[derive(Deserialize)]
+pub struct HoldersQuery {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
+    action: String,
+    #[serde(default)]
+    after: Option<Uuid>,
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
+/// `GET /app/holders?model=…&id=…&action=…`: who may do the action on the
+/// record, a page at a time; `next` is the `after` of the next page.
+pub async fn holders(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Query(q): Query<HoldersQuery>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = q.tenant_id.or(auth.tenant_id);
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let r = RecordRef {
+        model: q.model,
+        id: q.id,
+    };
+    let items = app()?
+        .holders(
+            state.pool().as_postgres(),
+            who(&auth)?,
+            tenant,
+            &r,
+            &q.action,
+            q.after,
+            limit,
+        )
+        .await
+        .map_err(grant_error)?;
+    let next = (items.len() == limit as usize)
+        .then(|| items.last().map(|i| i["id"].clone()))
+        .flatten();
+    Ok(Json(json!({ "items": items, "next": next })))
+}
+
+#[derive(Deserialize)]
 pub struct TenantQuery {
     #[serde(default)]
     tenant_id: Option<Uuid>,

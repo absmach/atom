@@ -440,6 +440,45 @@ paths:
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
+  /app/holders:
+    get:
+      tags: [Apps]
+      operationId: appHolders
+      summary: Who may do an action on a record of the Neutron app
+      description: >
+        The tenant's active members whose rules allow `action` on the record,
+        by id, a page at a time (`limit`, default 100, at most 500; `next` is
+        the `after` of the next page). For whoever may update the record.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: tenant_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: model, in: query, required: true, schema: { type: string } }
+        - { name: id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: action, in: query, required: true, schema: { type: string } }
+        - { name: after, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        "200":
+          description: The members who may
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: { type: string }
+                        id: { type: string, format: uuid }
+                        name: { type: string, nullable: true }
+                  next: { type: string, format: uuid, nullable: true }
+        "400": { description: Unknown model or action, or no tenant }
+        "403": { description: The caller may not update the record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
   /app/grants/{id}:
     delete:
       tags: [Apps]

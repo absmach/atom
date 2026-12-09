@@ -335,6 +335,155 @@ pub fn check_target_plan(
     })
 }
 
+/// Who may do `target` on record `id` of `model`: the tenant's active
+/// members whose rules allow it, as rows of `kind` and `id`, by id, `limit`
+/// at most, after id `after`. Roles decide statically, so the runtime names
+/// the role sets its members hold (`role_sets`); each is planned once, the
+/// caller standing for each member who holds exactly it. A model outside the
+/// tenant has every caller for a candidate, and is refused.
+#[allow(clippy::too_many_arguments)]
+pub fn holders_plan(
+    schema: &Schema,
+    model: &str,
+    id: &Value,
+    target: &Target,
+    tenant: &Value,
+    role_sets: &[BTreeSet<String>],
+    after: Option<&Value>,
+    limit: u32,
+    now: i64,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let m = schema
+        .models
+        .get(model)
+        .ok_or_else(|| format!("unknown model `{model}`"))?;
+    if m.scope == crate::schema::Scope::Global {
+        return Err(format!(
+            "`{model}` is not inside the tenant: everyone is a candidate"
+        ));
+    }
+    let ms = schema
+        .models
+        .values()
+        .find(|x| x.membership)
+        .ok_or("the app has no memberships")?;
+    let col = |name: &str| {
+        ms.fields
+            .get(name)
+            .map(|f| sql::ident(&f.column))
+            .ok_or_else(|| format!("memberships have no `{name}`"))
+    };
+    let principal = &ms
+        .fields
+        .get("principal")
+        .ok_or("memberships have no `principal`")?
+        .column;
+    let (pid, pkind) = (
+        sql::ident(principal),
+        sql::ident(&sql::kind_column(principal)),
+    );
+    let (roles_col, status) = (col("roles")?, col("status")?);
+    let tenant_col = match &ms.scope {
+        crate::schema::Scope::Tenant { field } => sql::ident(&ms.fields[field].column),
+        _ => return Err("memberships are not inside the tenant".into()),
+    };
+    let mut parts = Vec::new();
+    for set in role_sets {
+        let roles = schema.role_closure(&set.iter().cloned().collect::<Vec<_>>());
+        let filter = sql::filter(schema, model, target, Some(&roles), d)
+            .replace(":caller_kind", &format!("w.{pkind}"))
+            .replace(":caller", &format!("w.{pid}"));
+        let names = set
+            .iter()
+            .map(|r| sql::text(r))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let exactly = match d {
+            Dialect::Postgres => format!("w.{roles_col} @> ARRAY[{names}]::text[] AND w.{roles_col} <@ ARRAY[{names}]::text[]"),
+            Dialect::Sqlite => format!(
+                "NOT EXISTS (SELECT 1 FROM json_each(w.{roles_col}) r WHERE r.value NOT IN ({names})) AND (SELECT count(DISTINCT r.value) FROM json_each(w.{roles_col}) r) = {}",
+                set.len()
+            ),
+        };
+        let exactly = if set.is_empty() && d == Dialect::Sqlite {
+            format!("NOT EXISTS (SELECT 1 FROM json_each(w.{roles_col}))")
+        } else {
+            exactly
+        };
+        parts.push(format!(
+            "SELECT w.{pkind} AS kind, w.{pid} AS id FROM {} w WHERE w.{tenant_col} = :tenant AND w.{status} = 'active' AND {exactly} AND EXISTS (SELECT 1 FROM {} t WHERE t.id = :record AND ({filter}))",
+            sql::ident(&ms.table),
+            sql::ident(&m.table)
+        ));
+    }
+    if parts.is_empty() {
+        parts.push(format!(
+            "SELECT w.{pkind} AS kind, w.{pid} AS id FROM {} w WHERE 1 = 0",
+            sql::ident(&ms.table)
+        ));
+    }
+    let after_cond = if after.is_some() {
+        " WHERE h.id > :after_id"
+    } else {
+        ""
+    };
+    let text = format!(
+        "SELECT h.kind, h.id FROM ({}) h{after_cond} ORDER BY h.id LIMIT {limit}",
+        parts.join(" UNION ")
+    );
+    let (sql, binds) = bind(&text, d, |name| {
+        let (source, value, ty) = match name {
+            "tenant" => (Source::Tenant, Some(tenant.clone()), ColumnType::Id),
+            "now" => (
+                Source::Now,
+                Some(Value::Int(now)),
+                ColumnType::Scalar {
+                    scalar: Scalar::Timestamp,
+                },
+            ),
+            "record" => (
+                Source::Query {
+                    name: "record".into(),
+                },
+                Some(id.clone()),
+                ColumnType::Id,
+            ),
+            "after_id" => (
+                Source::Query {
+                    name: "after_id".into(),
+                },
+                after.cloned(),
+                ColumnType::Id,
+            ),
+            other => return Err(missing(other)),
+        };
+        Ok(Bind { source, value, ty })
+    })?;
+    let columns = vec![
+        PlanColumn {
+            name: "kind".into(),
+            model: ms.name.clone(),
+            field: "principal".into(),
+            ty: ColumnType::PrincipalKind,
+            masked: false,
+        },
+        PlanColumn {
+            name: "id".into(),
+            model: ms.name.clone(),
+            field: "principal".into(),
+            ty: ColumnType::Id,
+            masked: false,
+        },
+    ];
+    Ok(Plan {
+        dialect: d,
+        sql,
+        binds,
+        columns,
+    })
+}
+
 /// Why a decision comes out as it does: the tenant guard, and each policy
 /// that allows or denies the target, each as a plan returning one row when it
 /// holds on the record. The decision is the guard, some allow, and no deny.

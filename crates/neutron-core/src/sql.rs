@@ -89,7 +89,7 @@ pub fn ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
-fn text(s: &str) -> String {
+pub(crate) fn text(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 

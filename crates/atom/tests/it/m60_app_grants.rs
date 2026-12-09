@@ -507,6 +507,46 @@ async fn admins_grant_access_at_runtime() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // Who may read or update a device: exactly those whose own check passes.
+    // Only whoever manages access to it may ask; a page at a time.
+    let holders = |token: &str, action: &str, extra: &str| {
+        let path =
+            format!("/app/holders?tenant_id={acme}&model=Device&id={d1}&action={action}{extra}");
+        let token = token.to_string();
+        let w = &w;
+        async move { w.send(Method::GET, &path, &token, None).await }
+    };
+    for action in ["read", "update"] {
+        let (status, body) = holders(&ada_t, action, "").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let mut got: Vec<String> = body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_string())
+            .collect();
+        got.sort();
+        let mut want = Vec::new();
+        for (id, token) in [(ada, &ada_t), (bob, &bob_t), (carol, &carol_t)] {
+            if may(token.clone(), action).await {
+                want.push(id.to_string());
+            }
+        }
+        want.sort();
+        assert_eq!(got, want, "{action}");
+        assert!(body["items"][0]["name"].is_string(), "{body}");
+    }
+    assert_eq!(holders(&bob_t, "read", "").await.0, StatusCode::FORBIDDEN);
+    let (_, all) = holders(&ada_t, "read", "").await;
+    let all = all["items"].as_array().unwrap().clone();
+    assert!(all.len() >= 2, "{all:?}");
+    let (_, first) = holders(&ada_t, "read", "&limit=1").await;
+    assert_eq!(first["items"].as_array().unwrap(), &all[..1]);
+    let after = first["next"].as_str().expect("next").to_string();
+    let (_, rest) = holders(&ada_t, "read", &format!("&after={after}")).await;
+    assert_eq!(rest["items"].as_array().unwrap(), &all[1..]);
+    assert!(rest["next"].is_null());
+
     // A scoped token does only what its ceiling names: Ada's token that reads
     // devices lists what she does, and changes nothing; a token for another
     // tenant, or for one record, reads nothing of Acme's.

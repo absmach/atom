@@ -156,6 +156,81 @@ impl App {
         Ok(rows)
     }
 
+    /// Who may do `action` on a record: the tenant's members whose rules
+    /// allow it, by id, `limit` at most, after `after`; for whoever may
+    /// update the record. Each is `{kind, id, name}`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn holders(
+        &self,
+        pool: &PgPool,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        r: &RecordRef,
+        action: &str,
+        after: Option<Uuid>,
+        limit: u32,
+    ) -> Result<Vec<serde_json::Value>, GrantError> {
+        let caller: crate::Who = caller.into();
+        let tenant = tenant.ok_or(GrantError::NoTenant)?;
+        let target = self.target(&r.model, action)?;
+        self.manages(pool, caller, tenant, r).await?;
+        let memberships = self
+            .schema()
+            .models
+            .values()
+            .find(|m| m.membership)
+            .map(|m| neutron_core::sql::ident(&m.table))
+            .ok_or_else(|| GrantError::Invalid("the app has no memberships".into()))?;
+        let sets: Vec<Vec<String>> = sqlx::query_scalar(&format!(
+            "SELECT DISTINCT roles FROM {memberships} WHERE tenant_id = $1 AND status = 'active'"
+        ))
+        .bind(tenant)
+        .fetch_all(pool)
+        .await?;
+        let sets: Vec<std::collections::BTreeSet<String>> = sets
+            .into_iter()
+            .map(|s| s.into_iter().collect())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let text = |u: Uuid| neutron_core::list::Value::Text(u.to_string());
+        let plan = neutron_core::contract::holders_plan(
+            self.schema(),
+            &r.model,
+            &text(r.id),
+            &target,
+            &text(tenant),
+            &sets,
+            after.map(text).as_ref(),
+            limit,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64),
+            neutron_core::sql::Dialect::Postgres,
+        )
+        .map_err(ListError::Plan)?;
+        let rows = crate::postgres::run(pool, &plan).await?;
+        let ids: Vec<Uuid> = rows
+            .iter()
+            .filter_map(|r| r.get("id")?.as_str()?.parse().ok())
+            .collect();
+        let names: std::collections::HashMap<Uuid, String> =
+            sqlx::query_as("SELECT id, name FROM principal_info WHERE id = ANY($1)")
+                .bind(&ids)
+                .fetch_all(pool)
+                .await?
+                .into_iter()
+                .collect();
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let id = r.get("id").and_then(|v| v.as_str()).unwrap_or_default();
+                let name = id.parse().ok().and_then(|u: Uuid| names.get(&u).cloned());
+                serde_json::json!({ "kind": r.get("kind"), "id": id, "name": name })
+            })
+            .collect())
+    }
+
     /// Take a grant back, for whoever may update what it points at.
     pub async fn revoke(
         &self,
