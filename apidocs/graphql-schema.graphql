@@ -997,6 +997,16 @@ type MutationRoot {
 	authzCheck(input: AuthzCheckInput!): AuthzResponse!
 	authzExplain(input: AuthzCheckInput!): AuthzExplainResponse!
 	authzBulkCheck(input: [AuthzCheckInput!]!): [AuthzResponse!]!
+	"""
+	Give `principalId` the platform role `role`. True when it did not
+	hold it already.
+	"""
+	grantPlatformRole(principalId: ID!, role: String!): Boolean!
+	"""
+	Take the platform role `role` from `principalId`. True when it held
+	it. One the bootstrap file provisions changes only there.
+	"""
+	revokePlatformRole(principalId: ID!, role: String!): Boolean!
 	rotateSigningKeys: Boolean!
 }
 
@@ -1077,6 +1087,19 @@ type PermissionBlock {
 type PermissionBlockList {
 	items: [PermissionBlock!]!
 	total: Int!
+}
+
+"""
+A caller holding a platform role.
+"""
+type PlatformRole {
+	principalId: ID!
+	role: String!
+	"""
+	`"config"` when the bootstrap file provisions it: it changes there.
+	"""
+	managedBy: String
+	createdAt: String!
 }
 
 type Profile {
@@ -1199,6 +1222,10 @@ type QueryRoot {
 	entityAuditLogs(entityId: ID!): AuditLogList!
 	orphanPolicies(limit: Int, offset: Int): [OrphanPolicy!]!
 	expiringCredentials(days: Int, entityId: ID, kind: CredentialKind, limit: Int, offset: Int): [Credential!]!
+	"""
+	The platform roles held, by one caller when `principalId` is given.
+	"""
+	platformRoles(principalId: ID): [PlatformRole!]!
 	systemStatus: SystemStatus!
 	signingKeys: [SigningKey!]!
 }

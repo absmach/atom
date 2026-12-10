@@ -14,6 +14,7 @@ pub mod guardrails;
 pub mod identity;
 pub mod managed_by;
 pub mod object_changes;
+pub mod platform_roles;
 pub mod protected_objects;
 pub mod purge;
 pub mod tenants;

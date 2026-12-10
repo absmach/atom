@@ -397,6 +397,25 @@
       ],
       "type": "object"
     },
+    "BootstrapPlatformRole": {
+      "additionalProperties": false,
+      "description": "A role a caller holds outside any tenant.",
+      "properties": {
+        "principal_id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "role": {
+          "description": "Lowercase letters, digits, `_` and `-`, starting with a letter.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal_id",
+        "role"
+      ],
+      "type": "object"
+    },
     "BootstrapResource": {
       "additionalProperties": false,
       "description": "A protected resource object (e.g. a `channel`). `kind` is a free-form label.",
@@ -786,6 +805,13 @@
     "permission_blocks": {
       "items": {
         "$ref": "#/$defs/BootstrapPermissionBlock"
+      },
+      "type": "array"
+    },
+    "platform_roles": {
+      "description": "Roles callers hold outside any tenant (`atom-admin`), which the app's\nrules name as `context.platform_roles`.",
+      "items": {
+        "$ref": "#/$defs/BootstrapPlatformRole"
       },
       "type": "array"
     },

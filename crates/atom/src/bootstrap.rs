@@ -101,6 +101,10 @@ pub struct BootstrapConfig {
     pub tenants: Vec<BootstrapTenant>,
     #[serde(default)]
     pub entities: Vec<BootstrapEntity>,
+    /// Roles callers hold outside any tenant (`atom-admin`), which the app's
+    /// rules name as `context.platform_roles`.
+    #[serde(default)]
+    pub platform_roles: Vec<BootstrapPlatformRole>,
     #[serde(default)]
     pub resources: Vec<BootstrapResource>,
     #[serde(default)]
@@ -474,6 +478,15 @@ pub struct BootstrapRole {
 pub struct BootstrapSubject {
     pub kind: SubjectKind,
     pub id: Uuid,
+}
+
+/// A role a caller holds outside any tenant.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapPlatformRole {
+    pub principal_id: Uuid,
+    /// Lowercase letters, digits, `_` and `-`, starting with a letter.
+    pub role: String,
 }
 
 /// Grants a role to a subject.
@@ -885,6 +898,21 @@ pub async fn apply_with_cache(
     result
 }
 
+/// The platform role, held by its caller and provisioned by the bootstrap
+/// file: one already held is claimed for the file.
+async fn ensure_platform_role(tx: &mut DbTransaction<'_>, role: &BootstrapPlatformRole) -> Result<()> {
+    if !crate::platform_roles::valid_role(&role.role) {
+        bail!(
+            "bootstrap platform role {:?} is not lowercase letters, digits, `_` and `-`",
+            role.role
+        );
+    }
+    if !crate::platform_roles::grant_in_tx(tx, role.principal_id, &role.role, Some(MANAGED_BY_CONFIG)).await? {
+        crate::platform_roles::claim_in_tx(tx, role.principal_id, &role.role, MANAGED_BY_CONFIG).await?;
+    }
+    Ok(())
+}
+
 async fn apply_in_tx(
     tx: &mut DbTransaction<'_>,
     signing_keys: &SigningKeyConfig,
@@ -898,6 +926,9 @@ async fn apply_in_tx(
         for cred in &entity.credentials {
             ensure_credential(tx, signing_keys, entity, cred).await?;
         }
+    }
+    for role in &cfg.platform_roles {
+        ensure_platform_role(tx, role).await?;
     }
     for resource in &cfg.resources {
         ensure_resource(tx, resource).await?;

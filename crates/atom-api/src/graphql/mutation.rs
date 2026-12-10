@@ -15,6 +15,7 @@ pub struct MutationRoot(
     super::pki_authorities::AuthorityMutation,
     super::policies::PolicyMutation,
     super::authz::AuthzMutation,
+    super::platform::PlatformMutation,
     super::operations::OperationsMutation,
 );
 

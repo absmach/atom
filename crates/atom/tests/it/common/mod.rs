@@ -101,11 +101,9 @@ pub async fn make_tenant_admin(pool: &Database, subject: uuid::Uuid, tenant: uui
 /// tenant: it runs the platform and reaches every tenant and caller.
 pub async fn make_platform_admin(pool: &Database, subject: uuid::Uuid) {
     db::query_shared(
-        "INSERT INTO role_assignments (tenant_id, subject_kind, subject_id, role_id)
-         VALUES (NULL, 'entity', $1, $2)",
+        "INSERT INTO platform_roles (principal_id, role) VALUES ($1, 'atom-admin') ON CONFLICT DO NOTHING",
     )
     .bind(subject)
-    .bind(admin_role_id())
     .execute(pool)
     .await
     .expect("make a platform admin");

@@ -154,8 +154,7 @@ pub(crate) async fn entities(
 }
 
 /// The caller's kind; in `tenant` whether they are an active member and the
-/// roles they hold there; and which of `platform` they hold, assigned outside
-/// any tenant to them or to an active group they are in. As on PostgreSQL
+/// roles they hold there; and which of `platform` they hold. As on PostgreSQL
 /// (`postgres::caller`), one round trip.
 async fn caller(
     pool: &SqlitePool,
@@ -167,22 +166,8 @@ async fn caller(
         r#"SELECT p.kind,
                   COALESCE(m.status = 'active', 0),
                   COALESCE(m.roles, '[]'),
-                  (WITH RECURSIVE held(id) AS (
-                       SELECT gm.group_id FROM group_members gm
-                       JOIN groups g ON g.id = gm.group_id AND g.status = 'active' AND g.deleted_at IS NULL
-                       WHERE gm.entity_id = p.id
-                       UNION
-                       SELECT gh.parent_id FROM group_hierarchy gh
-                       JOIN held ON held.id = gh.child_id
-                       JOIN groups g ON g.id = gh.parent_id AND g.status = 'active' AND g.deleted_at IS NULL
-                   )
-                   SELECT json_group_array(DISTINCT r.name)
-                   FROM role_assignments ra
-                   JOIN roles r ON r.id = ra.role_id AND r.deleted_at IS NULL
-                   WHERE ra.tenant_id IS NULL
-                     AND r.name IN (SELECT value FROM json_each(?3))
-                     AND ((ra.subject_kind = 'entity' AND ra.subject_id = p.id)
-                          OR (ra.subject_kind = 'group' AND ra.subject_id IN (SELECT id FROM held))))
+                  (SELECT json_group_array(pr.role) FROM platform_roles pr
+                   WHERE pr.principal_id = p.id AND pr.role IN (SELECT value FROM json_each(?3)))
            FROM principals p
            LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = ?2
            WHERE p.id = ?1"#,

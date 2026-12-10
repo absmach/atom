@@ -11,6 +11,7 @@ pub mod groups;
 pub mod mutation;
 pub mod object_changes;
 pub mod operations;
+pub mod platform;
 pub mod pki_authorities;
 pub mod policies;
 pub mod profiles;

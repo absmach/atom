@@ -102,6 +102,8 @@
     {"name":"pki.authority.retirement_completion_replayed","targetKinds":["pki_authority"],"outcomeProfile":"allow_only","publicationProfile":"replay_audit_only"},
     {"name":"pki.authority.retirement_start_replayed","targetKinds":["pki_authority"],"outcomeProfile":"allow_only","publicationProfile":"replay_audit_only"},
     {"name":"pki.authority.retiring","targetKinds":["pki_authority"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"platform_role.grant","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"platform_role.revoke","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"profile.create","targetKinds":["profile"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"profile.update","targetKinds":["profile"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"profile_version.create","targetKinds":["profile_version"],"outcomeProfile":"operation","publicationProfile":"mutation"},

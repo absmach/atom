@@ -16,5 +16,6 @@ pub struct QueryRoot(
     super::authz::AuthzQuery,
     super::policies::PolicyQuery,
     super::admin::AdminQuery,
+    super::platform::PlatformQuery,
     super::operations::OperationsQuery,
 );
