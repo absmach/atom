@@ -53,26 +53,48 @@ pub async fn grant_in_tx(
     let sql = "INSERT INTO platform_roles (principal_id, role, managed_by) VALUES ($1, $2, $3)
                ON CONFLICT (principal_id, role) DO NOTHING";
     match tx {
-        DbTransaction::Postgres(pg) => {
-            sqlx::query(sql).bind(principal).bind(role).bind(managed_by).execute(&mut **pg).await
-                .map(|r| r.rows_affected() == 1)
-        }
-        DbTransaction::Sqlite(lite) => {
-            sqlx::query(sql).bind(principal).bind(role).bind(managed_by).execute(&mut **lite).await
-                .map(|r| r.rows_affected() == 1)
-        }
+        DbTransaction::Postgres(pg) => sqlx::query(sql)
+            .bind(principal)
+            .bind(role)
+            .bind(managed_by)
+            .execute(&mut **pg)
+            .await
+            .map(|r| r.rows_affected() == 1),
+        DbTransaction::Sqlite(lite) => sqlx::query(sql)
+            .bind(principal)
+            .bind(role)
+            .bind(managed_by)
+            .execute(&mut **lite)
+            .await
+            .map(|r| r.rows_affected() == 1),
     }
     .map_err(db_err)
 }
 
 /// Revoke `role` from `principal`; `false` when it did not hold it. One the
 /// bootstrap file provisions is refused.
-pub async fn revoke_in_tx(tx: &mut DbTransaction<'_>, principal: Uuid, role: &str) -> Result<bool, AppError> {
+pub async fn revoke_in_tx(
+    tx: &mut DbTransaction<'_>,
+    principal: Uuid,
+    role: &str,
+) -> Result<bool, AppError> {
     let managed: Option<Option<String>> = {
         let sql = "SELECT managed_by FROM platform_roles WHERE principal_id = $1 AND role = $2";
         match tx {
-            DbTransaction::Postgres(pg) => sqlx::query_scalar(sql).bind(principal).bind(role).fetch_optional(&mut **pg).await,
-            DbTransaction::Sqlite(lite) => sqlx::query_scalar(sql).bind(principal).bind(role).fetch_optional(&mut **lite).await,
+            DbTransaction::Postgres(pg) => {
+                sqlx::query_scalar(sql)
+                    .bind(principal)
+                    .bind(role)
+                    .fetch_optional(&mut **pg)
+                    .await
+            }
+            DbTransaction::Sqlite(lite) => {
+                sqlx::query_scalar(sql)
+                    .bind(principal)
+                    .bind(role)
+                    .fetch_optional(&mut **lite)
+                    .await
+            }
         }
         .map_err(db_err)?
     };
@@ -87,8 +109,18 @@ pub async fn revoke_in_tx(tx: &mut DbTransaction<'_>, principal: Uuid, role: &st
     }
     let sql = "DELETE FROM platform_roles WHERE principal_id = $1 AND role = $2";
     match tx {
-        DbTransaction::Postgres(pg) => sqlx::query(sql).bind(principal).bind(role).execute(&mut **pg).await.map(|_| ()),
-        DbTransaction::Sqlite(lite) => sqlx::query(sql).bind(principal).bind(role).execute(&mut **lite).await.map(|_| ()),
+        DbTransaction::Postgres(pg) => sqlx::query(sql)
+            .bind(principal)
+            .bind(role)
+            .execute(&mut **pg)
+            .await
+            .map(|_| ()),
+        DbTransaction::Sqlite(lite) => sqlx::query(sql)
+            .bind(principal)
+            .bind(role)
+            .execute(&mut **lite)
+            .await
+            .map(|_| ()),
     }
     .map_err(db_err)?;
     Ok(true)
@@ -104,8 +136,20 @@ pub async fn claim_in_tx(
 ) -> Result<(), AppError> {
     let sql = "UPDATE platform_roles SET managed_by = $3 WHERE principal_id = $1 AND role = $2";
     match tx {
-        DbTransaction::Postgres(pg) => sqlx::query(sql).bind(principal).bind(role).bind(managed_by).execute(&mut **pg).await.map(|_| ()),
-        DbTransaction::Sqlite(lite) => sqlx::query(sql).bind(principal).bind(role).bind(managed_by).execute(&mut **lite).await.map(|_| ()),
+        DbTransaction::Postgres(pg) => sqlx::query(sql)
+            .bind(principal)
+            .bind(role)
+            .bind(managed_by)
+            .execute(&mut **pg)
+            .await
+            .map(|_| ()),
+        DbTransaction::Sqlite(lite) => sqlx::query(sql)
+            .bind(principal)
+            .bind(role)
+            .bind(managed_by)
+            .execute(&mut **lite)
+            .await
+            .map(|_| ()),
     }
     .map_err(db_err)
 }

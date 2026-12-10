@@ -198,7 +198,12 @@ pub async fn require_endpoint(
     let sql = "SELECT tenant_id FROM api_endpoints WHERE id = $1";
     let found: Option<Option<Uuid>> = match pool {
         Database::Postgres(p) => sqlx::query_scalar(sql).bind(id).fetch_optional(p).await,
-        Database::Sqlite(l) => sqlx::query_scalar(sql).bind(id).fetch_optional(&l.pool).await,
+        Database::Sqlite(l) => {
+            sqlx::query_scalar(sql)
+                .bind(id)
+                .fetch_optional(&l.pool)
+                .await
+        }
     }
     .map_err(|e| AppError::Internal(e.into()))?;
     let check = match (found, call) {
@@ -216,11 +221,18 @@ pub async fn require_endpoint(
 /// Proton alone decides `check`, whatever `ATOM_DECISIONS` says: for what
 /// Atom's engine has no counterpart of (files). Forbidden where the app has
 /// no rule for it.
-pub async fn require_app(pool: &Database, auth: &AuthContext, check: Check<'_>) -> Result<(), AppError> {
+pub async fn require_app(
+    pool: &Database,
+    auth: &AuthContext,
+    check: Check<'_>,
+) -> Result<(), AppError> {
     match answer(pool, auth, &check).await {
         Ok(Some(true)) => Ok(()),
         Ok(_) => Err(AppError::Forbidden),
-        Err(e) => Err(AppError::Internal(anyhow::anyhow!("Proton on {}: {e}", check.kind))),
+        Err(e) => Err(AppError::Internal(anyhow::anyhow!(
+            "Proton on {}: {e}",
+            check.kind
+        ))),
     }
 }
 
@@ -312,14 +324,22 @@ pub async fn gate_any(
 /// Proton's answer to `check`: `None` where the app has no rule for it, as an
 /// app of the deployment's own may not. Lifecycle stays Atom's: an inactive
 /// caller, or tenant, is allowed nothing.
-async fn answer(pool: &Database, auth: &AuthContext, check: &Check<'_>) -> Result<Option<bool>, String> {
+async fn answer(
+    pool: &Database,
+    auth: &AuthContext,
+    check: &Check<'_>,
+) -> Result<Option<bool>, String> {
     let app = atom_app::atom_project().map_err(|e| e.to_string())?;
     if app.target(check.model, check.action).is_err() {
         return Ok(None);
     }
-    let active = crate::auth::actor_is_active(pool, check.subject).await.map_err(|e| e.to_string())?
+    let active = crate::auth::actor_is_active(pool, check.subject)
+        .await
+        .map_err(|e| e.to_string())?
         && match (check.model, check.tenant) {
-            ("Tenant", Some(t)) => crate::auth::tenant_is_active(pool, t).await.map_err(|e| e.to_string())?,
+            ("Tenant", Some(t)) => crate::auth::tenant_is_active(pool, t)
+                .await
+                .map_err(|e| e.to_string())?,
             _ => true,
         };
     if !active {
@@ -339,14 +359,7 @@ async fn answer(pool: &Database, auth: &AuthContext, check: &Check<'_>) -> Resul
         token,
     };
     match app
-        .check(
-            pool,
-            who,
-            check.tenant,
-            check.model,
-            check.id,
-            check.action,
-        )
+        .check(pool, who, check.tenant, check.model, check.id, check.action)
         .await
     {
         Ok(allowed) => Ok(Some(allowed)),

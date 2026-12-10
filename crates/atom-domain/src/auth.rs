@@ -1358,15 +1358,28 @@ pub async fn require_policy_read(
 }
 
 pub async fn require_explain_access(pool: &Database, auth: &AuthContext) -> Result<(), AppError> {
-    crate::authz::proton::require(pool, auth, &[("policy.manage", Scope::Platform),
-            ("manage", Scope::Platform),], crate::authz::proton::Check::platform(auth, "manage_platform"))
+    crate::authz::proton::require(
+        pool,
+        auth,
+        &[
+            ("policy.manage", Scope::Platform),
+            ("manage", Scope::Platform),
+        ],
+        crate::authz::proton::Check::platform(auth, "manage_platform"),
+    )
     .await
 }
 
 /// Convenience for the common platform-`manage` check used by the existing
 /// `RequireManage` extractor and admin hygiene endpoints.
 pub async fn has_global_manage(pool: &Database, auth: &AuthContext) -> Result<bool, AppError> {
-    crate::authz::proton::allows(pool, auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(auth, "manage_platform")).await
+    crate::authz::proton::allows(
+        pool,
+        auth,
+        &[("manage", Scope::Platform)],
+        crate::authz::proton::Check::platform(auth, "manage_platform"),
+    )
+    .await
 }
 
 /// Imperative gate: returns `Forbidden` if the entity does not hold the

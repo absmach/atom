@@ -72,10 +72,7 @@ pub(super) async fn insert(
         .ok_or_else(|| AppError::Internal(anyhow::anyhow!("inserted file row vanished")))
 }
 
-pub(super) async fn get(
-    pool: &SqlitePool,
-    id: Uuid,
-) -> Result<Option<FileObject>, AppError> {
+pub(super) async fn get(pool: &SqlitePool, id: Uuid) -> Result<Option<FileObject>, AppError> {
     sqlx::query_as::<_, FileObject>(&format!(
         "SELECT {COLUMNS} FROM file_objects f
          LEFT JOIN tenants t ON t.id = f.tenant_id

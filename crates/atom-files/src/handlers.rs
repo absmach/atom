@@ -137,10 +137,7 @@ async fn upload(
         body_stream(body),
     )
     .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(FileResponse::new(&state, file)),
-    ))
+    Ok((StatusCode::CREATED, Json(FileResponse::new(&state, file))))
 }
 
 async fn replace(

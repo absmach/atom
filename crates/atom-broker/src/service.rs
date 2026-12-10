@@ -330,10 +330,16 @@ impl BrokerAuth {
                     let sql = "SELECT id FROM tenants WHERE alias = $1 AND deleted_at IS NULL";
                     let id: Option<Uuid> = match pool {
                         atom_core::db::Database::Postgres(p) => {
-                            sqlx::query_scalar(sql).bind(segment).fetch_optional(p).await
+                            sqlx::query_scalar(sql)
+                                .bind(segment)
+                                .fetch_optional(p)
+                                .await
                         }
                         atom_core::db::Database::Sqlite(l) => {
-                            sqlx::query_scalar(sql).bind(segment).fetch_optional(&l.pool).await
+                            sqlx::query_scalar(sql)
+                                .bind(segment)
+                                .fetch_optional(&l.pool)
+                                .await
                         }
                     }
                     .map_err(|e| failed(e.to_string()))?;
@@ -374,15 +380,7 @@ impl BrokerAuth {
         ]
         .into();
         let allowed = match app
-            .check_in_context(
-                pool,
-                who,
-                record_tenant,
-                &model.model,
-                id,
-                action,
-                context,
-            )
+            .check_in_context(pool, who, record_tenant, &model.model, id, action, context)
             .await
         {
             Ok(allowed) => allowed,

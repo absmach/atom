@@ -462,11 +462,7 @@ pub async fn open(
     let store = state.storage.for_tenant(file.tenant_id).await?;
     let key = BlobKey::parse(file.storage_key.clone())?;
     let (_, body) = store.get(&key, range.clone()).await?;
-    Ok(Download {
-        file,
-        range,
-        body,
-    })
+    Ok(Download { file, range, body })
 }
 
 /// A download link for file `id` that works without a session until it

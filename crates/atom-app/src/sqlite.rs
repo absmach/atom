@@ -178,7 +178,8 @@ async fn caller(
     .fetch_optional(pool)
     .await?;
     let strings = |s: &str| serde_json::from_str::<Vec<String>>(s).unwrap_or_default();
-    Ok(row.map(|(kind, member, roles, platform)| (kind, member, strings(&roles), strings(&platform))))
+    Ok(row
+        .map(|(kind, member, roles, platform)| (kind, member, strings(&roles), strings(&platform))))
 }
 
 /// The limits of a scoped token's ceiling, one row per action.
@@ -320,9 +321,9 @@ pub(crate) async fn run(
                 } => row.try_get::<Option<bool>, _>(i)?.map_or(J::Null, J::Bool),
                 ColumnType::Scalar {
                     scalar: Scalar::Json,
-                } => row
-                    .try_get::<Option<String>, _>(i)?
-                    .map_or(J::Null, |s| serde_json::from_str(&s).unwrap_or(J::String(s))),
+                } => row.try_get::<Option<String>, _>(i)?.map_or(J::Null, |s| {
+                    serde_json::from_str(&s).unwrap_or(J::String(s))
+                }),
                 ColumnType::Scalar { scalar } if scalar.is_numeric() => {
                     row.try_get::<Option<i64>, _>(i)?.map_or(J::Null, J::from)
                 }

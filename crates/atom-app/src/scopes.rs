@@ -79,7 +79,9 @@ pub(crate) fn scopes(schema: &Schema, limits: &[Limit], tenant: Option<Uuid>) ->
         let callers = |kind: Option<&str>| -> Vec<&String> {
             schema
                 .principal_models()
-                .filter(|m| kind.is_none_or(|k| m.principal.as_ref().is_some_and(|p| p.as_str() == k)))
+                .filter(|m| {
+                    kind.is_none_or(|k| m.principal.as_ref().is_some_and(|p| p.as_str() == k))
+                })
                 .map(|m| &m.name)
                 .collect()
         };
@@ -191,7 +193,13 @@ mod tests {
         // the whole of a record.
         let devices = scopes(
             s,
-            &[limit("object_type", None, Some("entity"), Some("entity:device"), "read")],
+            &[limit(
+                "object_type",
+                None,
+                Some("entity"),
+                Some("entity:device"),
+                "read",
+            )],
             Some(t),
         );
         assert_eq!(devices.len(), 1);
@@ -207,7 +215,13 @@ mod tests {
         ]);
         assert_eq!(
             one_record.iter().map(|r| r.action).collect::<Vec<_>>(),
-            [Action::Read, Action::Update, Action::Read, Action::Update, Action::Delete]
+            [
+                Action::Read,
+                Action::Update,
+                Action::Read,
+                Action::Update,
+                Action::Delete
+            ]
         );
     }
 }

@@ -155,7 +155,8 @@ impl App {
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
         self.manages(db, caller, tenant, r).await?;
-        let filter = "g.tenant_id = $1 AND g.resource_type = $2 AND g.resource_id = $3 ORDER BY g.id";
+        let filter =
+            "g.tenant_id = $1 AND g.resource_type = $2 AND g.resource_id = $3 ORDER BY g.id";
         Ok(match db {
             Database::Postgres(pool) => {
                 sqlx::query_scalar::<_, serde_json::Value>(&format!(
@@ -328,24 +329,47 @@ impl App {
         let grants = table(self, GRANT)?;
         let sql = placeholders(
             db,
-            &format!("SELECT resource_type, resource_id FROM {grants} WHERE id = $1 AND tenant_id = $2"),
+            &format!(
+                "SELECT resource_type, resource_id FROM {grants} WHERE id = $1 AND tenant_id = $2"
+            ),
         );
         let found: Option<(String, Uuid)> = match db {
-            Database::Postgres(pool) => sqlx::query_as(&sql).bind(id).bind(tenant).fetch_optional(pool).await?,
+            Database::Postgres(pool) => {
+                sqlx::query_as(&sql)
+                    .bind(id)
+                    .bind(tenant)
+                    .fetch_optional(pool)
+                    .await?
+            }
             Database::Sqlite(lite) => {
-                sqlx::query_as(&sql).bind(id).bind(tenant).fetch_optional(&lite.pool).await?
+                sqlx::query_as(&sql)
+                    .bind(id)
+                    .bind(tenant)
+                    .fetch_optional(&lite.pool)
+                    .await?
             }
         };
         let (model, rid) = found.ok_or(GrantError::NotFound)?;
         self.manages(db, caller, tenant, &RecordRef { model, id: rid })
             .await?;
-        let sql = placeholders(db, &format!("DELETE FROM {grants} WHERE id = $1 AND tenant_id = $2"));
+        let sql = placeholders(
+            db,
+            &format!("DELETE FROM {grants} WHERE id = $1 AND tenant_id = $2"),
+        );
         match db {
             Database::Postgres(pool) => {
-                sqlx::query(&sql).bind(id).bind(tenant).execute(pool).await?;
+                sqlx::query(&sql)
+                    .bind(id)
+                    .bind(tenant)
+                    .execute(pool)
+                    .await?;
             }
             Database::Sqlite(lite) => {
-                sqlx::query(&sql).bind(id).bind(tenant).execute(&lite.pool).await?;
+                sqlx::query(&sql)
+                    .bind(id)
+                    .bind(tenant)
+                    .execute(&lite.pool)
+                    .await?;
             }
         }
         Ok(())
@@ -393,7 +417,11 @@ impl App {
                     .fetch_one(&mut *tx)
                     .await?;
                 for t in templates {
-                    sqlx::query(&bundle).bind(id).bind(t).execute(&mut *tx).await?;
+                    sqlx::query(&bundle)
+                        .bind(id)
+                        .bind(t)
+                        .execute(&mut *tx)
+                        .await?;
                 }
                 tx.commit().await?;
                 id
@@ -422,14 +450,24 @@ impl App {
         );
         self.manages_tenant(db, caller, tenant).await?;
         let (of_role, of_bundles, role) = (
-            placeholders(db, &format!("DELETE FROM {grants} WHERE role_id = $1 AND tenant_id = $2")),
+            placeholders(
+                db,
+                &format!("DELETE FROM {grants} WHERE role_id = $1 AND tenant_id = $2"),
+            ),
             placeholders(db, &format!("DELETE FROM {bundles} WHERE role_id = $1")),
-            placeholders(db, &format!("DELETE FROM {roles} WHERE id = $1 AND tenant_id = $2")),
+            placeholders(
+                db,
+                &format!("DELETE FROM {roles} WHERE id = $1 AND tenant_id = $2"),
+            ),
         );
         macro_rules! delete {
             ($pool:expr) => {{
                 let mut tx = $pool.begin().await?;
-                sqlx::query(&of_role).bind(id).bind(tenant).execute(&mut *tx).await?;
+                sqlx::query(&of_role)
+                    .bind(id)
+                    .bind(tenant)
+                    .execute(&mut *tx)
+                    .await?;
                 sqlx::query(&of_bundles).bind(id).execute(&mut *tx).await?;
                 let gone = sqlx::query(&role)
                     .bind(id)

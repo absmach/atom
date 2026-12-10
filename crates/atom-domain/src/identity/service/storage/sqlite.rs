@@ -520,11 +520,13 @@ pub(super) async fn change_email_mirror(
 ) -> Result<u64, sqlx::Error> {
     // A write through the `entities` view counts no changed rows on SQLite
     // (its triggers do the writing); count what it returns instead.
-    sqlx::query(r#"UPDATE entities SET attributes = $2, updated_at = now() WHERE id = $1
-           RETURNING id"#)
-        .bind(entity_id)
-        .bind(updated.to_string())
-        .fetch_all(&mut *conn)
+    sqlx::query(
+        r#"UPDATE entities SET attributes = $2, updated_at = now() WHERE id = $1
+           RETURNING id"#,
+    )
+    .bind(entity_id)
+    .bind(updated.to_string())
+    .fetch_all(&mut *conn)
     .await
     .map(|rows| rows.len() as u64)
 }
