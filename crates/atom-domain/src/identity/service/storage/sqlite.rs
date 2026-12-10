@@ -74,17 +74,20 @@ pub(super) async fn insert_signup_entity(
     name: &str,
     attributes: &Value,
 ) -> Result<u64, sqlx::Error> {
+    // A write through the `entities` view counts no changed rows on SQLite
+    // (its triggers do the writing); count what it returns instead.
     sqlx::query(
         r#"INSERT INTO entities (id, kind, name, tenant_id, attributes)
-           VALUES ($1, $2, $3, NULL, $4)"#,
+           VALUES ($1, $2, $3, NULL, $4)
+           RETURNING id"#,
     )
     .bind(entity_id)
     .bind(kind)
     .bind(name)
     .bind(attributes.to_string())
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await
-    .map(|r| r.rows_affected())
+    .map(|rows| rows.len() as u64)
 }
 
 pub(super) async fn insert_signup_email(
@@ -515,12 +518,15 @@ pub(super) async fn change_email_mirror(
     entity_id: Uuid,
     updated: Value,
 ) -> Result<u64, sqlx::Error> {
-    sqlx::query(r#"UPDATE entities SET attributes = $2, updated_at = now() WHERE id = $1"#)
+    // A write through the `entities` view counts no changed rows on SQLite
+    // (its triggers do the writing); count what it returns instead.
+    sqlx::query(r#"UPDATE entities SET attributes = $2, updated_at = now() WHERE id = $1
+           RETURNING id"#)
         .bind(entity_id)
         .bind(updated.to_string())
-        .execute(&mut *conn)
-        .await
-        .map(|r| r.rows_affected())
+        .fetch_all(&mut *conn)
+    .await
+    .map(|rows| rows.len() as u64)
 }
 
 pub(super) async fn email_change_sessions(
@@ -1003,16 +1009,19 @@ pub(super) async fn insert_oauth_entity(
     kind: EntityKind,
     name: &str,
 ) -> Result<u64, sqlx::Error> {
+    // A write through the `entities` view counts no changed rows on SQLite
+    // (its triggers do the writing); count what it returns instead.
     sqlx::query(
         r#"INSERT INTO entities (id, kind, name, tenant_id, attributes)
-                   VALUES ($1, $2, $3, NULL, '{}')"#,
+                   VALUES ($1, $2, $3, NULL, '{}')
+           RETURNING id"#,
     )
     .bind(entity_id)
     .bind(kind)
     .bind(name)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await
-    .map(|r| r.rows_affected())
+    .map(|rows| rows.len() as u64)
 }
 
 pub(super) async fn insert_verified_oauth_email(

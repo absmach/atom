@@ -1,9 +1,9 @@
 //! A tenant's administrators are one fact: the `admin` role on the membership
 //! (what Proton apps read) and the tenant's system `tenant-admin` role
 //! assignment (what Atom's own engine reads) follow each other, whichever is
-//! written. PostgreSQL only, as Proton apps are.
+//! written. On PostgreSQL and SQLite.
 
-use atom::db::{Database, DatabaseKind};
+use atom::db::Database;
 use atom::models::policy::AuthzRequest;
 use atom::models::tenant::CreateTenant;
 use atom::tenants::repo::create_tenant;
@@ -16,7 +16,7 @@ async fn person(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
     query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
-        "",
+        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
     )
     .bind(id)
     .bind(format!("m61-{id}"))
@@ -30,7 +30,7 @@ async fn channel(pool: &Database, tenant: Uuid) -> Uuid {
     let id = Uuid::new_v4();
     query(
         "INSERT INTO resources (id, kind, name, tenant_id) VALUES ($1, 'channel', $2, $3)",
-        "",
+        "INSERT INTO resources (id, kind, name, tenant_id) VALUES ($1, 'channel', $2, $3)",
     )
     .bind(id)
     .bind(format!("m61-channel-{id}"))
@@ -61,7 +61,7 @@ async fn may_delete(pool: &Database, who: Uuid, what: Uuid) -> bool {
 async fn roles(pool: &Database, tenant: Uuid, who: Uuid) -> Vec<String> {
     let joined = query_scalar::<Option<String>>(
         "SELECT (SELECT string_agg(r, ',' ORDER BY r) FROM unnest(roles) r) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
-        "",
+        "SELECT (SELECT group_concat(value, ',') FROM (SELECT value FROM json_each(roles) ORDER BY value)) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
     )
     .bind(tenant)
     .bind(who)
@@ -80,7 +80,7 @@ async fn roles(pool: &Database, tenant: Uuid, who: Uuid) -> Vec<String> {
 async fn holds_admin_role(pool: &Database, tenant: Uuid, who: Uuid) -> bool {
     query_scalar(
         "SELECT EXISTS (SELECT 1 FROM role_assignments WHERE role_id = tenant_admin_role($1) AND subject_kind = 'entity' AND subject_id = $2)",
-        "",
+        "SELECT EXISTS (SELECT 1 FROM role_assignments WHERE role_id = (SELECT id FROM roles WHERE tenant_id = $1 AND managed_by = 'system:tenant-admin' AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1) AND subject_kind = 'entity' AND subject_id = $2)",
     )
     .bind(tenant)
     .bind(who)
@@ -89,8 +89,23 @@ async fn holds_admin_role(pool: &Database, tenant: Uuid, who: Uuid) -> bool {
     .expect("assignment")
 }
 
+/// `sql` for SQLite: arrays as JSON, the tenant's admin role inline.
+fn on_sqlite(sql: &str) -> String {
+    let mut out = sql.replace(
+        "tenant_admin_role($1)",
+        "(SELECT id FROM roles WHERE tenant_id = $1 AND managed_by = 'system:tenant-admin' \
+         AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1)",
+    );
+    while let Some(start) = out.find("ARRAY[") {
+        let end = start + out[start..].find(']').expect("an array ends");
+        let items = out[start + 6..end].to_string();
+        out.replace_range(start..=end, &format!("json_array({items})"));
+    }
+    out
+}
+
 async fn exec(pool: &Database, sql: &str, tenant: Uuid, who: Uuid) {
-    query(sql, "")
+    query(sql, &on_sqlite(sql))
         .bind(tenant)
         .bind(who)
         .execute(pool)
@@ -102,9 +117,6 @@ async fn exec(pool: &Database, sql: &str, tenant: Uuid, who: Uuid) {
 #[ignore]
 async fn a_tenants_admins_are_one_fact() {
     let pool = crate::common::pool().await;
-    if pool.kind() != DatabaseKind::Postgres {
-        return;
-    }
     let ada = person(&pool).await;
     let tenant = create_tenant(
         &pool,

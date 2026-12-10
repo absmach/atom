@@ -12,7 +12,8 @@ SQL for the caller. Atom authenticates the caller, knows their tenant and roles,
 and runs exactly that SQL.
 
 Status: proof of concept on Atom's `proton` branch.
-Apps run on PostgreSQL; SQLite runs Atom's own tables only, for now.
+Apps run on PostgreSQL and SQLite: on both, the app's tables hold Atom's
+tenants, callers and memberships, and Atom runs the app's plans.
 
 ## One repository, two workspaces
 
@@ -414,7 +415,9 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   on, as grants and roles do (`app.grant`, `app.revoke`, `app.role.*`). A scoped access token
   reaches only the models and actions its ceiling names (`app:<Model>`). Atom's
   own GraphQL and REST APIs still serve callers and tenants.
-- **PostgreSQL only** for apps. SQLite runs Atom's own tables.
+- **Both databases.** On SQLite too the app's migrations come first and
+  `entities` is a writable view over the callers' tables; a write through it
+  reports no changed rows there, so Atom counts what it returns.
 - **Uniqueness is per caller kind.** `name`, `alias` and `external_id` are unique
   per tenant within a kind; a human and a device may share one. The old
   `entities` table was unique across kinds.

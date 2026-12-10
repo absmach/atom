@@ -219,28 +219,6 @@ mod tests {
         assert!(parse_location("sqlite:atom.db").is_err());
     }
 
-    #[tokio::test]
-    async fn baseline_migration_applies_and_seeds_the_platform_rows() {
-        let cfg = DbPoolConfig::default();
-        let db = crate::db::Database::connect("sqlite::memory:", &cfg)
-            .await
-            .unwrap();
-        db.run_migrations().await.unwrap();
-        let crate::db::Database::Sqlite(lite) = &db else {
-            unreachable!("a sqlite: URL opens SQLite");
-        };
-        let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM entities WHERE name = 'admin'")
-            .fetch_one(&lite.pool)
-            .await
-            .unwrap();
-        assert_eq!(admins, 1);
-        let registered: i64 = sqlx::query_scalar("SELECT count(*) FROM protected_object_ids")
-            .fetch_one(&lite.pool)
-            .await
-            .unwrap();
-        assert!(registered >= 3);
-    }
-
     #[test]
     fn a_second_owner_of_the_same_file_is_refused() {
         let dir = std::env::temp_dir().join(format!("atom-lock-test-{}", uuid::Uuid::new_v4()));

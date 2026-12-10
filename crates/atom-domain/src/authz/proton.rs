@@ -6,8 +6,8 @@
 //! device...), `read`, and `manage` as Proton's `update`; who manages a
 //! tenant's members (`manage_members` on `Tenant`) and a caller's credentials
 //! (`manage_credentials` on the caller). Anything else, a lifecycle denial
-//! (an inactive tenant or caller), a record outside any tenant, an action the
-//! app declares no rule for, and SQLite stay with Atom's engine.
+//! (an inactive tenant or caller), a record outside any tenant, and an action
+//! the app declares no rule for stay with Atom's engine.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{
     auth::AuthContext,
     config::Decisions,
-    db::{Database, DatabaseKind},
+    db::Database,
     error::AppError,
     models::policy::{AuthzRequest, AuthzResponse},
 };
@@ -91,7 +91,7 @@ pub async fn gate(
     atom: bool,
 ) -> Result<bool, AppError> {
     let mode = decisions();
-    if mode == Decisions::Atom || pool.kind() != DatabaseKind::Postgres || check.tenant.is_none() {
+    if mode == Decisions::Atom || check.tenant.is_none() {
         return Ok(atom);
     }
     let app = match atom_app::atom_project() {
@@ -117,7 +117,7 @@ pub async fn gate(
     };
     let proton = match app
         .check(
-            pool.as_postgres(),
+            pool,
             who,
             check.tenant,
             check.model,
@@ -199,21 +199,18 @@ pub(crate) async fn decide(
     ) else {
         return Ok(atom);
     };
-    if decisions() == Decisions::Atom
-        || pool.kind() != DatabaseKind::Postgres
-        || atom.details.is_some()
-    {
+    if decisions() == Decisions::Atom || atom.details.is_some() {
         return Ok(atom);
     }
     let (kind, model, tenant) = match req.object_kind.as_deref() {
         Some("tenant") => ("tenant", "Tenant", Some(id)),
         Some("entity") => {
-            let found: Option<(String, Option<Uuid>)> =
-                sqlx::query_as("SELECT kind, tenant_id FROM entities WHERE id = $1")
-                    .bind(id)
-                    .fetch_optional(pool.as_postgres())
-                    .await
-                    .map_err(|e| AppError::Internal(e.into()))?;
+            let sql = "SELECT kind, tenant_id FROM entities WHERE id = $1";
+            let found: Option<(String, Option<Uuid>)> = match pool {
+                Database::Postgres(p) => sqlx::query_as(sql).bind(id).fetch_optional(p).await,
+                Database::Sqlite(l) => sqlx::query_as(sql).bind(id).fetch_optional(&l.pool).await,
+            }
+            .map_err(|e| AppError::Internal(e.into()))?;
             let Some((model, tenant)) = found.and_then(|(k, t)| Some((caller_model(&k)?, t)))
             else {
                 return Ok(atom);

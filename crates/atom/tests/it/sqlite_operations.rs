@@ -33,7 +33,7 @@ async fn open(path: &Path) -> Database {
     let db = Database::connect(&url(path), &DbPoolConfig::default())
         .await
         .expect("open sqlite database");
-    db.run_migrations().await.expect("apply migrations");
+    atom_app::migrate(&db).await.expect("apply migrations");
     db
 }
 

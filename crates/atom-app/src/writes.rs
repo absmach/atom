@@ -9,7 +9,7 @@ use proton_core::write::Values;
 
 use crate::{App, ListError};
 
-mod postgres;
+mod plans;
 
 /// A write the rules refused, or that found nothing to write.
 pub const REFUSED: &str = "not allowed, or no such record";

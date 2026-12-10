@@ -40,7 +40,7 @@ impl App {
     /// record or more than one matches.
     pub async fn locate(
         &self,
-        pool: &sqlx::PgPool,
+        db: &atom_core::db::Database,
         model: &str,
         field: Option<&str>,
         value: &str,
@@ -52,7 +52,9 @@ impl App {
             None => "id".to_string(),
             Some(f) => ident(&m.fields[f].column),
         };
+        let lite = db.kind() == atom_core::db::DatabaseKind::Sqlite;
         let tenant_of = match &m.scope {
+            Scope::Global if lite => "NULL".to_string(),
             Scope::Global => "NULL::uuid".to_string(),
             Scope::TenantRoot => "t.id".to_string(),
             Scope::Tenant { field } => format!("t.{}", ident(&m.fields[field].column)),
@@ -61,15 +63,35 @@ impl App {
             Some(c) => format!(" AND t.{} IS NULL", ident(c)),
             None => String::new(),
         };
-        let sql = format!(
-            "SELECT t.id, {tenant_of} FROM {} t WHERE t.{column}::text = $1 AND ($2::uuid IS NULL OR {tenant_of} = $2){live} LIMIT 2",
-            ident(&m.table)
-        );
-        let rows: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(&sql)
-            .bind(value)
-            .bind(tenant)
-            .fetch_all(pool)
-            .await?;
+        let rows: Vec<(Uuid, Option<Uuid>)> = match db {
+            atom_core::db::Database::Postgres(pool) => {
+                let sql = format!(
+                    "SELECT t.id, {tenant_of} FROM {} t WHERE t.{column}::text = $1 AND ($2::uuid IS NULL OR {tenant_of} = $2){live} LIMIT 2",
+                    ident(&m.table)
+                );
+                sqlx::query_as(&sql)
+                    .bind(value)
+                    .bind(tenant)
+                    .fetch_all(pool)
+                    .await?
+            }
+            atom_core::db::Database::Sqlite(l) => {
+                // Ids are blobs: compare them as text, as PostgreSQL does.
+                let sql = format!(
+                    "SELECT t.id, {tenant_of} FROM {} t WHERE {} = ?1 AND (?2 IS NULL OR {tenant_of} = ?2){live} LIMIT 2",
+                    ident(&m.table),
+                    match field {
+                        None => "atom_text(t.id)".to_string(),
+                        Some(_) => format!("t.{column}"),
+                    }
+                );
+                sqlx::query_as(&sql)
+                    .bind(value)
+                    .bind(tenant)
+                    .fetch_all(&l.pool)
+                    .await?
+            }
+        };
         Ok(match rows.as_slice() {
             [one] => Some(*one),
             _ => None,

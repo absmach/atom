@@ -1,4 +1,5 @@
-//! Installing Atom's Proton project on PostgreSQL.
+//! Atom's Proton project on PostgreSQL: installing it, the caller's
+//! context, and running plans.
 
 /// Apply the migrations not applied yet, in order, each in a transaction with
 /// its row in `app_migrations`. Returns the names applied.
@@ -250,7 +251,7 @@ pub(crate) async fn caller(
 }
 
 /// A limit's scope mode, tenant, kind, type, object and action name.
-type LimitRow = (
+pub(crate) type LimitRow = (
     String,
     Option<uuid::Uuid>,
     Option<String>,
@@ -297,23 +298,36 @@ pub(crate) async fn context(
     who: crate::Who,
     tenant: Option<uuid::Uuid>,
 ) -> Result<proton_core::contract::AccessContext, crate::ListError> {
-    let caller = who.caller;
     // Only the platform roles the rules name matter.
     let named: Vec<String> = schema.platform_roles().into_iter().collect();
-    let (kind, member, roles, platform_roles) = self::caller(pool, caller, tenant, &named)
+    let row = self::caller(pool, who.caller, tenant, &named)
         .await?
         .ok_or(crate::ListError::UnknownCaller)?;
-    let (scopes, scoped_records) = match who.token {
-        Some(token) => {
-            let limits = limits(pool, token).await?;
-            (
-                Some(crate::scopes::scopes(schema, &limits, tenant)),
-                crate::scopes::records(&limits),
-            )
-        }
+    let limits = match who.token {
+        Some(token) => Some(limits(pool, token).await?),
+        None => None,
+    };
+    Ok(access_context(schema, who, tenant, row, limits))
+}
+
+/// The caller's access context from what the database said: their kind,
+/// membership, roles and platform roles, and their token's limits if scoped.
+pub(crate) fn access_context(
+    schema: &proton_core::schema::Schema,
+    who: crate::Who,
+    tenant: Option<uuid::Uuid>,
+    (kind, member, roles, platform_roles): (String, bool, Vec<String>, Vec<String>),
+    limits: Option<Vec<crate::scopes::Limit>>,
+) -> proton_core::contract::AccessContext {
+    let caller = who.caller;
+    let (scopes, scoped_records) = match limits {
+        Some(limits) => (
+            Some(crate::scopes::scopes(schema, &limits, tenant)),
+            crate::scopes::records(&limits),
+        ),
         None => (None, Vec::new()),
     };
-    Ok(proton_core::contract::AccessContext {
+    proton_core::contract::AccessContext {
         caller: proton_core::contract::Caller {
             kind,
             id: proton_core::list::Value::Text(caller.to_string()),
@@ -328,7 +342,7 @@ pub(crate) async fn context(
             .map_or(0, |d| d.as_secs() as i64),
         platform_roles: platform_roles.into_iter().collect(),
         context: Default::default(),
-    })
+    }
 }
 
 /// A plan's SQL with its values bound by their types: a NULL as its column's

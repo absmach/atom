@@ -265,8 +265,8 @@ async fn graphql_endpoint_authorization_masks_oracles_and_preserves_missing_resu
         r#"INSERT INTO entities (kind, name, status, attributes)
            VALUES ('human', $1, 'active', '{}')
            RETURNING id"#,
-        r#"INSERT INTO entities (kind, name, status, attributes)
-           VALUES ('human', $1, 'active', '{}')
+        r#"INSERT INTO entities (id, kind, name, status, attributes)
+           VALUES (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))), 'human', $1, 'active', '{}')
            RETURNING id"#,
     )
     .bind(format!("endpoint-graphql-outsider-{suffix}"))
@@ -791,8 +791,8 @@ async fn custom_endpoint_authenticated_denial_does_not_reveal_path_existence() {
         r#"INSERT INTO entities (kind, name, status, attributes)
            VALUES ('human', $1, 'active', '{}')
            RETURNING id"#,
-        r#"INSERT INTO entities (kind, name, status, attributes)
-           VALUES ('human', $1, 'active', '{}')
+        r#"INSERT INTO entities (id, kind, name, status, attributes)
+           VALUES (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))), 'human', $1, 'active', '{}')
            RETURNING id"#,
     )
     .bind(format!("endpoint-unprivileged-{suffix}"))

@@ -49,8 +49,8 @@ LEFT JOIN subject_groups sg ON ra.subject_kind = 'group' AND sg.group_id = ra.su
 WHERE (ra.subject_kind = 'entity' AND ra.subject_id = {subject})
    OR (ra.subject_kind = 'group' AND sg.group_id IS NOT NULL)
 UNION ALL
-SELECT unhex(md5('tenant_membership_assignment:' || atom_text(tm.tenant_id) || ':' || atom_text(tm.entity_id))),
-       unhex(md5('tenant_membership_block:' || atom_text(tm.tenant_id) || ':' || atom_text(tm.entity_id))),
+SELECT unhex(md5('tenant_membership_assignment:' || atom_text(tm.tenant_id) || ':' || atom_text(tm.principal_id))),
+       unhex(md5('tenant_membership_block:' || atom_text(tm.tenant_id) || ':' || atom_text(tm.principal_id))),
        NULL,
        NULL,
        'tenant_membership',
@@ -61,10 +61,10 @@ SELECT unhex(md5('tenant_membership_assignment:' || atom_text(tm.tenant_id) || '
        'allow',
        '{}'
 FROM tenant_memberships tm
-JOIN entities e ON e.id = tm.entity_id
+JOIN entities e ON e.id = tm.principal_id
 JOIN tenants t ON t.id = tm.tenant_id
 JOIN actions a ON a.name = 'read'
-WHERE tm.entity_id = {subject}
+WHERE tm.principal_id = {subject}
   AND tm.status = 'active'
   AND e.kind = 'human'
   AND e.status = 'active'

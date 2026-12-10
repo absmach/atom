@@ -196,14 +196,16 @@ pub(super) async fn insert_entity(
     conn: &mut sqlx::SqliteConnection,
     entity: NewEntity,
 ) -> Result<Entity, AppError> {
-    sqlx::query_as::<_, Entity>(
+    // The view's insert trigger fills in what the caller's table defaults;
+    // `RETURNING` would give back only what was written, so read it back,
+    // with the profile it was made from as PostgreSQL's `RETURNING` gives it.
+    let (id, profile_id, profile_version_id) =
+        (entity.id, entity.profile_id, entity.profile_version_id);
+    sqlx::query(
         r#"INSERT INTO entities
            (id, kind, name, alias, external_id, tenant_id, profile_id, profile_version_id,
             attributes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-           RETURNING id, kind, name, alias, external_id, tenant_id, profile_id,
-                     profile_version_id, status, attributes, deleted_at, deleted_by,
-                     created_at, updated_at, managed_by, revision"#,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"#,
     )
     .bind(entity.id)
     .bind(entity.kind)
@@ -214,8 +216,23 @@ pub(super) async fn insert_entity(
     .bind(entity.profile_id)
     .bind(entity.profile_version_id)
     .bind(entity.attributes.to_string())
+    .execute(&mut *conn)
+    .await
+    .map_err(entity_write_conflict)?;
+    sqlx::query_as::<_, Entity>(
+        r#"SELECT id, kind, name, alias, external_id, tenant_id, profile_id,
+                  profile_version_id, status, attributes, deleted_at, deleted_by,
+                  created_at, updated_at, managed_by, revision
+           FROM entities WHERE id = $1"#,
+    )
+    .bind(id)
     .fetch_one(&mut *conn)
     .await
+    .map(|e| Entity {
+        profile_id,
+        profile_version_id,
+        ..e
+    })
     .map_err(entity_write_conflict)
 }
 

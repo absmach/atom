@@ -103,8 +103,6 @@ pub const APP_DIR: &str = "ATOM_APP_DIR";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
-    #[error("Proton apps run on PostgreSQL only, for now")]
-    Unsupported,
     #[error("the caller is not registered")]
     UnknownCaller,
     #[error("{0}")]
@@ -136,18 +134,13 @@ pub enum MigrateError {
 
 /// Bring Atom's database up to date, in order: the app's data-model
 /// migrations and the `entities` view, then Atom's own migrations, which
-/// reference the app's `principals` and `tenants`. On SQLite only Atom's own,
-/// for now. Returns the app migrations applied.
+/// reference the app's `principals` and `tenants`. Returns the app
+/// migrations applied.
 pub async fn migrate(db: &Database) -> Result<Vec<String>, StartError> {
-    let applied = match db.kind() {
-        DatabaseKind::Postgres => {
-            atom_project()
-                .map_err(|e| StartError::Load(e.to_string()))?
-                .install(db)
-                .await?
-        }
-        DatabaseKind::Sqlite => Vec::new(),
-    };
+    let applied = atom_project()
+        .map_err(|e| StartError::Load(e.to_string()))?
+        .install(db)
+        .await?;
     db.run_migrations().await?;
     Ok(applied)
 }
@@ -296,7 +289,7 @@ impl App {
 
     /// Put the project on Atom's database: its data-model migrations, then
     /// the `entities` view Atom reads callers through. Atom's own migrations
-    /// come after (see [`migrate`]). PostgreSQL only, for now.
+    /// come after (see [`migrate`]).
     pub async fn install(&self, db: &Database) -> Result<Vec<String>, MigrateError> {
         let applied = self.migrate(db).await?;
         let kinds: Vec<postgres::KindTable> = self
@@ -314,13 +307,16 @@ impl App {
                 })
             })
             .collect();
-        postgres::entities(db.as_postgres(), &kinds).await?;
+        match db {
+            Database::Postgres(pool) => postgres::entities(pool, &kinds).await?,
+            Database::Sqlite(lite) => sqlite::entities(&lite.pool, &kinds).await?,
+        }
         Ok(applied)
     }
 
     /// The records of `q.model` the caller may read in `tenant`, as JSON
     /// objects: the caller's kind, membership and roles are looked up, the
-    /// list is planned for them, and the plan runs as it is. PostgreSQL only.
+    /// list is planned for them, and the plan runs as it is.
     pub async fn list(
         &self,
         db: &Database,
@@ -328,20 +324,15 @@ impl App {
         tenant: Option<uuid::Uuid>,
         q: &ListQuery,
     ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, ListError> {
-        let caller: crate::Who = caller.into();
-        if db.kind() != DatabaseKind::Postgres {
-            return Err(ListError::Unsupported);
-        }
-        let pool = db.as_postgres();
-        let ctx = postgres::context(pool, self.schema(), caller, tenant).await?;
+        let ctx = context(db, self.schema(), caller.into(), tenant).await?;
         let plan = self
-            .list_plan(q, &ctx, DatabaseKind::Postgres)
+            .list_plan(q, &ctx, db.kind())
             .map_err(ListError::Plan)?;
-        postgres::run(pool, &plan).await
+        run(db, &plan).await
     }
 
     /// How many records of `q.model` the caller may read in `tenant`, filters
-    /// applied. PostgreSQL only.
+    /// applied.
     pub async fn count(
         &self,
         db: &Database,
@@ -349,15 +340,10 @@ impl App {
         tenant: Option<uuid::Uuid>,
         q: &ListQuery,
     ) -> Result<i64, ListError> {
-        let caller: crate::Who = caller.into();
-        if db.kind() != DatabaseKind::Postgres {
-            return Err(ListError::Unsupported);
-        }
-        let pool = db.as_postgres();
-        let ctx = postgres::context(pool, self.schema(), caller, tenant).await?;
-        let plan = contract::count_plan(&self.schema, q, &ctx, Dialect::Postgres)
+        let ctx = context(db, self.schema(), caller.into(), tenant).await?;
+        let plan = contract::count_plan(&self.schema, q, &ctx, dialect(db.kind()))
             .map_err(ListError::Plan)?;
-        let rows = postgres::run(pool, &plan).await?;
+        let rows = run(db, &plan).await?;
         Ok(rows
             .first()
             .and_then(|r| r.get("count"))
@@ -410,6 +396,41 @@ fn migration_files(dir: &Path) -> std::io::Result<Vec<(String, String)>> {
         .into_iter()
         .map(|n| Ok((n.clone(), std::fs::read_to_string(dir.join(&n))?)))
         .collect()
+}
+
+/// The caller's access context in `tenant`, read from Atom's database.
+pub(crate) async fn context(
+    db: &Database,
+    schema: &Schema,
+    who: Who,
+    tenant: Option<uuid::Uuid>,
+) -> Result<AccessContext, ListError> {
+    match db {
+        Database::Postgres(pool) => postgres::context(pool, schema, who, tenant).await,
+        Database::Sqlite(lite) => sqlite::context(&lite.pool, schema, who, tenant).await,
+    }
+}
+
+/// Run a plan on Atom's database; each row as a JSON object.
+pub(crate) async fn run(
+    db: &Database,
+    plan: &Plan,
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, ListError> {
+    match db {
+        Database::Postgres(pool) => postgres::run(pool, plan).await,
+        Database::Sqlite(lite) => sqlite::run(&lite.pool, plan).await,
+    }
+}
+
+/// Run a write plan on Atom's database; the ids it returns.
+pub(crate) async fn run_returning_id(
+    db: &Database,
+    plan: &Plan,
+) -> Result<Vec<uuid::Uuid>, ListError> {
+    match db {
+        Database::Postgres(pool) => postgres::run_returning_id(pool, plan).await,
+        Database::Sqlite(lite) => sqlite::run_returning_id(&lite.pool, plan).await,
+    }
 }
 
 /// Proton's SQL dialect for the database Atom runs on.
@@ -518,6 +539,65 @@ mod tests {
                 "list every file of project/migrations/{db} in lib.rs"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn sqlite_starts_on_the_apps_tables_with_the_platform_rows() {
+        let cfg = atom_core::config::DbPoolConfig::default();
+        let db = Database::connect("sqlite::memory:", &cfg).await.unwrap();
+        migrate(&db).await.expect("migrate SQLite");
+        let Database::Sqlite(lite) = &db else {
+            unreachable!("a sqlite: URL opens SQLite");
+        };
+        // The admin is a caller of the app, read through `entities`.
+        let admins: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM entities e JOIN human h ON h.id = e.id WHERE e.name = 'admin'",
+        )
+        .fetch_one(&lite.pool)
+        .await
+        .unwrap();
+        assert_eq!(admins, 1);
+        let registered: i64 = sqlx::query_scalar("SELECT count(*) FROM protected_object_ids")
+            .fetch_one(&lite.pool)
+            .await
+            .unwrap();
+        assert!(registered >= 3);
+        // A caller written through the view lands in its kind's table.
+        let id = uuid::Uuid::new_v4();
+        sqlx::query("INSERT INTO entities (id, kind, name) VALUES (?1, 'device', 'press')")
+            .bind(id)
+            .execute(&lite.pool)
+            .await
+            .unwrap();
+        let (kind, revision): (String, i64) =
+            sqlx::query_as("SELECT kind, revision FROM entities WHERE id = ?1")
+                .bind(id)
+                .fetch_one(&lite.pool)
+                .await
+                .unwrap();
+        assert_eq!((kind.as_str(), revision), ("device", 1));
+        sqlx::query("UPDATE entities SET name = 'press-1' WHERE id = ?1")
+            .bind(id)
+            .execute(&lite.pool)
+            .await
+            .unwrap();
+        let revision: i64 = sqlx::query_scalar("SELECT revision FROM device WHERE id = ?1")
+            .bind(id)
+            .fetch_one(&lite.pool)
+            .await
+            .unwrap();
+        assert_eq!(revision, 2, "a write counts in the caller's revision");
+        sqlx::query("DELETE FROM entities WHERE id = ?1")
+            .bind(id)
+            .execute(&lite.pool)
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM principals WHERE id = ?1")
+            .bind(id)
+            .fetch_one(&lite.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

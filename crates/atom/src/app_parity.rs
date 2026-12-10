@@ -99,7 +99,7 @@ pub async fn check(db: &Database, app: &App, mapping: &Mapping) -> anyhow::Resul
                         caller: *caller,
                         token: None,
                     };
-                    let ours = match app.check(pool, who, tenant, &mv.to, id, app_action).await {
+                    let ours = match app.check(db, who, tenant, &mv.to, id, app_action).await {
                         Ok(allowed) => allowed,
                         Err(atom_app::ListError::UnknownCaller) => false,
                         Err(e) => anyhow::bail!("{} {app_action} on {id}: {e}", mv.to),

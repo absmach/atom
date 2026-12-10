@@ -37,7 +37,7 @@ fn filter(schema: &Schema, m: &Model, target: Target, ctx: &AccessContext, d: Di
     }
     let roles = ctx.plan_roles(schema);
     let rule = sql::filter_on(schema, &m.name, &target, Some(&roles), d, t);
-    match ctx.reach_sql(&m.name, &target, t) {
+    match ctx.reach_sql(&m.name, &target, t, d) {
         Some(c) => format!("({c}) AND ({rule})"),
         None => rule,
     }

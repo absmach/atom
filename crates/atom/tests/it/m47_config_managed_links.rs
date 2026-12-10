@@ -191,7 +191,7 @@ async fn config_owned_memberships_reject_api_drift_and_clear_is_atomic() {
     identity_repo::add_group_member(&p, api_principal, entity_id)
         .await
         .expect("restore API principal membership for bulk-clear test");
-    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2", r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status) VALUES ($1, $2, 'active')"#)
+    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2", r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2"#)
     .bind(tenant_id)
     .bind(entity_id)
     .execute(&p)

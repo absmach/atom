@@ -1,8 +1,12 @@
 use super::*;
 use sqlx::Row;
 
-const TENANT_COLS: &str =
-    "id, name, alias, status, tags, attributes, created_by, updated_by, deleted_at, deleted_by, created_at, updated_at, managed_by";
+// Tenants keep no tags, free-form attributes or `..._by` columns any more
+// (the audit log says who did what); they read as empty here until the API
+// drops them.
+const TENANT_COLS: &str = "id, name, alias, status, '[]' AS tags, '{}' AS attributes, \
+     NULL AS created_by, NULL AS updated_by, deleted_at, NULL AS deleted_by, \
+     created_at, updated_at, managed_by";
 const INVITATION_COLS: &str =
     "ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
      ti.role_id, r.name AS role_name, ti.accepted_at, ti.rejected_at,
@@ -150,9 +154,9 @@ pub(super) async fn add_invited_member(
     invitee_user_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status)
-           VALUES ($1, $2, 'active')
-           ON CONFLICT (tenant_id, entity_id)
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+           SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
+           ON CONFLICT (tenant_id, principal_id)
            DO UPDATE SET status = 'active'"#,
     )
     .bind(tenant_id)
@@ -227,9 +231,9 @@ pub(super) async fn add_member(
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status)
-           VALUES ($1, $2, 'active')
-           ON CONFLICT (tenant_id, entity_id)
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+           SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
+           ON CONFLICT (tenant_id, principal_id)
            DO UPDATE SET status = 'active'
            WHERE tenant_memberships.status IS DISTINCT FROM 'active'"#,
     )
@@ -248,7 +252,7 @@ pub(super) async fn remove_member(
     sqlx::query(
         r#"DELETE FROM tenant_memberships
            WHERE tenant_id = $1
-             AND entity_id = $2"#,
+             AND principal_id = $2"#,
     )
     .bind(tenant_id)
     .bind(entity_id)
@@ -337,7 +341,7 @@ pub(super) async fn count_assignable_entities(
                  SELECT 1
                  FROM tenant_memberships tm
                  WHERE tm.tenant_id = $1
-                   AND tm.entity_id = e.id
+                   AND tm.principal_id = e.id
                    AND tm.status = 'active'
              )"#,
     )
@@ -367,7 +371,7 @@ pub(super) async fn assignable_entities(
                  SELECT 1
                  FROM tenant_memberships tm
                  WHERE tm.tenant_id = $1
-                   AND tm.entity_id = e.id
+                   AND tm.principal_id = e.id
                    AND tm.status = 'active'
              )
            ORDER BY e.created_at DESC
@@ -391,7 +395,7 @@ pub(super) async fn count_members(
     sqlx::query_scalar::<_, i64>(
         r#"SELECT COUNT(*)
            FROM tenant_memberships tm
-           JOIN entities e ON e.id = tm.entity_id
+           JOIN entities e ON e.id = tm.principal_id
            WHERE tm.tenant_id = $1
              AND tm.status = 'active'
              AND e.deleted_at IS NULL
@@ -422,7 +426,7 @@ pub(super) async fn members(
                   e.profile_version_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
                   e.created_at, e.updated_at, e.managed_by, e.revision
            FROM tenant_memberships tm
-           JOIN entities e ON e.id = tm.entity_id
+           JOIN entities e ON e.id = tm.principal_id
            WHERE tm.tenant_id = $1
              AND tm.status = 'active'
              AND e.deleted_at IS NULL
@@ -677,17 +681,16 @@ pub(super) async fn change_status(
     conn: &mut sqlx::SqliteConnection,
     id: Uuid,
     status: &TenantStatus,
-    actor_id: Option<Uuid>,
+    _actor_id: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
     sqlx::query_as::<_, Tenant>(&format!(
         r#"UPDATE tenants
-           SET status = $2, updated_by = $3, updated_at = now()
+           SET status = $2, updated_at = now()
            WHERE id = $1 AND deleted_at IS NULL
            RETURNING {TENANT_COLS}"#,
     ))
     .bind(id)
     .bind(status)
-    .bind(actor_id)
     .fetch_one(&mut *conn)
     .await
 }
@@ -786,17 +789,15 @@ pub(super) async fn credential_ids(
 pub(super) async fn restore(
     conn: &mut sqlx::SqliteConnection,
     id: Uuid,
-    restored_by: Option<Uuid>,
+    _restored_by: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
     sqlx::query_as::<_, Tenant>(&format!(
         r#"UPDATE tenants
-           SET status = 'active', deleted_at = NULL, deleted_by = NULL,
-               updated_by = $2, updated_at = now()
+           SET status = 'active', deleted_at = NULL, updated_at = now()
            WHERE id = $1 AND deleted_at IS NOT NULL
            RETURNING {TENANT_COLS}"#,
     ))
     .bind(id)
-    .bind(restored_by)
     .fetch_one(&mut *conn)
     .await
 }
@@ -842,17 +843,15 @@ pub(super) async fn revoke_credentials(
 pub(super) async fn soft_delete(
     conn: &mut sqlx::SqliteConnection,
     id: Uuid,
-    deleted_by: Option<Uuid>,
+    _deleted_by: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
     sqlx::query_as::<_, Tenant>(&format!(
         r#"UPDATE tenants
-           SET status = 'deleted', deleted_at = now(), deleted_by = $2,
-               updated_by = $2, updated_at = now()
+           SET status = 'deleted', deleted_at = now(), updated_at = now()
            WHERE id = $1 AND deleted_at IS NULL
            RETURNING {TENANT_COLS}"#,
     ))
     .bind(id)
-    .bind(deleted_by)
     .fetch_one(&mut *conn)
     .await
 }
@@ -888,17 +887,14 @@ pub(super) async fn update_tenant(
     req_name: Option<String>,
     alias_is_set: bool,
     alias: Option<String>,
-    req_tags: Option<Vec<String>>,
-    req_attributes: Option<serde_json::Value>,
-    updated_by: Option<Uuid>,
+    _req_tags: Option<Vec<String>>,
+    _req_attributes: Option<serde_json::Value>,
+    _updated_by: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
     sqlx::query_as::<_, Tenant>(&format!(
         r#"UPDATE tenants
            SET name       = COALESCE($2, name),
                alias      = CASE WHEN $3 THEN $4 ELSE alias END,
-               tags       = COALESCE($5, tags),
-               attributes = COALESCE($6, attributes),
-               updated_by = $7,
                updated_at = now()
            WHERE id = $1 AND deleted_at IS NULL
            RETURNING {TENANT_COLS}"#,
@@ -907,9 +903,6 @@ pub(super) async fn update_tenant(
     .bind(req_name)
     .bind(alias_is_set)
     .bind(alias)
-    .bind(req_tags.map(|value| serde_json::to_string(&value).expect("string array serializes")))
-    .bind(req_attributes.map(|value| value.to_string()))
-    .bind(updated_by)
     .fetch_one(&mut *conn)
     .await
 }
@@ -929,9 +922,9 @@ pub(super) async fn add_creator_membership(
     plan_creator_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status)
-               VALUES ($1, $2, 'active')
-               ON CONFLICT (tenant_id, entity_id) DO NOTHING"#,
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+               SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
+               ON CONFLICT (tenant_id, principal_id) DO NOTHING"#,
     )
     .bind(plan_tenant_id)
     .bind(plan_creator_id)
@@ -1076,21 +1069,18 @@ pub(super) async fn insert_tenant(
     id: Uuid,
     req_name: String,
     alias: Option<String>,
-    req_tags: &[String],
-    attrs: serde_json::Value,
-    created_by: Option<Uuid>,
+    _req_tags: &[String],
+    _attrs: serde_json::Value,
+    _created_by: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
     sqlx::query_as::<_, Tenant>(&format!(
-        r#"INSERT INTO tenants (id, name, alias, tags, attributes, created_by, updated_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $6)
+        r#"INSERT INTO tenants (id, name, alias)
+           VALUES ($1, $2, $3)
            RETURNING {TENANT_COLS}"#,
     ))
     .bind(id)
     .bind(req_name)
     .bind(alias)
-    .bind(serde_json::to_string(req_tags).expect("string array serializes"))
-    .bind(attrs.to_string())
-    .bind(created_by)
     .fetch_one(&mut *conn)
     .await
 }
@@ -1140,8 +1130,8 @@ pub(super) async fn list_tenants(
            WHERE ($2 IS NULL OR name LIKE $2)
              AND ($3 IS NULL OR alias LIKE $3)
              AND ($4 IS NULL OR status = $4)
-             AND ($5 IS NULL OR name LIKE $5 OR alias LIKE $5 OR COALESCE((SELECT group_concat(value, ',') FROM json_each(tags)), '') LIKE $5 OR atom_text(attributes) LIKE $5)
-             AND ($6 IS NULL OR COALESCE((SELECT group_concat(value, ',') FROM json_each(tags)), '') LIKE $6)
+             AND ($5 IS NULL OR name LIKE $5 OR alias LIKE $5)
+             AND ($6 IS NULL)
              AND ($9 = 'all'
                   OR ($9 = 'live' AND deleted_at IS NULL)
                   OR ($9 = 'deleted' AND deleted_at IS NOT NULL))
@@ -1169,8 +1159,8 @@ pub(super) async fn list_tenants(
            WHERE ($2 IS NULL OR name LIKE $2)
              AND ($3 IS NULL OR alias LIKE $3)
              AND ($4 IS NULL OR status = $4)
-             AND ($5 IS NULL OR name LIKE $5 OR alias LIKE $5 OR COALESCE((SELECT group_concat(value, ',') FROM json_each(tags)), '') LIKE $5 OR atom_text(attributes) LIKE $5)
-             AND ($6 IS NULL OR COALESCE((SELECT group_concat(value, ',') FROM json_each(tags)), '') LIKE $6)
+             AND ($5 IS NULL OR name LIKE $5 OR alias LIKE $5)
+             AND ($6 IS NULL)
              AND ($7 = 'all'
                   OR ($7 = 'live' AND deleted_at IS NULL)
                   OR ($7 = 'deleted' AND deleted_at IS NOT NULL))
@@ -1283,8 +1273,8 @@ pub(super) async fn list_tenants_for_entity_with_ceiling(
              AND ($2 IS NULL OR t.name LIKE $2)
              AND ($3 IS NULL OR t.alias LIKE $3)
              AND ($4 IS NULL OR t.status = $4)
-             AND ($5 IS NULL OR t.name LIKE $5 OR t.alias LIKE $5 OR COALESCE((SELECT group_concat(value, ',') FROM json_each(t.tags)), '') LIKE $5 OR atom_text(t.attributes) LIKE $5)
-             AND ($11 IS NULL OR COALESCE((SELECT group_concat(value, ',') FROM json_each(t.tags)), '') LIKE $11)
+             AND ($5 IS NULL OR t.name LIKE $5 OR t.alias LIKE $5)
+             AND ($11 IS NULL)
              AND ($9 = 'all'
                   OR ($9 = 'live' AND t.deleted_at IS NULL)
                   OR ($9 = 'deleted' AND t.deleted_at IS NOT NULL))

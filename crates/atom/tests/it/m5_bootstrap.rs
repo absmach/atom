@@ -165,24 +165,20 @@ async fn non_human_creator_administers_the_tenant() {
     .fetch_one(&p)
     .await
     .expect("membership count");
-    // On PostgreSQL a tenant's administrators are one fact: holding the
-    // tenant-admin role makes the creator, a device here, an `admin` member,
-    // which is what Proton apps read. SQLite has no app memberships yet.
-    if p.kind() == atom::db::DatabaseKind::Postgres {
-        assert_eq!(membership_count, 1);
-        let admin: bool = crate::common::db::query_scalar(
-            "SELECT 'admin' = ANY (roles) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
-            "",
-        )
-        .bind(tenant_id)
-        .bind(creator)
-        .fetch_one(&p)
-        .await
-        .expect("roles");
-        assert!(admin, "the creating device is an admin member");
-    } else {
-        assert_eq!(membership_count, 0);
-    }
+    // A tenant's administrators are one fact: holding the tenant-admin role
+    // makes the creator, a device here, an `admin` member, which is what
+    // Proton apps read.
+    assert_eq!(membership_count, 1);
+    let admin: bool = crate::common::db::query_scalar(
+        "SELECT 'admin' = ANY (roles) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
+        "SELECT EXISTS (SELECT 1 FROM json_each(roles) WHERE value = 'admin') FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
+    )
+    .bind(tenant_id)
+    .bind(creator)
+    .fetch_one(&p)
+    .await
+    .expect("roles");
+    assert!(admin, "the creating device is an admin member");
 }
 
 #[tokio::test]

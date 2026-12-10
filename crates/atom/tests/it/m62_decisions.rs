@@ -1,10 +1,10 @@
 //! Who decides on a tenant (`ATOM_DECISIONS`): Atom's engine, Atom's
 //! engine with Proton compared beside it, or Proton from Atom's Cedar
-//! rules. PostgreSQL only, as Proton apps are.
+//! rules. On PostgreSQL and SQLite.
 
 use atom::authz::proton::{decisions, set_decisions};
 use atom::config::Decisions;
-use atom::db::{Database, DatabaseKind};
+use atom::db::Database;
 use atom::models::policy::AuthzRequest;
 use atom::models::tenant::CreateTenant;
 use atom::tenants::repo::create_tenant;
@@ -17,7 +17,7 @@ async fn person(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
     query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
-        "",
+        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
     )
     .bind(id)
     .bind(format!("m62-{id}"))
@@ -51,9 +51,6 @@ async fn may(pool: &Database, who: Uuid, action: &str, tenant: Uuid) -> bool {
 #[ignore]
 async fn proton_decides_on_tenants_when_asked_to() {
     let pool = crate::common::pool().await;
-    if pool.kind() != DatabaseKind::Postgres {
-        return;
-    }
     let ada = person(&pool).await;
     let tenant = create_tenant(
         &pool,
@@ -72,7 +69,7 @@ async fn proton_decides_on_tenants_when_asked_to() {
     let bob = person(&pool).await;
     query(
         "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])",
-        "",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))",
     )
     .bind(tenant)
     .bind(bob)
@@ -145,7 +142,7 @@ async fn caller_in(pool: &Database, kind: &str, tenant: Uuid) -> Uuid {
     let id = Uuid::new_v4();
     query(
         "INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, $2, $3, 'active', $4)",
-        "",
+        "INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, $2, $3, 'active', $4)",
     )
     .bind(id)
     .bind(kind)
@@ -201,9 +198,12 @@ async fn answers(
                     || has_capability_in_scope(pool, &auth, "manage", Scope::Tenant(tenant))
                         .await
                         .unwrap();
-                let kind: String = sqlx::query_scalar("SELECT kind FROM entities WHERE id = $1")
+                let kind: String = crate::common::db::query_scalar(
+        "SELECT kind FROM entities WHERE id = $1",
+        "SELECT kind FROM entities WHERE id = $1",
+    )
                     .bind(*id)
-                    .fetch_one(pool.as_postgres())
+                    .fetch_one(&pool)
                     .await
                     .expect("kind");
                 let model = atom::authz::proton::caller_model(&kind).expect("caller model");
@@ -239,9 +239,6 @@ async fn answers(
 #[ignore]
 async fn proton_decides_on_callers_members_and_credentials() {
     let pool = crate::common::pool().await;
-    if pool.kind() != DatabaseKind::Postgres {
-        return;
-    }
     let ada = caller_in_tenantless(&pool).await;
     let tenant = create_tenant(
         &pool,
@@ -257,7 +254,7 @@ async fn proton_decides_on_callers_members_and_credentials() {
     .await
     .expect("create tenant")
     .id;
-    query("UPDATE entities SET tenant_id = $1 WHERE id = $2", "")
+    query("UPDATE entities SET tenant_id = $1 WHERE id = $2", "UPDATE entities SET tenant_id = $1 WHERE id = $2")
         .bind(tenant)
         .bind(ada)
         .execute(&pool)
@@ -266,7 +263,7 @@ async fn proton_decides_on_callers_members_and_credentials() {
     let bob = caller_in(&pool, "human", tenant).await;
     query(
         "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])",
-        "",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))",
     )
     .bind(tenant)
     .bind(bob)
@@ -278,7 +275,7 @@ async fn proton_decides_on_callers_members_and_credentials() {
     let agent = caller_in(&pool, "agent", tenant).await;
     query(
         "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, ARRAY['member'])",
-        "",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, json_array('member'))",
     )
     .bind(tenant)
     .bind(agent)
@@ -323,7 +320,7 @@ async fn proton_decides_on_callers_members_and_credentials() {
 
     // Seeing a tenant's people is a role of its own, `directory`, which only
     // the app's rules know: given it, Bob reads Ada when Proton decides.
-    query("UPDATE tenant_memberships SET roles = ARRAY['member', 'directory'] WHERE tenant_id = $1 AND principal_id = $2", "")
+    query("UPDATE tenant_memberships SET roles = ARRAY['member', 'directory'] WHERE tenant_id = $1 AND principal_id = $2", "UPDATE tenant_memberships SET roles = json_array('member', 'directory') WHERE tenant_id = $1 AND principal_id = $2")
         .bind(tenant)
         .bind(bob)
         .execute(&pool)

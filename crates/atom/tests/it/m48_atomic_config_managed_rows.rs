@@ -206,15 +206,17 @@ async fn stage_config_stamp(
         .await
         .expect("lock owning tenant");
     }
-    let result = crate::common::db::query(
-        &format!("UPDATE {table} SET managed_by = 'config' WHERE id = $1"),
-        &format!("UPDATE {table} SET managed_by = 'config' WHERE id = $1"),
+    // Count what the update returns: on SQLite a write through a view (the
+    // `entities` view) reports no changed rows.
+    let stamped = crate::common::db::query(
+        &format!("UPDATE {table} SET managed_by = 'config' WHERE id = $1 RETURNING id"),
+        &format!("UPDATE {table} SET managed_by = 'config' WHERE id = $1 RETURNING id"),
     )
     .bind(id)
-    .execute(&mut tx)
+    .fetch_all(&mut tx)
     .await
     .expect("stage config ownership stamp");
-    assert_eq!(result.rows_affected(), 1, "fixture row must exist");
+    assert_eq!(stamped.len(), 1, "fixture row must exist");
     tx
 }
 

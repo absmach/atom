@@ -803,7 +803,7 @@ async fn the_external_id_filter_uses_the_index_rather_than_scanning() {
              FROM entities e
              WHERE e.deleted_at IS NULL
                AND $1 IS NULL
-               AND e.external_id = $2"#,
+               AND e.id IN (SELECT pi.id FROM principal_info pi WHERE pi.external_id = $2 AND pi.deleted_at IS NULL)"#,
         )
         .bind(Option::<Uuid>::None)
         .bind(&serial)

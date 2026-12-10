@@ -8,7 +8,7 @@ SELECT registry.id, registry.object_kind, registry.source_table,
        object.tenant_id, object.object_type, object.live
 FROM protected_object_ids registry
 JOIN (
-    SELECT 'entities' AS source_table, e.id AS id, e.tenant_id AS tenant_id,
+    SELECT 'principals' AS source_table, e.id AS id, e.tenant_id AS tenant_id,
            ('entity:' || e.kind) AS object_type, (e.deleted_at IS NULL) AS live
     FROM entities e WHERE e.id = $1
     UNION ALL

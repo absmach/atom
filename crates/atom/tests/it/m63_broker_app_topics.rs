@@ -1,11 +1,11 @@
 //! Broker topics that address an app model (`ATOM_BROKER_TOPIC_MODEL`): the
 //! topic names a record, by id or by one of its fields, and the app's Cedar
-//! rules decide `publish` and `subscribe` on it. PostgreSQL only.
+//! rules decide `publish` and `subscribe` on it. On PostgreSQL and SQLite.
 
 use atom::broker_auth::service::proto::{auth_service_server::AuthService, Action, AuthzReq};
 use atom::broker_auth::BrokerAuth;
 use atom::config::{BrokerAuthConfig, BrokerTopicModel, Config};
-use atom::db::{Database, DatabaseKind};
+use atom::db::Database;
 use atom::state::AppState;
 use tonic::Request;
 use uuid::Uuid;
@@ -49,7 +49,7 @@ async fn person(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
     query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
-        "",
+        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
     )
     .bind(id)
     .bind(format!("m63-{id}"))
@@ -63,7 +63,7 @@ async fn tenant(pool: &Database, alias: &str) -> Uuid {
     let id = Uuid::new_v4();
     query(
         "INSERT INTO tenants (id, name, alias) VALUES ($1, $2, $3)",
-        "",
+        "INSERT INTO tenants (id, name, alias) VALUES ($1, $2, $3)",
     )
     .bind(id)
     .bind(format!("m63-{id}"))
@@ -77,7 +77,7 @@ async fn tenant(pool: &Database, alias: &str) -> Uuid {
 async fn join(pool: &Database, tenant: Uuid, who: Uuid, role: &str) {
     query(
         "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY[$3])",
-        "",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array($3))",
     )
     .bind(tenant)
     .bind(who)
@@ -91,7 +91,7 @@ async fn line(pool: &Database, tenant: Uuid, route: &str) -> Uuid {
     let id = Uuid::new_v4();
     query(
         "INSERT INTO line (id, tenant_id, route) VALUES ($1, $2, $3)",
-        "",
+        "INSERT INTO line (id, tenant_id, route) VALUES ($1, $2, $3)",
     )
     .bind(id)
     .bind(tenant)
@@ -143,20 +143,17 @@ async fn may(b: &BrokerAuth, who: Uuid, action: Action, topic: &str) -> bool {
 #[ignore]
 async fn app_rules_decide_on_topics_that_address_their_model() {
     let pool = crate::common::pool().await;
-    if pool.kind() != DatabaseKind::Postgres {
-        return;
-    }
     let app = app();
-    query("DROP TABLE IF EXISTS line", "")
+    crate::common::db::query_shared("DROP TABLE IF EXISTS line")
         .execute(&pool)
         .await
         .expect("drop");
     for statement in app
-        .ddl(DatabaseKind::Postgres)
+        .ddl(pool.kind())
         .split(";\n")
         .filter(|s| s.contains("\"line\""))
     {
-        query(statement, "")
+        crate::common::db::query_shared(statement)
             .execute(&pool)
             .await
             .unwrap_or_else(|e| panic!("{e}: {statement}"));
@@ -177,9 +174,12 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
     join(&pool, other, eve, "admin").await;
     let press = line(&pool, acme, "press").await;
     line(&pool, other, "press").await;
-    let acme_alias: String = sqlx::query_scalar("SELECT alias FROM tenants WHERE id = $1")
+    let acme_alias: String = crate::common::db::query_scalar(
+        "SELECT alias FROM tenants WHERE id = $1",
+        "SELECT alias FROM tenants WHERE id = $1",
+    )
         .bind(acme)
-        .fetch_one(pool.as_postgres())
+        .fetch_one(&pool)
         .await
         .expect("alias");
 
@@ -271,7 +271,7 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
     let not_unique = app.check_topic_model("Line", Some("tenant")).unwrap_err();
     assert!(not_unique.to_string().contains("@unique"), "{not_unique}");
 
-    query("DROP TABLE line", "")
+    query("DROP TABLE line", "DROP TABLE line")
         .execute(&pool)
         .await
         .expect("drop");

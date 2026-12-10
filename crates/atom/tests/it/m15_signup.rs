@@ -102,7 +102,7 @@ async fn signup_creates_global_unverified_human_password_email_and_dev_login() {
 
     let membership_count: i64 = crate::common::db::query_scalar(
         "SELECT COUNT(*) FROM tenant_memberships WHERE principal_id = $1",
-        r#"SELECT COUNT(*) FROM tenant_memberships WHERE entity_id = $1"#,
+        r#"SELECT COUNT(*) FROM tenant_memberships WHERE principal_id = $1"#,
     )
     .bind(response.entity_id)
     .fetch_one(&pool)

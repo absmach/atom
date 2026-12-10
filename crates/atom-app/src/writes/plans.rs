@@ -1,4 +1,4 @@
-//! Checks and writes on PostgreSQL.
+//! Checks and writes, on the database Atom runs on.
 
 use proton_core::list::Value;
 use proton_core::write::Values;
@@ -9,24 +9,24 @@ use crate::{App, ListError};
 impl App {
     async fn written(
         &self,
-        pool: &sqlx::PgPool,
+        db: &atom_core::db::Database,
         plan: Result<proton_core::contract::Plan, String>,
     ) -> Result<bool, ListError> {
         let plan = plan.map_err(ListError::Plan)?;
-        Ok(!crate::postgres::run(pool, &plan).await?.is_empty())
+        Ok(!crate::run(db, &plan).await?.is_empty())
     }
 
     /// Whether `caller` may do `action` on record `id` of `model` in `tenant`.
     pub async fn check(
         &self,
-        pool: &sqlx::PgPool,
+        db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         id: Uuid,
         action: &str,
     ) -> Result<bool, ListError> {
-        self.check_in_context(pool, caller, tenant, model, id, action, Default::default())
+        self.check_in_context(db, caller, tenant, model, id, action, Default::default())
             .await
     }
 
@@ -35,7 +35,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     pub async fn check_in_context(
         &self,
-        pool: &sqlx::PgPool,
+        db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
@@ -45,7 +45,7 @@ impl App {
     ) -> Result<bool, ListError> {
         let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
-        let mut ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
+        let mut ctx = crate::context(db, self.schema(), caller, tenant).await?;
         ctx.context = context;
         let plan = proton_core::contract::check_target_plan(
             self.schema(),
@@ -53,38 +53,38 @@ impl App {
             &Value::Text(id.to_string()),
             &target,
             &ctx,
-            proton_core::sql::Dialect::Postgres,
+            crate::dialect(db.kind()),
         );
-        self.written(pool, plan).await
+        self.written(db, plan).await
     }
 
     /// Create a record of `model`; its id when the caller's rules allow it.
     pub async fn create(
         &self,
-        pool: &sqlx::PgPool,
+        db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         values: &Values,
     ) -> Result<Option<Uuid>, ListError> {
         let caller: crate::Who = caller.into();
-        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let plan = proton_core::write::create_plan(
             self.schema(),
             model,
             values,
             &ctx,
-            proton_core::sql::Dialect::Postgres,
+            crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        let rows = crate::postgres::run_returning_id(pool, &plan).await?;
+        let rows = crate::run_returning_id(db, &plan).await?;
         Ok(rows.into_iter().next())
     }
 
     /// Update record `id` of `model` with `values`, where allowed.
     pub async fn update(
         &self,
-        pool: &sqlx::PgPool,
+        db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
@@ -92,7 +92,7 @@ impl App {
         values: &Values,
     ) -> Result<bool, ListError> {
         let caller: crate::Who = caller.into();
-        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
         let plan = proton_core::write::update_plan(
             self.schema(),
@@ -100,38 +100,38 @@ impl App {
             &id,
             values,
             &ctx,
-            proton_core::sql::Dialect::Postgres,
+            crate::dialect(db.kind()),
         );
-        self.written(pool, plan).await
+        self.written(db, plan).await
     }
 
     /// Delete record `id` of `model`, where allowed.
     pub async fn delete(
         &self,
-        pool: &sqlx::PgPool,
+        db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
         id: Uuid,
     ) -> Result<bool, ListError> {
         let caller: crate::Who = caller.into();
-        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
         let plan = proton_core::write::delete_plan(
             self.schema(),
             model,
             &id,
             &ctx,
-            proton_core::sql::Dialect::Postgres,
+            crate::dialect(db.kind()),
         );
-        self.written(pool, plan).await
+        self.written(db, plan).await
     }
 
     /// Add `member` to set field `field` of record `id`, or remove it.
     #[allow(clippy::too_many_arguments)]
     pub async fn member(
         &self,
-        pool: &sqlx::PgPool,
+        db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
@@ -141,7 +141,7 @@ impl App {
         add: bool,
     ) -> Result<bool, ListError> {
         let caller: crate::Who = caller.into();
-        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let plan = proton_core::write::member_plan(
             self.schema(),
             model,
@@ -150,9 +150,9 @@ impl App {
             &Value::Text(member.to_string()),
             add,
             &ctx,
-            proton_core::sql::Dialect::Postgres,
+            crate::dialect(db.kind()),
         );
-        self.written(pool, plan).await
+        self.written(db, plan).await
     }
 
     /// Why `caller` may or may not do `action` on record `id`: the tenant
@@ -160,7 +160,7 @@ impl App {
     /// holds. Allowed is the guard, some allow, and no deny.
     pub async fn explain(
         &self,
-        pool: &sqlx::PgPool,
+        db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         model: &str,
@@ -169,20 +169,20 @@ impl App {
     ) -> Result<serde_json::Value, ListError> {
         let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
-        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let plans = proton_core::contract::explain_plans(
             self.schema(),
             model,
             &Value::Text(id.to_string()),
             &target,
             &ctx,
-            proton_core::sql::Dialect::Postgres,
+            crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
         let (mut guard, mut allow, mut deny) = (false, false, false);
         let mut steps = Vec::new();
         for (kind, rule, plan) in plans {
-            let holds = !crate::postgres::run(pool, &plan).await?.is_empty();
+            let holds = !crate::run(db, &plan).await?.is_empty();
             match kind.as_str() {
                 "guard" => guard = holds,
                 "allow" => allow |= holds,

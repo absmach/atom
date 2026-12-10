@@ -280,7 +280,7 @@ pub(super) async fn load_authz_tenant(
     tenant_id: Uuid,
 ) -> Result<Option<AuthzTenantRecord>, AppError> {
     sqlx::query_as::<_, AuthzTenantRecord>(
-        r#"SELECT id, name, status, deleted_at, attributes
+        r#"SELECT id, name, status, deleted_at, '{}' AS attributes
            FROM tenants
            WHERE id = $1"#,
     )
@@ -509,8 +509,10 @@ pub(super) async fn authorized_entity_ids(
     } else {
         "$3 IS NULL"
     };
+    // Through principal_info (a UNION ALL of the callers' tables) so the
+    // lookup seeks each table's index, as on PostgreSQL.
     let external_id_filter = if external_id.is_some() {
-        "e.external_id = $14"
+        "e.id IN (SELECT pi.id FROM principal_info pi WHERE pi.external_id = $14 AND pi.deleted_at IS NULL)"
     } else {
         "$14 IS NULL"
     };

@@ -99,7 +99,7 @@ impl AccessContext {
 
     /// The condition on record alias `t` that a scoped token adds: none,
     /// its records, or nothing.
-    pub(crate) fn reach_sql(&self, model: &str, target: &Target, t: &str) -> Option<String> {
+    pub(crate) fn reach_sql(&self, model: &str, target: &Target, t: &str, d: Dialect) -> Option<String> {
         match self.reach(model, target) {
             Reach::All => None,
             Reach::Nothing => Some("1 = 0".into()),
@@ -108,13 +108,24 @@ impl AccessContext {
                     .iter()
                     .map(|v| match v {
                         Value::Int(i) => i.to_string(),
-                        Value::Text(s) => sql::text(s),
+                        Value::Text(s) => id_literal(s, d),
                         Value::Bool(_) => "NULL".into(),
                     })
                     .collect();
                 Some(format!("{t}.id IN ({})", ids.join(", ")))
             }
         }
+    }
+}
+
+/// A record id written into SQL: PostgreSQL casts the text; SQLite keeps a
+/// UUID as its 16 bytes, so one that is a UUID is written as a blob.
+fn id_literal(s: &str, d: Dialect) -> String {
+    let hex: String = s.chars().filter(|c| *c != '-').collect();
+    let is_uuid = s.len() == 36 && hex.len() == 32 && hex.chars().all(|c| c.is_ascii_hexdigit());
+    match d {
+        Dialect::Sqlite if is_uuid => format!("x'{}'", hex.to_ascii_lowercase()),
+        _ => sql::text(s),
     }
 }
 
@@ -293,7 +304,7 @@ pub fn check_target_plan(schema: &Schema, model: &str, id: &Value, target: &Targ
     } else {
         sql::filter(schema, model, target, Some(&roles), d)
     };
-    let filter = match ctx.reach_sql(model, target, "t") {
+    let filter = match ctx.reach_sql(model, target, "t", d) {
         Some(c) => format!("({c}) AND ({filter})"),
         None => filter,
     };
@@ -421,7 +432,7 @@ pub fn explain_plans(
         Ok(Plan { dialect: d, sql, binds, columns: Vec::new() })
     };
     let member = if ctx.admitted(schema) || m.scope == crate::schema::Scope::Global { "1 = 1" } else { "1 = 0" };
-    let member = match ctx.reach_sql(model, target, "t") {
+    let member = match ctx.reach_sql(model, target, "t", d) {
         Some(c) => format!("{member} AND ({c})"),
         None => member.to_string(),
     };

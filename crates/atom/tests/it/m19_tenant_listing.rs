@@ -177,9 +177,9 @@ async fn add_membership(pool: &atom::db::Database, tenant_id: Uuid, entity_id: U
         "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
          SELECT $1, kind, $2, $3 FROM principals WHERE id = $2
          ON CONFLICT (tenant_id, principal_id) DO UPDATE SET status = EXCLUDED.status",
-        r#"INSERT INTO tenant_memberships (tenant_id, entity_id, status)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (tenant_id, entity_id) DO UPDATE SET status = EXCLUDED.status"#,
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+         SELECT $1, kind, $2, $3 FROM principals WHERE id = $2
+         ON CONFLICT (tenant_id, principal_id) DO UPDATE SET status = EXCLUDED.status"#,
     )
     .bind(tenant_id)
     .bind(entity_id)

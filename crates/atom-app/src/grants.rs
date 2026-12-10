@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{App, ListError};
 
-mod postgres;
+mod store;
 
 /// A record, by model and id: `{ "type": "Rack", "id": "…" }`.
 #[derive(Clone, Debug, Deserialize)]

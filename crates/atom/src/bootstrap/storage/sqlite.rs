@@ -985,12 +985,15 @@ pub(super) async fn stamp_entity(
     entity_id: Uuid,
     managed_by_config: &str,
 ) -> Result<u64, sqlx::Error> {
-    sqlx::query(r#"UPDATE entities SET managed_by = $2 WHERE id = $1"#)
+    // A write through the `entities` view counts no changed rows on SQLite
+    // (its triggers do the writing); count what it returns instead.
+    sqlx::query(r#"UPDATE entities SET managed_by = $2 WHERE id = $1
+           RETURNING id"#)
         .bind(entity_id)
         .bind(managed_by_config)
-        .execute(&mut *conn)
-        .await
-        .map(|result| result.rows_affected())
+        .fetch_all(&mut *conn)
+    .await
+    .map(|rows| rows.len() as u64)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1005,13 +1008,21 @@ pub(super) async fn entity_state(
     attributes: &Value,
 ) -> Result<Option<EntityState>, sqlx::Error> {
     sqlx::query_as::<_, EntityState>(
-        r#"SELECT kind, attributes,
+        // Callers keep no attributes (an app declares fields instead), so the
+        // configured ones are what identity syncing reads: the login email
+        // lives in `entity_emails`.
+        r#"SELECT kind, $7 AS attributes,
                   kind = $2
                   AND name = $3
                   AND alias IS NOT DISTINCT FROM $4
                   AND tenant_id IS NOT DISTINCT FROM $5
                   AND status = $6
-                  AND atom_json_eq(attributes, $7)
+                  -- The login email is kept in entity_emails: one other
+                  -- than the configured one is drift.
+                  AND NOT EXISTS (
+                      SELECT 1 FROM entity_emails em
+                      WHERE em.entity_id = $1 AND em.email IS NOT lower(json_extract($7, '$.email'))
+                  )
                   AND deleted_at IS NULL AS matches
            FROM entities
            WHERE id = $1"#,
@@ -1039,10 +1050,13 @@ pub(super) async fn insert_entity(
     attributes: &Value,
     managed_by_config: &str,
 ) -> Result<u64, sqlx::Error> {
+    // A write through the `entities` view counts no changed rows on SQLite
+    // (its triggers do the writing); count what it returns instead.
     sqlx::query(
         r#"INSERT INTO entities (id, kind, name, alias, tenant_id, status, attributes, managed_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-           ON CONFLICT (id) DO NOTHING"#,
+           SELECT $1, $2, $3, $4, $5, $6, $7, $8
+           WHERE NOT EXISTS (SELECT 1 FROM principals WHERE id = $1)
+           RETURNING id"#,
     )
     .bind(entity_id)
     .bind(entity_kind)
@@ -1052,9 +1066,9 @@ pub(super) async fn insert_entity(
     .bind(entity_status)
     .bind(attributes.to_string())
     .bind(managed_by_config)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await
-    .map(|result| result.rows_affected())
+    .map(|rows| rows.len() as u64)
 }
 
 pub(super) async fn entity_tenant(
@@ -1086,15 +1100,14 @@ pub(super) async fn tenant_matches(
     tenant_name: &str,
     alias: &Option<String>,
     tenant_status: &TenantStatus,
-    tenant_tags: &[String],
-    attributes: &Value,
+    _tenant_tags: &[String],
+    _attributes: &Value,
 ) -> Result<Option<bool>, sqlx::Error> {
+    // Tenants keep no tags or attributes any more.
     sqlx::query_scalar::<_, bool>(
         r#"SELECT name = $2
                   AND alias IS NOT DISTINCT FROM $3
                   AND status = $4
-                  AND tags = $5
-                  AND atom_json_eq(attributes, $6)
                   AND deleted_at IS NULL
            FROM tenants
            WHERE id = $1"#,
@@ -1103,8 +1116,6 @@ pub(super) async fn tenant_matches(
     .bind(tenant_name)
     .bind(alias)
     .bind(tenant_status)
-    .bind(serde_json::to_string(tenant_tags).expect("string array serializes"))
-    .bind(attributes.to_string())
     .fetch_optional(&mut *conn)
     .await
 }
@@ -1116,21 +1127,19 @@ pub(super) async fn insert_tenant(
     tenant_name: &str,
     alias: &Option<String>,
     tenant_status: &TenantStatus,
-    tenant_tags: &[String],
-    attributes: &Value,
+    _tenant_tags: &[String],
+    _attributes: &Value,
     managed_by_config: &str,
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO tenants (id, name, alias, status, tags, attributes, managed_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+        r#"INSERT INTO tenants (id, name, alias, status, managed_by)
+           VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT (id) DO NOTHING"#,
     )
     .bind(tenant_id)
     .bind(tenant_name)
     .bind(alias)
     .bind(tenant_status)
-    .bind(serde_json::to_string(tenant_tags).expect("string array serializes"))
-    .bind(attributes.to_string())
     .bind(managed_by_config)
     .execute(&mut *conn)
     .await
