@@ -120,6 +120,12 @@ pub fn finding(f: &Finding, smt: bool, verbose: bool) {
                     "DISAGREES (translation bug)"
                 }
             );
+            if let Some(agrees) = cx.sql_agrees {
+                println!(
+                    "    replay through SQL:           {}",
+                    if agrees { "agrees" } else { "DISAGREES (SQL translation bug)" }
+                );
+            }
             for s in &cx.steps {
                 let cedar = match &s.cedar {
                     Some(c) if !c.reached_cedar => "tenant guard".to_string(),

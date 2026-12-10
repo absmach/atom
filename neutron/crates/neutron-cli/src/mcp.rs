@@ -188,6 +188,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let v = Verifier::new(schema(&p)?, &z3);
             let mut findings = v.builtins();
             findings.extend(v.properties(&p.props));
+            crate::sandbox::replay(schema(&p)?, &mut findings)?;
             let count = |s: Status| findings.iter().filter(|f| f.status == s).count();
             let summary = json!({
                 "checks": findings.len(),

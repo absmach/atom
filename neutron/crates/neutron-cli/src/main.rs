@@ -424,14 +424,20 @@ fn run(cli: Cli) -> Result<bool> {
             let v = Verifier::new(schema, &z3);
             let mut findings = v.builtins();
             findings.extend(v.properties(&p.props));
+            // Every example the solver gave, through the generated SQL too.
+            sandbox::replay(schema, &mut findings)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&findings)?);
             } else {
                 report::findings(&findings, verbose, smt);
             }
-            Ok(findings
+            let sql_agrees = findings
                 .iter()
-                .all(|f| matches!(f.status, Status::Proved | Status::Skipped)))
+                .all(|f| f.counterexample.as_ref().is_none_or(|c| c.sql_agrees != Some(false)));
+            Ok(sql_agrees
+                && findings
+                    .iter()
+                    .all(|f| matches!(f.status, Status::Proved | Status::Skipped)))
         }
         Cmd::Matrix { dir, json } => {
             let p = load(&dir)?;

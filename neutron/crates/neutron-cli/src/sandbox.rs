@@ -4,8 +4,9 @@
 
 use anyhow::{Context, Result};
 use neutron_core::cases::{self, Suite};
-use neutron_core::eval::Val;
-use neutron_core::policy::{Action, FieldAction};
+use neutron_core::eval::{Ent, Request, Val};
+use neutron_core::verify::Finding;
+use neutron_core::policy::{Action, FieldAction, Target};
 use neutron_core::schema::{FieldType, Runtime, Scalar, Schema, Scope};
 use neutron_core::sql::{self, ident, kind_column, Dialect};
 use rusqlite::types::Value as Sq;
@@ -232,57 +233,90 @@ pub fn probes(schema: &Schema, suite: &Suite, d: Dialect) -> Vec<Probe> {
     let evals = cases::run(schema, suite);
     let mut out = Vec::new();
     for (i, (c, ev)) in suite.cases.iter().zip(&evals).enumerate() {
-        let req = cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now);
-        let target = cases::target(c);
-        let m = &schema.models[&c.model];
-        let mut roles: BTreeSet<String> = req
-            .as_ref()
-            .map(|r| schema.role_closure(&r.roles.iter().cloned().collect::<Vec<_>>()))
-            .unwrap_or_default();
-        // The case's platform roles and request attributes fold in too.
-        roles.extend(c.platform_roles.iter().map(|r| neutron_core::policy::platform_key(r)));
-        roles.extend(c.context.iter().map(|(k, v)| neutron_core::policy::context_key(k, v)));
-        let filter = sql::filter(schema, &c.model, &target, Some(&roles), d);
-        let query = format!(
-            "SELECT EXISTS (SELECT 1 FROM {} t WHERE t.id = :id AND {filter})",
-            ident(&m.table)
-        );
-        let member = req.as_ref().is_some_and(|r| r.member);
-        let (kind, caller) = match &req {
-            Some(r) => (
-                schema
-                    .models
-                    .get(&r.caller.model)
-                    .and_then(|m| m.principal.as_ref())
-                    .map_or("user", |k| k.as_str()),
-                r.caller.id,
-            ),
-            None => ("user", -1),
-        };
-        let params = param_names(&query)
-            .into_iter()
-            .map(|n| {
-                let v = match n.as_str() {
-                    "id" => V::Int(c.id),
-                    "caller" => V::Int(caller),
-                    "caller_kind" => V::Text(kind.into()),
-                    "tenant" => c.tenant.map_or(V::Null, V::Int),
-                    "now" => V::Int(suite.now),
-                    _ => V::Null,
-                };
-                (n, v)
-            })
-            .collect();
+        let req = cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now).map(|r| Request {
+            platform_roles: c.platform_roles.iter().cloned().collect(),
+            context: c.context.clone(),
+            ..r
+        });
+        let (query, params, refused) = probe(schema, req.as_ref(), &c.model, c.id, &cases::target(c), c.tenant, suite.now, d);
         out.push(Probe {
             index: i,
             query,
             params,
-            refused: m.scope != Scope::Global && !member,
+            refused,
             eval_allowed: ev.decision.allowed,
             expect: c.expect,
         });
     }
     out
+}
+
+/// The query asking whether `req` (none: an unknown caller) may do `target`
+/// on record `id` of `model`, its parameters, and whether the request is
+/// refused before SQL: outside the record's tenant, as neither a member nor
+/// a holder of a platform role a rule names.
+#[allow(clippy::too_many_arguments)]
+fn probe(schema: &Schema, req: Option<&Request>, model: &str, id: i64, target: &Target, tenant: Option<i64>, now: i64, d: Dialect) -> (String, Vec<(String, V)>, bool) {
+    let m = &schema.models[model];
+    let mut roles: BTreeSet<String> = req
+        .map(|r| schema.role_closure(&r.roles.iter().cloned().collect::<Vec<_>>()))
+        .unwrap_or_default();
+    // Platform roles and request attributes fold in with the roles.
+    if let Some(r) = req {
+        roles.extend(r.platform_roles.iter().map(|p| neutron_core::policy::platform_key(p)));
+        roles.extend(r.context.iter().map(|(k, v)| neutron_core::policy::context_key(k, v)));
+    }
+    let filter = sql::filter(schema, model, target, Some(&roles), d);
+    let query = format!("SELECT EXISTS (SELECT 1 FROM {} t WHERE t.id = :id AND {filter})", ident(&m.table));
+    let admitted = req.is_some_and(|r| r.member || schema.platform_roles().iter().any(|p| r.platform_roles.contains(p)));
+    let (kind, caller) = match req {
+        Some(r) => (
+            schema.models.get(&r.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str()),
+            r.caller.id,
+        ),
+        None => ("user", -1),
+    };
+    let params = param_names(&query)
+        .into_iter()
+        .map(|n| {
+            let v = match n.as_str() {
+                "id" => V::Int(id),
+                "caller" => V::Int(caller),
+                "caller_kind" => V::Text(kind.into()),
+                "tenant" => tenant.map_or(V::Null, V::Int),
+                "now" => V::Int(now),
+                _ => V::Null,
+            };
+            (n, v)
+        })
+        .collect();
+    (query, params, m.scope != Scope::Global && !admitted)
+}
+
+/// Replay every example the solver gave through the generated SQL: each
+/// step asked of the evaluator and Cedar is asked of SQLite too, on the
+/// example's records loaded as they are. A step against an older schema
+/// (`diff`) is left out.
+pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
+    for f in findings {
+        let Some(cx) = &mut f.counterexample else { continue };
+        let Some(rec) = cx.decoded.record.clone() else { continue };
+        let mut agrees = true;
+        for s in cx.steps.iter_mut().filter(|s| !s.schema_old) {
+            let world = match (&cx.decoded.after, s.after) {
+                (Some(after), true) => after,
+                _ => &cx.decoded.world,
+            };
+            let req = if s.subset { &cx.decoded.req2 } else { &cx.decoded.req };
+            let sb = Sandbox::loose(schema)?;
+            sb.load(schema, &Suite { now: req.now, world: world.clone(), cases: Vec::new() })?;
+            let allowed = sb.allows(schema, req, &rec, &s.target)?;
+            s.sql = Some(allowed);
+            agrees &= allowed == s.expected;
+        }
+        cx.sql_agrees = Some(agrees);
+    }
+    Ok(())
 }
 
 /// The named parameters of a query (`:caller`), in order of first use,
@@ -362,6 +396,46 @@ impl Sandbox {
         Self::with_tables(&sql::ddl(schema, Dialect::Sqlite))
     }
 
+    /// The model's tables with their columns and none of their constraints,
+    /// for records that name only the fields the rules read, as a solver's
+    /// example does: a field it leaves out is NULL, as the evaluator reads
+    /// it.
+    pub fn loose(schema: &Schema) -> Result<Sandbox> {
+        let mut ddl = String::new();
+        for t in sql::tables(schema, Dialect::Sqlite) {
+            let cols: Vec<String> = t
+                .columns
+                .iter()
+                .map(|(_, def)| {
+                    let mut w = def.split_whitespace();
+                    let (name, ty) = (w.next().unwrap_or_default(), w.next().unwrap_or_default());
+                    if def.contains("PRIMARY KEY") { format!("{name} {ty} PRIMARY KEY") } else { format!("{name} {ty}") }
+                })
+                .collect();
+            ddl.push_str(&format!("CREATE TABLE {} ({});\n", ident(&t.name), cols.join(", ")));
+        }
+        if let Some(view) = sql::principal_view(schema, Dialect::Sqlite) {
+            ddl.push_str(&view);
+        }
+        Self::with_tables(&ddl)
+    }
+
+    /// Whether the generated SQL lets `req` do `target` on `rec`.
+    pub fn allows(&self, schema: &Schema, req: &Request, rec: &Ent, target: &Target) -> Result<bool> {
+        let (query, params, refused) = probe(schema, Some(req), &rec.model, rec.id, target, req.tenant, req.now, Dialect::Sqlite);
+        if refused {
+            return Ok(false);
+        }
+        self.exists(&query, &params)
+    }
+
+    fn exists(&self, query: &str, params: &[(String, V)]) -> Result<bool> {
+        let mut stmt = self.conn.prepare(query).with_context(|| format!("preparing\n{query}"))?;
+        let params: Vec<(String, Sq)> = params.iter().map(|(n, v)| (format!(":{n}"), sq(v))).collect();
+        let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params.iter().map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql)).collect();
+        Ok(stmt.query_row(refs.as_slice(), |r| r.get::<_, i64>(0))? == 1)
+    }
+
     /// A sandbox whose tables come from `ddl`, such as the migration files.
     pub fn with_tables(ddl: &str) -> Result<Sandbox> {
         let conn = Connection::open_in_memory()?;
@@ -392,22 +466,7 @@ impl Sandbox {
     pub fn run(&self, schema: &Schema, suite: &Suite) -> Result<Vec<SqlCase>> {
         let mut out = Vec::new();
         for p in probes(schema, suite, Dialect::Sqlite) {
-            let allowed = !p.refused && {
-                let mut stmt = self
-                    .conn
-                    .prepare(&p.query)
-                    .with_context(|| format!("preparing\n{}", p.query))?;
-                let params: Vec<(String, Sq)> = p
-                    .params
-                    .iter()
-                    .map(|(n, v)| (format!(":{n}"), sq(v)))
-                    .collect();
-                let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params
-                    .iter()
-                    .map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql))
-                    .collect();
-                stmt.query_row(refs.as_slice(), |r| r.get::<_, i64>(0))? == 1
-            };
+            let allowed = !p.refused && self.exists(&p.query, &p.params)?;
             out.push(SqlCase {
                 index: p.index,
                 sql_allowed: allowed,
@@ -564,6 +623,24 @@ mod tests {
         assert!(sb.conn.execute("INSERT INTO shop VALUES ('studio-mia')", []).is_ok());
         assert!(sb.conn.execute("INSERT INTO shop VALUES (NULL)", []).is_ok(), "NULL passes, as in a CHECK");
         assert!(sb.conn.execute("INSERT INTO shop VALUES ('Studio Mia')", []).is_err());
+    }
+
+    /// Every example the solver gives for the projects app (proofs and the
+    /// counterexamples of its deliberate mistakes alike) is decided the same
+    /// by the generated SQL as by the solver.
+    #[test]
+    fn every_solver_example_replays_alike_through_sql() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        let p = neutron_core::project::load(&dir).unwrap();
+        let schema = p.schema.unwrap();
+        let z3 = neutron_z3::Z3::default();
+        let v = neutron_core::verify::Verifier::new(&schema, &z3);
+        let mut findings = v.builtins();
+        findings.extend(v.properties(&p.props));
+        replay(&schema, &mut findings).unwrap();
+        let replayed: Vec<bool> = findings.iter().filter_map(|f| f.counterexample.as_ref()?.sql_agrees).collect();
+        assert!(replayed.len() >= 10, "{} examples replayed", replayed.len());
+        assert!(replayed.iter().all(|a| *a), "SQL disagrees on an example");
     }
 
     /// The projects example with Project and Task materialized.

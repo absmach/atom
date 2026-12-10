@@ -45,6 +45,10 @@ pub struct Counterexample {
     pub replay_agrees: bool,
     /// True when Cedar's authorizer reaches the same decisions as the solver.
     pub cedar_agrees: bool,
+    /// True when the generated SQL does, run on the example by a runtime
+    /// that can (the CLI's SQLite sandbox); None when not run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sql_agrees: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -54,6 +58,20 @@ pub struct Replay {
     pub decision: Decision,
     /// The same request decided by Cedar's authorizer.
     pub cedar: Option<CedarDecision>,
+    /// The same request decided by the generated SQL, when run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sql: Option<bool>,
+    /// What was asked, for replaying it elsewhere: the target, on the
+    /// records after the write, with the subset of roles, against the old
+    /// schema.
+    #[serde(skip)]
+    pub target: Target,
+    #[serde(skip)]
+    pub after: bool,
+    #[serde(skip)]
+    pub subset: bool,
+    #[serde(skip)]
+    pub schema_old: bool,
 }
 
 /// A decision the solver claims holds in its model; checked by replay.
@@ -158,6 +176,11 @@ impl<'a> Verifier<'a> {
                 expected: c.expect,
                 decision,
                 cedar,
+                sql: None,
+                target: c.target.clone(),
+                after: c.after,
+                subset: c.subset,
+                schema_old: c.schema_old,
             });
         }
         let replay_agrees = steps.iter().all(|s| s.decision.allowed == s.expected);
@@ -169,6 +192,7 @@ impl<'a> Verifier<'a> {
             steps,
             replay_agrees,
             cedar_agrees,
+            sql_agrees: None,
         }
     }
 
