@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod drift;
 pub mod explain;
+pub mod fuzz;
 pub mod mcp;
 pub mod migrations;
 pub mod pg;

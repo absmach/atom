@@ -104,6 +104,25 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Draw random worlds from the schema and compare the evaluator with the
+    /// generated SQL on every caller, record and action (SQLite, or Postgres
+    /// with --pg).
+    Fuzz {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// How many worlds to draw.
+        #[arg(long, default_value_t = 20)]
+        worlds: usize,
+        /// The first world's seed; a reported difference names its seed.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long)]
+        pg: bool,
+        #[arg(long, value_name = "URL")]
+        pg_url: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Explain one decision against the test fixtures.
     Explain {
         #[arg(default_value = ".")]
@@ -412,6 +431,37 @@ fn run(cli: Cli) -> Result<bool> {
             let p = load(&dir)?;
             println!("{}", serde_json::to_string_pretty(schema_of(&p)?)?);
             Ok(true)
+        }
+        Cmd::Fuzz {
+            dir,
+            worlds,
+            seed,
+            pg,
+            pg_url,
+            json,
+        } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let target = (pg || pg_url.is_some()).then_some(pg_url.as_deref());
+            let out = neutron_cli::fuzz::run(schema, worlds, seed, target)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            } else {
+                for m in out.mismatches.iter().take(10) {
+                    println!(
+                        "differs (seed {}): {} in tenant {:?}, {} on {}#{}: evaluator {}, SQL {}\n  {}",
+                        m.seed, m.caller, m.tenant, m.action, m.model, m.id, m.evaluator, m.sql, m.query
+                    );
+                }
+                println!(
+                    "{} worlds, {} decisions ({} allowed), {} differ",
+                    out.worlds,
+                    out.decisions,
+                    out.allowed,
+                    out.mismatches.len()
+                );
+            }
+            Ok(out.mismatches.is_empty())
         }
         Cmd::Prove {
             dir,

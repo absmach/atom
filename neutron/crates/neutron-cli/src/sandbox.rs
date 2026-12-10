@@ -293,6 +293,28 @@ fn probe(schema: &Schema, req: Option<&Request>, model: &str, id: i64, target: &
     (query, params, m.scope != Scope::Global && !admitted)
 }
 
+/// The model's tables in dialect `d` with their columns and none of their
+/// constraints (see [`Sandbox::loose`]).
+pub fn loose_ddl(schema: &Schema, d: Dialect) -> String {
+    let mut ddl = String::new();
+    for t in sql::tables(schema, d) {
+        let cols: Vec<String> = t
+            .columns
+            .iter()
+            .map(|(_, def)| {
+                let mut w = def.split_whitespace();
+                let (name, ty) = (w.next().unwrap_or_default(), w.next().unwrap_or_default());
+                if def.contains("PRIMARY KEY") { format!("{name} {ty} PRIMARY KEY") } else { format!("{name} {ty}") }
+            })
+            .collect();
+        ddl.push_str(&format!("CREATE TABLE {} ({});\n", ident(&t.name), cols.join(", ")));
+    }
+    if let Some(view) = sql::principal_view(schema, d) {
+        ddl.push_str(&view);
+    }
+    ddl
+}
+
 /// Replay every example the solver gave through the generated SQL: each
 /// step asked of the evaluator and Cedar is asked of SQLite too, on the
 /// example's records loaded as they are. A step against an older schema
@@ -401,23 +423,7 @@ impl Sandbox {
     /// example does: a field it leaves out is NULL, as the evaluator reads
     /// it.
     pub fn loose(schema: &Schema) -> Result<Sandbox> {
-        let mut ddl = String::new();
-        for t in sql::tables(schema, Dialect::Sqlite) {
-            let cols: Vec<String> = t
-                .columns
-                .iter()
-                .map(|(_, def)| {
-                    let mut w = def.split_whitespace();
-                    let (name, ty) = (w.next().unwrap_or_default(), w.next().unwrap_or_default());
-                    if def.contains("PRIMARY KEY") { format!("{name} {ty} PRIMARY KEY") } else { format!("{name} {ty}") }
-                })
-                .collect();
-            ddl.push_str(&format!("CREATE TABLE {} ({});\n", ident(&t.name), cols.join(", ")));
-        }
-        if let Some(view) = sql::principal_view(schema, Dialect::Sqlite) {
-            ddl.push_str(&view);
-        }
-        Self::with_tables(&ddl)
+        Self::with_tables(&loose_ddl(schema, Dialect::Sqlite))
     }
 
     /// Whether the generated SQL lets `req` do `target` on `rec`.
