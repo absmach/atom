@@ -10,8 +10,8 @@ use crate::{App, ListError};
 
 impl App {
     /// Fail unless broker topics can address `model`: it exists, `field`
-    /// (when given) is one of its fields, and it declares `publish` and
-    /// `subscribe`.
+    /// (when given) is one of its fields and `@unique`, so a topic names one
+    /// record in its tenant, and it declares `publish` and `subscribe`.
     pub fn check_topic_model(&self, model: &str, field: Option<&str>) -> Result<(), ListError> {
         let m = self
             .schema()
@@ -19,8 +19,14 @@ impl App {
             .get(model)
             .ok_or_else(|| ListError::Plan(format!("unknown model `{model}`")))?;
         if let Some(f) = field {
-            if !m.fields.contains_key(f) {
-                return Err(ListError::Plan(format!("`{model}` has no field `{f}`")));
+            match m.fields.get(f) {
+                None => return Err(ListError::Plan(format!("`{model}` has no field `{f}`"))),
+                Some(field) if !field.unique => {
+                    return Err(ListError::Plan(format!(
+                        "`{model}.{f}` must be @unique, so a topic names one record in its tenant"
+                    )))
+                }
+                Some(_) => {}
             }
         }
         for action in ["publish", "subscribe"] {

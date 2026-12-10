@@ -327,6 +327,7 @@ pub(crate) async fn context(
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64),
         platform_roles: platform_roles.into_iter().collect(),
+        context: Default::default(),
     })
 }
 

@@ -28,14 +28,14 @@ fn app() -> &'static atom_app::App {
     std::fs::write(
         dir.join("schema/lines.cedarschema"),
         r#"@indexes("tenant, route")
-entity Line in [Tenant] { tenant: Tenant, route: String };
-action "publish", "subscribe" appliesTo { principal: [Human, Device], resource: [Line] };
+entity Line in [Tenant] { tenant: Tenant, @unique route: String };
+action "publish", "subscribe" appliesTo { principal: [Human, Device], resource: [Line], context: { subtopic: String } };
 "#,
     )
     .expect("schema");
     std::fs::write(
         dir.join("schema/lines.cedar"),
-        r#"permit (principal, action == Action::"publish", resource is Line) when { principal in resource.tenant.member };
+        r#"permit (principal, action == Action::"publish", resource is Line) when { principal in resource.tenant.member && context.subtopic != "control" };
 permit (principal, action == Action::"subscribe", resource is Line) when { principal in resource.tenant.admin };
 "#,
     )
@@ -184,7 +184,7 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
         .expect("alias");
 
     // By id: members publish, admins subscribe, outsiders do neither.
-    let by_id = broker(&pool, app, "{resource}/#", "Line").await;
+    let by_id = broker(&pool, app, "{resource}/{subtopic}", "Line").await;
     let t = format!("{press}/telemetry");
     assert!(may(&by_id, bob, Action::Publish, &t).await);
     assert!(!may(&by_id, bob, Action::Subscribe, &t).await);
@@ -257,9 +257,19 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
         "no such tenant"
     );
 
+    // The rules see the topic's subtopic: members publish anything but
+    // `control`.
+    assert!(!may(&by_id, bob, Action::Publish, &format!("{press}/control")).await);
+    assert!(may(&by_id, bob, Action::Publish, &format!("{press}/controls")).await);
+
     // A route that is not one record, with no tenant to narrow it, is refused.
     let ambiguous = broker(&pool, app, "{resource}/#", "Line.route").await;
     assert!(!may(&ambiguous, bob, Action::Publish, "press/x").await);
+
+    // A field topics look records up by must be unique in its tenant.
+    assert!(app.check_topic_model("Line", Some("route")).is_ok());
+    let not_unique = app.check_topic_model("Line", Some("tenant")).unwrap_err();
+    assert!(not_unique.to_string().contains("@unique"), "{not_unique}");
 
     query("DROP TABLE line", "")
         .execute(&pool)

@@ -26,9 +26,27 @@ impl App {
         id: Uuid,
         action: &str,
     ) -> Result<bool, ListError> {
+        self.check_in_context(pool, caller, tenant, model, id, action, Default::default())
+            .await
+    }
+
+    /// [`App::check`], with the request attributes the app declares on its
+    /// action (a broker topic's `subtopic` on `publish`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn check_in_context(
+        &self,
+        pool: &sqlx::PgPool,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        action: &str,
+        context: std::collections::BTreeMap<String, String>,
+    ) -> Result<bool, ListError> {
         let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
-        let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
+        let mut ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
+        ctx.context = context;
         let plan = neutron_core::contract::check_target_plan(
             self.schema(),
             model,

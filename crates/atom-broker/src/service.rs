@@ -360,14 +360,25 @@ impl BrokerAuth {
             caller: subject_id,
             token: None,
         };
+        // What rules may test: `context.topic` and `context.subtopic`, where
+        // the app declares them on the action.
+        let context = [
+            ("topic".to_string(), topic.to_string()),
+            (
+                "subtopic".to_string(),
+                matched.subtopic.clone().unwrap_or_default(),
+            ),
+        ]
+        .into();
         let allowed = match app
-            .check(
+            .check_in_context(
                 pool.as_postgres(),
                 who,
                 record_tenant,
                 &model.model,
                 id,
                 action,
+                context,
             )
             .await
         {

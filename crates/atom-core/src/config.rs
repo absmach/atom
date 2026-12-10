@@ -202,9 +202,10 @@ pub struct BrokerAuthConfig {
 
 /// The app model broker topics address (`ATOM_BROKER_TOPIC_MODEL`): with
 /// `Channel`, a topic's `{resource}` segment is a `Channel`'s id; with
-/// `Channel.route`, its `route`. A `{tenant}` segment is the tenant's id or
-/// alias. The app's rules then decide `publish` and `subscribe`, which it
-/// declares as actions on that model.
+/// `Channel.route`, its `route`, which the app declares `@unique`. A
+/// `{tenant}` segment is the tenant's id or alias. The app's rules then decide
+/// `publish` and `subscribe`, which it declares as actions on that model, and
+/// may test `context.topic` and `context.subtopic` where those declare them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokerTopicModel {
     pub model: String,
