@@ -10,7 +10,7 @@
         ],
         [
           "kind",
-          "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ('application', 'device', 'human', 'service', 'workload'))"
+          "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ('agent', 'application', 'device', 'human', 'service', 'workload'))"
         ]
       ],
       "constraints": [
@@ -132,7 +132,7 @@
         ],
         [
           "principal_kind",
-          "\"principal_kind\" TEXT CHECK (\"principal_kind\" IN ('application', 'device', 'human', 'service', 'workload'))"
+          "\"principal_kind\" TEXT CHECK (\"principal_kind\" IN ('agent', 'application', 'device', 'human', 'service', 'workload'))"
         ],
         [
           "principal_id",
@@ -472,6 +472,78 @@
       ]
     },
     {
+      "name": "agent",
+      "columns": [
+        [
+          "id",
+          "id BLOB PRIMARY KEY"
+        ],
+        [
+          "kind",
+          "\"kind\" TEXT NOT NULL DEFAULT 'agent' CHECK (\"kind\" = 'agent')"
+        ],
+        [
+          "created_at",
+          "\"created_at\" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        ],
+        [
+          "name",
+          "\"name\" TEXT NOT NULL"
+        ],
+        [
+          "status",
+          "\"status\" TEXT NOT NULL DEFAULT 'active' CHECK (\"status\" IN ('active', 'inactive', 'suspended'))"
+        ],
+        [
+          "managed_by",
+          "\"managed_by\" TEXT"
+        ],
+        [
+          "alias",
+          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" REGEXP '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
+        ],
+        [
+          "external_id",
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+        ],
+        [
+          "revision",
+          "\"revision\" INTEGER NOT NULL DEFAULT 1"
+        ],
+        [
+          "tenant_id",
+          "\"tenant_id\" BLOB"
+        ],
+        [
+          "deleted_at",
+          "\"deleted_at\" TEXT"
+        ]
+      ],
+      "constraints": [
+        "FOREIGN KEY (id, \"kind\") REFERENCES \"principals\" (id, \"kind\") ON DELETE CASCADE",
+        "FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
+        "UNIQUE (\"tenant_id\", id)"
+      ],
+      "indexes": [
+        [
+          "agent_name_live",
+          "CREATE UNIQUE INDEX \"agent_name_live\" ON \"agent\" (\"name\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "agent_alias_live",
+          "CREATE UNIQUE INDEX \"agent_alias_live\" ON \"agent\" (\"alias\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "agent_external_id_live",
+          "CREATE UNIQUE INDEX \"agent_external_id_live\" ON \"agent\" (\"external_id\", COALESCE(\"tenant_id\", x'00000000000000000000000000000000')) WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
+          "agent_tenant_id_list",
+          "CREATE INDEX \"agent_tenant_id_list\" ON \"agent\" (\"tenant_id\", id);"
+        ]
+      ]
+    },
+    {
       "name": "tenant_memberships",
       "columns": [
         [
@@ -488,7 +560,7 @@
         ],
         [
           "principal_kind",
-          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('application', 'device', 'human', 'service', 'workload'))"
+          "\"principal_kind\" TEXT NOT NULL CHECK (\"principal_kind\" IN ('agent', 'application', 'device', 'human', 'service', 'workload'))"
         ],
         [
           "principal_id",
@@ -1009,7 +1081,8 @@
   "files": {
     "0001_magistrala.sql": "4a7c75bdf9ecd80b",
     "0002_rules_and_alarms.sql": "4318b4bcbfc9d177",
-    "0003_dashboards.sql": "66b49cc22a1117fd"
+    "0003_dashboards.sql": "66b49cc22a1117fd",
+    "0004_agents.sql": "8dab1fa91fc20bef"
   },
-  "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t;\n"
+  "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }
