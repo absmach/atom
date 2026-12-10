@@ -55,7 +55,9 @@ impl AccessContext {
     /// Whether the caller passes a tenant's guard: it is a member, or holds
     /// a platform role the rules name.
     pub fn admitted(&self, schema: &Schema) -> bool {
-        self.member || schema.platform_roles().iter().any(|r| self.platform_roles.contains(r))
+        // With no tenant there is none to be a member of: the guard lets the
+        // request reach only records outside any tenant.
+        self.tenant.is_none() || self.member || schema.platform_roles().iter().any(|r| self.platform_roles.contains(r))
     }
 
     /// The roles a plan is folded with: the caller's tenant roles with the
@@ -726,6 +728,85 @@ mod tests {
             assert!(r.passed, "{:?} as {:?}: evaluator {}, Cedar {} {:?}", r.case.action, r.case.platform_roles, r.decision.allowed, r.cedar.allowed, r.cedar.errors);
         }
 
+    }
+
+    /// A record whose tenant is optional and unset is outside any tenant: a
+    /// request with no tenant reaches it as the rules allow, a request in a
+    /// tenant never does, and a request with no tenant reaches nothing inside
+    /// one. Plans, the evaluator and Cedar agree.
+    #[test]
+    fn records_outside_any_tenant_are_reached_by_requests_with_none() {
+        let src = |name: &str, text: &str| crate::Source { name: name.into(), text: text.into() };
+        let sources = [
+            src(
+                "schema/app.cedarschema",
+                "@tenant entity Shop { name: String, admin: Role, member: Role };\n\
+                 entity Note in [Shop] { shop?: Shop, author: Human, body: String };",
+            ),
+            src(
+                "schema/app.cedar",
+                r#"permit (principal, action == Action::"read", resource is Note) when { resource.author == principal };"#,
+            ),
+        ];
+        let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        assert!(s.may_be_outside(&s.models["Note"]));
+        let ctx = AccessContext {
+            caller: Caller { kind: "human".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) },
+            tenant: None,
+            member: false,
+            roles: BTreeSet::new(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 1_700_000_000,
+            platform_roles: BTreeSet::new(),
+            context: Default::default(),
+        };
+        assert!(ctx.admitted(&s), "no tenant, none to be a member of");
+        let id = Value::Text("1f0e6d3a-0000-4000-8000-000000000001".into());
+        let read = check_plan(&s, "Note", &id, Action::Read, &ctx, Dialect::Postgres).unwrap().sql;
+        assert!(read.contains(r#"IS NULL AND t."shop_id" IS NULL"#), "{read}");
+
+        let world: crate::eval::World = serde_json::from_value(serde_json::json!({
+            "records": {
+                "Shop": { "1": { "name": "Acme" } },
+                "Human": { "5": { "name": "ada" }, "6": { "name": "bob" } },
+                "Note": {
+                    "10": { "author": 5, "body": "mine, outside" },
+                    "11": { "shop": 1, "author": 5, "body": "mine, in Acme" },
+                    "12": { "author": 6, "body": "bob's, outside" }
+                },
+                "Membership": { "1": { "shop": 1, "principal": { "model": "Human", "id": 5 }, "roles": ["member"] } }
+            }
+        }))
+        .unwrap();
+        let case = |tenant: Option<i64>, id: i64, expect: bool| crate::cases::Case {
+            caller: "human:5".into(),
+            tenant,
+            model: "Note".into(),
+            id,
+            action: Action::Read,
+            field: None,
+            custom: None,
+            expect,
+            why: None,
+            platform_roles: Vec::new(),
+            context: Default::default(),
+        };
+        let suite = crate::cases::Suite {
+            now: 1_700_000_000,
+            world,
+            cases: vec![
+                case(None, 10, true),
+                case(None, 11, false),
+                case(None, 12, false),
+                case(Some(1), 10, false),
+                case(Some(1), 11, true),
+            ],
+        };
+        for r in crate::cases::run(&s, &suite) {
+            assert!(r.passed, "note {} in {:?}: evaluator {}, Cedar {} {:?}", r.case.id, r.case.tenant, r.decision.allowed, r.cedar.allowed, r.cedar.errors);
+        }
     }
 
     #[test]

@@ -149,7 +149,11 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
             let mut rec = Record::new();
             for f in m.fields.values().filter(|f| !f.implicit) {
                 if Some(f.name.as_str()) == tenant_field(m) {
-                    rec.insert(f.name.clone(), Val::Int(t.unwrap_or(1)));
+                    // Some records of a model whose tenant is optional are
+                    // outside any tenant.
+                    if !(schema.may_be_outside(m) && rng.chance(25)) {
+                        rec.insert(f.name.clone(), Val::Int(t.unwrap_or(1)));
+                    }
                     continue;
                 }
                 if f.optional && rng.chance(25) {
@@ -228,7 +232,10 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
     let mut cases = Vec::new();
     for p in &principals {
         let kind = schema.models[&p.model].principal.as_ref().map_or("user", |k| k.as_str()).to_string();
-        for t in 1..=TENANTS {
+        // Each tenant, and no tenant at all where a record may be outside one.
+        let outside = models.iter().any(|m| schema.may_be_outside(m));
+        let tenants = (1..=TENANTS).map(Some).chain(outside.then_some(None));
+        for t in tenants {
             for m in models.iter().filter(|m| !m.membership) {
                 let mut targets: Vec<(Action, Option<String>, Option<String>)> = Action::ALL.iter().map(|a| (*a, None, None)).collect();
                 targets.extend(m.actions.iter().map(|a| (Action::Read, None, Some(a.clone()))));
@@ -242,7 +249,7 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                     for (action, field, custom) in &targets {
                         cases.push(Case {
                             caller: format!("{kind}:{}", p.id),
-                            tenant: Some(t),
+                            tenant: t,
                             model: m.name.clone(),
                             id,
                             action: *action,

@@ -1099,10 +1099,14 @@ impl Engine {
             && match &m.scope {
                 Scope::Global => true,
                 Scope::TenantRoot => admitted && req.tenant == Some(ent.id),
-                Scope::Tenant { field } => {
-                    admitted
-                        && matches!(rec.and_then(|r| r.get(field)), Some(Val::Int(t)) if Some(*t) == req.tenant)
-                }
+                Scope::Tenant { field } => match req.tenant {
+                    // With no tenant, the request reaches records outside any.
+                    None => schema.may_be_outside(m) && !matches!(rec.and_then(|r| r.get(field)), Some(Val::Int(_))),
+                    Some(_) => {
+                        admitted
+                            && matches!(rec.and_then(|r| r.get(field)), Some(Val::Int(t)) if Some(*t) == req.tenant)
+                    }
+                },
             };
         if !guard {
             return CedarDecision {
@@ -1132,7 +1136,11 @@ impl Engine {
                 None,
             )
             .map_err(|e| e.to_string())?;
-            let policies = self.linked(world, req.now)?;
+            // Grants live in a tenant: a request with none holds none.
+            let policies = match req.tenant {
+                Some(_) => self.linked(world, req.now)?,
+                None => std::borrow::Cow::Borrowed(&self.policies),
+            };
             let resp = cp::Authorizer::new().is_authorized(&request, &policies, &entities);
             Ok(CedarDecision {
                 allowed: resp.decision() == cp::Decision::Allow,

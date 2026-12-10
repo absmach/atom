@@ -320,6 +320,11 @@ impl<'a> Evaluator<'a> {
                     V::Ent(e) => Some(e.id),
                     _ => None,
                 };
+                // With no tenant, the request reaches records outside any.
+                if self.req.tenant.is_none() {
+                    let outside = t.is_none() && self.schema.may_be_outside(m);
+                    return Trace::leaf("record is outside any tenant, as the request is", outside);
+                }
                 let same = t.is_some() && t == self.req.tenant;
                 Trace {
                     label: "tenant guard".into(),
@@ -369,7 +374,8 @@ impl<'a> Evaluator<'a> {
             Pred::Granted { grant } => {
                 let within = self.ancestors(ent);
                 let caller = self.ancestors(&self.req.caller);
-                let held = self.world.grants.iter().any(|g| {
+                // Grants live in a tenant: a request with none holds none.
+                let held = self.req.tenant.is_some() && self.world.grants.iter().any(|g| {
                     self.world.gives(g, grant)
                         && caller.contains(&g.principal)
                         && within.contains(&g.resource)

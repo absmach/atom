@@ -527,6 +527,15 @@ pub fn filter(
     filter_on(schema, model, target, roles, d, "t")
 }
 
+/// A record's tenant column `col` against the request's: the same tenant, or,
+/// where a record may be outside any tenant, none on either side.
+fn tenant_match(schema: &Schema, m: &crate::schema::Model, col: &str) -> String {
+    match schema.may_be_outside(m) {
+        true => format!("({col} = :tenant OR (:tenant IS NULL AND {col} IS NULL))"),
+        false => format!("{col} = :tenant"),
+    }
+}
+
 /// [`filter`] over the table aliased `alias`.
 /// The tenant guard (and soft delete) of `model` over `alias`, alone.
 pub fn guard_on(schema: &Schema, model: &str, alias: &str) -> String {
@@ -538,7 +547,7 @@ pub fn guard_on(schema: &Schema, model: &str, alias: &str) -> String {
     match &m.scope {
         Scope::Global => {}
         Scope::TenantRoot => parts.push(format!("{alias}.id = :tenant")),
-        Scope::Tenant { field } => parts.push(format!("{alias}.{} = :tenant", ident(&m.fields[field].column))),
+        Scope::Tenant { field } => parts.push(tenant_match(schema, m, &format!("{alias}.{}", ident(&m.fields[field].column)))),
     }
     if parts.is_empty() {
         return "1 = 1".into();
@@ -584,7 +593,7 @@ pub fn filter_on(
         Scope::Global => {}
         Scope::TenantRoot => parts.push(format!("{t}.id = :tenant")),
         Scope::Tenant { field } => {
-            parts.push(format!("{t}.{} = :tenant", ident(&m.fields[field].column)))
+            parts.push(tenant_match(schema, m, &format!("{t}.{}", ident(&m.fields[field].column))))
         }
     }
     let rules = match target {

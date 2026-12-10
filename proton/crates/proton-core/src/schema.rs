@@ -292,6 +292,17 @@ impl Schema {
         self.models.get(name)
     }
 
+    /// Whether a record of `model` may be outside any tenant: its tenant field
+    /// is optional (Atom's callers who signed up on their own). A request
+    /// with no tenant reaches those records, as the rules allow; a request in
+    /// a tenant never does.
+    pub fn may_be_outside(&self, model: &Model) -> bool {
+        match &model.scope {
+            Scope::Tenant { field } => model.fields[field].optional,
+            _ => false,
+        }
+    }
+
     /// The field that holds a model's tenant, or `None` for global models.
     pub fn tenant_field<'a>(&self, model: &'a Model) -> Option<&'a str> {
         match &model.scope {

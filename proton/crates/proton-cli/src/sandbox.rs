@@ -268,7 +268,9 @@ fn probe(schema: &Schema, req: Option<&Request>, model: &str, id: i64, target: &
     }
     let filter = sql::filter(schema, model, target, Some(&roles), d);
     let query = format!("SELECT EXISTS (SELECT 1 FROM {} t WHERE t.id = :id AND {filter})", ident(&m.table));
-    let admitted = req.is_some_and(|r| r.member || schema.platform_roles().iter().any(|p| r.platform_roles.contains(p)));
+    // With no tenant there is none to be a member of: the guard lets the
+    // request reach only records outside any tenant.
+    let admitted = req.is_some_and(|r| tenant.is_none() || r.member || schema.platform_roles().iter().any(|p| r.platform_roles.contains(p)));
     let (kind, caller) = match req {
         Some(r) => (
             schema.models.get(&r.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str()),

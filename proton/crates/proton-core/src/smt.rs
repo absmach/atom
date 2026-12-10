@@ -217,6 +217,10 @@ impl Encoder {
             .collect());
         e.axioms.push(dom);
         e.var("tenant", Sort::Int);
+        // A request with no tenant, where some record may be outside any.
+        if schema.models.values().any(|m| schema.may_be_outside(m)) {
+            e.var("no_tenant", Sort::Bool);
+        }
         e.var("member", Sort::Bool);
         e.var("now", Sort::Int);
         e.role_axioms(schema, Roles::Held);
@@ -682,6 +686,13 @@ impl Encoder {
                     Some(f) => format!("granted.{grant}.{base}.after.{f}"),
                 };
                 self.var(&name, Sort::Bool);
+                // Grants live in a tenant: a request with none holds none.
+                if self.index.contains_key(&("var:no_tenant".to_string(), Vec::new())) {
+                    let ax = format!("(=> {} (not {}))", q("no_tenant"), q(&name));
+                    if !self.axioms.contains(&ax) {
+                        self.axioms.push(ax);
+                    }
+                }
                 if !self.grants.iter().any(|g| g.3 == name) {
                     self.grants.push((grant.clone(), root.node, moved, name.clone()));
                 }
@@ -790,17 +801,27 @@ impl Encoder {
     /// Tenant and membership guard for a record of `model`.
     pub fn guard(&mut self, schema: &Schema, root: &Root) -> String {
         let m = &schema.models[&root.model];
+        // In a tenant unless the request has none (see `Schema::may_be_outside`).
+        let in_tenant = match self.index.contains_key(&("var:no_tenant".to_string(), Vec::new())) {
+            true => format!("(not {})", q("no_tenant")),
+            false => "true".into(),
+        };
         match &m.scope {
             Scope::Global => "true".into(),
             Scope::TenantRoot => {
                 let admitted = self.admitted(schema);
-                format!("(and {admitted} (= {} {}))", self.sym(root.node), q("tenant"))
+                format!("(and {in_tenant} {admitted} (= {} {}))", self.sym(root.node), q("tenant"))
             }
             Scope::Tenant { field } => {
                 let admitted = self.admitted(schema);
-                let (tv, _, _) = self.path(schema, root, std::slice::from_ref(field));
+                let (tv, defined, _) = self.path(schema, root, std::slice::from_ref(field));
                 let id = self.scalar(tv);
-                format!("(and {admitted} (= {id} {}))", q("tenant"))
+                let set = defined.join(" ");
+                let inside = format!("(and {in_tenant} {admitted} {set} (= {id} {}))", q("tenant"));
+                match schema.may_be_outside(m) {
+                    true => format!("(or {inside} (and {} (not (and true {set}))))", q("no_tenant")),
+                    false => inside,
+                }
             }
         }
     }
@@ -1142,7 +1163,7 @@ impl Encoder {
                 model: principal_model(schema, &caller_kind),
                 id: named_int("caller"),
             },
-            tenant: Some(named_int("tenant")),
+            tenant: (!named_bool("no_tenant")).then(|| named_int("tenant")),
             roles: roles(Roles::Held),
             member: named_bool("member"),
             now: named_int("now"),
