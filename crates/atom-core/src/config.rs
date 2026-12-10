@@ -123,29 +123,30 @@ pub struct Config {
     pub pki_platform_intermediate_key_path: Option<String>,
     pub cache: CacheConfig,
     pub broker_auth: BrokerAuthConfig,
-    /// Who decides on tenant objects while Atom moves onto Neutron.
-    pub tenant_decisions: TenantDecisions,
+    /// Who decides on Atom's own objects while Atom moves onto Neutron.
+    pub decisions: Decisions,
 }
 
-/// Who decides on tenant objects (`ATOM_TENANT_DECISIONS`): Atom's engine
-/// alone; Atom's engine with Neutron asked too and any disagreement logged and
-/// counted (`shadow`, the default); or Neutron, from the app's Cedar rules.
+/// Who decides on Atom's own objects, tenants, callers, memberships and
+/// credentials (`ATOM_DECISIONS`): Atom's engine alone; Atom's engine with
+/// Neutron asked too and any disagreement logged and counted (`shadow`, the
+/// default); or Neutron, from the app's Cedar rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TenantDecisions {
+pub enum Decisions {
     Atom,
     #[default]
     Shadow,
     Neutron,
 }
 
-impl TenantDecisions {
+impl Decisions {
     pub fn from_env_value(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "atom" => Ok(Self::Atom),
             "" | "shadow" => Ok(Self::Shadow),
             "neutron" => Ok(Self::Neutron),
             other => {
-                anyhow::bail!("ATOM_TENANT_DECISIONS must be atom, shadow, or neutron, got {other}")
+                anyhow::bail!("ATOM_DECISIONS must be atom, shadow, or neutron, got {other}")
             }
         }
     }
@@ -1275,8 +1276,8 @@ impl Config {
                 "ATOM_PKI_PLATFORM_INTERMEDIATE_KEY_PATH",
             ),
             cache: cache_from_env()?,
-            tenant_decisions: TenantDecisions::from_env_value(
-                &std::env::var("ATOM_TENANT_DECISIONS").unwrap_or_default(),
+            decisions: Decisions::from_env_value(
+                &std::env::var("ATOM_DECISIONS").unwrap_or_default(),
             )?,
             broker_auth,
             public_base_url,
@@ -1357,7 +1358,7 @@ impl Config {
             pki_platform_intermediate_key_path: None,
             cache: CacheConfig::default(),
             broker_auth: BrokerAuthConfig::default(),
-            tenant_decisions: TenantDecisions::default(),
+            decisions: Decisions::default(),
         }
     }
 }

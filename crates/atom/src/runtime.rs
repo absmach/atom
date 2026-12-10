@@ -93,7 +93,7 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
         .check_writable()
         .await
         .context("file storage is not reachable and writable")?;
-    crate::authz::neutron::set_tenant_decisions(cfg.tenant_decisions);
+    crate::authz::neutron::set_decisions(cfg.decisions);
     let mut state = state::AppState::new(database, cfg.clone(), active_keys, cache)
         .with_callouts(callout_service)
         .with_storage(storage);

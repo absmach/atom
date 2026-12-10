@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    auth::{has_capability_in_scope, require_capability, AuthContext, Scope},
+    auth::{has_capability_in_scope, AuthContext, Scope},
     error::AppError,
     identity::{repo, service},
     models::enums::{AuditOutcome, CredentialKind},
@@ -359,7 +359,7 @@ pub(crate) async fn require_credential_management(
     if auth.entity_id == target_entity_id {
         return Ok(target.tenant_id);
     }
-    if has_capability_in_scope(
+    let atom = has_capability_in_scope(
         state.pool(),
         auth,
         "manage",
@@ -367,16 +367,35 @@ pub(crate) async fn require_credential_management(
     )
     .await
     .map_err(gql_error)?
-    {
-        return Ok(target.tenant_id);
+        || has_capability_in_scope(
+            state.pool(),
+            auth,
+            "manage",
+            scope_for_tenant(target.tenant_id),
+        )
+        .await
+        .map_err(gql_error)?;
+    // Compared with, or decided by, the app's `manage_credentials` rules.
+    let kind =
+        serde_json::to_value(&target.kind).map_err(|e| gql_error(AppError::Internal(e.into())))?;
+    let allowed = match kind.as_str().and_then(crate::authz::neutron::caller_model) {
+        None => atom,
+        Some(model) => {
+            let check = crate::authz::neutron::Check {
+                kind: "credential",
+                subject: auth.entity_id,
+                model,
+                id: target_entity_id,
+                tenant: target.tenant_id,
+                action: "manage_credentials",
+            };
+            crate::authz::neutron::gate(state.pool(), auth, check, atom)
+                .await
+                .map_err(gql_error)?
+        }
+    };
+    if !allowed {
+        return Err(gql_error(AppError::Forbidden));
     }
-    require_capability(
-        state.pool(),
-        auth,
-        "manage",
-        scope_for_tenant(target.tenant_id),
-    )
-    .await
-    .map_err(gql_error)?;
     Ok(target.tenant_id)
 }

@@ -1,9 +1,9 @@
-//! Who decides on a tenant (`ATOM_TENANT_DECISIONS`): Atom's engine, Atom's
+//! Who decides on a tenant (`ATOM_DECISIONS`): Atom's engine, Atom's
 //! engine with Neutron compared beside it, or Neutron from Atom's Cedar
 //! rules. PostgreSQL only, as Neutron apps are.
 
-use atom::authz::neutron::{set_tenant_decisions, tenant_decisions};
-use atom::config::TenantDecisions;
+use atom::authz::neutron::{decisions, set_decisions};
+use atom::config::Decisions;
 use atom::db::{Database, DatabaseKind};
 use atom::models::policy::AuthzRequest;
 use atom::models::tenant::CreateTenant;
@@ -99,17 +99,13 @@ async fn neutron_decides_on_tenants_when_asked_to() {
         out
     };
 
-    assert_eq!(
-        tenant_decisions(),
-        TenantDecisions::Shadow,
-        "shadow by default"
-    );
+    assert_eq!(decisions(), Decisions::Shadow, "shadow by default");
     let shadow = table(pool.clone()).await;
-    set_tenant_decisions(TenantDecisions::Atom);
+    set_decisions(Decisions::Atom);
     let atom = table(pool.clone()).await;
-    set_tenant_decisions(TenantDecisions::Neutron);
+    set_decisions(Decisions::Neutron);
     let neutron = table(pool.clone()).await;
-    set_tenant_decisions(TenantDecisions::Shadow);
+    set_decisions(Decisions::Shadow);
 
     assert_eq!(shadow, atom, "in shadow, Atom's engine still decides");
     let got = |t: &[(&str, &str, bool)], who: &str, action: &str| {
@@ -143,4 +139,170 @@ async fn neutron_decides_on_tenants_when_asked_to() {
     }
     // And on what both decide, the two engines agree.
     assert_eq!(atom, neutron, "Atom's engine and Neutron agree on tenants");
+}
+
+async fn caller_in(pool: &Database, kind: &str, tenant: Uuid) -> Uuid {
+    let id = Uuid::new_v4();
+    query(
+        "INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, $2, $3, 'active', $4)",
+        "",
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(format!("m62-{kind}-{id}"))
+    .bind(tenant)
+    .execute(pool)
+    .await
+    .expect("caller");
+    id
+}
+
+/// The answers to every question Atom now also asks Neutron, for each caller.
+async fn answers(
+    pool: &Database,
+    callers: &[(&'static str, Uuid)],
+    tenant: Uuid,
+    targets: &[(&'static str, Uuid)],
+) -> Vec<(&'static str, String, bool)> {
+    use atom::auth::{has_capability_in_scope, AuthContext, Scope};
+    use atom::authz::neutron::{gate, require, Check};
+    let mut out = Vec::new();
+    for (name, who) in callers {
+        let auth = AuthContext {
+            entity_id: *who,
+            ..Default::default()
+        };
+        for (target, id) in targets {
+            for action in ["read", "manage"] {
+                // Atom's API lets a caller read itself before asking its
+                // engine, which says no; Neutron's rules say yes. Same answer.
+                if who == id && action == "read" {
+                    continue;
+                }
+                let req = AuthzRequest {
+                    subject_id: *who,
+                    action: action.into(),
+                    resource_id: None,
+                    object_kind: Some("entity".into()),
+                    object_id: Some(*id),
+                    context: json!({}),
+                };
+                let allowed = atom::authz::engine::evaluate(pool, &req, &auth)
+                    .await
+                    .expect("evaluate")
+                    .allowed;
+                out.push((*name, format!("{action} {target}"), allowed));
+            }
+            // As credential management asks, for another caller's credentials.
+            if who != id {
+                let atom = has_capability_in_scope(pool, &auth, "manage", Scope::Object(*id))
+                    .await
+                    .unwrap()
+                    || has_capability_in_scope(pool, &auth, "manage", Scope::Tenant(tenant))
+                        .await
+                        .unwrap();
+                let model = if target.starts_with("device") {
+                    "Device"
+                } else {
+                    "Human"
+                };
+                let check = Check {
+                    kind: "credential",
+                    subject: *who,
+                    model,
+                    id: *id,
+                    tenant: Some(tenant),
+                    action: "manage_credentials",
+                };
+                let allowed = gate(pool, &auth, check, atom).await.unwrap();
+                out.push((*name, format!("credentials of {target}"), allowed));
+            }
+        }
+        let members = require(
+            pool,
+            &auth,
+            &[
+                ("manage", Scope::Tenant(tenant)),
+                ("policy.manage", Scope::Tenant(tenant)),
+            ],
+            Check::members(&auth, tenant),
+        )
+        .await
+        .is_ok();
+        out.push((*name, "manage members".into(), members));
+    }
+    out
+}
+
+#[tokio::test]
+#[ignore]
+async fn neutron_decides_on_callers_members_and_credentials() {
+    let pool = crate::common::pool().await;
+    if pool.kind() != DatabaseKind::Postgres {
+        return;
+    }
+    let ada = caller_in_tenantless(&pool).await;
+    let tenant = create_tenant(
+        &pool,
+        CreateTenant {
+            id: None,
+            name: format!("m62-{}", Uuid::new_v4()),
+            alias: None,
+            tags: vec![],
+            attributes: serde_json::Value::Null,
+        },
+        Some(ada),
+    )
+    .await
+    .expect("create tenant")
+    .id;
+    query("UPDATE entities SET tenant_id = $1 WHERE id = $2", "")
+        .bind(tenant)
+        .bind(ada)
+        .execute(&pool)
+        .await
+        .expect("ada's tenant");
+    let bob = caller_in(&pool, "human", tenant).await;
+    query(
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])",
+        "",
+    )
+    .bind(tenant)
+    .bind(bob)
+    .execute(&pool)
+    .await
+    .expect("bob joins");
+    let device = caller_in(&pool, "device", tenant).await;
+    let outsider = person(&pool).await;
+    let callers = [
+        ("ada", ada),
+        ("bob", bob),
+        ("outsider", outsider),
+        ("atom-admin", atom::config::ADMIN_ENTITY_ID),
+    ];
+    let targets = [("bob", bob), ("device", device)];
+
+    set_decisions(Decisions::Atom);
+    let atom = answers(&pool, &callers, tenant, &targets).await;
+    set_decisions(Decisions::Neutron);
+    let neutron = answers(&pool, &callers, tenant, &targets).await;
+    set_decisions(Decisions::Shadow);
+    let shadow = answers(&pool, &callers, tenant, &targets).await;
+
+    assert_eq!(shadow, atom, "in shadow, Atom's engine still decides");
+    let differ: Vec<_> = atom
+        .iter()
+        .zip(&neutron)
+        .filter(|(a, n)| a.2 != n.2)
+        .map(|(a, n)| format!("{} {}: atom {}, neutron {}", a.0, a.1, a.2, n.2))
+        .collect();
+    assert!(
+        differ.is_empty(),
+        "the engines disagree:\n{}",
+        differ.join("\n")
+    );
+}
+
+async fn caller_in_tenantless(pool: &Database) -> Uuid {
+    person(pool).await
 }

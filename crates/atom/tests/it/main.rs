@@ -78,7 +78,7 @@ mod m59_app_list;
 mod m5_bootstrap;
 mod m60_app_grants;
 mod m61_tenant_admins_one_fact;
-mod m62_tenant_decisions;
+mod m62_decisions;
 mod m63_broker_app_topics;
 mod m6_conditions;
 mod m7_audit;
