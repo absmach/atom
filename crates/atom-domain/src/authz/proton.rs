@@ -166,6 +166,53 @@ impl Check<'static> {
     }
 }
 
+/// May the caller read the API endpoint `id` (its definition and
+/// executions), or, with `call`, execute it? An endpoint in a tenant follows
+/// the tenant: reading it is reading the tenant, executing it the tenant's
+/// `call_endpoints`; a platform-wide one is `read_platform` and
+/// `manage_platform`. A missing endpoint is the platform's: whoever may read
+/// the platform learns it is missing, anyone else is refused.
+pub async fn require_endpoint(
+    pool: &Database,
+    auth: &AuthContext,
+    id: Uuid,
+    call: bool,
+) -> Result<(), AppError> {
+    let actions: &[&str] = match call {
+        true => &["execute", "manage"],
+        false => &["read", "manage"],
+    };
+    let atom = match crate::authz::engine::require_any_on_object_or_platform_if_missing(
+        pool,
+        auth,
+        "api_endpoint",
+        id,
+        actions,
+    )
+    .await
+    {
+        Ok(()) => true,
+        Err(AppError::Forbidden) => false,
+        Err(e) => return Err(e),
+    };
+    let sql = "SELECT tenant_id FROM api_endpoints WHERE id = $1";
+    let found: Option<Option<Uuid>> = match pool {
+        Database::Postgres(p) => sqlx::query_scalar(sql).bind(id).fetch_optional(p).await,
+        Database::Sqlite(l) => sqlx::query_scalar(sql).bind(id).fetch_optional(&l.pool).await,
+    }
+    .map_err(|e| AppError::Internal(e.into()))?;
+    let check = match (found, call) {
+        (Some(Some(t)), true) => Check::tenant(auth, t, "call_endpoints"),
+        (Some(Some(t)), false) => Check::tenant(auth, t, "read"),
+        (Some(None), true) => Check::platform(auth, "manage_platform"),
+        (None, _) | (Some(None), false) => Check::platform(auth, "read_platform"),
+    };
+    match gate(pool, auth, check, atom).await? {
+        true => Ok(()),
+        false => Err(AppError::Forbidden),
+    }
+}
+
 /// [`require`], answering whether rather than refusing.
 pub async fn allows(
     pool: &Database,

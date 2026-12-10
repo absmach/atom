@@ -4,7 +4,7 @@ use serde_json::json;
 use crate::{
     api_endpoints::repo as api_endpoint_repo,
     auth::Scope,
-    authz::{engine::require_any_on_object_or_platform_if_missing, repo as authz_repo},
+    authz::repo as authz_repo,
     models::api_endpoint::{
         CreateApiEndpoint, ListApiEndpointExecutions, ListApiEndpoints, UpdateApiEndpoint,
     },
@@ -57,15 +57,9 @@ impl ApiEndpointQuery {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let id = parse_id(id, "id")?;
-        require_any_on_object_or_platform_if_missing(
-            state.pool(),
-            &auth,
-            "api_endpoint",
-            id,
-            &["read", "manage"],
-        )
-        .await
-        .map_err(gql_error)?;
+        crate::authz::proton::require_endpoint(state.pool(), &auth, id, false)
+            .await
+            .map_err(gql_error)?;
         let endpoint = api_endpoint_repo::get_api_endpoint(state.pool(), id)
             .await
             .map_err(gql_error)?;
@@ -82,15 +76,9 @@ impl ApiEndpointQuery {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let endpoint_id = parse_id(endpoint_id, "endpointId")?;
-        require_any_on_object_or_platform_if_missing(
-            state.pool(),
-            &auth,
-            "api_endpoint",
-            endpoint_id,
-            &["read", "manage"],
-        )
-        .await
-        .map_err(gql_error)?;
+        crate::authz::proton::require_endpoint(state.pool(), &auth, endpoint_id, false)
+            .await
+            .map_err(gql_error)?;
         let list = api_endpoint_repo::list_api_endpoint_executions(
             state.pool(),
             ListApiEndpointExecutions {

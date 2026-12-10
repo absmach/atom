@@ -13,7 +13,6 @@ use uuid::Uuid;
 use crate::{
     api_endpoints::repo as api_endpoint_repo,
     auth::{authenticate_token, require_any_capability, AuthContext, Scope},
-    authz::engine::require_any_on_object,
     error::AppError,
     graphql::AtomSchema,
     models::api_endpoint::ApiEndpoint,
@@ -107,14 +106,8 @@ pub async fn custom_endpoint(
         }
     };
 
-    if let Err(err) = require_any_on_object(
-        state.pool(),
-        &caller,
-        "api_endpoint",
-        endpoint.id,
-        &["execute", "manage"],
-    )
-    .await
+    if let Err(err) = crate::authz::proton::require_endpoint(state.pool(), &caller, endpoint.id, true)
+        .await
     {
         record_execution(
             &state,

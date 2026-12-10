@@ -165,8 +165,9 @@ permit (principal is Human, action == Action::"create_tenant", resource is Platf
 permit (principal, action in [Action::"create_tenant", Action::"manage_platform", Action::"read_platform", Action::"rotate_keys", Action::"check_access", Action::"provision_pki"], resource is Platform)
 when { context.platform_roles.contains("atom-admin") };
 
-// A tenant's admins ask on behalf of its callers, and provision its
-// certificate authority; so do Atom's platform administrators.
+// A tenant's admins ask on behalf of its callers, provision its certificate
+// authority and execute its custom API endpoints; so do Atom's platform
+// administrators.
 
-permit (principal, action in [Action::"check_access", Action::"provision_pki"], resource is Tenant)
+permit (principal, action in [Action::"check_access", Action::"provision_pki", Action::"call_endpoints"], resource is Tenant)
 when { principal in resource.admin || context.platform_roles.contains("atom-admin") };
