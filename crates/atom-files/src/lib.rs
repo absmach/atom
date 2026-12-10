@@ -1,10 +1,7 @@
-//! Files: resources of kind `file` whose bytes live in the deployment's
-//! [`BlobStore`](crate::storage::BlobStore).
-//!
-//! A file's tenant, owner, groups, attributes, soft delete, audit and events
-//! are its resource's. What only the server may set -- above all where its
-//! bytes are stored -- is in `file_objects` ([`repo`]), out of reach of
-//! `updateResource`.
+//! Files: records of their own in `file_objects` ([`repo`]), whose bytes live
+//! in the deployment's [`BlobStore`](crate::storage::BlobStore). Atom's app
+//! decides who reads, replaces and removes one (its `File` model, in a tenant
+//! or outside any); uploading one is updating its tenant.
 //!
 //! The store is outside every database transaction, so bytes are never
 //! deleted inline. Every write of new bytes queues its own key for deletion
@@ -38,25 +35,28 @@ use uuid::Uuid;
 
 use crate::{
     auth::{require_any_capability, scope_for_tenant, AuthContext},
-    authz::resources as resource_repo,
     error::{db_err, AppError},
-    models::{
-        enums::AuditOutcome,
-        resource::{CreateResource, Resource},
-    },
+    models::enums::AuditOutcome,
     state::AppState,
     storage::{BlobError, BlobKey, BlobMeta, ByteStream, PutMeta},
 };
 use repo::NewFileObject;
 
-/// The resource kind of a file.
+/// What audit and events call a file.
 pub const FILE_KIND: &str = "file";
 
-/// The server-owned facts about a file's current bytes.
+/// The model of Atom's app whose records files are.
+pub const FILE_MODEL: &str = "File";
+
+/// A file: what its uploader said about it, and the facts about its current
+/// bytes that only the server sets.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct FileObject {
-    pub resource_id: Uuid,
+    pub id: Uuid,
     pub tenant_id: Option<Uuid>,
+    pub owner_id: Option<Uuid>,
+    pub name: Option<String>,
+    pub alias: Option<String>,
     #[serde(skip)]
     pub storage_key: String,
     pub size_bytes: i64,
@@ -205,8 +205,8 @@ async fn write_bytes(
     })
 }
 
-/// Refuses a write that would take the tenant past its quota. Called with the
-/// tenant row locked, so concurrent uploads are counted one after another.
+/// Refuses a write that would take the tenant past its quota. Locks the
+/// tenant row first, so concurrent uploads are counted one after another.
 async fn check_quota(
     state: &AppState,
     tx: &mut crate::db::DbTransaction<'_>,
@@ -217,6 +217,7 @@ async fn check_quota(
     else {
         return Ok(());
     };
+    repo::lock_tenant_in_tx(tx, tenant_id).await?;
     let used = repo::tenant_usage_in_tx(tx, tenant_id).await?;
     if used.saturating_add(added) > i64::try_from(quota).unwrap_or(i64::MAX) {
         return Err(AppError::payload_too_large(
@@ -257,14 +258,14 @@ fn file_details(file: &FileObject) -> serde_json::Value {
 }
 
 /// Creates a file from an upload. The caller needs `manage` or `write` in the
-/// tenant, as for any resource.
+/// tenant: Atom's app has it as updating the tenant.
 pub async fn upload(
     state: &AppState,
     auth: &AuthContext,
     req: NewUpload,
     declared_type: Option<&str>,
     body: ByteStream,
-) -> Result<(Resource, FileObject), AppError> {
+) -> Result<FileObject, AppError> {
     let tenant_scope = scope_for_tenant(req.tenant_id);
     require_any_capability(
         state.pool(),
@@ -277,28 +278,16 @@ pub async fn upload(
     let written = write_bytes(state, req.tenant_id, id, declared_type, body).await?;
 
     let mut tx = state.pool().begin().await.map_err(db_err)?;
-    let resource = resource_repo::insert_resource_in_tx(
-        &mut tx,
-        CreateResource {
-            id: Some(id),
-            kind: FILE_KIND.to_string(),
-            profile_id: None,
-            profile_version_id: None,
-            name: req.name,
-            alias: req.alias,
-            tenant_id: req.tenant_id,
-            owner_id: req.owner_id.or(Some(auth.entity_id)),
-            attributes: serde_json::Value::Null,
-        },
-    )
-    .await?;
     check_quota(state, &mut tx, req.tenant_id, written.size).await?;
     let mut tx = claim_written(state, tx, &written, req.tenant_id).await?;
     let file = repo::insert_in_tx(
         &mut tx,
         &NewFileObject {
-            resource_id: id,
+            id,
             tenant_id: req.tenant_id,
+            owner_id: req.owner_id.or(Some(auth.entity_id)),
+            name: req.name.as_deref(),
+            alias: req.alias.as_deref(),
             storage_key: written.key.as_str(),
             size_bytes: written.size,
             content_type: &written.content_type,
@@ -310,54 +299,49 @@ pub async fn upload(
 
     let meta = audit::AuditMeta {
         actor_entity_id: Some(auth.entity_id),
-        tenant_id: resource.tenant_id,
-        target_kind: "resource",
+        tenant_id: file.tenant_id,
+        target_kind: "file",
         target_id: Some(id),
-        event: "resource.create",
+        event: "file.create",
     };
     let mut details = file_details(&file);
-    details["name"] = serde_json::json!(resource.name);
-    details["alias"] = serde_json::json!(resource.alias);
+    details["name"] = serde_json::json!(file.name);
+    details["alias"] = serde_json::json!(file.alias);
     audit::commit_with_observation(tx, state.config.events.enabled(), &meta, &details).await?;
-    Ok((resource, file))
+    Ok(file)
 }
 
-/// The live file `id`, with its resource.
-async fn find(state: &AppState, id: Uuid) -> Result<(Resource, FileObject), AppError> {
-    let file = repo::get(state.pool(), id)
+/// The live file `id`.
+async fn find(state: &AppState, id: Uuid) -> Result<FileObject, AppError> {
+    repo::get(state.pool(), id)
         .await?
-        .ok_or_else(|| AppError::not_found(format!("file {id} not found")))?;
-    let resource = resource_repo::get_resource(state.pool(), id).await?;
-    Ok((resource, file))
+        .ok_or_else(|| AppError::not_found(format!("file {id} not found")))
 }
 
-/// The object decision on an existing file, as the GraphQL `resource` query
-/// makes it: every policy that matches the resource applies, object-kind,
-/// object-type and object-group denies and a scoped token's ceiling included.
-/// `manage` implies every other action.
+/// Whether the caller may do `action` (`read`, `update`, `delete`) on `file`:
+/// Atom's app decides, on its `File` model.
 async fn require_on_file(
     state: &AppState,
     auth: &AuthContext,
-    action: &str,
+    action: &'static str,
     file: &FileObject,
 ) -> Result<(), AppError> {
-    let allowed = crate::authz::engine::allows_any(
+    crate::authz::proton::require_app(
         state.pool(),
         auth,
-        auth.entity_id,
-        "resource",
-        file.resource_id,
-        &[action, "manage"],
+        crate::authz::proton::Check {
+            kind: FILE_KIND,
+            subject: auth.entity_id,
+            model: FILE_MODEL,
+            id: file.id,
+            tenant: file.tenant_id,
+            action,
+        },
     )
-    .await?;
-    if allowed {
-        Ok(())
-    } else {
-        Err(AppError::Forbidden)
-    }
+    .await
 }
 
-/// Replaces a file's bytes (`write` on the file). Its id, and so its URL,
+/// Replaces a file's bytes (`update` on the file). Its id, and so its URL,
 /// stay; its ETag changes.
 pub async fn replace(
     state: &AppState,
@@ -365,24 +349,27 @@ pub async fn replace(
     id: Uuid,
     declared_type: Option<&str>,
     body: ByteStream,
-) -> Result<(Resource, FileObject), AppError> {
-    let (_, existing) = find(state, id).await?;
-    require_on_file(state, auth, "write", &existing).await?;
+) -> Result<FileObject, AppError> {
+    let existing = find(state, id).await?;
+    require_on_file(state, auth, "update", &existing).await?;
     let written = write_bytes(state, existing.tenant_id, id, declared_type, body).await?;
 
     let mut tx = state.pool().begin().await.map_err(db_err)?;
-    let tenant_id = resource_repo::lock_live_resource_in_tx(&mut tx, id).await?;
     let current = repo::get_in_tx(&mut tx, id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("file {id} not found")))?;
+    let tenant_id = current.tenant_id;
     check_quota(state, &mut tx, tenant_id, written.size - current.size_bytes).await?;
     let mut tx = claim_written(state, tx, &written, tenant_id).await?;
     let file = repo::replace_blob_in_tx(
         &mut tx,
         id,
         &NewFileObject {
-            resource_id: id,
+            id,
             tenant_id,
+            owner_id: current.owner_id,
+            name: current.name.as_deref(),
+            alias: current.alias.as_deref(),
             storage_key: written.key.as_str(),
             size_bytes: written.size,
             content_type: &written.content_type,
@@ -391,37 +378,41 @@ pub async fn replace(
         },
     )
     .await?;
-    resource_repo::touch_resource_in_tx(&mut tx, id).await?;
 
     let mut details = file_details(&file);
     details["updated_fields"] = serde_json::json!(["content"]);
     let event = audit::AuditEvent {
         actor_entity_id: Some(auth.entity_id),
         tenant_id,
-        target_kind: Some("resource"),
+        target_kind: Some("file"),
         target_id: Some(id),
-        event: "resource.update",
+        event: "file.update",
         outcome: AuditOutcome::Allow,
         details,
     };
     audit::commit_with_audit(state.pool(), tx, state.config.events.enabled(), &event).await?;
-    let resource = resource_repo::get_resource(state.pool(), id).await?;
-    Ok((resource, file))
+    Ok(file)
 }
 
-/// Soft-deletes a file (`delete` on the file). Its bytes stay, so a restore
-/// brings it back; they go when the resource is purged.
+/// Removes a file (`delete` on the file). Its bytes are queued for deletion
+/// in the same transaction, and go after the grace period.
 pub async fn delete(state: &AppState, auth: &AuthContext, id: Uuid) -> Result<(), AppError> {
-    let (_, file) = find(state, id).await?;
+    let file = find(state, id).await?;
     require_on_file(state, auth, "delete", &file).await?;
-    resource_repo::delete_resource_with_audit(
-        state.pool(),
-        state.config.events.enabled(),
-        Some(auth.entity_id),
-        id,
-        Some(auth.entity_id),
-    )
-    .await
+    let mut tx = state.pool().begin().await.map_err(db_err)?;
+    if !repo::delete_in_tx(&mut tx, id).await? {
+        return Err(AppError::not_found(format!("file {id} not found")));
+    }
+    let event = audit::AuditEvent {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: file.tenant_id,
+        target_kind: Some("file"),
+        target_id: Some(id),
+        event: "file.delete",
+        outcome: AuditOutcome::Allow,
+        details: file_details(&file),
+    };
+    audit::commit_with_audit(state.pool(), tx, state.config.events.enabled(), &event).await
 }
 
 /// How a download proved it may read the file.
@@ -433,7 +424,6 @@ pub enum Access<'a> {
 
 /// An open download.
 pub struct Download {
-    pub resource: Resource,
     pub file: FileObject,
     pub range: Option<std::ops::Range<u64>>,
     pub body: ByteStream,
@@ -444,10 +434,10 @@ pub async fn authorize_read(
     state: &AppState,
     id: Uuid,
     access: Access<'_>,
-) -> Result<(Resource, FileObject), AppError> {
-    let (resource, file) = find(state, id).await?;
+) -> Result<FileObject, AppError> {
+    let file = find(state, id).await?;
     if file.public {
-        return Ok((resource, file));
+        return Ok(file);
     }
     match access {
         Access::Session(auth) => {
@@ -460,13 +450,12 @@ pub async fn authorize_read(
         }
         Access::Anonymous => return Err(AppError::unauthorized("missing authentication")),
     }
-    Ok((resource, file))
+    Ok(file)
 }
 
 /// Opens the bytes of a file [`authorize_read`] returned, or part of them.
 pub async fn open(
     state: &AppState,
-    resource: Resource,
     file: FileObject,
     range: Option<std::ops::Range<u64>>,
 ) -> Result<Download, AppError> {
@@ -474,7 +463,6 @@ pub async fn open(
     let key = BlobKey::parse(file.storage_key.clone())?;
     let (_, body) = store.get(&key, range.clone()).await?;
     Ok(Download {
-        resource,
         file,
         range,
         body,

@@ -10,8 +10,8 @@ use crate::{
     FileObject,
 };
 
-const COLUMNS: &str = "f.resource_id, f.tenant_id, f.storage_key, f.size_bytes, f.content_type, \
-                       f.sha256, f.public, f.created_at, f.updated_at";
+const COLUMNS: &str = "f.id, f.tenant_id, f.owner_id, f.name, f.alias, f.storage_key, \
+                       f.size_bytes, f.content_type, f.sha256, f.public, f.created_at, f.updated_at";
 
 pub(super) async fn queue(
     pool: &PgPool,
@@ -46,12 +46,15 @@ pub(super) async fn insert(
 ) -> Result<FileObject, AppError> {
     sqlx::query_as::<_, FileObject>(&format!(
         "INSERT INTO file_objects AS f
-             (resource_id, tenant_id, storage_key, size_bytes, content_type, sha256, public)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+             (id, tenant_id, owner_id, name, alias, storage_key, size_bytes, content_type, sha256, public)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING {COLUMNS}"
     ))
-    .bind(new.resource_id)
+    .bind(new.id)
     .bind(new.tenant_id)
+    .bind(new.owner_id)
+    .bind(new.name)
+    .bind(new.alias)
     .bind(new.storage_key)
     .bind(new.size_bytes)
     .bind(new.content_type)
@@ -62,15 +65,14 @@ pub(super) async fn insert(
     .map_err(db_err)
 }
 
-pub(super) async fn get(pool: &PgPool, resource_id: Uuid) -> Result<Option<FileObject>, AppError> {
+pub(super) async fn get(pool: &PgPool, id: Uuid) -> Result<Option<FileObject>, AppError> {
     sqlx::query_as::<_, FileObject>(&format!(
         "SELECT {COLUMNS} FROM file_objects f
-         JOIN resources r ON r.id = f.resource_id
          LEFT JOIN tenants t ON t.id = f.tenant_id
-         WHERE f.resource_id = $1 AND r.deleted_at IS NULL
+         WHERE f.id = $1
            AND (f.tenant_id IS NULL OR (t.status = 'active' AND t.deleted_at IS NULL))"
     ))
-    .bind(resource_id)
+    .bind(id)
     .fetch_optional(pool)
     .await
     .map_err(db_err)
@@ -78,12 +80,12 @@ pub(super) async fn get(pool: &PgPool, resource_id: Uuid) -> Result<Option<FileO
 
 pub(super) async fn get_in_tx(
     tx: &mut PgConnection,
-    resource_id: Uuid,
+    id: Uuid,
 ) -> Result<Option<FileObject>, AppError> {
     sqlx::query_as::<_, FileObject>(&format!(
-        "SELECT {COLUMNS} FROM file_objects f WHERE f.resource_id = $1 FOR UPDATE"
+        "SELECT {COLUMNS} FROM file_objects f WHERE f.id = $1 FOR UPDATE"
     ))
-    .bind(resource_id)
+    .bind(id)
     .fetch_optional(tx)
     .await
     .map_err(db_err)
@@ -91,17 +93,17 @@ pub(super) async fn get_in_tx(
 
 pub(super) async fn replace_blob(
     tx: &mut PgConnection,
-    resource_id: Uuid,
+    id: Uuid,
     new: &NewFileObject<'_>,
 ) -> Result<FileObject, AppError> {
     sqlx::query_as::<_, FileObject>(&format!(
         "UPDATE file_objects AS f
          SET storage_key = $2, size_bytes = $3, content_type = $4, sha256 = $5,
              public = $6, updated_at = now()
-         WHERE f.resource_id = $1
+         WHERE f.id = $1
          RETURNING {COLUMNS}"
     ))
-    .bind(resource_id)
+    .bind(id)
     .bind(new.storage_key)
     .bind(new.size_bytes)
     .bind(new.content_type)
@@ -110,6 +112,24 @@ pub(super) async fn replace_blob(
     .fetch_one(tx)
     .await
     .map_err(db_err)
+}
+
+pub(super) async fn delete(tx: &mut PgConnection, id: Uuid) -> Result<bool, AppError> {
+    sqlx::query("DELETE FROM file_objects WHERE id = $1")
+        .bind(id)
+        .execute(tx)
+        .await
+        .map(|done| done.rows_affected() == 1)
+        .map_err(db_err)
+}
+
+pub(super) async fn lock_tenant(tx: &mut PgConnection, tenant_id: Uuid) -> Result<(), AppError> {
+    sqlx::query("SELECT 1 FROM tenants WHERE id = $1 FOR UPDATE")
+        .bind(tenant_id)
+        .execute(tx)
+        .await
+        .map(|_| ())
+        .map_err(db_err)
 }
 
 pub(super) async fn tenant_usage(tx: &mut PgConnection, tenant_id: Uuid) -> Result<i64, AppError> {

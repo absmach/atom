@@ -153,6 +153,21 @@ impl Table {
     }
 }
 
+/// The runtime's own (`@external`) tables, as the model reads them: for a
+/// sandbox to test the rules on, never for a migration.
+pub fn external_tables(schema: &Schema, d: Dialect) -> Vec<Table> {
+    table_order(schema)
+        .into_iter()
+        .filter(|m| m.external)
+        .map(|m| table(schema, m, d))
+        .collect()
+}
+
+/// [`external_tables`] as `CREATE TABLE` statements.
+pub fn external_ddl(schema: &Schema, d: Dialect) -> String {
+    external_tables(schema, d).iter().map(|t| t.create() + "\n").collect()
+}
+
 /// `CREATE TABLE` statements for every model, and on Atom the view of its
 /// callers.
 pub fn ddl(schema: &Schema, d: Dialect) -> String {

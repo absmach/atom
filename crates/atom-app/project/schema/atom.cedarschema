@@ -51,3 +51,15 @@ action "call_endpoints" appliesTo {
   principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
   resource: [Tenant],
 };
+
+// Files: their bytes live in the deployment's store; Atom keeps each one's
+// record in its own `file_objects` table, in a tenant or outside any.
+// Uploading one is updating its tenant.
+@external
+@table("file_objects")
+entity File in [Tenant] {
+  tenant?: Tenant,
+  name?: String,
+  alias?: String,
+  public: Bool,
+};

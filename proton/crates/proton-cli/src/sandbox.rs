@@ -299,7 +299,7 @@ fn probe(schema: &Schema, req: Option<&Request>, model: &str, id: i64, target: &
 /// constraints (see [`Sandbox::loose`]).
 pub fn loose_ddl(schema: &Schema, d: Dialect) -> String {
     let mut ddl = String::new();
-    for t in sql::tables(schema, d) {
+    for t in sql::tables(schema, d).into_iter().chain(sql::external_tables(schema, d)) {
         let cols: Vec<String> = t
             .columns
             .iter()
@@ -417,7 +417,7 @@ fn sq(v: &V) -> Sq {
 
 impl Sandbox {
     pub fn new(schema: &Schema) -> Result<Sandbox> {
-        Self::with_tables(&sql::ddl(schema, Dialect::Sqlite))
+        Self::with_tables(&(sql::ddl(schema, Dialect::Sqlite) + &sql::external_ddl(schema, Dialect::Sqlite)))
     }
 
     /// The model's tables with their columns and none of their constraints,

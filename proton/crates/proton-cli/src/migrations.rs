@@ -192,9 +192,10 @@ pub fn tables_sql(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, S
             m.pending.len() + usize::from(m.view_change.is_some())
         );
     }
+    // The runtime's own tables are not migrated; a sandbox has them anyway.
     Ok(match m.ddl() {
         Some(ddl) => (
-            ddl,
+            ddl + &sql::external_ddl(schema, d),
             format!("tables from {} ({} files)", m.dir, m.files.len()),
         ),
         None => (sql::ddl(schema, d), "generated tables".into()),

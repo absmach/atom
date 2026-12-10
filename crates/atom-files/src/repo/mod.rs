@@ -14,10 +14,14 @@ use crate::{
     error::AppError,
 };
 
-/// The server-owned facts about a file's bytes, written with its resource.
+/// A file as it is written: what its uploader said, and the facts about its
+/// bytes.
 pub(crate) struct NewFileObject<'a> {
-    pub resource_id: Uuid,
+    pub id: Uuid,
     pub tenant_id: Option<Uuid>,
+    pub owner_id: Option<Uuid>,
+    pub name: Option<&'a str>,
+    pub alias: Option<&'a str>,
     pub storage_key: &'a str,
     pub size_bytes: i64,
     pub content_type: &'a str,
@@ -72,24 +76,33 @@ pub(crate) async fn insert_in_tx(
     }
 }
 
-/// The file behind a live (not soft-deleted) resource whose tenant is active
-/// and not deleted. Deleting or suspending a tenant leaves its resources
-/// untombstoned, so without the tenant check a public file or a signed link
-/// would keep serving its bytes; every access path goes through here.
-pub async fn get(pool: &Database, resource_id: Uuid) -> Result<Option<FileObject>, AppError> {
+/// The file `id` whose tenant, if it has one, is active and not deleted.
+/// Deleting or suspending a tenant leaves its files in place, so without the
+/// tenant check a public file or a signed link would keep serving its bytes;
+/// every access path goes through here.
+pub async fn get(pool: &Database, id: Uuid) -> Result<Option<FileObject>, AppError> {
     match pool {
-        Database::Postgres(pg) => postgres::get(pg, resource_id).await,
-        Database::Sqlite(db) => sqlite::get(&db.pool, resource_id).await,
+        Database::Postgres(pg) => postgres::get(pg, id).await,
+        Database::Sqlite(db) => sqlite::get(&db.pool, id).await,
     }
 }
 
 pub(crate) async fn get_in_tx(
     tx: &mut DbTransaction<'_>,
-    resource_id: Uuid,
+    id: Uuid,
 ) -> Result<Option<FileObject>, AppError> {
     match tx {
-        DbTransaction::Postgres(pg) => postgres::get_in_tx(pg, resource_id).await,
-        DbTransaction::Sqlite(lite) => sqlite::get_in_tx(lite, resource_id).await,
+        DbTransaction::Postgres(pg) => postgres::get_in_tx(pg, id).await,
+        DbTransaction::Sqlite(lite) => sqlite::get_in_tx(lite, id).await,
+    }
+}
+
+/// Removes file `id`; `false` when there was none. Its bytes are queued for
+/// deletion by the table's trigger, in this transaction.
+pub(crate) async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: Uuid) -> Result<bool, AppError> {
+    match tx {
+        DbTransaction::Postgres(pg) => postgres::delete(pg, id).await,
+        DbTransaction::Sqlite(lite) => sqlite::delete(lite, id).await,
     }
 }
 
@@ -97,17 +110,29 @@ pub(crate) async fn get_in_tx(
 /// table's trigger, in this transaction.
 pub(crate) async fn replace_blob_in_tx(
     tx: &mut DbTransaction<'_>,
-    resource_id: Uuid,
+    id: Uuid,
     new: &NewFileObject<'_>,
 ) -> Result<FileObject, AppError> {
     match tx {
-        DbTransaction::Postgres(pg) => postgres::replace_blob(pg, resource_id, new).await,
-        DbTransaction::Sqlite(lite) => sqlite::replace_blob(lite, resource_id, new).await,
+        DbTransaction::Postgres(pg) => postgres::replace_blob(pg, id, new).await,
+        DbTransaction::Sqlite(lite) => sqlite::replace_blob(lite, id, new).await,
     }
 }
 
-/// Bytes a tenant keeps, soft-deleted files included (they stay stored until
-/// purged). Called with the tenant row locked, so concurrent uploads are
+/// Locks tenant `tenant_id`'s row, so uploads into it are counted against
+/// its quota one after another. SQLite transactions already hold its single
+/// write reservation.
+pub(crate) async fn lock_tenant_in_tx(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Uuid,
+) -> Result<(), AppError> {
+    match tx {
+        DbTransaction::Postgres(pg) => postgres::lock_tenant(pg, tenant_id).await,
+        DbTransaction::Sqlite(_) => Ok(()),
+    }
+}
+
+/// Bytes a tenant keeps. Called with the tenant row locked, so concurrent uploads are
 /// counted in turn.
 pub(crate) async fn tenant_usage_in_tx(
     tx: &mut DbTransaction<'_>,

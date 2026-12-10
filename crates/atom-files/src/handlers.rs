@@ -20,7 +20,6 @@ use super::{sniff, Access, FileObject, NewUpload};
 use crate::{
     auth::AuthContext,
     error::AppError,
-    models::resource::Resource,
     state::AppState,
     storage::{BlobError, ByteStream},
 };
@@ -42,18 +41,18 @@ pub struct FileResponse {
 }
 
 impl FileResponse {
-    fn new(state: &AppState, resource: Resource, file: FileObject) -> Self {
+    fn new(state: &AppState, file: FileObject) -> Self {
         Self {
-            id: resource.id,
-            tenant_id: resource.tenant_id,
-            owner_id: resource.owner_id,
-            name: resource.name,
-            alias: resource.alias,
+            id: file.id,
+            tenant_id: file.tenant_id,
+            owner_id: file.owner_id,
+            name: file.name,
+            alias: file.alias,
             size_bytes: file.size_bytes,
             content_type: file.content_type,
             sha256: file.sha256,
             public: file.public,
-            url: super::file_url(state, resource.id),
+            url: super::file_url(state, file.id),
             created_at: file.created_at,
             updated_at: file.updated_at,
         }
@@ -130,7 +129,7 @@ async fn upload(
         owner_id: query.owner_id,
         public: query.public,
     };
-    let (resource, file) = super::upload(
+    let file = super::upload(
         &state,
         &auth,
         req,
@@ -140,7 +139,7 @@ async fn upload(
     .await?;
     Ok((
         StatusCode::CREATED,
-        Json(FileResponse::new(&state, resource, file)),
+        Json(FileResponse::new(&state, file)),
     ))
 }
 
@@ -152,7 +151,7 @@ async fn replace(
     body: Body,
 ) -> Result<Json<FileResponse>, AppError> {
     check_length(&state, &headers)?;
-    let (resource, file) = super::replace(
+    let file = super::replace(
         &state,
         &auth,
         id,
@@ -160,7 +159,7 @@ async fn replace(
         body_stream(body),
     )
     .await?;
-    Ok(Json(FileResponse::new(&state, resource, file)))
+    Ok(Json(FileResponse::new(&state, file)))
 }
 
 async fn delete(
@@ -253,7 +252,7 @@ async fn download(
         (Some(auth), _, _) => Access::Session(auth),
         (None, _, _) => Access::Anonymous,
     };
-    let (resource, file) = super::authorize_read(&state, id, access).await?;
+    let file = super::authorize_read(&state, id, access).await?;
 
     let etag = format!("\"{}\"", file.sha256);
     let cache_control = if file.public && !signed {
@@ -308,7 +307,7 @@ async fn download(
     response_headers.insert(header::CONTENT_TYPE, header_value(&file.content_type));
     response_headers.insert(
         header::CONTENT_DISPOSITION,
-        header_value(&content_disposition(inline, resource.name.as_deref())),
+        header_value(&content_disposition(inline, file.name.as_deref())),
     );
     if !inline {
         // Anything that is not a verified image or PDF gets no script and no
@@ -319,7 +318,7 @@ async fn download(
         );
     }
 
-    let download = super::open(&state, resource, file, range).await?;
+    let download = super::open(&state, file, range).await?;
     let status = match &download.range {
         Some(range) => {
             response_headers.insert(

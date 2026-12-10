@@ -14,8 +14,8 @@ use crate::{
     FileObject,
 };
 
-const COLUMNS: &str = "f.resource_id, f.tenant_id, f.storage_key, f.size_bytes, f.content_type, \
-                       f.sha256, f.public, f.created_at, f.updated_at";
+const COLUMNS: &str = "f.id, f.tenant_id, f.owner_id, f.name, f.alias, f.storage_key, \
+                       f.size_bytes, f.content_type, f.sha256, f.public, f.created_at, f.updated_at";
 
 pub(super) async fn queue(
     pool: &SqlitePool,
@@ -51,11 +51,14 @@ pub(super) async fn insert(
     // SQLite's RETURNING cannot use a table alias, so the row is read back.
     sqlx::query(
         "INSERT INTO file_objects
-             (resource_id, tenant_id, storage_key, size_bytes, content_type, sha256, public)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+             (id, tenant_id, owner_id, name, alias, storage_key, size_bytes, content_type, sha256, public)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
-    .bind(new.resource_id)
+    .bind(new.id)
     .bind(new.tenant_id)
+    .bind(new.owner_id)
+    .bind(new.name)
+    .bind(new.alias)
     .bind(new.storage_key)
     .bind(new.size_bytes)
     .bind(new.content_type)
@@ -64,23 +67,22 @@ pub(super) async fn insert(
     .execute(&mut *tx)
     .await
     .map_err(db_err)?;
-    get_in_tx(tx, new.resource_id)
+    get_in_tx(tx, new.id)
         .await?
         .ok_or_else(|| AppError::Internal(anyhow::anyhow!("inserted file row vanished")))
 }
 
 pub(super) async fn get(
     pool: &SqlitePool,
-    resource_id: Uuid,
+    id: Uuid,
 ) -> Result<Option<FileObject>, AppError> {
     sqlx::query_as::<_, FileObject>(&format!(
         "SELECT {COLUMNS} FROM file_objects f
-         JOIN resources r ON r.id = f.resource_id
          LEFT JOIN tenants t ON t.id = f.tenant_id
-         WHERE f.resource_id = $1 AND r.deleted_at IS NULL
+         WHERE f.id = $1
            AND (f.tenant_id IS NULL OR (t.status = 'active' AND t.deleted_at IS NULL))"
     ))
-    .bind(resource_id)
+    .bind(id)
     .fetch_optional(pool)
     .await
     .map_err(db_err)
@@ -90,12 +92,12 @@ pub(super) async fn get(
 /// already holds the single write reservation.
 pub(super) async fn get_in_tx(
     tx: &mut SqliteConnection,
-    resource_id: Uuid,
+    id: Uuid,
 ) -> Result<Option<FileObject>, AppError> {
     sqlx::query_as::<_, FileObject>(&format!(
-        "SELECT {COLUMNS} FROM file_objects f WHERE f.resource_id = $1"
+        "SELECT {COLUMNS} FROM file_objects f WHERE f.id = $1"
     ))
-    .bind(resource_id)
+    .bind(id)
     .fetch_optional(tx)
     .await
     .map_err(db_err)
@@ -103,16 +105,16 @@ pub(super) async fn get_in_tx(
 
 pub(super) async fn replace_blob(
     tx: &mut SqliteConnection,
-    resource_id: Uuid,
+    id: Uuid,
     new: &NewFileObject<'_>,
 ) -> Result<FileObject, AppError> {
     sqlx::query(
         "UPDATE file_objects
          SET storage_key = $2, size_bytes = $3, content_type = $4, sha256 = $5,
              public = $6, updated_at = now()
-         WHERE resource_id = $1",
+         WHERE id = $1",
     )
-    .bind(resource_id)
+    .bind(id)
     .bind(new.storage_key)
     .bind(new.size_bytes)
     .bind(new.content_type)
@@ -121,9 +123,18 @@ pub(super) async fn replace_blob(
     .execute(&mut *tx)
     .await
     .map_err(db_err)?;
-    get_in_tx(tx, resource_id)
+    get_in_tx(tx, id)
         .await?
-        .ok_or_else(|| AppError::not_found(format!("file {resource_id} not found")))
+        .ok_or_else(|| AppError::not_found(format!("file {id} not found")))
+}
+
+pub(super) async fn delete(tx: &mut SqliteConnection, id: Uuid) -> Result<bool, AppError> {
+    sqlx::query("DELETE FROM file_objects WHERE id = $1")
+        .bind(id)
+        .execute(tx)
+        .await
+        .map(|done| done.rows_affected() == 1)
+        .map_err(db_err)
 }
 
 pub(super) async fn tenant_usage(

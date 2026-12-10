@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use atom::{
     auth::encode_jwt,
-    authz::{repo as authz_repo, resources as resource_repo},
+    authz::repo as authz_repo,
     config::{Config, SecretBytes},
     db::Database,
     files::worker,
@@ -24,7 +24,6 @@ use atom::{
     models::{
         enums::{Effect, SubjectKind, TenantStatus},
         policy::{CreatePermissionBlock, CreateRoleAssignment},
-        resource::UpdateResource,
         role::CreateRole,
     },
     routes::create_router,
@@ -469,17 +468,7 @@ async fn tenant_permissions_govern_files() {
         .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
-    // Writing is not deleting.
-    let response = h
-        .send(
-            Request::delete(&path)
-                .header(header::AUTHORIZATION, format!("Bearer {writer_token}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-
+    // The tenant's admin replaces the file, and removes it.
     let response = h
         .send(
             Request::put(&path)
@@ -489,6 +478,15 @@ async fn tenant_permissions_govern_files() {
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
+    let response = h
+        .send(
+            Request::delete(&path)
+                .header(header::AUTHORIZATION, format!("Bearer {writer_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -643,26 +641,7 @@ async fn replaced_and_purged_bytes_are_deleted_by_the_worker() {
         replacement
     );
 
-    // A client cannot redirect the file through its attributes.
-    resource_repo::update_resource(
-        &h.pool,
-        id,
-        UpdateResource {
-            name: None,
-            alias: None,
-            profile_id: None,
-            profile_version_id: None,
-            attributes: Some(json!({ "storage_key": "_platform/elsewhere" })),
-        },
-    )
-    .await
-    .expect("update attributes");
-    assert_eq!(
-        raw_body(h.get(&path, Some(&token)).await).await,
-        replacement
-    );
-
-    // Soft delete keeps the bytes; restore brings the file back.
+    // Deleting a file removes it and queues its bytes.
     let response = h
         .send(
             Request::delete(&path)
@@ -676,19 +655,6 @@ async fn replaced_and_purged_bytes_are_deleted_by_the_worker() {
         h.get(&path, Some(&token)).await.status(),
         StatusCode::NOT_FOUND
     );
-    assert_eq!(h.queued().await, 0);
-    resource_repo::restore_resource(&h.pool, id, Some(common::admin_id()))
-        .await
-        .expect("restore");
-    assert_eq!(h.get(&path, Some(&token)).await.status(), StatusCode::OK);
-
-    // Purge removes the row, which queues the bytes.
-    resource_repo::delete_resource(&h.pool, id, Some(common::admin_id()))
-        .await
-        .expect("soft delete");
-    resource_repo::purge_resource(&h.pool, id)
-        .await
-        .expect("purge");
     assert_eq!(h.queued().await, 1);
     let summary = worker::delete_due(&h.state).await.expect("deletion pass");
     assert_eq!(summary.deleted, 1);
@@ -782,98 +748,46 @@ async fn file_routes_are_absent_without_storage() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-/// A tenant-wide deny of `action` on resources for `entity_id`.
-async fn deny_on_resources(pool: &Database, tenant_id: Uuid, entity_id: Uuid, action: &str) {
-    let action_id: Uuid = crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = $1",
-        "SELECT id FROM actions WHERE name = $1",
-    )
-    .bind(action)
-    .fetch_one(pool)
-    .await
-    .expect("seeded action");
-    let role = authz_repo::create_role(
-        pool,
-        CreateRole {
-            name: format!("files-deny-{action}-{entity_id}"),
-            tenant_id: Some(tenant_id),
-            description: None,
-        },
-    )
-    .await
-    .expect("create role");
-    let block = authz_repo::create_permission_block(
-        pool,
-        CreatePermissionBlock {
-            tenant_id: Some(tenant_id),
-            scope_mode: "object_kind".into(),
-            object_kind: Some("resource".into()),
-            object_type: None,
-            object_id: None,
-            group_id: None,
-            effect: Effect::Deny,
-            conditions: json!({}),
-            action_ids: vec![action_id],
-        },
-    )
-    .await
-    .expect("create deny block");
-    authz_repo::replace_role_permission_block_links(pool, role.id, &[block.id])
-        .await
-        .expect("link block");
-    authz_repo::create_role_assignment(
-        pool,
-        CreateRoleAssignment {
-            tenant_id: Some(tenant_id),
-            subject_kind: SubjectKind::Entity,
-            subject_id: entity_id,
-            role_id: role.id,
-        },
-    )
-    .await
-    .expect("assign role");
-}
-
 #[tokio::test]
 #[ignore]
-async fn resource_policies_beyond_tenant_scope_govern_files() {
-    // The engine's own behaviour: goes with the engine.
-    let _engine = crate::common::engine_decides();
+async fn the_apps_rules_govern_files() {
+    // Atom's app (its `File` model): a tenant's members read its files, its
+    // admins replace and remove them.
     let h = Harness::new(|_| {}).await;
-    let (tenant_id, member) = tenant_member(&h.pool, &["write", "read"]).await;
-    let token = h.token(member, Some(tenant_id)).await;
-    let file = h.uploaded(&token, "", PNG).await;
+    let (tenant_id, admin) = tenant_member(&h.pool, &["write", "read"]).await;
+    let member = Uuid::new_v4();
+    crate::common::db::query_shared(
+        "INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')",
+    )
+    .bind(member)
+    .bind(format!("files-reader-{member}"))
+    .bind(tenant_id)
+    .execute(&h.pool)
+    .await
+    .expect("insert member");
+    crate::common::make_tenant_member(&h.pool, member, tenant_id).await;
+    let admin_token = h.token(admin, Some(tenant_id)).await;
+    let member_token = h.token(member, Some(tenant_id)).await;
+
+    let file = h.uploaded(&admin_token, "", PNG).await;
     let path = format!("/files/{}", id_of(&file));
-    assert_eq!(h.get(&path, Some(&token)).await.status(), StatusCode::OK);
-
-    // A deny on resources overrides the tenant-wide allow, as it does for the
-    // GraphQL `resource` query.
-    deny_on_resources(&h.pool, tenant_id, member, "read").await;
-    assert_eq!(
-        h.get(&path, Some(&token)).await.status(),
-        StatusCode::FORBIDDEN
-    );
-    let response = h
-        .send(
-            Request::post(format!("{path}/signed-url"))
-                .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"expires_in":60}"#))
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-
-    deny_on_resources(&h.pool, tenant_id, member, "write").await;
-    let response = h
-        .send(
-            Request::put(&path)
-                .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                .body(Body::from(PNG.to_vec()))
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(h.get(&path, Some(&member_token)).await.status(), StatusCode::OK);
+    let replace = |token: &str| {
+        Request::put(&path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::from(PNG.to_vec()))
+            .unwrap()
+    };
+    let delete = |token: &str| {
+        Request::delete(&path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(h.send(replace(&member_token)).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(h.send(delete(&member_token)).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(h.send(replace(&admin_token)).await.status(), StatusCode::OK);
+    assert_eq!(h.send(delete(&admin_token)).await.status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -982,13 +896,15 @@ async fn an_interrupted_deletion_pass_loses_no_work() {
     let token = h.admin().await;
     for _ in 0..2 {
         let file = h.uploaded(&token, "", PNG).await;
-        let id = id_of(&file);
-        resource_repo::delete_resource(&h.pool, id, Some(common::admin_id()))
-            .await
-            .expect("soft delete");
-        resource_repo::purge_resource(&h.pool, id)
-            .await
-            .expect("purge");
+        let response = h
+            .send(
+                Request::delete(format!("/files/{}", id_of(&file)))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
     }
     assert_eq!((h.store.len(), h.queued().await), (2, 2));
 

@@ -213,6 +213,17 @@ pub async fn require_endpoint(
     }
 }
 
+/// Proton alone decides `check`, whatever `ATOM_DECISIONS` says: for what
+/// Atom's engine has no counterpart of (files). Forbidden where the app has
+/// no rule for it.
+pub async fn require_app(pool: &Database, auth: &AuthContext, check: Check<'_>) -> Result<(), AppError> {
+    match answer(pool, auth, &check).await {
+        Ok(Some(true)) => Ok(()),
+        Ok(_) => Err(AppError::Forbidden),
+        Err(e) => Err(AppError::Internal(anyhow::anyhow!("Proton on {}: {e}", check.kind))),
+    }
+}
+
 /// [`require`], answering whether rather than refusing.
 pub async fn allows(
     pool: &Database,

@@ -19,8 +19,8 @@ S3 or on disk. Atom follows the same split and reuses what it already has:
 
 | | Supabase Storage | Atom |
 | --- | --- | --- |
-| Metadata | `storage.objects` rows | A resource of kind `file`, plus a server-owned `file_objects` row |
-| Authorization | RLS policies on `storage.objects` | The PDP on the file resource: roles, tenants, owners, object groups |
+| Metadata | `storage.objects` rows | A `file_objects` row, the record of the app's `File` model |
+| Authorization | RLS policies on `storage.objects` | The app's Cedar rules on its `File` model |
 | Public files | Public buckets | `public=true` per file |
 | Private links | Signed URLs | Signed URLs, HMAC-SHA256 under a key derived from `ATOM_KEY_ENCRYPTION_KEY` |
 | Bytes | S3 or local disk | Any backend implementing Atom's `BlobStore` interface |
@@ -31,24 +31,24 @@ its tenant rather than living in one platform-wide store.
 
 ## Authorization
 
-A file is a resource, so everything that governs resources governs files:
-tenant, owner (the uploader unless `owner_id` is given), object-group
-membership, attributes, soft delete, restore, audit and domain events
-(`resource.create`, `resource.update`, `resource.delete` with `kind: "file"`,
-size and type in the details).
+A file is a record of Atom's app: its `File` model, kept in Atom's own
+`file_objects` table, in a tenant or outside any, with its name, alias and
+owner (the uploader unless `owner_id` is given). The app's Cedar rules decide
+who reads, replaces and removes it, as for any of its models; audit and
+domain events are `file.create`, `file.update` and `file.delete`, size and
+type in the details.
 
-| Operation | Needs |
+| Operation | Needs (Atom's default app) |
 | --- | --- |
-| Upload | `manage` or `write` in the tenant |
-| Download | `read` or `manage` on the file, a valid signed URL, or nothing for a public file |
-| Replace bytes | `write` or `manage` on the file |
-| Delete | `delete` or `manage` on the file |
-| Issue a signed URL | `read` or `manage` on the file |
+| Upload | updating the tenant: its admins |
+| Download | `read` on the file: the tenant's members; a valid signed URL; nothing for a public file |
+| Replace bytes | `update` on the file: the tenant's admins |
+| Delete | `delete` on the file: the tenant's admins |
+| Issue a signed URL | `read` on the file |
 
-Decisions on an existing file are the full policy decision on its resource,
-as for the GraphQL `resource` query: tenant, object-kind, object-type,
-object-group and object grants all apply, a deny overrides an allow, and a
-scoped access token is capped by its ceiling.
+Atom's platform administrators (`atom-admin`) reach every file. An app of
+your own writes its own rules for `File`, and a scoped access token is capped
+by its ceiling.
 
 A file whose tenant is deleted or not active is not served by any route,
 public files and signed URLs included.
@@ -59,9 +59,8 @@ another object.
 
 ## API
 
-Bytes go through REST; GraphQL exposes the metadata read-only as
-`Resource.file { sizeBytes contentType sha256 public url updatedAt }`.
-See [the API reference](/endpoints) for the full contract.
+Bytes and metadata go through REST. See [the API reference](/endpoints) for
+the full contract.
 
 ```bash
 # Upload (the body is the file; streamed, never buffered whole)
@@ -79,7 +78,7 @@ curl -X PUT "$ATOM/files/$ID" -H "Authorization: Bearer $TOKEN" --data-binary @n
 curl -X POST "$ATOM/files/$ID/signed-url" -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d '{"expires_in": 600}'
 
-# Soft delete (restore works as for any resource)
+# Delete (its bytes go after the grace period)
 curl -X DELETE "$ATOM/files/$ID" -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -104,7 +103,7 @@ minutes when public (`public, max-age=300`) and never otherwise.
 | `ATOM_STORAGE_BACKEND` | unset (off) | `local`, `s3`, `gcs`, `azure`, or `memory` (tests only) |
 | `ATOM_STORAGE_PREFIX` | none | Key prefix for every file in the store |
 | `ATOM_FILE_MAX_BYTES` | 26214400 (25 MiB) | Largest file, enforced while streaming |
-| `ATOM_FILE_TENANT_QUOTA_BYTES` | none | Bytes a tenant may keep, soft-deleted files included |
+| `ATOM_FILE_TENANT_QUOTA_BYTES` | none | Bytes a tenant may keep |
 | `ATOM_FILE_ALLOWED_TYPES` | `image/png,image/jpeg,image/webp,image/gif,application/pdf` | Accepted types |
 | `ATOM_FILE_SIGNED_URL_MAX_TTL_SECS` | 3600 | Longest signed URL (60–86400) |
 | `ATOM_FILE_DELETION_GRACE_SECS` | 3600 | Age before queued bytes are deleted; must exceed the longest upload |
@@ -161,8 +160,7 @@ bytes inline. It keeps a queue, `blob_deletions`:
 - An upload queues its own key before writing it and takes it off the queue in
   the transaction that creates the file. An upload that fails or never commits
   leaves its bytes queued.
-- Soft delete keeps the bytes, so a restore brings the file back.
-- Replacing bytes, purging a file, and purging a tenant queue the old keys in
+- Replacing bytes, deleting a file, and purging a tenant queue the old keys in
   the same transaction, through triggers on `file_objects`, so no path can drop
   a row and leave its bytes behind.
 - A worker claims keys older than `ATOM_FILE_DELETION_GRACE_SECS`, deletes

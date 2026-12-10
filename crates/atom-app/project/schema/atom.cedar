@@ -171,3 +171,16 @@ when { context.platform_roles.contains("atom-admin") };
 
 permit (principal, action in [Action::"check_access", Action::"provision_pki", Action::"call_endpoints"], resource is Tenant)
 when { principal in resource.admin || context.platform_roles.contains("atom-admin") };
+
+// A tenant's members read its files; its admins replace and remove them.
+// Atom's platform administrators reach every file. A public file is read by
+// anyone, and a signed link by whoever holds it: Atom checks those itself.
+
+permit (principal, action == Action::"read", resource is File)
+when { resource has tenant };
+
+permit (principal, action in [Action::"update", Action::"delete"], resource is File)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is File)
+when { context.platform_roles.contains("atom-admin") };
