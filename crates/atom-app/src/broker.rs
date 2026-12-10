@@ -2,8 +2,8 @@
 //! deployment names, found by its id or by one of its fields, whose
 //! `publish` and `subscribe` the app's rules decide.
 
-use neutron_core::schema::Scope;
-use neutron_core::sql::ident;
+use proton_core::schema::Scope;
+use proton_core::sql::ident;
 use uuid::Uuid;
 
 use crate::{App, ListError};

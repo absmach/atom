@@ -36,9 +36,9 @@ pub struct AuthorityMetricRow {
 
 /// Histogram (seconds) of PDP decision latency, labelled by `result`.
 pub const DECISION_DURATION: &str = "atom_authz_decision_duration_seconds";
-/// Counter of decisions both Atom's engine and Neutron made on one object,
+/// Counter of decisions both Atom's engine and Proton made on one object,
 /// labelled by `kind` (the object kind, e.g. `tenant`) and `outcome`
-/// (`agree`, `atom_only`: only Atom allowed, `neutron_only`: only Neutron).
+/// (`agree`, `atom_only`: only Atom allowed, `proton_only`: only Proton).
 pub const ENGINE_COMPARISONS: &str = "atom_authz_engine_comparisons_total";
 /// Counter of calls to deprecated API fields, labelled by `api`
 /// (`Query.resources`): what still uses them before they are removed.

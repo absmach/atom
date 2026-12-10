@@ -3,7 +3,7 @@ use async_graphql::{Context, Object, Result, SimpleObject, ID};
 use crate::{
     audit,
     auth::{has_capability_in_scope, AuthContext, Scope},
-    authz::{engine, neutron},
+    authz::{engine, proton},
     error::AppError,
     models::{
         enums::{DeletedFilter, TenantStatus},
@@ -121,7 +121,7 @@ impl TenantQuery {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        neutron::require(
+        proton::require(
             state.pool(),
             &auth,
             &[
@@ -129,7 +129,7 @@ impl TenantQuery {
                 ("role.manage", Scope::Tenant(tenant_id)),
                 ("policy.manage", Scope::Tenant(tenant_id)),
             ],
-            neutron::Check::members(&auth, tenant_id),
+            proton::Check::members(&auth, tenant_id),
         )
         .await
         .map_err(gql_error)?;
@@ -168,7 +168,7 @@ impl TenantQuery {
                 "q must contain at least 3 characters",
             )));
         }
-        neutron::require(
+        proton::require(
             state.pool(),
             &auth,
             &[
@@ -176,7 +176,7 @@ impl TenantQuery {
                 ("role.manage", Scope::Tenant(tenant_id)),
                 ("policy.manage", Scope::Tenant(tenant_id)),
             ],
-            neutron::Check::members(&auth, tenant_id),
+            proton::Check::members(&auth, tenant_id),
         )
         .await
         .map_err(gql_error)?;
@@ -207,14 +207,14 @@ impl TenantQuery {
         let auth = require_auth(ctx)?;
         let app_state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        neutron::require(
+        proton::require(
             app_state.pool(),
             &auth,
             &[
                 ("manage", Scope::Tenant(tenant_id)),
                 ("policy.manage", Scope::Tenant(tenant_id)),
             ],
-            neutron::Check::members(&auth, tenant_id),
+            proton::Check::members(&auth, tenant_id),
         )
         .await
         .map_err(gql_error)?;
@@ -680,14 +680,14 @@ impl TenantMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        neutron::require(
+        proton::require(
             state.pool(),
             &auth,
             &[
                 ("manage", Scope::Tenant(tenant_id)),
                 ("policy.manage", Scope::Tenant(tenant_id)),
             ],
-            neutron::Check::members(&auth, tenant_id),
+            proton::Check::members(&auth, tenant_id),
         )
         .await
         .map_err(gql_error)?;
@@ -781,11 +781,11 @@ impl TenantMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        neutron::require(
+        proton::require(
             state.pool(),
             &auth,
             &[("policy.manage", Scope::Tenant(tenant_id))],
-            neutron::Check::members(&auth, tenant_id),
+            proton::Check::members(&auth, tenant_id),
         )
         .await
         .map_err(gql_error)?;
@@ -810,11 +810,11 @@ impl TenantMutation {
         let tenant_id = parse_id(tenant_id, "tenantId")?;
         let entity_id = parse_id(entity_id, "entityId")?;
         let result = async {
-            neutron::require(
+            proton::require(
                 state.pool(),
                 &auth,
                 &[("policy.manage", Scope::Tenant(tenant_id))],
-                neutron::Check::members(&auth, tenant_id),
+                proton::Check::members(&auth, tenant_id),
             )
             .await?;
             crate::cache::invalidate::guarded_mutation(
@@ -868,11 +868,11 @@ impl TenantMutation {
         let entity_id = parse_id(entity_id, "entityId")?;
         let role_id = role_id.map(|id| parse_id(id, "roleId")).transpose()?;
         let result = async {
-            neutron::require(
+            proton::require(
                 state.pool(),
                 &auth,
                 &[("policy.manage", Scope::Tenant(tenant_id))],
-                neutron::Check::members(&auth, tenant_id),
+                proton::Check::members(&auth, tenant_id),
             )
             .await?;
             crate::cache::invalidate::guarded_mutation(

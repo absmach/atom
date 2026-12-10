@@ -1,5 +1,5 @@
 //! A person signs up, logs in and lists the people of a tenant through Atom's
-//! Neutron project (spike, branch neutron-no-core): the whole path over the
+//! Proton project (spike, branch neutron-no-core): the whole path over the
 //! caller tables the project generates. PostgreSQL only, for now.
 
 use atom::{
@@ -99,10 +99,10 @@ async fn the_directory_role_lists_the_people_of_a_tenant() {
         return;
     }
     atom_app::atom_project()
-        .expect("Atom's Neutron project compiles")
+        .expect("Atom's Proton project compiles")
         .install(&db)
         .await
-        .expect("install Atom's Neutron project");
+        .expect("install Atom's Proton project");
 
     let mut config = Config::for_tests();
     config.self_registration_enabled = true;

@@ -401,7 +401,7 @@ fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
         ["platform", "tenant", "object_kind", "object_type", "object"]
     );
 
-    // Atom's migrations, and the tables Neutron generates for Atom's default
+    // Atom's migrations, and the tables Proton generates for Atom's default
     // app: callers, tenants and memberships now live in the latter, with
     // quoted names and value lists in order.
     let initial = normalized(&format!(

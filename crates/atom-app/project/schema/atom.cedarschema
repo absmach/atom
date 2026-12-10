@@ -5,7 +5,7 @@
 
 // The tenant is Atom's own `tenants` table. Its Role attributes are the roles
 // a member can hold; Atom keeps them on the membership
-// (`tenant_memberships.roles`) and Neutron applies `@includes`.
+// (`tenant_memberships.roles`) and Proton applies `@includes`.
 @tenant
 entity Tenant {
   @unique name: String,
@@ -17,7 +17,7 @@ entity Tenant {
 
 // Who manages a tenant's members and invitations, and who manages a caller's
 // credentials (passwords, access tokens, shared keys): Atom asks these when it
-// decides through Neutron (ATOM_DECISIONS).
+// decides through Proton (ATOM_DECISIONS).
 action "manage_members" appliesTo {
   principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
   resource: [Tenant],

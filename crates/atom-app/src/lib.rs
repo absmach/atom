@@ -1,10 +1,10 @@
-//! Apps on Atom: the models of a Neutron project, kept in Atom's database and
-//! read through plans Neutron compiles for each caller.
+//! Apps on Atom: the models of a Proton project, kept in Atom's database and
+//! read through plans Proton compiles for each caller.
 //!
 //! Atom authenticates the caller and knows their tenant, membership and roles.
-//! Neutron turns that [`AccessContext`] and a request into a [`Plan`]: SQL for
+//! Proton turns that [`AccessContext`] and a request into a [`Plan`]: SQL for
 //! Atom's database, the values to bind, and the typed columns it returns. Atom
-//! binds and runs the plan as it is, so the SQL that runs is the SQL Neutron
+//! binds and runs the plan as it is, so the SQL that runs is the SQL Proton
 //! checked.
 
 mod broker;
@@ -22,11 +22,11 @@ pub use scopes::Who;
 use std::path::{Path, PathBuf};
 
 use atom_core::db::{Database, DatabaseKind};
-use neutron_core::contract::{self, AccessContext, Plan};
-pub use neutron_core::list::ListQuery;
-use neutron_core::migrate::Snapshot;
-use neutron_core::sql::{self, Dialect};
-use neutron_core::{Diagnostic, Runtime, Schema, Source};
+use proton_core::contract::{self, AccessContext, Plan};
+pub use proton_core::list::ListQuery;
+use proton_core::migrate::Snapshot;
+use proton_core::sql::{self, Dialect};
+use proton_core::{Diagnostic, Runtime, Schema, Source};
 
 /// Atom's default app (`project/`): a tenant and its roles. Atom's callers,
 /// `Human` and `Device`, are built into the Atom target.
@@ -41,7 +41,7 @@ const ATOM_PROJECT: [(&str, &str); 2] = [
     ),
 ];
 
-/// The default app's data-model migrations, as `neutron migrate` wrote them
+/// The default app's data-model migrations, as `proton migrate` wrote them
 /// into `project/migrations/`. A test keeps this list in step with the files.
 const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 3] = [
     (
@@ -67,11 +67,11 @@ const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 2] = [
         include_str!("../project/migrations/sqlite/0002_agents.sql"),
     ),
 ];
-/// What the default app's migrations give, as `neutron migrate` recorded it.
+/// What the default app's migrations give, as `proton migrate` recorded it.
 const ATOM_SNAPSHOT_POSTGRES: &str = include_str!("../project/migrations/postgres/schema.json");
 const ATOM_SNAPSHOT_SQLITE: &str = include_str!("../project/migrations/sqlite/schema.json");
 
-/// A compiled Neutron project.
+/// A compiled Proton project.
 #[derive(Clone, Debug)]
 pub struct App {
     schema: Schema,
@@ -81,9 +81,9 @@ pub struct App {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
-    #[error("read the Neutron project: {0}")]
+    #[error("read the Proton project: {0}")]
     Io(#[from] std::io::Error),
-    #[error("the Neutron project does not compile: {}", summary(.0))]
+    #[error("the Proton project does not compile: {}", summary(.0))]
     Invalid(Vec<Diagnostic>),
 }
 
@@ -98,12 +98,12 @@ pub fn atom_project() -> Result<&'static App, &'static LoadError> {
     .as_ref()
 }
 
-/// The environment variable naming the folder of the Neutron app Atom runs.
+/// The environment variable naming the folder of the Proton app Atom runs.
 pub const APP_DIR: &str = "ATOM_APP_DIR";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
-    #[error("Neutron apps run on PostgreSQL only, for now")]
+    #[error("Proton apps run on PostgreSQL only, for now")]
     Unsupported,
     #[error("the caller is not registered")]
     UnknownCaller,
@@ -125,7 +125,7 @@ pub enum MigrateError {
     Snapshot { folder: &'static str, error: String },
     #[error(
         "the app's migrations/{folder} are behind its model ({count} changes, the first: {first}); \
-         write the next migration with `neutron migrate --dialect {folder}` and start again"
+         write the next migration with `proton migrate --dialect {folder}` and start again"
     )]
     Behind {
         folder: &'static str,
@@ -154,7 +154,7 @@ pub async fn migrate(db: &Database) -> Result<Vec<String>, StartError> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    #[error("Atom's Neutron app: {0}")]
+    #[error("Atom's Proton app: {0}")]
     Load(String),
     #[error(transparent)]
     App(#[from] MigrateError),
@@ -210,7 +210,7 @@ impl App {
     /// policies) for Atom.
     pub fn load(dir: &Path) -> Result<Self, LoadError> {
         Self::compile(
-            &neutron_core::project::read_sources(dir)?,
+            &proton_core::project::read_sources(dir)?,
             Some(dir.to_path_buf()),
         )
     }
@@ -218,11 +218,11 @@ impl App {
     fn compile(sources: &[Source], dir: Option<PathBuf>) -> Result<Self, LoadError> {
         if !sources.iter().any(|s| s.name.ends_with(".cedarschema")) {
             return Err(LoadError::Invalid(vec![Diagnostic::new(
-                "N0003",
+                "P0003",
                 "no Cedar schema in this folder",
             )]));
         }
-        let compiled = neutron_core::compile_for(sources, Runtime::Atom);
+        let compiled = proton_core::compile_for(sources, Runtime::Atom);
         match compiled.schema {
             Some(schema) => Ok(Self { schema, dir }),
             None => Err(LoadError::Invalid(compiled.diagnostics)),
@@ -230,7 +230,7 @@ impl App {
     }
 
     /// The project's data-model migrations for `db`, in order: the files
-    /// `neutron migrate` wrote into its `migrations/<database>/` folder.
+    /// `proton migrate` wrote into its `migrations/<database>/` folder.
     pub fn migrations(&self, db: DatabaseKind) -> std::io::Result<Vec<(String, String)>> {
         let Some(dir) = &self.dir else {
             let built_in: &[(&str, &str)] = match db {
@@ -412,7 +412,7 @@ fn migration_files(dir: &Path) -> std::io::Result<Vec<(String, String)>> {
         .collect()
 }
 
-/// Neutron's SQL dialect for the database Atom runs on.
+/// Proton's SQL dialect for the database Atom runs on.
 pub fn dialect(db: DatabaseKind) -> Dialect {
     match db {
         DatabaseKind::Postgres => Dialect::Postgres,
@@ -422,8 +422,8 @@ pub fn dialect(db: DatabaseKind) -> Dialect {
 
 #[cfg(test)]
 mod tests {
-    use neutron_core::contract::Caller;
-    use neutron_core::list::Value;
+    use proton_core::contract::Caller;
+    use proton_core::list::Value;
 
     use super::*;
 
@@ -530,7 +530,7 @@ mod tests {
     fn atom_starts_only_on_migrations_that_give_the_model() {
         for db in [DatabaseKind::Postgres, DatabaseKind::Sqlite] {
             app().check_migrations(db).expect("the default app");
-            let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/neutron-app");
+            let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/proton-app");
             App::load(&example)
                 .expect("the example app")
                 .check_migrations(db)

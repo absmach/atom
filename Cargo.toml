@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-# Neutron is its own workspace (its CLI, prover and Studio need Z3 and GUI
-# libraries Atom does not); Atom builds only neutron-core, by path.
-exclude = ["neutron"]
+# Proton is its own workspace (its CLI, prover and Studio need Z3 and GUI
+# libraries Atom does not); Atom builds only proton-core, by path.
+exclude = ["proton"]
 
 [workspace.package]
 version = "1.0.0"
@@ -24,7 +24,7 @@ atom-pki = { path = "crates/atom-pki" }
 atom-platform = { path = "crates/atom-platform" }
 atom-proto = { path = "crates/atom-proto" }
 atom-storage = { path = "crates/atom-storage" }
-neutron-core = { path = "neutron/crates/neutron-core" }
+proton-core = { path = "proton/crates/proton-core" }
 axum = { version = "0.7", features = ["json", "macros"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "server-auto", "service", "tokio"] }

@@ -1,4 +1,4 @@
-"""Magistrala on Atom + Neutron, end to end over HTTP on a real Postgres.
+"""Magistrala on Atom + Proton, end to end over HTTP on a real Postgres.
 Every step states what must happen; the run ends with the steps that did not."""
 import json, subprocess, sys, time, urllib.request, uuid
 
@@ -69,7 +69,7 @@ d1, d1_t = caller("device", "press-1")
 d2, d2_t = caller("device", "press-2")
 d3, _ = caller("device", "printer")
 svc, svc_t = caller("service", "rules-engine")
-expect("devices land in Neutron's device table", sql(f"SELECT count(*) FROM device WHERE tenant_id = '{T}'"), "3")
+expect("devices land in Proton's device table", sql(f"SELECT count(*) FROM device WHERE tenant_id = '{T}'"), "3")
 
 def create(token, model, values, want=201):
     s, b = call("POST", "/app/create", token, {"tenant_id": T, "model": model, "values": values})

@@ -1,0 +1,973 @@
+//! The contract between Proton and the runtime that serves an app (Atom).
+//!
+//! The runtime authenticates the caller and resolves their tenant membership
+//! and roles into an [`AccessContext`]. Proton turns a request into a
+//! [`Plan`]: SQL for one dialect, the values to bind in order, and the typed
+//! columns it returns. The runtime binds and runs the plan and never edits it.
+//!
+//! A plan is made for one caller: roles and membership are folded into its
+//! SQL and every value it needs is already bound, so it cannot be run for
+//! anyone else, and running it needs no other check.
+
+use crate::list::{self, ListQuery, Value};
+use crate::policy::{Action, FieldAction, Target};
+use crate::schema::{FieldType, Scalar, Schema};
+use crate::sql::{self, Dialect};
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
+/// Who is asking, as the runtime established it. Never taken from the client.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AccessContext {
+    pub caller: Caller,
+    /// The tenant the request is made in, if any.
+    #[serde(default)]
+    pub tenant: Option<Value>,
+    /// Whether the caller is an active member of `tenant`.
+    #[serde(default)]
+    pub member: bool,
+    /// The roles the caller holds in `tenant`, as the tenant model declares
+    /// them; Proton applies their inheritance.
+    #[serde(default)]
+    pub roles: BTreeSet<String>,
+    /// The scopes of a scoped access token; `None` when no token limits the
+    /// caller.
+    #[serde(default)]
+    pub scopes: Option<BTreeSet<Scope>>,
+    /// Single records a scoped token reaches, where it holds no scope for
+    /// their whole model.
+    #[serde(default)]
+    pub scoped_records: Vec<ScopedRecord>,
+    /// Seconds since the Unix epoch.
+    pub now: i64,
+    /// Roles the caller holds on the platform, outside any tenant (Atom's
+    /// `atom-admin`); rules name them as `context.platform_roles`.
+    #[serde(default)]
+    pub platform_roles: BTreeSet<String>,
+    /// The request's attributes, as the app declares them on its actions:
+    /// a broker topic's `subtopic` on `publish`.
+    #[serde(default)]
+    pub context: std::collections::BTreeMap<String, String>,
+}
+
+impl AccessContext {
+    /// Whether the caller passes a tenant's guard: it is a member, or holds
+    /// a platform role the rules name.
+    pub fn admitted(&self, schema: &Schema) -> bool {
+        self.member || schema.platform_roles().iter().any(|r| self.platform_roles.contains(r))
+    }
+
+    /// The roles a plan is folded with: the caller's tenant roles with the
+    /// ones they include, its platform roles as `platform:<role>`, and the
+    /// request's attributes as `context:<name>=<value>`.
+    pub fn plan_roles(&self, schema: &Schema) -> BTreeSet<String> {
+        let mut roles = schema.role_closure(&self.roles.iter().cloned().collect::<Vec<_>>());
+        roles.extend(self.platform_roles.iter().map(|r| crate::policy::platform_key(r)));
+        roles.extend(self.context.iter().map(|(k, v)| crate::policy::context_key(k, v)));
+        roles
+    }
+
+    /// Whether the caller's token, if it is scoped, lets it do `target` on
+    /// `model` at all. A field action needs its record action's scope; an
+    /// app's own action (`publish`) has none a token can name, so a scoped
+    /// token never does one.
+    pub fn scope_allows(&self, model: &str, target: &Target) -> bool {
+        !matches!(self.reach(model, target), Reach::Nothing)
+    }
+
+    /// What of `model` the caller's token lets it do `target` on: all of
+    /// it, some records, or nothing.
+    pub fn reach(&self, model: &str, target: &Target) -> Reach {
+        let Some(scopes) = &self.scopes else { return Reach::All };
+        let action = match target {
+            Target::Action(a) => *a,
+            Target::Field(_, FieldAction::Read) => Action::Read,
+            Target::Field(_, FieldAction::Update) => Action::Update,
+            Target::Custom(_) => return Reach::Nothing,
+        };
+        if scopes.contains(&Scope { model: model.into(), action }) {
+            return Reach::All;
+        }
+        let ids: Vec<Value> = self.scoped_records.iter().filter(|r| r.action == action).map(|r| r.id.clone()).collect();
+        if ids.is_empty() {
+            Reach::Nothing
+        } else {
+            Reach::Records(ids)
+        }
+    }
+
+    /// The condition on record alias `t` that a scoped token adds: none,
+    /// its records, or nothing.
+    pub(crate) fn reach_sql(&self, model: &str, target: &Target, t: &str) -> Option<String> {
+        match self.reach(model, target) {
+            Reach::All => None,
+            Reach::Nothing => Some("1 = 0".into()),
+            Reach::Records(ids) => {
+                let ids: Vec<String> = ids
+                    .iter()
+                    .map(|v| match v {
+                        Value::Int(i) => i.to_string(),
+                        Value::Text(s) => sql::text(s),
+                        Value::Bool(_) => "NULL".into(),
+                    })
+                    .collect();
+                Some(format!("{t}.id IN ({})", ids.join(", ")))
+            }
+        }
+    }
+}
+
+/// One record a scoped token reaches for `action`, of whichever model has
+/// it: a token limited to single records.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScopedRecord {
+    pub action: Action,
+    pub id: Value,
+}
+
+/// What a scoped token reaches of a model, for one action.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reach {
+    All,
+    Records(Vec<Value>),
+    Nothing,
+}
+
+/// A principal: its kind (`user`, `device`) and id.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Caller {
+    pub kind: String,
+    pub id: Value,
+}
+
+/// What a scoped access token allows: one action on one model.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Scope {
+    pub model: String,
+    pub action: Action,
+}
+
+/// SQL ready to run: bind `binds` in order to the placeholders `?1`, `?2`, …
+/// (SQLite) or `$1`, `$2`, … (Postgres).
+#[derive(Clone, Debug, Serialize)]
+pub struct Plan {
+    pub dialect: Dialect,
+    pub sql: String,
+    pub binds: Vec<Bind>,
+    pub columns: Vec<PlanColumn>,
+}
+
+/// One value to bind, where it came from, and what it is: an `Id` binds as
+/// the runtime stores ids (a UUID on Atom), whatever form the value came in.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Bind {
+    pub source: Source,
+    /// `None` binds NULL.
+    pub value: Option<Value>,
+    pub ty: ColumnType,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Source {
+    Caller,
+    CallerKind,
+    Tenant,
+    Now,
+    /// A value of the request itself: a filter, or where the page starts.
+    Query { name: String },
+}
+
+/// A column the plan returns, in order.
+#[derive(Clone, Debug, Serialize)]
+pub struct PlanColumn {
+    pub name: String,
+    pub model: String,
+    pub field: String,
+    pub ty: ColumnType,
+    /// NULL where the caller may not read the field.
+    pub masked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ColumnType {
+    /// A record's id, or a reference to one.
+    Id,
+    /// The kind (`user`, `device`) of a referenced principal.
+    PrincipalKind,
+    /// One of an enum's values, as text.
+    Enum,
+    /// A set of role names, as a JSON array.
+    Roles,
+    Scalar { scalar: Scalar },
+}
+
+/// The records of `q.model` the caller may read, as a plan.
+pub fn list_plan(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialect) -> Result<Plan, String> {
+    list_or_count(schema, q, ctx, d, false)
+}
+
+/// How many records of `q.model` the caller may read in all, filters
+/// applied: a plan returning one row of one count.
+pub fn count_plan(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialect) -> Result<Plan, String> {
+    list_or_count(schema, q, ctx, d, true)
+}
+
+fn list_or_count(schema: &Schema, q: &ListQuery, ctx: &AccessContext, d: Dialect, count: bool) -> Result<Plan, String> {
+    // A role holds the roles it includes (`@includes`).
+    let roles = ctx.plan_roles(schema);
+    // A token limited to single records lists those only.
+    let read = Target::Action(Action::Read);
+    let reach = ctx.reach(&q.model, &read);
+    let narrowed;
+    let q = match &reach {
+        Reach::Records(ids) => {
+            let mut n = q.clone();
+            n.filters.push(list::Filter { field: "id".into(), op: list::Op::In, value: None, values: ids.clone() });
+            narrowed = n;
+            &narrowed
+        }
+        _ => q,
+    };
+    let l = list::list_as(schema, q, Some(&roles), Some(ctx.admitted(schema)), d)?;
+    // A scoped token reads only the models it names: none of the listed
+    // model, or a refusal for a related one asked for alongside it.
+    if let Some(c) = l.columns.iter().find(|c| c.model != q.model && ctx.reach(&c.model, &read) != Reach::All) {
+        return Err(format!("the token does not allow reading `{}`", c.model));
+    }
+    let scoped_out = reach == Reach::Nothing;
+    let text = match (count, scoped_out) {
+        (false, false) => l.sql.clone(),
+        (true, false) => l.count_sql.clone(),
+        (false, true) => format!("SELECT * FROM ({}) scoped WHERE 1 = 0", l.sql),
+        (true, true) => format!("SELECT count(*) AS count FROM ({}) scoped WHERE 1 = 0", l.count_sql),
+    };
+    let text = &text;
+    let (sql, binds) = bind(text, d, |name| {
+        let (source, value, ty) = match name {
+            "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
+            "caller_kind" => (Source::CallerKind, Some(Value::Text(ctx.caller.kind.clone())), ColumnType::PrincipalKind),
+            "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+            "now" => (Source::Now, Some(Value::Int(ctx.now)), ColumnType::Scalar { scalar: Scalar::Timestamp }),
+            _ => {
+                let (_, v) = l.params.iter().find(|(n, _)| n == name).ok_or_else(|| missing(name))?;
+                (Source::Query { name: name.into() }, Some(v.clone()), query_type(schema, q, name)?)
+            }
+        };
+        Ok(Bind { source, value, ty })
+    })?;
+    if count {
+        let ty = ColumnType::Scalar { scalar: Scalar::BigInt };
+        let columns = vec![PlanColumn { name: "count".into(), model: q.model.clone(), field: "count".into(), ty, masked: false }];
+        return Ok(Plan { dialect: d, sql, binds, columns });
+    }
+    let columns = l
+        .columns
+        .into_iter()
+        .map(|c| {
+            let ty = column_type(schema, &c)?;
+            Ok(PlanColumn { name: c.name, model: c.model, field: c.field, ty, masked: c.masked })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Plan { dialect: d, sql, binds, columns })
+}
+
+/// Whether the caller in `ctx` may do `action` on record `id` of `model`, as
+/// a plan: it returns one row when they may, none when they may not. The
+/// filter is the one lists use, so a check and a list never disagree.
+pub fn check_plan(schema: &Schema, model: &str, id: &Value, action: Action, ctx: &AccessContext, d: Dialect) -> Result<Plan, String> {
+    check_target_plan(schema, model, id, &Target::Action(action), ctx, d)
+}
+
+/// [`check_plan`] for any target: a record action, a field action, or one
+/// of the app's own actions (`publish`).
+pub fn check_target_plan(schema: &Schema, model: &str, id: &Value, target: &Target, ctx: &AccessContext, d: Dialect) -> Result<Plan, String> {
+    let m = schema.models.get(model).ok_or_else(|| format!("unknown model `{model}`"))?;
+    let roles = ctx.plan_roles(schema);
+    // A non-member reaches nothing inside a tenant; a scoped token nothing
+    // it does not name.
+    let filter = if !ctx.admitted(schema) && m.scope != crate::schema::Scope::Global {
+        "1 = 0".to_string()
+    } else {
+        sql::filter(schema, model, target, Some(&roles), d)
+    };
+    let filter = match ctx.reach_sql(model, target, "t") {
+        Some(c) => format!("({c}) AND ({filter})"),
+        None => filter,
+    };
+    let text = format!("SELECT 1 FROM {} t WHERE t.id = :record AND ({filter})", sql::ident(&m.table));
+    let (sql, binds) = bind(&text, d, |name| {
+        let (source, value, ty) = match name {
+            "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
+            "caller_kind" => (Source::CallerKind, Some(Value::Text(ctx.caller.kind.clone())), ColumnType::PrincipalKind),
+            "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+            "now" => (Source::Now, Some(Value::Int(ctx.now)), ColumnType::Scalar { scalar: Scalar::Timestamp }),
+            "record" => (Source::Query { name: "record".into() }, Some(id.clone()), ColumnType::Id),
+            other => return Err(missing(other)),
+        };
+        Ok(Bind { source, value, ty })
+    })?;
+    Ok(Plan { dialect: d, sql, binds, columns: Vec::new() })
+}
+
+/// Who may do `target` on record `id` of `model`: the tenant's active
+/// members whose rules allow it, as rows of `kind` and `id`, by id, `limit`
+/// at most, after id `after`. Roles decide statically, so the runtime names
+/// the role sets its members hold (`role_sets`); each is planned once, the
+/// caller standing for each member who holds exactly it. A model outside the
+/// tenant has every caller for a candidate, and is refused.
+#[allow(clippy::too_many_arguments)]
+pub fn holders_plan(
+    schema: &Schema,
+    model: &str,
+    id: &Value,
+    target: &Target,
+    tenant: &Value,
+    role_sets: &[BTreeSet<String>],
+    after: Option<&Value>,
+    limit: u32,
+    now: i64,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let m = schema.models.get(model).ok_or_else(|| format!("unknown model `{model}`"))?;
+    if m.scope == crate::schema::Scope::Global {
+        return Err(format!("`{model}` is not inside the tenant: everyone is a candidate"));
+    }
+    let ms = schema.models.values().find(|x| x.membership).ok_or("the app has no memberships")?;
+    let col = |name: &str| ms.fields.get(name).map(|f| sql::ident(&f.column)).ok_or_else(|| format!("memberships have no `{name}`"));
+    let principal = &ms.fields.get("principal").ok_or("memberships have no `principal`")?.column;
+    let (pid, pkind) = (sql::ident(principal), sql::ident(&sql::kind_column(principal)));
+    let (roles_col, status) = (col("roles")?, col("status")?);
+    let tenant_col = match &ms.scope {
+        crate::schema::Scope::Tenant { field } => sql::ident(&ms.fields[field].column),
+        _ => return Err("memberships are not inside the tenant".into()),
+    };
+    let mut parts = Vec::new();
+    for set in role_sets {
+        let roles = schema.role_closure(&set.iter().cloned().collect::<Vec<_>>());
+        let filter = sql::filter(schema, model, target, Some(&roles), d)
+            .replace(":caller_kind", &format!("w.{pkind}"))
+            .replace(":caller", &format!("w.{pid}"));
+        let names = set.iter().map(|r| sql::text(r)).collect::<Vec<_>>().join(", ");
+        let exactly = match d {
+            Dialect::Postgres => format!("w.{roles_col} @> ARRAY[{names}]::text[] AND w.{roles_col} <@ ARRAY[{names}]::text[]"),
+            Dialect::Sqlite => format!(
+                "NOT EXISTS (SELECT 1 FROM json_each(w.{roles_col}) r WHERE r.value NOT IN ({names})) AND (SELECT count(DISTINCT r.value) FROM json_each(w.{roles_col}) r) = {}",
+                set.len()
+            ),
+        };
+        let exactly = if set.is_empty() && d == Dialect::Sqlite {
+            format!("NOT EXISTS (SELECT 1 FROM json_each(w.{roles_col}))")
+        } else {
+            exactly
+        };
+        parts.push(format!(
+            "SELECT w.{pkind} AS kind, w.{pid} AS id FROM {} w WHERE w.{tenant_col} = :tenant AND w.{status} = 'active' AND {exactly} AND EXISTS (SELECT 1 FROM {} t WHERE t.id = :record AND ({filter}))",
+            sql::ident(&ms.table),
+            sql::ident(&m.table)
+        ));
+    }
+    if parts.is_empty() {
+        parts.push(format!("SELECT w.{pkind} AS kind, w.{pid} AS id FROM {} w WHERE 1 = 0", sql::ident(&ms.table)));
+    }
+    let after_cond = if after.is_some() { " WHERE h.id > :after_id" } else { "" };
+    let text = format!("SELECT h.kind, h.id FROM ({}) h{after_cond} ORDER BY h.id LIMIT {limit}", parts.join(" UNION "));
+    let (sql, binds) = bind(&text, d, |name| {
+        let (source, value, ty) = match name {
+            "tenant" => (Source::Tenant, Some(tenant.clone()), ColumnType::Id),
+            "now" => (Source::Now, Some(Value::Int(now)), ColumnType::Scalar { scalar: Scalar::Timestamp }),
+            "record" => (Source::Query { name: "record".into() }, Some(id.clone()), ColumnType::Id),
+            "after_id" => (Source::Query { name: "after_id".into() }, after.cloned(), ColumnType::Id),
+            other => return Err(missing(other)),
+        };
+        Ok(Bind { source, value, ty })
+    })?;
+    let columns = vec![
+        PlanColumn { name: "kind".into(), model: ms.name.clone(), field: "principal".into(), ty: ColumnType::PrincipalKind, masked: false },
+        PlanColumn { name: "id".into(), model: ms.name.clone(), field: "principal".into(), ty: ColumnType::Id, masked: false },
+    ];
+    Ok(Plan { dialect: d, sql, binds, columns })
+}
+
+/// Why a decision comes out as it does: the tenant guard, and each policy
+/// that allows or denies the target, each as a plan returning one row when it
+/// holds on the record. The decision is the guard, some allow, and no deny.
+pub fn explain_plans(
+    schema: &Schema,
+    model: &str,
+    id: &Value,
+    target: &Target,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Vec<(String, String, Plan)>, String> {
+    let m = schema.models.get(model).ok_or_else(|| format!("unknown model `{model}`"))?;
+    let roles = ctx.plan_roles(schema);
+    let resolve = |name: &str| {
+        let (source, value, ty) = match name {
+            "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
+            "caller_kind" => (Source::CallerKind, Some(Value::Text(ctx.caller.kind.clone())), ColumnType::PrincipalKind),
+            "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+            "now" => (Source::Now, Some(Value::Int(ctx.now)), ColumnType::Scalar { scalar: Scalar::Timestamp }),
+            "record" => (Source::Query { name: "record".into() }, Some(id.clone()), ColumnType::Id),
+            other => return Err(missing(other)),
+        };
+        Ok(Bind { source, value, ty })
+    };
+    let table = sql::ident(&m.table);
+    let plan = |cond: String| -> Result<Plan, String> {
+        let (sql, binds) = bind(&format!("SELECT 1 FROM {table} t WHERE t.id = :record AND ({cond})"), d, resolve)?;
+        Ok(Plan { dialect: d, sql, binds, columns: Vec::new() })
+    };
+    let member = if ctx.admitted(schema) || m.scope == crate::schema::Scope::Global { "1 = 1" } else { "1 = 0" };
+    let member = match ctx.reach_sql(model, target, "t") {
+        Some(c) => format!("{member} AND ({c})"),
+        None => member.to_string(),
+    };
+    // Who passed: a member, or the platform role a rule names.
+    let who = match (ctx.member, schema.platform_roles().into_iter().find(|r| ctx.platform_roles.contains(r))) {
+        (false, Some(r)) => format!("the caller holds the platform role {r}"),
+        _ => "the caller a member".to_string(),
+    };
+    let guard = if ctx.scopes.is_some() {
+        format!("the record is in the request tenant, {who}, and the token allows the action")
+    } else {
+        format!("the record is in the request tenant, and {who}")
+    };
+    let mut out = vec![("guard".to_string(), guard, plan(format!("{member} AND {}", sql::guard_on(schema, model, "t")))?)];
+    // A field action needs its record action too.
+    let mut rules = Vec::new();
+    if let Target::Field(_, fa) = target {
+        rules.push(m.access.action(fa.as_action()));
+    }
+    rules.push(m.access.rule(target));
+    for rule in rules.into_iter().flatten() {
+        for (kind, p) in [("allow", &rule.allow), ("deny", &rule.deny)] {
+            let Some(p) = p else { continue };
+            let alternatives = match p {
+                crate::policy::Pred::Or { args } => args.clone(),
+                p => vec![p.clone()],
+            };
+            for a in alternatives {
+                out.push((kind.to_string(), a.to_string(), plan(sql::pred_on(schema, model, &a, Some(&roles), d, "t"))?));
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn missing(name: &str) -> String {
+    format!("the plan needs `:{name}`, and nothing supplies it")
+}
+
+/// The type of a query's own parameter: that of the field it filters or
+/// sorts on (`:f2`, `:f2_0`, `:after_sort`), or an id (`:after_id`).
+fn query_type(schema: &Schema, q: &ListQuery, name: &str) -> Result<ColumnType, String> {
+    let field = match name {
+        "after_id" => return Ok(ColumnType::Id),
+        "after_sort" => q.sort.as_ref().map(|s| s.field.as_str()),
+        _ => name
+            .strip_prefix('f')
+            .and_then(|n| n.split('_').next()?.parse::<usize>().ok())
+            .and_then(|i| q.filters.get(i))
+            .map(|f| f.field.as_str()),
+    };
+    let field = field.ok_or_else(|| format!("no type for the parameter `:{name}`"))?;
+    if field == "id" {
+        return Ok(ColumnType::Id);
+    }
+    let column = list::Column { name: field.into(), model: q.model.clone(), field: field.into(), masked: false };
+    column_type(schema, &column)
+}
+
+/// `sql` with each `:name` replaced by a numbered placeholder, and what to
+/// bind to each. A name used twice shares one placeholder.
+pub(crate) fn bind(sql: &str, d: Dialect, resolve: impl Fn(&str) -> Result<Bind, String>) -> Result<(String, Vec<Bind>), String> {
+    let names = RefCell::new(Vec::<String>::new());
+    let binds = RefCell::new(Vec::new());
+    let error = RefCell::new(None);
+    let out = list::substitute(sql, |name| {
+        let mut names = names.borrow_mut();
+        let i = match names.iter().position(|n| n == name) {
+            Some(i) => i,
+            None => {
+                let b = match resolve(name) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        error.borrow_mut().get_or_insert(e);
+                        return None;
+                    }
+                };
+                binds.borrow_mut().push(b);
+                names.push(name.to_string());
+                names.len() - 1
+            }
+        };
+        Some(match d {
+            Dialect::Sqlite => format!("?{}", i + 1),
+            Dialect::Postgres => format!("${}", i + 1),
+        })
+    });
+    if let Some(e) = error.into_inner() {
+        return Err(e);
+    }
+    Ok((out, binds.into_inner()))
+}
+
+pub(crate) fn column_type(schema: &Schema, c: &list::Column) -> Result<ColumnType, String> {
+    if c.field == "id" {
+        return Ok(ColumnType::Id);
+    }
+    let ty = schema.models.get(&c.model).and_then(|m| m.fields.get(&c.field)).map(|f| &f.ty);
+    Ok(match ty {
+        Some(FieldType::Scalar { scalar }) => ColumnType::Scalar { scalar: *scalar },
+        Some(FieldType::Enum { .. }) => ColumnType::Enum,
+        Some(FieldType::PrincipalRef) if c.name.ends_with("_kind") => ColumnType::PrincipalKind,
+        Some(FieldType::Ref { .. } | FieldType::PrincipalRef) => ColumnType::Id,
+        Some(FieldType::Roles) => ColumnType::Roles,
+        Some(FieldType::Many { .. }) | None => return Err(format!("no column type for {}.{}", c.model, c.field)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schema() -> Schema {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        crate::project::load(&dir).unwrap().schema.unwrap()
+    }
+
+    fn ctx(member: bool) -> AccessContext {
+        AccessContext {
+            caller: Caller { kind: "user".into(), id: Value::Int(12) },
+            tenant: Some(Value::Int(1)),
+            member,
+            roles: ["editor".to_string()].into(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 1_700_000_000,
+            platform_roles: BTreeSet::new(),
+            context: Default::default(),
+        }
+    }
+
+    fn q(json: &str) -> ListQuery {
+        serde_json::from_str(json).unwrap()
+    }
+
+    /// An action of the app's own declares request attributes, which rules
+    /// test with `==`, `!=` and `like`; the plans, the evaluator and Cedar
+    /// agree on them, and an absent attribute is empty.
+    #[test]
+    fn request_attributes_decide_where_rules_test_them() {
+        let src = |name: &str, text: &str| crate::Source { name: name.into(), text: text.into() };
+        let sources = [
+            src(
+                "schema/app.cedarschema",
+                "@tenant entity Shop { name: String, admin: Role, member: Role };\n\
+                 entity Line in [Shop] { shop: Shop };\n\
+                 action \"publish\" appliesTo { principal: [Human], resource: [Line], context: { subtopic: String } };",
+            ),
+            src(
+                "schema/app.cedar",
+                r#"permit (principal, action == Action::"publish", resource is Line) when { principal in resource.shop.member && context.subtopic like "telemetry/*" };
+                   permit (principal, action == Action::"publish", resource is Line) when { principal in resource.shop.admin && context.subtopic != "x*y" };"#,
+            ),
+        ];
+        let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        assert_eq!(s.context["publish"], BTreeSet::from(["subtopic".to_string()]));
+
+        let ctx = |roles: &[&str], subtopic: Option<&str>| AccessContext {
+            caller: Caller { kind: "human".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) },
+            tenant: Some(Value::Text("7c9e6679-7425-40de-944b-e07fc1f90ae7".into())),
+            member: true,
+            roles: roles.iter().map(|r| r.to_string()).collect(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 1_700_000_000,
+            platform_roles: BTreeSet::new(),
+            context: subtopic.map(|v| ("subtopic".to_string(), v.to_string())).into_iter().collect(),
+        };
+        let id = Value::Text("1f0e6d3a-0000-4000-8000-000000000001".into());
+        let publish = Target::Custom("publish".into());
+        let plan = |c: &AccessContext| check_target_plan(&s, "Line", &id, &publish, c, Dialect::Postgres).unwrap().sql;
+        for (roles, subtopic, open) in [
+            (&["member"][..], Some("telemetry/temp"), true),
+            (&["member"], Some("control"), false),
+            (&["member"], None, false),
+            (&["admin"], Some("control"), true),
+            (&["admin"], Some("x*y"), false),
+            (&["admin"], None, true),
+        ] {
+            let sql = plan(&ctx(roles, subtopic));
+            // Folded: the attribute tests are constants, so a closed plan is
+            // the guard and nothing the rules allow.
+            assert_eq!(!sql.contains("(1 = 0)") && !sql.ends_with("1 = 0"), open, "{roles:?} {subtopic:?}: {sql}");
+        }
+
+        // The test cases file, as an app writes it.
+        let case = |who: &str, subtopic: Option<&str>, expect: bool| {
+            let context = subtopic.map(|v| format!("context = {{ subtopic = {v:?} }}\n")).unwrap_or_default();
+            format!("[[case]]\ncaller = {who:?}\ntenant = 1\nmodel = \"Line\"\nid = 10\naction = \"publish\"\n{context}expect = {expect}\n\n")
+        };
+        let text = [
+            "now = 1700000000\n[fixtures]\nShop = [{ id = 1, name = \"Acme\" }]\nHuman = [{ id = 5 }, { id = 6 }]\n\
+             Membership = [{ id = 1, shop = 1, principal = \"human:5\", roles = [\"member\"] }, { id = 2, shop = 1, principal = \"human:6\", roles = [\"admin\"] }]\n\
+             Line = [{ id = 10, shop = 1 }]\n\n"
+                .to_string(),
+            case("human:5", Some("telemetry/temp"), true),
+            case("human:5", Some("control"), false),
+            case("human:5", None, false),
+            case("human:6", Some("control"), true),
+            case("human:6", Some("x*y"), false),
+        ]
+        .concat();
+        let suite = crate::cases::parse(&s, "app.tests.toml", &text).unwrap_or_else(|d| panic!("{d:?}"));
+        assert_eq!(suite.cases.len(), 5);
+        for r in crate::cases::run(&s, &suite) {
+            assert!(r.passed, "{} {:?}: evaluator {}, Cedar {} {:?}", r.case.caller, r.case.context, r.decision.allowed, r.cedar.allowed, r.cedar.errors);
+        }
+    }
+
+    /// A platform role named in a rule lets its holder past the tenant's
+    /// guard without being a member; the rules then decide, the same in the
+    /// plans, the evaluator, Cedar and the prover. Callers holding none, or
+    /// one no rule names, stay outside.
+    #[test]
+    fn platform_roles_pass_the_guard_where_rules_name_them() {
+        let src = |name: &str, text: &str| crate::Source { name: name.into(), text: text.into() };
+        let sources = [
+            src(
+                "schema/app.cedarschema",
+                "@tenant entity Shop { name: String, admin: Role, member: Role };\n\
+                 entity Note in [Shop] { shop: Shop, body: String };",
+            ),
+            src(
+                "schema/app.cedar",
+                r#"permit (principal, action == Action::"read", resource is Note) when { principal in resource.shop.member };
+                   permit (principal, action in [Action::"read", Action::"delete"], resource is Note) when { context.platform_roles.contains("atom-admin") };"#,
+            ),
+        ];
+        let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        assert_eq!(s.platform_roles(), BTreeSet::from(["atom-admin".to_string()]));
+        let outsider = |platform: &[&str]| AccessContext {
+            caller: Caller { kind: "human".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) },
+            tenant: Some(Value::Text("7c9e6679-7425-40de-944b-e07fc1f90ae7".into())),
+            member: false,
+            roles: BTreeSet::new(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 1_700_000_000,
+            platform_roles: platform.iter().map(|r| r.to_string()).collect(),
+            context: Default::default(),
+        };
+        let id = Value::Text("1f0e6d3a-0000-4000-8000-000000000001".into());
+        let check = |ctx: &AccessContext, a: Action| check_plan(&s, "Note", &id, a, ctx, Dialect::Postgres).unwrap().sql;
+        let admin = outsider(&["atom-admin"]);
+        assert!(admin.admitted(&s));
+        // The rules fold to the tenant check alone: the admin reads the note.
+        let read = check(&admin, Action::Read);
+        assert!(!read.contains("1 = 0") && read.contains(r#"t."shop_id" = $2"#), "{read}");
+        assert!(check(&admin, Action::Update).contains("1 = 0"), "no rule lets it update");
+        let nobody = outsider(&[]);
+        assert!(!nobody.admitted(&s) && check(&nobody, Action::Read).contains("1 = 0"));
+        let other = outsider(&["domain-creator"]);
+        assert!(!other.admitted(&s), "a platform role no rule names opens nothing");
+
+        // The evaluator and Cedar agree, through the test cases' runner.
+        let world: crate::eval::World = serde_json::from_value(serde_json::json!({
+            "records": {
+                "Shop": { "1": { "name": "Acme" } },
+                "Note": { "10": { "shop": 1, "body": "hi" } },
+                "Human": { "5": { "name": "ada" } }
+            }
+        }))
+        .unwrap();
+        let case = |platform: &[&str], action: Action, expect: bool| crate::cases::Case {
+            caller: "human:5".into(),
+            tenant: Some(1),
+            model: "Note".into(),
+            id: 10,
+            action,
+            field: None,
+            custom: None,
+            expect,
+            why: None,
+            platform_roles: platform.iter().map(|r| r.to_string()).collect(),
+            context: Default::default(),
+        };
+        let suite = crate::cases::Suite {
+            now: 1_700_000_000,
+            world,
+            cases: vec![
+                case(&["atom-admin"], Action::Read, true),
+                case(&["atom-admin"], Action::Delete, true),
+                case(&["atom-admin"], Action::Update, false),
+                case(&[], Action::Read, false),
+                case(&["domain-creator"], Action::Read, false),
+            ],
+        };
+        for r in crate::cases::run(&s, &suite) {
+            assert!(r.passed, "{:?} as {:?}: evaluator {}, Cedar {} {:?}", r.case.action, r.case.platform_roles, r.decision.allowed, r.cedar.allowed, r.cedar.errors);
+        }
+
+    }
+
+    #[test]
+    fn binds_every_parameter_to_a_numbered_placeholder() {
+        let s = schema();
+        let q = q(r#"{"model":"Project","filters":[{"field":"status","op":"eq","value":"active"}],"sort":{"field":"name"},"after":{"sort":"Launch","id":100}}"#);
+        let p = list_plan(&s, &q, &ctx(true), Dialect::Sqlite).unwrap();
+        assert!(!p.sql.contains(":after_sort") && !p.sql.contains(":tenant") && !p.sql.contains(":f0"), "{}", p.sql);
+        assert!(p.sql.contains("?1"), "{}", p.sql);
+        // `:after_sort` appears twice in the SQL but is bound once.
+        let after: Vec<_> = p.binds.iter().filter(|b| b.source == Source::Query { name: "after_sort".into() }).collect();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].value, Some(Value::Text("Launch".into())));
+        assert!(p.binds.iter().any(|b| b.source == Source::Tenant && b.value == Some(Value::Int(1))));
+        let pg = list_plan(&s, &q, &ctx(true), Dialect::Postgres).unwrap();
+        assert!(pg.sql.contains("$1") && !pg.sql.contains("?1"), "{}", pg.sql);
+    }
+
+    #[test]
+    fn a_non_member_gets_no_record_inside_the_tenant() {
+        let s = schema();
+        let q = q(r#"{"model":"Task","joins":["project"]}"#);
+        let out = list_plan(&s, &q, &ctx(false), Dialect::Sqlite).unwrap();
+        assert!(out.sql.contains("WHERE (1 = 0)"), "{}", out.sql);
+        assert!(out.sql.contains("AND (1 = 0 AND ("), "the join is closed too: {}", out.sql);
+        let member = list_plan(&s, &q, &ctx(true), Dialect::Sqlite).unwrap();
+        assert!(!member.sql.contains("1 = 0"), "{}", member.sql);
+    }
+
+    #[test]
+    fn a_role_holds_the_roles_it_includes() {
+        let s = schema();
+        let q = q(r#"{"model":"Project"}"#);
+        let plan = |roles: &[&str]| {
+            let mut c = ctx(true);
+            c.roles = roles.iter().map(|r| r.to_string()).collect();
+            list_plan(&s, &q, &c, Dialect::Sqlite).unwrap().sql
+        };
+        // admin includes editor, which includes viewer.
+        assert_eq!(plan(&["admin"]), plan(&["admin", "editor", "viewer"]));
+        assert_ne!(plan(&["admin"]), plan(&[]), "the roles admin includes are not ignored");
+    }
+
+    #[test]
+    fn columns_carry_their_types() {
+        let s = schema();
+        let p = list_plan(&s, &q(r#"{"model":"Project"}"#), &ctx(true), Dialect::Postgres).unwrap();
+        let ty = |n: &str| p.columns.iter().find(|c| c.name == n).unwrap().ty;
+        assert_eq!(ty("id"), ColumnType::Id);
+        assert_eq!(ty("owner"), ColumnType::Id);
+        assert_eq!(ty("status"), ColumnType::Enum);
+        assert_eq!(ty("budget"), ColumnType::Scalar { scalar: Scalar::Money });
+        assert!(p.columns.iter().any(|c| c.masked), "budget has a read rule of its own");
+    }
+
+    #[test]
+    fn binds_carry_their_types() {
+        let s = schema();
+        let q = q(r#"{"model":"Project","filters":[{"field":"status","op":"eq","value":"active"},{"field":"owner","op":"in","values":[7,8]}],"sort":{"field":"name"},"after":{"sort":"Launch","id":100}}"#);
+        let p = list_plan(&s, &q, &ctx(true), Dialect::Postgres).unwrap();
+        let ty = |source: Source| p.binds.iter().find(|b| b.source == source).map(|b| b.ty);
+        let query = |name: &str| ty(Source::Query { name: name.into() });
+        assert_eq!(ty(Source::Tenant), Some(ColumnType::Id));
+        assert_eq!(query("f0"), Some(ColumnType::Enum));
+        assert_eq!(query("f1_1"), Some(ColumnType::Id), "each value of an `in` is typed");
+        assert_eq!(query("after_sort"), Some(ColumnType::Scalar { scalar: Scalar::Text }));
+        assert_eq!(query("after_id"), Some(ColumnType::Id));
+    }
+
+    #[test]
+    fn on_atom_ids_are_uuids_stored_as_atom_stores_them() {
+        let s = atom_schema();
+        let pg = crate::sql::ddl(&s, Dialect::Postgres);
+        assert!(pg.contains("id UUID PRIMARY KEY DEFAULT gen_random_uuid()"), "{pg}");
+        assert!(pg.contains(r#""author_id" UUID NOT NULL"#), "references are UUIDs too: {pg}");
+        let lite = crate::sql::ddl(&s, Dialect::Sqlite);
+        assert!(lite.contains("id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex("), "{lite}");
+        assert!(lite.contains(r#""author_id" BLOB NOT NULL"#), "{lite}");
+        // A cursor may carry a UUID.
+        let q = q(r#"{"model":"Note","after":{"id":"0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e"}}"#);
+        let p = list_plan(&s, &q, &ctx(true), Dialect::Postgres).unwrap();
+        let after = p.binds.iter().find(|b| b.source == Source::Query { name: "after_id".into() }).unwrap();
+        assert_eq!(after.value, Some(Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into())));
+    }
+
+    /// A project compiled for Atom: Atom's callers (`Human`, `Device`, `ServiceAccount`) are
+    /// built in, each a table registered in Atom's `principals`; the tenant
+    /// is Atom's `tenants`.
+    fn atom_schema() -> Schema {
+        let schema = r#"
+            @tenant
+            entity Tenant { name: String, @includes("member") admin: Role, member: Role };
+            entity Human { email?: String };
+            entity Device { serial: String };
+            entity Note in [Tenant] { body: String, author: Human };
+        "#;
+        let policies = r#"
+            permit (principal, action == Action::"read", resource is Human)
+            when { resource has tenant && principal in resource.tenant.member };
+            permit (principal, action == Action::"read", resource is Human)
+            when { resource == principal };
+            permit (principal, action == Action::"read", resource is Note)
+            when { principal in resource.tenant.member || resource.author == principal };
+        "#;
+        let sources = [
+            crate::Source { name: "schema/app.cedarschema".into(), text: schema.into() },
+            crate::Source { name: "schema/app.cedar".into(), text: policies.into() },
+        ];
+        let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+    }
+
+    #[test]
+    fn on_atom_callers_are_registered_tables_of_their_own() {
+        let s = atom_schema();
+        let kinds: Vec<String> = s.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
+        assert_eq!(kinds, ["agent", "application", "device", "human", "service", "workload"], "Atom's callers, not Proton's");
+        assert_eq!(s.models["Human"].logins, ["password", "oauth"]);
+        assert_eq!(s.models["Membership"].table, "tenant_memberships");
+        assert_eq!(s.models["Tenant"].table, "tenants");
+
+        let ddl = crate::sql::ddl(&s, Dialect::Postgres);
+        for want in [
+            // Proton generates the tables policies see: the registry first.
+            r#"CREATE TABLE "principals" (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('agent', 'application', 'device', 'human', 'service', 'workload')),
+  UNIQUE (id, "kind")"#,
+            r#"CREATE TABLE "tenants" ("#,
+            r#""alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"#,
+            r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'frozen', 'deleted'))"#,
+            r#""managed_by" TEXT"#,
+            // Unique among the live rows; a global caller counts as its own tenant.
+            r#"CREATE UNIQUE INDEX "tenants_alias_live" ON "tenants" ("alias") WHERE "deleted_at" IS NULL;"#,
+            r#"CREATE UNIQUE INDEX "human_external_id_live" ON "human" ("external_id", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;"#,
+            r#"CREATE UNIQUE INDEX "human_name_live" ON "human" ("name", COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "deleted_at" IS NULL;"#,
+            r#""updated_at" TIMESTAMPTZ"#,
+            r#"CREATE TABLE "tenant_memberships" ("#,
+            // Only the tenant's roles.
+            r#""roles" TEXT[] NOT NULL DEFAULT '{}' CHECK ("roles" <@ ARRAY['admin', 'member']::text[])"#,
+            r#"FOREIGN KEY ("principal_id", "principal_kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
+            r#"UNIQUE ("tenant_id", "principal_id")"#,
+            r#"CREATE TABLE "human" (
+  id UUID PRIMARY KEY,"#,
+            r#""kind" TEXT NOT NULL DEFAULT 'human' CHECK ("kind" = 'human')"#,
+            r#"FOREIGN KEY (id, "kind") REFERENCES "principals" (id, "kind") ON DELETE CASCADE"#,
+            r#""name" TEXT NOT NULL"#,
+            r#""status" TEXT NOT NULL DEFAULT 'active' CHECK ("status" IN ('active', 'inactive', 'suspended'))"#,
+            r#""deleted_at" TIMESTAMPTZ"#,
+            r#"FOREIGN KEY ("tenant_id") REFERENCES "tenants" (id) ON DELETE CASCADE"#,
+            // A person may be global, so a note's author is not tied to its tenant.
+            r#"FOREIGN KEY ("author_id") REFERENCES "human" (id)"#,
+            r#"CREATE VIEW "principal_info" AS"#,
+            r#"FROM "human" t
+UNION ALL
+SELECT"#,
+        ] {
+            assert!(ddl.contains(want), "{want}\n---\n{ddl}");
+        }
+        let lite = crate::sql::ddl(&s, Dialect::Sqlite);
+        assert!(lite.contains(r#"CREATE TABLE "device" (
+  id BLOB PRIMARY KEY,"#), "{lite}");
+
+        let users = list_plan(&s, &q(r#"{"model":"Human"}"#), &ctx(true), Dialect::Postgres).unwrap();
+        assert!(users.sql.contains(r#"t."deleted_at" IS NULL"#), "{}", users.sql);
+    }
+
+    #[test]
+    fn on_atom_the_caller_is_one_of_the_projects_kinds() {
+        let s = atom_schema();
+        // A member holding no role: only the rules that name the caller apply.
+        let mut caller = ctx(true);
+        caller.roles.clear();
+        caller.caller = Caller { kind: "human".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) };
+        let me = list_plan(&s, &q(r#"{"model":"Human"}"#), &caller, Dialect::Postgres).unwrap();
+        assert!(!me.sql.contains("1 = 0"), "{}", me.sql);
+        assert!(me.sql.contains("('human' = $2 AND t.id = $3)"), "a person reads itself: {}", me.sql);
+        let notes = list_plan(&s, &q(r#"{"model":"Note"}"#), &caller, Dialect::Postgres).unwrap();
+        assert!(notes.sql.contains(r#"('human' = $2 AND t."author_id" = $3)"#), "{}", notes.sql);
+    }
+
+    #[test]
+    fn login_is_for_principals_and_known_ways() {
+        let compile = |schema: &str| {
+            let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: schema.into() }];
+            crate::schema::compile_for(&sources, crate::Runtime::Atom).diagnostics
+        };
+        let codes = |ds: Vec<crate::Diagnostic>| ds.into_iter().map(|d| d.code).collect::<Vec<_>>();
+        assert_eq!(codes(compile(r#"@login("password") entity Note { body: String };"#)), ["P0173"]);
+        assert_eq!(codes(compile(r#"@principal @login("pasword") entity Sensor { serial: String };"#)), ["P0172"]);
+        // Proton's `User` is not a caller on Atom.
+        assert_eq!(codes(compile(r#"entity User { email: String };"#)), ["P0174"]);
+        assert_eq!(
+            codes(compile("@tenant entity Shop { name: String, owner: Role };")),
+            ["P0175"],
+            "Atom's tenant administrators need an admin role"
+        );
+        // A tenant may hold what the app needs; Atom adds its alias and status.
+        assert!(compile(r#"@tenant entity Shop { name: String, plan: String, admin: Role };"#).is_empty());
+        // `Service` is the app's to use; Atom's services are `ServiceAccount`s.
+        assert!(compile(r#"@indexes("name") entity Service { name: String };"#).is_empty());
+        // Atom names its tenants, whether the app's tenant says so or not.
+        let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: "@tenant entity Shop { admin: Role };".into() }];
+        let s = crate::schema::compile_for(&sources, crate::Runtime::Atom).schema.unwrap();
+        assert!(s.models["Shop"].fields["name"].implicit);
+    }
+
+    #[test]
+    fn a_pattern_is_checked_by_the_database() {
+        let sources = [crate::Source {
+            name: "schema/app.cedarschema".into(),
+            text: r#"entity Shop { @pattern("^[a-z0-9-]+$") slug: String };"#.into(),
+        }];
+        let s = crate::compile(&sources).schema.unwrap();
+        let pg = crate::sql::ddl(&s, Dialect::Postgres);
+        assert!(pg.contains(r#"CHECK ("slug" ~ '^[a-z0-9-]+$')"#), "{pg}");
+        let lite = crate::sql::ddl(&s, Dialect::Sqlite);
+        assert!(lite.contains(r#"CHECK ("slug" REGEXP '^[a-z0-9-]+$')"#), "{lite}");
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_honour() {
+        assert!(bind("SELECT :nobody", Dialect::Sqlite, |n| Err(missing(n))).is_err());
+    }
+
+    #[test]
+    fn a_scoped_token_does_only_what_it_names() {
+        let s = schema();
+        let open = ctx(true);
+        let mut reader = ctx(true);
+        reader.scopes = Some([Scope { model: "Project".into(), action: Action::Read }].into());
+        let list = q(r#"{"model":"Project"}"#);
+        let d = Dialect::Sqlite;
+        // What the token names, the caller does as without a token.
+        assert_eq!(list_plan(&s, &list, &reader, d).unwrap().sql, list_plan(&s, &list, &open, d).unwrap().sql);
+        let id = Value::Int(7);
+        let read = Target::Action(Action::Read);
+        assert_eq!(
+            check_target_plan(&s, "Project", &id, &read, &reader, d).unwrap().sql,
+            check_target_plan(&s, "Project", &id, &read, &open, d).unwrap().sql
+        );
+        // What it does not name, nothing passes.
+        let del = Target::Action(Action::Delete);
+        assert!(check_target_plan(&s, "Project", &id, &del, &reader, d).unwrap().sql.contains("((1 = 0) AND ("));
+        assert!(crate::write::delete_plan(&s, "Project", &id, &reader, d).unwrap().sql.contains("((1 = 0) AND ("));
+        let mut writer = ctx(true);
+        writer.scopes = Some([Scope { model: "Project".into(), action: Action::Update }].into());
+        assert!(list_plan(&s, &list, &writer, d).unwrap().sql.ends_with("scoped WHERE 1 = 0"));
+        assert!(count_plan(&s, &list, &writer, d).unwrap().sql.ends_with("scoped WHERE 1 = 0"));
+        let guard = &explain_plans(&s, "Project", &id, &read, &writer, d).unwrap()[0];
+        assert!(guard.2.sql.contains("1 = 0") && guard.1.contains("token"), "{guard:?}");
+        // An app's own action is one no token names.
+        assert!(!reader.scope_allows("Project", &Target::Custom("publish".into())));
+        assert!(open.scope_allows("Project", &Target::Custom("publish".into())));
+    }
+}

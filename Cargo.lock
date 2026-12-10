@@ -472,8 +472,8 @@ dependencies = [
  "insta",
  "jsonschema",
  "lapin",
- "neutron-core",
  "p256",
+ "proton-core",
  "rand 0.8.6",
  "rcgen",
  "redis",
@@ -545,7 +545,7 @@ name = "atom-app"
 version = "1.0.0"
 dependencies = [
  "atom-core",
- "neutron-core",
+ "proton-core",
  "serde",
  "serde_json",
  "sqlx",
@@ -3274,19 +3274,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
 
 [[package]]
-name = "neutron-core"
-version = "0.1.0"
-dependencies = [
- "cedar-policy",
- "indexmap 2.14.0",
- "miette",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "toml",
-]
-
-[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4000,6 +3987,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "52c2c1bf36ddb1a1c396b3601a3cec27c2462e45f07c386894ec3ccf5332bd16"
 dependencies = [
  "prost",
+]
+
+[[package]]
+name = "proton-core"
+version = "0.1.0"
+dependencies = [
+ "cedar-policy",
+ "indexmap 2.14.0",
+ "miette",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "toml",
 ]
 
 [[package]]

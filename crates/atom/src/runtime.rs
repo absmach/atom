@@ -31,12 +31,12 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
         None => None,
     };
 
-    // The app's Neutron project holds the tables policies see (callers,
+    // The app's Proton project holds the tables policies see (callers,
     // tenants, memberships and the app's own); Atom's migrations reference
     // them, so the app's migrations go first.
     match std::env::var(atom_app::APP_DIR) {
-        Ok(dir) => tracing::info!(dir, "running the Neutron app"),
-        Err(_) => tracing::info!("running Atom's default Neutron app"),
+        Ok(dir) => tracing::info!(dir, "running the Proton app"),
+        Err(_) => tracing::info!("running Atom's default Proton app"),
     }
     let applied = atom_app::migrate(&database).await?;
     tracing::info!(app_migrations = applied.len(), "migrations applied");
@@ -93,7 +93,7 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
         .check_writable()
         .await
         .context("file storage is not reachable and writable")?;
-    crate::authz::neutron::set_decisions(cfg.decisions);
+    crate::authz::proton::set_decisions(cfg.decisions);
     let mut state = state::AppState::new(database, cfg.clone(), active_keys, cache)
         .with_callouts(callout_service)
         .with_storage(storage);

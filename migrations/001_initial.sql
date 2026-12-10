@@ -7,7 +7,7 @@
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- Callers, tenants and memberships are tables of the app's Neutron project
+-- Callers, tenants and memberships are tables of the app's Proton project
 -- (`principals`, `tenants`, `tenant_memberships`, one table per kind of
 -- caller), created by the app's data-model migrations before these, along
 -- with an `entities` view over the callers. This baseline holds what no

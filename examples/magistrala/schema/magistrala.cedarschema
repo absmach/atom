@@ -1,4 +1,4 @@
-// Magistrala on Atom, as a Neutron app: workspaces are Atom's tenants, users
+// Magistrala on Atom, as a Proton app: workspaces are Atom's tenants, users
 // and devices are Atom's callers, and channels connect devices. What Atom's
 // generic resource store and object groups held is now tables of the app's
 // own, and the rules that guard them are below and in magistrala.cedar.

@@ -457,7 +457,7 @@ pub async fn evaluate(
         cache,
     )
     .await?;
-    super::neutron::decide(pool, req, auth, atom).await
+    super::proton::decide(pool, req, auth, atom).await
 }
 
 /// Low-level PDP entry taking an explicit ceiling. For unit/parity tests and the

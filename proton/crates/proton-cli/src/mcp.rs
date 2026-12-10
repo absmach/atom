@@ -1,0 +1,363 @@
+//! `proton mcp`: the Model Context Protocol over stdio, so coding agents
+//! check, prove, diff and explain a project while they edit it. Messages are
+//! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
+//! is called, so it always sees the agent's latest edits.
+
+use crate::{drift, explain, migrations};
+use anyhow::{bail, Context, Result};
+use proton_core::project::{self, Project};
+use proton_core::verify::{Status, Verifier};
+use proton_core::Schema;
+use proton_z3::Z3;
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+const INSTRUCTIONS: &str = "Proton compiles a Cedar schema (schema/*.cedarschema) and Cedar \
+policies (schema/*.cedar), and proves what the policies allow. After editing either, call \
+`check`, then `prove`: a refuted check comes with a counterexample (caller, roles, records, and \
+for self-grants the write that keeps access); fix the policies and prove again. Use `diff` \
+against the previous version to list access gained or lost, `explain` to see why one request \
+is allowed or denied, `test` to run access.tests.toml, and `migrate` for the SQL migrations \
+in migrations/<dialect>/ (you may edit those files; row filters stay generated). Properties live in \
+access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\").";
+
+pub fn serve(root: PathBuf) -> Result<()> {
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout().lock();
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(msg) => handle(&root, &msg),
+            Err(e) => Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
+        };
+        if let Some(r) = reply {
+            writeln!(out, "{r}")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}
+
+fn error(id: Value, code: i64, msg: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": msg } })
+}
+
+/// The reply to one message; `None` for notifications.
+fn handle(root: &Path, msg: &Value) -> Option<Value> {
+    let id = msg.get("id")?.clone();
+    let method = msg["method"].as_str().unwrap_or_default();
+    let result = match method {
+        "initialize" => {
+            let asked = msg["params"]["protocolVersion"]
+                .as_str()
+                .unwrap_or_default();
+            let version = VERSIONS
+                .iter()
+                .find(|v| **v == asked)
+                .unwrap_or(&VERSIONS[0]);
+            json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "proton", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": INSTRUCTIONS,
+            })
+        }
+        "ping" => json!({}),
+        "tools/list" => json!({ "tools": tools() }),
+        "tools/call" => {
+            let name = msg["params"]["name"].as_str().unwrap_or_default();
+            let args = msg["params"]["arguments"].clone();
+            let (text, is_error) = match call(root, name, &args) {
+                Ok(v) => (serde_json::to_string_pretty(&v).unwrap_or_default(), false),
+                Err(e) => (format!("{e:#}"), true),
+            };
+            json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
+        }
+        _ => return Some(error(id, -32601, &format!("unknown method `{method}`"))),
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+fn tools() -> Value {
+    let dir = json!({ "type": "string", "description": "Project folder, relative to the server's project; default: the project itself" });
+    let only_dir = json!({ "type": "object", "properties": { "dir": dir } });
+    json!([
+        { "name": "check", "description": "Compile the Cedar schema and policies. Returns problems with codes, places and hints, or a summary of models, scopes and rules. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
+        { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules, no hidden field deciding a read) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" } } } },
+        { "name": "diff", "description": "Semantic diff: which requests gain or lose access between an older version of the project and this one. Each change comes with an example request.",
+          "inputSchema": { "type": "object", "properties": { "old": { "type": "string", "description": "Folder of the older version" }, "dir": dir }, "required": ["old"] } },
+        { "name": "matrix", "description": "Who can do what: for each model, action and field, whether each role is always, never or conditionally allowed.", "inputSchema": only_dir },
+        { "name": "explain", "description": "Decide one request against the fixtures in access.tests.toml, with the evaluator's trace and the deciding Cedar policies.",
+          "inputSchema": { "type": "object", "properties": {
+              "dir": dir,
+              "caller": { "type": "string", "description": "user:<id> or device:<id>" },
+              "tenant": { "type": "integer" },
+              "model": { "type": "string" },
+              "id": { "type": "integer", "description": "Record id" },
+              "action": { "type": "string", "enum": ["read", "create", "update", "delete"] },
+              "field": { "type": "string", "description": "For a field decision: read or update this field" } },
+            "required": ["caller", "model", "id"] } },
+        { "name": "test", "description": "Run access.tests.toml through Cedar and the evaluator. Returns failed cases and counts.", "inputSchema": only_dir },
+        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. Destructive changes are written as `-- review:` comments for a person. With squash: replace every file with one 0001_init.sql that creates the tables as they stand (refused when a file was edited by hand, unless force; then carry the hand edits over yourself).",
+          "inputSchema": { "type": "object", "properties": {
+              "dir": dir,
+              "dialect": { "type": "string", "enum": ["postgres", "sqlite"] },
+              "write": { "type": "boolean" },
+              "name": { "type": "string", "description": "What the migration does, for its file name" },
+              "squash": { "type": "boolean" },
+              "force": { "type": "boolean", "description": "With squash: squash files edited by hand too, losing their edits" } } } },
+        { "name": "list", "description": "The SQL of a list query: the records of a model a caller may read, with filters, a sort, keyset paging and joined references. Fields with read rules of their own come back NULL where the caller may not read them, and filters and sorts on them only see readable values. Returns the SQL, its own parameters and the columns (masked ones flagged); the caller's parameters (:caller, :caller_kind, :tenant, :now, :role_<name>) are bound by the application.",
+          "inputSchema": { "type": "object", "properties": {
+              "dir": dir,
+              "model": { "type": "string" },
+              "dialect": { "type": "string", "enum": ["postgres", "sqlite"] },
+              "filters": { "type": "array", "items": { "type": "object", "properties": {
+                  "field": { "type": "string" },
+                  "op": { "type": "string", "enum": ["eq", "ne", "lt", "le", "gt", "ge", "in", "is_null", "not_null"] },
+                  "value": {}, "values": { "type": "array" } }, "required": ["field", "op"] } },
+              "sort": { "type": "object", "properties": { "field": { "type": "string" }, "desc": { "type": "boolean" } }, "required": ["field"] },
+              "joins": { "type": "array", "items": { "type": "string" }, "description": "Reference fields whose records come along" },
+              "limit": { "type": "integer" },
+              "after": { "type": "object", "description": "The previous page's last row: its sort value and id", "properties": { "sort": {}, "id": { "type": "integer" } }, "required": ["id"] },
+              "as": { "type": "string", "description": "Fold roles in, as if the caller held exactly this role" } },
+            "required": ["model"] } },
+        { "name": "advise", "description": "Index advice: the indexes the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each.", "inputSchema": only_dir },
+        { "name": "rls", "description": "The Postgres row-level security script for the project: a policy per table and action from the access rules, field rules as a trigger and a view, membership and roles read from the membership table. The application sets proton.caller, proton.caller_kind and proton.tenant.", "inputSchema": only_dir },
+        { "name": "materialize", "description": "The access tables of the @materialize models (who may read each record, kept by triggers on the tables the read rule reads), with a first refresh, for the given dialect.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "dialect": { "type": "string", "enum": ["postgres", "sqlite"] } } } },
+        { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
+    ])
+}
+
+fn load(root: &Path, args: &Value, key: &str) -> Result<Project> {
+    let dir = match args[key].as_str() {
+        Some(d) => root.join(d),
+        None => root.to_path_buf(),
+    };
+    project::load(&dir).with_context(|| format!("reading {}", dir.display()))
+}
+
+fn schema(p: &Project) -> Result<&Schema> {
+    if !p.diagnostics.is_empty() {
+        let text: Vec<String> = p.diagnostics.iter().map(ToString::to_string).collect();
+        bail!("the project does not compile:\n\n{}", text.join("\n\n"));
+    }
+    p.schema.as_ref().context("no schema")
+}
+
+fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
+    let z3 = Z3::default();
+    match name {
+        "check" => {
+            let p = load(root, args, "dir")?;
+            let drift = match (&p.schema, args["migrations"].as_bool().unwrap_or(false)) {
+                (Some(s), true) => [proton_core::sql::Dialect::Sqlite, proton_core::sql::Dialect::Postgres]
+                    .into_iter()
+                    .map(|d| drift::check(&p.root, s, d).map_err(|e| format!("{e:#}")))
+                    .filter_map(|r| r.transpose())
+                    .map(|r| r.map_or_else(|e| json!({ "error": e }), |r| json!(r)))
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            match &p.schema {
+                Some(s) if p.diagnostics.is_empty() => Ok(json!({
+                    "drift": drift,
+                    "ok": true,
+                    "tenant": s.tenant,
+                    "roles": s.roles,
+                    "models": s.models.values().map(|m| json!({
+                        "name": m.name,
+                        "scope": m.scope,
+                        "fields": m.fields.keys().collect::<Vec<_>>(),
+                        "rules": m.access.actions.len() + m.access.fields.values().map(|f| f.len()).sum::<usize>(),
+                    })).collect::<Vec<_>>(),
+                })),
+                _ => Ok(json!({ "ok": false, "problems": p.diagnostics })),
+            }
+        }
+        "prove" => {
+            let p = load(root, args, "dir")?;
+            let v = Verifier::new(schema(&p)?, &z3);
+            let mut findings = v.builtins();
+            findings.extend(v.properties(&p.props));
+            crate::sandbox::replay(schema(&p)?, &mut findings)?;
+            let count = |s: Status| findings.iter().filter(|f| f.status == s).count();
+            let summary = json!({
+                "checks": findings.len(),
+                "proved": count(Status::Proved),
+                "refuted": count(Status::Refuted),
+                "unknown": count(Status::Unknown),
+                "skipped": count(Status::Skipped),
+            });
+            let all = args["all"].as_bool().unwrap_or(false);
+            let shown: Vec<Value> = findings
+                .iter()
+                .filter(|f| all || !matches!(f.status, Status::Proved | Status::Skipped))
+                .map(without_smt)
+                .collect();
+            Ok(json!({ "summary": summary, "findings": shown }))
+        }
+        "diff" => {
+            let old = load(root, args, "old")?;
+            let new = load(root, args, "dir")?;
+            let findings = Verifier::new(schema(&new)?, &z3).diff(schema(&old)?);
+            let changes: Vec<Value> = findings
+                .iter()
+                .filter(|f| f.status != Status::Proved)
+                .map(without_smt)
+                .collect();
+            Ok(json!({ "unchanged": findings.len() - changes.len(), "changes": changes }))
+        }
+        "matrix" => {
+            let p = load(root, args, "dir")?;
+            Ok(serde_json::to_value(
+                Verifier::new(schema(&p)?, &z3).matrix(),
+            )?)
+        }
+        "explain" => {
+            let p = load(root, args, "dir")?;
+            let suite = p.suite.clone().unwrap_or_default();
+            let ask: explain::Ask = serde_json::from_value(args.clone()).context(
+                "explain takes caller, model and id; tenant, action and field are optional",
+            )?;
+            Ok(serde_json::to_value(explain::explain(
+                schema(&p)?,
+                &suite,
+                ask,
+            )?)?)
+        }
+        "test" => {
+            let p = load(root, args, "dir")?;
+            let s = schema(&p)?;
+            let suite = p
+                .suite
+                .as_ref()
+                .context("the project has no access.tests.toml")?;
+            let results = proton_core::cases::run(s, suite);
+            let failed: Vec<_> = results.iter().filter(|r| !r.passed).collect();
+            Ok(json!({ "cases": results.len(), "failed": failed.len(), "failures": failed }))
+        }
+        "migrate" => {
+            let p = load(root, args, "dir")?;
+            let s = schema(&p)?;
+            let d =
+                proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
+                    .context("dialect is postgres or sqlite")?;
+            if args["squash"].as_bool().unwrap_or(false) {
+                let force = args["force"].as_bool().unwrap_or(false);
+                return Ok(json!({ "wrote": migrations::squash(&p.root, s, d, force)? }));
+            }
+            let m = migrations::load(&p.root, s, d)?;
+            if args["write"].as_bool().unwrap_or(false) {
+                let name = args["name"].as_str().unwrap_or_default();
+                Ok(json!({ "wrote": m.write(&p.root, s, name)? }))
+            } else {
+                Ok(serde_json::to_value(&m)?)
+            }
+        }
+        "list" => {
+            let p = load(root, args, "dir")?;
+            let s = schema(&p)?;
+            let d = proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
+                .context("dialect is postgres or sqlite")?;
+            let q: proton_core::list::ListQuery =
+                serde_json::from_value(args.clone()).context("list takes a model, and optionally filters, sort, joins, limit and after")?;
+            let roles = args["as"].as_str().map(|r| s.role_closure(&[r.to_string()]));
+            let l = proton_core::list::list(s, &q, roles.as_ref(), d).map_err(anyhow::Error::msg)?;
+            Ok(serde_json::to_value(l)?)
+        }
+        "advise" => {
+            let p = load(root, args, "dir")?;
+            Ok(serde_json::to_value(proton_core::advise::advise(schema(&p)?))?)
+        }
+        "rls" => {
+            let p = load(root, args, "dir")?;
+            Ok(json!({ "script": proton_core::rls::script(schema(&p)?) }))
+        }
+        "materialize" => {
+            let p = load(root, args, "dir")?;
+            let d = proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
+                .context("dialect is postgres or sqlite")?;
+            Ok(json!({ "script": proton_core::materialize::script(schema(&p)?, d) }))
+        }
+        "cedar" => {
+            let p = load(root, args, "dir")?;
+            let c = &schema(&p)?.cedar;
+            Ok(json!({ "schema": c.schema, "policies": c.policies }))
+        }
+        other => bail!("unknown tool `{other}`"),
+    }
+}
+
+/// A finding without its SMT-LIB script, which is long and rarely useful to
+/// an agent.
+fn without_smt(f: &proton_core::verify::Finding) -> Value {
+    let mut v = serde_json::to_value(f).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("smt");
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects")
+    }
+
+    fn call_tool(name: &str, args: Value) -> Value {
+        let msg = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                          "params": { "name": name, "arguments": args } });
+        let r = handle(&example(), &msg).expect("a reply");
+        assert_eq!(r["id"], 7);
+        r["result"].clone()
+    }
+
+    #[test]
+    fn speaks_mcp() {
+        let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                           "params": { "protocolVersion": "2025-06-18" } });
+        let r = handle(&example(), &init).unwrap();
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+        let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        assert!(handle(&example(), &note).is_none());
+        let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+        let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
+        assert_eq!(tools.as_array().unwrap().len(), 12);
+        let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
+        assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn tools_report_findings_and_errors() {
+        let r = call_tool("prove", json!({}));
+        assert_eq!(r["isError"], false);
+        let v: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(v["summary"]["refuted"], 7);
+        assert!(v["findings"][0]["counterexample"].is_object());
+        assert!(v["findings"][0].get("smt").is_none());
+
+        let r = call_tool("diff", json!({ "old": "../projects-fixed" }));
+        let v: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(!v["changes"].as_array().unwrap().is_empty());
+
+        let r = call_tool("explain", json!({ "caller": "user:1" }));
+        assert_eq!(r["isError"], true);
+
+        let r = call_tool("list", json!({ "model": "Project", "sort": { "field": "budget", "desc": true }, "joins": ["workspace"] }));
+        assert_eq!(r["isError"], false);
+        let v: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(v["sql"].as_str().unwrap().contains("CASE WHEN"));
+        assert!(v["columns"].as_array().unwrap().iter().any(|c| c["name"] == "budget" && c["masked"] == true));
+    }
+}

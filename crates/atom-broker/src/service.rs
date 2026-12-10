@@ -72,7 +72,7 @@ impl BrokerAuth {
         match self.app {
             Some(app) => Ok(app),
             None => atom_app::atom_project()
-                .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Neutron project: {e}"))),
+                .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Proton project: {e}"))),
         }
     }
 }

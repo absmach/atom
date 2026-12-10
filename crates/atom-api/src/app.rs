@@ -1,7 +1,7 @@
-//! Apps on Atom: the models of the Neutron app Atom runs,
+//! Apps on Atom: the models of the Proton app Atom runs,
 //! read as the caller may read them.
 //!
-//! `POST /app/list` takes Neutron's list query (`model`, `filters`, `sort`,
+//! `POST /app/list` takes Proton's list query (`model`, `filters`, `sort`,
 //! `joins`, `limit`, `after`) and an optional `tenant_id` (the token's tenant
 //! when left out), and returns the records the caller may read, with the
 //! fields they may not read as null.
@@ -90,7 +90,7 @@ fn who(auth: &AuthContext) -> Result<atom_app::Who, AppError> {
 
 fn app() -> Result<&'static atom_app::App, AppError> {
     atom_app::atom_project()
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Neutron project: {e}")))
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Proton project: {e}")))
 }
 
 fn list_error(e: ListError) -> AppError {

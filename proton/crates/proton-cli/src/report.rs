@@ -1,0 +1,269 @@
+//! Terminal output.
+
+use proton_core::cases::CaseResult;
+use proton_core::eval::{Val, World};
+use proton_core::schema::Scope;
+use proton_core::verify::{CellKind, Finding, Matrix, Status};
+use proton_core::Schema;
+
+pub fn summary(s: &Schema) {
+    println!("ok: {} models, {} roles", s.models.len(), s.roles.len());
+    if let Some(t) = &s.tenant {
+        println!("tenant: {t}");
+    }
+    for m in s.models.values() {
+        let scope = match &m.scope {
+            Scope::Global => "global".to_string(),
+            Scope::TenantRoot => "tenant".to_string(),
+            Scope::Tenant { field } => format!("in tenant via .{field}"),
+        };
+        let rules =
+            m.access.actions.len() + m.access.fields.values().map(|f| f.len()).sum::<usize>();
+        println!(
+            "  {:<16} {:<10} {:<24} {} fields, {} rules",
+            m.name,
+            format!("{:?}", m.origin).to_lowercase(),
+            scope,
+            m.fields.len(),
+            rules
+        );
+    }
+}
+
+fn mark(s: Status) -> &'static str {
+    match s {
+        Status::Proved => "\x1b[32m✓ proved \x1b[0m",
+        Status::Refuted => "\x1b[31m✗ refuted\x1b[0m",
+        Status::Unknown => "\x1b[33m? unknown\x1b[0m",
+        Status::Skipped => "\x1b[90m- skipped\x1b[0m",
+    }
+}
+
+pub fn world(w: &World) -> String {
+    let mut out = String::new();
+    for (model, recs) in &w.records {
+        for (id, rec) in recs {
+            let fields: Vec<String> = rec
+                .iter()
+                .map(|(k, v)| format!("{k}: {}", val(v)))
+                .collect();
+            out.push_str(&format!("      {model}#{id} {{ {} }}\n", fields.join(", ")));
+        }
+    }
+    out
+}
+
+fn val(v: &Val) -> String {
+    match v {
+        Val::Null => "null".into(),
+        Val::Bool(b) => b.to_string(),
+        Val::Int(i) => i.to_string(),
+        Val::Str(s) => format!("'{s}'"),
+        Val::Ent(e) => format!("{}#{}", e.model, e.id),
+        Val::List(l) => format!(
+            "[{}]",
+            l.iter()
+                .map(|e| format!("{}#{}", e.model, e.id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Val::Roles(r) => format!("{r:?}"),
+    }
+}
+
+pub fn finding(f: &Finding, smt: bool, verbose: bool) {
+    println!(
+        "{} {}  \x1b[90m[{} · {} ms]\x1b[0m",
+        mark(f.status),
+        f.title,
+        f.id,
+        f.millis
+    );
+    if f.status != Status::Proved {
+        println!("    {}", f.message);
+    }
+    if let Some(cx) = &f.counterexample {
+        if f.status == Status::Refuted || smt {
+            let d = &cx.decoded;
+            println!(
+                "    counterexample: caller {}#{} in tenant {} · member: {} · roles: {:?}{}",
+                d.req.caller.model,
+                d.req.caller.id,
+                d.req.tenant.unwrap_or_default(),
+                d.req.member,
+                d.req.roles,
+                if d.req2.roles != d.req.roles {
+                    format!(" (later only {:?})", d.req2.roles)
+                } else {
+                    String::new()
+                }
+            );
+            println!("    records:");
+            print!("{}", world(&d.world));
+            if let Some(after) = &d.after {
+                println!("    after the write:");
+                print!("{}", world(after));
+            }
+            println!(
+                "    replay through the evaluator: {}",
+                if cx.replay_agrees {
+                    "agrees"
+                } else {
+                    "DISAGREES (encoding bug)"
+                }
+            );
+            println!(
+                "    replay through Cedar:         {}",
+                if cx.cedar_agrees {
+                    "agrees"
+                } else {
+                    "DISAGREES (translation bug)"
+                }
+            );
+            if let Some(agrees) = cx.sql_agrees {
+                println!(
+                    "    replay through SQL:           {}",
+                    if agrees { "agrees" } else { "DISAGREES (SQL translation bug)" }
+                );
+            }
+            for s in &cx.steps {
+                let cedar = match &s.cedar {
+                    Some(c) if !c.reached_cedar => "tenant guard".to_string(),
+                    Some(c) if !c.errors.is_empty() => format!("error: {}", c.errors.join("; ")),
+                    Some(c) if c.reasons.is_empty() => "no policy".to_string(),
+                    Some(c) => c.reasons.join(", "),
+                    None => "not run".to_string(),
+                };
+                println!(
+                    "      {} {}  [cedar: {cedar}]",
+                    if s.decision.allowed { "allow" } else { "deny " },
+                    s.label
+                );
+                if verbose {
+                    for line in s.decision.trace.render().lines() {
+                        println!("        {line}");
+                    }
+                }
+            }
+        }
+    }
+    if smt {
+        println!("{}", f.smt);
+    }
+}
+
+pub fn findings(fs: &[Finding], verbose: bool, smt: bool) {
+    let mut counts = [0usize; 4];
+    for f in fs {
+        let i = f.status as usize;
+        counts[i] += 1;
+        if verbose || smt || f.status != Status::Proved {
+            finding(f, smt, verbose);
+        }
+    }
+    println!(
+        "\n{} checks: {} proved, {} refuted, {} unknown, {} skipped",
+        fs.len(),
+        counts[0],
+        counts[1],
+        counts[2],
+        counts[3]
+    );
+}
+
+pub fn diff(fs: &[Finding]) {
+    let changed: Vec<&Finding> = fs.iter().filter(|f| f.status != Status::Proved).collect();
+    if changed.is_empty() {
+        println!("no access changed: both versions allow exactly the same requests");
+        return;
+    }
+    for f in changed {
+        println!("\x1b[33m~\x1b[0m {} {}: {}", f.model, f.property, f.message);
+        if let Some(cx) = &f.counterexample {
+            let d = &cx.decoded;
+            println!(
+                "    for example: caller {}#{} · member: {} · roles: {:?}",
+                d.req.caller.model, d.req.caller.id, d.req.member, d.req.roles
+            );
+            print!("{}", world(&d.world));
+        }
+    }
+}
+
+pub fn matrix(m: &Matrix) {
+    let mut current = String::new();
+    for c in &m.cells {
+        if c.model != current {
+            current = c.model.clone();
+            println!("\n{current}");
+        }
+        let cell = match c.kind {
+            CellKind::Always => "\x1b[32malways\x1b[0m".to_string(),
+            CellKind::Never => "\x1b[90mnever\x1b[0m".to_string(),
+            CellKind::Unknown => "\x1b[33munknown\x1b[0m".to_string(),
+            CellKind::Conditional => {
+                format!("\x1b[36mif\x1b[0m {}", c.condition.as_deref().unwrap_or(""))
+            }
+        };
+        println!("  {:<16} {:<8} {cell}", c.target, c.role);
+    }
+}
+
+pub fn cases(rs: &[CaseResult], verbose: bool) {
+    let mut failed = 0;
+    for r in rs {
+        let c = &r.case;
+        let what = match &c.field {
+            Some(f) => format!("{} {}.{f}", c.action.as_str(), c.model),
+            None => format!("{} {}", c.action.as_str(), c.model),
+        };
+        let ok = if r.passed {
+            "\x1b[32m✓\x1b[0m"
+        } else {
+            "\x1b[31m✗\x1b[0m"
+        };
+        let word = |b: bool| if b { "allow" } else { "deny" };
+        println!(
+            "{ok} {} {what}#{} → {} (expected {})",
+            c.caller,
+            c.id,
+            word(r.cedar.allowed),
+            word(c.expect)
+        );
+        if r.cedar.allowed != r.decision.allowed {
+            println!(
+                "    \x1b[31mCedar says {} but the policy IR says {}: translation bug\x1b[0m",
+                word(r.cedar.allowed),
+                word(r.decision.allowed)
+            );
+        }
+        if let Some(w) = &c.why {
+            println!("    {w}");
+        }
+        if verbose || !r.passed {
+            println!("    {}", cedar_line(&r.cedar));
+            for line in r.decision.trace.render().lines() {
+                println!("    {line}");
+            }
+        }
+        failed += usize::from(!r.passed);
+    }
+    println!("\n{} cases, {} failed", rs.len(), failed);
+}
+
+/// One line saying how Cedar decided.
+pub fn cedar_line(c: &proton_core::cedar::CedarDecision) -> String {
+    let verdict = if c.allowed { "allow" } else { "deny" };
+    if !c.reached_cedar {
+        return format!("cedar: {verdict} (tenant or membership check failed first)");
+    }
+    let mut s = if c.reasons.is_empty() {
+        format!("cedar: {verdict} (no policy applies)")
+    } else {
+        format!("cedar: {verdict} by {}", c.reasons.join(", "))
+    };
+    if !c.errors.is_empty() {
+        s.push_str(&format!(" · errors: {}", c.errors.join("; ")));
+    }
+    s
+}

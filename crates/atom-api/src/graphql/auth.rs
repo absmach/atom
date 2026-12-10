@@ -378,10 +378,10 @@ pub(crate) async fn require_credential_management(
     // Compared with, or decided by, the app's `manage_credentials` rules.
     let kind =
         serde_json::to_value(&target.kind).map_err(|e| gql_error(AppError::Internal(e.into())))?;
-    let allowed = match kind.as_str().and_then(crate::authz::neutron::caller_model) {
+    let allowed = match kind.as_str().and_then(crate::authz::proton::caller_model) {
         None => atom,
         Some(model) => {
-            let check = crate::authz::neutron::Check {
+            let check = crate::authz::proton::Check {
                 kind: "credential",
                 subject: auth.entity_id,
                 model,
@@ -389,7 +389,7 @@ pub(crate) async fn require_credential_management(
                 tenant: target.tenant_id,
                 action: "manage_credentials",
             };
-            crate::authz::neutron::gate(state.pool(), auth, check, atom)
+            crate::authz::proton::gate(state.pool(), auth, check, atom)
                 .await
                 .map_err(gql_error)?
         }

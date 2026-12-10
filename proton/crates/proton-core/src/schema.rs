@@ -1,0 +1,1903 @@
+//! Schema IR and the resolver that builds it from Cedar sources (read into
+//! an internal table by `cedar_src`) and the built-in prelude.
+//!
+//! The IR is the single model of the application: every generator (SQL, SMT,
+//! evaluator, Studio) reads only this.
+
+use crate::cedar::{self, CedarText};
+use crate::cedar_src;
+use crate::diag::{closest, Diagnostic};
+use crate::policy::{Access, RawRule};
+use indexmap::IndexMap;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use toml::{Table, Value};
+
+const PRELUDE: &str = include_str!("../prelude/prelude.toml");
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Schema {
+    pub version: u32,
+    /// The runtime the schema is compiled for.
+    pub runtime: Runtime,
+    /// Name of the model that is the tenant boundary.
+    pub tenant: Option<String>,
+    pub roles: Vec<String>,
+    /// Role inheritance: `admin = ["editor"]` means admin also holds editor.
+    pub role_includes: BTreeMap<String, Vec<String>>,
+    pub models: IndexMap<String, Model>,
+    /// The request attributes each of the app's own actions declares
+    /// (`publish`: `subtopic`), strings the runtime supplies per request.
+    pub context: BTreeMap<String, BTreeSet<String>>,
+    /// The generated Cedar schema and policies.
+    pub cedar: CedarText,
+}
+
+/// Atom's built-in models; see `prelude/atom.toml`.
+const ATOM_PRELUDE: &str = include_str!("../prelude/atom.toml");
+
+/// A tenant's alias on Atom: a lowercase slug, as in a URL.
+const TENANT_ALIAS: &str = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
+
+/// What an alias on Atom must not look like: a UUID, which Atom reads as an
+/// id wherever it takes an id or an alias.
+const UUID_SHAPED: &str =
+    "^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$";
+
+/// A field the compiler adds.
+fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
+    Field {
+        name: name.into(),
+        column: name.into(),
+        ty,
+        optional,
+        unique: false,
+        default: None,
+        length: None,
+        pattern: None,
+        reject: None,
+        implicit: true,
+    }
+}
+
+/// The ways Atom lets a caller sign in, for `@login`.
+/// The generated model whose rows are grants (table `grants`).
+pub const GRANT: &str = "Grant";
+/// Custom roles: a tenant's named bundles of grant templates, made at
+/// runtime (tables `grant_roles` and `grant_role_templates`).
+pub const GRANT_ROLE: &str = "GrantRole";
+pub const GRANT_ROLE_TEMPLATE: &str = "GrantRoleTemplate";
+
+pub const LOGINS: [&str; 5] = ["password", "oauth", "certificate", "shared_key", "access_token"];
+
+/// The runtime a schema is compiled for: it decides what ids are and how the
+/// generated SQL stores them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Runtime {
+    /// Proton's own: integer ids.
+    #[default]
+    Proton,
+    /// Atom: UUID ids, stored the way Atom stores its own (`UUID` on
+    /// Postgres, a 16-byte `BLOB` on SQLite).
+    Atom,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Model {
+    pub name: String,
+    pub table: String,
+    pub origin: Origin,
+    /// Set for models whose records are principals (callers).
+    pub principal: Option<PrincipalKind>,
+    /// True for the built-in tenant membership.
+    pub membership: bool,
+    /// True for join models generated from `X[]` fields.
+    pub join: bool,
+    pub scope: Scope,
+    pub fields: IndexMap<String, Field>,
+    pub indexes: Vec<Vec<String>>,
+    /// `@materialize`: who may read each record is kept in an access table.
+    pub materialize: bool,
+    /// `@external`: the table belongs to the runtime (Atom's `entities`,
+    /// `tenants`); Proton reads it but never creates or migrates it.
+    pub external: bool,
+    /// `@soft_delete("deleted_at")`: rows whose column is set are deleted and
+    /// left out of every read.
+    pub soft_delete: Option<String>,
+    /// `@login("password, oauth")`: how Atom lets callers of this kind sign in.
+    pub logins: Vec<String>,
+    pub access: Access,
+    /// The fields that hold the record's parents (`entity Device in
+    /// [DeviceGroup]` and a `DeviceGroup` field, or a `Set<DeviceGroup>`): a
+    /// grant on a parent covers the record, as Cedar's `resource in
+    /// ?resource` does, and a grant to a caller's group covers the caller.
+    /// The tenant is a parent too, and not listed here.
+    pub parents: Vec<String>,
+    /// Actions of the app's own on this model, beyond read, create, update
+    /// and delete: `publish` on a Channel.
+    pub actions: Vec<String>,
+    /// Built-in properties switched off for this model, with the reason.
+    pub skip: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub raw_rules: Vec<RawRule>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Prelude,
+    Project,
+    Extended,
+    Generated,
+}
+
+/// The kind of caller a principal model holds: `user` and `device` for
+/// Proton's built-ins, or the name a project gives its own (`@principal
+/// entity Sensor` holds `sensor`s). A caller's kind names its model.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct PrincipalKind(String);
+
+impl PrincipalKind {
+    /// A kind is a lowercase name: `user`, `sensor`, `service_account`.
+    pub fn new(name: &str) -> Option<PrincipalKind> {
+        let mut chars = name.chars();
+        let ok = chars.next().is_some_and(|c| c.is_ascii_lowercase())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        ok.then(|| PrincipalKind(name.to_string()))
+    }
+
+    pub fn user() -> PrincipalKind {
+        PrincipalKind("user".into())
+    }
+
+    pub fn device() -> PrincipalKind {
+        PrincipalKind("device".into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Scope {
+    /// Not inside any tenant.
+    Global,
+    /// The tenant model itself.
+    TenantRoot,
+    /// Belongs to a tenant through the named reference field.
+    Tenant { field: String },
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Field {
+    pub name: String,
+    pub column: String,
+    pub ty: FieldType,
+    pub optional: bool,
+    pub unique: bool,
+    pub default: Option<Lit>,
+    pub length: Option<(u32, u32)>,
+    /// `@pattern("^[a-z0-9-]+$")`: a regular expression the text must match.
+    pub pattern: Option<String>,
+    /// A regular expression the text must not match: the compiler's own,
+    /// for an alias that must not look like an id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reject: Option<String>,
+    /// Added by the compiler (tenant columns, join model references).
+    pub implicit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FieldType {
+    Scalar {
+        scalar: Scalar,
+    },
+    Enum {
+        values: Vec<String>,
+        /// The Cedar enum entity type it was declared with, if any.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// To-one reference to a model.
+    Ref {
+        target: String,
+    },
+    /// Reference to any principal (User or Device).
+    PrincipalRef,
+    /// To-many relation stored in `through`.
+    Many {
+        target: String,
+        through: String,
+        /// Column in `through` that points back to this model.
+        self_column: String,
+        /// Column in `through` that points to the target.
+        target_column: String,
+    },
+    /// Set of role names (tenant membership).
+    Roles,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scalar {
+    Text,
+    Int,
+    BigInt,
+    Bool,
+    Money,
+    Uuid,
+    Timestamp,
+    Date,
+    Duration,
+    Json,
+}
+
+impl Scalar {
+    fn parse(s: &str) -> Option<Scalar> {
+        Some(match s {
+            "text" => Scalar::Text,
+            "int" => Scalar::Int,
+            "bigint" => Scalar::BigInt,
+            "bool" => Scalar::Bool,
+            "money" => Scalar::Money,
+            "uuid" => Scalar::Uuid,
+            "timestamp" => Scalar::Timestamp,
+            "date" => Scalar::Date,
+            "duration" => Scalar::Duration,
+            "json" => Scalar::Json,
+            _ => return None,
+        })
+    }
+
+    /// Integer-like scalars support ordering and arithmetic in rules.
+    pub fn is_numeric(self) -> bool {
+        matches!(
+            self,
+            Scalar::Int
+                | Scalar::BigInt
+                | Scalar::Money
+                | Scalar::Timestamp
+                | Scalar::Date
+                | Scalar::Duration
+        )
+    }
+}
+
+/// A literal value: defaults, rule constants and fixture values.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(untagged)]
+pub enum Lit {
+    Bool(bool),
+    Int(i64),
+    Str(String),
+}
+
+impl std::fmt::Display for Lit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Lit::Bool(b) => write!(f, "{b}"),
+            Lit::Int(i) => write!(f, "{i}"),
+            Lit::Str(s) => write!(f, "'{s}'"),
+        }
+    }
+}
+
+impl Schema {
+    pub fn model(&self, name: &str) -> Option<&Model> {
+        self.models.get(name)
+    }
+
+    /// The field that holds a model's tenant, or `None` for global models.
+    pub fn tenant_field<'a>(&self, model: &'a Model) -> Option<&'a str> {
+        match &model.scope {
+            Scope::Tenant { field } => Some(field),
+            _ => None,
+        }
+    }
+
+    /// Roles implied by `role`, including itself.
+    pub fn role_closure(&self, roles: &[String]) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut stack: Vec<String> = roles.to_vec();
+        while let Some(r) = stack.pop() {
+            if out.insert(r.clone()) {
+                if let Some(inc) = self.role_includes.get(&r) {
+                    stack.extend(inc.iter().cloned());
+                }
+            }
+        }
+        out
+    }
+
+    /// The platform roles the rules name. Holding one of them lets a caller
+    /// past a tenant's guard without being a member: the rules then decide.
+    pub fn platform_roles(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        self.each_pred(|p| p.platform_roles(&mut out));
+        out
+    }
+
+    /// Every request-attribute test in the rules: name, `like`, value.
+    pub fn context_tests(&self) -> BTreeSet<(String, bool, String)> {
+        let mut out = BTreeSet::new();
+        self.each_pred(|p| p.contexts(&mut out));
+        out
+    }
+
+    fn each_pred(&self, mut f: impl FnMut(&crate::policy::Pred)) {
+        for m in self.models.values() {
+            let a = &m.access;
+            let rules = a.actions.values().chain(a.custom.values()).chain(a.fields.values().flat_map(|r| r.values()));
+            for r in rules {
+                for p in r.allow.iter().chain(r.deny.iter()) {
+                    f(p);
+                }
+            }
+        }
+    }
+
+    pub fn principal_models(&self) -> impl Iterator<Item = &Model> {
+        self.models.values().filter(|m| m.principal.is_some())
+    }
+
+    /// Every kind of caller, in a fixed order (a kind's code in proofs is its
+    /// place here). A schema without principal models of its own has users
+    /// and devices.
+    pub fn principal_kinds(&self) -> Vec<PrincipalKind> {
+        let mut kinds: Vec<PrincipalKind> =
+            self.principal_models().filter_map(|m| m.principal.clone()).collect();
+        if kinds.is_empty() {
+            kinds = vec![PrincipalKind::user(), PrincipalKind::device()];
+        }
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
+    /// The code of a kind in proofs, or -1 for a name no caller has.
+    pub fn kind_code(&self, kind: &str) -> i64 {
+        self.principal_kinds()
+            .iter()
+            .position(|k| k.as_str() == kind)
+            .map_or(-1, |i| i as i64)
+    }
+
+    /// The kind with a code, or the first kind for a code out of range.
+    pub fn kind_at(&self, code: i64) -> PrincipalKind {
+        let kinds = self.principal_kinds();
+        usize::try_from(code)
+            .ok()
+            .and_then(|i| kinds.get(i).cloned())
+            .unwrap_or_else(|| kinds[0].clone())
+    }
+}
+
+impl Model {
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.get(name)
+    }
+}
+
+/// Snake-case a model or field name: `ProjectMember` -> `project_member`.
+pub fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.extend(c.to_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// One source file: name and contents.
+pub struct Source {
+    pub name: String,
+    pub text: String,
+}
+
+/// Result of compiling a schema: the IR if resolution succeeded, and every
+/// diagnostic found.
+pub struct Compiled {
+    pub schema: Option<Schema>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Compile schema sources (the `.cedarschema` and `.cedar` files of
+/// `schema/`) into the Schema IR, with every policy validated and translated.
+pub fn compile(sources: &[Source]) -> Compiled {
+    compile_for(sources, Runtime::Proton)
+}
+
+/// [`compile`] for a given runtime.
+pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
+    let mut r = Resolver {
+        runtime,
+        ..Resolver::default()
+    };
+    r.run(sources);
+    if !r.diags.is_empty() {
+        for d in &mut r.diags {
+            d.path = d.path.as_deref().map(cedar_src::user_path);
+            if d.file.is_none() {
+                let model = d.path.as_deref().and_then(|p| p.split('.').next());
+                d.file = model.and_then(|m| r.files.get(m)).cloned();
+            }
+        }
+        return Compiled {
+            schema: None,
+            diagnostics: r.diags,
+        };
+    }
+    let mut schema = r.finish();
+    schema.runtime = runtime;
+    let mut diagnostics = cedar::compile_rules(&mut schema);
+    if diagnostics.is_empty() {
+        diagnostics = crate::materialize::problems(&schema);
+    }
+    if runtime == Runtime::Atom {
+        diagnostics.extend(schema.models.values().filter(|m| m.materialize).map(|m| {
+            Diagnostic::new("P0170", format!("@materialize on {} is not available on Atom yet", m.name))
+                .at(m.name.clone())
+        }));
+        // Atom's tenant administrators are the members holding `admin`: Atom
+        // keeps its own tenant-admin role in step with that role.
+        if let Some(t) = schema.tenant.clone().filter(|_| !schema.roles.iter().any(|r| r == "admin")) {
+            diagnostics.push(
+                Diagnostic::new("P0175", format!("on Atom, the tenant {t} declares an `admin` role"))
+                    .at(t)
+                    .help("Atom's tenant administrators are the members holding `admin`: add `admin: Role` to the tenant"),
+            );
+        }
+    }
+    Compiled {
+        schema: diagnostics.is_empty().then_some(schema),
+        diagnostics,
+    }
+}
+
+struct RawModel {
+    file: String,
+    table: Table,
+    origin: Origin,
+}
+
+#[derive(Default)]
+struct Resolver {
+    runtime: Runtime,
+    diags: Vec<Diagnostic>,
+    tenant: Option<String>,
+    roles: Vec<String>,
+    role_includes: BTreeMap<String, Vec<String>>,
+    context: BTreeMap<String, BTreeSet<String>>,
+    uses: Vec<String>,
+    project: IndexMap<String, RawModel>,
+    prelude: IndexMap<String, RawModel>,
+    extends: Vec<(String, String, Table)>,
+    /// The file each model was declared in, for diagnostics.
+    files: BTreeMap<String, String>,
+    /// Policies by model, from `.cedar` files.
+    policies: Vec<(String, RawRule)>,
+    models: IndexMap<String, Model>,
+}
+
+fn err(code: &'static str, msg: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(code, msg)
+}
+
+impl Resolver {
+    fn run(&mut self, sources: &[Source]) {
+        // Each runtime has its own built-in models.
+        let (prelude, builtins): (&str, &[&str]) = match self.runtime {
+            Runtime::Proton => (PRELUDE, &cedar_src::BUILTINS),
+            Runtime::Atom => (ATOM_PRELUDE, &cedar_src::ATOM_BUILTINS),
+        };
+        match prelude.parse::<Table>() {
+            Ok(t) => self.read_models("prelude.toml", &t, Origin::Prelude),
+            Err(e) => self.diags.push(err("P0001", format!("prelude: {e}"))),
+        }
+        for src in sources {
+            let result = if src.name.ends_with(".cedarschema") {
+                cedar_src::schema_table(&src.name, &src.text, builtins)
+                    .map(|t| self.read_file(&src.name, t))
+            } else if src.name.ends_with(".cedar") {
+                cedar_src::policies(&src.name, &src.text).map(|ps| self.policies.extend(ps))
+            } else {
+                Err(vec![err(
+                    "P0002",
+                    "sources are .cedarschema and .cedar files",
+                )
+                .in_file(&src.name)])
+            };
+            if let Err(ds) = result {
+                self.diags.extend(ds);
+            }
+        }
+        if !self.diags.is_empty() {
+            return;
+        }
+        self.include_prelude();
+        self.build_models();
+        if !self.diags.is_empty() {
+            return;
+        }
+        self.apply_extends();
+        if self.runtime == Runtime::Atom {
+            self.atom_principals();
+        }
+        self.check_refs();
+        if !self.diags.is_empty() {
+            return;
+        }
+        self.resolve_many();
+        self.resolve_scopes();
+        self.resolve_parents();
+        self.add_grants();
+        self.check_roles();
+        self.attach_policies();
+    }
+
+    /// Give every policy to the model it names.
+    fn attach_policies(&mut self) {
+        for (model, rule) in std::mem::take(&mut self.policies) {
+            match self.models.get_mut(&model) {
+                Some(m) => m.raw_rules.push(rule),
+                None => {
+                    let mut d =
+                        err("P0215", format!("unknown model `{model}`")).at(rule.path.clone());
+                    if let Some(c) = closest(&model, self.models.keys().map(String::as_str)) {
+                        d = d.help(format!("did you mean `{c}`?"));
+                    }
+                    self.diags.push(d);
+                }
+            }
+        }
+    }
+
+    fn read_file(&mut self, file: &str, mut t: Table) {
+        if let Some(v) = t.remove("tenant") {
+            match v.as_str() {
+                Some(s) if self.tenant.is_none() => self.tenant = Some(s.to_string()),
+                Some(_) => self.diags.push(
+                    err("P0101", "tenant is declared twice")
+                        .in_file(file)
+                        .at("tenant"),
+                ),
+                None => self.diags.push(
+                    err("P0102", "tenant must be a model name")
+                        .in_file(file)
+                        .at("tenant"),
+                ),
+            }
+        }
+        if let Some(v) = t.remove("roles") {
+            match string_list(&v) {
+                Some(list) => self.roles.extend(list),
+                None => self.diags.push(
+                    err("P0103", "roles must be a list of names")
+                        .in_file(file)
+                        .at("roles"),
+                ),
+            }
+        }
+        if let Some(v) = t.remove("use") {
+            match string_list(&v) {
+                Some(list) => self.uses.extend(list),
+                None => self.diags.push(
+                    err("P0104", "use must be a list of built-in model names")
+                        .in_file(file)
+                        .at("use"),
+                ),
+            }
+        }
+        if let Some(Value::Table(inc)) = t.remove("role_includes") {
+            for (role, v) in inc {
+                match string_list(&v) {
+                    Some(list) => {
+                        self.role_includes.entry(role).or_default().extend(list);
+                    }
+                    None => self.diags.push(
+                        err("P0105", "role_includes values must be lists of roles")
+                            .in_file(file)
+                            .at(format!("role_includes.{role}")),
+                    ),
+                }
+            }
+        }
+        if let Some(Value::Table(ctx)) = t.remove("context") {
+            for (action, v) in ctx {
+                match string_list(&v) {
+                    Some(names) => self.context.entry(action).or_default().extend(names),
+                    None => self.diags.push(
+                        err("P0115", "context values must be lists of attribute names")
+                            .in_file(file)
+                            .at(format!("context.{action}")),
+                    ),
+                }
+            }
+        }
+        if let Some(Value::Table(ext)) = t.remove("extend") {
+            for (name, v) in ext {
+                match v {
+                    Value::Table(body) => self.extends.push((file.to_string(), name, body)),
+                    _ => self.diags.push(
+                        err("P0106", "extend entries must be tables")
+                            .in_file(file)
+                            .at(format!("extend.{name}")),
+                    ),
+                }
+            }
+        }
+        self.read_models(file, &t, Origin::Project);
+        for key in t.keys() {
+            if key != "model" {
+                self.diags.push(
+                    err("P0107", format!("unknown top-level key `{key}`"))
+                        .in_file(file)
+                        .at(key.clone())
+                        .help("expected tenant, roles, role_includes, context, use, model or extend"),
+                );
+            }
+        }
+    }
+
+    fn read_models(&mut self, file: &str, t: &Table, origin: Origin) {
+        let Some(models) = t.get("model") else { return };
+        let Some(models) = models.as_table() else {
+            self.diags.push(
+                err("P0108", "`model` must be a table")
+                    .in_file(file)
+                    .at("model"),
+            );
+            return;
+        };
+        for (name, body) in models {
+            let Some(body) = body.as_table() else {
+                self.diags.push(
+                    err("P0108", "a model must be a table")
+                        .in_file(file)
+                        .at(format!("model.{name}")),
+                );
+                continue;
+            };
+            let target = if origin == Origin::Prelude {
+                &mut self.prelude
+            } else {
+                &mut self.project
+            };
+            if target.contains_key(name) {
+                self.diags.push(
+                    err("P0109", format!("model `{name}` is defined twice"))
+                        .in_file(file)
+                        .at(format!("model.{name}")),
+                );
+                continue;
+            }
+            target.insert(
+                name.clone(),
+                RawModel {
+                    file: file.to_string(),
+                    table: body.clone(),
+                    origin,
+                },
+            );
+        }
+    }
+
+    /// Pull in the built-in models the project uses, transitively.
+    fn include_prelude(&mut self) {
+        let mut wanted: BTreeSet<String> = BTreeSet::new();
+        wanted.extend(self.uses.iter().cloned());
+        wanted.extend(self.tenant.iter().cloned());
+        wanted.extend(self.extends.iter().map(|(_, n, _)| n.clone()));
+        if self.tenant.is_some() && !self.roles.is_empty() {
+            wanted.insert("Membership".into());
+        }
+        // Atom signs its callers in whether the project names them or not.
+        if self.runtime == Runtime::Atom {
+            wanted.extend(["Human", "Device", "ServiceAccount", "Workload", "Application", "Agent"].map(String::from));
+        }
+        for raw in self.project.values() {
+            wanted.extend(referenced_models(&raw.table));
+        }
+        let mut included: BTreeSet<String> = BTreeSet::new();
+        let mut stack: Vec<String> = wanted.into_iter().collect();
+        while let Some(name) = stack.pop() {
+            if self.project.contains_key(&name) || !self.prelude.contains_key(&name) {
+                continue;
+            }
+            if included.insert(name.clone()) {
+                stack.extend(referenced_models(&self.prelude[&name].table));
+            }
+        }
+        for name in &self.uses {
+            if !self.prelude.contains_key(name) && !self.project.contains_key(name) {
+                let names: Vec<&str> = self.prelude.keys().map(String::as_str).collect();
+                let mut d = err("P0110", format!("`{name}` is not a built-in model")).at("use");
+                if let Some(c) = closest(name, names) {
+                    d = d.help(format!("did you mean `{c}`?"));
+                }
+                self.diags.push(d);
+            }
+        }
+        self.prelude.retain(|name, _| included.contains(name));
+    }
+
+    fn build_models(&mut self) {
+        let raws: Vec<(String, RawModel)> = self
+            .prelude
+            .drain(..)
+            .chain(self.project.drain(..))
+            .collect();
+        for (name, raw) in raws {
+            self.files.insert(name.clone(), raw.file.clone());
+            if let Some(m) = self.build_model(&name, &raw) {
+                self.models.insert(name, m);
+            }
+        }
+    }
+
+    fn build_model(&mut self, name: &str, raw: &RawModel) -> Option<Model> {
+        let base = format!("model.{name}");
+        let mut model = Model {
+            name: name.to_string(),
+            table: snake(name),
+            origin: raw.origin,
+            principal: None,
+            membership: false,
+            join: false,
+            scope: Scope::Global,
+            fields: IndexMap::new(),
+            indexes: Vec::new(),
+            materialize: false,
+            external: false,
+            soft_delete: None,
+            logins: Vec::new(),
+            access: Access::default(),
+            parents: Vec::new(),
+            actions: Vec::new(),
+            skip: BTreeMap::new(),
+            raw_rules: Vec::new(),
+        };
+        let mut scoped = false;
+        for (key, v) in &raw.table {
+            let path = format!("{base}.{key}");
+            match key.as_str() {
+                "table" => match v.as_str() {
+                    Some(s) => model.table = s.to_string(),
+                    None => self
+                        .diags
+                        .push(err("P0111", "table must be a string").at(path)),
+                },
+                "principal" => match v.as_str().and_then(PrincipalKind::new) {
+                    Some(k) => model.principal = Some(k),
+                    None => self.diags.push(
+                        err("P0112", "principal names a kind of caller: a lowercase name").at(path),
+                    ),
+                },
+                "membership" => model.membership = v.as_bool().unwrap_or(false),
+                "materialize" => model.materialize = v.as_bool().unwrap_or(false),
+                "external" => model.external = v.as_bool().unwrap_or(false),
+                "logins" => {
+                    for way in v.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                        if LOGINS.contains(&way) {
+                            model.logins.push(way.to_string());
+                        } else {
+                            let mut d = err("P0172", format!("unknown way to log in `{way}`")).at(path.clone());
+                            if let Some(c) = closest(way, LOGINS) {
+                                d = d.help(format!("did you mean `{c}`?"));
+                            }
+                            self.diags.push(d);
+                        }
+                    }
+                }
+                "soft_delete" => match v.as_str() {
+                    Some(c) if !c.is_empty() => model.soft_delete = Some(c.to_string()),
+                    _ => self.diags.push(
+                        err("P0117", "soft_delete names the column that marks a row deleted")
+                            .at(path),
+                    ),
+                },
+                "scoped" => scoped = v.as_bool().unwrap_or(false),
+                // Parent types for now; `resolve_parents` turns them into the
+                // fields that hold them.
+                "parents" => model.parents = string_list(v).unwrap_or_default(),
+                "actions" => model.actions = string_list(v).unwrap_or_default(),
+                "indexes" => match v.as_array() {
+                    Some(list) => {
+                        for ix in list {
+                            match string_list(ix) {
+                                Some(cols) => model.indexes.push(cols),
+                                None => self.diags.push(
+                                    err("P0113", "an index is a list of field names")
+                                        .at(path.clone()),
+                                ),
+                            }
+                        }
+                    }
+                    None => self
+                        .diags
+                        .push(err("P0113", "indexes must be a list of lists").at(path)),
+                },
+                "fields" => match v.as_table() {
+                    Some(fields) => {
+                        for (fname, fv) in fields {
+                            if let Some(f) = self.parse_field(&format!("{path}.{fname}"), fname, fv)
+                            {
+                                model.fields.insert(fname.clone(), f);
+                            }
+                        }
+                    }
+                    None => self
+                        .diags
+                        .push(err("P0114", "fields must be a table").at(path)),
+                },
+                "verify" => {
+                    if let Some(skip) = v.get("skip").and_then(Value::as_table) {
+                        for (prop, reason) in skip {
+                            model.skip.insert(
+                                prop.clone(),
+                                reason.as_str().unwrap_or("no reason given").to_string(),
+                            );
+                        }
+                    }
+                }
+                other => self.diags.push(
+                    err("P0116", format!("unknown model key `{other}`"))
+                        .at(path)
+                        .help("expected table, fields, indexes, materialize, verify or scoped"),
+                ),
+            }
+        }
+        if scoped {
+            model.scope = Scope::Tenant {
+                field: String::new(),
+            };
+        }
+        for d in self.diags.iter_mut().filter(|d| d.file.is_none()) {
+            d.file = Some(raw.file.clone());
+        }
+        Some(model)
+    }
+
+    fn parse_field(&mut self, path: &str, name: &str, v: &Value) -> Option<Field> {
+        let mut field = Field {
+            name: name.to_string(),
+            column: snake(name),
+            ty: FieldType::Scalar {
+                scalar: Scalar::Text,
+            },
+            optional: false,
+            unique: false,
+            default: None,
+            length: None,
+            pattern: None,
+            reject: None,
+            implicit: false,
+        };
+        match v {
+            Value::String(s) => {
+                let (ty, opt) = self.parse_type(path, s)?;
+                field.ty = ty;
+                field.optional = opt;
+            }
+            Value::Table(t) => {
+                if let Some(values) = t.get("enum") {
+                    match string_list(values) {
+                        Some(vals) if !vals.is_empty() => {
+                            field.ty = FieldType::Enum {
+                                values: vals,
+                                name: t.get("enum_type").and_then(Value::as_str).map(String::from),
+                            }
+                        }
+                        _ => {
+                            self.diags.push(
+                                err("P0120", "enum must be a non-empty list of strings").at(path),
+                            );
+                            return None;
+                        }
+                    }
+                } else if let Some(ty) = t.get("type").and_then(Value::as_str) {
+                    let (ty, opt) = self.parse_type(path, ty)?;
+                    field.ty = ty;
+                    field.optional = opt;
+                } else {
+                    self.diags
+                        .push(err("P0121", "a field table needs `type` or `enum`").at(path));
+                    return None;
+                }
+                for (k, val) in t {
+                    match k.as_str() {
+                        "type" | "enum" | "enum_type" => {}
+                        "optional" => field.optional = val.as_bool().unwrap_or(false),
+                        "unique" => field.unique = val.as_bool().unwrap_or(false),
+                        "column" => {
+                            if let Some(c) = val.as_str() {
+                                field.column = c.to_string();
+                            }
+                        }
+                        "default" => field.default = toml_lit(val),
+                        "pattern" => match val.as_str() {
+                            Some(p) if !p.is_empty() && !p.contains('\'') => field.pattern = Some(p.to_string()),
+                            _ => self.diags.push(
+                                err("P0128", "pattern is a regular expression, without quotes")
+                                    .at(format!("{path}.pattern")),
+                            ),
+                        },
+                        "length" => match val.as_array().map(|a| a.as_slice()) {
+                            Some([Value::Integer(lo), Value::Integer(hi)]) if lo <= hi => {
+                                field.length = Some((*lo as u32, *hi as u32));
+                            }
+                            _ => self.diags.push(
+                                err("P0122", "length must be [min, max]")
+                                    .at(format!("{path}.length")),
+                            ),
+                        },
+                        "through" => {
+                            if let (FieldType::Many { through, .. }, Some(s)) =
+                                (&mut field.ty, val.as_str())
+                            {
+                                *through = s.to_string();
+                            } else {
+                                self.diags.push(
+                                    err(
+                                        "P0123",
+                                        "through applies only to list fields such as \"User[]\"",
+                                    )
+                                    .at(format!("{path}.through")),
+                                );
+                            }
+                        }
+                        other => self.diags.push(
+                            err("P0124", format!("unknown field option `{other}`"))
+                                .at(format!("{path}.{other}")),
+                        ),
+                    }
+                }
+            }
+            _ => {
+                self.diags
+                    .push(err("P0125", "a field is a type string or a table").at(path));
+                return None;
+            }
+        }
+        if let (FieldType::Enum { values, .. }, Some(Lit::Str(d))) = (&field.ty, &field.default) {
+            if !values.contains(d) {
+                self.diags.push(
+                    err(
+                        "P0126",
+                        format!("default `{d}` is not one of the enum values"),
+                    )
+                    .at(format!("{path}.default")),
+                );
+            }
+        }
+        if matches!(field.ty, FieldType::Ref { .. } | FieldType::PrincipalRef) {
+            field.column = format!("{}_id", field.column);
+        }
+        Some(field)
+    }
+
+    /// Parse `"text"`, `"text?"`, `"User"`, `"User[]"`, `"principal"`, `"roles"`.
+    fn parse_type(&mut self, path: &str, s: &str) -> Option<(FieldType, bool)> {
+        let (s, optional) = match s.strip_suffix('?') {
+            Some(rest) => (rest, true),
+            None => (s, false),
+        };
+        if let Some(target) = s.strip_suffix("[]") {
+            return Some((
+                FieldType::Many {
+                    target: target.to_string(),
+                    through: String::new(),
+                    self_column: String::new(),
+                    target_column: String::new(),
+                },
+                false,
+            ));
+        }
+        if let Some(sc) = Scalar::parse(s) {
+            return Some((FieldType::Scalar { scalar: sc }, optional));
+        }
+        match s {
+            "principal" => return Some((FieldType::PrincipalRef, optional)),
+            "roles" => return Some((FieldType::Roles, false)),
+            _ => {}
+        }
+        if s.chars().next().is_some_and(char::is_uppercase) {
+            return Some((
+                FieldType::Ref {
+                    target: s.to_string(),
+                },
+                optional,
+            ));
+        }
+        let scalars = [
+            "text",
+            "int",
+            "bigint",
+            "bool",
+            "money",
+            "uuid",
+            "timestamp",
+            "date",
+            "duration",
+            "json",
+        ];
+        let mut d = err("P0127", format!("unknown type `{s}`")).at(path);
+        if let Some(c) = closest(s, scalars) {
+            d = d.help(format!("did you mean `{c}`?"));
+        } else {
+            d = d.help("model names start with a capital letter");
+        }
+        self.diags.push(d);
+        None
+    }
+
+    fn apply_extends(&mut self) {
+        for (file, name, body) in std::mem::take(&mut self.extends) {
+            let path = format!("extend.{name}");
+            let Some(existing) = self
+                .models
+                .get(&name)
+                .map(|m| m.fields.keys().cloned().collect::<BTreeSet<String>>())
+            else {
+                self.diags.push(
+                    err("P0130", format!("cannot extend unknown model `{name}`"))
+                        .in_file(&file)
+                        .at(path),
+                );
+                continue;
+            };
+            let mut new_fields = Vec::new();
+            if let Some(fields) = body.get("fields").and_then(Value::as_table) {
+                for (fname, fv) in fields {
+                    let fpath = format!("{path}.fields.{fname}");
+                    if existing.contains(fname) {
+                        self.diags.push(
+                            err("P0131", format!("`{name}` already has a field `{fname}`"))
+                                .in_file(&file)
+                                .at(fpath),
+                        );
+                        continue;
+                    }
+                    if let Some(f) = self.parse_field(&fpath, fname, fv) {
+                        new_fields.push(f);
+                    }
+                }
+            }
+            let model = self.models.get_mut(&name).expect("checked above");
+            if model.origin == Origin::Prelude {
+                model.origin = Origin::Extended;
+            }
+            for f in new_fields {
+                model.fields.insert(f.name.clone(), f);
+            }
+            // A built-in may be put in groups: `entity Device in [Fleet]`,
+            // and given actions of the app's own.
+            model.parents.extend(body.get("parents").and_then(string_list).unwrap_or_default());
+            model.actions.extend(body.get("actions").and_then(string_list).unwrap_or_default());
+        }
+    }
+
+    fn check_refs(&mut self) {
+        let names: Vec<String> = self.models.keys().cloned().collect();
+        if let Some(t) = &self.tenant {
+            if !self.models.contains_key(t) {
+                let mut d = err("P0140", format!("tenant model `{t}` is not defined")).at("tenant");
+                if let Some(c) = closest(t, names.iter().map(String::as_str)) {
+                    d = d.help(format!("did you mean `{c}`?"));
+                }
+                self.diags.push(d);
+            }
+        }
+        for m in self.models.values() {
+            for f in m.fields.values() {
+                let target = match &f.ty {
+                    FieldType::Ref { target } | FieldType::Many { target, .. } => target,
+                    _ => continue,
+                };
+                if !self.models.contains_key(target) {
+                    let mut d = err("P0141", format!("unknown model `{target}`"))
+                        .at(format!("model.{}.fields.{}", m.name, f.name));
+                    let known = names.iter().map(String::as_str).chain(cedar_src::BUILTINS);
+                    if let Some(c) = closest(target, known) {
+                        d = d.help(format!("did you mean `{c}`?"));
+                    }
+                    self.diags.push(d);
+                }
+            }
+            for ix in &m.indexes {
+                for col in ix {
+                    if !m.fields.contains_key(col) {
+                        self.diags.push(
+                            err("P0142", format!("index names unknown field `{col}`"))
+                                .at(format!("model.{}.indexes", m.name)),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Resolve `X[]` fields to a join model: the named `through` model, or one
+    /// generated for the relation.
+    fn resolve_many(&mut self) {
+        let mut generated: Vec<Model> = Vec::new();
+        let mut updates: Vec<(String, String, FieldType)> = Vec::new();
+        for m in self.models.values() {
+            for f in m.fields.values() {
+                let FieldType::Many {
+                    target, through, ..
+                } = &f.ty
+                else {
+                    continue;
+                };
+                let path = format!("model.{}.fields.{}", m.name, f.name);
+                let through_name = if through.is_empty() {
+                    format!("{}{}", m.name, capitalize(&f.name))
+                } else {
+                    through.clone()
+                };
+                let (self_col, target_col) = match self.models.get(&through_name) {
+                    Some(tm) if tm.membership => {
+                        self.diags.push(
+                            err("P0150", "`Membership` is the built-in tenant membership")
+                                .at(path)
+                                .help(format!(
+                                    "name the join model differently, for example through = \"{}{}\"",
+                                    m.name,
+                                    capitalize(&f.name)
+                                )),
+                        );
+                        continue;
+                    }
+                    Some(tm) => {
+                        let s = tm.fields.values().find(
+                            |x| matches!(&x.ty, FieldType::Ref { target: t } if *t == m.name),
+                        );
+                        let t = tm.fields.values().find(|x| {
+                            matches!(&x.ty, FieldType::Ref { target: t } if t == target)
+                                && s.is_none_or(|s| s.name != x.name)
+                        });
+                        match (s, t) {
+                            (Some(s), Some(t)) => (s.column.clone(), t.column.clone()),
+                            _ => {
+                                self.diags.push(
+                                    err(
+                                        "P0151",
+                                        format!(
+                                            "join model `{through_name}` needs a reference to `{}` and one to `{target}`",
+                                            m.name
+                                        ),
+                                    )
+                                    .at(path),
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                    None => {
+                        let src = snake(&m.name);
+                        let dst = if *target == m.name {
+                            format!("{}_{}", snake(target), snake(&f.name))
+                        } else {
+                            snake(target)
+                        };
+                        let mut jm = generated_join(&through_name, &m.name, &src, target, &dst);
+                        if generated.iter().any(|g| g.name == jm.name) {
+                            jm.name.clear();
+                        } else {
+                            generated.push(jm);
+                        }
+                        (format!("{src}_id"), format!("{dst}_id"))
+                    }
+                };
+                updates.push((
+                    m.name.clone(),
+                    f.name.clone(),
+                    FieldType::Many {
+                        target: target.clone(),
+                        through: through_name,
+                        self_column: self_col,
+                        target_column: target_col,
+                    },
+                ));
+            }
+        }
+        for (model, field, ty) in updates {
+            self.models[&model].fields[&field].ty = ty;
+        }
+        for g in generated {
+            self.models.insert(g.name.clone(), g);
+        }
+    }
+
+    /// Decide which models live inside the tenant and give each one a tenant
+    /// reference field.
+    /// Each parent type of a model is held by exactly one of its reference
+    /// fields, which then gives a record's parent.
+    fn resolve_parents(&mut self) {
+        for m in self.models.values_mut() {
+            let mut fields = Vec::new();
+            for p in std::mem::take(&mut m.parents) {
+                let holders: Vec<&Field> = m
+                    .fields
+                    .values()
+                    .filter(|f| matches!(&f.ty, FieldType::Ref { target } | FieldType::Many { target, .. } if *target == p))
+                    .collect();
+                match holders.as_slice() {
+                    [f] => fields.push(f.name.clone()),
+                    [] => self.diags.push(
+                        err("P0118", format!("`{}` is in `{p}` but has no field of type `{p}`", m.name))
+                            .at(m.name.clone())
+                            .help(format!("add the field that holds the parent, such as `{}: {p}`", snake(&p))),
+                    ),
+                    _ => self.diags.push(
+                        err("P0118", format!("`{}` has more than one field of type `{p}`: which is its parent?", m.name))
+                            .at(m.name.clone()),
+                    ),
+                }
+            }
+            m.parents = fields;
+        }
+    }
+
+    /// With grant templates, the `grants` table their grants are rows of:
+    /// which template, the caller it gives to, the record (or parent of
+    /// records) it gives on, in which tenant, until when.
+    fn add_grants(&mut self) {
+        let names: BTreeSet<String> = self.policies.iter().filter_map(|(_, r)| r.grant.clone()).collect();
+        if names.is_empty() {
+            return;
+        }
+        let Some(tenant) = self.tenant.clone() else {
+            self.diags.push(err("P0218", "grants need a @tenant: a grant gives access inside one tenant"));
+            return;
+        };
+        for reserved in [GRANT, GRANT_ROLE, GRANT_ROLE_TEMPLATE] {
+            if self.models.contains_key(reserved) {
+                self.diags.push(err("P0219", format!("`{reserved}` is reserved for grants")).at(reserved));
+                return;
+            }
+        }
+        // What a grant may point at: a template's model, and everything its
+        // records are in.
+        let mut on: BTreeSet<String> = BTreeSet::from([tenant.clone()]);
+        let mut stack: Vec<String> = self.policies.iter().filter(|(_, r)| r.grant.is_some()).map(|(m, _)| m.clone()).collect();
+        while let Some(name) = stack.pop() {
+            let Some(m) = self.models.get(&name) else { continue };
+            if on.insert(name) {
+                for f in &m.parents {
+                    if let FieldType::Ref { target } | FieldType::Many { target, .. } = &m.fields[f].ty {
+                        stack.push(target.clone());
+                    }
+                }
+            }
+        }
+        let id = if self.runtime == Runtime::Atom { Scalar::Uuid } else { Scalar::BigInt };
+        // Groups callers are in: a grant may name one in place of a caller.
+        let groups: BTreeSet<String> = self
+            .models
+            .values()
+            .filter(|m| m.principal.is_some())
+            .flat_map(|m| m.parents.iter().map(move |f| &m.fields[f].ty))
+            .filter_map(|ty| match ty {
+                FieldType::Ref { target } | FieldType::Many { target, .. } => Some(target.clone()),
+                _ => None,
+            })
+            .collect();
+        let enumeration = |values: BTreeSet<String>| FieldType::Enum { values: values.into_iter().collect(), name: None };
+        let generated = |name: &str, table: &str, fields: Vec<(&str, &str, FieldType, bool)>, scope: &str| {
+            let mut m = generated_join(name, "", "", "", "");
+            m.join = false;
+            m.table = table.into();
+            m.fields = fields
+                .into_iter()
+                .map(|(name, column, ty, optional)| (name.to_string(), Field { column: column.into(), ..implicit_field(name, ty, optional) }))
+                .collect();
+            m.scope = Scope::Tenant { field: scope.into() };
+            m.indexes = Vec::new();
+            m
+        };
+        let mut role = generated(
+            GRANT_ROLE,
+            "grant_roles",
+            vec![
+                ("tenant", "tenant_id", FieldType::Ref { target: tenant.clone() }, false),
+                ("name", "name", FieldType::Scalar { scalar: Scalar::Text }, false),
+            ],
+            "tenant",
+        );
+        role.fields["name"].unique = true;
+        let bundles = generated(
+            GRANT_ROLE_TEMPLATE,
+            "grant_role_templates",
+            vec![
+                ("role", "role_id", FieldType::Ref { target: GRANT_ROLE.into() }, false),
+                ("grant", "grant", enumeration(names.clone()), false),
+            ],
+            "role",
+        );
+        self.models.insert(GRANT_ROLE.into(), role);
+        self.models.insert(GRANT_ROLE_TEMPLATE.into(), bundles);
+        // A grant gives one template, or a custom role and every template in it.
+        let mut m = generated(
+            GRANT,
+            "grants",
+            vec![
+                ("tenant", "tenant_id", FieldType::Ref { target: tenant }, false),
+                ("grant", "grant", enumeration(names), true),
+                ("role", "role_id", FieldType::Ref { target: GRANT_ROLE.into() }, true),
+                ("principal", "principal_id", FieldType::PrincipalRef, !groups.is_empty()),
+                ("resource_type", "resource_type", enumeration(on), false),
+                ("resource_id", "resource_id", FieldType::Scalar { scalar: id }, false),
+                ("expires_at", "expires_at", FieldType::Scalar { scalar: Scalar::BigInt }, true),
+            ],
+            "tenant",
+        );
+        m.indexes = vec![vec!["principal".into(), "grant".into()], vec!["resource_type".into(), "resource_id".into()]];
+        if !groups.is_empty() {
+            for (name, ty) in [("group_type", enumeration(groups)), ("group_id", FieldType::Scalar { scalar: id })] {
+                m.fields.insert(name.into(), implicit_field(name, ty, true));
+            }
+            m.indexes.push(vec!["group_type".into(), "group_id".into()]);
+        }
+        self.models.insert(GRANT.into(), m);
+    }
+
+    fn resolve_scopes(&mut self) {
+        let Some(tenant) = self.tenant.clone() else {
+            for m in self.models.values_mut() {
+                m.scope = Scope::Global;
+            }
+            return;
+        };
+        let tenant_field_name = snake(&tenant);
+        // Fixpoint: a model is scoped if it references the tenant, is marked
+        // scoped, or has a required reference to a scoped model.
+        let mut scoped: BTreeMap<String, Option<String>> = BTreeMap::new();
+        loop {
+            let mut changed = false;
+            for m in self.models.values() {
+                if m.name == tenant || scoped.contains_key(&m.name) {
+                    continue;
+                }
+                let to_tenant =
+                    |f: &&Field| matches!(&f.ty, FieldType::Ref { target } if *target == tenant);
+                let marked = matches!(m.scope, Scope::Tenant { .. });
+                // A model marked as inside the tenant may hold it in an
+                // optional reference (Atom's entities: `tenant_id` is NULL for
+                // global ones). A record without a tenant is then never inside
+                // one.
+                let direct = m
+                    .fields
+                    .values()
+                    .find(|f| !f.optional && to_tenant(f))
+                    .or_else(|| marked.then(|| m.fields.values().find(|f| to_tenant(f))).flatten());
+                let via = m.fields.values().any(|f| {
+                    !f.optional
+                        && matches!(&f.ty, FieldType::Ref { target }
+                            if scoped.contains_key(target) || *target == tenant)
+                });
+                if let Some(d) = direct {
+                    scoped.insert(m.name.clone(), Some(d.name.clone()));
+                    changed = true;
+                } else if marked || via {
+                    scoped.insert(m.name.clone(), None);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // On Atom every table names its tenant `tenant_id`, as Atom's own do.
+        let atom = self.runtime == Runtime::Atom;
+        for m in self.models.values_mut() {
+            if m.name == tenant {
+                m.scope = Scope::TenantRoot;
+                continue;
+            }
+            match scoped.get(&m.name) {
+                Some(Some(field)) => {
+                    m.scope = Scope::Tenant {
+                        field: field.clone(),
+                    }
+                }
+                Some(None) => {
+                    let name = if m.fields.contains_key(&tenant_field_name) {
+                        format!("{tenant_field_name}_tenant")
+                    } else {
+                        tenant_field_name.clone()
+                    };
+                    m.fields.shift_insert(
+                        0,
+                        name.clone(),
+                        Field {
+                            name: name.clone(),
+                            column: if atom { "tenant_id".into() } else { format!("{name}_id") },
+                            ty: FieldType::Ref {
+                                target: tenant.clone(),
+                            },
+                            optional: false,
+                            unique: false,
+                            default: None,
+                            length: None,
+                            pattern: None,
+                            reject: None,
+                            implicit: true,
+                        },
+                    );
+                    m.scope = Scope::Tenant { field: name };
+                }
+                None => m.scope = Scope::Global,
+            }
+        }
+    }
+
+    /// On Atom every principal model holds what Atom's sign-in needs of a
+    /// caller: a name, a status and who manages it, and it is deleted softly.
+    /// It may belong to the tenant, and its id is registered in Atom's
+    /// `principals` table (see `sql`). The tenant model is Atom's `tenants`.
+    fn atom_principals(&mut self) {
+        let tenant = self.tenant.clone();
+        if let Some(tm) = tenant.as_ref().and_then(|t| self.models.get_mut(t)) {
+            tm.table = "tenants".into();
+            tm.soft_delete.get_or_insert_with(|| "deleted_at".into());
+            let mut alias = implicit_field("alias", FieldType::Scalar { scalar: Scalar::Text }, true);
+            alias.unique = true;
+            alias.pattern = Some(TENANT_ALIAS.into());
+            alias.reject = Some(UUID_SHAPED.into());
+            let mut status = implicit_field(
+                "status",
+                FieldType::Enum {
+                    values: ["active", "inactive", "frozen", "deleted"].map(String::from).to_vec(),
+                    name: None,
+                },
+                false,
+            );
+            status.default = Some(Lit::Str("active".into()));
+            // Unique among live tenants: Atom finds a tenant by its name.
+            let mut name = implicit_field("name", FieldType::Scalar { scalar: Scalar::Text }, false);
+            name.unique = true;
+            let managed_by = implicit_field("managed_by", FieldType::Scalar { scalar: Scalar::Text }, true);
+            for f in [name, alias, status, managed_by] {
+                if !tm.fields.contains_key(&f.name) {
+                    tm.fields.insert(f.name.clone(), f);
+                }
+            }
+        }
+        if let Some(m) = self.models.get("User").filter(|m| m.principal.is_none()) {
+            self.diags.push(
+                err("P0174", "on Atom, callers are `Human` and `Device`").at(m.name.clone()).help(
+                    "write `Human` for people; a model of your own that signs in is marked @principal",
+                ),
+            );
+        }
+        for m in self.models.values_mut() {
+            if m.principal.is_none() {
+                if !m.logins.is_empty() {
+                    self.diags.push(
+                        err("P0173", format!("@login on {} needs @principal", m.name)).at(m.name.clone()),
+                    );
+                }
+                continue;
+            }
+            let implicit = [
+                ("name", FieldType::Scalar { scalar: Scalar::Text }, false, None),
+                (
+                    "status",
+                    FieldType::Enum {
+                        values: ["active", "inactive", "suspended"].map(String::from).to_vec(),
+                        name: None,
+                    },
+                    false,
+                    Some(Lit::Str("active".into())),
+                ),
+                ("managed_by", FieldType::Scalar { scalar: Scalar::Text }, true, None),
+            ];
+            for (name, ty, optional, default) in implicit {
+                if m.fields.contains_key(name) {
+                    continue;
+                }
+                m.fields.insert(
+                    name.to_string(),
+                    Field {
+                        name: name.to_string(),
+                        column: name.to_string(),
+                        ty,
+                        optional,
+                        unique: false,
+                        default,
+                        length: None,
+                        pattern: None,
+                        reject: None,
+                        implicit: true,
+                    },
+                );
+            }
+            // A slug the caller is known by, and the id another system gives
+            // it (a device's serial): each unique among the live callers of a
+            // tenant, or of the global ones.
+            let mut alias = implicit_field("alias", FieldType::Scalar { scalar: Scalar::Text }, true);
+            alias.unique = true;
+            alias.pattern = Some(TENANT_ALIAS.into());
+            alias.reject = Some(UUID_SHAPED.into());
+            let mut external_id = implicit_field("external_id", FieldType::Scalar { scalar: Scalar::Text }, true);
+            external_id.unique = true;
+            external_id.length = Some((1, 255));
+            // Opaque, but neither starting nor ending with white space.
+            external_id.pattern = Some("(?s)^[^[:space:]](.*[^[:space:]])?$".into());
+            // How many times the caller was written: Atom's optimistic
+            // concurrency compares it, and its triggers count each write.
+            let mut revision = implicit_field("revision", FieldType::Scalar { scalar: Scalar::Int }, false);
+            revision.default = Some(Lit::Int(1));
+            for f in [alias, external_id, revision] {
+                if !m.fields.contains_key(&f.name) {
+                    m.fields.insert(f.name.clone(), f);
+                }
+            }
+            // A caller's name is its username: one per tenant, or among the
+            // global callers.
+            if let Some(f) = m.fields.get_mut("name").filter(|f| f.implicit) {
+                f.unique = true;
+            }
+            m.soft_delete.get_or_insert_with(|| "deleted_at".into());
+            // A caller may belong to the tenant; one without is global.
+            if let Some(t) = &tenant {
+                let holds = m.fields.values().any(|f| matches!(&f.ty, FieldType::Ref { target } if target == t));
+                if !holds {
+                    m.fields.insert(
+                        "tenant".into(),
+                        Field {
+                            name: "tenant".into(),
+                            column: "tenant_id".into(),
+                            ty: FieldType::Ref { target: t.clone() },
+                            optional: true,
+                            unique: false,
+                            default: None,
+                            length: None,
+                            pattern: None,
+                            reject: None,
+                            implicit: true,
+                        },
+                    );
+                }
+                m.scope = Scope::Tenant { field: String::new() };
+            }
+        }
+    }
+
+    fn check_roles(&mut self) {
+        let declared: BTreeSet<&str> = self.roles.iter().map(String::as_str).collect();
+        for (role, inc) in &self.role_includes {
+            for r in std::iter::once(role).chain(inc) {
+                if !declared.contains(r.as_str()) {
+                    let mut d = err("P0160", format!("unknown role `{r}`")).at("role_includes");
+                    if let Some(c) = closest(r, declared.iter().copied()) {
+                        d = d.help(format!("did you mean `{c}`?"));
+                    }
+                    self.diags.push(d);
+                }
+            }
+        }
+        // Cycle check by depth-first search.
+        fn visit<'a>(
+            r: &'a str,
+            inc: &'a BTreeMap<String, Vec<String>>,
+            stack: &mut Vec<&'a str>,
+            done: &mut BTreeSet<&'a str>,
+        ) -> Option<Vec<String>> {
+            if let Some(pos) = stack.iter().position(|x| *x == r) {
+                let mut cycle: Vec<String> = stack[pos..].iter().map(|s| s.to_string()).collect();
+                cycle.push(r.to_string());
+                return Some(cycle);
+            }
+            if !done.insert(r) {
+                return None;
+            }
+            stack.push(r);
+            for next in inc.get(r).into_iter().flatten() {
+                if let Some(c) = visit(next, inc, stack, done) {
+                    return Some(c);
+                }
+            }
+            stack.pop();
+            None
+        }
+        let mut done = BTreeSet::new();
+        for role in self.role_includes.keys() {
+            if let Some(cycle) = visit(role, &self.role_includes, &mut Vec::new(), &mut done) {
+                self.diags.push(
+                    err(
+                        "P0161",
+                        format!("role inheritance cycle: {}", cycle.join(" -> ")),
+                    )
+                    .at("role_includes"),
+                );
+                break;
+            }
+        }
+        if self.tenant.is_none() && !self.roles.is_empty() {
+            self.diags.push(
+                err(
+                    "P0162",
+                    "roles are held in a tenant, but no tenant is declared",
+                )
+                .at("roles")
+                .help("add tenant = \"YourTenantModel\""),
+            );
+        }
+    }
+
+    fn finish(self) -> Schema {
+        Schema {
+            version: 1,
+            runtime: Runtime::Proton,
+            tenant: self.tenant,
+            roles: self.roles,
+            role_includes: self.role_includes,
+            models: self.models,
+            context: self.context,
+            cedar: CedarText::default(),
+        }
+    }
+}
+
+fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: &str) -> Model {
+    let mut fields = IndexMap::new();
+    for (fname, target) in [(src, src_model), (dst, dst_model)] {
+        fields.insert(
+            fname.to_string(),
+            Field {
+                name: fname.to_string(),
+                column: format!("{fname}_id"),
+                ty: FieldType::Ref {
+                    target: target.to_string(),
+                },
+                optional: false,
+                unique: false,
+                default: None,
+                length: None,
+                pattern: None,
+                reject: None,
+                implicit: true,
+            },
+        );
+    }
+    Model {
+        name: name.to_string(),
+        table: snake(name),
+        origin: Origin::Generated,
+        principal: None,
+        membership: false,
+        join: true,
+        scope: Scope::Global,
+        fields,
+        indexes: vec![vec![src.to_string(), dst.to_string()]],
+        materialize: false,
+        external: false,
+        soft_delete: None,
+        logins: Vec::new(),
+        access: Access::default(),
+        parents: Vec::new(),
+        actions: Vec::new(),
+        skip: BTreeMap::new(),
+        raw_rules: Vec::new(),
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+fn string_list(v: &Value) -> Option<Vec<String>> {
+    v.as_array()?
+        .iter()
+        .map(|x| x.as_str().map(str::to_string))
+        .collect()
+}
+
+fn toml_lit(v: &Value) -> Option<Lit> {
+    match v {
+        Value::String(s) => Some(Lit::Str(s.clone())),
+        Value::Integer(i) => Some(Lit::Int(*i)),
+        Value::Boolean(b) => Some(Lit::Bool(*b)),
+        _ => None,
+    }
+}
+
+/// Model names a raw model refers to in its field types.
+fn referenced_models(t: &Table) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(fields) = t.get("fields").and_then(Value::as_table) else {
+        return out;
+    };
+    for v in fields.values() {
+        let ty = match v {
+            Value::String(s) => Some(s.as_str()),
+            Value::Table(t) => t.get("type").and_then(Value::as_str),
+            _ => None,
+        };
+        if let Some(ty) = ty {
+            let ty = ty.trim_end_matches('?').trim_end_matches("[]");
+            if ty.chars().next().is_some_and(char::is_uppercase) {
+                out.push(ty.to_string());
+            }
+        }
+        if let Some(th) = v.get("through").and_then(Value::as_str) {
+            out.push(th.to_string());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(crate) fn src(text: &str) -> Vec<Source> {
+        vec![Source {
+            name: "app.cedarschema".into(),
+            text: text.into(),
+        }]
+    }
+
+    #[test]
+    fn resolves_tenant_scope_and_join_models() {
+        let c = compile(&src(r#"
+            @tenant
+            entity Workspace {
+                name: String,
+                @includes("viewer") admin: Role,
+                viewer: Role,
+            };
+            entity Project in [Workspace] {
+                workspace: Workspace,
+                owner: User,
+                members: Set<User>,
+            };
+            entity Task {
+                project: Project,
+                title: String,
+            };
+        "#));
+        assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
+        let s = c.schema.unwrap();
+        assert_eq!(s.roles, ["admin", "viewer"]);
+        assert_eq!(s.models["Workspace"].scope, Scope::TenantRoot);
+        assert_eq!(
+            s.models["Project"].scope,
+            Scope::Tenant {
+                field: "workspace".into()
+            }
+        );
+        // Task reaches the tenant through Project, so it gets its own column.
+        assert_eq!(
+            s.models["Task"].scope,
+            Scope::Tenant {
+                field: "workspace".into()
+            }
+        );
+        assert!(s.models["Task"].fields["workspace"].implicit);
+        assert!(s.models.contains_key("ProjectMembers"));
+        assert!(s.models.contains_key("User"));
+        assert!(s.models.contains_key("Membership"));
+        assert!(!s.models.contains_key("Device"));
+        assert_eq!(s.models["User"].scope, Scope::Global);
+    }
+
+    #[test]
+    fn reads_annotations_and_enums() {
+        let c = compile(&src(r#"
+            entity Status enum ["draft", "active"];
+            @table("projects") @indexes("status; name, status")
+            entity Project {
+                @length("1,120") @unique name: String,
+                @default("draft") status: Status,
+                @type("money") budget?: Long,
+                @column("is_done") @default("false") done: Bool,
+            };
+        "#));
+        assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
+        let m = &c.schema.unwrap().models["Project"];
+        assert_eq!(m.table, "projects");
+        assert_eq!(
+            m.indexes,
+            [
+                vec!["status".to_string()],
+                vec!["name".into(), "status".into()]
+            ]
+        );
+        let f = &m.fields;
+        assert_eq!(f["name"].length, Some((1, 120)));
+        assert!(f["name"].unique);
+        assert!(matches!(&f["status"].ty, FieldType::Enum { name: Some(n), .. } if n == "Status"));
+        assert_eq!(f["status"].default, Some(Lit::Str("draft".into())));
+        assert!(f["budget"].optional);
+        assert!(matches!(
+            f["budget"].ty,
+            FieldType::Scalar {
+                scalar: Scalar::Money
+            }
+        ));
+        assert_eq!(f["done"].column, "is_done");
+    }
+
+    #[test]
+    fn reports_unknown_types_with_hints() {
+        let c = compile(&src(r#"
+            entity Project {
+                owner: Usr,
+            };
+        "#));
+        let codes: Vec<_> = c.diagnostics.iter().map(|d| d.code).collect();
+        assert!(codes.contains(&"P0141"), "{:?}", c.diagnostics);
+        assert_eq!(
+            c.diagnostics[0].help.as_deref(),
+            Some("did you mean `User`?")
+        );
+        assert_eq!(c.diagnostics[0].path.as_deref(), Some("Project.owner"));
+    }
+
+    #[test]
+    fn rejects_what_cedar_schemas_say_that_proton_does_not_store() {
+        for (text, code) in [
+            ("entity A { d: decimal };", "P0121"),
+            ("entity A { r: { x: Long } };", "P0121"),
+            ("entity A { @type(\"money\") s: String };", "P0121"),
+            ("entity A { @colour(\"red\") s: String };", "P0121"),
+            (
+                "entity A; action \"read\" appliesTo { principal: A, resource: A };",
+                "P0108",
+            ),
+            ("entity A {", "P0001"),
+        ] {
+            let c = compile(&src(text));
+            assert!(
+                c.diagnostics.iter().any(|d| d.code == code),
+                "{text}: {:?}",
+                c.diagnostics
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_role_cycles() {
+        let c = compile(&src(r#"
+            @tenant
+            entity Workspace {
+                name: String,
+                @includes("b") a: Role,
+                @includes("a") b: Role,
+            };
+        "#));
+        assert!(c.diagnostics.iter().any(|d| d.code == "P0161"));
+    }
+
+    #[test]
+    fn rejects_membership_as_join_model() {
+        let c = compile(&src(r#"
+            @tenant
+            entity Workspace { name: String, viewer: Role };
+            entity Project {
+                workspace: Workspace,
+                @through("Membership") members: Set<User>,
+            };
+        "#));
+        assert!(c.diagnostics.iter().any(|d| d.code == "P0150"));
+    }
+}

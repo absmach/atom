@@ -1,7 +1,7 @@
 //! A tenant's administrators are one fact: the `admin` role on the membership
-//! (what Neutron apps read) and the tenant's system `tenant-admin` role
+//! (what Proton apps read) and the tenant's system `tenant-admin` role
 //! assignment (what Atom's own engine reads) follow each other, whichever is
-//! written. PostgreSQL only, as Neutron apps are.
+//! written. PostgreSQL only, as Proton apps are.
 
 use atom::db::{Database, DatabaseKind};
 use atom::models::policy::AuthzRequest;

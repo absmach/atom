@@ -1,10 +1,10 @@
-# Magistrala on Atom, as a Neutron app
+# Magistrala on Atom, as a Proton app
 
 Magistrala's model (workspaces, people, devices, groups, channels and their
 connections), Magistrala EE's rules engine and alarms, and the UI's
 dashboards, written as Cedar models and rules. Atom runs it with
 `ATOM_APP_DIR=examples/magistrala`: the app's tables live in Atom's
-database, and every read, write and check goes through Neutron's plans.
+database, and every read, write and check goes through Proton's plans.
 
 This folder also shows the way there from Magistrala as it runs today, on
 Atom's generic resource store: run Magistrala's stack and UI on this Atom,
@@ -18,10 +18,10 @@ switch Atom to the app, and import the existing data.
 | `migrations/postgres/0001_init.sql` | Atom's own first migration, as Atom runs it without an app: a Magistrala database today already has it |
 | `migrations/postgres/0002_magistrala.sql` | the core on top of it: groups, channels, connections, the operator role; existing grants and memberships carried over |
 | `migrations/postgres/0003_rules_and_alarms.sql`, `0004_dashboards.sql` | the EE models, then dashboards |
-| `migrations/sqlite/` | the same model from scratch, for `neutron test --sql` |
-| `access.tests.toml` | 36 cases, run through Cedar, Neutron's evaluator, and the SQL on SQLite and Postgres |
+| `migrations/sqlite/` | the same model from scratch, for `proton test --sql` |
+| `access.tests.toml` | 36 cases, run through Cedar, Proton's evaluator, and the SQL on SQLite and Postgres |
 | `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 71 steps |
-| `docker-compose.neutron.yaml` | over Magistrala's Compose file: its Atom runs this app |
+| `docker-compose.proton.yaml` | over Magistrala's Compose file: its Atom runs this app |
 | `import-from-magistrala.sql`, `.sh` | moves a running Magistrala's data into the app's tables, once |
 
 ## Results
@@ -31,7 +31,7 @@ switch Atom to the app, and import the existing data.
   an alarm.
 - **Test cases:** all 36 agree across Cedar, the evaluator, SQLite and
   Postgres. All 70 lists match the evaluator, and hidden fields stay hidden.
-- **Migrations:** both chains give the tables Cedar describes (`neutron check --migrations`).
+- **Migrations:** both chains give the tables Cedar describes (`proton check --migrations`).
 - **Scenario:** 71 of 71 steps, over HTTP on Postgres. It covers:
   - groups, channels and connections;
   - what the broker asks (may this device publish or subscribe);
@@ -55,7 +55,7 @@ switch Atom to the app, and import the existing data.
 
 ## Run it
 
-Paths: this repository is `$ATOM` (Neutron is in it, under `neutron/`), and a
+Paths: this repository is `$ATOM` (Proton is in it, under `proton/`), and a
 Magistrala checkout is `$MG` (`~/go/src/github.com/absmach/magistrala`).
 
 ### 1. Build Atom locally
@@ -69,7 +69,7 @@ make local-image    # package that binary as atom:local
 ### 2. Check the app
 
 ```sh
-N=$ATOM/neutron/target/release/neutron   # cd neutron && cargo build --release -p neutron-cli
+N=$ATOM/proton/target/release/proton   # cd proton && cargo build --release -p proton-cli
 $N prove examples/magistrala
 $N test examples/magistrala --sql
 docker run -d --name atom-magistrala-pg -e POSTGRES_USER=atom -e POSTGRES_PASSWORD=atom \
@@ -90,13 +90,13 @@ PG=postgres://atom:atom@127.0.0.1:55432 BIN=target/release/atom examples/magistr
 
 This is Magistrala as it runs today: its services keep devices in Atom's
 callers, and channels, rules and groups in Atom's generic store. Run it as a
-Compose project of its own (`mgneutron` here), so the containers and volumes
+Compose project of its own (`mgproton` here), so the containers and volumes
 of another Magistrala on the machine stay as they are.
 
 ```sh
 cd $MG
 make check_certs docker/.env.tokens      # once: certificates and service tokens
-C="docker compose -f docker/docker-compose.yaml --env-file docker/.env --env-file docker/.env.tokens -p mgneutron"
+C="docker compose -f docker/docker-compose.yaml --env-file docker/.env --env-file docker/.env.tokens -p mgproton"
 ATOM_IMAGE=atom:local $C up -d
 ```
 
@@ -115,10 +115,10 @@ After a change to Atom: `make local-image` in `$ATOM`, then
 ### 5. Switch Atom to the app, and import
 
 ```sh
-O="-f $ATOM/examples/magistrala/docker-compose.neutron.yaml"
+O="-f $ATOM/examples/magistrala/docker-compose.proton.yaml"
 ATOM_IMAGE=atom:local ATOM_MAGISTRALA_APP=$ATOM/examples/magistrala \
   docker compose -f docker/docker-compose.yaml $O --env-file docker/.env --env-file docker/.env.tokens \
-  -p mgneutron up -d --no-deps atom
+  -p mgproton up -d --no-deps atom
 $ATOM/examples/magistrala/import-from-magistrala.sh $MG
 ```
 
@@ -162,7 +162,7 @@ docker rm -fv atom-magistrala-pg
 ## What changes against Magistrala today
 
 - **No projection.** Rules, alarms and dashboards are rows of the app's own
-  tables in Atom's database, read and written through Neutron's plans.
+  tables in Atom's database, read and written through Proton's plans.
   Today Magistrala EE writes a rule to its own database and projects it into
   Atom's resource store, rolling the rule back when the projection fails.
 - **No id lists.** Listing alarms is one query. Today Magistrala EE first

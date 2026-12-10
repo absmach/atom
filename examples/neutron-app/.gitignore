@@ -1,5 +1,0 @@
-# What Neutron Studio and the CLI leave behind while you work.
-*.db
-*.sqlite
-*.sqlite-journal
-.z3-trace

@@ -16,7 +16,7 @@ fn app() -> &'static atom_app::App {
     let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../atom-app/project");
     std::fs::create_dir_all(dir.join("schema")).expect("project folder");
     for f in [
-        "neutron.toml",
+        "proton.toml",
         "schema/atom.cedarschema",
         "schema/atom.cedar",
     ] {

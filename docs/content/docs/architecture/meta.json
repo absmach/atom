@@ -1,4 +1,4 @@
 {
   "title": "Architecture",
-  "pages": ["index", "neutron", "data-model", "caching", "pki-design", "enrollment-protocols"]
+  "pages": ["index", "proton", "data-model", "caching", "pki-design", "enrollment-protocols"]
 }

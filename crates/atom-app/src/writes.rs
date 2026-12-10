@@ -1,11 +1,11 @@
-//! Checks and writes on an app's records, as plans Neutron compiles for the
+//! Checks and writes on an app's records, as plans Proton compiles for the
 //! caller: whether an action is allowed on a record (`publish` on a channel,
 //! as a broker asks), and create, update, delete and set-member changes that
 //! happen only where the caller's rules allow them, in one statement.
 
-use neutron_core::list::Value;
-use neutron_core::policy::{Action, FieldAction, Target};
-use neutron_core::write::Values;
+use proton_core::list::Value;
+use proton_core::policy::{Action, FieldAction, Target};
+use proton_core::write::Values;
 
 use crate::{App, ListError};
 
@@ -14,7 +14,7 @@ mod postgres;
 /// A write the rules refused, or that found nothing to write.
 pub const REFUSED: &str = "not allowed, or no such record";
 
-/// JSON values of a write as Neutron's values: ids and text are text,
+/// JSON values of a write as Proton's values: ids and text are text,
 /// numbers integers, `null` NULL.
 pub fn values(json: &serde_json::Map<String, serde_json::Value>) -> Result<Values, ListError> {
     json.iter()

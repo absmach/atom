@@ -1,8 +1,8 @@
 -- A tenant's administrators, in one place.
 --
--- Neutron apps read a tenant's administrators from the `admin` role on the
+-- Proton apps read a tenant's administrators from the `admin` role on the
 -- membership. Atom's own decision engine reads them from an assignment of the
--- tenant's system `tenant-admin` role. Until Atom decides through Neutron for
+-- tenant's system `tenant-admin` role. Until Atom decides through Proton for
 -- every kind of object, these triggers keep the two in step, in both
 -- directions: whichever is written, the other follows. The backfill below
 -- brings what is already there into step first.

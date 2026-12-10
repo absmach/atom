@@ -1,4 +1,4 @@
-//! Atom's Neutron project on Atom's database: the caller tables it generates
+//! Atom's Proton project on Atom's database: the caller tables it generates
 //! come first, Atom's own migrations reference them, and the `principals`
 //! registry keeps them whole — a caller exists only once registered with its kind, and
 //! deleting it there deletes it everywhere.

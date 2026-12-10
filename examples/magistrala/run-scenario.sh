@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Magistrala on Atom + Neutron, end to end: a fresh database, Atom on this app,
+# Magistrala on Atom + Proton, end to end: a fresh database, Atom on this app,
 # and scenario.py over HTTP. Needs a built Atom and a Postgres you can create
 # databases on.
 #   PG=postgres://atom:atom@127.0.0.1:5432 BIN=target/debug/atom examples/magistrala/run-scenario.sh

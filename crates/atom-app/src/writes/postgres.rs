@@ -1,7 +1,7 @@
 //! Checks and writes on PostgreSQL.
 
-use neutron_core::list::Value;
-use neutron_core::write::Values;
+use proton_core::list::Value;
+use proton_core::write::Values;
 use uuid::Uuid;
 
 use crate::{App, ListError};
@@ -10,7 +10,7 @@ impl App {
     async fn written(
         &self,
         pool: &sqlx::PgPool,
-        plan: Result<neutron_core::contract::Plan, String>,
+        plan: Result<proton_core::contract::Plan, String>,
     ) -> Result<bool, ListError> {
         let plan = plan.map_err(ListError::Plan)?;
         Ok(!crate::postgres::run(pool, &plan).await?.is_empty())
@@ -47,13 +47,13 @@ impl App {
         let target = self.target(model, action)?;
         let mut ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         ctx.context = context;
-        let plan = neutron_core::contract::check_target_plan(
+        let plan = proton_core::contract::check_target_plan(
             self.schema(),
             model,
             &Value::Text(id.to_string()),
             &target,
             &ctx,
-            neutron_core::sql::Dialect::Postgres,
+            proton_core::sql::Dialect::Postgres,
         );
         self.written(pool, plan).await
     }
@@ -69,12 +69,12 @@ impl App {
     ) -> Result<Option<Uuid>, ListError> {
         let caller: crate::Who = caller.into();
         let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
-        let plan = neutron_core::write::create_plan(
+        let plan = proton_core::write::create_plan(
             self.schema(),
             model,
             values,
             &ctx,
-            neutron_core::sql::Dialect::Postgres,
+            proton_core::sql::Dialect::Postgres,
         )
         .map_err(ListError::Plan)?;
         let rows = crate::postgres::run_returning_id(pool, &plan).await?;
@@ -94,13 +94,13 @@ impl App {
         let caller: crate::Who = caller.into();
         let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
-        let plan = neutron_core::write::update_plan(
+        let plan = proton_core::write::update_plan(
             self.schema(),
             model,
             &id,
             values,
             &ctx,
-            neutron_core::sql::Dialect::Postgres,
+            proton_core::sql::Dialect::Postgres,
         );
         self.written(pool, plan).await
     }
@@ -117,12 +117,12 @@ impl App {
         let caller: crate::Who = caller.into();
         let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
-        let plan = neutron_core::write::delete_plan(
+        let plan = proton_core::write::delete_plan(
             self.schema(),
             model,
             &id,
             &ctx,
-            neutron_core::sql::Dialect::Postgres,
+            proton_core::sql::Dialect::Postgres,
         );
         self.written(pool, plan).await
     }
@@ -142,7 +142,7 @@ impl App {
     ) -> Result<bool, ListError> {
         let caller: crate::Who = caller.into();
         let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
-        let plan = neutron_core::write::member_plan(
+        let plan = proton_core::write::member_plan(
             self.schema(),
             model,
             &Value::Text(id.to_string()),
@@ -150,7 +150,7 @@ impl App {
             &Value::Text(member.to_string()),
             add,
             &ctx,
-            neutron_core::sql::Dialect::Postgres,
+            proton_core::sql::Dialect::Postgres,
         );
         self.written(pool, plan).await
     }
@@ -170,13 +170,13 @@ impl App {
         let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
         let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
-        let plans = neutron_core::contract::explain_plans(
+        let plans = proton_core::contract::explain_plans(
             self.schema(),
             model,
             &Value::Text(id.to_string()),
             &target,
             &ctx,
-            neutron_core::sql::Dialect::Postgres,
+            proton_core::sql::Dialect::Postgres,
         )
         .map_err(ListError::Plan)?;
         let (mut guard, mut allow, mut deny) = (false, false, false);

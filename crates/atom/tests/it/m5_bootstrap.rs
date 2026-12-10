@@ -167,7 +167,7 @@ async fn non_human_creator_administers_the_tenant() {
     .expect("membership count");
     // On PostgreSQL a tenant's administrators are one fact: holding the
     // tenant-admin role makes the creator, a device here, an `admin` member,
-    // which is what Neutron apps read. SQLite has no app memberships yet.
+    // which is what Proton apps read. SQLite has no app memberships yet.
     if p.kind() == atom::db::DatabaseKind::Postgres {
         assert_eq!(membership_count, 1);
         let admin: bool = crate::common::db::query_scalar(

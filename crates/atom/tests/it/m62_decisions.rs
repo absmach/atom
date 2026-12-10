@@ -1,8 +1,8 @@
 //! Who decides on a tenant (`ATOM_DECISIONS`): Atom's engine, Atom's
-//! engine with Neutron compared beside it, or Neutron from Atom's Cedar
-//! rules. PostgreSQL only, as Neutron apps are.
+//! engine with Proton compared beside it, or Proton from Atom's Cedar
+//! rules. PostgreSQL only, as Proton apps are.
 
-use atom::authz::neutron::{decisions, set_decisions};
+use atom::authz::proton::{decisions, set_decisions};
 use atom::config::Decisions;
 use atom::db::{Database, DatabaseKind};
 use atom::models::policy::AuthzRequest;
@@ -49,7 +49,7 @@ async fn may(pool: &Database, who: Uuid, action: &str, tenant: Uuid) -> bool {
 
 #[tokio::test]
 #[ignore]
-async fn neutron_decides_on_tenants_when_asked_to() {
+async fn proton_decides_on_tenants_when_asked_to() {
     let pool = crate::common::pool().await;
     if pool.kind() != DatabaseKind::Postgres {
         return;
@@ -103,8 +103,8 @@ async fn neutron_decides_on_tenants_when_asked_to() {
     let shadow = table(pool.clone()).await;
     set_decisions(Decisions::Atom);
     let atom = table(pool.clone()).await;
-    set_decisions(Decisions::Neutron);
-    let neutron = table(pool.clone()).await;
+    set_decisions(Decisions::Proton);
+    let proton = table(pool.clone()).await;
     set_decisions(Decisions::Shadow);
 
     assert_eq!(shadow, atom, "in shadow, Atom's engine still decides");
@@ -114,7 +114,7 @@ async fn neutron_decides_on_tenants_when_asked_to() {
             .expect("row")
             .2
     };
-    // Neutron, from Atom's rules: members read their tenant, its admins and
+    // Proton, from Atom's rules: members read their tenant, its admins and
     // Atom's platform admins manage it, an outsider reaches nothing.
     for (who, read, update) in [
         ("ada", true, true),
@@ -122,23 +122,23 @@ async fn neutron_decides_on_tenants_when_asked_to() {
         ("outsider", false, false),
         ("atom-admin", true, true),
     ] {
-        assert_eq!(got(&neutron, who, "read"), read, "{who} reads");
+        assert_eq!(got(&proton, who, "read"), read, "{who} reads");
         assert_eq!(
-            got(&neutron, who, "manage"),
+            got(&proton, who, "manage"),
             update,
-            "{who} manages, as Neutron's update"
+            "{who} manages, as Proton's update"
         );
-        // What Neutron is not asked stays with Atom's engine.
+        // What Proton is not asked stays with Atom's engine.
         for action in ["update", "delete"] {
             assert_eq!(
-                got(&neutron, who, action),
+                got(&proton, who, action),
                 got(&atom, who, action),
                 "{who} {action}s as Atom says"
             );
         }
     }
     // And on what both decide, the two engines agree.
-    assert_eq!(atom, neutron, "Atom's engine and Neutron agree on tenants");
+    assert_eq!(atom, proton, "Atom's engine and Proton agree on tenants");
 }
 
 async fn caller_in(pool: &Database, kind: &str, tenant: Uuid) -> Uuid {
@@ -157,7 +157,7 @@ async fn caller_in(pool: &Database, kind: &str, tenant: Uuid) -> Uuid {
     id
 }
 
-/// The answers to every question Atom now also asks Neutron, for each caller.
+/// The answers to every question Atom now also asks Proton, for each caller.
 async fn answers(
     pool: &Database,
     callers: &[(&'static str, Uuid)],
@@ -165,7 +165,7 @@ async fn answers(
     targets: &[(&'static str, Uuid)],
 ) -> Vec<(&'static str, String, bool)> {
     use atom::auth::{has_capability_in_scope, AuthContext, Scope};
-    use atom::authz::neutron::{gate, require, Check};
+    use atom::authz::proton::{gate, require, Check};
     let mut out = Vec::new();
     for (name, who) in callers {
         let auth = AuthContext {
@@ -175,7 +175,7 @@ async fn answers(
         for (target, id) in targets {
             for action in ["read", "manage"] {
                 // Atom's API lets a caller read itself before asking its
-                // engine, which says no; Neutron's rules say yes. Same answer.
+                // engine, which says no; Proton's rules say yes. Same answer.
                 if who == id && action == "read" {
                     continue;
                 }
@@ -206,7 +206,7 @@ async fn answers(
                     .fetch_one(pool.as_postgres())
                     .await
                     .expect("kind");
-                let model = atom::authz::neutron::caller_model(&kind).expect("caller model");
+                let model = atom::authz::proton::caller_model(&kind).expect("caller model");
                 let check = Check {
                     kind: "credential",
                     subject: *who,
@@ -237,7 +237,7 @@ async fn answers(
 
 #[tokio::test]
 #[ignore]
-async fn neutron_decides_on_callers_members_and_credentials() {
+async fn proton_decides_on_callers_members_and_credentials() {
     let pool = crate::common::pool().await;
     if pool.kind() != DatabaseKind::Postgres {
         return;
@@ -303,17 +303,17 @@ async fn neutron_decides_on_callers_members_and_credentials() {
 
     set_decisions(Decisions::Atom);
     let atom = answers(&pool, &callers, tenant, &targets).await;
-    set_decisions(Decisions::Neutron);
-    let neutron = answers(&pool, &callers, tenant, &targets).await;
+    set_decisions(Decisions::Proton);
+    let proton = answers(&pool, &callers, tenant, &targets).await;
     set_decisions(Decisions::Shadow);
     let shadow = answers(&pool, &callers, tenant, &targets).await;
 
     assert_eq!(shadow, atom, "in shadow, Atom's engine still decides");
     let differ: Vec<_> = atom
         .iter()
-        .zip(&neutron)
+        .zip(&proton)
         .filter(|(a, n)| a.2 != n.2)
-        .map(|(a, n)| format!("{} {}: atom {}, neutron {}", a.0, a.1, a.2, n.2))
+        .map(|(a, n)| format!("{} {}: atom {}, proton {}", a.0, a.1, a.2, n.2))
         .collect();
     assert!(
         differ.is_empty(),
@@ -322,7 +322,7 @@ async fn neutron_decides_on_callers_members_and_credentials() {
     );
 
     // Seeing a tenant's people is a role of its own, `directory`, which only
-    // the app's rules know: given it, Bob reads Ada when Neutron decides.
+    // the app's rules know: given it, Bob reads Ada when Proton decides.
     query("UPDATE tenant_memberships SET roles = ARRAY['member', 'directory'] WHERE tenant_id = $1 AND principal_id = $2", "")
         .bind(tenant)
         .bind(bob)
@@ -353,7 +353,7 @@ async fn neutron_decides_on_callers_members_and_credentials() {
             allowed
         }
     };
-    assert!(reads_ada(Decisions::Neutron).await);
+    assert!(reads_ada(Decisions::Proton).await);
     assert!(
         !reads_ada(Decisions::Atom).await,
         "Atom's engine has no such role"

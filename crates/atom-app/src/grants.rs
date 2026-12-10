@@ -4,9 +4,9 @@
 //!
 //! Who may manage access on a record is one rule: whoever may update it.
 //! Custom roles are managed on the tenant record. Every check is a plan
-//! Neutron compiles, so it is the rule the app's tests and proofs are about.
+//! Proton compiles, so it is the rule the app's tests and proofs are about.
 
-use neutron_core::schema::FieldType;
+use proton_core::schema::FieldType;
 use serde::Deserialize;
 use uuid::Uuid;
 

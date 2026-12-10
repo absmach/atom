@@ -68,8 +68,8 @@ pub(super) async fn record_login_attempt(
 }
 
 /// Spike (neutron-no-core): a caller is registered in `principals` and kept
-/// in its kind's table, which Atom's Neutron project generates; `entities` is
-/// a view over those. Neutron holds no free-form attributes, so they are not
+/// in its kind's table, which Atom's Proton project generates; `entities` is
+/// a view over those. Proton holds no free-form attributes, so they are not
 /// kept.
 pub(super) async fn insert_signup_entity(
     conn: &mut sqlx::PgConnection,
@@ -83,7 +83,7 @@ pub(super) async fn insert_signup_entity(
         EntityKind::Device => "device",
         other => {
             return Err(sqlx::Error::Protocol(format!(
-                "no Neutron model holds callers of kind {other:?} yet"
+                "no Proton model holds callers of kind {other:?} yet"
             )))
         }
     };

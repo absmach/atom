@@ -153,12 +153,12 @@ paths:
     post:
       tags: [Apps]
       operationId: appList
-      summary: List a model of the Neutron app, as the caller may read it
+      summary: List a model of the Proton app, as the caller may read it
       description: >
-        Takes Neutron's list query (`model`, `filters`, `sort`, `joins`,
+        Takes Proton's list query (`model`, `filters`, `sort`, `joins`,
         `limit`, `after`) and an optional `tenant_id` (the token's tenant when
         left out). Returns the records the caller may read, with the fields
-        they may not read as null. The SQL that runs is the plan Neutron
+        they may not read as null. The SQL that runs is the plan Proton
         compiles for the caller. A scoped access token reaches only the models
         and actions its ceiling names (`object_type` `app:<Model>`, a
         `platform` or `tenant` limit for every model, an `object` limit for
@@ -445,7 +445,7 @@ paths:
     get:
       tags: [Apps]
       operationId: appHolders
-      summary: Who may do an action on a record of the Neutron app
+      summary: Who may do an action on a record of the Proton app
       description: >
         The tenant's active members whose rules allow `action` on the record,
         by id, a page at a time (`limit`, default 100, at most 500; `next` is

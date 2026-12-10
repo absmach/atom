@@ -1,7 +1,7 @@
 //! Grants and custom roles on PostgreSQL.
 
-use neutron_core::policy::Action;
-use neutron_core::schema::{GRANT, GRANT_ROLE, GRANT_ROLE_TEMPLATE};
+use proton_core::policy::Action;
+use proton_core::schema::{GRANT, GRANT_ROLE, GRANT_ROLE_TEMPLATE};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -21,13 +21,13 @@ impl App {
     ) -> Result<bool, ListError> {
         let caller: crate::Who = caller.into();
         let ctx = crate::postgres::context(pool, self.schema(), caller, tenant).await?;
-        let plan = neutron_core::contract::check_plan(
+        let plan = proton_core::contract::check_plan(
             self.schema(),
             model,
-            &neutron_core::list::Value::Text(id.to_string()),
+            &proton_core::list::Value::Text(id.to_string()),
             action,
             &ctx,
-            neutron_core::sql::Dialect::Postgres,
+            proton_core::sql::Dialect::Postgres,
         )
         .map_err(ListError::Plan)?;
         Ok(!crate::postgres::run(pool, &plan).await?.is_empty())
@@ -179,7 +179,7 @@ impl App {
             .models
             .values()
             .find(|m| m.membership)
-            .map(|m| neutron_core::sql::ident(&m.table))
+            .map(|m| proton_core::sql::ident(&m.table))
             .ok_or_else(|| GrantError::Invalid("the app has no memberships".into()))?;
         let sets: Vec<Vec<String>> = sqlx::query_scalar(&format!(
             "SELECT DISTINCT roles FROM {memberships} WHERE tenant_id = $1 AND status = 'active'"
@@ -193,8 +193,8 @@ impl App {
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
-        let text = |u: Uuid| neutron_core::list::Value::Text(u.to_string());
-        let plan = neutron_core::contract::holders_plan(
+        let text = |u: Uuid| proton_core::list::Value::Text(u.to_string());
+        let plan = proton_core::contract::holders_plan(
             self.schema(),
             &r.model,
             &text(r.id),
@@ -206,7 +206,7 @@ impl App {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs() as i64),
-            neutron_core::sql::Dialect::Postgres,
+            proton_core::sql::Dialect::Postgres,
         )
         .map_err(ListError::Plan)?;
         let rows = crate::postgres::run(pool, &plan).await?;

@@ -42,7 +42,7 @@ pub fn pool_config() -> DbPoolConfig {
 }
 
 /// Connects to the test database and applies Atom's own migrations. Atom's
-/// tables reference the ones its Neutron app creates first, so tests migrate
+/// tables reference the ones its Proton app creates first, so tests migrate
 /// through `atom_app::testing::database` instead.
 pub async fn database() -> Database {
     let db = connect().await;

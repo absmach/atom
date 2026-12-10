@@ -123,20 +123,20 @@ pub struct Config {
     pub pki_platform_intermediate_key_path: Option<String>,
     pub cache: CacheConfig,
     pub broker_auth: BrokerAuthConfig,
-    /// Who decides on Atom's own objects while Atom moves onto Neutron.
+    /// Who decides on Atom's own objects while Atom moves onto Proton.
     pub decisions: Decisions,
 }
 
 /// Who decides on Atom's own objects, tenants, callers, memberships and
 /// credentials (`ATOM_DECISIONS`): Atom's engine alone; Atom's engine with
-/// Neutron asked too and any disagreement logged and counted (`shadow`, the
-/// default); or Neutron, from the app's Cedar rules.
+/// Proton asked too and any disagreement logged and counted (`shadow`, the
+/// default); or Proton, from the app's Cedar rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Decisions {
     Atom,
     #[default]
     Shadow,
-    Neutron,
+    Proton,
 }
 
 impl Decisions {
@@ -144,9 +144,9 @@ impl Decisions {
         match value.trim().to_ascii_lowercase().as_str() {
             "atom" => Ok(Self::Atom),
             "" | "shadow" => Ok(Self::Shadow),
-            "neutron" => Ok(Self::Neutron),
+            "proton" => Ok(Self::Proton),
             other => {
-                anyhow::bail!("ATOM_DECISIONS must be atom, shadow, or neutron, got {other}")
+                anyhow::bail!("ATOM_DECISIONS must be atom, shadow, or proton, got {other}")
             }
         }
     }

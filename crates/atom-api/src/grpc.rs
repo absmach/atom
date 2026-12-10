@@ -726,7 +726,7 @@ where
             anyhow::bail!("ATOM_BROKER_TOPIC_MODEL needs PostgreSQL");
         }
         atom_app::atom_project()
-            .map_err(|e| anyhow::anyhow!("Atom's Neutron project: {e}"))?
+            .map_err(|e| anyhow::anyhow!("Atom's Proton project: {e}"))?
             .check_topic_model(&model.model, model.field.as_deref())
             .map_err(|e| anyhow::anyhow!("ATOM_BROKER_TOPIC_MODEL: {e}"))?;
     }

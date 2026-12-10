@@ -1,4 +1,4 @@
-//! Installing Atom's Neutron project on PostgreSQL.
+//! Installing Atom's Proton project on PostgreSQL.
 
 /// Apply the migrations not applied yet, in order, each in a transaction with
 /// its row in `app_migrations`. Returns the names applied.
@@ -35,7 +35,7 @@ use sqlx::PgPool;
 
 /// What Atom reads callers through until every reader moves to the kind
 /// tables: `entities`, as a view over `principals`. Each column is the
-/// caller's own, from its kind's table; what Neutron does not hold
+/// caller's own, from its kind's table; what Proton does not hold
 /// (attributes, profiles) has its default. It selects from `principals` alone,
 /// so `FOR UPDATE` on it locks the caller's registry row.
 fn entities_view(kinds: &[KindTable<'_>]) -> String {
@@ -90,7 +90,7 @@ pub(crate) struct KindTable<'a> {
 /// `entities` keeps working: an insert registers the caller in `principals`
 /// and adds it to its kind's table; an update changes its kind's table; a
 /// delete removes it from `principals`, which deletes it everywhere. What
-/// Neutron does not hold (attributes, profiles) is not kept.
+/// Proton does not hold (attributes, profiles) is not kept.
 fn entities_writes(kinds: &[KindTable<'_>]) -> String {
     let mut insert = String::new();
     let mut update = String::new();
@@ -119,7 +119,7 @@ fn entities_writes(kinds: &[KindTable<'_>]) -> String {
             "DROP TRIGGER IF EXISTS principal_gone ON \"{table}\";\nCREATE TRIGGER principal_gone AFTER DELETE ON \"{table}\" FOR EACH ROW EXECUTE FUNCTION principal_gone();\n",
             table = k.table,
         ));
-        // Every write of a caller counts, through this view or Neutron's plans.
+        // Every write of a caller counts, through this view or Proton's plans.
         purge.push_str(&format!(
             "DROP TRIGGER IF EXISTS caller_revision ON \"{table}\";\nCREATE TRIGGER caller_revision BEFORE UPDATE ON \"{table}\" FOR EACH ROW EXECUTE FUNCTION caller_revision();\n",
             table = k.table,
@@ -293,10 +293,10 @@ async fn limits(
 /// The caller's access context in `tenant`: kind, membership, roles, now.
 pub(crate) async fn context(
     pool: &PgPool,
-    schema: &neutron_core::schema::Schema,
+    schema: &proton_core::schema::Schema,
     who: crate::Who,
     tenant: Option<uuid::Uuid>,
-) -> Result<neutron_core::contract::AccessContext, crate::ListError> {
+) -> Result<proton_core::contract::AccessContext, crate::ListError> {
     let caller = who.caller;
     // Only the platform roles the rules name matter.
     let named: Vec<String> = schema.platform_roles().into_iter().collect();
@@ -313,12 +313,12 @@ pub(crate) async fn context(
         }
         None => (None, Vec::new()),
     };
-    Ok(neutron_core::contract::AccessContext {
-        caller: neutron_core::contract::Caller {
+    Ok(proton_core::contract::AccessContext {
+        caller: proton_core::contract::Caller {
             kind,
-            id: neutron_core::list::Value::Text(caller.to_string()),
+            id: proton_core::list::Value::Text(caller.to_string()),
         },
-        tenant: tenant.map(|t| neutron_core::list::Value::Text(t.to_string())),
+        tenant: tenant.map(|t| proton_core::list::Value::Text(t.to_string())),
         member,
         roles: roles.into_iter().collect(),
         scopes,
@@ -334,11 +334,11 @@ pub(crate) async fn context(
 /// A plan's SQL with its values bound by their types: a NULL as its column's
 /// type, so an `INSERT ... SELECT` takes it.
 fn bound(
-    plan: &neutron_core::contract::Plan,
+    plan: &proton_core::contract::Plan,
 ) -> Result<sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>, crate::ListError> {
-    use neutron_core::contract::ColumnType;
-    use neutron_core::list::Value;
-    use neutron_core::schema::Scalar;
+    use proton_core::contract::ColumnType;
+    use proton_core::list::Value;
+    use proton_core::schema::Scalar;
 
     let uuid =
         |s: &String| uuid::Uuid::parse_str(s).map_err(|_| crate::ListError::NotAnId(s.clone()));
@@ -397,7 +397,7 @@ fn bound(
 /// Run a write plan; the ids it returns (one when it wrote).
 pub(crate) async fn run_returning_id(
     pool: &PgPool,
-    plan: &neutron_core::contract::Plan,
+    plan: &proton_core::contract::Plan,
 ) -> Result<Vec<uuid::Uuid>, crate::ListError> {
     use sqlx::Row;
     let rows = bound(plan)?.fetch_all(pool).await?;
@@ -411,10 +411,10 @@ pub(crate) async fn run_returning_id(
 /// JSON object keyed by the plan's column names.
 pub(crate) async fn run(
     pool: &PgPool,
-    plan: &neutron_core::contract::Plan,
+    plan: &proton_core::contract::Plan,
 ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, crate::ListError> {
-    use neutron_core::contract::ColumnType;
-    use neutron_core::schema::Scalar;
+    use proton_core::contract::ColumnType;
+    use proton_core::schema::Scalar;
     use serde_json::Value as J;
     use sqlx::Row;
 

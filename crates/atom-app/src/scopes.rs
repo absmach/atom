@@ -1,4 +1,4 @@
-//! What a scoped access token allows on the app's models, as Neutron's
+//! What a scoped access token allows on the app's models, as Proton's
 //! scopes. A token names app models in its ceiling as `object_type`
 //! `app:<Model>` (object kind `app`); `platform` and `tenant` limits cover
 //! every model, and an `object_kind` limit of `app` too; an `object` limit
@@ -6,9 +6,9 @@
 //! or an action a model does not have, allows nothing here: a scoped token
 //! fails closed.
 
-use neutron_core::contract::{Scope, ScopedRecord};
-use neutron_core::policy::Action;
-use neutron_core::schema::Schema;
+use proton_core::contract::{Scope, ScopedRecord};
+use proton_core::policy::Action;
+use proton_core::schema::Schema;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -48,13 +48,13 @@ pub(crate) fn records(limits: &[Limit]) -> Vec<ScopedRecord> {
         .filter_map(|l| {
             Some(ScopedRecord {
                 action: action(&l.action)?,
-                id: neutron_core::list::Value::Text(l.object?.to_string()),
+                id: proton_core::list::Value::Text(l.object?.to_string()),
             })
         })
         .collect()
 }
 
-/// Atom's name for an action, as Neutron's: Atom changes a record by `write`.
+/// Atom's name for an action, as Proton's: Atom changes a record by `write`.
 fn action(name: &str) -> Option<Action> {
     match name {
         "write" => Some(Action::Update),

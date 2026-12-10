@@ -63,7 +63,7 @@ async fn app_command(args: &[String]) -> anyhow::Result<()> {
     }
     atom_app::migrate(&db).await?;
     let app =
-        atom_app::atom_project().map_err(|e| anyhow::anyhow!("Atom's Neutron project: {e}"))?;
+        atom_app::atom_project().map_err(|e| anyhow::anyhow!("Atom's Proton project: {e}"))?;
     match command.as_str() {
         "move" => {
             for line in atom::app_move::run(db.as_postgres(), app, &mapping).await? {

@@ -31,8 +31,8 @@ use std::collections::BTreeMap;
 
 use anyhow::{bail, Context};
 use atom_app::App;
-use neutron_core::schema::{FieldType, Scope};
-use neutron_core::sql::ident;
+use proton_core::schema::{FieldType, Scope};
+use proton_core::sql::ident;
 use serde::Deserialize;
 use sqlx::PgPool;
 

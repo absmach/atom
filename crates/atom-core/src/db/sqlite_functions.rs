@@ -490,7 +490,7 @@ fn f_repeat(args: &[Arg<'_>]) -> Result<Ret, String> {
 }
 
 /// `regexp(pattern, text)`, which `text REGEXP pattern` calls: the tables
-/// Neutron generates check `@pattern` fields with it. NULL text matches, as a
+/// Proton generates check `@pattern` fields with it. NULL text matches, as a
 /// CHECK on NULL does.
 fn f_regexp(args: &[Arg<'_>]) -> Result<Ret, String> {
     match (args[0], args[1]) {
