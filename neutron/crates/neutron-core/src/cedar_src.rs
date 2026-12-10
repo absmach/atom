@@ -327,6 +327,15 @@ pub(crate) fn schema_table(file: &str, text: &str, builtins: &[&str]) -> Result<
                 models.insert(name.clone(), Value::Table(body));
             }
         }
+        // Actions on a built-in the file does not declare (`manage_credentials`
+        // on Atom's `Human`) extend it.
+        for (name, actions) in std::mem::take(&mut custom) {
+            if builtins.contains(&name.as_str()) {
+                let mut body = Table::new();
+                body.insert("actions".into(), Value::Array(actions));
+                extends.insert(name, Value::Table(body));
+            }
+        }
         if !roles.is_empty() {
             out.insert("roles".into(), Value::Array(roles));
         }
