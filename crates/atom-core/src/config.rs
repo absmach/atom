@@ -123,33 +123,6 @@ pub struct Config {
     pub pki_platform_intermediate_key_path: Option<String>,
     pub cache: CacheConfig,
     pub broker_auth: BrokerAuthConfig,
-    /// Who decides on Atom's own objects while Atom moves onto Proton.
-    pub decisions: Decisions,
-}
-
-/// Who decides on Atom's own objects, tenants, callers, memberships and
-/// credentials (`ATOM_DECISIONS`): Atom's engine alone; Atom's engine with
-/// Proton asked too and any disagreement logged and counted (`shadow`); or
-/// Proton, from the app's Cedar rules (the default).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Decisions {
-    Atom,
-    Shadow,
-    #[default]
-    Proton,
-}
-
-impl Decisions {
-    pub fn from_env_value(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "atom" => Ok(Self::Atom),
-            "shadow" => Ok(Self::Shadow),
-            "" | "proton" => Ok(Self::Proton),
-            other => {
-                anyhow::bail!("ATOM_DECISIONS must be atom, shadow, or proton, got {other}")
-            }
-        }
-    }
 }
 
 /// How a topic segment addresses an object.
@@ -1276,9 +1249,6 @@ impl Config {
                 "ATOM_PKI_PLATFORM_INTERMEDIATE_KEY_PATH",
             ),
             cache: cache_from_env()?,
-            decisions: Decisions::from_env_value(
-                &std::env::var("ATOM_DECISIONS").unwrap_or_default(),
-            )?,
             broker_auth,
             public_base_url,
         })
@@ -1358,7 +1328,6 @@ impl Config {
             pki_platform_intermediate_key_path: None,
             cache: CacheConfig::default(),
             broker_auth: BrokerAuthConfig::default(),
-            decisions: Decisions::default(),
         }
     }
 }

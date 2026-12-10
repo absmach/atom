@@ -123,20 +123,3 @@ pub async fn make_tenant_member(pool: &Database, subject: uuid::Uuid, tenant: uu
     .await
     .expect("make a tenant member");
 }
-
-/// Atom's engine decides, rather than Proton, while the guard lives. For the
-/// tests of the engine's own behaviour (runtime roles, groups, deny
-/// policies, per-record policies), which go when the engine does.
-#[must_use]
-pub struct EngineDecides;
-
-pub fn engine_decides() -> EngineDecides {
-    atom::authz::proton::set_decisions(atom::config::Decisions::Atom);
-    EngineDecides
-}
-
-impl Drop for EngineDecides {
-    fn drop(&mut self) {
-        atom::authz::proton::set_decisions(atom::config::Decisions::Proton);
-    }
-}

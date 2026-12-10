@@ -106,38 +106,6 @@ pub(super) async fn tenant_is_active(
     Ok(active.unwrap_or(false))
 }
 
-pub(super) async fn action_id_by_name(
-    pool: &sqlx::SqlitePool,
-    name: &str,
-) -> Result<Option<Uuid>, AppError> {
-    sqlx::query_scalar("SELECT id FROM actions WHERE name = $1")
-        .bind(name)
-        .fetch_optional(pool)
-        .await
-        .map_err(db_err)
-}
-
-pub(super) async fn action_ids_by_name(
-    pool: &sqlx::SqlitePool,
-    names: &[&str],
-) -> Result<std::collections::HashMap<String, Uuid>, AppError> {
-    let owned: Vec<String> = names.iter().map(|name| name.to_string()).collect();
-    let rows =
-        sqlx::query("SELECT name, id FROM actions WHERE name IN (SELECT value FROM json_each($1))")
-            .bind(serde_json::json!(owned).to_string())
-            .fetch_all(pool)
-            .await
-            .map_err(db_err)?;
-    rows.into_iter()
-        .map(|row| {
-            Ok((
-                row.try_get::<String, _>("name").map_err(db_err)?,
-                row.try_get::<Uuid, _>("id").map_err(db_err)?,
-            ))
-        })
-        .collect()
-}
-
 pub(super) async fn upgrade_verifier(
     pool: &sqlx::SqlitePool,
     cred_id: Uuid,

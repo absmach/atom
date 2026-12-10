@@ -111,7 +111,6 @@ impl EntityQuery {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await
@@ -412,7 +411,6 @@ impl EntityMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await?;
@@ -469,7 +467,6 @@ impl EntityMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await?;

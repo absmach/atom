@@ -326,7 +326,7 @@ async fn require_on_file(
     action: &'static str,
     file: &FileObject,
 ) -> Result<(), AppError> {
-    crate::authz::proton::require_app(
+    crate::authz::proton::require(
         state.pool(),
         auth,
         crate::authz::proton::Check {

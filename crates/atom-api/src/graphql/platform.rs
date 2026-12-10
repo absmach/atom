@@ -59,7 +59,7 @@ impl PlatformQuery {
             .transpose()?;
         // A caller sees its own; seeing anyone's is reading the platform.
         if principal != Some(auth.entity_id) {
-            proton::require_app(state.pool(), &auth, Check::platform(&auth, "read_platform"))
+            proton::require(state.pool(), &auth, Check::platform(&auth, "read_platform"))
                 .await
                 .map_err(gql_error)?;
         }
@@ -106,7 +106,7 @@ async fn change(ctx: &Context<'_>, principal_id: ID, role: String, grant: bool) 
             "a platform role is lowercase letters, digits, `_` and `-`, starting with a letter",
         )));
     }
-    proton::require_app(
+    proton::require(
         state.pool(),
         &auth,
         Check::platform(&auth, "manage_platform"),

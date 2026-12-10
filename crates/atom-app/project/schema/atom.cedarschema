@@ -16,8 +16,7 @@ entity Tenant {
 };
 
 // Who manages a tenant's members and invitations, and who manages a caller's
-// credentials (passwords, access tokens, shared keys): Atom asks these when it
-// decides through Proton (ATOM_DECISIONS).
+// credentials (passwords, access tokens, shared keys).
 action "manage_members" appliesTo {
   principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
   resource: [Tenant],

@@ -79,7 +79,6 @@ impl TenantQuery {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await
@@ -131,11 +130,6 @@ impl TenantQuery {
         proton::require(
             state.pool(),
             &auth,
-            &[
-                ("manage", Scope::Tenant(tenant_id)),
-                ("role.manage", Scope::Tenant(tenant_id)),
-                ("policy.manage", Scope::Tenant(tenant_id)),
-            ],
             proton::Check::members(&auth, tenant_id),
         )
         .await
@@ -178,11 +172,6 @@ impl TenantQuery {
         proton::require(
             state.pool(),
             &auth,
-            &[
-                ("manage", Scope::Tenant(tenant_id)),
-                ("role.manage", Scope::Tenant(tenant_id)),
-                ("policy.manage", Scope::Tenant(tenant_id)),
-            ],
             proton::Check::members(&auth, tenant_id),
         )
         .await
@@ -217,10 +206,6 @@ impl TenantQuery {
         proton::require(
             app_state.pool(),
             &auth,
-            &[
-                ("manage", Scope::Tenant(tenant_id)),
-                ("policy.manage", Scope::Tenant(tenant_id)),
-            ],
             proton::Check::members(&auth, tenant_id),
         )
         .await
@@ -320,7 +305,6 @@ impl TenantMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform), ("create", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "create_tenant"),
             )
             .await?;
@@ -444,7 +428,6 @@ impl TenantMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await?;
@@ -543,7 +526,6 @@ impl TenantMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await?;
@@ -657,7 +639,6 @@ impl TenantMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await?;
@@ -709,10 +690,6 @@ impl TenantMutation {
         proton::require(
             state.pool(),
             &auth,
-            &[
-                ("manage", Scope::Tenant(tenant_id)),
-                ("policy.manage", Scope::Tenant(tenant_id)),
-            ],
             proton::Check::members(&auth, tenant_id),
         )
         .await
@@ -810,7 +787,6 @@ impl TenantMutation {
         proton::require(
             state.pool(),
             &auth,
-            &[("policy.manage", Scope::Tenant(tenant_id))],
             proton::Check::members(&auth, tenant_id),
         )
         .await
@@ -839,7 +815,6 @@ impl TenantMutation {
             proton::require(
                 state.pool(),
                 &auth,
-                &[("policy.manage", Scope::Tenant(tenant_id))],
                 proton::Check::members(&auth, tenant_id),
             )
             .await?;
@@ -897,7 +872,6 @@ impl TenantMutation {
             proton::require(
                 state.pool(),
                 &auth,
-                &[("policy.manage", Scope::Tenant(tenant_id))],
                 proton::Check::members(&auth, tenant_id),
             )
             .await?;
@@ -951,7 +925,6 @@ async fn change_tenant_status(ctx: &Context<'_>, id: ID, status: TenantStatus) -
         crate::authz::proton::require(
             state.pool(),
             &auth,
-            &[("manage", Scope::Platform)],
             crate::authz::proton::Check::platform(&auth, "manage_platform"),
         )
         .await?;

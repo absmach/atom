@@ -369,7 +369,7 @@ pub(crate) async fn require_credential_management(
                 tenant: target.tenant_id,
                 action: "manage_credentials",
             };
-            crate::authz::proton::gate(state.pool(), auth, check, atom)
+            crate::authz::proton::allowed(state.pool(), auth, check)
                 .await
                 .map_err(gql_error)?
         }

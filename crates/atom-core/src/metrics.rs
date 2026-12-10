@@ -36,10 +36,6 @@ pub struct AuthorityMetricRow {
 
 /// Histogram (seconds) of PDP decision latency, labelled by `result`.
 pub const DECISION_DURATION: &str = "atom_authz_decision_duration_seconds";
-/// Counter of decisions both Atom's engine and Proton made on one object,
-/// labelled by `kind` (the object kind, e.g. `tenant`) and `outcome`
-/// (`agree`, `atom_only`: only Atom allowed, `proton_only`: only Proton).
-pub const ENGINE_COMPARISONS: &str = "atom_authz_engine_comparisons_total";
 /// Counter of calls to deprecated API fields, labelled by `api`
 /// (`Query.resources`): what still uses them before they are removed.
 pub const DEPRECATED_API_CALLS: &str = "atom_deprecated_api_calls_total";
@@ -147,10 +143,6 @@ mod backend {
     pub fn record_decision(elapsed: Duration, allowed: bool) {
         let result = if allowed { "allow" } else { "deny" };
         metrics::histogram!(DECISION_DURATION, "result" => result).record(elapsed.as_secs_f64());
-    }
-
-    pub fn record_engine_comparison(kind: &'static str, outcome: &'static str) {
-        metrics::counter!(ENGINE_COMPARISONS, "kind" => kind, "outcome" => outcome).increment(1);
     }
 
     pub fn record_deprecated_call(api: String) {
@@ -351,7 +343,6 @@ mod backend {
     #[inline]
     pub fn record_decision(_elapsed: Duration, _allowed: bool) {}
     #[inline]
-    pub fn record_engine_comparison(_kind: &'static str, _outcome: &'static str) {}
     #[inline]
     pub fn record_deprecated_call(_api: String) {}
     #[inline]
@@ -412,9 +403,9 @@ mod backend {
 pub use backend::{
     enabled, init, record_audit_db_suppressed, record_audit_failure, record_cache_invalidation,
     record_cache_lookup, record_cache_populate, record_callout, record_decision,
-    record_deprecated_call, record_engine_comparison, record_outbox_exhausted,
-    record_outbox_publish_failure, record_pki_crl, record_pki_enrollment,
-    record_pki_enrollment_connection_rejection, record_pki_enrollment_peer_rejection,
-    record_pki_fleet_snapshot, record_pki_key_provider_operation, record_pki_lifecycle_operation,
-    record_rate_limit_rejection, render,
+    record_deprecated_call, record_outbox_exhausted, record_outbox_publish_failure, record_pki_crl,
+    record_pki_enrollment, record_pki_enrollment_connection_rejection,
+    record_pki_enrollment_peer_rejection, record_pki_fleet_snapshot,
+    record_pki_key_provider_operation, record_pki_lifecycle_operation, record_rate_limit_rejection,
+    render,
 };

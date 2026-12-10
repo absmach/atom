@@ -1109,7 +1109,7 @@ fn deployment_environment_surface_matches_v1_contract() {
     );
     assert_eq!(
         artifact_names.len(),
-        192,
+        191,
         "review any deployment API addition"
     );
 
@@ -1605,16 +1605,17 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
         for name in names {
             let resolver = function_section(source, name);
             assert!(resolver.contains("require_auth(ctx)?"));
-            assert!(resolver.contains("\"manage\", Scope::Platform"));
+            assert!(resolver.contains("Check::platform(&auth, \"manage_platform\")"));
         }
     }
 
     let operations = include_str!("../../atom-api/src/graphql/operations.rs");
-    assert!(function_section(operations, "system_status").contains("\"manage\", Scope::Platform"));
-    assert!(function_section(operations, "signing_keys").contains("\"read\", Scope::Platform"));
-    assert!(
-        function_section(operations, "rotate_signing_keys").contains("\"rotate\", Scope::Platform")
-    );
+    assert!(function_section(operations, "system_status")
+        .contains("Check::platform(&auth, \"manage_platform\")"));
+    assert!(function_section(operations, "signing_keys")
+        .contains("Check::platform(&auth, \"read_platform\")"));
+    assert!(function_section(operations, "rotate_signing_keys")
+        .contains("Check::platform(&auth, \"rotate_keys\")"));
 
     let access = include_str!("../../atom-domain/src/authz/access.rs");
     assert!(access.contains("if auth.entity_id == subject_id"));

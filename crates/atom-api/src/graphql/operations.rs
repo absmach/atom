@@ -1,9 +1,7 @@
 use async_graphql::{Context, Enum, Object, Result, SimpleObject};
 
 use crate::{
-    audit,
-    auth::Scope,
-    health,
+    audit, health,
     keys::{self, SigningKeyStorageMode},
     models::enums::AuditOutcome,
     state::AppState,
@@ -127,7 +125,6 @@ impl OperationsQuery {
         crate::authz::proton::require(
             state.pool(),
             &auth,
-            &[("manage", Scope::Platform)],
             crate::authz::proton::Check::platform(&auth, "manage_platform"),
         )
         .await
@@ -142,7 +139,6 @@ impl OperationsQuery {
         crate::authz::proton::require(
             state.pool(),
             &auth,
-            &[("read", Scope::Platform)],
             crate::authz::proton::Check::platform(&auth, "read_platform"),
         )
         .await
@@ -162,7 +158,6 @@ impl OperationsMutation {
         crate::authz::proton::require(
             state.pool(),
             &auth,
-            &[("rotate", Scope::Platform)],
             crate::authz::proton::Check::platform(&auth, "rotate_keys"),
         )
         .await

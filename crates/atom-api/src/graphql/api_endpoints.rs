@@ -3,7 +3,6 @@ use serde_json::json;
 
 use crate::{
     api_endpoints::repo as api_endpoint_repo,
-    auth::Scope,
     authz::repo as authz_repo,
     models::api_endpoint::{
         CreateApiEndpoint, ListApiEndpointExecutions, ListApiEndpoints, UpdateApiEndpoint,
@@ -119,7 +118,6 @@ impl ApiEndpointMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await?;
@@ -182,7 +180,6 @@ impl ApiEndpointMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await?;
@@ -239,7 +236,6 @@ impl ApiEndpointMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await?;
@@ -279,7 +275,6 @@ impl ApiEndpointMutation {
             crate::authz::proton::require(
                 state.pool(),
                 &auth,
-                &[("manage", Scope::Platform)],
                 crate::authz::proton::Check::platform(&auth, "manage_platform"),
             )
             .await?;

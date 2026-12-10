@@ -1,9 +1,6 @@
-//! Who decides on a tenant (`ATOM_DECISIONS`): Atom's engine, Atom's
-//! engine with Proton compared beside it, or Proton from Atom's Cedar
-//! rules. On PostgreSQL and SQLite.
+//! Proton decides on tenants, callers, members and credentials from Atom's
+//! Cedar rules. On PostgreSQL and SQLite.
 
-use atom::authz::proton::{decisions, set_decisions};
-use atom::config::Decisions;
 use atom::db::Database;
 use atom::models::policy::AuthzRequest;
 use atom::models::tenant::CreateTenant;
@@ -49,7 +46,7 @@ async fn may(pool: &Database, who: Uuid, action: &str, tenant: Uuid) -> bool {
 
 #[tokio::test]
 #[ignore]
-async fn proton_decides_on_tenants_when_asked_to() {
+async fn proton_decides_on_tenants() {
     let pool = crate::common::pool().await;
     let ada = person(&pool).await;
     let tenant = create_tenant(
@@ -85,7 +82,7 @@ async fn proton_decides_on_tenants_when_asked_to() {
         ("outsider", outsider),
         ("atom-admin", admin),
     ];
-    let actions = ["read", "manage", "update", "delete"];
+    let actions = ["read", "manage"];
     let table = |pool: Database| async move {
         let mut out = Vec::new();
         for (name, who) in callers {
@@ -96,15 +93,8 @@ async fn proton_decides_on_tenants_when_asked_to() {
         out
     };
 
-    assert_eq!(decisions(), Decisions::Proton, "proton by default");
-    set_decisions(Decisions::Shadow);
-    let shadow = table(pool.clone()).await;
-    set_decisions(Decisions::Atom);
-    let atom = table(pool.clone()).await;
-    set_decisions(Decisions::Proton);
     let proton = table(pool.clone()).await;
 
-    assert_eq!(shadow, atom, "in shadow, Atom's engine still decides");
     let got = |t: &[(&str, &str, bool)], who: &str, action: &str| {
         t.iter()
             .find(|(n, a, _)| *n == who && *a == action)
@@ -125,17 +115,7 @@ async fn proton_decides_on_tenants_when_asked_to() {
             update,
             "{who} manages, as Proton's update"
         );
-        // What Proton is not asked stays with Atom's engine.
-        for action in ["update", "delete"] {
-            assert_eq!(
-                got(&proton, who, action),
-                got(&atom, who, action),
-                "{who} {action}s as Atom says"
-            );
-        }
     }
-    // And on what both decide, the two engines agree.
-    assert_eq!(atom, proton, "Atom's engine and Proton agree on tenants");
 }
 
 async fn caller_in(pool: &Database, kind: &str, tenant: Uuid) -> Uuid {
@@ -161,8 +141,8 @@ async fn answers(
     tenant: Uuid,
     targets: &[(&'static str, Uuid)],
 ) -> Vec<(&'static str, String, bool)> {
-    use atom::auth::{has_capability_in_scope, AuthContext, Scope};
-    use atom::authz::proton::{gate, require, Check};
+    use atom::auth::AuthContext;
+    use atom::authz::proton::{allowed, require, Check};
     let mut out = Vec::new();
     for (name, who) in callers {
         let auth = AuthContext {
@@ -171,8 +151,6 @@ async fn answers(
         };
         for (target, id) in targets {
             for action in ["read", "manage"] {
-                // Atom's API lets a caller read itself before asking its
-                // engine, which says no; Proton's rules say yes. Same answer.
                 if who == id && action == "read" {
                     continue;
                 }
@@ -192,12 +170,6 @@ async fn answers(
             }
             // As credential management asks, for another caller's credentials.
             if who != id {
-                let atom = has_capability_in_scope(pool, &auth, "manage", Scope::Object(*id))
-                    .await
-                    .unwrap()
-                    || has_capability_in_scope(pool, &auth, "manage", Scope::Tenant(tenant))
-                        .await
-                        .unwrap();
                 let kind: String = crate::common::db::query_scalar(
                     "SELECT kind FROM entities WHERE id = $1",
                     "SELECT kind FROM entities WHERE id = $1",
@@ -215,25 +187,47 @@ async fn answers(
                     tenant: Some(tenant),
                     action: "manage_credentials",
                 };
-                let allowed = gate(pool, &auth, check, atom).await.unwrap();
+                let allowed = allowed(pool, &auth, check).await.unwrap();
                 out.push((*name, format!("credentials of {target}"), allowed));
             }
         }
-        let members = require(
-            pool,
-            &auth,
-            &[
-                ("manage", Scope::Tenant(tenant)),
-                ("policy.manage", Scope::Tenant(tenant)),
-            ],
-            Check::members(&auth, tenant),
-        )
-        .await
-        .is_ok();
+        let members = require(pool, &auth, Check::members(&auth, tenant))
+            .await
+            .is_ok();
         out.push((*name, "manage members".into(), members));
     }
     out
 }
+
+/// What callers may do to each other: the tenant's admin (Ada) and Atom's
+/// platform admin manage its callers and members; members (Bob, the agent)
+/// and an outsider are refused everything else.
+const EXPECTED_ALLOWED: &[&str] = &[
+    "ada read bob",
+    "ada manage bob",
+    "ada credentials of bob",
+    "ada read device",
+    "ada manage device",
+    "ada credentials of device",
+    "ada read agent",
+    "ada manage agent",
+    "ada credentials of agent",
+    "ada manage ada",
+    "ada manage members",
+    "atom-admin read bob",
+    "atom-admin manage bob",
+    "atom-admin credentials of bob",
+    "atom-admin read device",
+    "atom-admin manage device",
+    "atom-admin credentials of device",
+    "atom-admin read agent",
+    "atom-admin manage agent",
+    "atom-admin credentials of agent",
+    "atom-admin read ada",
+    "atom-admin manage ada",
+    "atom-admin credentials of ada",
+    "atom-admin manage members",
+];
 
 #[tokio::test]
 #[ignore]
@@ -301,26 +295,13 @@ async fn proton_decides_on_callers_members_and_credentials() {
         ada_target,
     ];
 
-    set_decisions(Decisions::Atom);
-    let atom = answers(&pool, &callers, tenant, &targets).await;
-    set_decisions(Decisions::Proton);
     let proton = answers(&pool, &callers, tenant, &targets).await;
-    set_decisions(Decisions::Shadow);
-    let shadow = answers(&pool, &callers, tenant, &targets).await;
-    set_decisions(Decisions::Proton);
-
-    assert_eq!(shadow, atom, "in shadow, Atom's engine still decides");
-    let differ: Vec<_> = atom
+    let allowed: Vec<String> = proton
         .iter()
-        .zip(&proton)
-        .filter(|(a, n)| a.2 != n.2)
-        .map(|(a, n)| format!("{} {}: atom {}, proton {}", a.0, a.1, a.2, n.2))
+        .filter(|(_, _, allowed)| *allowed)
+        .map(|(who, what, _)| format!("{who} {what}"))
         .collect();
-    assert!(
-        differ.is_empty(),
-        "the engines disagree:\n{}",
-        differ.join("\n")
-    );
+    assert_eq!(allowed, EXPECTED_ALLOWED, "everything else is refused");
 
     // Seeing a tenant's people is a role of its own, `directory`, which only
     // the app's rules know: given it, Bob reads Ada when Proton decides.
@@ -330,10 +311,9 @@ async fn proton_decides_on_callers_members_and_credentials() {
         .execute(&pool)
         .await
         .expect("bob looks people up");
-    let reads_ada = |mode| {
+    let reads_ada = || {
         let pool = pool.clone();
         async move {
-            set_decisions(mode);
             let req = AuthzRequest {
                 subject_id: bob,
                 action: "read".into(),
@@ -346,19 +326,13 @@ async fn proton_decides_on_callers_members_and_credentials() {
                 entity_id: bob,
                 ..Default::default()
             };
-            let allowed = atom::authz::engine::evaluate(&pool, &req, &auth)
+            atom::authz::engine::evaluate(&pool, &req, &auth)
                 .await
                 .expect("evaluate")
-                .allowed;
-            set_decisions(Decisions::Proton);
-            allowed
+                .allowed
         }
     };
-    assert!(reads_ada(Decisions::Proton).await);
-    assert!(
-        !reads_ada(Decisions::Atom).await,
-        "Atom's engine has no such role"
-    );
+    assert!(reads_ada().await);
 }
 
 async fn caller_in_tenantless(pool: &Database) -> Uuid {

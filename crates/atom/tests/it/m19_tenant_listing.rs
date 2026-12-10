@@ -278,42 +278,6 @@ async fn inactive_membership_statuses_do_not_list_tenant() {
     }
 }
 
-/// The membership-derived read grant participates in the same deny-overrides
-/// model as normal grants: an explicit tenant read deny must still hide the
-/// tenant from listing and deny tenant read.
-#[tokio::test]
-#[ignore]
-async fn explicit_tenant_read_deny_overrides_membership_visibility() {
-    // The engine's own behaviour: goes with the engine.
-    let _engine = crate::common::engine_decides();
-    let p = pool().await;
-    let target = make_tenant(&p).await;
-    let caller = make_human(&p, None).await;
-
-    add_membership(&p, target, caller, "active").await;
-    direct_block(
-        &p,
-        target,
-        caller,
-        "tenant",
-        None,
-        "deny",
-        read_id(&p).await,
-    )
-    .await;
-
-    assert!(
-        !visible_tenant_ids(&p, caller).await.contains(&target),
-        "an explicit read deny must hide a membership-visible tenant"
-    );
-    assert!(
-        !atom::authz::engine::allows_any(&p, &actx(caller), caller, "tenant", target, &["read"])
-            .await
-            .expect("tenant read check"),
-        "an explicit read deny must override membership tenant read"
-    );
-}
-
 /// A membership-derived grant must also disappear when the tenant lifecycle no
 /// longer permits reads.
 #[tokio::test]

@@ -3,7 +3,7 @@ use async_graphql::{Context, Object, Result, ID};
 use uuid::Uuid;
 
 use crate::{
-    auth::{AuthContext, Scope},
+    auth::AuthContext,
     authz::repo as authz_repo,
     error::AppError,
     models::access::{AuditQuery, ExpiringCredentialsQuery},
@@ -110,7 +110,6 @@ impl AdminQuery {
         crate::authz::proton::require(
             state.pool(),
             &auth,
-            &[("manage", Scope::Platform)],
             crate::authz::proton::Check::platform(&auth, "manage_platform"),
         )
         .await
@@ -140,17 +139,15 @@ async fn audit_tenant_filter(
     auth: &AuthContext,
     requested_tenant_id: Option<Uuid>,
 ) -> std::result::Result<Option<Vec<Uuid>>, AppError> {
-    if crate::authz::proton::allows(
+    if crate::authz::proton::allowed(
         pool,
         auth,
-        &[("read", Scope::Platform)],
         crate::authz::proton::Check::platform(auth, "read_platform"),
     )
     .await?
-        || crate::authz::proton::allows(
+        || crate::authz::proton::allowed(
             pool,
             auth,
-            &[("manage", Scope::Platform)],
             crate::authz::proton::Check::platform(auth, "manage_platform"),
         )
         .await?

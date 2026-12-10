@@ -727,7 +727,6 @@ pub async fn rotate_keys(
     crate::authz::proton::require(
         state.pool(),
         &auth,
-        &[("rotate", Scope::Platform)],
         crate::authz::proton::Check::platform(&auth, "rotate_keys"),
     )
     .await?;

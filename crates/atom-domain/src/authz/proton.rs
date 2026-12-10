@@ -1,43 +1,22 @@
-//! Proton decides on Atom's own objects ([`Decisions`]): deciding in
-//! `proton`, the default; asked beside Atom's engine and compared in
-//! `shadow`; not asked in `atom`.
+//! Proton decides on Atom's own objects.
 //!
 //! Atom's capability checks become checks in Atom's app ([`Check::of`]): on
 //! the platform's one record (`create_tenant`, `manage_platform`, ...), on a
 //! tenant (`read`, `update`, `manage_members`, ...), on a caller (`read`,
 //! `update`, `delete`, `manage_credentials`). Lifecycle stays Atom's: an
-//! inactive caller or tenant is allowed nothing. Objects the app has no model
-//! of yet (resources, groups, certificates, API endpoints), and actions the
-//! app declares no rule for, stay with Atom's engine.
-
-use std::sync::atomic::{AtomicU8, Ordering};
+//! inactive caller or tenant is allowed nothing. What the app has no model of,
+//! or no rule for, is refused.
 
 use uuid::Uuid;
 
 use crate::{
     auth::AuthContext,
-    config::Decisions,
     db::Database,
     error::AppError,
     models::policy::{AuthzRequest, AuthzResponse},
 };
 
-static MODE: AtomicU8 = AtomicU8::new(Decisions::Proton as u8);
-
-/// Set who decides on Atom's own objects, from `ATOM_DECISIONS`.
-pub fn set_decisions(mode: Decisions) {
-    MODE.store(mode as u8, Ordering::Relaxed);
-}
-
-pub fn decisions() -> Decisions {
-    match MODE.load(Ordering::Relaxed) {
-        m if m == Decisions::Atom as u8 => Decisions::Atom,
-        m if m == Decisions::Shadow as u8 => Decisions::Shadow,
-        _ => Decisions::Proton,
-    }
-}
-
-/// One check Proton is asked beside Atom's engine.
+/// One check in Atom's app.
 pub struct Check<'a> {
     /// What it is about, for the comparison's metric and log: `tenant`,
     /// `entity`, `membership`, `credential`.
@@ -120,8 +99,8 @@ impl Check<'static> {
 impl Check<'static> {
     /// The check in Atom's app that Atom's capability `capability` at
     /// `scope` is: on the platform's record, on a tenant, or on a caller.
-    /// `None` for objects the app has no model of yet (resources, groups,
-    /// certificates, API endpoints): Atom's engine decides those.
+    /// `None` for objects the app has no model of (credentials, certificates,
+    /// API endpoints): no capability on those is held.
     pub async fn of(
         pool: &Database,
         auth: &AuthContext,
@@ -178,23 +157,6 @@ pub async fn require_endpoint(
     id: Uuid,
     call: bool,
 ) -> Result<(), AppError> {
-    let actions: &[&str] = match call {
-        true => &["execute", "manage"],
-        false => &["read", "manage"],
-    };
-    let atom = match crate::authz::engine::require_any_on_object_or_platform_if_missing(
-        pool,
-        auth,
-        "api_endpoint",
-        id,
-        actions,
-    )
-    .await
-    {
-        Ok(()) => true,
-        Err(AppError::Forbidden) => false,
-        Err(e) => return Err(e),
-    };
     let sql = "SELECT tenant_id FROM api_endpoints WHERE id = $1";
     let found: Option<Option<Uuid>> = match pool {
         Database::Postgres(p) => sqlx::query_scalar(sql).bind(id).fetch_optional(p).await,
@@ -212,23 +174,17 @@ pub async fn require_endpoint(
         (Some(None), true) => Check::platform(auth, "manage_platform"),
         (None, _) | (Some(None), false) => Check::platform(auth, "read_platform"),
     };
-    match gate(pool, auth, check, atom).await? {
-        true => Ok(()),
-        false => Err(AppError::Forbidden),
-    }
+    require(pool, auth, check).await
 }
 
-/// Proton alone decides `check`, whatever `ATOM_DECISIONS` says: for what
-/// Atom's engine has no counterpart of (files). Forbidden where the app has
-/// no rule for it.
-pub async fn require_app(
+/// Whether the app allows `check`. Not where the app has no rule for it.
+pub async fn allowed(
     pool: &Database,
     auth: &AuthContext,
     check: Check<'_>,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     match answer(pool, auth, &check).await {
-        Ok(Some(true)) => Ok(()),
-        Ok(_) => Err(AppError::Forbidden),
+        Ok(allowed) => Ok(allowed == Some(true)),
         Err(e) => Err(AppError::Internal(anyhow::anyhow!(
             "Proton on {}: {e}",
             check.kind
@@ -236,89 +192,34 @@ pub async fn require_app(
     }
 }
 
-/// [`require`], answering whether rather than refusing.
-pub async fn allows(
-    pool: &Database,
-    auth: &AuthContext,
-    checks: &[(&str, crate::auth::Scope)],
-    check: Check<'_>,
-) -> Result<bool, AppError> {
-    match require(pool, auth, checks, check).await {
-        Ok(()) => Ok(true),
-        Err(AppError::Forbidden) => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-
-/// Atom's capability gate over `checks`, passed through [`gate`] as `check`:
-/// forbidden unless whoever decides allows it.
+/// Forbidden unless the app allows `check`.
 pub async fn require(
     pool: &Database,
     auth: &AuthContext,
-    checks: &[(&str, crate::auth::Scope)],
     check: Check<'_>,
 ) -> Result<(), AppError> {
-    let atom = match crate::auth::engine_require_any_capability(pool, auth, checks).await {
-        Ok(()) => true,
-        Err(AppError::Forbidden) => false,
-        Err(e) => return Err(e),
-    };
-    match gate(pool, auth, check, atom).await? {
+    match allowed(pool, auth, check).await? {
         true => Ok(()),
         false => Err(AppError::Forbidden),
     }
 }
 
-/// Atom's answer `atom` to `check`, compared with Proton's in `shadow` and
-/// replaced by it in `proton`.
-pub async fn gate(
-    pool: &Database,
-    auth: &AuthContext,
-    check: Check<'_>,
-    atom: bool,
-) -> Result<bool, AppError> {
-    let mode = decisions();
-    if mode == Decisions::Atom {
-        return Ok(atom);
-    }
-    match answer(pool, auth, &check).await {
-        Ok(None) => Ok(atom),
-        Ok(Some(proton)) => compare(mode, &check, atom, proton),
-        Err(e) => failed(mode, &check, e, atom),
-    }
-}
-
-/// Atom's answer `atom` to any of its capability `checks`, compared with
-/// Proton's, or replaced by it, where Atom's app has a counterpart (see
-/// [`Check::of`]): Proton allows when it allows any of them. Without a
-/// counterpart for any, Atom's answer stands.
-pub async fn gate_any(
+/// Whether the app allows any of Atom's capability `checks` (see
+/// [`Check::of`]). A capability on what the app has no model of is not held.
+pub async fn allows_any(
     pool: &Database,
     auth: &AuthContext,
     checks: &[(&str, crate::auth::Scope)],
-    atom: bool,
 ) -> Result<bool, AppError> {
-    let mode = decisions();
-    if mode == Decisions::Atom {
-        return Ok(atom);
-    }
-    let mut first = None;
-    let mut proton = false;
     for (capability, scope) in checks {
         let Some(check) = Check::of(pool, auth, capability, *scope).await? else {
             continue;
         };
-        match answer(pool, auth, &check).await {
-            Ok(None) => continue,
-            Ok(Some(allowed)) => proton |= allowed,
-            Err(e) => return failed(mode, &check, e, atom),
+        if allowed(pool, auth, check).await? {
+            return Ok(true);
         }
-        first.get_or_insert(check);
     }
-    match first {
-        None => Ok(atom),
-        Some(check) => compare(mode, &check, atom, proton),
-    }
+    Ok(false)
 }
 
 /// Proton's answer to `check`: `None` where the app has no rule for it, as an
@@ -368,46 +269,6 @@ async fn answer(
     }
 }
 
-/// Count how Atom's engine and Proton compare on `check`, and say who
-/// decides.
-fn compare(mode: Decisions, check: &Check<'_>, atom: bool, proton: bool) -> Result<bool, AppError> {
-    let outcome = match (atom, proton) {
-        (true, true) | (false, false) => "agree",
-        (true, false) => "atom_only",
-        (false, true) => "proton_only",
-    };
-    crate::metrics::record_engine_comparison(check.kind, outcome);
-    if outcome != "agree" {
-        tracing::warn!(
-            target: "atom::authz::compare",
-            kind = check.kind,
-            subject = %check.subject,
-            model = check.model,
-            id = %check.id,
-            action = check.action,
-            atom,
-            proton,
-            "Atom's engine and Proton disagree"
-        );
-    }
-    Ok(match mode {
-        Decisions::Proton => proton,
-        _ => atom,
-    })
-}
-
-fn failed(mode: Decisions, check: &Check<'_>, error: String, atom: bool) -> Result<bool, AppError> {
-    if mode == Decisions::Proton {
-        return Err(AppError::Internal(anyhow::anyhow!(
-            "Proton on {}: {error}",
-            check.kind
-        )));
-    }
-    tracing::warn!(target: "atom::authz::compare", kind = check.kind, %error, "Proton could not decide");
-    crate::metrics::record_engine_comparison(check.kind, "error");
-    Ok(atom)
-}
-
 /// The action in Atom's app that an Atom action on a tenant or a caller is.
 fn record_action(action: &str) -> Option<&'static str> {
     match action {
@@ -426,8 +287,8 @@ pub fn caller_model(kind: &str) -> Option<&'static str> {
         .map(|m| m.name.as_str())
 }
 
-/// Atom's decision `atom` on `req`, compared with Proton's when `req` is on
-/// a tenant or a caller, and replaced by it in `proton` mode.
+/// Atom's decision `atom` on `req`, replaced by the app's when `req` is on a
+/// tenant or a caller.
 pub(crate) async fn decide(
     pool: &Database,
     req: &AuthzRequest,
@@ -440,7 +301,7 @@ pub(crate) async fn decide(
     ) else {
         return Ok(atom);
     };
-    if decisions() == Decisions::Atom || atom.details.is_some() {
+    if atom.details.is_some() {
         return Ok(atom);
     }
     let (kind, model, tenant) = match req.object_kind.as_deref() {
@@ -468,10 +329,8 @@ pub(crate) async fn decide(
         tenant,
         action,
     };
-    let allowed = gate(pool, auth, check, atom.allowed).await?;
-    Ok(match (allowed == atom.allowed, allowed) {
-        (true, _) => atom,
-        (false, true) => AuthzResponse::allow(),
-        (false, false) => AuthzResponse::deny("the app's rules allow no such action"),
+    Ok(match allowed(pool, auth, check).await? {
+        true => AuthzResponse::allow(),
+        false => AuthzResponse::deny("the app's rules allow no such action"),
     })
 }

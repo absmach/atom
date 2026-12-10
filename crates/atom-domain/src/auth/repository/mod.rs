@@ -77,24 +77,6 @@ pub(super) async fn tenant_is_active(pool: &Database, tenant_id: Uuid) -> Result
         Database::Sqlite(db) => sqlite::tenant_is_active(&db.pool, tenant_id).await,
     }
 }
-pub(super) async fn action_id_by_name(
-    pool: &Database,
-    name: &str,
-) -> Result<Option<Uuid>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::action_id_by_name(pool, name).await,
-        Database::Sqlite(db) => sqlite::action_id_by_name(&db.pool, name).await,
-    }
-}
-pub(super) async fn action_ids_by_name(
-    pool: &Database,
-    names: &[&str],
-) -> Result<std::collections::HashMap<String, Uuid>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::action_ids_by_name(pool, names).await,
-        Database::Sqlite(db) => sqlite::action_ids_by_name(&db.pool, names).await,
-    }
-}
 pub(super) async fn upgrade_verifier(
     pool: &Database,
     cred_id: Uuid,

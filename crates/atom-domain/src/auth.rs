@@ -22,7 +22,7 @@ use crate::{
     },
     error::AppError,
     keys::{ActiveKeys, LoadedKey},
-    models::enums::{CredentialStatus, Effect, EntityStatus, ScopeKind, TenantStatus},
+    models::enums::{CredentialStatus, EntityStatus, TenantStatus},
     state::AppState,
 };
 
@@ -921,23 +921,6 @@ impl AuthContext {
     }
 }
 
-/// Whether a scoped token's `ceiling` permits `action_id` at `scopes`. `None`
-/// (unscoped token, JWT, or system/background context) imposes no cap. A scoped
-/// ceiling that does not match — including an empty one — returns `false`, so the
-/// gate fails closed. Conditional ceiling entries cannot satisfy the coarse gate
-/// (`gate_action_allows` requires an unconditional allow), matching the gate's own
-/// treatment of conditional grants.
-fn ceiling_permits_gate(
-    ceiling: Option<&crate::authz::repo::CredentialCeiling>,
-    action_id: Uuid,
-    scopes: &[ScopeCheck],
-) -> bool {
-    match ceiling {
-        Some(ceiling) => gate_action_allows(&ceiling.entries, action_id, scopes),
-        None => true,
-    }
-}
-
 /// Validate a Bearer token (JWT or API key) and return the authenticated context.
 /// Used by the gRPC layer, which bypasses the Axum extractor.
 pub async fn authenticate_token(state: &AppState, token: &str) -> Result<AuthContext, AppError> {
@@ -1019,166 +1002,26 @@ fn check_allowed_origin(origin: &str, allowed_origins: &[String]) -> Result<(), 
 
 // ─── Admin authorization ──────────────────────────────────────────────────────
 
-/// Scope an authorisation gate evaluates against. M4 introduces tenant and
-/// object-scoped gates so endpoints can check the protected object they mutate.
+/// Where a capability check applies: the platform, a tenant, or one object.
+/// Each becomes a check in Atom's app (see [`crate::authz::proton::Check::of`]).
 #[derive(Debug, Clone, Copy)]
 pub enum Scope {
-    /// Platform layer (the top of the hierarchy). Matches a binding with
-    /// `scope_kind = 'platform'`.
+    /// Above any tenant: the platform's one record.
     Platform,
-    /// Tenant layer. Matches a binding with `scope_kind = 'tenant'` and
-    /// `scope_ref = <tenant>`, or a `platform` binding (which inherits).
+    /// A tenant.
     Tenant(Uuid),
-    /// Exact object layer. Matches a binding with `scope_kind = 'object'` and
-    /// `scope_ref = <object>`, or a `platform` binding (which inherits).
+    /// One object: a caller, when the app has a model of it.
     Object(Uuid),
 }
 
-/// Returns true if `entity_id` holds an `allow` binding granting
-/// `capability_name` at the supplied scope. Direct entity bindings, group
-/// bindings, capability grants, and role grants (with the named capability in
-/// the role) are all considered.
-///
-/// `Scope::Platform` matches only platform-scope bindings.
-/// `Scope::Tenant(t)` matches tenant-scope bindings whose ref equals `t`, exact
-/// object grants do the same for `scope_kind = object`, and both inherit from
-/// platform-scope bindings for the same capability.
+/// Whether the app allows the caller `capability_name` at `scope`.
 pub async fn has_capability_in_scope(
     pool: &Database,
     auth: &AuthContext,
     capability_name: &str,
     scope: Scope,
 ) -> Result<bool, AppError> {
-    let atom = engine_has_capability_in_scope(pool, auth, capability_name, scope).await?;
-    crate::authz::proton::gate_any(pool, auth, &[(capability_name, scope)], atom).await
-}
-
-/// [`has_capability_in_scope`] as Atom's engine alone decides it.
-pub async fn engine_has_capability_in_scope(
-    pool: &Database,
-    auth: &AuthContext,
-    capability_name: &str,
-    scope: Scope,
-) -> Result<bool, AppError> {
-    let entity_id = auth.entity_id;
-    if !actor_is_active(pool, entity_id).await? {
-        return Ok(false);
-    }
-    if let Scope::Tenant(tenant_id) = scope {
-        if !tenant_is_active(pool, tenant_id).await? {
-            return Ok(false);
-        }
-    }
-    let Some(action_id) = action_id_by_name(pool, capability_name).await? else {
-        return Ok(false);
-    };
-    let grants = auth.effective_grants(pool).await?;
-    let gate_tenant = gate_tenant_context(pool, scope).await?;
-    let scopes = [(scope, gate_tenant)];
-    // A scoped access token can never exceed its ceiling, even when the owner's
-    // own grants would allow the action.
-    Ok(gate_action_allows(&grants, action_id, &scopes)
-        && ceiling_permits_gate(auth.ceiling_for(entity_id), action_id, &scopes))
-}
-
-/// The tenant whose objects the gate concerns, used to apply the same assignment
-/// tenant boundary the PDP enforces (`EffectiveGrant::tenant_boundary`). A
-/// platform gate has no tenant; a tenant gate is that tenant; an object gate is
-/// the object's owning tenant, resolved here exactly as the PDP resolves it.
-/// A missing object and a platform/global object both resolve to `None`.
-async fn gate_tenant_context(pool: &Database, scope: Scope) -> Result<Option<Uuid>, AppError> {
-    Ok(match scope {
-        Scope::Platform => None,
-        Scope::Tenant(tenant_id) => Some(tenant_id),
-        Scope::Object(object_id) => crate::authz::repo::object_tenant_id_by_id(pool, object_id)
-            .await?
-            .flatten(),
-    })
-}
-
-/// Coarse control-plane decision over the canonical grant expansion: does the
-/// subject hold an *unconditional* `allow` for `action_id` at one of `scopes`,
-/// not overridden by a deny? Group membership is already resolved recursively by
-/// the expansion, and role-linked blocks carry their own scope/effect.
-///
-/// **All `scopes` for the action are evaluated together.** A caller that accepts
-/// either an exact-object grant or a tenant-wide grant (e.g. `require_read_access`)
-/// passes both scopes here, so a deny at the narrower scope (an exact-object
-/// deny) overrides an allow at the broader one (a tenant-wide allow) — exactly as
-/// the PDP applies deny-override. Evaluating each scope independently and
-/// returning on the first allow would let a tenant allow bypass an object deny.
-///
-/// Gates **fail closed on ABAC conditions** because they run without request
-/// context, and several callers use the gate as the final authorization (e.g.
-/// `createEntity` has no object to re-check against the PDP):
-/// - only an *unconditional* allow satisfies the gate — a conditional allow
-///   cannot be verified here, so it does not grant the precondition (otherwise a
-///   `manage if context.mfa` grant would pass without MFA);
-/// - *any* matching deny blocks, conditional or not — a deny we cannot fully
-///   evaluate is assumed to apply.
-///
-/// Object-specific decisions must still call the PDP, which evaluates the
-/// conditions this gate deliberately ignores. The trade-off is that a subject
-/// whose only access is conditional will not pass a coarse gate; that is the
-/// safe direction for an administrative precondition.
-///
-/// Each scope carries its `gate_tenant` (see [`gate_tenant_context`]); a grant's
-/// assignment tenant boundary is applied against the scope it matches, just as
-/// the PDP does, so a platform- or object-scoped block reached through a
-/// tenant-bounded assignment cannot satisfy a gate for another tenant's object.
-/// A requested scope paired with the tenant whose objects it concerns (its
-/// [`gate_tenant_context`]), the unit `gate_action_allows` evaluates.
-type ScopeCheck = (Scope, Option<Uuid>);
-
-fn gate_action_allows(
-    grants: &[crate::authz::repo::EffectiveGrant],
-    action_id: Uuid,
-    scopes: &[ScopeCheck],
-) -> bool {
-    let mut allow = false;
-    for grant in grants {
-        if grant.capability_id != action_id {
-            continue;
-        }
-        // The grant applies if it matches any requested scope under that scope's
-        // assignment tenant boundary. A tenant-bounded grant only applies to that
-        // tenant's objects, matching the PDP.
-        let applies = scopes.iter().any(|(scope, gate_tenant)| {
-            gate_scope_satisfied(grant, *scope)
-                && grant
-                    .tenant_boundary
-                    .is_none_or(|boundary| Some(boundary) == *gate_tenant)
-        });
-        if !applies {
-            continue;
-        }
-        match grant.effect {
-            Effect::Deny => return false,
-            Effect::Allow if is_unconditional(&grant.conditions) => allow = true,
-            Effect::Allow => {}
-        }
-    }
-    allow
-}
-
-fn gate_scope_satisfied(grant: &crate::authz::repo::EffectiveGrant, scope: Scope) -> bool {
-    match scope {
-        Scope::Platform => grant.scope_kind == ScopeKind::Platform,
-        Scope::Tenant(tenant_id) => {
-            grant.scope_kind == ScopeKind::Platform
-                || (grant.scope_kind == ScopeKind::Tenant
-                    && grant.scope_ref.as_deref() == Some(tenant_id.to_string().as_str()))
-        }
-        Scope::Object(object_id) => {
-            grant.scope_kind == ScopeKind::Platform
-                || (grant.scope_kind == ScopeKind::Object
-                    && grant.scope_ref.as_deref() == Some(object_id.to_string().as_str()))
-        }
-    }
-}
-
-fn is_unconditional(conditions: &serde_json::Value) -> bool {
-    conditions.as_object().is_some_and(|map| map.is_empty())
+    crate::authz::proton::allows_any(pool, auth, &[(capability_name, scope)]).await
 }
 
 pub(crate) async fn actor_is_active(pool: &Database, entity_id: Uuid) -> Result<bool, AppError> {
@@ -1189,111 +1032,16 @@ pub(crate) async fn tenant_is_active(pool: &Database, tenant_id: Uuid) -> Result
     repository::tenant_is_active(pool, tenant_id).await
 }
 
-async fn action_id_by_name(pool: &Database, name: &str) -> Result<Option<Uuid>, AppError> {
-    repository::action_id_by_name(pool, name).await
-}
-
-/// Whether the caller holds any of `checks`: Atom's engine decides, and
-/// Proton is asked beside it, or decides, as `ATOM_DECISIONS` says (see
-/// [`crate::authz::proton`]).
+/// Forbidden unless the app allows the caller any of `checks`.
 pub async fn require_any_capability(
     pool: &Database,
     auth: &AuthContext,
     checks: &[(&str, Scope)],
 ) -> Result<(), AppError> {
-    let atom = match engine_require_any_capability(pool, auth, checks).await {
-        Ok(()) => true,
-        Err(AppError::Forbidden) => false,
-        Err(e) => return Err(e),
-    };
-    match crate::authz::proton::gate_any(pool, auth, checks, atom).await? {
+    match crate::authz::proton::allows_any(pool, auth, checks).await? {
         true => Ok(()),
         false => Err(AppError::Forbidden),
     }
-}
-
-/// [`require_any_capability`] as Atom's engine alone decides it.
-pub async fn engine_require_any_capability(
-    pool: &Database,
-    auth: &AuthContext,
-    checks: &[(&str, Scope)],
-) -> Result<(), AppError> {
-    let entity_id = auth.entity_id;
-    if checks.is_empty() {
-        return Err(AppError::Forbidden);
-    }
-    if !actor_is_active(pool, entity_id).await? {
-        return Err(AppError::Forbidden);
-    }
-    // Load the subject's grants and resolve the candidate action names once,
-    // then evaluate the candidates in memory instead of firing one expansion
-    // query per candidate.
-    let grants = auth.effective_grants(pool).await?;
-    let names: Vec<&str> = checks.iter().map(|(name, _)| *name).collect();
-    let action_ids = action_ids_by_name(pool, &names).await?;
-    let mut tenant_active: std::collections::HashMap<Uuid, bool> = std::collections::HashMap::new();
-    // Resolved owning tenant per object id, so a repeated object scope across the
-    // candidate list (e.g. read + manage on the same object) is looked up once.
-    let mut object_tenant: std::collections::HashMap<Uuid, Option<Uuid>> =
-        std::collections::HashMap::new();
-
-    // Group the requested scopes by action, preserving order, so each action is
-    // evaluated across all of its scopes together (cross-scope deny-override).
-    let mut by_action: Vec<(Uuid, Vec<ScopeCheck>)> = Vec::new();
-    for (capability_name, scope) in checks {
-        let Some(&action_id) = action_ids.get(*capability_name) else {
-            continue;
-        };
-        if let Scope::Tenant(tenant_id) = scope {
-            let active = match tenant_active.get(tenant_id) {
-                Some(&active) => active,
-                None => {
-                    let active = tenant_is_active(pool, *tenant_id).await?;
-                    tenant_active.insert(*tenant_id, active);
-                    active
-                }
-            };
-            // An inactive tenant's scope cannot grant anything; drop it.
-            if !active {
-                continue;
-            }
-        }
-        let gate_tenant = match scope {
-            Scope::Platform => None,
-            Scope::Tenant(tenant_id) => Some(*tenant_id),
-            Scope::Object(object_id) => match object_tenant.get(object_id) {
-                Some(&tenant) => tenant,
-                None => {
-                    let tenant = gate_tenant_context(pool, *scope).await?;
-                    object_tenant.insert(*object_id, tenant);
-                    tenant
-                }
-            },
-        };
-        match by_action.iter_mut().find(|(id, _)| *id == action_id) {
-            Some((_, action_scopes)) => action_scopes.push((*scope, gate_tenant)),
-            None => by_action.push((action_id, vec![(*scope, gate_tenant)])),
-        }
-    }
-
-    // Any one action whose combined scopes yield an allow (not overridden by a
-    // deny at any of them) authorizes the request.
-    let ceiling = auth.ceiling_for(entity_id);
-    for (action_id, action_scopes) in &by_action {
-        if gate_action_allows(&grants, *action_id, action_scopes)
-            && ceiling_permits_gate(ceiling, *action_id, action_scopes)
-        {
-            return Ok(());
-        }
-    }
-    Err(AppError::Forbidden)
-}
-
-async fn action_ids_by_name(
-    pool: &Database,
-    names: &[&str],
-) -> Result<std::collections::HashMap<String, Uuid>, AppError> {
-    repository::action_ids_by_name(pool, names).await
 }
 
 pub fn scope_for_tenant(tenant_id: Option<Uuid>) -> Scope {
@@ -1361,10 +1109,6 @@ pub async fn require_explain_access(pool: &Database, auth: &AuthContext) -> Resu
     crate::authz::proton::require(
         pool,
         auth,
-        &[
-            ("policy.manage", Scope::Platform),
-            ("manage", Scope::Platform),
-        ],
         crate::authz::proton::Check::platform(auth, "manage_platform"),
     )
     .await
@@ -1373,10 +1117,9 @@ pub async fn require_explain_access(pool: &Database, auth: &AuthContext) -> Resu
 /// Convenience for the common platform-`manage` check used by the existing
 /// `RequireManage` extractor and admin hygiene endpoints.
 pub async fn has_global_manage(pool: &Database, auth: &AuthContext) -> Result<bool, AppError> {
-    crate::authz::proton::allows(
+    crate::authz::proton::allowed(
         pool,
         auth,
-        &[("manage", Scope::Platform)],
         crate::authz::proton::Check::platform(auth, "manage_platform"),
     )
     .await

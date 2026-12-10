@@ -404,7 +404,6 @@ async fn require_credential_auth_access(
         None => crate::authz::proton::require(
             pool,
             auth,
-            &[("authz.check", Scope::Platform)],
             crate::authz::proton::Check::platform(auth, "check_access"),
         )
         .await
