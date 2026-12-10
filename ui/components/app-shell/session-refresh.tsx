@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import * as React from "react";
+import { ATOM_UI_DENIED_PATH } from "@/lib/auth/constants";
 
 const MAX_REFRESH_LEEWAY_MS = 5 * 60 * 1000;
 const MIN_REFRESH_LEEWAY_MS = 10 * 1000;
@@ -22,8 +23,8 @@ export function SessionRefresh({ expiresAt }: { expiresAt: string }) {
     let inFlight = false;
     let cancelled = false;
 
-    function reauthenticate() {
-      router.replace(REAUTH_PATH);
+    function reauthenticate(path = REAUTH_PATH) {
+      router.replace(path);
       router.refresh();
     }
 
@@ -87,6 +88,10 @@ export function SessionRefresh({ expiresAt }: { expiresAt: string }) {
         });
 
         if (cancelled) return;
+        if (response.status === 403) {
+          reauthenticate(ATOM_UI_DENIED_PATH);
+          return;
+        }
         if (response.status === 401) {
           reauthenticate();
           return;

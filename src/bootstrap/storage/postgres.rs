@@ -942,6 +942,7 @@ pub(super) async fn insert_access_token(
     identifier: &str,
     secret_hash: Option<String>,
     secret_lookup_hash: Option<Vec<u8>>,
+    scoped: bool,
     metadata: &Value,
     managed_by_config: &str,
 ) -> Result<u64, sqlx::Error> {
@@ -949,7 +950,7 @@ pub(super) async fn insert_access_token(
         r#"INSERT INTO credentials
              (id, entity_id, kind, identifier, secret_hash, secret_lookup_hash,
               scoped, expires_at, metadata, managed_by)
-           VALUES ($1, $2, $3, $4, $5, $6, false, NULL, $7, $8)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9)
            ON CONFLICT (id) DO NOTHING"#,
     )
     .bind(cred_id)
@@ -958,6 +959,7 @@ pub(super) async fn insert_access_token(
     .bind(identifier)
     .bind(secret_hash)
     .bind(secret_lookup_hash)
+    .bind(scoped)
     .bind(metadata)
     .bind(managed_by_config)
     .execute(&mut *conn)

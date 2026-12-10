@@ -6,7 +6,7 @@ use crate::{
     auth::{has_capability_in_scope, require_capability, AuthContext, Scope},
     error::AppError,
     identity::{repo, service},
-    models::enums::{AuditOutcome, CredentialKind},
+    models::enums::{AuditOutcome, CredentialKind, Effect},
     state::AppState,
 };
 
@@ -25,6 +25,25 @@ impl AuthQuery {
     async fn health(&self, ctx: &Context<'_>) -> Result<&'static str> {
         let _state = ctx.data::<AppState>()?;
         Ok("ok")
+    }
+
+    async fn atom_ui_access(&self, ctx: &Context<'_>) -> Result<bool> {
+        // ID of the built-in platform role seeded by the initial migration.
+        const ATOM_ADMIN_ROLE_ID: Uuid = Uuid::from_u128(2);
+        let auth = require_auth(ctx)?;
+        if auth.session_id.is_none() {
+            return Ok(false);
+        }
+        let state = ctx.data::<AppState>()?;
+        let grants = auth
+            .effective_grants(state.pool())
+            .await
+            .map_err(gql_error)?;
+        Ok(grants.iter().any(|grant| {
+            grant.role_id == Some(ATOM_ADMIN_ROLE_ID)
+                && grant.tenant_boundary.is_none()
+                && grant.effect == Effect::Allow
+        }))
     }
 
     async fn session(&self, ctx: &Context<'_>, id: ID) -> Result<Session> {

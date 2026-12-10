@@ -153,6 +153,27 @@ pub(super) async fn insert_entity(
     }
 }
 
+pub(super) async fn insert_device_binding_code(
+    conn: &mut DbTransaction<'_>,
+    device_id: Uuid,
+    digest: &[u8],
+) -> Result<(), AppError> {
+    let inserted = match conn {
+        DbTransaction::Postgres(conn) => {
+            postgres::insert_device_binding_code(conn, device_id, digest).await?
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::insert_device_binding_code(conn, device_id, digest).await?
+        }
+    };
+    if !inserted {
+        return Err(AppError::conflict(
+            "This binding code is already assigned to a device.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn list_entities(
     pool: &Database,
     params: ListEntities,

@@ -1382,6 +1382,62 @@ pub async fn create_permission_block_with_audit(
     Ok(block)
 }
 
+/// Creates only the object-level grants resolved by the terminal device workflow.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn grant_terminal_device_access_in_tx(
+    tx: &mut DbTransaction<'_>,
+    events_enabled: bool,
+    actor: Uuid,
+    user: Uuid,
+    tenant_id: Uuid,
+    object_kind: &str,
+    object_type: &str,
+    object_id: Uuid,
+    action: Uuid,
+) -> Result<Uuid, AppError> {
+    let req = CreatePermissionBlock {
+        tenant_id: Some(tenant_id),
+        scope_mode: "object".into(),
+        object_kind: Some(object_kind.into()),
+        object_type: Some(object_type.into()),
+        object_id: Some(object_id),
+        group_id: None,
+        effect: Effect::Allow,
+        conditions: serde_json::json!({}),
+        action_ids: vec![action],
+    };
+    validate_permission_block_input_on_connection(tx, &req).await?;
+    let block_id = storage::blocks::insert_permission_block(
+        tx,
+        &req.tenant_id,
+        &req.scope_mode,
+        &Some(object_kind),
+        &Some(object_type),
+        &req.object_id,
+        &None,
+        &req.effect,
+        &req.conditions,
+    )
+    .await
+    .map_err(db_err)?;
+    storage::blocks::link_block_action(tx, &block_id, &action)
+        .await
+        .map_err(db_err)?;
+    let policy = create_direct_policy_in_tx(
+        tx,
+        events_enabled,
+        Some(actor),
+        CreateDirectPolicy {
+            tenant_id: Some(tenant_id),
+            subject_kind: SubjectKind::Entity,
+            subject_id: user,
+            permission_block_id: block_id,
+        },
+    )
+    .await?;
+    Ok(policy.id)
+}
+
 pub async fn delete_permission_block(pool: &Database, id: Uuid) -> Result<(), AppError> {
     delete_permission_block_with_audit(pool, false, None, id).await
 }

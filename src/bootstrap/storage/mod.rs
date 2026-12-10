@@ -1033,6 +1033,7 @@ pub(super) async fn insert_access_token(
     identifier: &str,
     secret_hash: Option<String>,
     secret_lookup_hash: Option<Vec<u8>>,
+    scoped: bool,
     metadata: &Value,
     managed_by_config: &str,
 ) -> Result<u64, sqlx::Error> {
@@ -1046,6 +1047,7 @@ pub(super) async fn insert_access_token(
                 identifier,
                 secret_hash,
                 secret_lookup_hash,
+                scoped,
                 metadata,
                 managed_by_config,
             )
@@ -1060,6 +1062,7 @@ pub(super) async fn insert_access_token(
                 identifier,
                 secret_hash,
                 secret_lookup_hash,
+                scoped,
                 metadata,
                 managed_by_config,
             )

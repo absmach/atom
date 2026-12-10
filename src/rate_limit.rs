@@ -211,6 +211,9 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
     }
     if path == "/auth/public-config"
         || path == "/auth/signup"
+        || path == "/auth/terminal/signup"
+        || path.starts_with("/auth/terminal/signup/")
+        || path == "/auth/terminal/email/resend"
         || path == "/auth/login"
         || path.starts_with("/auth/email/")
         || path.starts_with("/auth/password/")

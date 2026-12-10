@@ -63,6 +63,16 @@ pub async fn create_entity_with_audit(
     actor_id: Option<Uuid>,
     req: CreateEntity,
 ) -> Result<Entity, AppError> {
+    create_entity_with_binding_code_and_audit(pool, events_enabled, actor_id, req, None).await
+}
+
+pub(crate) async fn create_entity_with_binding_code_and_audit(
+    pool: &Database,
+    events_enabled: bool,
+    actor_id: Option<Uuid>,
+    req: CreateEntity,
+    binding_code_digest: Option<[u8; 32]>,
+) -> Result<Entity, AppError> {
     let id = req.id.unwrap_or_else(Uuid::new_v4);
     let attrs = normalize_attributes(req.attributes);
     reject_parent_group_attribute(&attrs)?;
@@ -74,6 +84,11 @@ pub async fn create_entity_with_audit(
         &attrs,
     )
     .await?;
+    if binding_code_digest.is_some() && (kind != EntityKind::Device || req.tenant_id.is_none()) {
+        return Err(AppError::bad_request(
+            "A binding code requires a workspace device.",
+        ));
+    }
     let is_human = kind == EntityKind::Human;
     let alias = crate::models::alias::validate_alias_opt(req.alias)?;
     let external_id = crate::models::external_id::validate_external_id_opt(req.external_id)?;
@@ -95,6 +110,10 @@ pub async fn create_entity_with_audit(
         },
     )
     .await?;
+
+    if let Some(digest) = binding_code_digest {
+        storage::insert_device_binding_code(&mut tx, entity.id, &digest).await?;
+    }
 
     if is_human {
         add_authenticated_user_membership_in_tx(&mut tx, entity.id).await?;
@@ -1092,6 +1111,7 @@ pub async fn deactivate_and_finish_entity_deletion_in_tx(
     deleted_by: Option<Uuid>,
     id: Uuid,
 ) -> Result<(Option<Uuid>, Value), AppError> {
+    super::terminal_devices::revoke_for_deleted_entity(tx, events_enabled, actor_id, id).await?;
     let (tenant_id, revoked) = storage::deactivate_entity(tx, id, actor_id, deleted_by).await?;
     let revoked_certificates: Vec<(Uuid, Option<Uuid>)> = revoked
         .into_iter()

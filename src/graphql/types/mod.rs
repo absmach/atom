@@ -1978,6 +1978,8 @@ pub struct CreateEntityInput {
     pub external_id: Option<String>,
     pub tenant_id: Option<ID>,
     pub attributes: Option<Value>,
+    /// Hex-encoded SHA-256 digest of a device's primary binding code.
+    pub device_binding_code_digest: Option<String>,
 }
 
 #[derive(InputObject)]

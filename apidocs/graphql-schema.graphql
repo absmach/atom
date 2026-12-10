@@ -468,6 +468,10 @@ input CreateEntityInput {
 	externalId: String
 	tenantId: ID
 	attributes: JSON
+	"""
+	Hex-encoded SHA-256 digest of a device's primary binding code.
+	"""
+	deviceBindingCodeDigest: String
 }
 
 input CreateGroupInput {
@@ -1132,6 +1136,7 @@ type QueryRoot {
 	"""
 	objectCoordinationVersion: Int!
 	health: String!
+	atomUiAccess: Boolean!
 	session(id: ID!): Session!
 	tenants(id: ID, idContains: String, q: String, name: String, alias: String, tags: String, status: TenantStatus, deleted: DeletedFilter, order: TenantOrderField, dir: SortDir, limit: Int, offset: Int): TenantList!
 	tenant(id: ID!): Tenant!

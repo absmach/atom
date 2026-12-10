@@ -225,6 +225,23 @@ pub(super) async fn insert_entity(
     .map_err(entity_write_conflict)
 }
 
+pub(super) async fn insert_device_binding_code(
+    conn: &mut sqlx::PgConnection,
+    device_id: Uuid,
+    digest: &[u8],
+) -> Result<bool, AppError> {
+    let result = sqlx::query(
+        "INSERT INTO device_binding_codes (device_id, code_digest) VALUES ($1, $2)
+         ON CONFLICT (code_digest) DO NOTHING",
+    )
+    .bind(device_id)
+    .bind(digest)
+    .execute(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    Ok(result.rows_affected() == 1)
+}
+
 fn entity_order_by(order: EntityOrderField, dir: SortDir) -> &'static str {
     match (order, dir) {
         (EntityOrderField::CreatedAt, SortDir::Asc) => "e.created_at ASC, e.id ASC",

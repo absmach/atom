@@ -20,10 +20,11 @@ use crate::{
         group::{AddMember, CreateGroup, ListGroups, SetGroupParent, UpdateGroup},
         profile::{CreateProfile, CreateProfileVersion, ListProfiles},
         session::{
-            EmailChangeConfirmRequest, EmailChangeRequest, LoginRequest, OAuthCallbackQuery,
-            OAuthExchangeRequest, OAuthStartQuery, PasswordResetConfirmRequest,
-            PasswordResetRequest, PublicAuthConfigResponse, ResendVerificationRequest,
-            SignupRequest, VerifyEmailQuery,
+            CompleteTerminalSignupRequest, EmailChangeConfirmRequest, EmailChangeRequest,
+            LoginRequest, OAuthCallbackQuery, OAuthExchangeRequest, OAuthStartQuery,
+            PasswordResetConfirmRequest, PasswordResetRequest, PublicAuthConfigResponse,
+            ResendVerificationRequest, SignupRequest, VerifyEmailQuery,
+            VerifyTerminalSignupRequest,
         },
     },
     state::AppState,
@@ -171,6 +172,49 @@ pub async fn signup(
     Ok((StatusCode::ACCEPTED, Json(resp)))
 }
 
+pub async fn terminal_signup(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<CompleteTerminalSignupRequest>,
+) -> Result<StatusCode, AppError> {
+    require_terminal_service(&auth)?;
+    service::complete_terminal_signup(state.pool(), &state.config, req).await?;
+    Ok(StatusCode::CREATED)
+}
+
+pub async fn terminal_signup_send_code(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<ResendVerificationRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_terminal_service(&auth)?;
+    let challenge =
+        service::issue_terminal_signup_code(state.pool(), &state.config, &req.email).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({ "challenge_id": challenge })),
+    ))
+}
+
+pub async fn terminal_signup_verify_code(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<VerifyTerminalSignupRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_terminal_service(&auth)?;
+    Ok(Json(
+        service::verify_terminal_signup_code(state.pool(), req).await?,
+    ))
+}
+
+pub async fn terminal_session(
+    State(state): State<AppState>,
+    auth: AuthContext,
+) -> Result<StatusCode, AppError> {
+    service::terminal_session(state.pool(), &auth).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn verify_email(
     State(state): State<AppState>,
     Query(query): Query<VerifyEmailQuery>,
@@ -185,6 +229,25 @@ pub async fn resend_verification(
 ) -> Result<impl IntoResponse, AppError> {
     service::resend_verification(state.pool(), &state.config, &req.email).await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn terminal_resend_verification(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<ResendVerificationRequest>,
+) -> Result<StatusCode, AppError> {
+    require_terminal_service(&auth)?;
+    service::resend_terminal_verification(state.pool(), &state.config, &req.email).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+fn require_terminal_service(auth: &AuthContext) -> Result<(), AppError> {
+    const TU_ENTITY_ID: Uuid = Uuid::from_u128(0x6d1dec1be9f3474792edbdd48d3e2324);
+    if auth.entity_id == TU_ENTITY_ID && auth.scoped && auth.credential_id.is_some() {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
 }
 
 pub async fn request_password_reset(

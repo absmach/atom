@@ -4,6 +4,130 @@ mod sqlite;
 use super::*;
 
 #[derive(sqlx::FromRow)]
+pub(super) struct TerminalSignupCode {
+    pub(super) email: String,
+    pub(super) original_owner: Option<Uuid>,
+    pub(super) secret_hash: String,
+}
+
+pub(super) async fn issue_terminal_signup(
+    tx: &mut DbTransaction<'_>,
+    email: &str,
+    id: Uuid,
+    hash: &str,
+    now: i64,
+    expires: i64,
+    cutoff: i64,
+) -> Result<bool, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::issue_terminal_signup(conn, email, id, hash, now, expires, cutoff).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::issue_terminal_signup(conn, email, id, hash, now, expires, cutoff).await
+        }
+    }
+    .map_err(db_err)
+}
+
+pub(super) async fn charge_terminal_signup(
+    tx: &mut DbTransaction<'_>,
+    id: Uuid,
+    now: i64,
+    attempt_limit: i32,
+) -> Result<Option<TerminalSignupCode>, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::charge_terminal_signup(conn, id, now, attempt_limit).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::charge_terminal_signup(conn, id, now, attempt_limit).await
+        }
+    }
+    .map_err(db_err)
+}
+
+pub(super) async fn owner_terminal_signup(
+    tx: &mut DbTransaction<'_>,
+    email: &str,
+) -> Result<Option<EmailOwner>, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::owner_terminal_signup(conn, email).await,
+        DbTransaction::Sqlite(conn) => sqlite::owner_terminal_signup(conn, email).await,
+    }
+    .map_err(db_err)
+}
+
+pub(super) async fn accept_terminal_signup(
+    tx: &mut DbTransaction<'_>,
+    id: Uuid,
+    hash: &str,
+    now: i64,
+    expires: i64,
+) -> Result<bool, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::accept_terminal_signup(conn, id, hash, now, expires).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::accept_terminal_signup(conn, id, hash, now, expires).await
+        }
+    }
+    .map_err(db_err)
+}
+
+pub(super) async fn proof_terminal_signup(
+    pool: &Database,
+    id: Uuid,
+    now: i64,
+) -> Result<Option<TerminalSignupCode>, AppError> {
+    match pool {
+        Database::Postgres(pool) => postgres::proof_terminal_signup(pool, id, now).await,
+        Database::Sqlite(db) => sqlite::proof_terminal_signup(&db.pool, id, now).await,
+    }
+    .map_err(db_err)
+}
+
+pub(super) async fn delete_terminal_signup(
+    tx: &mut DbTransaction<'_>,
+    id: Uuid,
+    verified: bool,
+    now: i64,
+) -> Result<bool, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::delete_terminal_signup(conn, id, verified, now).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::delete_terminal_signup(conn, id, verified, now).await
+        }
+    }
+    .map_err(db_err)
+}
+
+const IS_TERMINAL_MEMBER: &str = "SELECT EXISTS (
+        SELECT 1 FROM principal_group_members m
+        JOIN principal_groups g ON g.id = m.group_id
+        JOIN entities e ON e.id = m.entity_id
+        WHERE g.id = $1 AND m.entity_id = $2 AND g.tenant_id IS NULL
+          AND g.status = 'active' AND g.deleted_at IS NULL
+          AND e.kind = 'human' AND e.status = 'active' AND e.deleted_at IS NULL
+    )";
+
+pub(super) async fn is_terminal_member<'a>(
+    executor: impl crate::db::IntoTarget<'a>,
+    entity_id: Uuid,
+) -> Result<bool, AppError> {
+    use crate::db::Target;
+    match executor.into_target() {
+        Target::PoolPostgres(pool) => postgres::is_terminal_member(pool, entity_id).await,
+        Target::PoolSqlite(pool) => sqlite::is_terminal_member(pool, entity_id).await,
+        Target::ConnectionPostgres(conn) => postgres::is_terminal_member(conn, entity_id).await,
+        Target::ConnectionSqlite(conn) => sqlite::is_terminal_member(conn, entity_id).await,
+    }
+}
+
+#[derive(sqlx::FromRow)]
 pub(super) struct EmailToken {
     pub(super) entity_id: Uuid,
     pub(super) email_id: Uuid,
