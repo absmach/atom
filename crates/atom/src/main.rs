@@ -20,6 +20,10 @@ fn main() -> anyhow::Result<()> {
 
 async fn run() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("app") {
+        return Box::pin(app_command(&args[1..])).await;
+    }
     let cfg = config::Config::from_env()?;
     init_tracing(&cfg.logging)?;
     tracing::info!(
@@ -41,6 +45,51 @@ async fn run() -> anyhow::Result<()> {
                 .context("Atom shutdown deadline exceeded")?
         }
     }
+}
+
+/// `atom app move <mapping.yaml>` and `atom app parity <mapping.yaml>`:
+/// move Atom's generic records into the app's models, and check that access
+/// stayed the same (see `atom::app_move`). PostgreSQL only.
+async fn app_command(args: &[String]) -> anyhow::Result<()> {
+    let (Some(command), Some(path), None) = (args.first(), args.get(1), args.get(2)) else {
+        anyhow::bail!("usage: atom app move|parity <mapping.yaml>");
+    };
+    let mapping = atom::app_move::Mapping::read(std::path::Path::new(path))?;
+    // Only the database: a move needs none of the server's settings.
+    let url = std::env::var("DATABASE_URL").context("DATABASE_URL names the database")?;
+    let db = atom::db::Database::connect(&url, &config::DbPoolConfig::default()).await?;
+    if db.kind() != atom::db::DatabaseKind::Postgres {
+        anyhow::bail!("moving into an app needs PostgreSQL");
+    }
+    atom_app::migrate(&db).await?;
+    let app =
+        atom_app::atom_project().map_err(|e| anyhow::anyhow!("Atom's Neutron project: {e}"))?;
+    match command.as_str() {
+        "move" => {
+            for line in atom::app_move::run(db.as_postgres(), app, &mapping).await? {
+                println!("{line}");
+            }
+        }
+        "parity" => {
+            let report = atom::app_parity::check(&db, app, &mapping).await?;
+            for d in &report.differences {
+                println!("differs: {d}");
+            }
+            for line in &report.not_carried {
+                println!("{line}");
+            }
+            println!(
+                "{} answers compared, {} differ",
+                report.checked,
+                report.differences.len()
+            );
+            if !report.differences.is_empty() {
+                std::process::exit(1);
+            }
+        }
+        other => anyhow::bail!("unknown command `app {other}`: move or parity"),
+    }
+    Ok(())
 }
 
 fn tracing_filter(level: &str) -> anyhow::Result<EnvFilter> {

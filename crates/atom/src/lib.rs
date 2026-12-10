@@ -23,6 +23,7 @@ pub use atom_platform::{audit, cache, events, http_server, keys, mail, rate_limi
 pub use atom_storage as storage;
 
 pub mod app_move;
+pub mod app_parity;
 pub mod bootstrap;
 #[cfg(test)]
 mod contract_tests;
