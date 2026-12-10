@@ -164,7 +164,12 @@ pub fn squash(root: &Path, schema: &Schema, d: Dialect, force: bool) -> Result<O
     if m.files.len() < 2 && m.up_to_date() {
         return Ok(None);
     }
-    let edited: Vec<&str> = m.files.iter().filter(|f| f.edited).map(|f| f.name.as_str()).collect();
+    let edited: Vec<&str> = m
+        .files
+        .iter()
+        .filter(|f| f.edited)
+        .map(|f| f.name.as_str())
+        .collect();
     if !edited.is_empty() && !force {
         anyhow::bail!(
             "changed by hand: {}; squashing writes the tables from the model and loses those edits (--force to squash anyway)",
@@ -222,23 +227,51 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("proton-squash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let s = project(&dir, "");
-        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "").unwrap();
-        let s = project(&dir, "@principal entity Sensor in [Shop] { serial: String };\n");
-        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "sensors").unwrap();
+        load(&dir, &s, Dialect::Sqlite)
+            .unwrap()
+            .write(&dir, &s, "")
+            .unwrap();
+        let s = project(
+            &dir,
+            "@principal entity Sensor in [Shop] { serial: String };\n",
+        );
+        load(&dir, &s, Dialect::Sqlite)
+            .unwrap()
+            .write(&dir, &s, "sensors")
+            .unwrap();
         assert_eq!(load(&dir, &s, Dialect::Sqlite).unwrap().files.len(), 2);
 
         // A file changed by hand would lose its edits.
-        let second = dir.join("migrations/sqlite").join(&load(&dir, &s, Dialect::Sqlite).unwrap().files[1].name);
+        let second = dir
+            .join("migrations/sqlite")
+            .join(&load(&dir, &s, Dialect::Sqlite).unwrap().files[1].name);
         let text = std::fs::read_to_string(&second).unwrap();
         std::fs::write(&second, format!("{text}\n-- mine\n")).unwrap();
-        assert!(squash(&dir, &s, Dialect::Sqlite, false).unwrap_err().to_string().contains("changed by hand"));
+        assert!(squash(&dir, &s, Dialect::Sqlite, false)
+            .unwrap_err()
+            .to_string()
+            .contains("changed by hand"));
 
-        assert_eq!(squash(&dir, &s, Dialect::Sqlite, true).unwrap().as_deref(), Some("migrations/sqlite/0001_init.sql"));
+        assert_eq!(
+            squash(&dir, &s, Dialect::Sqlite, true).unwrap().as_deref(),
+            Some("migrations/sqlite/0001_init.sql")
+        );
         let m = load(&dir, &s, Dialect::Sqlite).unwrap();
-        assert_eq!(m.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["0001_init.sql"]);
+        assert_eq!(
+            m.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["0001_init.sql"]
+        );
         assert!(m.up_to_date() && !m.files[0].edited);
-        assert!(m.files[0].text.contains("CREATE TABLE \"sensor\""), "{}", m.files[0].text);
-        assert_eq!(squash(&dir, &s, Dialect::Sqlite, false).unwrap(), None, "one file: nothing to squash");
+        assert!(
+            m.files[0].text.contains("CREATE TABLE \"sensor\""),
+            "{}",
+            m.files[0].text
+        );
+        assert_eq!(
+            squash(&dir, &s, Dialect::Sqlite, false).unwrap(),
+            None,
+            "one file: nothing to squash"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -247,18 +280,33 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("proton-view-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let s = project(&dir, "");
-        let first = load(&dir, &s, Dialect::Postgres).unwrap().write(&dir, &s, "").unwrap().unwrap();
+        let first = load(&dir, &s, Dialect::Postgres)
+            .unwrap()
+            .write(&dir, &s, "")
+            .unwrap()
+            .unwrap();
         let text = std::fs::read_to_string(dir.join(first)).unwrap();
         assert!(text.contains("CREATE VIEW \"principal_info\""), "{text}");
         assert!(load(&dir, &s, Dialect::Postgres).unwrap().up_to_date());
 
-        let s = project(&dir, "@principal entity Sensor in [Shop] { serial: String };\n");
-        let second = load(&dir, &s, Dialect::Postgres).unwrap().write(&dir, &s, "sensors").unwrap().unwrap();
+        let s = project(
+            &dir,
+            "@principal entity Sensor in [Shop] { serial: String };\n",
+        );
+        let second = load(&dir, &s, Dialect::Postgres)
+            .unwrap()
+            .write(&dir, &s, "sensors")
+            .unwrap()
+            .unwrap();
         let text = std::fs::read_to_string(dir.join(second)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let drop = text.find("DROP VIEW IF EXISTS \"principal_info\"").expect("dropped first");
+        let drop = text
+            .find("DROP VIEW IF EXISTS \"principal_info\"")
+            .expect("dropped first");
         let table = text.find("CREATE TABLE \"sensor\"").expect("the new table");
-        let view = text.find("CREATE VIEW \"principal_info\"").expect("made again");
+        let view = text
+            .find("CREATE VIEW \"principal_info\"")
+            .expect("made again");
         assert!(drop < table && table < view, "{text}");
         assert!(text[view..].contains("FROM \"sensor\" t"), "{text}");
     }

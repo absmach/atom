@@ -60,7 +60,12 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
         }
         for (f, rs) in &m.access.fields {
             if let Some(r) = rs.get(&FieldAction::Read) {
-                rules.extend(r.allow.iter().chain(r.deny.iter()).map(move |p| (f.as_str(), p)));
+                rules.extend(
+                    r.allow
+                        .iter()
+                        .chain(r.deny.iter())
+                        .map(move |p| (f.as_str(), p)),
+                );
             }
         }
         for (what, p) in rules {
@@ -71,7 +76,11 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
     for a in out {
         let m = &schema.models[&a.model];
         let covered = existing(m).iter().any(|ix| ix.starts_with(&a.fields));
-        if !covered && !kept.iter().any(|k| k.model == a.model && k.fields == a.fields) {
+        if !covered
+            && !kept
+                .iter()
+                .any(|k| k.model == a.model && k.fields == a.fields)
+        {
             kept.push(a);
         }
     }
@@ -79,7 +88,11 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
 }
 
 fn visit(schema: &Schema, m: &Model, what: &str, p: &Pred, out: &mut Vec<Advice>) {
-    let rule = if what == "read" { "the read rule".to_string() } else { format!("the read rule of `{what}`") };
+    let rule = if what == "read" {
+        "the read rule".to_string()
+    } else {
+        format!("the read rule of `{what}`")
+    };
     let compared = |f: &str, out: &mut Vec<Advice>| {
         let tenant = tenant_field(m);
         if tenant.as_deref() == Some(f) || !m.fields.contains_key(f) {
@@ -95,7 +108,9 @@ fn visit(schema: &Schema, m: &Model, what: &str, p: &Pred, out: &mut Vec<Advice>
         });
     };
     match p {
-        Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| visit(schema, m, what, a, out)),
+        Pred::And { args } | Pred::Or { args } => {
+            args.iter().for_each(|a| visit(schema, m, what, a, out))
+        }
         Pred::Not { arg } => visit(schema, m, what, arg, out),
         Pred::Cmp { lhs, rhs, .. } => {
             for (a, b) in [(lhs, rhs), (rhs, lhs)] {
@@ -106,7 +121,10 @@ fn visit(schema: &Schema, m: &Model, what: &str, p: &Pred, out: &mut Vec<Advice>
                 }
             }
         }
-        Pred::InList { term: Term::Field { path }, .. } if path.0.len() == 1 => compared(&path.0[0], out),
+        Pred::InList {
+            term: Term::Field { path },
+            ..
+        } if path.0.len() == 1 => compared(&path.0[0], out),
         Pred::In { coll, .. } => {
             // Follow the references to the record that owns the list.
             let (last, prefix) = coll.0.split_last().expect("non-empty path");
@@ -117,16 +135,30 @@ fn visit(schema: &Schema, m: &Model, what: &str, p: &Pred, out: &mut Vec<Advice>
                     _ => return,
                 }
             }
-            let Some(FieldType::Many { through, self_column, target_column, .. }) = owner.fields.get(last).map(|f| &f.ty) else {
+            let Some(FieldType::Many {
+                through,
+                self_column,
+                target_column,
+                ..
+            }) = owner.fields.get(last).map(|f| &f.ty)
+            else {
                 return;
             };
             let t = &schema.models[through];
-            let by_column = |c: &str| t.fields.values().find(|f| f.column == c).map(|f| f.name.clone());
+            let by_column = |c: &str| {
+                t.fields
+                    .values()
+                    .find(|f| f.column == c)
+                    .map(|f| f.name.clone())
+            };
             if let (Some(a), Some(b)) = (by_column(self_column), by_column(target_column)) {
                 out.push(Advice {
                     model: t.name.clone(),
                     fields: vec![a, b],
-                    reason: format!("{rule} of {} checks membership in {}.{last}", m.name, owner.name),
+                    reason: format!(
+                        "{rule} of {} checks membership in {}.{last}",
+                        m.name, owner.name
+                    ),
                     declarable: !t.join,
                 });
             }
@@ -148,7 +180,12 @@ mod tests {
         assert!(has("Project", &["workspace", "owner"]), "{a:#?}");
         assert!(has("ProjectMember", &["project", "user"]), "{a:#?}");
         // Declared already (@indexes("status")) or a key: not advised.
-        assert!(!a.iter().any(|x| x.fields.first().map(String::as_str) == Some("id")));
-        assert!(a.iter().all(|x| x.declarable), "ProjectMember is declared with @through");
+        assert!(!a
+            .iter()
+            .any(|x| x.fields.first().map(String::as_str) == Some("id")));
+        assert!(
+            a.iter().all(|x| x.declarable),
+            "ProjectMember is declared with @through"
+        );
     }
 }

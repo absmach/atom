@@ -27,7 +27,11 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
     };
     match &p.schema {
         None => {
-            let _ = writeln!(s, "The project does not compile now ({} problem(s)):", p.diagnostics.len());
+            let _ = writeln!(
+                s,
+                "The project does not compile now ({} problem(s)):",
+                p.diagnostics.len()
+            );
             for d in p.diagnostics.iter().take(8) {
                 let at = d.file.clone().unwrap_or_default();
                 let _ = writeln!(s, "- {} {}: {}", d.code, at, d.message);
@@ -44,7 +48,11 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
                     s,
                     "Tenant: {t}; roles {}{}.",
                     schema.roles.join(", "),
-                    if inc.is_empty() { String::new() } else { format!(" ({})", inc.join("; ")) }
+                    if inc.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", inc.join("; "))
+                    }
                 );
             }
             s.push_str("Models (table, scope: fields):\n");
@@ -59,8 +67,15 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
                     .values()
                     .map(|f| format!("{} {}", f.name, type_text(&f.ty, f.optional)))
                     .collect();
-                let rules = m.access.actions.len() + m.access.fields.values().map(|f| f.len()).sum::<usize>();
-                let _ = writeln!(s, "- {} ({}, {scope}, {rules} rules): {}", m.name, m.table, fields.join(", "));
+                let rules = m.access.actions.len()
+                    + m.access.fields.values().map(|f| f.len()).sum::<usize>();
+                let _ = writeln!(
+                    s,
+                    "- {} ({}, {scope}, {rules} rules): {}",
+                    m.name,
+                    m.table,
+                    fields.join(", ")
+                );
             }
             let _ = writeln!(
                 s,
@@ -93,9 +108,18 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
         let p = proton_core::project::load(&dir).unwrap();
         let b = brief(&dir, Some(&p), Some("SQLite .proton/dev.sqlite"));
-        assert!(b.contains("Tenant: Workspace; roles admin, editor, viewer"), "{b}");
-        assert!(b.contains("- Project (project, in the tenant via workspace"), "{b}");
+        assert!(
+            b.contains("Tenant: Workspace; roles admin, editor, viewer"),
+            "{b}"
+        );
+        assert!(
+            b.contains("- Project (project, in the tenant via workspace"),
+            "{b}"
+        );
         assert!(b.contains("never weaken them"), "{b}");
-        assert!(b.ends_with("Database in use from Studio: SQLite .proton/dev.sqlite.\n"), "{b}");
+        assert!(
+            b.ends_with("Database in use from Studio: SQLite .proton/dev.sqlite.\n"),
+            "{b}"
+        );
     }
 }

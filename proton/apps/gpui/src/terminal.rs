@@ -83,7 +83,10 @@ pub struct Started {
 /// Start `cmd` on a new pseudo-terminal.
 pub fn start(cmd: Command) -> std::io::Result<Started> {
     {
-        let size = Size { cols: 80, lines: 24 };
+        let size = Size {
+            cols: 80,
+            lines: 24,
+        };
         let options = tty::Options {
             shell: Some(tty::Shell::new(cmd.program, cmd.args)),
             working_directory: Some(cmd.cwd),
@@ -272,9 +275,10 @@ fn key_bytes(k: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
             _ => None,
         };
     }
-    let text = k.key_char.clone().or_else(|| {
-        (k.key.chars().count() == 1).then(|| k.key.clone())
-    })?;
+    let text = k
+        .key_char
+        .clone()
+        .or_else(|| (k.key.chars().count() == 1).then(|| k.key.clone()))?;
     if m.platform {
         return None;
     }
@@ -290,8 +294,8 @@ fn key_bytes(k: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
 /// dark theme.
 fn indexed(i: u8) -> Hsla {
     const ANSI: [u32; 16] = [
-        0x1d1f21, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xc5c8c6,
-        0x666666, 0xff7a85, 0xb5e890, 0xffd68a, 0x82c4ff, 0xde9bf0, 0x7fd4de, 0xffffff,
+        0x1d1f21, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xc5c8c6, 0x666666,
+        0xff7a85, 0xb5e890, 0xffd68a, 0x82c4ff, 0xde9bf0, 0x7fd4de, 0xffffff,
     ];
     let hex = match i {
         0..16 => ANSI[i as usize],
@@ -318,7 +322,8 @@ fn color(c: Color, fg: Hsla, bg: Hsla) -> Hsla {
             NamedColor::DimForeground => fg.opacity(0.7),
             n if (n as usize) < 16 => indexed(n as u8),
             // Dim colours follow the bright ones in the enum.
-            n => indexed((n as usize).saturating_sub(NamedColor::DimBlack as usize) as u8).opacity(0.7),
+            n => indexed((n as usize).saturating_sub(NamedColor::DimBlack as usize) as u8)
+                .opacity(0.7),
         },
     }
 }
@@ -336,7 +341,11 @@ struct Run {
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (fg, bg, mono) = (theme.foreground, theme.background, theme.mono_font_family.clone());
+        let (fg, bg, mono) = (
+            theme.foreground,
+            theme.background,
+            theme.mono_font_family.clone(),
+        );
         let focused = self.focus.is_focused(window);
         let (term, sender) = (self.term.clone(), self.sender.clone());
         let surface = canvas(
@@ -352,16 +361,27 @@ impl Render for TerminalView {
                         underline: None,
                         strikethrough: None,
                     };
-                    let cw = window.text_system().shape_line("M".into(), font_size, &[run], None).width;
+                    let cw = window
+                        .text_system()
+                        .shape_line("M".into(), font_size, &[run], None)
+                        .width;
                     let ch = font_size * 1.3;
                     let size = Size {
-                        cols: (f32::from(bounds.size.width) / f32::from(cw)).floor().max(2.) as usize,
-                        lines: (f32::from(bounds.size.height) / f32::from(ch)).floor().max(1.) as usize,
+                        cols: (f32::from(bounds.size.width) / f32::from(cw))
+                            .floor()
+                            .max(2.) as usize,
+                        lines: (f32::from(bounds.size.height) / f32::from(ch))
+                            .floor()
+                            .max(1.) as usize,
                     };
                     let mut t = term.lock();
                     if t.columns() != size.cols || t.screen_lines() != size.lines {
                         t.resize(size);
-                        let _ = sender.send(Msg::Resize(window_size(size, f32::from(cw), f32::from(ch))));
+                        let _ = sender.send(Msg::Resize(window_size(
+                            size,
+                            f32::from(cw),
+                            f32::from(ch),
+                        )));
                     }
                     (cw, ch)
                 }
@@ -380,7 +400,9 @@ impl Render for TerminalView {
                         continue;
                     }
                     let c = cell.cell;
-                    if c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                    if c.flags
+                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                    {
                         continue;
                     }
                     let (mut f, mut b) = (color(c.fg, fg, bg), color(c.bg, fg, bg));
@@ -399,24 +421,44 @@ impl Render for TerminalView {
                         let w = if wide { cw * 2. } else { cw };
                         window.paint_quad(fill(Bounds::new(origin, size(w, ch)), b));
                     }
-                    let ch_ = if c.flags.contains(Flags::HIDDEN) { ' ' } else { c.c };
-                    let (bold, italic) = (c.flags.contains(Flags::BOLD), c.flags.contains(Flags::ITALIC));
+                    let ch_ = if c.flags.contains(Flags::HIDDEN) {
+                        ' '
+                    } else {
+                        c.c
+                    };
+                    let (bold, italic) = (
+                        c.flags.contains(Flags::BOLD),
+                        c.flags.contains(Flags::ITALIC),
+                    );
                     let runs = &mut rows[row as usize];
                     match runs.last_mut() {
                         // Continue the run unless the style changes or a wide
                         // character broke the column grid.
-                        Some(r) if r.fg == f
-                            && r.bold == bold
-                            && r.italic == italic
-                            && r.col + r.text.chars().count() == col =>
+                        Some(r)
+                            if r.fg == f
+                                && r.bold == bold
+                                && r.italic == italic
+                                && r.col + r.text.chars().count() == col =>
                         {
                             r.text.push(ch_)
                         }
-                        _ => runs.push(Run { col, text: ch_.to_string(), fg: f, bold, italic }),
+                        _ => runs.push(Run {
+                            col,
+                            text: ch_.to_string(),
+                            fg: f,
+                            bold,
+                            italic,
+                        }),
                     }
                     if wide {
                         // The next glyph starts two cells on: end the run here.
-                        runs.push(Run { col: col + 2, text: String::new(), fg: f, bold, italic });
+                        runs.push(Run {
+                            col: col + 2,
+                            text: String::new(),
+                            fg: f,
+                            bold,
+                            italic,
+                        });
                     }
                 }
                 for (row, runs) in rows.into_iter().enumerate() {
@@ -425,8 +467,16 @@ impl Render for TerminalView {
                             continue;
                         }
                         let f = Font {
-                            weight: if r.bold { FontWeight::BOLD } else { FontWeight::NORMAL },
-                            style: if r.italic { FontStyle::Italic } else { FontStyle::Normal },
+                            weight: if r.bold {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::NORMAL
+                            },
+                            style: if r.italic {
+                                FontStyle::Italic
+                            } else {
+                                FontStyle::Normal
+                            },
                             ..font(mono.clone())
                         };
                         let run = TextRun {
@@ -437,8 +487,16 @@ impl Render for TerminalView {
                             underline: None,
                             strikethrough: None,
                         };
-                        let line = window.text_system().shape_line(r.text.into(), px(FONT_SIZE), &[run], Some(cw));
-                        let at = point(bounds.origin.x + cw * r.col as f32, bounds.origin.y + ch * row as f32);
+                        let line = window.text_system().shape_line(
+                            r.text.into(),
+                            px(FONT_SIZE),
+                            &[run],
+                            Some(cw),
+                        );
+                        let at = point(
+                            bounds.origin.x + cw * r.col as f32,
+                            bounds.origin.y + ch * row as f32,
+                        );
                         let _ = line.paint(at, ch, TextAlign::Left, None, window, cx);
                     }
                 }

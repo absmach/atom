@@ -45,7 +45,10 @@ pub struct TestsView {
 
 impl TestsView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a case: caller, model, action, field or why"));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Find a case: caller, model, action, field or why")
+        });
         let subs = vec![
             cx.observe(&workspace, |this, _, cx| this.start(cx)),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -66,7 +69,8 @@ impl TestsView {
     fn start(&mut self, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
         let Some(p) = ws.project.as_ref() else { return };
-        let (Some(schema), suite, root) = (p.schema.clone(), p.suite.clone(), ws.dir.clone()) else {
+        let (Some(schema), suite, root) = (p.schema.clone(), p.suite.clone(), ws.dir.clone())
+        else {
             self.run = Some(Err("The sources do not compile; see Source & model.".into()));
             cx.notify();
             return;
@@ -77,7 +81,17 @@ impl TestsView {
                 .diagnostics
                 .iter()
                 .filter(|d| d.file.as_deref() == Some("access.tests.toml"))
-                .map(|d| format!("{} {}{}", d.code, d.message, d.help.as_ref().map(|h| format!(" ({h})")).unwrap_or_default()))
+                .map(|d| {
+                    format!(
+                        "{} {}{}",
+                        d.code,
+                        d.message,
+                        d.help
+                            .as_ref()
+                            .map(|h| format!(" ({h})"))
+                            .unwrap_or_default()
+                    )
+                })
                 .collect();
             self.run = Some(Err(if problems.is_empty() {
                 "No access.tests.toml in this project.".into()
@@ -100,7 +114,13 @@ impl TestsView {
                 Ok((sql, lists)) => (sql, lists, None),
                 Err(e) => (Vec::new(), Vec::new(), Some(e)),
             };
-            Ok::<_, String>(Run { results, sql, lists, sql_error, world: suite.world })
+            Ok::<_, String>(Run {
+                results,
+                sql,
+                lists,
+                sql_error,
+                world: suite.world,
+            })
         });
         self._task = Some(cx.spawn(async move |this, cx| {
             let r = work.await;

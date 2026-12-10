@@ -41,7 +41,10 @@ pub struct ProofsView {
 
 /// Whether a check's title, id, property, group or message holds `query`.
 fn found(query: &str, f: &Finding) -> bool {
-    query.is_empty() || [&f.title, &f.id, &f.property, &f.group, &f.message].iter().any(|s| s.to_lowercase().contains(query))
+    query.is_empty()
+        || [&f.title, &f.id, &f.property, &f.group, &f.message]
+            .iter()
+            .any(|s| s.to_lowercase().contains(query))
 }
 
 fn rank(s: Status) -> u8 {
@@ -130,7 +133,11 @@ impl ProofsView {
                 v.solver = solver;
                 v.findings = findings;
                 v.findings.sort_by_key(|f| rank(f.status));
-                if !v.selected.as_ref().is_some_and(|s| v.findings.iter().any(|f| &f.id == s)) {
+                if !v
+                    .selected
+                    .as_ref()
+                    .is_some_and(|s| v.findings.iter().any(|f| &f.id == s))
+                {
                     v.selected = v.findings.first().map(|f| f.id.clone());
                 }
                 cx.notify();
@@ -142,7 +149,13 @@ impl ProofsView {
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let count = |s: Status| self.findings.iter().filter(|f| f.status == s).count();
-        let filters = [None, Some(Status::Refuted), Some(Status::Proved), Some(Status::Unknown), Some(Status::Skipped)];
+        let filters = [
+            None,
+            Some(Status::Refuted),
+            Some(Status::Proved),
+            Some(Status::Unknown),
+            Some(Status::Skipped),
+        ];
         let query = self.search.read(cx).value().trim().to_lowercase();
         div()
             .id("findings")
@@ -169,10 +182,15 @@ impl ProofsView {
                     .items_center()
                     .gap_1()
                     .child(
-                        Button::new("prove").tooltip("Prove every property again now")
+                        Button::new("prove")
+                            .tooltip("Prove every property again now")
                             .primary()
                             .small()
-                            .label(if self.running { "Proving…" } else { "Prove again" })
+                            .label(if self.running {
+                                "Proving…"
+                            } else {
+                                "Prove again"
+                            })
                             .disabled(self.running)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.proved = 0;
@@ -197,31 +215,71 @@ impl ProofsView {
                     })),
             )
             .child(Input::new(&self.search).small())
-            .child(div().text_xs().text_color(theme.muted_foreground).child(self.solver.clone()))
-            .when_some(self.error.clone(), |d, e| d.child(div().text_sm().text_color(theme.danger).child(e)))
-            .children(self.findings.iter().filter(|f| self.filter.is_none_or(|s| s == f.status) && found(&query, f)).map(|f| {
-                let id = f.id.clone();
-                let color = status_color(f.status, &theme);
+            .child(
                 div()
-                    .id(SharedString::from(format!("finding-{}", f.id)))
-                    .p_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(self.selected.as_ref() == Some(&f.id), |d| d.bg(theme.secondary))
-                    .hover(|s| s.bg(theme.secondary.opacity(0.6)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected = Some(id.clone());
-                        cx.notify();
-                    }))
-                    .child(div().flex().gap_2().items_center().child(ui::pill(label(f.status), color)).child(div().text_sm().child(f.title.clone())))
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} · {} · {} ms", f.group, f.property, f.millis)))
-            }))
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(self.solver.clone()),
+            )
+            .when_some(self.error.clone(), |d, e| {
+                d.child(div().text_sm().text_color(theme.danger).child(e))
+            })
+            .children(
+                self.findings
+                    .iter()
+                    .filter(|f| self.filter.is_none_or(|s| s == f.status) && found(&query, f))
+                    .map(|f| {
+                        let id = f.id.clone();
+                        let color = status_color(f.status, &theme);
+                        div()
+                            .id(SharedString::from(format!("finding-{}", f.id)))
+                            .p_2()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .when(self.selected.as_ref() == Some(&f.id), |d| {
+                                d.bg(theme.secondary)
+                            })
+                            .hover(|s| s.bg(theme.secondary.opacity(0.6)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected = Some(id.clone());
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(ui::pill(label(f.status), color))
+                                    .child(div().text_sm().child(f.title.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!(
+                                        "{} · {} · {} ms",
+                                        f.group, f.property, f.millis
+                                    )),
+                            )
+                    }),
+            )
     }
 
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let Some(f) = self.findings.iter().find(|f| Some(&f.id) == self.selected.as_ref()) else {
-            return div().p_4().text_color(theme.muted_foreground).child(if self.running { "Proving…" } else { "Nothing to show." });
+        let Some(f) = self
+            .findings
+            .iter()
+            .find(|f| Some(&f.id) == self.selected.as_ref())
+        else {
+            return div()
+                .p_4()
+                .text_color(theme.muted_foreground)
+                .child(if self.running {
+                    "Proving…"
+                } else {
+                    "Nothing to show."
+                });
         };
         let failing = matches!(f.status, Status::Refuted | Status::Unknown);
         let request = fix_request(f);
@@ -230,57 +288,143 @@ impl ProofsView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().flex().gap_2().items_center().child(ui::pill(label(f.status), status_color(f.status, &theme))).child(div().text_lg().font_weight(FontWeight::BOLD).child(f.title.clone())))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(ui::pill(label(f.status), status_color(f.status, &theme)))
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .child(f.title.clone()),
+                    ),
+            )
             .child(div().child(f.message.clone()))
-            .child(div().text_xs().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(f.id.clone()))
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(theme.muted_foreground)
+                    .child(f.id.clone()),
+            )
             .when(failing, |d| {
-                d.child(div().mt_2().flex().child(Button::new("ask").tooltip("Hand this finding to the agent, with a brief on the project").small().label("Ask the agent to fix this").on_click(cx.listener(
-                    move |_, _, _, cx| cx.emit(ProofsEvent::Ask(request.clone())),
-                ))))
+                d.child(
+                    div().mt_2().flex().child(
+                        Button::new("ask")
+                            .tooltip("Hand this finding to the agent, with a brief on the project")
+                            .small()
+                            .label("Ask the agent to fix this")
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(ProofsEvent::Ask(request.clone()))
+                            })),
+                    ),
+                )
             })
             .when_some(f.counterexample.as_ref(), |d, c| {
                 let r = &c.decoded.req;
-                let roles = |rs: &std::collections::BTreeSet<String>| if rs.is_empty() { "none".to_string() } else { rs.iter().cloned().collect::<Vec<_>>().join(", ") };
-                let later = (c.decoded.req2.roles != r.roles).then(|| format!(" → later only {}", roles(&c.decoded.req2.roles)));
-                d.child(ui::heading(if f.status == Status::Refuted { "Counterexample" } else { "Example" }))
-                    .child(div().text_sm().child(format!(
-                        "Caller {} in tenant {} · {} · roles {}{}",
-                        ui::ent(&r.caller),
-                        r.tenant.map_or("none".into(), |t| t.to_string()),
-                        if r.member { "member" } else { "not a member" },
-                        roles(&r.roles),
-                        later.unwrap_or_default()
-                    )))
-                    .child(ui::heading("Records"))
-                    .child(ui::world(&c.decoded.world, None, cx))
-                    .when_some(c.decoded.after.as_ref(), |d, after| {
-                        d.child(ui::heading("After the write")).child(ui::world(after, Some(&c.decoded.world), cx))
-                    })
-                    .child(ui::heading("Replay"))
-                    .child(div().flex().gap_2().text_xs()
+                let roles = |rs: &std::collections::BTreeSet<String>| {
+                    if rs.is_empty() {
+                        "none".to_string()
+                    } else {
+                        rs.iter().cloned().collect::<Vec<_>>().join(", ")
+                    }
+                };
+                let later = (c.decoded.req2.roles != r.roles)
+                    .then(|| format!(" → later only {}", roles(&c.decoded.req2.roles)));
+                d.child(ui::heading(if f.status == Status::Refuted {
+                    "Counterexample"
+                } else {
+                    "Example"
+                }))
+                .child(div().text_sm().child(format!(
+                    "Caller {} in tenant {} · {} · roles {}{}",
+                    ui::ent(&r.caller),
+                    r.tenant.map_or("none".into(), |t| t.to_string()),
+                    if r.member { "member" } else { "not a member" },
+                    roles(&r.roles),
+                    later.unwrap_or_default()
+                )))
+                .child(ui::heading("Records"))
+                .child(ui::world(&c.decoded.world, None, cx))
+                .when_some(c.decoded.after.as_ref(), |d, after| {
+                    d.child(ui::heading("After the write")).child(ui::world(
+                        after,
+                        Some(&c.decoded.world),
+                        cx,
+                    ))
+                })
+                .child(ui::heading("Replay"))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .text_xs()
                         .child(agree("evaluator", c.replay_agrees, &theme))
-                        .child(agree("Cedar", c.cedar_agrees, &theme)))
-                    .children(c.steps.iter().map(|s| {
-                        div()
-                            .mt_2()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(div().flex().gap_2().items_center().text_sm()
+                        .child(agree("Cedar", c.cedar_agrees, &theme)),
+                )
+                .children(c.steps.iter().map(|s| {
+                    div()
+                        .mt_2()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .items_center()
+                                .text_sm()
                                 .child(div().child(s.label.clone()))
-                                .child(div().text_xs().text_color(theme.muted_foreground).child(format!("expected {}", if s.expected { "allow" } else { "deny" })))
+                                .child(div().text_xs().text_color(theme.muted_foreground).child(
+                                    format!(
+                                        "expected {}",
+                                        if s.expected { "allow" } else { "deny" }
+                                    ),
+                                ))
                                 .child(ui::yes_no(&theme, s.decision.allowed))
-                                .when_some(s.cedar.as_ref(), |d, c| d.child(div().text_xs().text_color(theme.muted_foreground).child("Cedar")).child(ui::yes_no(&theme, c.allowed))))
-                            .child(ui::trace(&s.decision.trace, cx))
-                    }))
+                                .when_some(s.cedar.as_ref(), |d, c| {
+                                    d.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child("Cedar"),
+                                    )
+                                    .child(ui::yes_no(&theme, c.allowed))
+                                }),
+                        )
+                        .child(ui::trace(&s.decision.trace, cx))
+                }))
             })
             .child(
-                div().mt_3().child(Button::new("smt").tooltip("The solver query behind this check").ghost().xsmall().label(if self.show_smt { "Hide SMT-LIB" } else { "Show SMT-LIB" }).on_click(cx.listener(|this, _, _, cx| {
-                    this.show_smt = !this.show_smt;
-                    cx.notify();
-                }))),
+                div().mt_3().child(
+                    Button::new("smt")
+                        .tooltip("The solver query behind this check")
+                        .ghost()
+                        .xsmall()
+                        .label(if self.show_smt {
+                            "Hide SMT-LIB"
+                        } else {
+                            "Show SMT-LIB"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_smt = !this.show_smt;
+                            cx.notify();
+                        })),
+                ),
             )
-            .when(self.show_smt, |d| d.child(div().p_2().rounded_md().bg(theme.secondary).font_family(theme.mono_font_family.clone()).text_xs().child(f.smt.clone())))
+            .when(self.show_smt, |d| {
+                d.child(
+                    div()
+                        .p_2()
+                        .rounded_md()
+                        .bg(theme.secondary)
+                        .font_family(theme.mono_font_family.clone())
+                        .text_xs()
+                        .child(f.smt.clone()),
+                )
+            })
     }
 }
 
@@ -307,7 +451,23 @@ impl Render for ProofsView {
         div()
             .size_full()
             .flex()
-            .child(div().w(px(380.)).flex_shrink_0().h_full().border_r_1().border_color(theme.border).child(self.list(cx)))
-            .child(div().id("finding").flex_1().min_w_0().h_full().overflow_y_scroll().child(self.detail(cx)))
+            .child(
+                div()
+                    .w(px(380.))
+                    .flex_shrink_0()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(theme.border)
+                    .child(self.list(cx)),
+            )
+            .child(
+                div()
+                    .id("finding")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .child(self.detail(cx)),
+            )
     }
 }

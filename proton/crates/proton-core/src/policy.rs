@@ -284,7 +284,9 @@ impl Pred {
     /// Platform roles a predicate names.
     pub fn platform_roles(&self, out: &mut BTreeSet<String>) {
         match self {
-            Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| a.platform_roles(out)),
+            Pred::And { args } | Pred::Or { args } => {
+                args.iter().for_each(|a| a.platform_roles(out))
+            }
             Pred::Not { arg } => arg.platform_roles(out),
             Pred::PlatformRole { role } => {
                 out.insert(role.clone());
@@ -345,7 +347,10 @@ pub fn like(text: &str, pattern: &str) -> bool {
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
         match c {
-            '\\' => parts.last_mut().expect("one part").push(chars.next().unwrap_or('\\')),
+            '\\' => parts
+                .last_mut()
+                .expect("one part")
+                .push(chars.next().unwrap_or('\\')),
             '*' => parts.push(String::new()),
             c => parts.last_mut().expect("one part").push(c),
         }
@@ -369,7 +374,12 @@ pub fn like(text: &str, pattern: &str) -> bool {
 impl Pred {
     /// Whether a request with the attributes `context` satisfies a
     /// [`Pred::Context`]; an attribute the request lacks is empty.
-    pub fn context_holds(name: &str, like_: bool, value: &str, context: &std::collections::BTreeMap<String, String>) -> bool {
+    pub fn context_holds(
+        name: &str,
+        like_: bool,
+        value: &str,
+        context: &std::collections::BTreeMap<String, String>,
+    ) -> bool {
         let v = context.get(name).map_or("", String::as_str);
         match like_ {
             true => like(v, value),
@@ -525,8 +535,16 @@ impl fmt::Display for Pred {
             }
             Pred::HasRole { role } => write!(f, "principal in tenant.{role}"),
             Pred::PlatformRole { role } => write!(f, "context.platform_roles.contains({role:?})"),
-            Pred::Context { name, like: false, value } => write!(f, "context.{name} == {value:?}"),
-            Pred::Context { name, like: true, value } => write!(f, "context.{name} like {value:?}"),
+            Pred::Context {
+                name,
+                like: false,
+                value,
+            } => write!(f, "context.{name} == {value:?}"),
+            Pred::Context {
+                name,
+                like: true,
+                value,
+            } => write!(f, "context.{name} like {value:?}"),
             Pred::Granted { grant } => write!(f, "granted({grant:?})"),
             Pred::IsSet { path } => match path.0.split_last() {
                 Some((last, [])) => write!(f, "resource has {last}"),

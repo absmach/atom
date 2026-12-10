@@ -3,7 +3,8 @@
 //! Cedar's words and the project's models and fields as one types.
 
 use gpui_kit::component::input::{
-    CompletionProvider, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, Rope, RopeExt as _,
+    CompletionProvider, EditorState, FoldRange, HighlightStyleResolver, InputEdit,
+    InputHighlighter, Rope, RopeExt as _,
 };
 use gpui_kit::*;
 use lsp_types::{CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse};
@@ -12,14 +13,53 @@ use std::ops::Range;
 use std::rc::Rc;
 
 const KEYWORDS: &[&str] = &[
-    "entity", "enum", "in", "type", "action", "appliesTo", "namespace", "permit", "forbid", "when", "unless", "if",
-    "then", "else", "has", "like", "is", "tags",
+    "entity",
+    "enum",
+    "in",
+    "type",
+    "action",
+    "appliesTo",
+    "namespace",
+    "permit",
+    "forbid",
+    "when",
+    "unless",
+    "if",
+    "then",
+    "else",
+    "has",
+    "like",
+    "is",
+    "tags",
 ];
-const TYPES: &[&str] = &["String", "Long", "Bool", "Boolean", "Set", "Record", "Role", "Entity", "decimal", "ipaddr", "datetime", "duration"];
+const TYPES: &[&str] = &[
+    "String", "Long", "Bool", "Boolean", "Set", "Record", "Role", "Entity", "decimal", "ipaddr",
+    "datetime", "duration",
+];
 const SPECIAL: &[&str] = &["principal", "resource", "context"];
 const ANNOTATIONS: &[&str] = &[
-    "tenant", "principal", "unique", "length", "default", "includes", "indexes", "materialize", "soft_delete", "table",
-    "column", "through", "type", "pattern", "grant", "grants", "login", "id", "as", "always", "never", "actions",
+    "tenant",
+    "principal",
+    "unique",
+    "length",
+    "default",
+    "includes",
+    "indexes",
+    "materialize",
+    "soft_delete",
+    "table",
+    "column",
+    "through",
+    "type",
+    "pattern",
+    "grant",
+    "grants",
+    "login",
+    "id",
+    "as",
+    "always",
+    "never",
+    "actions",
 ];
 
 /// The language of a file, by its name.
@@ -35,7 +75,10 @@ pub fn language_of(name: &str) -> &'static str {
 
 /// Make `editor` colour `language` with these lexers.
 pub fn install(editor: &mut EditorState, language: &'static str, cx: &mut Context<EditorState>) {
-    editor.set_highlighter_factory(Rc::new(|lang: &str| Some(Box::new(Lexed::new(lang)) as Box<dyn InputHighlighter>)), cx);
+    editor.set_highlighter_factory(
+        Rc::new(|lang: &str| Some(Box::new(Lexed::new(lang)) as Box<dyn InputHighlighter>)),
+        cx,
+    );
     editor.set_highlighter(language, cx);
 }
 
@@ -46,15 +89,24 @@ fn lex(lang: &str, text: &str) -> Vec<(Range<usize>, &'static str)> {
             .into_iter()
             .map(|(r, t)| {
                 use proton_core::sql::SqlToken::*;
-                (r, match t {
-                    Keyword => "keyword",
-                    Text => "string",
-                    Param => "variable.special",
-                    Comment => "comment",
-                })
+                (
+                    r,
+                    match t {
+                        Keyword => "keyword",
+                        Text => "string",
+                        Param => "variable.special",
+                        Comment => "comment",
+                    },
+                )
             })
             .collect(),
-        "toml" => lex_with(text, b'#', |line_start, word| if line_start { "property" } else { word_kind(word) }),
+        "toml" => lex_with(text, b'#', |line_start, word| {
+            if line_start {
+                "property"
+            } else {
+                word_kind(word)
+            }
+        }),
         _ => lex_with(text, b'/', |_, word| word_kind(word)),
     }
 }
@@ -75,7 +127,11 @@ fn word_kind(w: &str) -> &'static str {
 
 /// A lexer for Cedar (`//` comments) and TOML (`#` comments, `[sections]`,
 /// keys at the start of a line).
-fn lex_with(text: &str, comment: u8, word: impl Fn(bool, &str) -> &'static str) -> Vec<(Range<usize>, &'static str)> {
+fn lex_with(
+    text: &str,
+    comment: u8,
+    word: impl Fn(bool, &str) -> &'static str,
+) -> Vec<(Range<usize>, &'static str)> {
     let b = text.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut out = Vec::new();
@@ -154,7 +210,10 @@ impl Lexed {
             "toml" => "toml",
             _ => "cedar",
         };
-        Self { lang, tokens: Vec::new() }
+        Self {
+            lang,
+            tokens: Vec::new(),
+        }
     }
 }
 
@@ -163,11 +222,22 @@ impl InputHighlighter for Lexed {
         self.lang.into()
     }
 
-    fn update(&mut self, _: Option<InputEdit>, text: &Rope, _: bool, _: &mut Window, _: &mut Context<EditorState>) {
+    fn update(
+        &mut self,
+        _: Option<InputEdit>,
+        text: &Rope,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<EditorState>,
+    ) {
         self.tokens = lex(self.lang, &text.to_string());
     }
 
-    fn styles(&self, range: &Range<usize>, resolver: &dyn HighlightStyleResolver) -> Vec<(Range<usize>, HighlightStyle)> {
+    fn styles(
+        &self,
+        range: &Range<usize>,
+        resolver: &dyn HighlightStyleResolver,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
         let mut out = Vec::new();
         let mut at = range.start;
         let first = self.tokens.partition_point(|(r, _)| r.end <= range.start);
@@ -205,13 +275,27 @@ pub struct CedarCompletion {
 }
 
 impl CompletionProvider for CedarCompletion {
-    fn completions(&self, text: &Rope, offset: usize, _: CompletionContext, _: &mut Window, _: &mut App) -> Task<anyhow::Result<CompletionResponse>> {
-        let items = if self.cedar.get() { items(text, offset, &self.names.borrow()) } else { Vec::new() };
+    fn completions(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _: CompletionContext,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Task<anyhow::Result<CompletionResponse>> {
+        let items = if self.cedar.get() {
+            items(text, offset, &self.names.borrow())
+        } else {
+            Vec::new()
+        };
         Task::ready(Ok(CompletionResponse::Array(items)))
     }
 
     fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
-        !new_text.is_empty() && new_text.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '@')
+        !new_text.is_empty()
+            && new_text
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '@')
     }
 }
 
@@ -219,8 +303,18 @@ impl CompletionProvider for CedarCompletion {
 pub fn word_before(text: &Rope, offset: usize) -> (String, lsp_types::Range) {
     let offset = offset.min(text.len());
     let before = text.slice(..offset).to_string();
-    let word: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<Vec<_>>().into_iter().rev().collect();
-    let range = lsp_types::Range { start: text.offset_to_position(offset - word.len()), end: text.offset_to_position(offset) };
+    let word: String = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let range = lsp_types::Range {
+        start: text.offset_to_position(offset - word.len()),
+        end: text.offset_to_position(offset),
+    };
     (word, range)
 }
 
@@ -244,11 +338,18 @@ fn in_comment_or_string(line: &str) -> bool {
 /// An item that replaces `range`, the whole word before the caret. Without
 /// it the menu replaces from where it opened: from an `@` it was opened by,
 /// or from the middle of a word typed into.
-pub fn completion(label: &str, kind: CompletionItemKind, range: lsp_types::Range) -> CompletionItem {
+pub fn completion(
+    label: &str,
+    kind: CompletionItemKind,
+    range: lsp_types::Range,
+) -> CompletionItem {
     CompletionItem {
         label: label.to_string(),
         kind: Some(kind),
-        text_edit: Some(lsp_types::CompletionTextEdit::Edit(lsp_types::TextEdit { range, new_text: label.to_string() })),
+        text_edit: Some(lsp_types::CompletionTextEdit::Edit(lsp_types::TextEdit {
+            range,
+            new_text: label.to_string(),
+        })),
         ..Default::default()
     }
 }
@@ -266,7 +367,11 @@ fn items(text: &Rope, offset: usize, names: &[String]) -> Vec<CompletionItem> {
     let item = |label: &str, kind| completion(label, kind, range);
     let fits = |w: &str| w.to_lowercase().starts_with(&word.to_lowercase()) && w != word;
     if annotation {
-        ANNOTATIONS.iter().filter(|a| fits(a)).map(|a| item(a, CompletionItemKind::PROPERTY)).collect()
+        ANNOTATIONS
+            .iter()
+            .filter(|a| fits(a))
+            .map(|a| item(a, CompletionItemKind::PROPERTY))
+            .collect()
     } else if word.is_empty() {
         Vec::new()
     } else {
@@ -274,8 +379,19 @@ fn items(text: &Rope, offset: usize, names: &[String]) -> Vec<CompletionItem> {
             .iter()
             .filter(|n| fits(n))
             .map(|n| item(n, CompletionItemKind::FIELD))
-            .chain(KEYWORDS.iter().chain(SPECIAL).filter(|k| fits(k)).map(|k| item(k, CompletionItemKind::KEYWORD)))
-            .chain(TYPES.iter().filter(|t| fits(t)).map(|t| item(t, CompletionItemKind::CLASS)))
+            .chain(
+                KEYWORDS
+                    .iter()
+                    .chain(SPECIAL)
+                    .filter(|k| fits(k))
+                    .map(|k| item(k, CompletionItemKind::KEYWORD)),
+            )
+            .chain(
+                TYPES
+                    .iter()
+                    .filter(|t| fits(t))
+                    .map(|t| item(t, CompletionItemKind::CLASS)),
+            )
             .collect()
     }
 }
@@ -297,12 +413,18 @@ mod tests {
     use super::lex;
 
     fn kinds(lang: &str, text: &str) -> Vec<(String, &'static str)> {
-        lex(lang, text).into_iter().map(|(r, k)| (text[r].to_string(), k)).collect()
+        lex(lang, text)
+            .into_iter()
+            .map(|(r, k)| (text[r].to_string(), k))
+            .collect()
     }
 
     #[test]
     fn cedar_words_annotations_strings_and_comments() {
-        let got = kinds("cedar", "// a note\n@tenant\nentity Shop { @length(\"1,80\") name: String, owner: Role };");
+        let got = kinds(
+            "cedar",
+            "// a note\n@tenant\nentity Shop { @length(\"1,80\") name: String, owner: Role };",
+        );
         for want in [
             ("// a note", "comment"),
             ("@tenant", "attribute"),
@@ -313,11 +435,23 @@ mod tests {
             ("String", "type"),
             ("Role", "type"),
         ] {
-            assert!(got.contains(&(want.0.to_string(), want.1)), "{want:?} in {got:?}");
+            assert!(
+                got.contains(&(want.0.to_string(), want.1)),
+                "{want:?} in {got:?}"
+            );
         }
-        assert!(!got.iter().any(|(t, _)| t == "name"), "fields stay plain: {got:?}");
-        let policy = kinds("cedar", "permit (principal, action, resource) when { resource.owner == principal };");
-        assert!(policy.contains(&("principal".into(), "variable.special")), "{policy:?}");
+        assert!(
+            !got.iter().any(|(t, _)| t == "name"),
+            "fields stay plain: {got:?}"
+        );
+        let policy = kinds(
+            "cedar",
+            "permit (principal, action, resource) when { resource.owner == principal };",
+        );
+        assert!(
+            policy.contains(&("principal".into(), "variable.special")),
+            "{policy:?}"
+        );
         assert!(policy.contains(&("==".into(), "operator")), "{policy:?}");
     }
 
@@ -326,13 +460,24 @@ mod tests {
         use gpui_kit::component::input::{Rope, RopeExt as _};
         let text = Rope::from("entity A { @ty");
         let got = super::items(&text, text.len(), &[]);
-        let edit = got.iter().find(|i| i.label == "type").and_then(|i| match &i.text_edit {
-            Some(lsp_types::CompletionTextEdit::Edit(e)) => Some(e.clone()),
-            _ => None,
-        });
+        let edit = got
+            .iter()
+            .find(|i| i.label == "type")
+            .and_then(|i| match &i.text_edit {
+                Some(lsp_types::CompletionTextEdit::Edit(e)) => Some(e.clone()),
+                _ => None,
+            });
         let e = edit.expect("an edit for @type");
-        let (s, end) = (text.position_to_offset(&e.range.start), text.position_to_offset(&e.range.end));
-        let done = format!("{}{}{}", &text.to_string()[..s], e.new_text, &text.to_string()[end..]);
+        let (s, end) = (
+            text.position_to_offset(&e.range.start),
+            text.position_to_offset(&e.range.end),
+        );
+        let done = format!(
+            "{}{}{}",
+            &text.to_string()[..s],
+            e.new_text,
+            &text.to_string()[end..]
+        );
         assert_eq!(done, "entity A { @type");
     }
 
@@ -340,12 +485,21 @@ mod tests {
     fn no_completion_in_comments_or_strings() {
         use gpui_kit::component::input::Rope;
         let names = vec!["owner".to_string()];
-        for text in ["// the ow", "@length(\"1,8\") name: String, // @ty", "context.email == \"mia@fad", "x == \"a \\\" ow"] {
+        for text in [
+            "// the ow",
+            "@length(\"1,8\") name: String, // @ty",
+            "context.email == \"mia@fad",
+            "x == \"a \\\" ow",
+        ] {
             let rope = Rope::from(text);
             assert!(super::items(&rope, rope.len(), &names).is_empty(), "{text}");
         }
         let rope = Rope::from("x == \"a\" && resource.ow");
-        assert_eq!(super::items(&rope, rope.len(), &names).len(), 1, "after a closed string");
+        assert_eq!(
+            super::items(&rope, rope.len(), &names).len(),
+            1,
+            "after a closed string"
+        );
     }
 
     /// Typing into a word already there: the whole word is replaced, not
@@ -356,13 +510,18 @@ mod tests {
         let text = Rope::from("resource.own");
         let names = vec!["owner".to_string()];
         let got = super::items(&text, text.len(), &names);
-        let Some(lsp_types::CompletionTextEdit::Edit(e)) = &got[0].text_edit else { panic!("{got:?}") };
+        let Some(lsp_types::CompletionTextEdit::Edit(e)) = &got[0].text_edit else {
+            panic!("{got:?}")
+        };
         assert_eq!(text.position_to_offset(&e.range.start), "resource.".len());
     }
 
     #[test]
     fn toml_sections_keys_and_values() {
-        let got = kinds("toml", "# cases\n[[case]]\ncaller = \"user:1\"\nexpect = true\nid = 3\n");
+        let got = kinds(
+            "toml",
+            "# cases\n[[case]]\ncaller = \"user:1\"\nexpect = true\nid = 3\n",
+        );
         for want in [
             ("# cases", "comment"),
             ("[[case]]", "keyword"),
@@ -371,7 +530,10 @@ mod tests {
             ("true", "boolean"),
             ("3", "number"),
         ] {
-            assert!(got.contains(&(want.0.to_string(), want.1)), "{want:?} in {got:?}");
+            assert!(
+                got.contains(&(want.0.to_string(), want.1)),
+                "{want:?} in {got:?}"
+            );
         }
     }
 }

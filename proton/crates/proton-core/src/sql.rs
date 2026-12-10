@@ -76,8 +76,12 @@ fn id_type(schema: &Schema, d: Dialect) -> &'static str {
 fn id_column(schema: &Schema, d: Dialect) -> String {
     match (schema.runtime, d) {
         (Runtime::Proton, _) => format!("id {} PRIMARY KEY", d.int()),
-        (Runtime::Atom, Dialect::Postgres) => "id UUID PRIMARY KEY DEFAULT gen_random_uuid()".into(),
-        (Runtime::Atom, Dialect::Sqlite) => format!("id BLOB PRIMARY KEY NOT NULL DEFAULT ({SQLITE_UUID_V4})"),
+        (Runtime::Atom, Dialect::Postgres) => {
+            "id UUID PRIMARY KEY DEFAULT gen_random_uuid()".into()
+        }
+        (Runtime::Atom, Dialect::Sqlite) => {
+            format!("id BLOB PRIMARY KEY NOT NULL DEFAULT ({SQLITE_UUID_V4})")
+        }
     }
 }
 
@@ -165,7 +169,10 @@ pub fn external_tables(schema: &Schema, d: Dialect) -> Vec<Table> {
 
 /// [`external_tables`] as `CREATE TABLE` statements.
 pub fn external_ddl(schema: &Schema, d: Dialect) -> String {
-    external_tables(schema, d).iter().map(|t| t.create() + "\n").collect()
+    external_tables(schema, d)
+        .iter()
+        .map(|t| t.create() + "\n")
+        .collect()
 }
 
 /// `CREATE TABLE` statements for every model, and on Atom the view of its
@@ -231,14 +238,21 @@ pub fn tables(schema: &Schema, d: Dialect) -> Vec<Table> {
 /// references its row, and so do Atom's own tables (credentials, sessions,
 /// ...): deleting a row here deletes the caller everywhere.
 fn principals_table(schema: &Schema, d: Dialect) -> Table {
-    let kinds: Vec<String> = schema.principal_kinds().iter().map(|k| text(k.as_str())).collect();
+    let kinds: Vec<String> = schema
+        .principal_kinds()
+        .iter()
+        .map(|k| text(k.as_str()))
+        .collect();
     Table {
         name: "principals".into(),
         columns: vec![
             ("id".into(), id_column(schema, d)),
             (
                 "kind".into(),
-                format!("\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ({}))", kinds.join(", ")),
+                format!(
+                    "\"kind\" TEXT NOT NULL CHECK (\"kind\" IN ({}))",
+                    kinds.join(", ")
+                ),
             ),
         ],
         constraints: vec!["UNIQUE (id, \"kind\")".into()],
@@ -247,8 +261,7 @@ fn principals_table(schema: &Schema, d: Dialect) -> Table {
 }
 
 fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
-    let mut cols: Vec<(String, String)> =
-        vec![("id".into(), id_column(schema, d))];
+    let mut cols: Vec<(String, String)> = vec![("id".into(), id_column(schema, d))];
     let mut cons = Vec::new();
     let atom = schema.runtime == Runtime::Atom;
     // On Atom a caller's id is first registered, with its kind, in Atom's
@@ -269,7 +282,10 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     // Atom's callers, tenants and memberships record when they were made,
     // and a tenant when it last changed.
     if atom && (m.principal.is_some() || m.membership || m.scope == Scope::TenantRoot) {
-        cols.push(("created_at".into(), format!("\"created_at\" {}", atom_now(d))));
+        cols.push((
+            "created_at".into(),
+            format!("\"created_at\" {}", atom_now(d)),
+        ));
     }
     if atom && m.scope == Scope::TenantRoot {
         let ty = match d {
@@ -354,7 +370,10 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 // On Atom a tenant takes what it holds with it when it is
                 // purged; a custom role always takes its bundle and grants;
                 // a join row goes with either of the records it joins.
-                let cascade = if (atom && tm.scope == Scope::TenantRoot) || target == crate::schema::GRANT_ROLE || m.join {
+                let cascade = if (atom && tm.scope == Scope::TenantRoot)
+                    || target == crate::schema::GRANT_ROLE
+                    || m.join
+                {
                     " ON DELETE CASCADE"
                 } else {
                     ""
@@ -369,7 +388,10 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                         ident(&tm.table),
                         ident(&ttc)
                     )),
-                    _ => cons.push(format!("FOREIGN KEY ({col}) REFERENCES {} (id){cascade}", ident(&tm.table))),
+                    _ => cons.push(format!(
+                        "FOREIGN KEY ({col}) REFERENCES {} (id){cascade}",
+                        ident(&tm.table)
+                    )),
                 }
             }
             FieldType::PrincipalRef => {
@@ -403,7 +425,12 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                     // CHECK takes no subquery over the JSON.)
                     (true, Dialect::Postgres) => format!(
                         "{col} TEXT[] NOT NULL DEFAULT '{{}}' CHECK ({col} <@ ARRAY[{}]::text[])",
-                        schema.roles.iter().map(|r| format!("'{}'", r.replace('\'', "''"))).collect::<Vec<_>>().join(", ")
+                        schema
+                            .roles
+                            .iter()
+                            .map(|r| format!("'{}'", r.replace('\'', "''")))
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ),
                     (true, Dialect::Sqlite) => {
                         format!("{col} TEXT NOT NULL DEFAULT '[]' CHECK (json_valid({col}))")
@@ -419,7 +446,10 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 // value. A row with no tenant counts in a scope of its own.
                 (Some(deleted), tc) => {
                     let scope = match tc {
-                        Some(tc) if tc != &f.column && m.fields.values().any(|x| &x.column == tc && x.optional) => {
+                        Some(tc)
+                            if tc != &f.column
+                                && m.fields.values().any(|x| &x.column == tc && x.optional) =>
+                        {
                             format!(", COALESCE({}, {})", ident(tc), no_tenant(d))
                         }
                         Some(tc) if tc != &f.column => format!(", {}", ident(tc)),
@@ -437,7 +467,9 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                         ),
                     ));
                 }
-                (None, Some(tc)) if tc != &f.column => cons.push(format!("UNIQUE ({}, {col})", ident(tc))),
+                (None, Some(tc)) if tc != &f.column => {
+                    cons.push(format!("UNIQUE ({}, {col})", ident(tc)))
+                }
                 _ => cons.push(format!("UNIQUE ({col})")),
             }
         }
@@ -484,7 +516,12 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         .parents
         .iter()
         .filter(|f| matches!(m.fields[*f].ty, FieldType::Ref { .. }))
-        .map(|f| (format!("{}_{}_parent", m.table, m.fields[f].column), vec![m.fields[f].column.clone()]))
+        .map(|f| {
+            (
+                format!("{}_{}_parent", m.table, m.fields[f].column),
+                vec![m.fields[f].column.clone()],
+            )
+        })
         .collect();
     if let Scope::Tenant { field } = &m.scope {
         if m.fields[field].optional {
@@ -496,13 +533,27 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         // The member: the join's last reference (the tenant and the owner
         // come first).
         if let Some(f) = m.fields.values().last() {
-            auto.push((format!("{}_{}_owners", m.table, f.column), vec![f.column.clone()]));
+            auto.push((
+                format!("{}_{}_owners", m.table, f.column),
+                vec![f.column.clone()],
+            ));
         }
     }
     for (name, cols) in auto {
         if !leads(&cols[0], &indexes) {
-            let list = cols.iter().map(|c| if c == "id" { c.clone() } else { ident(c) }).collect::<Vec<_>>().join(", ");
-            indexes.push((name.clone(), format!("CREATE INDEX {} ON {} ({list});", ident(&name), ident(&m.table))));
+            let list = cols
+                .iter()
+                .map(|c| if c == "id" { c.clone() } else { ident(c) })
+                .collect::<Vec<_>>()
+                .join(", ");
+            indexes.push((
+                name.clone(),
+                format!(
+                    "CREATE INDEX {} ON {} ({list});",
+                    ident(&name),
+                    ident(&m.table)
+                ),
+            ));
         }
     }
     // A grant gives one template or one role, to one caller or one group.
@@ -562,7 +613,11 @@ pub fn guard_on(schema: &Schema, model: &str, alias: &str) -> String {
     match &m.scope {
         Scope::Global => {}
         Scope::TenantRoot => parts.push(format!("{alias}.id = :tenant")),
-        Scope::Tenant { field } => parts.push(tenant_match(schema, m, &format!("{alias}.{}", ident(&m.fields[field].column)))),
+        Scope::Tenant { field } => parts.push(tenant_match(
+            schema,
+            m,
+            &format!("{alias}.{}", ident(&m.fields[field].column)),
+        )),
     }
     if parts.is_empty() {
         return "1 = 1".into();
@@ -571,7 +626,14 @@ pub fn guard_on(schema: &Schema, model: &str, alias: &str) -> String {
 }
 
 /// One predicate of `model`'s rules over `alias`, with roles folded in.
-pub fn pred_on(schema: &Schema, model: &str, p: &Pred, roles: Option<&BTreeSet<String>>, d: Dialect, alias: &str) -> String {
+pub fn pred_on(
+    schema: &Schema,
+    model: &str,
+    p: &Pred,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+    alias: &str,
+) -> String {
     let m = &schema.models[model];
     let p = match roles {
         Some(rs) => crate::policy::fold(p, rs),
@@ -580,7 +642,13 @@ pub fn pred_on(schema: &Schema, model: &str, p: &Pred, roles: Option<&BTreeSet<S
     match p {
         Pred::True => "1 = 1".into(),
         Pred::False => "1 = 0".into(),
-        p => Lower { schema, roles, d, n: 0 }.pred(&p, m, alias),
+        p => Lower {
+            schema,
+            roles,
+            d,
+            n: 0,
+        }
+        .pred(&p, m, alias),
     }
 }
 
@@ -607,9 +675,11 @@ pub fn filter_on(
     match &m.scope {
         Scope::Global => {}
         Scope::TenantRoot => parts.push(format!("{t}.id = :tenant")),
-        Scope::Tenant { field } => {
-            parts.push(tenant_match(schema, m, &format!("{t}.{}", ident(&m.fields[field].column))))
-        }
+        Scope::Tenant { field } => parts.push(tenant_match(
+            schema,
+            m,
+            &format!("{t}.{}", ident(&m.fields[field].column)),
+        )),
     }
     let rules = match target {
         Target::Action(a) => vec![m.access.action(*a)],
@@ -682,7 +752,11 @@ pub fn field_guard(
     Some(if parts.is_empty() {
         "1 = 1".into()
     } else {
-        parts.iter().map(|p| format!("({p})")).collect::<Vec<_>>().join(" AND ")
+        parts
+            .iter()
+            .map(|p| format!("({p})"))
+            .collect::<Vec<_>>()
+            .join(" AND ")
     })
 }
 
@@ -767,7 +841,10 @@ impl Lower<'_> {
                 Some(rs) if rs.contains(&crate::policy::platform_key(role)) => "1 = 1".into(),
                 Some(_) => "1 = 0".into(),
                 None => {
-                    let name: String = role.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                    let name: String = role
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
                     format!(":platform_{name} = {}", self.d.bool_lit(true))
                 }
             },
@@ -779,10 +856,16 @@ impl Lower<'_> {
                     _ => "1 = 0".into(),
                 },
                 None => {
-                    let param: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                    let param: String = name
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
                     match like {
                         false => format!(":context_{param} = '{}'", value.replace('\'', "''")),
-                        true => format!(":context_{param} LIKE '{}' ESCAPE '\\'", like_pattern(value).replace('\'', "''")),
+                        true => format!(
+                            ":context_{param} LIKE '{}' ESCAPE '\\'",
+                            like_pattern(value).replace('\'', "''")
+                        ),
                     }
                 }
             },
@@ -940,7 +1023,12 @@ impl Lower<'_> {
         // reference (an id), or a parent held by a set (a join table).
         enum Way {
             Id(String),
-            Set { join: String, own: String, other: String, owner: String },
+            Set {
+                join: String,
+                own: String,
+                other: String,
+                owner: String,
+            },
         }
         let mut on: Vec<(String, Way)> = vec![(m.name.clone(), Way::Id(format!("{t}.id")))];
         let mut stack: Vec<(&Model, Vec<String>)> = vec![(m, Vec::new())];
@@ -955,7 +1043,9 @@ impl Lower<'_> {
                     FieldType::Ref { target } if *target == cur.name && !path.is_empty() => {}
                     // The tenant is reached directly; the record's tenant
                     // guard already holds its parents in the same one.
-                    FieldType::Ref { target } if path.is_empty() || schema.tenant.as_deref() != Some(target.as_str()) => {
+                    FieldType::Ref { target }
+                        if path.is_empty() || schema.tenant.as_deref() != Some(target.as_str()) =>
+                    {
                         let mut p = path.clone();
                         p.push(f.to_string());
                         on.push((target.clone(), Way::Id(self.path(m, t, &p).v)));
@@ -963,8 +1053,17 @@ impl Lower<'_> {
                             stack.push((&schema.models[target], p));
                         }
                     }
-                    FieldType::Many { target, through, self_column, target_column } => {
-                        let owner = if path.is_empty() { format!("{t}.id") } else { self.path(m, t, &path).v };
+                    FieldType::Many {
+                        target,
+                        through,
+                        self_column,
+                        target_column,
+                    } => {
+                        let owner = if path.is_empty() {
+                            format!("{t}.id")
+                        } else {
+                            self.path(m, t, &path).v
+                        };
                         on.push((
                             target.clone(),
                             Way::Set {
@@ -981,7 +1080,8 @@ impl Lower<'_> {
         }
         // To the caller, or to a group the caller is in.
         let gm = &schema.models[crate::schema::GRANT];
-        let mut who = vec!["(principal_id = :caller AND principal_kind = :caller_kind)".to_string()];
+        let mut who =
+            vec!["(principal_id = :caller AND principal_kind = :caller_kind)".to_string()];
         if gm.fields.contains_key("group_type") {
             for c in schema.models.values().filter(|c| c.principal.is_some()) {
                 let kind = text(c.principal.as_ref().map_or("", |k| k.as_str()));
@@ -989,17 +1089,33 @@ impl Lower<'_> {
                     let (target, test) = match &c.fields[f].ty {
                         FieldType::Ref { target } => {
                             let a = self.alias();
-                            (target, format!("= (SELECT {a}.{} FROM {} {a} WHERE {a}.id = :caller)", ident(&c.fields[f].column), ident(&c.table)))
+                            (
+                                target,
+                                format!(
+                                    "= (SELECT {a}.{} FROM {} {a} WHERE {a}.id = :caller)",
+                                    ident(&c.fields[f].column),
+                                    ident(&c.table)
+                                ),
+                            )
                         }
-                        FieldType::Many { target, .. } => (target, format!("IN ({})", self.members(c, f, ":caller"))),
+                        FieldType::Many { target, .. } => {
+                            (target, format!("IN ({})", self.members(c, f, ":caller")))
+                        }
                         _ => continue,
                     };
-                    who.push(format!("(:caller_kind = {kind} AND group_type = {} AND group_id {test})", text(target)));
+                    who.push(format!(
+                        "(:caller_kind = {kind} AND group_type = {} AND group_id {test})",
+                        text(target)
+                    ));
                 }
             }
         }
         // The template by name, or a custom role that bundles it.
-        let names = grants.iter().map(|g| text(g)).collect::<Vec<_>>().join(", ");
+        let names = grants
+            .iter()
+            .map(|g| text(g))
+            .collect::<Vec<_>>()
+            .join(", ");
         let r = self.alias();
         let gives = format!(
             "(\"grant\" IN ({names}) OR role_id IN (SELECT {r}.role_id FROM {} {r} WHERE {r}.\"grant\" IN ({names})))",
@@ -1041,9 +1157,15 @@ impl Lower<'_> {
             let test = ids(self, model);
             ways.push(match way {
                 Way::Id(expr) => format!("{expr} {test}"),
-                Way::Set { join, own, other, owner } => {
+                Way::Set {
+                    join,
+                    own,
+                    other,
+                    owner,
+                } => {
                     let a = self.alias();
-                    let inner = format!("SELECT {a}.{own} FROM {join} {a} WHERE {a}.{other} {test}");
+                    let inner =
+                        format!("SELECT {a}.{own} FROM {join} {a} WHERE {a}.{other} {test}");
                     match self.d {
                         Dialect::Postgres => format!("{owner} = ANY(ARRAY({inner}))"),
                         Dialect::Sqlite => format!("{owner} IN ({inner})"),
@@ -1056,7 +1178,13 @@ impl Lower<'_> {
 
     /// The ids in set field `f` of the `m` record whose id is `owner`.
     fn members(&mut self, m: &Model, f: &str, owner: &str) -> String {
-        let FieldType::Many { through, self_column, target_column, .. } = &m.fields[f].ty else {
+        let FieldType::Many {
+            through,
+            self_column,
+            target_column,
+            ..
+        } = &m.fields[f].ty
+        else {
             return "SELECT NULL".into();
         };
         let a = self.alias();
@@ -1122,12 +1250,67 @@ pub enum SqlToken {
 }
 
 const KEYWORDS: &[&str] = &[
-    "ADD", "ALL", "ALTER", "AND", "AS", "ASC", "BETWEEN", "BY", "CASCADE", "CASE", "CHECK", "COLUMN",
-    "CONSTRAINT", "CREATE", "DEFAULT", "DELETE", "DESC", "DISTINCT", "DROP", "ELSE", "END", "EXISTS",
-    "FALSE", "FOREIGN", "FROM", "GROUP", "IF", "ILIKE", "IN", "INDEX", "INNER", "INSERT", "INTO", "IS",
-    "JOIN", "KEY", "LEFT", "LIKE", "LIMIT", "NOT", "NULL", "OFFSET", "ON", "OR", "ORDER", "PRIMARY",
-    "REFERENCES", "REPLACE", "RETURNING", "SELECT", "SET", "TABLE", "THEN", "TRUE", "UNION", "UNIQUE",
-    "UPDATE", "VALUES", "VIEW", "WHEN", "WHERE",
+    "ADD",
+    "ALL",
+    "ALTER",
+    "AND",
+    "AS",
+    "ASC",
+    "BETWEEN",
+    "BY",
+    "CASCADE",
+    "CASE",
+    "CHECK",
+    "COLUMN",
+    "CONSTRAINT",
+    "CREATE",
+    "DEFAULT",
+    "DELETE",
+    "DESC",
+    "DISTINCT",
+    "DROP",
+    "ELSE",
+    "END",
+    "EXISTS",
+    "FALSE",
+    "FOREIGN",
+    "FROM",
+    "GROUP",
+    "IF",
+    "ILIKE",
+    "IN",
+    "INDEX",
+    "INNER",
+    "INSERT",
+    "INTO",
+    "IS",
+    "JOIN",
+    "KEY",
+    "LEFT",
+    "LIKE",
+    "LIMIT",
+    "NOT",
+    "NULL",
+    "OFFSET",
+    "ON",
+    "OR",
+    "ORDER",
+    "PRIMARY",
+    "REFERENCES",
+    "REPLACE",
+    "RETURNING",
+    "SELECT",
+    "SET",
+    "TABLE",
+    "THEN",
+    "TRUE",
+    "UNION",
+    "UNIQUE",
+    "UPDATE",
+    "VALUES",
+    "VIEW",
+    "WHEN",
+    "WHERE",
 ];
 
 /// The keywords, strings, parameters and comments of `sql`, as byte ranges.
@@ -1160,7 +1343,9 @@ pub fn highlight(sql: &str) -> Vec<(std::ops::Range<usize>, SqlToken)> {
                 }
                 out.push((start..i, SqlToken::Comment));
             }
-            b':' | b'$' | b'?' if b.get(i + 1).is_some_and(|&c| word(c)) && (i == 0 || b[i - 1] != b':') => {
+            b':' | b'$' | b'?'
+                if b.get(i + 1).is_some_and(|&c| word(c)) && (i == 0 || b[i - 1] != b':') =>
+            {
                 i += 1;
                 while i < b.len() && word(b[i]) {
                     i += 1;
@@ -1187,8 +1372,18 @@ pub fn highlight(sql: &str) -> Vec<(std::ops::Range<usize>, SqlToken)> {
 /// parentheses. Quoted text is left as it is.
 pub fn pretty(sql: &str) -> String {
     const CLAUSES: &[&str] = &[
-        "SELECT", "FROM", "LEFT JOIN", "JOIN", "WHERE", "GROUP BY", "ORDER BY", "LIMIT", "UNION ALL",
-        "RETURNING", "VALUES", "SET",
+        "SELECT",
+        "FROM",
+        "LEFT JOIN",
+        "JOIN",
+        "WHERE",
+        "GROUP BY",
+        "ORDER BY",
+        "LIMIT",
+        "UNION ALL",
+        "RETURNING",
+        "VALUES",
+        "SET",
     ];
     // Whitespace outside quotes to single spaces first.
     let mut flat = String::with_capacity(sql.len());
@@ -1238,7 +1433,8 @@ pub fn pretty(sql: &str) -> String {
             continue;
         }
         let at_word = word(c) && (i == 0 || !word(b[i - 1]));
-        let starts = |k: &str| upper[i..].starts_with(k) && !b.get(i + k.len()).is_some_and(|&n| word(n));
+        let starts =
+            |k: &str| upper[i..].starts_with(k) && !b.get(i + k.len()).is_some_and(|&n| word(n));
         if at_word {
             // Only the statement's own clauses: a subquery stays on its line.
             if let Some(k) = CLAUSES.iter().find(|k| depth == 0 && starts(k)) {
@@ -1302,9 +1498,20 @@ WHERE ((t."marketplace_id" = :tenant)
 ORDER BY t.id
 LIMIT 50"#;
         assert_eq!(pretty(sql), want);
-        assert_eq!(pretty(&pretty(sql)), want, "laying it out again changes nothing");
-        assert_eq!(pretty("SELECT 'a  FROM  b'"), "SELECT\n  'a  FROM  b'", "quoted text is kept");
-        assert_eq!(pretty("SELECT x FROM t WHERE n BETWEEN 1 AND 5"), "SELECT\n  x\nFROM t\nWHERE n BETWEEN 1 AND 5");
+        assert_eq!(
+            pretty(&pretty(sql)),
+            want,
+            "laying it out again changes nothing"
+        );
+        assert_eq!(
+            pretty("SELECT 'a  FROM  b'"),
+            "SELECT\n  'a  FROM  b'",
+            "quoted text is kept"
+        );
+        assert_eq!(
+            pretty("SELECT x FROM t WHERE n BETWEEN 1 AND 5"),
+            "SELECT\n  x\nFROM t\nWHERE n BETWEEN 1 AND 5"
+        );
         assert_eq!(
             pretty("SELECT t.id FROM t WHERE (SELECT a.owner FROM b a WHERE a.id = t.b) = :caller"),
             "SELECT\n  t.id\nFROM t\nWHERE (SELECT a.owner FROM b a WHERE a.id = t.b) = :caller",
@@ -1315,7 +1522,10 @@ LIMIT 50"#;
     #[test]
     fn highlight_finds_keywords_strings_and_parameters() {
         let sql = "SELECT name FROM \"user\" WHERE status = 'active' AND id = :caller -- mine";
-        let found: Vec<(&str, SqlToken)> = highlight(sql).into_iter().map(|(r, t)| (&sql[r], t)).collect();
+        let found: Vec<(&str, SqlToken)> = highlight(sql)
+            .into_iter()
+            .map(|(r, t)| (&sql[r], t))
+            .collect();
         assert_eq!(
             found,
             [

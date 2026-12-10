@@ -4,16 +4,16 @@
 pub mod advise;
 pub mod cases;
 pub mod cedar;
-pub mod contract;
 mod cedar_src;
+pub mod contract;
 pub mod diag;
 pub mod eval;
 pub mod list;
 pub mod materialize;
 pub mod migrate;
 pub mod policy;
-pub mod rls;
 pub mod project;
+pub mod rls;
 pub mod schema;
 pub mod smt;
 pub mod sql;

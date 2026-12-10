@@ -47,7 +47,10 @@ struct Rng(u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         self.0 >> 33
     }
     fn below(&mut self, n: usize) -> usize {
@@ -80,9 +83,16 @@ fn literals(schema: &Schema) -> (Vec<String>, Vec<i64>) {
 
 fn walk(j: &serde_json::Value) -> Vec<serde_json::Value> {
     match j {
-        serde_json::Value::Object(o) => {
-            o.iter().flat_map(|(k, v)| if k == "Value" { vec![v.clone()] } else { walk(v) }).collect()
-        }
+        serde_json::Value::Object(o) => o
+            .iter()
+            .flat_map(|(k, v)| {
+                if k == "Value" {
+                    vec![v.clone()]
+                } else {
+                    walk(v)
+                }
+            })
+            .collect(),
         serde_json::Value::Array(a) => a.iter().flat_map(walk).collect(),
         _ => Vec::new(),
     }
@@ -111,11 +121,17 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
         })
         .collect();
     // Grants are drawn as grants, below, not as records.
-    let runtime = [schema::GRANT, schema::GRANT_ROLE, schema::GRANT_ROLE_TEMPLATE];
+    let runtime = [
+        schema::GRANT,
+        schema::GRANT_ROLE,
+        schema::GRANT_ROLE_TEMPLATE,
+    ];
     let models: Vec<&Model> = schema
         .models
         .values()
-        .filter(|m| !m.join && !through.contains(&m.name.as_str()) && !runtime.contains(&m.name.as_str()))
+        .filter(|m| {
+            !m.join && !through.contains(&m.name.as_str()) && !runtime.contains(&m.name.as_str())
+        })
         .collect();
     // Every record's tenant first, so references can stay inside it.
     // Ids are unique across models (on Atom every caller is also a row of
@@ -138,10 +154,16 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
     let principals: Vec<Ent> = home
         .keys()
         .filter(|(m, _)| schema.models[m].principal.is_some())
-        .map(|(m, id)| Ent { model: m.clone(), id: *id })
+        .map(|(m, id)| Ent {
+            model: m.clone(),
+            id: *id,
+        })
         .collect();
     let in_tenant = |model: &str, t: Option<i64>| -> Vec<i64> {
-        home.iter().filter(|((m, _), h)| m == model && (t.is_none() || h.is_none() || **h == t)).map(|((_, id), _)| *id).collect()
+        home.iter()
+            .filter(|((m, _), h)| m == model && (t.is_none() || h.is_none() || **h == t))
+            .map(|((_, id), _)| *id)
+            .collect()
     };
     let mut world = World::default();
     for m in &models {
@@ -160,13 +182,27 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                     continue;
                 }
                 let v = match &f.ty {
-                    FieldType::Scalar { scalar: Scalar::Bool } => Val::Bool(rng.chance(50)),
-                    FieldType::Scalar { scalar: Scalar::Text } => Val::Str(rng.pick(&text).cloned().unwrap_or_default()),
+                    FieldType::Scalar {
+                        scalar: Scalar::Bool,
+                    } => Val::Bool(rng.chance(50)),
+                    FieldType::Scalar {
+                        scalar: Scalar::Text,
+                    } => Val::Str(rng.pick(&text).cloned().unwrap_or_default()),
                     // Values Postgres takes for its UUID and JSONB columns.
-                    FieldType::Scalar { scalar: Scalar::Uuid } => Val::Str(format!("00000000-0000-4000-8000-{:012}", rng.below(4))),
-                    FieldType::Scalar { scalar: Scalar::Json } => Val::Str(rng.pick(&["{}", "[]", "\"a\"", "1"]).map_or("{}", |s| *s).to_string()),
+                    FieldType::Scalar {
+                        scalar: Scalar::Uuid,
+                    } => Val::Str(format!("00000000-0000-4000-8000-{:012}", rng.below(4))),
+                    FieldType::Scalar {
+                        scalar: Scalar::Json,
+                    } => Val::Str(
+                        rng.pick(&["{}", "[]", "\"a\"", "1"])
+                            .map_or("{}", |s| *s)
+                            .to_string(),
+                    ),
                     FieldType::Scalar { .. } => Val::Int(*rng.pick(&ints).unwrap_or(&0)),
-                    FieldType::Enum { values, .. } => Val::Str(rng.pick(values).cloned().unwrap_or_default()),
+                    FieldType::Enum { values, .. } => {
+                        Val::Str(rng.pick(values).cloned().unwrap_or_default())
+                    }
                     FieldType::Ref { target } => match rng.pick(&in_tenant(target, *t)) {
                         Some(id) => Val::Int(*id),
                         None => continue,
@@ -176,9 +212,23 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                         None => continue,
                     },
                     FieldType::Many { target, .. } => Val::List(
-                        in_tenant(target, *t).into_iter().filter(|_| rng.chance(40)).map(|id| Ent { model: target.clone(), id }).collect(),
+                        in_tenant(target, *t)
+                            .into_iter()
+                            .filter(|_| rng.chance(40))
+                            .map(|id| Ent {
+                                model: target.clone(),
+                                id,
+                            })
+                            .collect(),
                     ),
-                    FieldType::Roles => Val::Roles(schema.roles.iter().filter(|_| rng.chance(40)).cloned().collect()),
+                    FieldType::Roles => Val::Roles(
+                        schema
+                            .roles
+                            .iter()
+                            .filter(|_| rng.chance(40))
+                            .cloned()
+                            .collect(),
+                    ),
                 };
                 rec.insert(f.name.clone(), v);
             }
@@ -188,7 +238,11 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
     // Memberships: each caller in each tenant, or not, with some roles.
     if let Some(mm) = models.iter().find(|m| m.membership) {
         world.records.remove(&mm.name);
-        let (tf, pf, rf) = (tenant_field(mm), mm.fields.values().find(|f| f.ty == FieldType::PrincipalRef), mm.fields.values().find(|f| f.ty == FieldType::Roles));
+        let (tf, pf, rf) = (
+            tenant_field(mm),
+            mm.fields.values().find(|f| f.ty == FieldType::PrincipalRef),
+            mm.fields.values().find(|f| f.ty == FieldType::Roles),
+        );
         let mut id = 0;
         for p in &principals {
             for t in 1..=TENANTS {
@@ -200,10 +254,28 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                 if let (Some(tf), Some(pf), Some(rf)) = (tf, pf, rf) {
                     rec.insert(tf.to_string(), Val::Int(t));
                     rec.insert(pf.name.clone(), Val::Ent(p.clone()));
-                    rec.insert(rf.name.clone(), Val::Roles(schema.roles.iter().filter(|_| rng.chance(40)).cloned().collect()));
+                    rec.insert(
+                        rf.name.clone(),
+                        Val::Roles(
+                            schema
+                                .roles
+                                .iter()
+                                .filter(|_| rng.chance(40))
+                                .cloned()
+                                .collect(),
+                        ),
+                    );
                 }
-                if let Some(FieldType::Enum { values, .. }) = mm.fields.get("status").map(|f| &f.ty) {
-                    rec.insert("status".into(), Val::Str(if rng.chance(85) { "active".into() } else { values.last().cloned().unwrap_or_default() }));
+                if let Some(FieldType::Enum { values, .. }) = mm.fields.get("status").map(|f| &f.ty)
+                {
+                    rec.insert(
+                        "status".into(),
+                        Val::Str(if rng.chance(85) {
+                            "active".into()
+                        } else {
+                            values.last().cloned().unwrap_or_default()
+                        }),
+                    );
                 }
                 world.insert(&mm.name, id, rec);
             }
@@ -211,37 +283,69 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
     }
     // Grants of the app's templates, on records of the types they name;
     // some have expired.
-    let enum_of = |field: &str| match schema.models.get(schema::GRANT).and_then(|m| m.fields.get(field)).map(|f| &f.ty) {
+    let enum_of = |field: &str| match schema
+        .models
+        .get(schema::GRANT)
+        .and_then(|m| m.fields.get(field))
+        .map(|f| &f.ty)
+    {
         Some(FieldType::Enum { values, .. }) => values.clone(),
         _ => Vec::new(),
     };
     let (templates, types) = (enum_of("grant"), enum_of("resource_type"));
     for _ in 0..if templates.is_empty() { 0 } else { 6 } {
-        let (Some(t), Some(ty), Some(p)) = (rng.pick(&templates).cloned(), rng.pick(&types).cloned(), rng.pick(&principals).cloned()) else { break };
-        let Some(id) = rng.pick(&in_tenant(&ty, None)).copied() else { continue };
+        let (Some(t), Some(ty), Some(p)) = (
+            rng.pick(&templates).cloned(),
+            rng.pick(&types).cloned(),
+            rng.pick(&principals).cloned(),
+        ) else {
+            break;
+        };
+        let Some(id) = rng.pick(&in_tenant(&ty, None)).copied() else {
+            continue;
+        };
         let expires = match rng.below(5) {
             0 => Some(NOW - 10),
             1 => Some(NOW + 10),
             _ => None,
         };
-        world.grants.push(Grant { grant: Some(t), role: None, principal: p, resource: Ent { model: ty, id }, expires });
+        world.grants.push(Grant {
+            grant: Some(t),
+            role: None,
+            principal: p,
+            resource: Ent { model: ty, id },
+            expires,
+        });
     }
     // The cases: every caller, tenant, record and action.
     let platform: Vec<String> = schema.platform_roles().into_iter().collect();
     let context: Vec<(String, bool, String)> = schema.context_tests().into_iter().collect();
     let mut cases = Vec::new();
     for p in &principals {
-        let kind = schema.models[&p.model].principal.as_ref().map_or("user", |k| k.as_str()).to_string();
+        let kind = schema.models[&p.model]
+            .principal
+            .as_ref()
+            .map_or("user", |k| k.as_str())
+            .to_string();
         // Each tenant, and no tenant at all where a record may be outside one.
         let outside = models.iter().any(|m| schema.may_be_outside(m));
         let tenants = (1..=TENANTS).map(Some).chain(outside.then_some(None));
         for t in tenants {
             for m in models.iter().filter(|m| !m.membership) {
-                let mut targets: Vec<(Action, Option<String>, Option<String>)> = Action::ALL.iter().map(|a| (*a, None, None)).collect();
-                targets.extend(m.actions.iter().map(|a| (Action::Read, None, Some(a.clone()))));
+                let mut targets: Vec<(Action, Option<String>, Option<String>)> =
+                    Action::ALL.iter().map(|a| (*a, None, None)).collect();
+                targets.extend(
+                    m.actions
+                        .iter()
+                        .map(|a| (Action::Read, None, Some(a.clone()))),
+                );
                 for (f, rules) in &m.access.fields {
                     for fa in rules.keys() {
-                        let a = if *fa == FieldAction::Read { Action::Read } else { Action::Update };
+                        let a = if *fa == FieldAction::Read {
+                            Action::Read
+                        } else {
+                            Action::Update
+                        };
                         targets.push((a, Some(f.clone()), None));
                     }
                 }
@@ -257,11 +361,26 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                             custom: custom.clone(),
                             expect: false,
                             why: None,
-                            platform_roles: platform.iter().filter(|_| rng.chance(20)).cloned().collect(),
+                            platform_roles: platform
+                                .iter()
+                                .filter(|_| rng.chance(20))
+                                .cloned()
+                                .collect(),
                             context: context
                                 .iter()
                                 .filter(|_| rng.chance(50))
-                                .map(|(n, like, v)| (n.clone(), if *like { v.replace("\\*", "\u{0}").replace('*', "x").replace('\u{0}', "*") } else { v.clone() }))
+                                .map(|(n, like, v)| {
+                                    (
+                                        n.clone(),
+                                        if *like {
+                                            v.replace("\\*", "\u{0}")
+                                                .replace('*', "x")
+                                                .replace('\u{0}', "*")
+                                        } else {
+                                            v.clone()
+                                        },
+                                    )
+                                })
                                 .collect(),
                         });
                     }
@@ -269,7 +388,11 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
             }
         }
     }
-    Suite { now: NOW, world, cases }
+    Suite {
+        now: NOW,
+        world,
+        cases,
+    }
 }
 
 /// Run `worlds` worlds from `seed` through SQLite, or Postgres at `pg`
@@ -281,12 +404,18 @@ pub fn run(schema: &Schema, worlds: usize, seed: u64, pg: Option<Option<&str>>) 
         let suite = suite(schema, s);
         let results = match pg {
             None => {
-                let sb = crate::sandbox::Sandbox::with_tables(&crate::sandbox::loose_ddl(schema, Dialect::Sqlite))?;
+                let sb = crate::sandbox::Sandbox::with_tables(&crate::sandbox::loose_ddl(
+                    schema,
+                    Dialect::Sqlite,
+                ))?;
                 sb.load(schema, &suite)?;
                 sb.run(schema, &suite)?
             }
             Some(url) => {
-                let mut sb = crate::pg::PgSandbox::new(url, &crate::sandbox::loose_ddl(schema, Dialect::Postgres))?;
+                let mut sb = crate::pg::PgSandbox::new(
+                    url,
+                    &crate::sandbox::loose_ddl(schema, Dialect::Postgres),
+                )?;
                 sb.load(schema, &suite)?;
                 sb.run(schema, &suite)?
             }
@@ -294,7 +423,10 @@ pub fn run(schema: &Schema, worlds: usize, seed: u64, pg: Option<Option<&str>>) 
         out.worlds += 1;
         out.decisions += results.len();
         out.allowed += results.iter().filter(|r| r.eval_allowed).count();
-        for r in results.into_iter().filter(|r| r.sql_allowed != r.eval_allowed) {
+        for r in results
+            .into_iter()
+            .filter(|r| r.sql_allowed != r.eval_allowed)
+        {
             let c = &suite.cases[r.index];
             out.mismatches.push(Mismatch {
                 seed: s,
@@ -319,12 +451,22 @@ mod tests {
     #[test]
     fn random_worlds_decide_alike_in_sql() {
         let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-        for app in ["projects", "projects-fixed", "fleet", "grants", "device-fleets"] {
+        for app in [
+            "projects",
+            "projects-fixed",
+            "fleet",
+            "grants",
+            "device-fleets",
+        ] {
             let p = proton_core::project::load(&examples.join(app)).unwrap();
             let schema = p.schema.unwrap();
             let out = super::run(&schema, 2, 7, None).unwrap();
             assert!(out.allowed > 0, "{app}: no world allows anything");
-            assert!(out.mismatches.is_empty(), "{app}: {:?}", out.mismatches.first());
+            assert!(
+                out.mismatches.is_empty(),
+                "{app}: {:?}",
+                out.mismatches.first()
+            );
         }
     }
 }

@@ -4,13 +4,13 @@
 
 use crate::terminal::{Command, TerminalEvent, TerminalView};
 use crate::workspace::Workspace;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     select::{Select, SelectState},
     theme::ActiveTheme as _,
     IndexPath, Sizable as _,
 };
-use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::json;
 use std::collections::HashMap;
@@ -48,7 +48,9 @@ fn find(program: &str) -> Option<PathBuf> {
         }
     }
     dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
-    dirs.into_iter().map(|d| d.join(program)).find(|p| p.is_file())
+    dirs.into_iter()
+        .map(|d| d.join(program))
+        .find(|p| p.is_file())
 }
 
 /// The agent's command line. Claude Code gets Proton's plugin (the Cedar
@@ -67,7 +69,8 @@ fn command(kind: &str, dir: &Path) -> Result<Command, String> {
         env.insert("PROTON_BIN".into(), exe);
         vec!["--plugin-dir".to_string(), plugin.display().to_string()]
     } else if kind == "claude" {
-        let config = json!({ "mcpServers": { "proton": { "command": exe, "args": ["mcp", dir_s] } } });
+        let config =
+            json!({ "mcpServers": { "proton": { "command": exe, "args": ["mcp", dir_s] } } });
         vec!["--mcp-config".to_string(), config.to_string()]
     } else {
         // `-c key=value` takes TOML values; JSON strings and arrays of
@@ -101,11 +104,20 @@ impl AgentPane {
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let label = self.kind.read(cx).selected_value().cloned().unwrap_or_default();
-        let kind = AGENTS.iter().find(|(l, _)| *l == label.as_ref()).map_or("claude", |a| a.1);
+        let label = self
+            .kind
+            .read(cx)
+            .selected_value()
+            .cloned()
+            .unwrap_or_default();
+        let kind = AGENTS
+            .iter()
+            .find(|(l, _)| *l == label.as_ref())
+            .map_or("claude", |a| a.1);
         let dir = self.workspace.read(cx).dir.clone();
-        let started = command(kind, &dir)
-            .and_then(|c| crate::terminal::start(c).map_err(|e| format!("cannot start `{kind}`: {e}")));
+        let started = command(kind, &dir).and_then(|c| {
+            crate::terminal::start(c).map_err(|e| format!("cannot start `{kind}`: {e}"))
+        });
         match started {
             Ok(started) => {
                 let t = cx.new(|cx| TerminalView::new(started, cx));

@@ -187,7 +187,11 @@ pub fn attributes(src: &str, body: &Range<usize>) -> Vec<Attr> {
                         name: name.clone(),
                         optional,
                         span: start..end,
-                        mark: if optional { toks[i + 1].1.clone() } else { name_end..name_end },
+                        mark: if optional {
+                            toks[i + 1].1.clone()
+                        } else {
+                            name_end..name_end
+                        },
                         decl: toks[i].1.start..toks[j - 1].1.end,
                     });
                     i = j + 1;
@@ -215,7 +219,8 @@ fn indent_at(src: &str, at: usize) -> &str {
 /// Add `decl` (e.g. `@length("1,80") title?: String`) as the entity's last
 /// attribute.
 pub fn add_attr(src: &str, entity: &str, decl: &str) -> Result<String, String> {
-    let e = find_entity(src, entity).ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
+    let e = find_entity(src, entity)
+        .ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
     let Some(body) = e.body else {
         return Ok(splice(src, e.end..e.end, &format!(" {{\n  {decl},\n}}")));
     };
@@ -230,9 +235,15 @@ pub fn add_attr(src: &str, entity: &str, decl: &str) -> Result<String, String> {
                 return Ok(splice(src, at..at, &format!(",\n{indent}{decl},")));
             }
             // After the rest of the line when only a comment follows.
-            let line_end = src[last.span.end..].find('\n').map_or(src.len(), |i| last.span.end + i);
+            let line_end = src[last.span.end..]
+                .find('\n')
+                .map_or(src.len(), |i| last.span.end + i);
             let rest = src[last.span.end..line_end].trim();
-            let at = if rest.is_empty() || rest.starts_with("//") { line_end } else { last.span.end };
+            let at = if rest.is_empty() || rest.starts_with("//") {
+                line_end
+            } else {
+                last.span.end
+            };
             Ok(splice(src, at..at, &format!("\n{indent}{decl},")))
         }
         None if text.trim().is_empty() => Ok(splice(src, body, &format!("\n  {decl},\n"))),
@@ -243,8 +254,11 @@ pub fn add_attr(src: &str, entity: &str, decl: &str) -> Result<String, String> {
 /// Remove an attribute, with its annotations and the rest of its line when
 /// nothing else is on it.
 pub fn remove_attr(src: &str, entity: &str, attr: &str) -> Result<String, String> {
-    let e = find_entity(src, entity).ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
-    let body = e.body.ok_or_else(|| format!("`{entity}` declares no attributes here"))?;
+    let e = find_entity(src, entity)
+        .ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
+    let body = e
+        .body
+        .ok_or_else(|| format!("`{entity}` declares no attributes here"))?;
     let a = attributes(src, &body)
         .into_iter()
         .find(|a| a.name == attr)
@@ -262,8 +276,11 @@ pub fn remove_attr(src: &str, entity: &str, attr: &str) -> Result<String, String
 }
 
 pub fn set_optional(src: &str, entity: &str, attr: &str, optional: bool) -> Result<String, String> {
-    let e = find_entity(src, entity).ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
-    let body = e.body.ok_or_else(|| format!("`{entity}` declares no attributes here"))?;
+    let e = find_entity(src, entity)
+        .ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
+    let body = e
+        .body
+        .ok_or_else(|| format!("`{entity}` declares no attributes here"))?;
     let a = attributes(src, &body)
         .into_iter()
         .find(|a| a.name == attr)
@@ -287,8 +304,11 @@ pub fn update_attr(
     ty: &str,
     type_of: Option<&str>,
 ) -> Result<String, String> {
-    let e = find_entity(src, entity).ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
-    let body = e.body.ok_or_else(|| format!("`{entity}` declares no attributes here"))?;
+    let e = find_entity(src, entity)
+        .ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
+    let body = e
+        .body
+        .ok_or_else(|| format!("`{entity}` declares no attributes here"))?;
     let attrs = attributes(src, &body);
     let a = attrs
         .iter()
@@ -320,7 +340,8 @@ pub fn update_attr(
 /// Add an index (field names, in order) to an entity's `@indexes`, or give
 /// it the annotation when it has none.
 pub fn add_index(src: &str, entity: &str, fields: &[String]) -> Result<String, String> {
-    let e = find_entity(src, entity).ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
+    let e = find_entity(src, entity)
+        .ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
     let kw = lex(&src[e.span.clone()])
         .into_iter()
         .find(|(t, _)| is_ident(t, "entity"))
@@ -332,12 +353,20 @@ pub fn add_index(src: &str, entity: &str, fields: &[String]) -> Result<String, S
         let open = e.span.start + at + "@indexes(".len();
         let q1 = open + src[open..].find('"').ok_or("@indexes takes a string")? + 1;
         let q2 = q1 + src[q1..].find('"').ok_or("@indexes takes a string")?;
-        let sep = if src[q1..q2].trim().is_empty() { "" } else { "; " };
+        let sep = if src[q1..q2].trim().is_empty() {
+            ""
+        } else {
+            "; "
+        };
         return Ok(splice(src, q2..q2, &format!("{sep}{list}")));
     }
     let line = src[..kw].rfind('\n').map_or(0, |i| i + 1);
     let indent = indent_at(src, kw).to_string();
-    Ok(splice(src, line..line, &format!("{indent}@indexes(\"{list}\")\n")))
+    Ok(splice(
+        src,
+        line..line,
+        &format!("{indent}@indexes(\"{list}\")\n"),
+    ))
 }
 
 /// Append an entity declaration at the end of the file.
@@ -352,7 +381,8 @@ pub fn add_entity(src: &str, decl: &str) -> String {
 /// Remove an entity declaration, with its annotations and the blank line
 /// after it.
 pub fn remove_entity(src: &str, entity: &str) -> Result<String, String> {
-    let e = find_entity(src, entity).ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
+    let e = find_entity(src, entity)
+        .ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
     let mut r = e.span;
     let line_start = src[..r.start].rfind('\n').map_or(0, |i| i + 1);
     if src[line_start..r.start].trim().is_empty() {
@@ -390,19 +420,37 @@ entity Task {
     fn finds_attributes_with_their_annotations() {
         let e = find_entity(SRC, "Task").unwrap();
         let attrs = attributes(SRC, &e.body.unwrap());
-        let names: Vec<_> = attrs.iter().map(|a| (a.name.as_str(), a.optional)).collect();
+        let names: Vec<_> = attrs
+            .iter()
+            .map(|a| (a.name.as_str(), a.optional))
+            .collect();
         assert_eq!(names, [("title", false), ("due", true), ("tags", false)]);
-        assert_eq!(&SRC[attrs[1].span.clone()], r#"@type("timestamp") due?: Long,"#);
-        assert!(find_entity(SRC, "Status").is_none(), "enums are not editable");
+        assert_eq!(
+            &SRC[attrs[1].span.clone()],
+            r#"@type("timestamp") due?: Long,"#
+        );
+        assert!(
+            find_entity(SRC, "Status").is_none(),
+            "enums are not editable"
+        );
     }
 
     #[test]
     fn adds_and_removes_attributes_in_place() {
         let s = add_attr(SRC, "Task", "done: Bool").unwrap();
-        assert!(s.contains("  tags: Set<User>,   // assignees\n  done: Bool,\n};"), "{s}");
+        assert!(
+            s.contains("  tags: Set<User>,   // assignees\n  done: Bool,\n};"),
+            "{s}"
+        );
         let s = remove_attr(&s, "Task", "due").unwrap();
         assert!(s.contains("  title: String,\n  tags: Set<User>,"), "{s}");
-        assert_eq!(remove_attr(&s, "Task", "done").unwrap().matches("done").count(), 0);
+        assert_eq!(
+            remove_attr(&s, "Task", "done")
+                .unwrap()
+                .matches("done")
+                .count(),
+            0
+        );
         // A body-less declaration gets one.
         let s = add_attr(SRC, "User", "nick?: String").unwrap();
         assert!(s.contains("entity User {\n  nick?: String,\n};"), "{s}");
@@ -414,10 +462,22 @@ entity Task {
         assert!(s.contains(r#"  @type("date") deadline: Long,"#), "{s}");
         let s = update_attr(SRC, "Task", "due", "due", true, "String", None).unwrap();
         assert!(s.contains("  due?: String,\n"), "{s}");
-        let s = update_attr(SRC, "Task", "title", "title", false, "Long", Some("timestamp")).unwrap();
+        let s = update_attr(
+            SRC,
+            "Task",
+            "title",
+            "title",
+            false,
+            "Long",
+            Some("timestamp"),
+        )
+        .unwrap();
         assert!(s.contains(r#"  @type("timestamp") title: Long,"#), "{s}");
         let s = update_attr(SRC, "Workspace", "name", "label", false, "String", None).unwrap();
-        assert!(s.contains(r#"  @length("1,80") label: String,"#), "other annotations stay: {s}");
+        assert!(
+            s.contains(r#"  @length("1,80") label: String,"#),
+            "other annotations stay: {s}"
+        );
         let s = update_attr(SRC, "Task", "tags", "tags", false, "Set<Workspace>", None).unwrap();
         assert!(s.contains("  tags: Set<Workspace>,   // assignees"), "{s}");
         assert!(update_attr(SRC, "Task", "title", "due", false, "Long", None).is_err());
@@ -427,12 +487,21 @@ entity Task {
     fn adds_indexes() {
         let f = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let s = add_index(SRC, "Task", &f(&["title", "due"])).unwrap();
-        assert!(s.contains("entity User;\n\n@indexes(\"title, due\")\nentity Task {"), "{s}");
+        assert!(
+            s.contains("entity User;\n\n@indexes(\"title, due\")\nentity Task {"),
+            "{s}"
+        );
         let s = add_index(&s, "Task", &f(&["tags"])).unwrap();
-        assert!(s.contains("@indexes(\"title, due; tags\")\nentity Task {"), "{s}");
+        assert!(
+            s.contains("@indexes(\"title, due; tags\")\nentity Task {"),
+            "{s}"
+        );
         // After other annotations, on the entity's own line.
         let s = add_index(SRC, "Workspace", &f(&["name"])).unwrap();
-        assert!(s.contains("@tenant\n@indexes(\"name\")\nentity Workspace {"), "{s}");
+        assert!(
+            s.contains("@tenant\n@indexes(\"name\")\nentity Workspace {"),
+            "{s}"
+        );
     }
 
     #[test]

@@ -18,9 +18,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 const KEYWORDS: &[&str] = &[
-    "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL", "EXISTS", "JOIN", "LEFT", "INNER", "ON", "AS",
-    "GROUP", "BY", "ORDER", "HAVING", "LIMIT", "OFFSET", "DISTINCT", "COUNT", "INSERT", "INTO", "VALUES", "UPDATE",
-    "SET", "DELETE", "CASE", "WHEN", "THEN", "ELSE", "END", "LIKE", "BETWEEN", "ASC", "DESC", "UNION", "WITH",
+    "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL", "EXISTS", "JOIN", "LEFT",
+    "INNER", "ON", "AS", "GROUP", "BY", "ORDER", "HAVING", "LIMIT", "OFFSET", "DISTINCT", "COUNT",
+    "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "CASE", "WHEN", "THEN", "ELSE", "END",
+    "LIKE", "BETWEEN", "ASC", "DESC", "UNION", "WITH",
 ];
 
 /// Completes the word before the cursor from SQL keywords and the schema's
@@ -53,7 +54,14 @@ fn matches(text: &Rope, offset: usize, names: &[String]) -> Vec<CompletionItem> 
 }
 
 impl CompletionProvider for SqlCompletion {
-    fn completions(&self, text: &Rope, offset: usize, _: CompletionContext, _: &mut Window, _: &mut App) -> Task<anyhow::Result<CompletionResponse>> {
+    fn completions(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _: CompletionContext,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Task<anyhow::Result<CompletionResponse>> {
         let items = matches(text, offset, &self.names.borrow());
         Task::ready(Ok(CompletionResponse::Array(items)))
     }
@@ -76,18 +84,28 @@ pub struct QueryView {
 }
 
 impl QueryView {
-    pub fn new(workspace: Entity<Workspace>, database: Entity<DatabaseView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        workspace: Entity<Workspace>,
+        database: Entity<DatabaseView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let names = Rc::new(RefCell::new(Vec::new()));
         let editor = cx.new(|cx| {
             let mut e = EditorState::new(window, cx).soft_wrap(false);
             crate::syntax::install(&mut e, "sql", cx);
             e.set_value("-- Ctrl+Enter runs the query\nSELECT 1", window, cx);
-            e.lsp_mut().completion_provider = Some(Rc::new(SqlCompletion { names: names.clone() }));
+            e.lsp_mut().completion_provider = Some(Rc::new(SqlCompletion {
+                names: names.clone(),
+            }));
             e
         });
         let subs = vec![
             cx.subscribe(&editor, |this, _, ev: &InputEvent, cx| {
-                if let InputEvent::PressEnter { secondary: true, .. } = ev {
+                if let InputEvent::PressEnter {
+                    secondary: true, ..
+                } = ev
+                {
                     this.run(cx);
                 }
             }),
@@ -99,7 +117,17 @@ impl QueryView {
                 cx.notify();
             }),
         ];
-        Self { workspace, database, editor, names, on_database: false, result: None, running: false, _task: None, _subs: subs }
+        Self {
+            workspace,
+            database,
+            editor,
+            names,
+            on_database: false,
+            result: None,
+            running: false,
+            _task: None,
+            _subs: subs,
+        }
     }
 
     /// The names completion offers, from the schema version in view.
@@ -117,10 +145,14 @@ impl QueryView {
     fn run(&mut self, cx: &mut Context<Self>) {
         let q = self.editor.read(cx).value().to_string();
         if self.on_database {
-            let Some(conn) = self.database.read(cx).conn() else { return };
+            let Some(conn) = self.database.read(cx).conn() else {
+                return;
+            };
             self.running = true;
             let job = cx.background_spawn(async move {
-                let mut c = conn.lock().map_err(|_| "the connection broke".to_string())?;
+                let mut c = conn
+                    .lock()
+                    .map_err(|_| "the connection broke".to_string())?;
                 c.query(&q).map_err(|e| format!("{e:#}"))
             });
             self._task = Some(cx.spawn(async move |this, cx| {
@@ -145,16 +177,44 @@ impl QueryView {
 /// Rows as a table of fixed-width cells.
 fn rows_table(rows: &Rows, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let cell = |s: &String| div().w(px(150.)).flex_shrink_0().px_2().py_0p5().overflow_hidden().whitespace_nowrap().child(s.clone());
+    let cell = |s: &String| {
+        div()
+            .w(px(150.))
+            .flex_shrink_0()
+            .px_2()
+            .py_0p5()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(s.clone())
+    };
     div()
         .id("rows")
         .max_h(px(360.))
         .overflow_scroll()
         .font_family(theme.mono_font_family.clone())
         .text_xs()
-        .child(div().flex().bg(theme.secondary).font_weight(FontWeight::BOLD).children(rows.0.iter().map(cell)))
-        .children(rows.1.iter().map(|r| div().flex().border_t_1().border_color(theme.border).children(r.iter().map(cell))))
-        .when(rows.1.is_empty(), |d| d.child(div().p_2().text_color(theme.muted_foreground).child("no rows")))
+        .child(
+            div()
+                .flex()
+                .bg(theme.secondary)
+                .font_weight(FontWeight::BOLD)
+                .children(rows.0.iter().map(cell)),
+        )
+        .children(rows.1.iter().map(|r| {
+            div()
+                .flex()
+                .border_t_1()
+                .border_color(theme.border)
+                .children(r.iter().map(cell))
+        }))
+        .when(rows.1.is_empty(), |d| {
+            d.child(
+                div()
+                    .p_2()
+                    .text_color(theme.muted_foreground)
+                    .child("no rows"),
+            )
+        })
         .into_any_element()
 }
 
@@ -172,15 +232,28 @@ impl Render for QueryView {
                     .items_center()
                     .gap_1()
                     .child(div().mr_2().font_weight(FontWeight::BOLD).child("Query"))
-                    .child(Button::new("on-sandbox").tooltip("Run on the test fixtures, in a fresh SQLite database").xsmall().ghost().label("Sandbox").selected(!self.on_database).on_click(cx.listener(|this, _, _, cx| {
-                        this.on_database = false;
-                        cx.notify();
-                    })))
                     .child(
-                        Button::new("on-database").tooltip("Run on the connected database")
+                        Button::new("on-sandbox")
+                            .tooltip("Run on the test fixtures, in a fresh SQLite database")
                             .xsmall()
                             .ghost()
-                            .label(if connected { "Database" } else { "Database (not connected)" })
+                            .label("Sandbox")
+                            .selected(!self.on_database)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.on_database = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("on-database")
+                            .tooltip("Run on the connected database")
+                            .xsmall()
+                            .ghost()
+                            .label(if connected {
+                                "Database"
+                            } else {
+                                "Database (not connected)"
+                            })
                             .selected(self.on_database)
                             .disabled(!connected)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -188,13 +261,27 @@ impl Render for QueryView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().ml_2().text_xs().text_color(theme.muted_foreground).child(if self.on_database {
-                        "the connected database"
-                    } else {
-                        "the test fixtures in a fresh SQLite database"
-                    }))
+                    .child(
+                        div()
+                            .ml_2()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(if self.on_database {
+                                "the connected database"
+                            } else {
+                                "the test fixtures in a fresh SQLite database"
+                            }),
+                    )
                     .child(div().flex_1())
-                    .child(Button::new("run").tooltip("Run the query (Ctrl+Enter)").small().primary().label("Run  Ctrl+Enter").disabled(self.running).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
+                    .child(
+                        Button::new("run")
+                            .tooltip("Run the query (Ctrl+Enter)")
+                            .small()
+                            .primary()
+                            .label("Run  Ctrl+Enter")
+                            .disabled(self.running)
+                            .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
+                    ),
             )
             .child(div().h(px(150.)).child(Editor::new(&self.editor).h_full()))
             .map(|d| match &self.result {
@@ -212,13 +299,23 @@ mod tests {
 
     fn labels(text: &str, names: &[String]) -> Vec<String> {
         let text = Rope::from(text);
-        matches(&text, text.len(), names).into_iter().map(|i| i.label).collect()
+        matches(&text, text.len(), names)
+            .into_iter()
+            .map(|i| i.label)
+            .collect()
     }
 
     #[test]
     fn completes_the_word_before_the_cursor() {
-        let names = vec!["project".to_string(), "project_member".to_string(), "status".to_string()];
-        assert_eq!(labels("SELECT * FROM proj", &names), ["project", "project_member"]);
+        let names = vec![
+            "project".to_string(),
+            "project_member".to_string(),
+            "status".to_string(),
+        ];
+        assert_eq!(
+            labels("SELECT * FROM proj", &names),
+            ["project", "project_member"]
+        );
         assert_eq!(labels("SELECT * FROM t wh", &names), ["WHERE", "WHEN"]);
         assert!(labels("SELECT ", &names).is_empty());
     }
@@ -228,8 +325,13 @@ mod tests {
     fn a_completion_replaces_the_whole_word() {
         let text = Rope::from("SELECT * FROM proj");
         let items = matches(&text, text.len(), &["project".to_string()]);
-        let Some(lsp_types::CompletionTextEdit::Edit(e)) = &items[0].text_edit else { panic!("{items:?}") };
-        assert_eq!(text.position_to_offset(&e.range.start), "SELECT * FROM ".len());
+        let Some(lsp_types::CompletionTextEdit::Edit(e)) = &items[0].text_edit else {
+            panic!("{items:?}")
+        };
+        assert_eq!(
+            text.position_to_offset(&e.range.start),
+            "SELECT * FROM ".len()
+        );
         assert_eq!(e.new_text, "project");
     }
 }

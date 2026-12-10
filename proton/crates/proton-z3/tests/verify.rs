@@ -206,7 +206,10 @@ fn hidden_fields_do_not_decide_reads() {
     );
     let z3 = Z3::default();
     let fs = Verifier::new(&leaky, &z3).builtins();
-    let f = fs.iter().find(|f| f.id == "builtin.no_hidden_read.Job.salary").unwrap();
+    let f = fs
+        .iter()
+        .find(|f| f.id == "builtin.no_hidden_read.Job.salary")
+        .unwrap();
     assert_eq!(f.status, Status::Refuted, "{}", f.message);
     let cx = f.counterexample.as_ref().unwrap();
     assert!(cx.replay_agrees && cx.cedar_agrees);
@@ -226,7 +229,10 @@ fn hidden_fields_do_not_decide_reads() {
         "#,
     );
     let fs = Verifier::new(&tight, &z3).builtins();
-    let f = fs.iter().find(|f| f.id == "builtin.no_hidden_read.Job.salary").unwrap();
+    let f = fs
+        .iter()
+        .find(|f| f.id == "builtin.no_hidden_read.Job.salary")
+        .unwrap();
     assert_eq!(f.status, Status::Proved, "{}", f.message);
 }
 
@@ -264,7 +270,10 @@ fn a_grant_that_breaks_a_property_is_found_with_its_row() {
         .expect("the property is checked");
     assert_eq!(f.status, Status::Refuted, "{f:?}");
     let cx = f.counterexample.as_ref().expect("a counterexample");
-    assert!(!cx.decoded.world.grants.is_empty(), "the counterexample holds the grant");
+    assert!(
+        !cx.decoded.world.grants.is_empty(),
+        "the counterexample holds the grant"
+    );
     assert!(cx.replay_agrees && cx.cedar_agrees, "{:?}", cx.steps);
 }
 
@@ -315,8 +324,14 @@ fn a_property_skipped_on_an_attribute_is_skipped_for_that_field_only() {
     let z3 = Z3::default();
     let fs = Verifier::new(&s, &z3).builtins();
     let status = |id: &str| fs.iter().find(|f| f.id == id).map(|f| f.status);
-    assert_eq!(status("builtin.no_self_grant.Ticket.assignee.read"), Some(Status::Skipped));
+    assert_eq!(
+        status("builtin.no_self_grant.Ticket.assignee.read"),
+        Some(Status::Skipped)
+    );
     // Checked, not skipped (and it holds: writing a reviewer takes being one
     // already, or the assignee).
-    assert_eq!(status("builtin.no_self_grant.Ticket.reviewer.read"), Some(Status::Proved));
+    assert_eq!(
+        status("builtin.no_self_grant.Ticket.reviewer.read"),
+        Some(Status::Proved)
+    );
 }

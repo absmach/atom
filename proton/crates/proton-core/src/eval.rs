@@ -64,9 +64,14 @@ impl World {
     pub fn gives(&self, g: &Grant, grant: &str) -> bool {
         g.grant.as_deref() == Some(grant)
             || g.role.is_some_and(|r| {
-                self.records.get(crate::schema::GRANT_ROLE_TEMPLATE).is_some_and(|rows| {
-                    rows.values().any(|t| t.get("role") == Some(&Val::Int(r)) && t.get("grant") == Some(&Val::Str(grant.into())))
-                })
+                self.records
+                    .get(crate::schema::GRANT_ROLE_TEMPLATE)
+                    .is_some_and(|rows| {
+                        rows.values().any(|t| {
+                            t.get("role") == Some(&Val::Int(r))
+                                && t.get("grant") == Some(&Val::Str(grant.into()))
+                        })
+                    })
             })
     }
 
@@ -145,7 +150,9 @@ pub fn principal_model(schema: &Schema, kind: &PrincipalKind) -> String {
         .unwrap_or_else(|| {
             // A built-in not in this schema: `user` is `User`.
             let mut c = kind.as_str().chars();
-            c.next().map_or_else(String::new, |f| f.to_ascii_uppercase().to_string() + c.as_str())
+            c.next().map_or_else(String::new, |f| {
+                f.to_ascii_uppercase().to_string() + c.as_str()
+            })
         })
 }
 
@@ -203,7 +210,10 @@ impl<'a> Evaluator<'a> {
             Target::Field(f, fa) => self.decide_field(model, f, *fa, id),
             Target::Custom(n) => {
                 let m = &self.schema.models[model];
-                let ent = Ent { model: model.to_string(), id };
+                let ent = Ent {
+                    model: model.to_string(),
+                    id,
+                };
                 self.decide_rule(m, &ent, n.clone(), m.access.custom(n))
             }
         }
@@ -291,7 +301,12 @@ impl<'a> Evaluator<'a> {
         if self.req.member {
             return Trace::leaf("caller is a member", true);
         }
-        match self.schema.platform_roles().into_iter().find(|r| self.req.platform_roles.contains(r)) {
+        match self
+            .schema
+            .platform_roles()
+            .into_iter()
+            .find(|r| self.req.platform_roles.contains(r))
+        {
             Some(r) => Trace::leaf(format!("caller holds the platform role {r}"), true),
             None => Trace::leaf("caller is a member", false),
         }
@@ -367,20 +382,24 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Pred::HasRole { role } => Trace::leaf(p.to_string(), self.roles.contains(role)),
-            Pred::PlatformRole { role } => Trace::leaf(p.to_string(), self.req.platform_roles.contains(role)),
-            Pred::Context { name, like, value } => {
-                Trace::leaf(p.to_string(), Pred::context_holds(name, *like, value, &self.req.context))
+            Pred::PlatformRole { role } => {
+                Trace::leaf(p.to_string(), self.req.platform_roles.contains(role))
             }
+            Pred::Context { name, like, value } => Trace::leaf(
+                p.to_string(),
+                Pred::context_holds(name, *like, value, &self.req.context),
+            ),
             Pred::Granted { grant } => {
                 let within = self.ancestors(ent);
                 let caller = self.ancestors(&self.req.caller);
                 // Grants live in a tenant: a request with none holds none.
-                let held = self.req.tenant.is_some() && self.world.grants.iter().any(|g| {
-                    self.world.gives(g, grant)
-                        && caller.contains(&g.principal)
-                        && within.contains(&g.resource)
-                        && g.expires.is_none_or(|t| t > self.req.now)
-                });
+                let held = self.req.tenant.is_some()
+                    && self.world.grants.iter().any(|g| {
+                        self.world.gives(g, grant)
+                            && caller.contains(&g.principal)
+                            && within.contains(&g.resource)
+                            && g.expires.is_none_or(|t| t > self.req.now)
+                    });
                 Trace::leaf(p.to_string(), held)
             }
             Pred::IsSet { path } => Trace::leaf(p.to_string(), self.path(ent, path) != V::Unset),
@@ -454,11 +473,15 @@ impl<'a> Evaluator<'a> {
             if !out.insert(e.clone()) {
                 continue;
             }
-            let Some(m) = self.schema.models.get(&e.model) else { continue };
+            let Some(m) = self.schema.models.get(&e.model) else {
+                continue;
+            };
             for f in crate::cedar::parent_fields(self.schema, m) {
                 let path = Path(vec![f.to_string()]);
                 match &m.fields[f].ty {
-                    FieldType::Many { .. } => stack.extend(self.list(&e, &path).unwrap_or_default()),
+                    FieldType::Many { .. } => {
+                        stack.extend(self.list(&e, &path).unwrap_or_default())
+                    }
                     _ => {
                         if let V::Ent(p) = self.path(&e, &path) {
                             stack.push(p);
@@ -560,7 +583,10 @@ fn show(v: &V) -> String {
 /// Parse `"user:1"` / `"device:7"` into a caller reference.
 pub fn parse_principal(schema: &Schema, s: &str) -> Option<Ent> {
     let (kind, id) = s.split_once(':')?;
-    let kind = schema.principal_kinds().into_iter().find(|k| k.as_str() == kind)?;
+    let kind = schema
+        .principal_kinds()
+        .into_iter()
+        .find(|k| k.as_str() == kind)?;
     Some(Ent {
         model: principal_model(schema, &kind),
         id: id.parse().ok()?,

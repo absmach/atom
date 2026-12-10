@@ -37,7 +37,10 @@ fn quote(s: &str) -> String {
 }
 
 fn first(rows: Rows) -> Vec<String> {
-    rows.1.into_iter().filter_map(|r| r.into_iter().next()).collect()
+    rows.1
+        .into_iter()
+        .filter_map(|r| r.into_iter().next())
+        .collect()
 }
 
 /// The `CHECK (…)` clauses of a `CREATE TABLE` statement, whitespace folded.
@@ -47,7 +50,9 @@ fn checks_in(create: &str) -> Vec<String> {
     let mut from = 0;
     while let Some(i) = upper[from..].find("CHECK") {
         let start = from + i;
-        let Some(open) = create[start..].find('(').map(|o| start + o) else { break };
+        let Some(open) = create[start..].find('(').map(|o| start + o) else {
+            break;
+        };
         let mut depth = 0;
         let mut end = open;
         for (j, c) in create[open..].char_indices() {
@@ -63,7 +68,13 @@ fn checks_in(create: &str) -> Vec<String> {
                 _ => {}
             }
         }
-        out.push(format!("CHECK {}", create[open..=end].split_whitespace().collect::<Vec<_>>().join(" ")));
+        out.push(format!(
+            "CHECK {}",
+            create[open..=end]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
         from = end + 1;
     }
     out.sort();
@@ -79,11 +90,18 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
             for t in tables {
                 let (name, create) = (t[0].clone(), t[1].clone());
                 let q = quote(&name);
-                let columns = query(&format!("SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info('{q}')"))?
-                    .1
-                    .into_iter()
-                    .map(|r| Column { name: r[0].clone(), ty: r[1].to_lowercase(), nullable: r[2] == "0" && r[4] == "0", default: Some(r[3].clone()).filter(|d| d != "NULL") })
-                    .collect();
+                let columns = query(&format!(
+                    "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info('{q}')"
+                ))?
+                .1
+                .into_iter()
+                .map(|r| Column {
+                    name: r[0].clone(),
+                    ty: r[1].to_lowercase(),
+                    nullable: r[2] == "0" && r[4] == "0",
+                    default: Some(r[3].clone()).filter(|d| d != "NULL"),
+                })
+                .collect();
                 // Composite keys come one row per column, numbered by id.
                 let mut keys: Vec<(String, Vec<String>, String, Vec<String>)> = Vec::new();
                 for r in query(&format!("SELECT id, \"from\", \"table\", \"to\" FROM pragma_foreign_key_list('{q}') ORDER BY id, seq"))?.1 {
@@ -95,19 +113,35 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
                         None => keys.push((r[0].clone(), vec![r[1].clone()], r[2].clone(), vec![r[3].clone()])),
                     }
                 }
-                let mut keys: Vec<String> = keys.into_iter().map(|(_, f, t, to)| format!("({}) → {t} ({})", f.join(", "), to.join(", "))).collect();
+                let mut keys: Vec<String> = keys
+                    .into_iter()
+                    .map(|(_, f, t, to)| format!("({}) → {t} ({})", f.join(", "), to.join(", ")))
+                    .collect();
                 keys.sort();
                 let mut indexes = Vec::new();
-                for r in query(&format!("SELECT name, \"unique\", origin FROM pragma_index_list('{q}') ORDER BY name"))?.1 {
+                for r in query(&format!(
+                    "SELECT name, \"unique\", origin FROM pragma_index_list('{q}') ORDER BY name"
+                ))?
+                .1
+                {
                     if r[2] == "pk" {
                         continue;
                     }
-                    let cols = first(query(&format!("SELECT name FROM pragma_index_info('{}') ORDER BY seqno", quote(&r[0])))?);
+                    let cols = first(query(&format!(
+                        "SELECT name FROM pragma_index_info('{}') ORDER BY seqno",
+                        quote(&r[0])
+                    ))?);
                     let unique = if r[1] == "1" { "unique " } else { "" };
                     indexes.push(format!("{unique}({})", cols.join(", ")));
                 }
                 indexes.sort();
-                out.push(TableShape { name, columns, keys, indexes, checks: checks_in(&create) });
+                out.push(TableShape {
+                    name,
+                    columns,
+                    keys,
+                    indexes,
+                    checks: checks_in(&create),
+                });
             }
         }
         Dialect::Postgres => {
@@ -119,13 +153,18 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
                     .into_iter()
                     .map(|r| Column { name: r[0].clone(), ty: r[1].clone(), nullable: r[2] == "YES", default: Some(r[3].clone()).filter(|d| d != "NULL") })
                     .collect();
-                let constraint = |kind: char, query: &mut dyn FnMut(&str) -> Result<Rows>| -> Result<Vec<String>> {
+                let constraint = |kind: char,
+                                  query: &mut dyn FnMut(&str) -> Result<Rows>|
+                 -> Result<Vec<String>> {
                     Ok(first(query(&format!(
                         "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
                          WHERE n.nspname = current_schema() AND t.relname = '{q}' AND c.contype = '{kind}' ORDER BY 1"
                     ))?))
                 };
-                let keys = constraint('f', query)?.into_iter().map(|k| k.replace("FOREIGN KEY ", "").replace(" REFERENCES ", " → ")).collect();
+                let keys = constraint('f', query)?
+                    .into_iter()
+                    .map(|k| k.replace("FOREIGN KEY ", "").replace(" REFERENCES ", " → "))
+                    .collect();
                 let checks = constraint('c', query)?;
                 let mut indexes: Vec<String> = first(query(&format!(
                     "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = '{q}' AND indexname NOT LIKE '%_pkey' ORDER BY indexname"
@@ -137,7 +176,13 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
                 })
                 .collect();
                 indexes.sort();
-                out.push(TableShape { name: t, columns, keys, indexes, checks });
+                out.push(TableShape {
+                    name: t,
+                    columns,
+                    keys,
+                    indexes,
+                    checks,
+                });
             }
         }
     }
@@ -151,6 +196,12 @@ mod tests {
     #[test]
     fn finds_check_clauses() {
         let sql = "CREATE TABLE t (\n  a TEXT CHECK (a IN ('x', 'y')),\n  b TEXT CHECK (length(b)   BETWEEN 1 AND 9)\n)";
-        assert_eq!(checks_in(sql), ["CHECK (a IN ('x', 'y'))", "CHECK (length(b) BETWEEN 1 AND 9)"]);
+        assert_eq!(
+            checks_in(sql),
+            [
+                "CHECK (a IN ('x', 'y'))",
+                "CHECK (length(b) BETWEEN 1 AND 9)"
+            ]
+        );
     }
 }

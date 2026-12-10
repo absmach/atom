@@ -28,8 +28,19 @@ pub struct DatabaseDialog {
 }
 
 impl DatabaseDialog {
-    pub fn new(database: Entity<DatabaseView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let kind = cx.new(|cx| SelectState::new(KINDS.map(SharedString::from).to_vec(), Some(IndexPath::new(0)), window, cx));
+    pub fn new(
+        database: Entity<DatabaseView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let kind = cx.new(|cx| {
+            SelectState::new(
+                KINDS.map(SharedString::from).to_vec(),
+                Some(IndexPath::new(0)),
+                window,
+                cx,
+            )
+        });
         let subs = vec![
             cx.observe(&database, |_, _, cx| cx.notify()),
             cx.subscribe(&kind, |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
@@ -37,7 +48,13 @@ impl DatabaseDialog {
                 cx.notify();
             }),
         ];
-        Self { database, kind, confirm: None, advanced: false, _subs: subs }
+        Self {
+            database,
+            kind,
+            confirm: None,
+            advanced: false,
+            _subs: subs,
+        }
     }
 
     /// Open the dialog over `window`, on the kind of database in use, looking
@@ -46,18 +63,34 @@ impl DatabaseDialog {
         this.update(cx, |d, cx| {
             d.confirm = None;
             let sqlite = d.database.read(cx).dialect() == Some(Dialect::Sqlite);
-            d.kind.update(cx, |k, cx| k.set_selected_index(Some(IndexPath::new(usize::from(sqlite))), window, cx));
+            d.kind.update(cx, |k, cx| {
+                k.set_selected_index(Some(IndexPath::new(usize::from(sqlite))), window, cx)
+            });
             d.database.update(cx, |db, cx| db.refresh_docker(cx));
         });
-        window.open_dialog(cx, move |dialog, _, _| dialog.title("Database").w(px(720.)).child(this.clone()));
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title("Database").w(px(720.)).child(this.clone())
+        });
     }
 
     fn sqlite(&self, cx: &App) -> bool {
-        self.kind.read(cx).selected_index(cx).is_some_and(|i| i.row == 1)
+        self.kind
+            .read(cx)
+            .selected_index(cx)
+            .is_some_and(|i| i.row == 1)
     }
 
     /// A destructive button: the first click asks, the second does it.
-    fn twice(&self, id: &'static str, label: &'static str, sure: &'static str, tip: &'static str, disabled: bool, run: fn(&mut DatabaseView, &mut Context<DatabaseView>), cx: &mut Context<Self>) -> Button {
+    fn twice(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        sure: &'static str,
+        tip: &'static str,
+        disabled: bool,
+        run: fn(&mut DatabaseView, &mut Context<DatabaseView>),
+        cx: &mut Context<Self>,
+    ) -> Button {
         let asked = self.confirm == Some(id);
         Button::new(id)
             .small()
@@ -79,7 +112,13 @@ impl DatabaseDialog {
     fn postgres(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let db = self.database.read(cx);
-        let (busy, name, state, on_docker, url_input) = (db.busy(), db.docker_database(cx), db.docker.clone(), db.on_docker(), db.url.clone());
+        let (busy, name, state, on_docker, url_input) = (
+            db.busy(),
+            db.docker_database(cx),
+            db.docker.clone(),
+            db.on_docker(),
+            db.url.clone(),
+        );
         let running = match &state {
             Some(State::Running { port }) => Some(docker_pg::url(*port, &name)),
             _ => None,
@@ -140,14 +179,36 @@ impl DatabaseDialog {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_sm().child("A file in the project, created when missing."))
+            .child(
+                div()
+                    .text_sm()
+                    .child("A file in the project, created when missing."),
+            )
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .child(div().w(px(280.)).child(Input::new(&path).small()))
-                    .child(Button::new("open-sqlite").small().primary().label("Open").tooltip("Open this SQLite file, relative to the project").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.database.update(cx, |d, cx| d.open_sqlite(cx)))))
-                    .child(self.twice("sqlite-reset", "Start fresh", "Delete the file? Click again", "Delete the file and open it again empty", busy, DatabaseView::reset_sqlite, cx)),
+                    .child(
+                        Button::new("open-sqlite")
+                            .small()
+                            .primary()
+                            .label("Open")
+                            .tooltip("Open this SQLite file, relative to the project")
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.database.update(cx, |d, cx| d.open_sqlite(cx))
+                            })),
+                    )
+                    .child(self.twice(
+                        "sqlite-reset",
+                        "Start fresh",
+                        "Delete the file? Click again",
+                        "Delete the file and open it again empty",
+                        busy,
+                        DatabaseView::reset_sqlite,
+                        cx,
+                    )),
             )
     }
 }
@@ -157,8 +218,17 @@ impl Render for DatabaseDialog {
         let theme = cx.theme().clone();
         let db = self.database.read(cx);
         let (busy, message) = (db.busy(), db.message());
-        let (connected, described, pending, seeds) = (db.conn().is_some(), db.described().unwrap_or_default(), db.pending().map_or(0, |p| p.len()), db.seed_count());
-        let panel = if self.sqlite(cx) { self.sqlite_panel(cx) } else { self.postgres(cx) };
+        let (connected, described, pending, seeds) = (
+            db.conn().is_some(),
+            db.described().unwrap_or_default(),
+            db.pending().map_or(0, |p| p.len()),
+            db.seed_count(),
+        );
+        let panel = if self.sqlite(cx) {
+            self.sqlite_panel(cx)
+        } else {
+            self.postgres(cx)
+        };
         let next = div()
             .flex()
             .flex_col()
@@ -186,10 +256,19 @@ impl Render for DatabaseDialog {
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child("Use")).child(div().w(px(160.)).child(Select::new(&self.kind).small())))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::BOLD).child("Use"))
+                    .child(div().w(px(160.)).child(Select::new(&self.kind).small())),
+            )
             .child(panel)
             .child(div().h(px(1.)).bg(theme.border))
             .child(next)
-            .when_some(message, |d, m| d.child(div().text_xs().text_color(theme.warning).child(m)))
+            .when_some(message, |d, m| {
+                d.child(div().text_xs().text_color(theme.warning).child(m))
+            })
     }
 }

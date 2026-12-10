@@ -159,12 +159,15 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         "check" => {
             let p = load(root, args, "dir")?;
             let drift = match (&p.schema, args["migrations"].as_bool().unwrap_or(false)) {
-                (Some(s), true) => [proton_core::sql::Dialect::Sqlite, proton_core::sql::Dialect::Postgres]
-                    .into_iter()
-                    .map(|d| drift::check(&p.root, s, d).map_err(|e| format!("{e:#}")))
-                    .filter_map(|r| r.transpose())
-                    .map(|r| r.map_or_else(|e| json!({ "error": e }), |r| json!(r)))
-                    .collect::<Vec<_>>(),
+                (Some(s), true) => [
+                    proton_core::sql::Dialect::Sqlite,
+                    proton_core::sql::Dialect::Postgres,
+                ]
+                .into_iter()
+                .map(|d| drift::check(&p.root, s, d).map_err(|e| format!("{e:#}")))
+                .filter_map(|r| r.transpose())
+                .map(|r| r.map_or_else(|e| json!({ "error": e }), |r| json!(r)))
+                .collect::<Vec<_>>(),
                 _ => Vec::new(),
             };
             match &p.schema {
@@ -266,17 +269,24 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         "list" => {
             let p = load(root, args, "dir")?;
             let s = schema(&p)?;
-            let d = proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
-                .context("dialect is postgres or sqlite")?;
-            let q: proton_core::list::ListQuery =
-                serde_json::from_value(args.clone()).context("list takes a model, and optionally filters, sort, joins, limit and after")?;
-            let roles = args["as"].as_str().map(|r| s.role_closure(&[r.to_string()]));
-            let l = proton_core::list::list(s, &q, roles.as_ref(), d).map_err(anyhow::Error::msg)?;
+            let d =
+                proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
+                    .context("dialect is postgres or sqlite")?;
+            let q: proton_core::list::ListQuery = serde_json::from_value(args.clone()).context(
+                "list takes a model, and optionally filters, sort, joins, limit and after",
+            )?;
+            let roles = args["as"]
+                .as_str()
+                .map(|r| s.role_closure(&[r.to_string()]));
+            let l =
+                proton_core::list::list(s, &q, roles.as_ref(), d).map_err(anyhow::Error::msg)?;
             Ok(serde_json::to_value(l)?)
         }
         "advise" => {
             let p = load(root, args, "dir")?;
-            Ok(serde_json::to_value(proton_core::advise::advise(schema(&p)?))?)
+            Ok(serde_json::to_value(proton_core::advise::advise(schema(
+                &p,
+            )?))?)
         }
         "rls" => {
             let p = load(root, args, "dir")?;
@@ -284,8 +294,9 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         }
         "materialize" => {
             let p = load(root, args, "dir")?;
-            let d = proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
-                .context("dialect is postgres or sqlite")?;
+            let d =
+                proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
+                    .context("dialect is postgres or sqlite")?;
             Ok(json!({ "script": proton_core::materialize::script(schema(&p)?, d) }))
         }
         "cedar" => {
@@ -354,10 +365,17 @@ mod tests {
         let r = call_tool("explain", json!({ "caller": "user:1" }));
         assert_eq!(r["isError"], true);
 
-        let r = call_tool("list", json!({ "model": "Project", "sort": { "field": "budget", "desc": true }, "joins": ["workspace"] }));
+        let r = call_tool(
+            "list",
+            json!({ "model": "Project", "sort": { "field": "budget", "desc": true }, "joins": ["workspace"] }),
+        );
         assert_eq!(r["isError"], false);
         let v: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
         assert!(v["sql"].as_str().unwrap().contains("CASE WHEN"));
-        assert!(v["columns"].as_array().unwrap().iter().any(|c| c["name"] == "budget" && c["masked"] == true));
+        assert!(v["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "budget" && c["masked"] == true));
     }
 }

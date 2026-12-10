@@ -25,18 +25,35 @@ pub fn access_table(m: &Model) -> String {
 /// Problems with `@materialize` on the compiled schema.
 pub fn problems(schema: &Schema) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let membership = schema.models.values().find(|m| m.membership).and_then(crate::rls::membership_columns);
+    let membership = schema
+        .models
+        .values()
+        .find(|m| m.membership)
+        .and_then(crate::rls::membership_columns);
     for m in schema.models.values().filter(|m| m.materialize) {
         let at = |d: Diagnostic| d.at(m.name.clone());
         if !matches!(m.scope, Scope::Tenant { .. }) || membership.is_none() {
-            out.push(at(Diagnostic::new("P0120", format!("@materialize on {} needs a model inside the tenant, and a tenant with roles", m.name))
-                .help("access is stored per member of the tenant")));
+            out.push(at(Diagnostic::new(
+                "P0120",
+                format!(
+                    "@materialize on {} needs a model inside the tenant, and a tenant with roles",
+                    m.name
+                ),
+            )
+            .help("access is stored per member of the tenant")));
         }
         let rule = m.access.action(Action::Read);
         if rule.is_none() {
-            out.push(at(Diagnostic::new("P0121", format!("{} has no read rule to materialize", m.name))));
+            out.push(at(Diagnostic::new(
+                "P0121",
+                format!("{} has no read rule to materialize", m.name),
+            )));
         }
-        if rule.into_iter().flat_map(|r| r.allow.iter().chain(r.deny.iter())).any(reads_now) {
+        if rule
+            .into_iter()
+            .flat_map(|r| r.allow.iter().chain(r.deny.iter()))
+            .any(reads_now)
+        {
             out.push(at(Diagnostic::new("P0122", format!("the read rule of {} reads context.now, so its answer changes with time and cannot be stored", m.name))
                 .help("drop @materialize, or move the time condition out of the read rule")));
         }
@@ -64,12 +81,21 @@ fn reads_now(p: &Pred) -> bool {
 
 /// The statements that rebuild the access table of `m`.
 pub fn refresh(schema: &Schema, m: &Model, d: Dialect) -> String {
-    let Some((mt, (tc, pc, rc, sc))) = schema.models.values().find(|x| x.membership).and_then(|x| crate::rls::membership_columns(x).map(|c| (x, c))) else {
+    let Some((mt, (tc, pc, rc, sc))) = schema
+        .models
+        .values()
+        .find(|x| x.membership)
+        .and_then(|x| crate::rls::membership_columns(x).map(|c| (x, c)))
+    else {
         return String::new();
     };
-    let Scope::Tenant { field } = &m.scope else { return String::new() };
+    let Scope::Tenant { field } = &m.scope else {
+        return String::new();
+    };
     let tenant = format!("t.{}", ident(&m.fields[field].column));
-    let active = sc.map(|c| format!(" AND mm.{} = 'active'", ident(&c))).unwrap_or_default();
+    let active = sc
+        .map(|c| format!(" AND mm.{} = 'active'", ident(&c)))
+        .unwrap_or_default();
     let membership = format!(
         "FROM {} mm{{roles}} WHERE mm.{} = {tenant} AND mm.{} = p.kind AND mm.{} = p.id{active}",
         ident(&mt.table),
@@ -93,16 +119,29 @@ pub fn refresh(schema: &Schema, m: &Model, d: Dialect) -> String {
                     .collect();
                 let (from, value) = match d {
                     Dialect::Sqlite => (format!(", json_each(mm.{}) x", ident(&rc)), "x.value"),
-                    Dialect::Postgres => (format!(", jsonb_array_elements_text(mm.{}::jsonb) x(v)", ident(&rc)), "x.v"),
+                    Dialect::Postgres => (
+                        format!(", jsonb_array_elements_text(mm.{}::jsonb) x(v)", ident(&rc)),
+                        "x.v",
+                    ),
                 };
-                format!("EXISTS (SELECT 1 {} AND {value} IN ({}))", membership.replace("{roles}", &from), holders.join(", "))
+                format!(
+                    "EXISTS (SELECT 1 {} AND {value} IN ({}))",
+                    membership.replace("{roles}", &from),
+                    holders.join(", ")
+                )
             }
             _ => return None,
         })
     });
     let principals: Vec<String> = schema
         .principal_models()
-        .filter_map(|p| Some(format!("SELECT '{}' AS kind, id FROM {}", p.principal.as_ref()?.as_str(), ident(&p.table))))
+        .filter_map(|p| {
+            Some(format!(
+                "SELECT '{}' AS kind, id FROM {}",
+                p.principal.as_ref()?.as_str(),
+                ident(&p.table)
+            ))
+        })
         .collect();
     let acc = ident(&access_table(m));
     format!(
@@ -124,7 +163,9 @@ fn watched(schema: &Schema, m: &Model) -> Vec<String> {
                     cur = &schema.models[target];
                     out.push(cur.table.clone());
                 }
-                Some(FieldType::Many { through, .. }) => out.push(schema.models[through].table.clone()),
+                Some(FieldType::Many { through, .. }) => {
+                    out.push(schema.models[through].table.clone())
+                }
                 _ => {}
             }
         }
@@ -136,7 +177,9 @@ fn watched(schema: &Schema, m: &Model) -> Vec<String> {
             }
         };
         match p {
-            Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| pred(schema, m, a, out)),
+            Pred::And { args } | Pred::Or { args } => {
+                args.iter().for_each(|a| pred(schema, m, a, out))
+            }
             Pred::Not { arg } => pred(schema, m, arg, out),
             Pred::Cmp { lhs, rhs, .. } => {
                 term(lhs, out);
@@ -152,7 +195,13 @@ fn watched(schema: &Schema, m: &Model) -> Vec<String> {
         }
     }
     let mut out = vec![m.table.clone()];
-    out.extend(schema.models.values().filter(|x| x.membership).map(|x| x.table.clone()));
+    out.extend(
+        schema
+            .models
+            .values()
+            .filter(|x| x.membership)
+            .map(|x| x.table.clone()),
+    );
     if let Some(r) = m.access.action(Action::Read) {
         for p in r.allow.iter().chain(r.deny.iter()) {
             pred(schema, m, p, &mut out);
@@ -212,8 +261,14 @@ mod tests {
 
     fn codes(models: &str, policies: &str) -> Vec<&'static str> {
         let c = compile(&[
-            Source { name: "t.cedarschema".into(), text: models.into() },
-            Source { name: "t.cedar".into(), text: policies.into() },
+            Source {
+                name: "t.cedarschema".into(),
+                text: models.into(),
+            },
+            Source {
+                name: "t.cedar".into(),
+                text: policies.into(),
+            },
         ]);
         c.diagnostics.iter().map(|d| d.code).collect()
     }
@@ -227,7 +282,10 @@ mod tests {
             entity Doc { org: Org, until: Long };
         "#;
         assert!(codes(models, r#"permit (principal, action == Action::"read", resource is Doc) when { principal in resource.org.member };"#).is_empty());
-        let timed = codes(models, r#"permit (principal, action == Action::"read", resource is Doc) when { resource.until > context.now };"#);
+        let timed = codes(
+            models,
+            r#"permit (principal, action == Action::"read", resource is Doc) when { resource.until > context.now };"#,
+        );
         assert_eq!(timed, ["P0122"]);
         let global = codes("@tenant\nentity Org { name: String, member: Role };\n@materialize\nentity Tag { name: String };", r#"permit (principal, action == Action::"read", resource is Tag);"#);
         assert_eq!(global, ["P0120"]);

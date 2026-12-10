@@ -2,6 +2,7 @@
 //! save with Ctrl+S. Problems from the last compile are listed below.
 
 use crate::workspace::{InputFile, Workspace, WorkspaceEvent};
+use gpui_kit::base::input::Position;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState, InputEvent},
@@ -9,7 +10,6 @@ use gpui_kit::component::{
     theme::ActiveTheme as _,
     Disableable as _, IndexPath,
 };
-use gpui_kit::base::input::Position;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -52,25 +52,38 @@ impl SourceView {
         let editor = cx.new(|cx| {
             let mut e = EditorState::new(window, cx).soft_wrap(false);
             crate::syntax::install(&mut e, "cedar", cx);
-            e.lsp_mut().completion_provider = Some(Rc::new(crate::syntax::CedarCompletion { names: names.clone(), cedar: cedar.clone() }));
+            e.lsp_mut().completion_provider = Some(Rc::new(crate::syntax::CedarCompletion {
+                names: names.clone(),
+                cedar: cedar.clone(),
+            }));
             e
         });
         let subs = vec![
-            cx.subscribe_in(&select, window, |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
-                let SelectEvent::Confirm(Some(label)) = ev else { return };
-                if let Some(i) = this.files.iter().position(|f| f.label == label.as_ref()) {
-                    this.open(i, window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &select,
+                window,
+                |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
+                    let SelectEvent::Confirm(Some(label)) = ev else {
+                        return;
+                    };
+                    if let Some(i) = this.files.iter().position(|f| f.label == label.as_ref()) {
+                        this.open(i, window, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(&editor, window, |this, editor, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {
                     this.dirty = editor.read(cx).value().as_ref() != this.saved;
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(&workspace, window, |this, _, _: &WorkspaceEvent, window, cx| {
-                this.refresh(window, cx);
-            }),
+            cx.subscribe_in(
+                &workspace,
+                window,
+                |this, _, _: &WorkspaceEvent, window, cx| {
+                    this.refresh(window, cx);
+                },
+            ),
         ];
         let mut view = Self {
             workspace,
@@ -114,7 +127,13 @@ impl SourceView {
 
     /// Completion offers the models, fields and roles of the last compile.
     fn update_names(&mut self, cx: &App) {
-        if let Some(s) = self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.as_ref()) {
+        if let Some(s) = self
+            .workspace
+            .read(cx)
+            .project
+            .as_ref()
+            .and_then(|p| p.schema.as_ref())
+        {
             *self.names.borrow_mut() = crate::syntax::names(s);
         }
     }
@@ -138,7 +157,8 @@ impl SourceView {
             if !self.dirty && f.text != self.saved {
                 self.saved = f.text.clone();
                 let text = f.text.clone();
-                self.editor.update(cx, |e, cx| e.set_value(text, window, cx));
+                self.editor
+                    .update(cx, |e, cx| e.set_value(text, window, cx));
             }
         }
         cx.notify();
@@ -150,11 +170,15 @@ impl SourceView {
             if !f.name.ends_with(".cedarschema") {
                 return None;
             }
-            f.text.lines().position(|l| {
-                let mut words = l.split(|c: char| !(c.is_alphanumeric() || c == '_'));
-                words.any(|w| w == "entity") && l.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == name)
-            })
-            .map(|line| (i, line))
+            f.text
+                .lines()
+                .position(|l| {
+                    let mut words = l.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+                    words.any(|w| w == "entity")
+                        && l.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                            .any(|w| w == name)
+                })
+                .map(|line| (i, line))
         });
         let Some((i, line)) = found else { return };
         if i != self.current {
@@ -162,7 +186,9 @@ impl SourceView {
             if self.current != i {
                 return;
             }
-            self.select.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(i)), window, cx));
+            self.select.update(cx, |s, cx| {
+                s.set_selected_index(Some(IndexPath::new(i)), window, cx)
+            });
         }
         self.editor.update(cx, |e, cx| {
             e.set_cursor_position(Position::new(line as u32, 0), window, cx)
@@ -183,7 +209,9 @@ impl SourceView {
         if self.locked {
             return;
         }
-        let Some(f) = self.files.get(self.current) else { return };
+        let Some(f) = self.files.get(self.current) else {
+            return;
+        };
         let text = self.editor.read(cx).value().to_string();
         match self.workspace.read(cx).save(&f.name, &text) {
             Ok(()) => {
@@ -200,7 +228,11 @@ impl SourceView {
 impl Render for SourceView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let name = self.files.get(self.current).map(|f| f.name.clone()).unwrap_or_default();
+        let name = self
+            .files
+            .get(self.current)
+            .map(|f| f.name.clone())
+            .unwrap_or_default();
         let diags = self
             .workspace
             .read(cx)
@@ -223,29 +255,59 @@ impl Render for SourceView {
                     .items_center()
                     .gap_2()
                     .child(div().w(px(220.)).child(Select::new(&self.select)))
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(name))
-                    .when(self.dirty, |d| d.child(div().text_xs().text_color(theme.warning).child("unsaved")))
-                    .when(self.locked, |d| {
-                        d.child(div().text_xs().text_color(theme.warning).child("read-only while the agent runs"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(name),
+                    )
+                    .when(self.dirty, |d| {
+                        d.child(div().text_xs().text_color(theme.warning).child("unsaved"))
                     })
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(self.message.clone()))
+                    .when(self.locked, |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.warning)
+                                .child("read-only while the agent runs"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(self.message.clone()),
+                    )
                     .child(div().flex_1())
                     .child(
-                        Button::new("save").tooltip("Save this file (Ctrl+S)")
+                        Button::new("save")
+                            .tooltip("Save this file (Ctrl+S)")
                             .primary()
                             .label("Save (Ctrl+S)")
                             .disabled(!self.dirty || self.locked)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(&Save, window, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.save(&Save, window, cx)),
+                            ),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(Editor::new(&self.editor).h_full()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(Editor::new(&self.editor).h_full()),
+            )
             .child(
                 div()
                     .id("problems")
                     .max_h(px(200.))
                     .overflow_y_scroll()
                     .when(diags.is_empty(), |d| {
-                        d.child(div().text_xs().text_color(theme.success).child("● no problems"))
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.success)
+                                .child("● no problems"),
+                        )
                     })
                     .children(diags.into_iter().map(|d| {
                         div()
@@ -262,9 +324,13 @@ impl Render for SourceView {
                             )
                             .when_some(d.file.clone().or(d.path.clone()), |el, at| {
                                 let at = format!("{at} {}", d.path.clone().unwrap_or_default());
-                                el.child(div().text_xs().text_color(theme.muted_foreground).child(at))
+                                el.child(
+                                    div().text_xs().text_color(theme.muted_foreground).child(at),
+                                )
                             })
-                            .when_some(d.help.clone(), |el, h| el.child(div().text_xs().child(format!("help: {h}"))))
+                            .when_some(d.help.clone(), |el, h| {
+                                el.child(div().text_xs().child(format!("help: {h}")))
+                            })
                     })),
             )
     }

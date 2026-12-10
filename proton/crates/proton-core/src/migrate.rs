@@ -43,10 +43,16 @@ impl Snapshot {
     /// included. Empty when the migrations are up to date, which is what a
     /// runtime checks before it serves the model.
     pub fn behind(&self, schema: &crate::Schema) -> Vec<Change> {
-        let mut changes = diff(&self.tables, &crate::sql::tables(schema, self.dialect), self.dialect);
+        let mut changes = diff(
+            &self.tables,
+            &crate::sql::tables(schema, self.dialect),
+            self.dialect,
+        );
         let view = crate::sql::principal_view(schema, self.dialect);
         if view != self.principal_view {
-            changes.push(run(view.unwrap_or_else(|| "DROP VIEW principal_info".into())));
+            changes.push(run(
+                view.unwrap_or_else(|| "DROP VIEW principal_info".into())
+            ));
         }
         changes
     }
@@ -99,7 +105,12 @@ fn widens(old: &str, new: &str) -> bool {
 /// the pragmas do it when the file runs elsewhere, outside a transaction).
 fn rebuild(t: &Table) -> String {
     let tmp = format!("{}__proton_new", t.name);
-    let create = Table { name: tmp.clone(), indexes: Vec::new(), ..t.clone() }.create();
+    let create = Table {
+        name: tmp.clone(),
+        indexes: Vec::new(),
+        ..t.clone()
+    }
+    .create();
     let cols: Vec<String> = t.columns.iter().map(|(c, _)| ident(c)).collect();
     let mut s = format!(
         "PRAGMA foreign_keys = OFF;\n{}INSERT INTO {} ({cols}) SELECT {cols} FROM {};\nDROP TABLE {};\nALTER TABLE {} RENAME TO {};\n",
@@ -151,7 +162,9 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
         let only_safe = !(relaxed.is_empty() && widened.is_empty())
             && t.columns.len() == o.columns.len()
             && t.columns.iter().all(|(c, def)| {
-                relaxed.contains(&c) || widened.contains(&c) || o.columns.iter().any(|(oc, od)| oc == c && od == def)
+                relaxed.contains(&c)
+                    || widened.contains(&c)
+                    || o.columns.iter().any(|(oc, od)| oc == c && od == def)
             })
             && t.constraints == o.constraints;
         if d == Dialect::Sqlite && only_safe {
@@ -336,14 +349,29 @@ mod tests {
 
     #[test]
     fn a_list_of_allowed_values_that_grows_is_altered_and_one_that_shrinks_is_left_to_a_person() {
-        let col = |vals: &str| table("grants", &[("id", "id BIGINT PRIMARY KEY"), ("grant", &format!("\"grant\" TEXT CHECK (\"grant\" IN ({vals}))"))], &[]);
+        let col = |vals: &str| {
+            table(
+                "grants",
+                &[
+                    ("id", "id BIGINT PRIMARY KEY"),
+                    (
+                        "grant",
+                        &format!("\"grant\" TEXT CHECK (\"grant\" IN ({vals}))"),
+                    ),
+                ],
+                &[],
+            )
+        };
         let old = vec![col("'viewer'")];
         let grown = vec![col("'editor', 'viewer'")];
         let pg = diff(&old, &grown, Dialect::Postgres);
         assert_eq!(pg.len(), 1);
         assert!(!pg[0].commented && pg[0].sql.contains(r#"DROP CONSTRAINT IF EXISTS "grants_grant_check", ADD CONSTRAINT "grants_grant_check" CHECK ("grant" IN ('editor', 'viewer'))"#), "{pg:?}");
         let lite = diff(&old, &grown, Dialect::Sqlite);
-        assert!(lite.len() == 1 && !lite[0].commented && lite[0].sql.contains("RENAME TO"), "{lite:?}");
+        assert!(
+            lite.len() == 1 && !lite[0].commented && lite[0].sql.contains("RENAME TO"),
+            "{lite:?}"
+        );
         let shrunk = diff(&grown, &old, Dialect::Postgres);
         assert!(shrunk.iter().all(|c| c.commented), "{shrunk:?}");
     }
@@ -398,8 +426,13 @@ mod tests {
     #[test]
     fn migrations_are_behind_until_they_give_the_model() {
         let compile = |extra: &str| {
-            let schema = format!("@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{extra}");
-            let sources = [crate::Source { name: "schema/app.cedarschema".into(), text: schema }];
+            let schema = format!(
+                "@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{extra}"
+            );
+            let sources = [crate::Source {
+                name: "schema/app.cedarschema".into(),
+                text: schema,
+            }];
             let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
             c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
         };
@@ -411,6 +444,9 @@ mod tests {
         assert_eq!(snap.behind(&s), vec![], "the migrations give the model");
         let more = compile("entity Human { phone?: String };");
         let behind = snap.behind(&more);
-        assert!(behind.iter().any(|c| c.sql.contains("\"phone\"")), "{behind:?}");
+        assert!(
+            behind.iter().any(|c| c.sql.contains("\"phone\"")),
+            "{behind:?}"
+        );
     }
 }

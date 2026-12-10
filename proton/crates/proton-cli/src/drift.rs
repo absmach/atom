@@ -42,12 +42,28 @@ fn compatible(expected: &str, actual: &str) -> bool {
     expected == actual
         || matches!(
             (expected, actual),
-            ("integer", "bigint") | ("smallint", "integer") | ("smallint", "bigint") | ("character varying", "text")
+            ("integer", "bigint")
+                | ("smallint", "integer")
+                | ("smallint", "bigint")
+                | ("character varying", "text")
         )
 }
 
-fn finding(code: &'static str, error: bool, table: &str, column: Option<&str>, message: String) -> Finding {
-    Finding { code, error, table: table.to_string(), column: column.map(str::to_string), message, file: None }
+fn finding(
+    code: &'static str,
+    error: bool,
+    table: &str,
+    column: Option<&str>,
+    message: String,
+) -> Finding {
+    Finding {
+        code,
+        error,
+        table: table.to_string(),
+        column: column.map(str::to_string),
+        message,
+        file: None,
+    }
 }
 
 /// The differences between the tables Cedar gives and the actual ones.
@@ -56,7 +72,13 @@ pub fn compare(expected: &Shape, actual: &Shape) -> Vec<Finding> {
     for e in expected {
         let t = e.name.as_str();
         let Some(a) = actual.iter().find(|a| a.name == e.name) else {
-            out.push(finding("D0101", true, t, None, format!("table `{t}` is missing")));
+            out.push(finding(
+                "D0101",
+                true,
+                t,
+                None,
+                format!("table `{t}` is missing"),
+            ));
             continue;
         };
         table(e, a, &mut out);
@@ -69,37 +91,113 @@ fn table(e: &TableShape, a: &TableShape, out: &mut Vec<Finding>) {
     for ec in &e.columns {
         let c = ec.name.as_str();
         let Some(ac) = a.columns.iter().find(|x| x.name == ec.name) else {
-            out.push(finding("D0102", true, t, Some(c), format!("column `{t}.{c}` is missing")));
+            out.push(finding(
+                "D0102",
+                true,
+                t,
+                Some(c),
+                format!("column `{t}.{c}` is missing"),
+            ));
             continue;
         };
         if !compatible(&ec.ty, &ac.ty) {
-            out.push(finding("D0103", true, t, Some(c), format!("`{t}.{c}` is {} where Cedar gives {}", ac.ty, ec.ty)));
+            out.push(finding(
+                "D0103",
+                true,
+                t,
+                Some(c),
+                format!("`{t}.{c}` is {} where Cedar gives {}", ac.ty, ec.ty),
+            ));
         }
         if !ec.nullable && ac.nullable {
-            out.push(finding("D0104", true, t, Some(c), format!("`{t}.{c}` allows NULL where Cedar requires a value")));
+            out.push(finding(
+                "D0104",
+                true,
+                t,
+                Some(c),
+                format!("`{t}.{c}` allows NULL where Cedar requires a value"),
+            ));
         }
         if ec.nullable && !ac.nullable {
-            out.push(finding("D0105", true, t, Some(c), format!("`{t}.{c}` requires a value Cedar leaves optional")));
+            out.push(finding(
+                "D0105",
+                true,
+                t,
+                Some(c),
+                format!("`{t}.{c}` requires a value Cedar leaves optional"),
+            ));
         }
         match (&ec.default, &ac.default) {
-            (Some(_), None) if !ac.nullable => out.push(finding("D0106", true, t, Some(c), format!("`{t}.{c}` has no default, so creating a record without it fails"))),
-            (Some(x), Some(y)) if x != y => out.push(finding("D0201", false, t, Some(c), format!("`{t}.{c}` defaults to {y} where Cedar says {x}"))),
+            (Some(_), None) if !ac.nullable => out.push(finding(
+                "D0106",
+                true,
+                t,
+                Some(c),
+                format!("`{t}.{c}` has no default, so creating a record without it fails"),
+            )),
+            (Some(x), Some(y)) if x != y => out.push(finding(
+                "D0201",
+                false,
+                t,
+                Some(c),
+                format!("`{t}.{c}` defaults to {y} where Cedar says {x}"),
+            )),
             _ => {}
         }
     }
-    for ac in a.columns.iter().filter(|ac| !e.columns.iter().any(|x| x.name == ac.name)) {
+    for ac in a
+        .columns
+        .iter()
+        .filter(|ac| !e.columns.iter().any(|x| x.name == ac.name))
+    {
         if !ac.nullable && ac.default.is_none() {
             out.push(finding("D0107", true, t, Some(&ac.name), format!("extra column `{t}.{}` requires a value, so records Cedar allows cannot be created", ac.name)));
         }
     }
-    let unique = |v: &Vec<String>| v.iter().filter(|i| i.starts_with("unique ")).cloned().collect::<Vec<_>>();
-    for (code, what, mine, theirs) in [("D0108", "foreign key", &e.keys, &a.keys), ("D0109", "unique constraint", &unique(&e.indexes), &unique(&a.indexes)), ("D0110", "check", &e.checks, &a.checks)] {
+    let unique = |v: &Vec<String>| {
+        v.iter()
+            .filter(|i| i.starts_with("unique "))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    for (code, what, mine, theirs) in [
+        ("D0108", "foreign key", &e.keys, &a.keys),
+        (
+            "D0109",
+            "unique constraint",
+            &unique(&e.indexes),
+            &unique(&a.indexes),
+        ),
+        ("D0110", "check", &e.checks, &a.checks),
+    ] {
         for k in mine.iter().filter(|k| !theirs.contains(k)) {
             let tenant = code == "D0108" && k.contains(", ");
-            out.push(finding(code, true, t, None, format!("{what} {k} is missing{}", if tenant { " (tenant isolation relies on it)" } else { "" })));
+            out.push(finding(
+                code,
+                true,
+                t,
+                None,
+                format!(
+                    "{what} {k} is missing{}",
+                    if tenant {
+                        " (tenant isolation relies on it)"
+                    } else {
+                        ""
+                    }
+                ),
+            ));
         }
     }
-    for (code, what, mine, theirs) in [("D0202", "foreign key", &a.keys, &e.keys), ("D0203", "unique constraint", &unique(&a.indexes), &unique(&e.indexes)), ("D0204", "check", &a.checks, &e.checks)] {
+    for (code, what, mine, theirs) in [
+        ("D0202", "foreign key", &a.keys, &e.keys),
+        (
+            "D0203",
+            "unique constraint",
+            &unique(&a.indexes),
+            &unique(&e.indexes),
+        ),
+        ("D0204", "check", &a.checks, &e.checks),
+    ] {
         for k in mine.iter().filter(|k| !theirs.contains(k)) {
             out.push(finding(code, false, t, None, format!("extra {what} {k} is stricter than Cedar: some records it allows cannot be stored")));
         }
@@ -109,7 +207,9 @@ fn table(e: &TableShape, a: &TableShape, out: &mut Vec<Finding>) {
 /// Findings of the last step, each with the migration that brought it in:
 /// the first step of the run of steps at the end that all have it.
 pub fn findings(expected: &Shape, steps: &[(String, Shape)]) -> Vec<Finding> {
-    let Some((_, last)) = steps.last() else { return Vec::new() };
+    let Some((_, last)) = steps.last() else {
+        return Vec::new();
+    };
     let per: Vec<Vec<Finding>> = steps.iter().map(|(_, s)| compare(expected, s)).collect();
     compare(expected, last)
         .into_iter()
@@ -142,9 +242,13 @@ impl Scratch {
             }
             Dialect::Postgres => {
                 let mut c = crate::pg::connect(&crate::pg::local_url()?)?;
-                let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_nanos();
                 let schema = format!("proton_drift_{}_{nanos}", std::process::id());
-                c.batch_execute(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema};"))?;
+                c.batch_execute(&format!(
+                    "CREATE SCHEMA {schema}; SET search_path TO {schema};"
+                ))?;
                 Scratch::Pg(c, schema)
             }
         })
@@ -173,7 +277,9 @@ impl Scratch {
                                     rusqlite::types::Value::Integer(v) => v.to_string(),
                                     rusqlite::types::Value::Real(v) => v.to_string(),
                                     rusqlite::types::Value::Text(t) => t,
-                                    rusqlite::types::Value::Blob(b) => format!("<{} bytes>", b.len()),
+                                    rusqlite::types::Value::Blob(b) => {
+                                        format!("<{} bytes>", b.len())
+                                    }
                                 })
                             })
                             .collect::<rusqlite::Result<Vec<String>>>()
@@ -185,7 +291,11 @@ impl Scratch {
                 let mut rows = Vec::new();
                 for m in c.simple_query(q)? {
                     if let postgres::SimpleQueryMessage::Row(r) = m {
-                        rows.push((0..r.len()).map(|i| r.get(i).unwrap_or("NULL").to_string()).collect());
+                        rows.push(
+                            (0..r.len())
+                                .map(|i| r.get(i).unwrap_or("NULL").to_string())
+                                .collect(),
+                        );
                     }
                 }
                 Ok((Vec::new(), rows))
@@ -218,14 +328,20 @@ pub fn check(root: &Path, schema: &Schema, d: Dialect) -> Result<Option<Report>>
         .flatten()
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "sql"))
-        .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).ok()?)))
+        .filter_map(|e| {
+            Some((
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read_to_string(e.path()).ok()?,
+            ))
+        })
         .collect();
     if files.is_empty() {
         return Ok(None);
     }
     files.sort();
     let mut gen = Scratch::new(d)?;
-    gen.batch(&sql::ddl(schema, d)).context("creating the generated tables")?;
+    gen.batch(&sql::ddl(schema, d))
+        .context("creating the generated tables")?;
     let expected = gen.shape(d)?;
     drop(gen);
     let mut db = Scratch::new(d)?;
@@ -234,7 +350,11 @@ pub fn check(root: &Path, schema: &Schema, d: Dialect) -> Result<Option<Report>>
         db.batch(text).with_context(|| format!("running {name}"))?;
         steps.push((name.clone(), db.shape(d)?));
     }
-    Ok(Some(Report { dialect: d, files: files.len(), findings: findings(&expected, &steps) }))
+    Ok(Some(Report {
+        dialect: d,
+        files: files.len(),
+        findings: findings(&expected, &steps),
+    }))
 }
 
 #[cfg(test)]
@@ -272,33 +392,74 @@ mod tests {
         let s = schema();
         let init = sql::ddl(&s, Dialect::Sqlite);
         // An index is an optimization; a nullable notes column is harmless.
-        let fine = "CREATE INDEX task_title ON task (title);\nALTER TABLE task ADD COLUMN notes TEXT;";
+        let fine =
+            "CREATE INDEX task_title ON task (title);\nALTER TABLE task ADD COLUMN notes TEXT;";
         // Rebuilding task without NOT NULL on title, without its tenant key,
         // and with an extra required column.
-        let task = init.split("CREATE TABLE \"task\"").nth(1).unwrap().split(");").next().unwrap();
+        let task = init
+            .split("CREATE TABLE \"task\"")
+            .nth(1)
+            .unwrap()
+            .split(");")
+            .next()
+            .unwrap();
         let loose = task
             .replace("\"title\" TEXT NOT NULL", "\"title\" TEXT,\n  \"code\" TEXT NOT NULL")
             .replace(",\n  FOREIGN KEY (\"workspace_id\", \"project_id\") REFERENCES \"project\" (\"workspace_id\", id)", "");
         let bad = format!("DROP TABLE task;\nCREATE TABLE \"task\"{loose});");
-        let dir = project("edits", &[("0001_init.sql", init), ("0002_fine.sql", fine.into()), ("0003_bad.sql", bad)]);
+        let dir = project(
+            "edits",
+            &[
+                ("0001_init.sql", init),
+                ("0002_fine.sql", fine.into()),
+                ("0003_bad.sql", bad),
+            ],
+        );
         let r = check(&dir, &s, Dialect::Sqlite).unwrap().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let got: Vec<(&str, Option<&str>, Option<&str>)> = r.findings.iter().map(|f| (f.code, f.column.as_deref(), f.file.as_deref())).collect();
-        assert!(got.contains(&("D0104", Some("title"), Some("0003_bad.sql"))), "{got:?}");
-        assert!(got.contains(&("D0107", Some("code"), Some("0003_bad.sql"))), "{got:?}");
-        assert!(r.findings.iter().any(|f| f.code == "D0108" && f.message.contains("tenant isolation")), "{:#?}", r.findings);
-        assert!(!got.iter().any(|g| g.1 == Some("notes")), "an extra nullable column is fine");
+        let got: Vec<(&str, Option<&str>, Option<&str>)> = r
+            .findings
+            .iter()
+            .map(|f| (f.code, f.column.as_deref(), f.file.as_deref()))
+            .collect();
+        assert!(
+            got.contains(&("D0104", Some("title"), Some("0003_bad.sql"))),
+            "{got:?}"
+        );
+        assert!(
+            got.contains(&("D0107", Some("code"), Some("0003_bad.sql"))),
+            "{got:?}"
+        );
+        assert!(
+            r.findings
+                .iter()
+                .any(|f| f.code == "D0108" && f.message.contains("tenant isolation")),
+            "{:#?}",
+            r.findings
+        );
+        assert!(
+            !got.iter().any(|g| g.1 == Some("notes")),
+            "an extra nullable column is fine"
+        );
     }
 
     #[test]
     fn a_table_no_migration_has_is_pending() {
         let s = schema();
         let init = sql::ddl(&s, Dialect::Sqlite);
-        let without = init.split("CREATE TABLE \"task\"").next().unwrap().to_string();
+        let without = init
+            .split("CREATE TABLE \"task\"")
+            .next()
+            .unwrap()
+            .to_string();
         let dir = project("pending", &[("0001_init.sql", without)]);
         let r = check(&dir, &s, Dialect::Sqlite).unwrap().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let task = r.findings.iter().find(|f| f.code == "D0101" && f.table == "task").unwrap();
+        let task = r
+            .findings
+            .iter()
+            .find(|f| f.code == "D0101" && f.table == "task")
+            .unwrap();
         assert_eq!(task.file, None, "not migrated yet, rather than undone");
     }
 }

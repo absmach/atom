@@ -2,8 +2,8 @@
 //! file in the folder changes (an edit here, an agent, an editor elsewhere).
 
 use gpui_kit::*;
-use proton_core::project::{self, Project};
 use notify::{RecursiveMode, Watcher};
+use proton_core::project::{self, Project};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -47,9 +47,13 @@ impl Workspace {
         .ok();
         // Poll the watcher's channel; coalesce bursts of changes into one reload.
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(200)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
             if rx.try_iter().count() > 0 {
-                cx.background_executor().timer(Duration::from_millis(150)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
                 let _ = rx.try_iter().count();
                 if this.update(cx, |w, cx| w.reload(cx)).is_err() {
                     break;
@@ -110,7 +114,10 @@ impl Workspace {
         for (label, test) in kinds {
             let of: Vec<_> = all.iter().filter(|(n, _)| test(n)).collect();
             for (name, text) in &of {
-                let short = Path::new(name).file_name().unwrap_or_default().to_string_lossy();
+                let short = Path::new(name)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
                 out.push(InputFile {
                     name: name.clone(),
                     label: if of.len() > 1 {

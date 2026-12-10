@@ -5,10 +5,10 @@
 use anyhow::{Context, Result};
 use proton_core::cases::{self, Suite};
 use proton_core::eval::{Ent, Request, Val};
-use proton_core::verify::Finding;
 use proton_core::policy::{Action, FieldAction, Target};
 use proton_core::schema::{FieldType, Runtime, Scalar, Schema, Scope};
 use proton_core::sql::{self, ident, kind_column, Dialect};
+use proton_core::verify::Finding;
 use rusqlite::types::Value as Sq;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -120,7 +120,8 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
                                     },
                                     _ => None,
                                 };
-                                if let Some(t) = own.or_else(|| tenant_of(schema, &suite.world, e)) {
+                                if let Some(t) = own.or_else(|| tenant_of(schema, &suite.world, e))
+                                {
                                     jc.push(ident(&tm.fields[field].column));
                                     jv.push(V::Int(t));
                                 }
@@ -186,15 +187,35 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
     if let Some(gm) = schema.models.get(proton_core::schema::GRANT) {
         for (i, g) in suite.world.grants.iter().enumerate() {
             // To a caller, or to a group of callers.
-            let (who, whom) = match schema.models.get(&g.principal.model).and_then(|m| m.principal.as_ref()) {
-                Some(kind) => (["principal_kind", "principal_id"], V::Text(kind.as_str().into())),
-                None => (["group_type", "group_id"], V::Text(g.principal.model.clone())),
+            let (who, whom) = match schema
+                .models
+                .get(&g.principal.model)
+                .and_then(|m| m.principal.as_ref())
+            {
+                Some(kind) => (
+                    ["principal_kind", "principal_id"],
+                    V::Text(kind.as_str().into()),
+                ),
+                None => (
+                    ["group_type", "group_id"],
+                    V::Text(g.principal.model.clone()),
+                ),
             };
             rows.push(Insert {
                 table: gm.table.clone(),
-                cols: ["id", "tenant_id", "grant", "role_id", who[0], who[1], "resource_type", "resource_id", "expires_at"]
-                    .map(|c| if c == "id" { c.to_string() } else { ident(c) })
-                    .to_vec(),
+                cols: [
+                    "id",
+                    "tenant_id",
+                    "grant",
+                    "role_id",
+                    who[0],
+                    who[1],
+                    "resource_type",
+                    "resource_id",
+                    "expires_at",
+                ]
+                .map(|c| if c == "id" { c.to_string() } else { ident(c) })
+                .to_vec(),
                 vals: vec![
                     V::Int(i as i64 + 1),
                     tenant_of(schema, &suite.world, &g.resource).map_or(V::Null, V::Int),
@@ -213,7 +234,11 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
 }
 
 /// The tenant a record is in, following what holds it there.
-fn tenant_of(schema: &Schema, world: &proton_core::eval::World, e: &proton_core::eval::Ent) -> Option<i64> {
+fn tenant_of(
+    schema: &Schema,
+    world: &proton_core::eval::World,
+    e: &proton_core::eval::Ent,
+) -> Option<i64> {
     let mut cur = e.clone();
     for _ in 0..8 {
         if schema.tenant.as_deref() == Some(cur.model.as_str()) {
@@ -221,9 +246,16 @@ fn tenant_of(schema: &Schema, world: &proton_core::eval::World, e: &proton_core:
         }
         let m = schema.models.get(&cur.model)?;
         let field = schema.tenant_field(m)?;
-        let FieldType::Ref { target } = &m.fields[field].ty else { return None };
-        let Val::Int(id) = world.get(&cur)?.get(field)? else { return None };
-        cur = proton_core::eval::Ent { model: target.clone(), id: *id };
+        let FieldType::Ref { target } = &m.fields[field].ty else {
+            return None;
+        };
+        let Val::Int(id) = world.get(&cur)?.get(field)? else {
+            return None;
+        };
+        cur = proton_core::eval::Ent {
+            model: target.clone(),
+            id: *id,
+        };
     }
     None
 }
@@ -233,12 +265,22 @@ pub fn probes(schema: &Schema, suite: &Suite, d: Dialect) -> Vec<Probe> {
     let evals = cases::run(schema, suite);
     let mut out = Vec::new();
     for (i, (c, ev)) in suite.cases.iter().zip(&evals).enumerate() {
-        let req = cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now).map(|r| Request {
-            platform_roles: c.platform_roles.iter().cloned().collect(),
-            context: c.context.clone(),
-            ..r
-        });
-        let (query, params, refused) = probe(schema, req.as_ref(), &c.model, c.id, &cases::target(c), c.tenant, suite.now, d);
+        let req =
+            cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now).map(|r| Request {
+                platform_roles: c.platform_roles.iter().cloned().collect(),
+                context: c.context.clone(),
+                ..r
+            });
+        let (query, params, refused) = probe(
+            schema,
+            req.as_ref(),
+            &c.model,
+            c.id,
+            &cases::target(c),
+            c.tenant,
+            suite.now,
+            d,
+        );
         out.push(Probe {
             index: i,
             query,
@@ -256,24 +298,55 @@ pub fn probes(schema: &Schema, suite: &Suite, d: Dialect) -> Vec<Probe> {
 /// refused before SQL: outside the record's tenant, as neither a member nor
 /// a holder of a platform role a rule names.
 #[allow(clippy::too_many_arguments)]
-fn probe(schema: &Schema, req: Option<&Request>, model: &str, id: i64, target: &Target, tenant: Option<i64>, now: i64, d: Dialect) -> (String, Vec<(String, V)>, bool) {
+fn probe(
+    schema: &Schema,
+    req: Option<&Request>,
+    model: &str,
+    id: i64,
+    target: &Target,
+    tenant: Option<i64>,
+    now: i64,
+    d: Dialect,
+) -> (String, Vec<(String, V)>, bool) {
     let m = &schema.models[model];
     let mut roles: BTreeSet<String> = req
         .map(|r| schema.role_closure(&r.roles.iter().cloned().collect::<Vec<_>>()))
         .unwrap_or_default();
     // Platform roles and request attributes fold in with the roles.
     if let Some(r) = req {
-        roles.extend(r.platform_roles.iter().map(|p| proton_core::policy::platform_key(p)));
-        roles.extend(r.context.iter().map(|(k, v)| proton_core::policy::context_key(k, v)));
+        roles.extend(
+            r.platform_roles
+                .iter()
+                .map(|p| proton_core::policy::platform_key(p)),
+        );
+        roles.extend(
+            r.context
+                .iter()
+                .map(|(k, v)| proton_core::policy::context_key(k, v)),
+        );
     }
     let filter = sql::filter(schema, model, target, Some(&roles), d);
-    let query = format!("SELECT EXISTS (SELECT 1 FROM {} t WHERE t.id = :id AND {filter})", ident(&m.table));
+    let query = format!(
+        "SELECT EXISTS (SELECT 1 FROM {} t WHERE t.id = :id AND {filter})",
+        ident(&m.table)
+    );
     // With no tenant there is none to be a member of: the guard lets the
     // request reach only records outside any tenant.
-    let admitted = req.is_some_and(|r| tenant.is_none() || r.member || schema.platform_roles().iter().any(|p| r.platform_roles.contains(p)));
+    let admitted = req.is_some_and(|r| {
+        tenant.is_none()
+            || r.member
+            || schema
+                .platform_roles()
+                .iter()
+                .any(|p| r.platform_roles.contains(p))
+    });
     let (kind, caller) = match req {
         Some(r) => (
-            schema.models.get(&r.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str()),
+            schema
+                .models
+                .get(&r.caller.model)
+                .and_then(|m| m.principal.as_ref())
+                .map_or("user", |k| k.as_str()),
             r.caller.id,
         ),
         None => ("user", -1),
@@ -299,17 +372,28 @@ fn probe(schema: &Schema, req: Option<&Request>, model: &str, id: i64, target: &
 /// constraints (see [`Sandbox::loose`]).
 pub fn loose_ddl(schema: &Schema, d: Dialect) -> String {
     let mut ddl = String::new();
-    for t in sql::tables(schema, d).into_iter().chain(sql::external_tables(schema, d)) {
+    for t in sql::tables(schema, d)
+        .into_iter()
+        .chain(sql::external_tables(schema, d))
+    {
         let cols: Vec<String> = t
             .columns
             .iter()
             .map(|(_, def)| {
                 let mut w = def.split_whitespace();
                 let (name, ty) = (w.next().unwrap_or_default(), w.next().unwrap_or_default());
-                if def.contains("PRIMARY KEY") { format!("{name} {ty} PRIMARY KEY") } else { format!("{name} {ty}") }
+                if def.contains("PRIMARY KEY") {
+                    format!("{name} {ty} PRIMARY KEY")
+                } else {
+                    format!("{name} {ty}")
+                }
             })
             .collect();
-        ddl.push_str(&format!("CREATE TABLE {} ({});\n", ident(&t.name), cols.join(", ")));
+        ddl.push_str(&format!(
+            "CREATE TABLE {} ({});\n",
+            ident(&t.name),
+            cols.join(", ")
+        ));
     }
     if let Some(view) = sql::principal_view(schema, d) {
         ddl.push_str(&view);
@@ -323,17 +407,32 @@ pub fn loose_ddl(schema: &Schema, d: Dialect) -> String {
 /// (`diff`) is left out.
 pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
     for f in findings {
-        let Some(cx) = &mut f.counterexample else { continue };
-        let Some(rec) = cx.decoded.record.clone() else { continue };
+        let Some(cx) = &mut f.counterexample else {
+            continue;
+        };
+        let Some(rec) = cx.decoded.record.clone() else {
+            continue;
+        };
         let mut agrees = true;
         for s in cx.steps.iter_mut().filter(|s| !s.schema_old) {
             let world = match (&cx.decoded.after, s.after) {
                 (Some(after), true) => after,
                 _ => &cx.decoded.world,
             };
-            let req = if s.subset { &cx.decoded.req2 } else { &cx.decoded.req };
+            let req = if s.subset {
+                &cx.decoded.req2
+            } else {
+                &cx.decoded.req
+            };
             let sb = Sandbox::loose(schema)?;
-            sb.load(schema, &Suite { now: req.now, world: world.clone(), cases: Vec::new() })?;
+            sb.load(
+                schema,
+                &Suite {
+                    now: req.now,
+                    world: world.clone(),
+                    cases: Vec::new(),
+                },
+            )?;
             let allowed = sb.allows(schema, req, &rec, &s.target)?;
             s.sql = Some(allowed);
             agrees &= allowed == s.expected;
@@ -417,7 +516,9 @@ fn sq(v: &V) -> Sq {
 
 impl Sandbox {
     pub fn new(schema: &Schema) -> Result<Sandbox> {
-        Self::with_tables(&(sql::ddl(schema, Dialect::Sqlite) + &sql::external_ddl(schema, Dialect::Sqlite)))
+        Self::with_tables(
+            &(sql::ddl(schema, Dialect::Sqlite) + &sql::external_ddl(schema, Dialect::Sqlite)),
+        )
     }
 
     /// The model's tables with their columns and none of their constraints,
@@ -429,8 +530,23 @@ impl Sandbox {
     }
 
     /// Whether the generated SQL lets `req` do `target` on `rec`.
-    pub fn allows(&self, schema: &Schema, req: &Request, rec: &Ent, target: &Target) -> Result<bool> {
-        let (query, params, refused) = probe(schema, Some(req), &rec.model, rec.id, target, req.tenant, req.now, Dialect::Sqlite);
+    pub fn allows(
+        &self,
+        schema: &Schema,
+        req: &Request,
+        rec: &Ent,
+        target: &Target,
+    ) -> Result<bool> {
+        let (query, params, refused) = probe(
+            schema,
+            Some(req),
+            &rec.model,
+            rec.id,
+            target,
+            req.tenant,
+            req.now,
+            Dialect::Sqlite,
+        );
         if refused {
             return Ok(false);
         }
@@ -438,9 +554,18 @@ impl Sandbox {
     }
 
     fn exists(&self, query: &str, params: &[(String, V)]) -> Result<bool> {
-        let mut stmt = self.conn.prepare(query).with_context(|| format!("preparing\n{query}"))?;
-        let params: Vec<(String, Sq)> = params.iter().map(|(n, v)| (format!(":{n}"), sq(v))).collect();
-        let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params.iter().map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql)).collect();
+        let mut stmt = self
+            .conn
+            .prepare(query)
+            .with_context(|| format!("preparing\n{query}"))?;
+        let params: Vec<(String, Sq)> = params
+            .iter()
+            .map(|(n, v)| (format!(":{n}"), sq(v)))
+            .collect();
+        let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params
+            .iter()
+            .map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql))
+            .collect();
         Ok(stmt.query_row(refs.as_slice(), |r| r.get::<_, i64>(0))? == 1)
     }
 
@@ -494,9 +619,15 @@ impl Sandbox {
         // Materialized models list from their access tables: build them.
         let script = proton_core::materialize::script(schema, Dialect::Sqlite);
         if !script.is_empty() {
-            self.conn.execute_batch(&script).context("building the access tables")?;
+            self.conn
+                .execute_batch(&script)
+                .context("building the access tables")?;
         }
-        let mut who: Vec<(String, Option<i64>)> = suite.cases.iter().map(|c| (c.caller.clone(), c.tenant)).collect();
+        let mut who: Vec<(String, Option<i64>)> = suite
+            .cases
+            .iter()
+            .map(|c| (c.caller.clone(), c.tenant))
+            .collect();
         who.sort();
         who.dedup();
         let mut out = Vec::new();
@@ -506,14 +637,30 @@ impl Sandbox {
             };
             let roles = schema.role_closure(&req.roles.iter().cloned().collect::<Vec<_>>());
             let ev = proton_core::eval::Evaluator::new(schema, &suite.world, &req);
-            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
-            for m in schema.models.values().filter(|m| !m.join && suite.world.records.contains_key(&m.name)) {
+            let kind = schema
+                .models
+                .get(&req.caller.model)
+                .and_then(|m| m.principal.as_ref())
+                .map_or("user", |k| k.as_str());
+            for m in schema
+                .models
+                .values()
+                .filter(|m| !m.join && suite.world.records.contains_key(&m.name))
+            {
                 if m.scope != Scope::Global && !req.member {
                     continue;
                 }
-                let q = proton_core::list::ListQuery { model: m.name.clone(), limit: Some(proton_core::list::MAX_LIMIT), ..Default::default() };
-                let l = proton_core::list::list(schema, &q, Some(&roles), Dialect::Sqlite).map_err(anyhow::Error::msg)?;
-                let mut stmt = self.conn.prepare(&l.sql).with_context(|| format!("preparing\n{}", l.sql))?;
+                let q = proton_core::list::ListQuery {
+                    model: m.name.clone(),
+                    limit: Some(proton_core::list::MAX_LIMIT),
+                    ..Default::default()
+                };
+                let l = proton_core::list::list(schema, &q, Some(&roles), Dialect::Sqlite)
+                    .map_err(anyhow::Error::msg)?;
+                let mut stmt = self
+                    .conn
+                    .prepare(&l.sql)
+                    .with_context(|| format!("preparing\n{}", l.sql))?;
                 let mut params: Vec<(String, Sq)> = vec![
                     (":caller".into(), Sq::Integer(req.caller.id)),
                     (":caller_kind".into(), Sq::Text(kind.into())),
@@ -521,8 +668,17 @@ impl Sandbox {
                     (":now".into(), Sq::Integer(suite.now)),
                 ];
                 params.retain(|(n, _)| l.sql.contains(n.as_str()));
-                let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params.iter().map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql)).collect();
-                let masked: Vec<(usize, &str)> = l.columns.iter().enumerate().filter(|(_, c)| c.masked).map(|(i, c)| (i, c.field.as_str())).collect();
+                let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params
+                    .iter()
+                    .map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql))
+                    .collect();
+                let masked: Vec<(usize, &str)> = l
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.masked)
+                    .map(|(i, c)| (i, c.field.as_str()))
+                    .collect();
                 let mut listed = Vec::new();
                 let mut leaked = Vec::new();
                 let mut rows = stmt.query(refs.as_slice())?;
@@ -627,10 +783,24 @@ mod tests {
 
     #[test]
     fn sqlite_checks_patterns() {
-        let sb = Sandbox::with_tables(r#"CREATE TABLE shop (slug TEXT CHECK (slug REGEXP '^[a-z-]+$'));"#).unwrap();
-        assert!(sb.conn.execute("INSERT INTO shop VALUES ('studio-mia')", []).is_ok());
-        assert!(sb.conn.execute("INSERT INTO shop VALUES (NULL)", []).is_ok(), "NULL passes, as in a CHECK");
-        assert!(sb.conn.execute("INSERT INTO shop VALUES ('Studio Mia')", []).is_err());
+        let sb = Sandbox::with_tables(
+            r#"CREATE TABLE shop (slug TEXT CHECK (slug REGEXP '^[a-z-]+$'));"#,
+        )
+        .unwrap();
+        assert!(sb
+            .conn
+            .execute("INSERT INTO shop VALUES ('studio-mia')", [])
+            .is_ok());
+        assert!(
+            sb.conn
+                .execute("INSERT INTO shop VALUES (NULL)", [])
+                .is_ok(),
+            "NULL passes, as in a CHECK"
+        );
+        assert!(sb
+            .conn
+            .execute("INSERT INTO shop VALUES ('Studio Mia')", [])
+            .is_err());
     }
 
     /// Every example the solver gives for the projects app (proofs and the
@@ -646,7 +816,10 @@ mod tests {
         let mut findings = v.builtins();
         findings.extend(v.properties(&p.props));
         replay(&schema, &mut findings).unwrap();
-        let replayed: Vec<bool> = findings.iter().filter_map(|f| f.counterexample.as_ref()?.sql_agrees).collect();
+        let replayed: Vec<bool> = findings
+            .iter()
+            .filter_map(|f| f.counterexample.as_ref()?.sql_agrees)
+            .collect();
         assert!(replayed.len() >= 10, "{} examples replayed", replayed.len());
         assert!(replayed.iter().all(|a| *a), "SQL disagrees on an example");
     }
@@ -657,11 +830,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("proton-materialize-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("schema")).unwrap();
-        for f in ["schema/access.cedar", "access.props.cedar", "access.tests.toml"] {
+        for f in [
+            "schema/access.cedar",
+            "access.props.cedar",
+            "access.tests.toml",
+        ] {
             std::fs::copy(src.join(f), dir.join(f)).unwrap();
         }
         let schema = std::fs::read_to_string(src.join("schema/app.cedarschema")).unwrap();
-        let schema = schema.replace("entity Project in", "@materialize\nentity Project in").replace("entity Task {", "@materialize\nentity Task {");
+        let schema = schema
+            .replace("entity Project in", "@materialize\nentity Project in")
+            .replace("entity Task {", "@materialize\nentity Task {");
         std::fs::write(dir.join("schema/app.cedarschema"), schema).unwrap();
         let p = proton_core::project::load(&dir).unwrap();
         assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
@@ -674,16 +853,26 @@ mod tests {
     #[test]
     fn grants_in_sql_agree_with_the_evaluator() {
         for example in ["grants", "device-fleets"] {
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples")
+                .join(example);
             let p = proton_core::project::load(&dir).unwrap();
             let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
             let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
             sb.load(&schema, &suite).unwrap();
             for c in sb.run(&schema, &suite).unwrap() {
-                assert_eq!(c.sql_allowed, c.eval_allowed, "{example} case {}: {}", c.index, c.sql);
+                assert_eq!(
+                    c.sql_allowed, c.eval_allowed,
+                    "{example} case {}: {}",
+                    c.index, c.sql
+                );
             }
             for l in sb.lists(&schema, &suite).unwrap() {
-                assert!(l.passed, "{example}: {} as {}: expected {:?}, listed {:?}", l.model, l.caller, l.expected, l.listed);
+                assert!(
+                    l.passed,
+                    "{example}: {} as {}: expected {:?}, listed {:?}",
+                    l.model, l.caller, l.expected, l.listed
+                );
             }
         }
     }
@@ -704,10 +893,19 @@ mod tests {
             if c.field.is_some() {
                 continue;
             }
-            let req = cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
-            let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
+            let req =
+                cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
+            let kind = schema.models[&req.caller.model]
+                .principal
+                .as_ref()
+                .unwrap()
+                .as_str()
+                .to_string();
             let ctx = AccessContext {
-                caller: Caller { kind, id: Value::Int(req.caller.id) },
+                caller: Caller {
+                    kind,
+                    id: Value::Int(req.caller.id),
+                },
                 tenant: req.tenant.map(Value::Int),
                 member: req.member,
                 roles: req.roles.clone(),
@@ -717,7 +915,15 @@ mod tests {
                 platform_roles: Default::default(),
                 context: Default::default(),
             };
-            let plan = check_plan(&schema, &c.model, &Value::Int(c.id), c.action, &ctx, Dialect::Sqlite).unwrap();
+            let plan = check_plan(
+                &schema,
+                &c.model,
+                &Value::Int(c.id),
+                c.action,
+                &ctx,
+                Dialect::Sqlite,
+            )
+            .unwrap();
             let params: Vec<Sq> = plan
                 .binds
                 .iter()
@@ -730,7 +936,16 @@ mod tests {
                 .collect();
             let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
             let allowed = stmt.exists(rusqlite::params_from_iter(params)).unwrap();
-            assert_eq!(allowed, r.decision.allowed, "{} {} {}#{}: {}", c.caller, c.action.as_str(), c.model, c.id, plan.sql);
+            assert_eq!(
+                allowed,
+                r.decision.allowed,
+                "{} {} {}#{}: {}",
+                c.caller,
+                c.action.as_str(),
+                c.model,
+                c.id,
+                plan.sql
+            );
             checked += 1;
         }
         assert!(checked >= 10);
@@ -760,17 +975,28 @@ mod tests {
                 .collect();
             let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
             let n = stmt.column_count();
-            stmt.query_map(rusqlite::params_from_iter(params), |r| (0..n).map(|i| r.get::<_, Sq>(i)).collect())
-                .unwrap()
-                .map(Result::unwrap)
-                .collect()
+            stmt.query_map(rusqlite::params_from_iter(params), |r| {
+                (0..n).map(|i| r.get::<_, Sq>(i)).collect()
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
         };
         let mut checked = 0;
         for c in &suite.cases {
-            let req = cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
-            let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
+            let req =
+                cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
+            let kind = schema.models[&req.caller.model]
+                .principal
+                .as_ref()
+                .unwrap()
+                .as_str()
+                .to_string();
             let ctx = AccessContext {
-                caller: Caller { kind, id: Value::Int(req.caller.id) },
+                caller: Caller {
+                    kind,
+                    id: Value::Int(req.caller.id),
+                },
                 tenant: req.tenant.map(Value::Int),
                 member: req.member,
                 roles: req.roles.clone(),
@@ -781,10 +1007,20 @@ mod tests {
                 context: Default::default(),
             };
             for model in schema.models.keys() {
-                let q = ListQuery { model: model.clone(), limit: Some(1000), ..ListQuery::default() };
-                let listed = run(&list_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap()).len() as i64;
+                let q = ListQuery {
+                    model: model.clone(),
+                    limit: Some(1000),
+                    ..ListQuery::default()
+                };
+                let listed =
+                    run(&list_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap()).len() as i64;
                 let counted = run(&count_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap());
-                assert_eq!(counted[0][0], Sq::Integer(listed), "{} counting {model}", c.caller);
+                assert_eq!(
+                    counted[0][0],
+                    Sq::Integer(listed),
+                    "{} counting {model}",
+                    c.caller
+                );
                 checked += 1;
             }
         }
@@ -801,20 +1037,34 @@ mod tests {
         use proton_core::write::{create_plan, delete_plan, update_plan, Values};
         let mut checked = 0;
         for example in ["projects", "grants", "device-fleets"] {
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples")
+                .join(example);
             let p = proton_core::project::load(&dir).unwrap();
             let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
             let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
             sb.load(&schema, &suite).unwrap();
             let results = cases::run(&schema, &suite);
             for (i, (c, r)) in suite.cases.iter().zip(&results).enumerate() {
-                if c.custom.is_some() || (c.field.is_some() && c.action != Action::Update) || c.action == Action::Read {
+                if c.custom.is_some()
+                    || (c.field.is_some() && c.action != Action::Update)
+                    || c.action == Action::Read
+                {
                     continue;
                 }
-                let req = cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
-                let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
+                let req =
+                    cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
+                let kind = schema.models[&req.caller.model]
+                    .principal
+                    .as_ref()
+                    .unwrap()
+                    .as_str()
+                    .to_string();
                 let ctx = AccessContext {
-                    caller: Caller { kind, id: Value::Int(req.caller.id) },
+                    caller: Caller {
+                        kind,
+                        id: Value::Int(req.caller.id),
+                    },
                     tenant: req.tenant.map(Value::Int),
                     member: req.member,
                     roles: req.roles.clone(),
@@ -825,7 +1075,14 @@ mod tests {
                     context: Default::default(),
                 };
                 let m = &schema.models[&c.model];
-                let rec = suite.world.get(&proton_core::eval::Ent { model: c.model.clone(), id: c.id }).cloned().unwrap_or_default();
+                let rec = suite
+                    .world
+                    .get(&proton_core::eval::Ent {
+                        model: c.model.clone(),
+                        id: c.id,
+                    })
+                    .cloned()
+                    .unwrap_or_default();
                 let value = |f: &proton_core::schema::Field, v: &Val| -> Option<Option<Value>> {
                     Some(Some(match v {
                         Val::Int(i) => Value::Int(*i),
@@ -834,7 +1091,10 @@ mod tests {
                         Val::Str(s) => Value::Text(s.clone()),
                         Val::Ent(e) => Value::Text(format!(
                             "{}:{}",
-                            schema.models[&e.model].principal.as_ref().map_or("user", |k| k.as_str()),
+                            schema.models[&e.model]
+                                .principal
+                                .as_ref()
+                                .map_or("user", |k| k.as_str()),
                             e.id
                         )),
                         _ => return None,
@@ -850,10 +1110,27 @@ mod tests {
                         create_plan(&schema, &c.model, &values, &ctx, Dialect::Sqlite)
                     }
                     (Action::Update, Some(f)) => {
-                        let current = rec.get(f).and_then(|v| value(&m.fields[f], v)).unwrap_or(None);
-                        update_plan(&schema, &c.model, &Value::Int(c.id), &Values::from([(f.clone(), current)]), &ctx, Dialect::Sqlite)
+                        let current = rec
+                            .get(f)
+                            .and_then(|v| value(&m.fields[f], v))
+                            .unwrap_or(None);
+                        update_plan(
+                            &schema,
+                            &c.model,
+                            &Value::Int(c.id),
+                            &Values::from([(f.clone(), current)]),
+                            &ctx,
+                            Dialect::Sqlite,
+                        )
                     }
-                    (Action::Update, None) => update_plan(&schema, &c.model, &Value::Int(c.id), &Values::new(), &ctx, Dialect::Sqlite),
+                    (Action::Update, None) => update_plan(
+                        &schema,
+                        &c.model,
+                        &Value::Int(c.id),
+                        &Values::new(),
+                        &ctx,
+                        Dialect::Sqlite,
+                    ),
                     _ => delete_plan(&schema, &c.model, &Value::Int(c.id), &ctx, Dialect::Sqlite),
                 }
                 .unwrap_or_else(|e| panic!("{example} case {i}: {e}"));
@@ -869,12 +1146,26 @@ mod tests {
                     .collect();
                 sb.conn.execute_batch("SAVEPOINT w").unwrap();
                 let wrote = {
-                    let mut stmt = sb.conn.prepare(&plan.sql).unwrap_or_else(|e| panic!("{example} case {i}: {e}\n{}", plan.sql));
-                    let rows = stmt.query_map(rusqlite::params_from_iter(params), |_| Ok(())).unwrap();
+                    let mut stmt = sb
+                        .conn
+                        .prepare(&plan.sql)
+                        .unwrap_or_else(|e| panic!("{example} case {i}: {e}\n{}", plan.sql));
+                    let rows = stmt
+                        .query_map(rusqlite::params_from_iter(params), |_| Ok(()))
+                        .unwrap();
                     rows.count() > 0
                 };
                 sb.conn.execute_batch("ROLLBACK TO w; RELEASE w").unwrap();
-                assert_eq!(wrote, r.decision.allowed, "{example} case {i}: {} {} {}#{}\n{}", c.caller, c.action.as_str(), c.model, c.id, plan.sql);
+                assert_eq!(
+                    wrote,
+                    r.decision.allowed,
+                    "{example} case {i}: {} {} {}#{}\n{}",
+                    c.caller,
+                    c.action.as_str(),
+                    c.model,
+                    c.id,
+                    plan.sql
+                );
                 checked += 1;
             }
         }
@@ -890,29 +1181,84 @@ mod tests {
         use proton_core::list::Value;
         use proton_core::policy::Target;
         use proton_core::write::member_plan;
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
         let p = proton_core::project::load(&dir).unwrap();
         let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
         let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
         sb.load(&schema, &suite).unwrap();
         let ctx = |who: &str| {
             let req = cases::request(&schema, &suite.world, who, Some(1), suite.now).unwrap();
-            let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
-            AccessContext { caller: Caller { kind, id: Value::Int(req.caller.id) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, scoped_records: Vec::new(), now: req.now, platform_roles: Default::default(), context: Default::default() }
+            let kind = schema.models[&req.caller.model]
+                .principal
+                .as_ref()
+                .unwrap()
+                .as_str()
+                .to_string();
+            AccessContext {
+                caller: Caller {
+                    kind,
+                    id: Value::Int(req.caller.id),
+                },
+                tenant: Some(Value::Int(1)),
+                member: req.member,
+                roles: req.roles.clone(),
+                scopes: None,
+                scoped_records: Vec::new(),
+                now: req.now,
+                platform_roles: Default::default(),
+                context: Default::default(),
+            }
         };
         let run = |plan: proton_core::contract::Plan| -> usize {
-            let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
-                Some(Value::Int(i)) => Sq::Integer(*i),
-                Some(Value::Text(t)) => Sq::Text(t.clone()),
-                _ => Sq::Null,
-            }).collect();
-            let mut stmt = sb.conn.prepare(&plan.sql).unwrap_or_else(|e| panic!("{e}\n{}", plan.sql));
-            stmt.query_map(rusqlite::params_from_iter(params), |_| Ok(())).unwrap().count()
+            let params: Vec<Sq> = plan
+                .binds
+                .iter()
+                .map(|b| match &b.value {
+                    Some(Value::Int(i)) => Sq::Integer(*i),
+                    Some(Value::Text(t)) => Sq::Text(t.clone()),
+                    _ => Sq::Null,
+                })
+                .collect();
+            let mut stmt = sb
+                .conn
+                .prepare(&plan.sql)
+                .unwrap_or_else(|e| panic!("{e}\n{}", plan.sql));
+            stmt.query_map(rusqlite::params_from_iter(params), |_| Ok(()))
+                .unwrap()
+                .count()
         };
-        let publish = |who: &str| run(check_target_plan(&schema, "Channel", &Value::Int(40), &Target::Custom("publish".into()), &ctx(who), Dialect::Sqlite).unwrap()) == 1;
-        let connect = |who: &str, add: bool| run(member_plan(&schema, "Channel", &Value::Int(40), "publishers", &Value::Int(30), add, &ctx(who), Dialect::Sqlite).unwrap());
+        let publish = |who: &str| {
+            run(check_target_plan(
+                &schema,
+                "Channel",
+                &Value::Int(40),
+                &Target::Custom("publish".into()),
+                &ctx(who),
+                Dialect::Sqlite,
+            )
+            .unwrap())
+                == 1
+        };
+        let connect = |who: &str, add: bool| {
+            run(member_plan(
+                &schema,
+                "Channel",
+                &Value::Int(40),
+                "publishers",
+                &Value::Int(30),
+                add,
+                &ctx(who),
+                Dialect::Sqlite,
+            )
+            .unwrap())
+        };
         assert!(!publish("device:30"), "the gateway is not connected");
-        assert_eq!(connect("device:10", true), 0, "a device may not connect another");
+        assert_eq!(
+            connect("device:10", true),
+            0,
+            "a device may not connect another"
+        );
         assert_eq!(connect("human:1", true), 1, "an admin connects the gateway");
         assert_eq!(connect("human:1", true), 0, "once");
         assert!(publish("device:30"), "and now it publishes");
@@ -928,56 +1274,152 @@ mod tests {
         use proton_core::list::Value;
         use proton_core::policy::{Action, Target};
         use std::collections::BTreeSet;
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
         let p = proton_core::project::load(&dir).unwrap();
         let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
         let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
         sb.load(&schema, &suite).unwrap();
         let rows = |plan: &proton_core::contract::Plan| -> Vec<Vec<String>> {
-            let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
-                Some(Value::Int(i)) => Sq::Integer(*i),
-                Some(Value::Text(t)) => Sq::Text(t.clone()),
-                _ => Sq::Null,
-            }).collect();
-            let mut stmt = sb.conn.prepare(&plan.sql).unwrap_or_else(|e| panic!("{e}\n{}", plan.sql));
+            let params: Vec<Sq> = plan
+                .binds
+                .iter()
+                .map(|b| match &b.value {
+                    Some(Value::Int(i)) => Sq::Integer(*i),
+                    Some(Value::Text(t)) => Sq::Text(t.clone()),
+                    _ => Sq::Null,
+                })
+                .collect();
+            let mut stmt = sb
+                .conn
+                .prepare(&plan.sql)
+                .unwrap_or_else(|e| panic!("{e}\n{}", plan.sql));
             let n = stmt.column_count();
             stmt.query_map(rusqlite::params_from_iter(params), |r| {
-                Ok((0..n).map(|i| match r.get_ref(i).unwrap() {
-                    rusqlite::types::ValueRef::Integer(v) => v.to_string(),
-                    rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
-                    _ => String::new(),
-                }).collect())
-            }).unwrap().map(Result::unwrap).collect()
+                Ok((0..n)
+                    .map(|i| match r.get_ref(i).unwrap() {
+                        rusqlite::types::ValueRef::Integer(v) => v.to_string(),
+                        rusqlite::types::ValueRef::Text(t) => {
+                            String::from_utf8_lossy(t).into_owned()
+                        }
+                        _ => String::new(),
+                    })
+                    .collect())
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
         };
         let (_, members) = sb.query("SELECT principal_kind, principal_id, roles FROM tenant_memberships WHERE tenant_id = 1 AND status = 'active'").unwrap();
-        let sets: BTreeSet<BTreeSet<String>> = members.iter().map(|m| serde_json::from_str::<BTreeSet<String>>(&m[2]).unwrap()).collect();
+        let sets: BTreeSet<BTreeSet<String>> = members
+            .iter()
+            .map(|m| serde_json::from_str::<BTreeSet<String>>(&m[2]).unwrap())
+            .collect();
         let sets: Vec<BTreeSet<String>> = sets.into_iter().collect();
         let (mut compared, mut some, mut partial) = (0, 0, 0);
-        for m in schema.models.values().filter(|m| m.scope != proton_core::schema::Scope::Global && !m.membership) {
-            let (_, ids) = sb.query(&format!("SELECT id FROM \"{}\"", m.table)).unwrap();
+        for m in schema
+            .models
+            .values()
+            .filter(|m| m.scope != proton_core::schema::Scope::Global && !m.membership)
+        {
+            let (_, ids) = sb
+                .query(&format!("SELECT id FROM \"{}\"", m.table))
+                .unwrap();
             for id in ids.iter().map(|r| Value::Int(r[0].parse().unwrap())) {
                 for action in Action::ALL {
-                    let plan = holders_plan(&schema, &m.name, &id, &Target::Action(action), &Value::Int(1), &sets, None, 1000, suite.now, Dialect::Sqlite).unwrap();
-                    let got: BTreeSet<String> = rows(&plan).into_iter().map(|r| format!("{}:{}", r[0], r[1])).collect();
-                    let want: BTreeSet<String> = members.iter().filter(|w| {
-                        let who = format!("{}:{}", w[0], w[1]);
-                        let req = cases::request(&schema, &suite.world, &who, Some(1), suite.now).unwrap();
-                        let ctx = AccessContext { caller: Caller { kind: w[0].clone(), id: Value::Int(w[1].parse().unwrap()) }, tenant: Some(Value::Int(1)), member: req.member, roles: req.roles.clone(), scopes: None, scoped_records: Vec::new(), now: req.now, platform_roles: Default::default(), context: Default::default() };
-                        !rows(&check_plan(&schema, &m.name, &id, action, &ctx, Dialect::Sqlite).unwrap()).is_empty()
-                    }).map(|w| format!("{}:{}", w[0], w[1])).collect();
-                    assert_eq!(got, want, "{} {}#{id:?}: {}", action.as_str(), m.name, plan.sql);
+                    let plan = holders_plan(
+                        &schema,
+                        &m.name,
+                        &id,
+                        &Target::Action(action),
+                        &Value::Int(1),
+                        &sets,
+                        None,
+                        1000,
+                        suite.now,
+                        Dialect::Sqlite,
+                    )
+                    .unwrap();
+                    let got: BTreeSet<String> = rows(&plan)
+                        .into_iter()
+                        .map(|r| format!("{}:{}", r[0], r[1]))
+                        .collect();
+                    let want: BTreeSet<String> = members
+                        .iter()
+                        .filter(|w| {
+                            let who = format!("{}:{}", w[0], w[1]);
+                            let req =
+                                cases::request(&schema, &suite.world, &who, Some(1), suite.now)
+                                    .unwrap();
+                            let ctx = AccessContext {
+                                caller: Caller {
+                                    kind: w[0].clone(),
+                                    id: Value::Int(w[1].parse().unwrap()),
+                                },
+                                tenant: Some(Value::Int(1)),
+                                member: req.member,
+                                roles: req.roles.clone(),
+                                scopes: None,
+                                scoped_records: Vec::new(),
+                                now: req.now,
+                                platform_roles: Default::default(),
+                                context: Default::default(),
+                            };
+                            !rows(
+                                &check_plan(&schema, &m.name, &id, action, &ctx, Dialect::Sqlite)
+                                    .unwrap(),
+                            )
+                            .is_empty()
+                        })
+                        .map(|w| format!("{}:{}", w[0], w[1]))
+                        .collect();
+                    assert_eq!(
+                        got,
+                        want,
+                        "{} {}#{id:?}: {}",
+                        action.as_str(),
+                        m.name,
+                        plan.sql
+                    );
                     compared += 1;
                     some += usize::from(!got.is_empty());
                     partial += usize::from(!got.is_empty() && got.len() < members.len());
                 }
             }
         }
-        assert!(compared >= 20 && some > 0 && partial > 0, "{compared} {some} {partial}");
+        assert!(
+            compared >= 20 && some > 0 && partial > 0,
+            "{compared} {some} {partial}"
+        );
         // Paging: one at a time, in id order.
-        let all = holders_plan(&schema, "Device", &Value::Int(10), &Target::Action(Action::Read), &Value::Int(1), &sets, None, 1000, suite.now, Dialect::Sqlite).unwrap();
+        let all = holders_plan(
+            &schema,
+            "Device",
+            &Value::Int(10),
+            &Target::Action(Action::Read),
+            &Value::Int(1),
+            &sets,
+            None,
+            1000,
+            suite.now,
+            Dialect::Sqlite,
+        )
+        .unwrap();
         let all = rows(&all);
         if let Some(first) = all.first() {
-            let next = holders_plan(&schema, "Device", &Value::Int(10), &Target::Action(Action::Read), &Value::Int(1), &sets, Some(&Value::Int(first[1].parse().unwrap())), 1000, suite.now, Dialect::Sqlite).unwrap();
+            let next = holders_plan(
+                &schema,
+                "Device",
+                &Value::Int(10),
+                &Target::Action(Action::Read),
+                &Value::Int(1),
+                &sets,
+                Some(&Value::Int(first[1].parse().unwrap())),
+                1000,
+                suite.now,
+                Dialect::Sqlite,
+            )
+            .unwrap();
             assert_eq!(rows(&next), all[1..].to_vec());
         }
     }
@@ -986,57 +1428,133 @@ mod tests {
     /// those only, and only for the actions it names.
     #[test]
     fn a_token_for_single_records_reaches_those_only() {
-        use proton_core::contract::{check_plan, count_plan, list_plan, AccessContext, Caller, ScopedRecord};
+        use proton_core::contract::{
+            check_plan, count_plan, list_plan, AccessContext, Caller, ScopedRecord,
+        };
         use proton_core::list::{ListQuery, Value};
         use proton_core::policy::Action;
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
         let p = proton_core::project::load(&dir).unwrap();
         let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
         let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
         sb.load(&schema, &suite).unwrap();
         let req = cases::request(&schema, &suite.world, "human:1", Some(1), suite.now).unwrap();
         let ctx = AccessContext {
-            caller: Caller { kind: "human".into(), id: Value::Int(1) },
+            caller: Caller {
+                kind: "human".into(),
+                id: Value::Int(1),
+            },
             tenant: Some(Value::Int(1)),
             member: req.member,
             roles: req.roles.clone(),
             scopes: Some(Default::default()),
-            scoped_records: vec![ScopedRecord { action: Action::Read, id: Value::Int(10) }],
+            scoped_records: vec![ScopedRecord {
+                action: Action::Read,
+                id: Value::Int(10),
+            }],
             now: req.now,
             platform_roles: Default::default(),
             context: Default::default(),
         };
         let rows = |plan: proton_core::contract::Plan| -> Vec<Vec<String>> {
-            let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
-                Some(Value::Int(i)) => Sq::Integer(*i),
-                Some(Value::Text(t)) => Sq::Text(t.clone()),
-                _ => Sq::Null,
-            }).collect();
-            let mut stmt = sb.conn.prepare(&plan.sql).unwrap_or_else(|e| panic!("{e}\n{}", plan.sql));
+            let params: Vec<Sq> = plan
+                .binds
+                .iter()
+                .map(|b| match &b.value {
+                    Some(Value::Int(i)) => Sq::Integer(*i),
+                    Some(Value::Text(t)) => Sq::Text(t.clone()),
+                    _ => Sq::Null,
+                })
+                .collect();
+            let mut stmt = sb
+                .conn
+                .prepare(&plan.sql)
+                .unwrap_or_else(|e| panic!("{e}\n{}", plan.sql));
             let n = stmt.column_count();
             stmt.query_map(rusqlite::params_from_iter(params), |r| {
-                Ok((0..n).map(|i| match r.get_ref(i).unwrap() {
-                    rusqlite::types::ValueRef::Integer(v) => v.to_string(),
-                    rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
-                    _ => String::new(),
-                }).collect())
-            }).unwrap().map(Result::unwrap).collect()
+                Ok((0..n)
+                    .map(|i| match r.get_ref(i).unwrap() {
+                        rusqlite::types::ValueRef::Integer(v) => v.to_string(),
+                        rusqlite::types::ValueRef::Text(t) => {
+                            String::from_utf8_lossy(t).into_owned()
+                        }
+                        _ => String::new(),
+                    })
+                    .collect())
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
         };
         let q: ListQuery = serde_json::from_str(r#"{"model":"Device"}"#).unwrap();
         let mut open = ctx.clone();
         open.scopes = None;
-        assert!(rows(list_plan(&schema, &q, &open, Dialect::Sqlite).unwrap()).len() > 1, "the admin sees more without the token");
+        assert!(
+            rows(list_plan(&schema, &q, &open, Dialect::Sqlite).unwrap()).len() > 1,
+            "the admin sees more without the token"
+        );
         let listed = rows(list_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap());
-        assert_eq!(listed.iter().map(|r| r[0].clone()).collect::<Vec<_>>(), ["10"]);
-        assert_eq!(rows(count_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap()), [["1"]]);
-        let may = |id: i64, a: Action| !rows(check_plan(&schema, "Device", &Value::Int(id), a, &ctx, Dialect::Sqlite).unwrap()).is_empty();
+        assert_eq!(
+            listed.iter().map(|r| r[0].clone()).collect::<Vec<_>>(),
+            ["10"]
+        );
+        assert_eq!(
+            rows(count_plan(&schema, &q, &ctx, Dialect::Sqlite).unwrap()),
+            [["1"]]
+        );
+        let may = |id: i64, a: Action| {
+            !rows(check_plan(&schema, "Device", &Value::Int(id), a, &ctx, Dialect::Sqlite).unwrap())
+                .is_empty()
+        };
         assert!(may(10, Action::Read) && !may(11, Action::Read) && !may(10, Action::Update));
-        let rename = [("name".to_string(), Some(Value::Text("x".into())))].into_iter().collect();
-        assert!(rows(proton_core::write::update_plan(&schema, "Device", &Value::Int(10), &rename, &ctx, Dialect::Sqlite).unwrap()).is_empty());
+        let rename = [("name".to_string(), Some(Value::Text("x".into())))]
+            .into_iter()
+            .collect();
+        assert!(rows(
+            proton_core::write::update_plan(
+                &schema,
+                "Device",
+                &Value::Int(10),
+                &rename,
+                &ctx,
+                Dialect::Sqlite
+            )
+            .unwrap()
+        )
+        .is_empty());
         let mut writer = ctx.clone();
-        writer.scoped_records.push(ScopedRecord { action: Action::Update, id: Value::Int(10) });
-        assert_eq!(rows(proton_core::write::update_plan(&schema, "Device", &Value::Int(10), &rename, &writer, Dialect::Sqlite).unwrap()).len(), 1);
-        assert!(rows(proton_core::write::update_plan(&schema, "Device", &Value::Int(11), &rename, &writer, Dialect::Sqlite).unwrap()).is_empty());
+        writer.scoped_records.push(ScopedRecord {
+            action: Action::Update,
+            id: Value::Int(10),
+        });
+        assert_eq!(
+            rows(
+                proton_core::write::update_plan(
+                    &schema,
+                    "Device",
+                    &Value::Int(10),
+                    &rename,
+                    &writer,
+                    Dialect::Sqlite
+                )
+                .unwrap()
+            )
+            .len(),
+            1
+        );
+        assert!(rows(
+            proton_core::write::update_plan(
+                &schema,
+                "Device",
+                &Value::Int(11),
+                &rename,
+                &writer,
+                Dialect::Sqlite
+            )
+            .unwrap()
+        )
+        .is_empty());
     }
 
     /// Explaining a decision: the guard, and each allow and deny that holds
@@ -1047,7 +1565,9 @@ mod tests {
         use proton_core::list::Value;
         let mut checked = 0;
         for example in ["projects", "grants", "device-fleets"] {
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples")
+                .join(example);
             let p = proton_core::project::load(&dir).unwrap();
             let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
             let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
@@ -1056,10 +1576,19 @@ mod tests {
                 if c.field.is_some() {
                     continue;
                 }
-                let req = cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
-                let kind = schema.models[&req.caller.model].principal.as_ref().unwrap().as_str().to_string();
+                let req =
+                    cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
+                let kind = schema.models[&req.caller.model]
+                    .principal
+                    .as_ref()
+                    .unwrap()
+                    .as_str()
+                    .to_string();
                 let ctx = AccessContext {
-                    caller: Caller { kind, id: Value::Int(req.caller.id) },
+                    caller: Caller {
+                        kind,
+                        id: Value::Int(req.caller.id),
+                    },
                     tenant: req.tenant.map(Value::Int),
                     member: req.member,
                     roles: req.roles.clone(),
@@ -1070,21 +1599,47 @@ mod tests {
                     context: Default::default(),
                 };
                 let (mut guard, mut allow, mut deny) = (false, false, false);
-                for (kind, _, plan) in explain_plans(&schema, &c.model, &Value::Int(c.id), &cases::target(c), &ctx, Dialect::Sqlite).unwrap() {
-                    let params: Vec<Sq> = plan.binds.iter().map(|b| match &b.value {
-                        Some(Value::Int(i)) => Sq::Integer(*i),
-                        Some(Value::Text(t)) => Sq::Text(t.clone()),
-                        Some(Value::Bool(v)) => Sq::Integer(i64::from(*v)),
-                        _ => Sq::Null,
-                    }).collect();
-                    let holds = sb.conn.prepare(&plan.sql).unwrap().exists(rusqlite::params_from_iter(params)).unwrap();
+                for (kind, _, plan) in explain_plans(
+                    &schema,
+                    &c.model,
+                    &Value::Int(c.id),
+                    &cases::target(c),
+                    &ctx,
+                    Dialect::Sqlite,
+                )
+                .unwrap()
+                {
+                    let params: Vec<Sq> = plan
+                        .binds
+                        .iter()
+                        .map(|b| match &b.value {
+                            Some(Value::Int(i)) => Sq::Integer(*i),
+                            Some(Value::Text(t)) => Sq::Text(t.clone()),
+                            Some(Value::Bool(v)) => Sq::Integer(i64::from(*v)),
+                            _ => Sq::Null,
+                        })
+                        .collect();
+                    let holds = sb
+                        .conn
+                        .prepare(&plan.sql)
+                        .unwrap()
+                        .exists(rusqlite::params_from_iter(params))
+                        .unwrap();
                     match kind.as_str() {
                         "guard" => guard = holds,
                         "allow" => allow |= holds,
                         _ => deny |= holds,
                     }
                 }
-                assert_eq!(guard && allow && !deny, r.decision.allowed, "{example}: {} {} {}#{}", c.caller, cases::target(c), c.model, c.id);
+                assert_eq!(
+                    guard && allow && !deny,
+                    r.decision.allowed,
+                    "{example}: {} {} {}#{}",
+                    c.caller,
+                    cases::target(c),
+                    c.model,
+                    c.id
+                );
                 checked += 1;
             }
         }
@@ -1100,13 +1655,29 @@ mod tests {
         let lists = sb.lists(&schema, &suite).unwrap();
         assert!(lists.iter().any(|l| l.sql.contains("project_access")));
         for l in &lists {
-            assert!(l.passed, "{} as {}: expected {:?}, listed {:?}", l.model, l.caller, l.expected, l.listed);
+            assert!(
+                l.passed,
+                "{} as {}: expected {:?}, listed {:?}",
+                l.model, l.caller, l.expected, l.listed
+            );
         }
         // user:12 reads Project#100 as a member; the trigger drops the access
         // when the membership goes.
         let count = |q: &str| sb.query(q).unwrap().1[0][0].clone();
-        assert_eq!(count("SELECT count(*) FROM project_access WHERE record_id = 100 AND principal_id = 12"), "1");
-        sb.conn.execute_batch("DELETE FROM project_member WHERE project_id = 100 AND user_id = 12").unwrap();
-        assert_eq!(count("SELECT count(*) FROM project_access WHERE record_id = 100 AND principal_id = 12"), "0");
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM project_access WHERE record_id = 100 AND principal_id = 12"
+            ),
+            "1"
+        );
+        sb.conn
+            .execute_batch("DELETE FROM project_member WHERE project_id = 100 AND user_id = 12")
+            .unwrap();
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM project_access WHERE record_id = 100 AND principal_id = 12"
+            ),
+            "0"
+        );
     }
 }

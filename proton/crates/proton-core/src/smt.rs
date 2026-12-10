@@ -206,7 +206,11 @@ impl Encoder {
             ent_model: HashMap::new(),
             grants: Vec::new(),
         };
-        e.kind_names = schema.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
+        e.kind_names = schema
+            .principal_kinds()
+            .iter()
+            .map(|k| k.as_str().to_string())
+            .collect();
         e.kinds = (0..e.kind_names.len() as i64).collect();
         e.var("caller", Sort::Int);
         let ck = e.var("caller.kind", Sort::Int);
@@ -341,7 +345,11 @@ impl Encoder {
     /// That no grant reaches any record encoded so far: for properties about
     /// what roles alone allow.
     pub fn no_grants(&self) -> String {
-        and(self.grants.iter().map(|g| format!("(not {})", q(&g.3))).collect())
+        and(self
+            .grants
+            .iter()
+            .map(|g| format!("(not {})", q(&g.3)))
+            .collect())
     }
 
     /// The record `r` of `model`.
@@ -638,7 +646,11 @@ impl Encoder {
             }
             (Tv::CallerKind, Tv::Text(s)) | (Tv::Text(s), Tv::CallerKind) => {
                 // A name no caller has matches none of them.
-                let code = self.kind_names.iter().position(|k| *k == s).map_or(-1, |i| i as i64);
+                let code = self
+                    .kind_names
+                    .iter()
+                    .position(|k| *k == s)
+                    .map_or(-1, |i| i as i64);
                 format!("(= {} {code})", q("caller.kind"))
             }
             (a, b) => {
@@ -679,7 +691,10 @@ impl Encoder {
             // record to another parent.
             Pred::Granted { grant } => {
                 let m = &schema.models[&root.model];
-                let moved = root.over.clone().filter(|f| crate::cedar::parent_fields(schema, m).any(|p| p == f));
+                let moved = root
+                    .over
+                    .clone()
+                    .filter(|f| crate::cedar::parent_fields(schema, m).any(|p| p == f));
                 let base = root.name.trim_end_matches('\'');
                 let name = match &moved {
                     None => format!("granted.{grant}.{base}"),
@@ -687,14 +702,18 @@ impl Encoder {
                 };
                 self.var(&name, Sort::Bool);
                 // Grants live in a tenant: a request with none holds none.
-                if self.index.contains_key(&("var:no_tenant".to_string(), Vec::new())) {
+                if self
+                    .index
+                    .contains_key(&("var:no_tenant".to_string(), Vec::new()))
+                {
                     let ax = format!("(=> {} (not {}))", q("no_tenant"), q(&name));
                     if !self.axioms.contains(&ax) {
                         self.axioms.push(ax);
                     }
                 }
                 if !self.grants.iter().any(|g| g.3 == name) {
-                    self.grants.push((grant.clone(), root.node, moved, name.clone()));
+                    self.grants
+                        .push((grant.clone(), root.node, moved, name.clone()));
                 }
                 q(&name)
             }
@@ -802,7 +821,10 @@ impl Encoder {
     pub fn guard(&mut self, schema: &Schema, root: &Root) -> String {
         let m = &schema.models[&root.model];
         // In a tenant unless the request has none (see `Schema::may_be_outside`).
-        let in_tenant = match self.index.contains_key(&("var:no_tenant".to_string(), Vec::new())) {
+        let in_tenant = match self
+            .index
+            .contains_key(&("var:no_tenant".to_string(), Vec::new()))
+        {
             true => format!("(not {})", q("no_tenant")),
             false => "true".into(),
         };
@@ -810,16 +832,26 @@ impl Encoder {
             Scope::Global => "true".into(),
             Scope::TenantRoot => {
                 let admitted = self.admitted(schema);
-                format!("(and {in_tenant} {admitted} (= {} {}))", self.sym(root.node), q("tenant"))
+                format!(
+                    "(and {in_tenant} {admitted} (= {} {}))",
+                    self.sym(root.node),
+                    q("tenant")
+                )
             }
             Scope::Tenant { field } => {
                 let admitted = self.admitted(schema);
                 let (tv, defined, _) = self.path(schema, root, std::slice::from_ref(field));
                 let id = self.scalar(tv);
                 let set = defined.join(" ");
-                let inside = format!("(and {in_tenant} {admitted} {set} (= {id} {}))", q("tenant"));
+                let inside = format!(
+                    "(and {in_tenant} {admitted} {set} (= {id} {}))",
+                    q("tenant")
+                );
                 match schema.may_be_outside(m) {
-                    true => format!("(or {inside} (and {} (not (and true {set}))))", q("no_tenant")),
+                    true => format!(
+                        "(or {inside} (and {} (not (and true {set}))))",
+                        q("no_tenant")
+                    ),
                     false => inside,
                 }
             }
@@ -1177,10 +1209,24 @@ impl Encoder {
                 .context_tests()
                 .into_iter()
                 .filter(|(name, like, value)| {
-                    named_bool(&format!("context.{}", Pred::Context { name: name.clone(), like: *like, value: value.clone() }))
+                    named_bool(&format!(
+                        "context.{}",
+                        Pred::Context {
+                            name: name.clone(),
+                            like: *like,
+                            value: value.clone()
+                        }
+                    ))
                 })
                 .map(|(name, like, value)| {
-                    let v = if like { value.replace("\\*", "\u{0}").replace('*', "").replace('\u{0}', "*") } else { value };
+                    let v = if like {
+                        value
+                            .replace("\\*", "\u{0}")
+                            .replace('*', "")
+                            .replace('\u{0}', "*")
+                    } else {
+                        value
+                    };
                     (name, v)
                 })
                 .collect(),
@@ -1196,20 +1242,39 @@ impl Encoder {
             if !named_bool(var) {
                 continue;
             }
-            let Some(model) = self.ent_model.get(node) else { continue };
-            let record = Ent { model: model.clone(), id: int(*node) };
+            let Some(model) = self.ent_model.get(node) else {
+                continue;
+            };
+            let record = Ent {
+                model: model.clone(),
+                id: int(*node),
+            };
             let resource = match moved {
                 None => Some(record),
-                Some(f) => overrides.iter().find(|(e, field, _)| *e == record && field == f).and_then(|(_, _, v)| {
-                    let FieldType::Ref { target } = &schema.models[model].fields[f].ty else { return None };
-                    match v {
-                        Val::Int(id) => Some(Ent { model: target.clone(), id: *id }),
-                        _ => None,
-                    }
-                }),
+                Some(f) => overrides
+                    .iter()
+                    .find(|(e, field, _)| *e == record && field == f)
+                    .and_then(|(_, _, v)| {
+                        let FieldType::Ref { target } = &schema.models[model].fields[f].ty else {
+                            return None;
+                        };
+                        match v {
+                            Val::Int(id) => Some(Ent {
+                                model: target.clone(),
+                                id: *id,
+                            }),
+                            _ => None,
+                        }
+                    }),
             };
             if let Some(resource) = resource {
-                let g = crate::eval::Grant { grant: Some(grant.clone()), role: None, principal: req.caller.clone(), resource, expires: None };
+                let g = crate::eval::Grant {
+                    grant: Some(grant.clone()),
+                    role: None,
+                    principal: req.caller.clone(),
+                    resource,
+                    expires: None,
+                };
                 world.grants.push(g.clone());
                 if let Some(w) = after.as_mut() {
                     w.grants.push(g);

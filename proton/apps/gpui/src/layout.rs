@@ -94,7 +94,11 @@ pub fn shown(m: &Model, builtins: bool) -> bool {
 }
 
 pub fn layout(schema: &Schema, builtins: bool) -> Layout {
-    let models: Vec<&Model> = schema.models.values().filter(|m| shown(m, builtins)).collect();
+    let models: Vec<&Model> = schema
+        .models
+        .values()
+        .filter(|m| shown(m, builtins))
+        .collect();
     let index = |name: &str| models.iter().position(|m| m.name == name);
     let n = models.len();
 
@@ -140,7 +144,10 @@ pub fn layout(schema: &Schema, builtins: bool) -> Layout {
         }
     }
     Layout {
-        nodes: nodes.into_iter().map(|n| n.expect("every model is placed")).collect(),
+        nodes: nodes
+            .into_iter()
+            .map(|n| n.expect("every model is placed"))
+            .collect(),
         edges,
     }
 }

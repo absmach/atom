@@ -47,13 +47,20 @@ impl MatrixView {
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
-        let Some(schema) = self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.clone()) else {
+        let Some(schema) = self
+            .workspace
+            .read(cx)
+            .project
+            .as_ref()
+            .and_then(|p| p.schema.clone())
+        else {
             self.error = Some("The sources do not compile; see Source & model.".into());
             cx.notify();
             return;
         };
         self.running = true;
-        let work = cx.background_spawn(async move { Verifier::new(&schema, &Z3::default()).matrix() });
+        let work =
+            cx.background_spawn(async move { Verifier::new(&schema, &Z3::default()).matrix() });
         self._task = Some(cx.spawn(async move |this, cx| {
             let m = work.await;
             let _ = this.update(cx, |v, cx| {
@@ -67,13 +74,19 @@ impl MatrixView {
     }
 
     fn cell(&self, model: &str, target: &str, role: &str) -> Option<&Cell> {
-        self.matrix.as_ref()?.cells.iter().find(|c| c.model == model && c.target == target && c.role == role)
+        self.matrix
+            .as_ref()?
+            .cells
+            .iter()
+            .find(|c| c.model == model && c.target == target && c.role == role)
     }
 
     /// A field row that says nothing its record's row does not: the same
     /// answer for every role.
     fn repeats_record(&self, m: &Matrix, model: &str, target: &str) -> bool {
-        let Some((action, _)) = target.split_once(" .") else { return false };
+        let Some((action, _)) = target.split_once(" .") else {
+            return false;
+        };
         m.roles.iter().all(|r| {
             let (a, b) = (self.cell(model, target, r), self.cell(model, action, r));
             a.map(|c| (c.kind, &c.condition)) == b.map(|c| (c.kind, &c.condition))
@@ -88,8 +101,13 @@ impl MatrixView {
                 targets.push(&c.target);
             }
         }
-        let (records, fields): (Vec<&str>, Vec<&str>) = targets.into_iter().partition(|t| !t.contains(" ."));
-        let shown: Vec<&str> = fields.iter().copied().filter(|t| self.all_fields || !self.repeats_record(m, model, t)).collect();
+        let (records, fields): (Vec<&str>, Vec<&str>) =
+            targets.into_iter().partition(|t| !t.contains(" ."));
+        let shown: Vec<&str> = fields
+            .iter()
+            .copied()
+            .filter(|t| self.all_fields || !self.repeats_record(m, model, t))
+            .collect();
         let hidden = fields.len() - shown.len();
         let first = px(190.);
         let header = div()
@@ -97,14 +115,29 @@ impl MatrixView {
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(div().w(first).flex_shrink_0())
-            .children(m.roles.iter().map(|r| div().flex_1().min_w(px(110.)).px_2().child(r.clone())));
+            .children(
+                m.roles
+                    .iter()
+                    .map(|r| div().flex_1().min_w(px(110.)).px_2().child(r.clone())),
+            );
         let row = |t: &str, this: &Self, cx: &mut Context<Self>| {
             div()
                 .flex()
                 .items_center()
                 .border_t_1()
                 .border_color(theme.border)
-                .child(div().w(first).flex_shrink_0().py_1().pr_2().text_sm().whitespace_nowrap().overflow_hidden().text_ellipsis().child(t.to_string()))
+                .child(
+                    div()
+                        .w(first)
+                        .flex_shrink_0()
+                        .py_1()
+                        .pr_2()
+                        .text_sm()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(t.to_string()),
+                )
                 .children(m.roles.iter().map(|r| this.cell_view(model, t, r, cx)))
         };
         let mut d = div().flex().flex_col().child(header);
@@ -112,11 +145,17 @@ impl MatrixView {
             d = d.child(row(t, self, cx));
         }
         if !shown.is_empty() || hidden > 0 {
-            d = d.child(div().mt_2().text_xs().text_color(theme.muted_foreground).child(if hidden > 0 {
-                format!("Fields ({hidden} more follow their record, not shown)")
-            } else {
-                "Fields".to_string()
-            }));
+            d = d.child(
+                div()
+                    .mt_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(if hidden > 0 {
+                        format!("Fields ({hidden} more follow their record, not shown)")
+                    } else {
+                        "Fields".to_string()
+                    }),
+            );
         }
         for t in shown {
             d = d.child(row(t, self, cx));
@@ -124,7 +163,13 @@ impl MatrixView {
         d
     }
 
-    fn cell_view(&self, model: &str, target: &str, role: &str, cx: &mut Context<Self>) -> impl IntoElement {
+    fn cell_view(
+        &self,
+        model: &str,
+        target: &str,
+        role: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let c = self.cell(model, target, role);
         let key: Key = (model.to_string(), target.to_string(), role.to_string());
@@ -132,7 +177,10 @@ impl MatrixView {
         let (text, color) = match c.map(|c| c.kind) {
             Some(CellKind::Always) => ("✓ yes".to_string(), theme.success),
             Some(CellKind::Never) => ("—".to_string(), theme.muted_foreground),
-            Some(CellKind::Conditional) => (condition::summary(c.and_then(|c| c.condition.as_deref()).unwrap_or("")), theme.primary),
+            Some(CellKind::Conditional) => (
+                condition::summary(c.and_then(|c| c.condition.as_deref()).unwrap_or("")),
+                theme.primary,
+            ),
             Some(CellKind::Unknown) => ("? unknown".to_string(), theme.danger),
             None => (String::new(), theme.muted_foreground),
         };
@@ -163,23 +211,52 @@ impl MatrixView {
         let theme = cx.theme();
         let d = div().flex().flex_col().gap_2();
         let Some((model, target, role)) = &self.selected else {
-            return d.child(div().text_sm().text_color(theme.muted_foreground).child("Click a cell to read who may do it, and when."));
+            return d.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child("Click a cell to read who may do it, and when."),
+            );
         };
-        let Some(c) = self.cell(model, target, role) else { return d };
+        let Some(c) = self.cell(model, target, role) else {
+            return d;
+        };
         let what = match target.split_once(" .") {
             Some((a, f)) => format!("{a} the {f} of {} {model}", article(model)),
             None => format!("{target} {} {model}", article(model)),
         };
-        let head = div().text_lg().font_weight(FontWeight::BOLD).child(format!("May {} {role} {what}?", article(role)));
+        let head = div()
+            .text_lg()
+            .font_weight(FontWeight::BOLD)
+            .child(format!("May {} {role} {what}?", article(role)));
         let d = d.child(head);
         match c.kind {
-            CellKind::Always => d.child(answer(theme, theme.success, "Yes, always", format!("on every {model} of their tenant."))),
-            CellKind::Never => d.child(answer(theme, theme.muted_foreground, "No, never", "on no record: no rule allows it.".into())),
-            CellKind::Unknown => d.child(answer(theme, theme.danger, "Unknown", "the solver could not decide.".into())),
+            CellKind::Always => d.child(answer(
+                theme,
+                theme.success,
+                "Yes, always",
+                format!("on every {model} of their tenant."),
+            )),
+            CellKind::Never => d.child(answer(
+                theme,
+                theme.muted_foreground,
+                "No, never",
+                "on no record: no rule allows it.".into(),
+            )),
+            CellKind::Unknown => d.child(answer(
+                theme,
+                theme.danger,
+                "Unknown",
+                "the solver could not decide.".into(),
+            )),
             CellKind::Conditional => {
                 let raw = c.condition.clone().unwrap_or_default();
                 let ways = condition::explain(&raw);
-                let intro = if ways.len() == 1 { "Only when all of these hold:".to_string() } else { format!("Only when one of these {} holds:", ways.len()) };
+                let intro = if ways.len() == 1 {
+                    "Only when all of these hold:".to_string()
+                } else {
+                    format!("Only when one of these {} holds:", ways.len())
+                };
                 d.child(answer(theme, theme.primary, "Sometimes", intro))
                     .children(ways.into_iter().enumerate().map(|(i, clauses)| {
                         div()
@@ -191,13 +268,37 @@ impl MatrixView {
                             .flex_col()
                             .gap_1()
                             .text_sm()
-                            .when(self.cell(model, target, role).and_then(|c| c.condition.as_deref()).is_some_and(|r| condition::explain(r).len() > 1), |d| {
-                                d.child(div().text_xs().text_color(theme.muted_foreground).child(format!("way {}", i + 1)))
-                            })
+                            .when(
+                                self.cell(model, target, role)
+                                    .and_then(|c| c.condition.as_deref())
+                                    .is_some_and(|r| condition::explain(r).len() > 1),
+                                |d| {
+                                    d.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(format!("way {}", i + 1)),
+                                    )
+                                },
+                            )
                             .children(clauses.into_iter().map(|c| div().child(format!("• {c}"))))
                     }))
-                    .child(div().mt_2().text_xs().text_color(theme.muted_foreground).child("As the solver wrote it"))
-                    .child(div().p_2().rounded_md().bg(theme.secondary).font_family(theme.mono_font_family.clone()).text_xs().child(raw))
+                    .child(
+                        div()
+                            .mt_2()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("As the solver wrote it"),
+                    )
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded_md()
+                            .bg(theme.secondary)
+                            .font_family(theme.mono_font_family.clone())
+                            .text_xs()
+                            .child(raw),
+                    )
             }
         }
     }
@@ -216,8 +317,18 @@ fn answer(theme: &Theme, color: Hsla, verdict: &'static str, rest: String) -> Di
         .flex()
         .items_baseline()
         .gap_2()
-        .child(div().text_color(color).font_weight(FontWeight::BOLD).child(verdict))
-        .child(div().text_sm().text_color(theme.muted_foreground).child(rest))
+        .child(
+            div()
+                .text_color(color)
+                .font_weight(FontWeight::BOLD)
+                .child(verdict),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(rest),
+        )
 }
 
 impl Render for MatrixView {
@@ -272,7 +383,12 @@ impl Render for MatrixView {
                         .rounded_md()
                         .border_1()
                         .border_color(theme.border)
-                        .child(div().mb_1().font_weight(FontWeight::BOLD).child(model.to_string()))
+                        .child(
+                            div()
+                                .mb_1()
+                                .font_weight(FontWeight::BOLD)
+                                .child(model.to_string()),
+                        )
                         .child(self.table(&m, model, cx)),
                 );
             }

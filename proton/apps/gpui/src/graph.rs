@@ -177,7 +177,14 @@ impl GraphView {
 
     fn model<'a>(&self, cx: &'a App) -> Option<&'a Model> {
         let name = self.selected.as_ref()?;
-        self.workspace.read(cx).project.as_ref()?.schema.as_ref()?.models.get(name)
+        self.workspace
+            .read(cx)
+            .project
+            .as_ref()?
+            .schema
+            .as_ref()?
+            .models
+            .get(name)
     }
 
     /// The model under the pointer; later boxes are drawn on top.
@@ -190,7 +197,11 @@ impl GraphView {
         let drag = match self.hit(ev.position) {
             Some(index) => {
                 let n = &self.layout.nodes[index];
-                Drag::Node { index, x: n.x, y: n.y }
+                Drag::Node {
+                    index,
+                    x: n.x,
+                    y: n.y,
+                }
             }
             None => {
                 let v = self.view.borrow();
@@ -201,12 +212,17 @@ impl GraphView {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((start, drag, moved)) = self.drag else { return };
+        let Some((start, drag, moved)) = self.drag else {
+            return;
+        };
         if ev.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
             return;
         }
-        let (mx, my) = (f32::from(ev.position.x - start.x), f32::from(ev.position.y - start.y));
+        let (mx, my) = (
+            f32::from(ev.position.x - start.x),
+            f32::from(ev.position.y - start.y),
+        );
         if !moved && mx.abs() + my.abs() <= 3. {
             return;
         }
@@ -236,7 +252,9 @@ impl GraphView {
             cx.notify();
             return;
         }
-        let hit = self.hit(ev.position).map(|i| self.layout.nodes[i].name.clone());
+        let hit = self
+            .hit(ev.position)
+            .map(|i| self.layout.nodes[i].name.clone());
         if let Some(name) = &hit {
             self.focus.focus(window, cx);
             cx.emit(GraphEvent::Select(name.clone()));
@@ -260,7 +278,13 @@ impl GraphView {
     }
 
     fn links(&self, m: &Model, cx: &App) -> (Vec<(String, String)>, Vec<(String, String)>) {
-        match self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.as_ref()) {
+        match self
+            .workspace
+            .read(cx)
+            .project
+            .as_ref()
+            .and_then(|p| p.schema.as_ref())
+        {
             Some(schema) => links(schema, m),
             None => (Vec::new(), Vec::new()),
         }
@@ -302,8 +326,15 @@ impl GraphView {
             .bg(theme.popover)
             .occlude()
             .child(
-                Button::new("builtins").tooltip("Show or hide the built-in and generated models")
-                    .map(|b| if self.builtins { b.primary() } else { b.ghost() })
+                Button::new("builtins")
+                    .tooltip("Show or hide the built-in and generated models")
+                    .map(|b| {
+                        if self.builtins {
+                            b.primary()
+                        } else {
+                            b.ghost()
+                        }
+                    })
                     .small()
                     .label("Built-in models")
                     .selected(self.builtins)
@@ -312,28 +343,48 @@ impl GraphView {
                         this.relayout(cx);
                     })),
             )
-            .child(Button::new("fit").tooltip("Fit the whole graph in view").ghost().small().label("Fit").on_click(cx.listener(
-                |this, _, _, cx| {
-                    let mut v = this.view.borrow_mut();
-                    v.fit = true;
-                    v.touched = false;
-                    drop(v);
-                    cx.notify();
-                },
-            )))
-            .child(Button::new("arrange").tooltip("Lay the models out again, forgetting where you dragged them").ghost().small().label("Arrange").on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.placed.clear();
-                    this.view.borrow_mut().fit = true;
-                    this.relayout(cx);
-                }),
-            ))
-            .child(Button::new("zoom-out").tooltip("Zoom out").ghost().small().label("−").on_click(
-                cx.listener(|this, _, _, cx| this.zoom(1. / 1.2, cx)),
-            ))
-            .child(Button::new("zoom-in").tooltip("Zoom in").ghost().small().label("+").on_click(
-                cx.listener(|this, _, _, cx| this.zoom(1.2, cx)),
-            ))
+            .child(
+                Button::new("fit")
+                    .tooltip("Fit the whole graph in view")
+                    .ghost()
+                    .small()
+                    .label("Fit")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let mut v = this.view.borrow_mut();
+                        v.fit = true;
+                        v.touched = false;
+                        drop(v);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("arrange")
+                    .tooltip("Lay the models out again, forgetting where you dragged them")
+                    .ghost()
+                    .small()
+                    .label("Arrange")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.placed.clear();
+                        this.view.borrow_mut().fit = true;
+                        this.relayout(cx);
+                    })),
+            )
+            .child(
+                Button::new("zoom-out")
+                    .tooltip("Zoom out")
+                    .ghost()
+                    .small()
+                    .label("−")
+                    .on_click(cx.listener(|this, _, _, cx| this.zoom(1. / 1.2, cx))),
+            )
+            .child(
+                Button::new("zoom-in")
+                    .tooltip("Zoom in")
+                    .ghost()
+                    .small()
+                    .label("+")
+                    .on_click(cx.listener(|this, _, _, cx| this.zoom(1.2, cx))),
+            )
     }
 
     /// A card over the graph: the selected model, or a short summary.
@@ -390,7 +441,12 @@ impl GraphView {
                     div()
                         .flex()
                         .justify_between()
-                        .child(div().text_base().font_weight(FontWeight::BOLD).child(m.name.clone()))
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .child(m.name.clone()),
+                        )
                         .child(close("close").on_click(cx.listener(|this, _, window, cx| {
                             this.dismiss_card(window, cx);
                         }))),
@@ -404,7 +460,11 @@ impl GraphView {
                 .child(self.edit.clone())
                 .map(|card| {
                     let (out, incoming) = self.links(&m, cx);
-                    let row = |i: usize, dir: &str, label: String, target: String, cx: &mut Context<Self>| {
+                    let row = |i: usize,
+                               dir: &str,
+                               label: String,
+                               target: String,
+                               cx: &mut Context<Self>| {
                         div()
                             .id(SharedString::from(format!("link-{dir}-{i}")))
                             .px_1()
@@ -414,21 +474,38 @@ impl GraphView {
                             .cursor_pointer()
                             .hover(|s| s.bg(theme.secondary))
                             .tooltip(crate::ui::tip(format!("Go to {target}")))
-                            .on_click(cx.listener(move |this, _, window, cx| this.focus_model(target.clone(), window, cx)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.focus_model(target.clone(), window, cx)
+                            }))
                             .child(label)
                     };
                     let mut card = card.child(heading("Links"));
                     if out.is_empty() && incoming.is_empty() {
-                        card = card.child(div().text_xs().text_color(theme.muted_foreground).child("No references to or from this model."));
+                        card = card.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("No references to or from this model."),
+                        );
                     }
                     if !out.is_empty() {
-                        card = card.child(div().text_xs().text_color(theme.muted_foreground).child("References"));
+                        card = card.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("References"),
+                        );
                         for (i, (label, target)) in out.into_iter().enumerate() {
                             card = card.child(row(i, "out", label, target, cx));
                         }
                     }
                     if !incoming.is_empty() {
-                        card = card.child(div().text_xs().text_color(theme.muted_foreground).child("Referenced by"));
+                        card = card.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Referenced by"),
+                        );
                         for (i, (label, target)) in incoming.into_iter().enumerate() {
                             card = card.child(row(i, "in", label, target, cx));
                         }
@@ -458,7 +535,11 @@ impl GraphView {
                                 .child(div().font_family(mono.clone()).child(what))
                                 .child(
                                     div()
-                                        .text_color(if allow { theme.success } else { theme.danger })
+                                        .text_color(if allow {
+                                            theme.success
+                                        } else {
+                                            theme.danger
+                                        })
                                         .child(if allow { "allow" } else { "deny" }),
                                 ),
                         )
@@ -466,7 +547,9 @@ impl GraphView {
                 }))
                 .when(!m.skip.is_empty(), |d| {
                     d.child(heading("Skipped properties")).children(
-                        m.skip.iter().map(|(p, why)| div().text_xs().child(format!("{p}: {why}"))),
+                        m.skip
+                            .iter()
+                            .map(|(p, why)| div().text_xs().child(format!("{p}: {why}"))),
                     )
                 });
             return Some(card.into_any_element());
@@ -515,15 +598,33 @@ impl GraphView {
 }
 
 /// A model's references and the references to it, as `(label, model)`.
-fn links(schema: &proton_core::Schema, m: &Model) -> (Vec<(String, String)>, Vec<(String, String)>) {
+fn links(
+    schema: &proton_core::Schema,
+    m: &Model,
+) -> (Vec<(String, String)>, Vec<(String, String)>) {
     let tenant = |f: &proton_core::schema::Field| if f.implicit { " (tenant)" } else { "" };
     let out = m
         .fields
         .values()
         .filter_map(|f| match &f.ty {
-            FieldType::Ref { target } => Some((format!("{} → {target}{}{}", f.name, if f.optional { "?" } else { "" }, tenant(f)), target.clone())),
-            FieldType::Many { target, through, .. } => Some((format!("{} → {target}[] via {through}", f.name), target.clone())),
-            FieldType::PrincipalRef => Some((format!("{} → a user or device", f.name), "User".to_string())),
+            FieldType::Ref { target } => Some((
+                format!(
+                    "{} → {target}{}{}",
+                    f.name,
+                    if f.optional { "?" } else { "" },
+                    tenant(f)
+                ),
+                target.clone(),
+            )),
+            FieldType::Many {
+                target, through, ..
+            } => Some((
+                format!("{} → {target}[] via {through}", f.name),
+                target.clone(),
+            )),
+            FieldType::PrincipalRef => {
+                Some((format!("{} → a user or device", f.name), "User".to_string()))
+            }
             _ => None,
         })
         .collect();
@@ -532,8 +633,13 @@ fn links(schema: &proton_core::Schema, m: &Model) -> (Vec<(String, String)>, Vec
         .values()
         .flat_map(|o| o.fields.values().map(move |f| (o, f)))
         .filter_map(|(o, f)| match &f.ty {
-            FieldType::Ref { target } if *target == m.name => Some((format!("{}.{}{}", o.name, f.name, tenant(f)), o.name.clone())),
-            FieldType::Many { target, .. } if *target == m.name => Some((format!("{}.{}[]", o.name, f.name), o.name.clone())),
+            FieldType::Ref { target } if *target == m.name => Some((
+                format!("{}.{}{}", o.name, f.name, tenant(f)),
+                o.name.clone(),
+            )),
+            FieldType::Many { target, .. } if *target == m.name => {
+                Some((format!("{}.{}[]", o.name, f.name), o.name.clone()))
+            }
             _ => None,
         })
         .collect();
@@ -545,7 +651,13 @@ fn links(schema: &proton_core::Schema, m: &Model) -> (Vec<(String, String)>, Vec
 fn legend(cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let swatch = |color: Hsla, label: &'static str| {
-        div().flex().items_center().gap_1().whitespace_nowrap().child(div().w(px(10.)).h(px(10.)).rounded_sm().bg(color)).child(label)
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .whitespace_nowrap()
+            .child(div().w(px(10.)).h(px(10.)).rounded_sm().bg(color))
+            .child(label)
     };
     div()
         .absolute()
@@ -606,7 +718,9 @@ fn paint_text(
         underline: None,
         strikethrough: None,
     };
-    let line = window.text_system().shape_line(s.to_string().into(), size, &[run], None);
+    let line = window
+        .text_system()
+        .shape_line(s.to_string().into(), size, &[run], None);
     let at = match right {
         Some(r) => point(r - line.width, at.y),
         None => at,
@@ -631,17 +745,14 @@ fn paint_graph(
     cx: &mut App,
 ) {
     let z = v.zoom;
-    let at = |x: f32, y: f32| {
-        point(
-            v.origin.x + px(v.dx + x * z),
-            v.origin.y + px(v.dy + y * z),
-        )
-    };
+    let at = |x: f32, y: f32| point(v.origin.x + px(v.dx + x * z), v.origin.y + px(v.dy + y * z));
     let text = z > 0.3;
 
     // Edges first, so the boxes sit on top of them. With a model selected,
     // its own edges stand out, drawn last, and the rest fade.
-    let involved = |e: &crate::layout::Edge| selected.is_some_and(|s| l.nodes[e.from].name == s || l.nodes[e.to].name == s);
+    let involved = |e: &crate::layout::Edge| {
+        selected.is_some_and(|s| l.nodes[e.from].name == s || l.nodes[e.to].name == s)
+    };
     let mut edges: Vec<&crate::layout::Edge> = l.edges.iter().collect();
     edges.sort_by_key(|e| involved(e));
     for e in edges {
@@ -661,7 +772,11 @@ fn paint_graph(
             path = path.dash_array(&[px(5. * z), px(4. * z)]);
         }
         path.move_to(start);
-        path.cubic_bezier_to(end, point(start.x + bend, start.y), point(end.x - bend, end.y));
+        path.cubic_bezier_to(
+            end,
+            point(start.x + bend, start.y),
+            point(end.x - bend, end.y),
+        );
         if let Ok(path) = path.build() {
             window.paint_path(path, color);
         }
@@ -677,8 +792,23 @@ fn paint_graph(
         }
         if text && z > 0.5 {
             let mid = point((start.x + end.x) / 2., (start.y + end.y) / 2. - px(14. * z));
-            let label = if on { p.text } else if faded { p.muted.opacity(0.3) } else { p.muted };
-            paint_text(&e.label, mid, px(11. * z), label, font(p.mono.clone()), None, window, cx);
+            let label = if on {
+                p.text
+            } else if faded {
+                p.muted.opacity(0.3)
+            } else {
+                p.muted
+            };
+            paint_text(
+                &e.label,
+                mid,
+                px(11. * z),
+                label,
+                font(p.mono.clone()),
+                None,
+                window,
+                cx,
+            );
         }
     }
 
@@ -697,7 +827,11 @@ fn paint_graph(
                 Tone::Global => None,
             }
         };
-        let border = if is_sel { p.text } else { tone.map_or(p.border, |c| c.opacity(0.75)) };
+        let border = if is_sel {
+            p.text
+        } else {
+            tone.map_or(p.border, |c| c.opacity(0.75))
+        };
         let dim = if n.builtin { 0.75 } else { 1. };
         let r = px(8. * z);
         window.paint_quad(quad(
@@ -706,9 +840,16 @@ fn paint_graph(
             p.panel,
             px(if is_sel { 2.5 } else { 1. }),
             border,
-            if n.builtin { BorderStyle::Dashed } else { BorderStyle::Solid },
+            if n.builtin {
+                BorderStyle::Dashed
+            } else {
+                BorderStyle::Solid
+            },
         ));
-        let head = Bounds::new(o + point(px(1.), px(1.)), size(px(WIDTH * z) - px(2.), px(HEADER * z)));
+        let head = Bounds::new(
+            o + point(px(1.), px(1.)),
+            size(px(WIDTH * z) - px(2.), px(HEADER * z)),
+        );
         window.paint_quad(quad(
             head,
             Corners {
@@ -762,7 +903,16 @@ fn paint_graph(
             let y = HEADER + 4. + i as f32 * ROW;
             let c = if f.implicit { 0.55 } else { dim };
             let row = o + point(px(10. * z), px(y * z));
-            paint_text(&f.name, row, px(11.5 * z), p.text.opacity(c), font(p.mono.clone()), None, window, cx);
+            paint_text(
+                &f.name,
+                row,
+                px(11.5 * z),
+                p.text.opacity(c),
+                font(p.mono.clone()),
+                None,
+                window,
+                cx,
+            );
             paint_text(
                 &clip(&f.ty, 22),
                 row,
@@ -802,7 +952,11 @@ impl Render for GraphView {
             .project
             .as_ref()
             .is_some_and(|p| p.schema.is_some());
-        let (layout, view, selected) = (self.layout.clone(), self.view.clone(), self.selected.clone());
+        let (layout, view, selected) = (
+            self.layout.clone(),
+            self.view.clone(),
+            self.selected.clone(),
+        );
         let layout2 = layout.clone();
         let surface = canvas(
             move |bounds, _, _| {
@@ -865,12 +1019,15 @@ impl Render for GraphView {
             .when(self.selected.is_none() && !self.summary, |d| {
                 d.child(
                     div().absolute().top_2().right_2().occlude().child(
-                        Button::new("show-summary").tooltip("Show the summary").ghost().small().label("ⓘ").on_click(
-                            cx.listener(|this, _, _, cx| {
+                        Button::new("show-summary")
+                            .tooltip("Show the summary")
+                            .ghost()
+                            .small()
+                            .label("ⓘ")
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.summary = true;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
                 )
             })
@@ -885,7 +1042,10 @@ mod tests {
         let s = proton_core::project::load(&dir).unwrap().schema.unwrap();
         let (out, incoming) = super::links(&s, &s.models["Project"]);
         let out: Vec<&str> = out.iter().map(|l| l.0.as_str()).collect();
-        assert!(out.contains(&"members → User[] via ProjectMember"), "{out:?}");
+        assert!(
+            out.contains(&"members → User[] via ProjectMember"),
+            "{out:?}"
+        );
         assert!(out.contains(&"owner → User"), "{out:?}");
         let incoming: Vec<&str> = incoming.iter().map(|l| l.0.as_str()).collect();
         assert!(incoming.contains(&"Task.project"), "{incoming:?}");

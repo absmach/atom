@@ -242,7 +242,10 @@ fn print_drift(r: &drift::Report) {
         Dialect::Postgres => "postgres",
     };
     if r.findings.is_empty() {
-        println!("migrations/{d} ({} files) give the tables Cedar describes", r.files);
+        println!(
+            "migrations/{d} ({} files) give the tables Cedar describes",
+            r.files
+        );
         return;
     }
     for f in &r.findings {
@@ -251,7 +254,12 @@ fn print_drift(r: &drift::Report) {
             Some(file) => format!("migrations/{d}/{file}"),
             None => format!("migrations/{d}: not in a migration yet"),
         };
-        println!("\x1b[{colour}m{} {}\x1b[0m: {}\n  in {place}", if f.error { "error" } else { "warning" }, f.code, f.message);
+        println!(
+            "\x1b[{colour}m{} {}\x1b[0m: {}\n  in {place}",
+            if f.error { "error" } else { "warning" },
+            f.code,
+            f.message
+        );
     }
 }
 
@@ -266,7 +274,12 @@ fn models_of(p: &Project) -> Result<&Schema> {
     let schema_problems: Vec<_> = p
         .diagnostics
         .iter()
-        .filter(|d| !matches!(d.file.as_deref(), Some("access.tests.toml" | "access.props.cedar")))
+        .filter(|d| {
+            !matches!(
+                d.file.as_deref(),
+                Some("access.tests.toml" | "access.props.cedar")
+            )
+        })
         .collect();
     if !schema_problems.is_empty() || p.schema.is_none() {
         return schema_of(p);
@@ -291,7 +304,11 @@ fn schema_of(p: &Project) -> Result<&Schema> {
 fn run(cli: Cli) -> Result<bool> {
     let z3 = Z3::default();
     match cli.cmd {
-        Cmd::Check { dir, json, migrations } => {
+        Cmd::Check {
+            dir,
+            json,
+            migrations,
+        } => {
             let p = load(&dir)?;
             let drift = match (&p.schema, migrations) {
                 (Some(s), true) => [Dialect::Sqlite, Dialect::Postgres]
@@ -302,7 +319,12 @@ fn run(cli: Cli) -> Result<bool> {
             };
             let drifted = drift.iter().any(|r| r.findings.iter().any(|f| f.error));
             if json {
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "problems": p.diagnostics, "drift": drift }))?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({ "problems": p.diagnostics, "drift": drift })
+                    )?
+                );
                 return Ok(p.diagnostics.is_empty() && !drifted);
             }
             let schema = schema_of(&p)?;
@@ -369,13 +391,20 @@ fn run(cli: Cli) -> Result<bool> {
                     field: parts[0].to_string(),
                     op,
                     value: (!rest.is_empty() && op != Op::In).then(|| value(&rest)),
-                    values: if op == Op::In { rest.split(',').map(|v| value(v.trim())).collect() } else { Vec::new() },
+                    values: if op == Op::In {
+                        rest.split(',').map(|v| value(v.trim())).collect()
+                    } else {
+                        Vec::new()
+                    },
                 });
             }
             let q = ListQuery {
                 model,
                 filters: fs,
-                sort: sort.map(|s| Sort { desc: s.starts_with('-'), field: s.trim_start_matches('-').to_string() }),
+                sort: sort.map(|s| Sort {
+                    desc: s.starts_with('-'),
+                    field: s.trim_start_matches('-').to_string(),
+                }),
                 joins,
                 limit,
                 after: None,
@@ -387,7 +416,14 @@ fn run(cli: Cli) -> Result<bool> {
             } else {
                 println!("{}", l.sql);
                 if !l.params.is_empty() {
-                    println!("-- parameters: {}", l.params.iter().map(|(n, v)| format!(":{n} = {v:?}")).collect::<Vec<_>>().join(", "));
+                    println!(
+                        "-- parameters: {}",
+                        l.params
+                            .iter()
+                            .map(|(n, v)| format!(":{n} = {v:?}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
                 }
             }
             Ok(true)
@@ -417,8 +453,17 @@ fn run(cli: Cli) -> Result<bool> {
                 println!("the schema declares every index the rules use");
             } else {
                 for a in &advice {
-                    println!("@indexes(\"{}\") on {}: {}{}", a.fields.join(", "), a.model, a.reason,
-                        if a.declarable { "" } else { " (a generated join model: declare it with @through to index it)" });
+                    println!(
+                        "@indexes(\"{}\") on {}: {}{}",
+                        a.fields.join(", "),
+                        a.model,
+                        a.reason,
+                        if a.declarable {
+                            ""
+                        } else {
+                            " (a generated join model: declare it with @through to index it)"
+                        }
+                    );
                 }
             }
             Ok(true)
@@ -481,9 +526,11 @@ fn run(cli: Cli) -> Result<bool> {
             } else {
                 report::findings(&findings, verbose, smt);
             }
-            let sql_agrees = findings
-                .iter()
-                .all(|f| f.counterexample.as_ref().is_none_or(|c| c.sql_agrees != Some(false)));
+            let sql_agrees = findings.iter().all(|f| {
+                f.counterexample
+                    .as_ref()
+                    .is_none_or(|c| c.sql_agrees != Some(false))
+            });
             Ok(sql_agrees
                 && findings
                     .iter()
@@ -708,7 +755,10 @@ fn run(cli: Cli) -> Result<bool> {
                     );
                 }
                 if !lists.is_empty() && lists.iter().all(|l| l.passed) {
-                    println!("every list ({}) matches the evaluator, hidden fields hidden", lists.len());
+                    println!(
+                        "every list ({}) matches the evaluator, hidden fields hidden",
+                        lists.len()
+                    );
                 }
                 return Ok(ok && sweep_ok && !drifted && results.iter().all(|r| r.passed));
             }

@@ -10,9 +10,9 @@
 //! - Pages follow a keyset cursor (the last row's sort value and id), so
 //!   they stay stable as rows are added.
 
+use crate::policy::{Action, Target};
 use crate::schema::{FieldType, Model, Schema};
 use crate::sql::{self, ident, kind_column, Dialect};
-use crate::policy::{Action, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -113,13 +113,24 @@ fn column_of<'a>(m: &'a Model, field: &str) -> Result<&'a crate::schema::Field, 
         .get(field)
         .ok_or_else(|| format!("{} has no field `{field}`", m.name))?;
     if matches!(f.ty, FieldType::Many { .. } | FieldType::Roles) {
-        return Err(format!("{}.{field} is a list; filter or sort on a column", m.name));
+        return Err(format!(
+            "{}.{field} is a list; filter or sort on a column",
+            m.name
+        ));
     }
     Ok(f)
 }
 
 /// `expr`, or NULL where the caller may not read the field.
-fn guarded(schema: &Schema, m: &Model, field: &str, roles: Option<&BTreeSet<String>>, d: Dialect, alias: &str, expr: &str) -> (String, bool) {
+fn guarded(
+    schema: &Schema,
+    m: &Model,
+    field: &str,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+    alias: &str,
+    expr: &str,
+) -> (String, bool) {
     match sql::field_guard(schema, &m.name, field, roles, d, alias) {
         Some(g) => (format!("CASE WHEN {g} THEN {expr} END"), true),
         None => (expr.to_string(), false),
@@ -127,8 +138,24 @@ fn guarded(schema: &Schema, m: &Model, field: &str, roles: Option<&BTreeSet<Stri
 }
 
 /// The columns of `m` from `alias`, hidden where unreadable.
-fn columns(schema: &Schema, m: &Model, roles: Option<&BTreeSet<String>>, d: Dialect, alias: &str, prefix: &str, out: &mut Vec<(String, Column)>) {
-    out.push((format!("{alias}.id AS {}", ident(&format!("{prefix}id"))), Column { name: format!("{prefix}id"), model: m.name.clone(), field: "id".into(), masked: false }));
+fn columns(
+    schema: &Schema,
+    m: &Model,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+    alias: &str,
+    prefix: &str,
+    out: &mut Vec<(String, Column)>,
+) {
+    out.push((
+        format!("{alias}.id AS {}", ident(&format!("{prefix}id"))),
+        Column {
+            name: format!("{prefix}id"),
+            model: m.name.clone(),
+            field: "id".into(),
+            masked: false,
+        },
+    ));
     for f in m.fields.values() {
         if matches!(f.ty, FieldType::Many { .. }) {
             continue;
@@ -138,23 +165,53 @@ fn columns(schema: &Schema, m: &Model, roles: Option<&BTreeSet<String>>, d: Dial
             cols.push((kind_column(&f.column), format!("{}_kind", f.name)));
         }
         for (col, name) in cols {
-            let (expr, masked) = guarded(schema, m, &f.name, roles, d, alias, &format!("{alias}.{}", ident(&col)));
+            let (expr, masked) = guarded(
+                schema,
+                m,
+                &f.name,
+                roles,
+                d,
+                alias,
+                &format!("{alias}.{}", ident(&col)),
+            );
             let name = format!("{prefix}{name}");
-            out.push((format!("{expr} AS {}", ident(&name)), Column { name, model: m.name.clone(), field: f.name.clone(), masked }));
+            out.push((
+                format!("{expr} AS {}", ident(&name)),
+                Column {
+                    name,
+                    model: m.name.clone(),
+                    field: f.name.clone(),
+                    masked,
+                },
+            ));
         }
     }
 }
 
 /// The SQL of a list query for a caller (with `roles` folded in, or read
 /// from `:role_*` parameters). Tenant membership is left to the caller.
-pub fn list(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>, d: Dialect) -> Result<ListSql, String> {
+pub fn list(
+    schema: &Schema,
+    q: &ListQuery,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+) -> Result<ListSql, String> {
     list_as(schema, q, roles, None, d)
 }
 
 /// [`list`], with tenant membership folded in when `member` is known: a
 /// non-member sees no record of a model inside a tenant, listed or joined.
-pub fn list_as(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>, member: Option<bool>, d: Dialect) -> Result<ListSql, String> {
-    let m = schema.models.get(&q.model).ok_or_else(|| format!("unknown model `{}`", q.model))?;
+pub fn list_as(
+    schema: &Schema,
+    q: &ListQuery,
+    roles: Option<&BTreeSet<String>>,
+    member: Option<bool>,
+    d: Dialect,
+) -> Result<ListSql, String> {
+    let m = schema
+        .models
+        .get(&q.model)
+        .ok_or_else(|| format!("unknown model `{}`", q.model))?;
     let outsider = |m: &Model| member == Some(false) && m.scope != crate::schema::Scope::Global;
     let mut params = Vec::new();
     let mut cols = Vec::new();
@@ -206,7 +263,10 @@ pub fn list_as(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>,
             params.push((name.clone(), v.clone()));
             format!(":{name}")
         };
-        let need = |v: &Option<Value>| v.clone().ok_or_else(|| format!("the filter on `{}` needs a value", f.field));
+        let need = |v: &Option<Value>| {
+            v.clone()
+                .ok_or_else(|| format!("the filter on `{}` needs a value", f.field))
+        };
         let cond = match f.op {
             Op::IsNull => format!("{col} IS NULL"),
             Op::NotNull => format!("{col} IS NOT NULL"),
@@ -214,7 +274,12 @@ pub fn list_as(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>,
                 if f.values.is_empty() {
                     "1 = 0".to_string()
                 } else {
-                    let ps: Vec<String> = f.values.iter().enumerate().map(|(k, v)| one(v, format!("{p}_{k}"))).collect();
+                    let ps: Vec<String> = f
+                        .values
+                        .iter()
+                        .enumerate()
+                        .map(|(k, v)| one(v, format!("{p}_{k}")))
+                        .collect();
                     format!("{col} IN ({})", ps.join(", "))
                 }
             }
@@ -233,16 +298,26 @@ pub fn list_as(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>,
         };
         // Only where the caller may read the field: otherwise the filter
         // would tell them something about the hidden value.
-        wh.push(match sql::field_guard(schema, &m.name, &f.field, roles, d, "t") {
-            Some(g) => format!("({g}) AND ({cond})"),
-            None => cond,
-        });
+        wh.push(
+            match sql::field_guard(schema, &m.name, &f.field, roles, d, "t") {
+                Some(g) => format!("({g}) AND ({cond})"),
+                None => cond,
+            },
+        );
     }
 
     let (order, cursor) = match &q.sort {
         Some(s) => {
             let field = column_of(m, &s.field)?;
-            let (expr, _) = guarded(schema, m, &s.field, roles, d, "t", &format!("t.{}", ident(&field.column)));
+            let (expr, _) = guarded(
+                schema,
+                m,
+                &s.field,
+                roles,
+                d,
+                "t",
+                &format!("t.{}", ident(&field.column)),
+            );
             let (dir, cmp) = if s.desc { (" DESC", "<") } else { ("", ">") };
             // Unreadable (NULL) values sort last, in either direction.
             let order = format!("({expr}) IS NULL, {expr}{dir}, t.id{dir}");
@@ -255,25 +330,45 @@ pub fn list_as(schema: &Schema, q: &ListQuery, roles: Option<&BTreeSet<String>>,
             });
             (order, cursor)
         }
-        None => ("t.id".to_string(), q.after.as_ref().map(|_| "t.id > :after_id".to_string())),
+        None => (
+            "t.id".to_string(),
+            q.after.as_ref().map(|_| "t.id > :after_id".to_string()),
+        ),
     };
     let count_sql = format!(
         "SELECT count(*)\nFROM {} t{joins}\nWHERE {}",
         ident(&m.table),
-        wh.iter().map(|w| format!("({w})")).collect::<Vec<_>>().join("\n  AND "),
+        wh.iter()
+            .map(|w| format!("({w})"))
+            .collect::<Vec<_>>()
+            .join("\n  AND "),
     );
     if let Some(c) = cursor {
-        params.push(("after_id".into(), q.after.as_ref().map_or(Value::Int(0), |a| a.id.clone())));
+        params.push((
+            "after_id".into(),
+            q.after.as_ref().map_or(Value::Int(0), |a| a.id.clone()),
+        ));
         wh.push(c);
     }
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let sql = format!(
         "SELECT {}\nFROM {} t{joins}\nWHERE {}\nORDER BY {order}\nLIMIT {limit}",
-        cols.iter().map(|c| c.0.clone()).collect::<Vec<_>>().join(",\n  "),
+        cols.iter()
+            .map(|c| c.0.clone())
+            .collect::<Vec<_>>()
+            .join(",\n  "),
         ident(&m.table),
-        wh.iter().map(|w| format!("({w})")).collect::<Vec<_>>().join("\n  AND "),
+        wh.iter()
+            .map(|w| format!("({w})"))
+            .collect::<Vec<_>>()
+            .join("\n  AND "),
     );
-    Ok(ListSql { sql, count_sql, params, columns: cols.into_iter().map(|c| c.1).collect() })
+    Ok(ListSql {
+        sql,
+        count_sql,
+        params,
+        columns: cols.into_iter().map(|c| c.1).collect(),
+    })
 }
 
 /// `sql` with `:name` parameters replaced by literals (outside quoted
@@ -284,7 +379,9 @@ pub fn inline(sql: &str, params: &[(String, Value)], d: Dialect) -> String {
         Value::Int(i) => i.to_string(),
         Value::Text(s) => format!("'{}'", s.replace('\'', "''")),
     };
-    substitute(sql, |name| params.iter().find(|(n, _)| n == name).map(|(_, v)| lit(v)))
+    substitute(sql, |name| {
+        params.iter().find(|(n, _)| n == name).map(|(_, v)| lit(v))
+    })
 }
 
 /// `sql` with each `:name` parameter (outside quoted strings) replaced by
@@ -297,7 +394,13 @@ pub fn substitute(sql: &str, with: impl Fn(&str) -> Option<String>) -> String {
         if c == '\'' {
             quoted = !quoted;
         }
-        if c == ':' && !quoted && !sql[..i].ends_with(':') && chars.peek().is_some_and(|(_, n)| n.is_ascii_alphabetic() || *n == '_') {
+        if c == ':'
+            && !quoted
+            && !sql[..i].ends_with(':')
+            && chars
+                .peek()
+                .is_some_and(|(_, n)| n.is_ascii_alphabetic() || *n == '_')
+        {
             let start = i + 1;
             let mut end = start;
             while let Some((j, n)) = chars.peek() {
@@ -352,21 +455,59 @@ mod tests {
     #[test]
     fn joins_bring_only_readable_records() {
         let s = schema();
-        let l = list(&s, &q(r#"{"model":"Task","joins":["project"],"limit":10}"#), None, Dialect::Sqlite).unwrap();
-        assert!(l.sql.contains("LEFT JOIN \"project\" j1 ON j1.id = t.\"project_id\" AND ("), "{}", l.sql);
+        let l = list(
+            &s,
+            &q(r#"{"model":"Task","joins":["project"],"limit":10}"#),
+            None,
+            Dialect::Sqlite,
+        )
+        .unwrap();
+        assert!(
+            l.sql
+                .contains("LEFT JOIN \"project\" j1 ON j1.id = t.\"project_id\" AND ("),
+            "{}",
+            l.sql
+        );
         assert!(l.columns.iter().any(|c| c.name == "project.name"));
         assert!(l.sql.ends_with("LIMIT 10"));
-        assert!(list(&s, &q(r#"{"model":"Task","joins":["title"]}"#), None, Dialect::Sqlite).is_err());
-        assert!(list(&s, &q(r#"{"model":"Project","sort":{"field":"members"}}"#), None, Dialect::Sqlite).is_err());
+        assert!(list(
+            &s,
+            &q(r#"{"model":"Task","joins":["title"]}"#),
+            None,
+            Dialect::Sqlite
+        )
+        .is_err());
+        assert!(list(
+            &s,
+            &q(r#"{"model":"Project","sort":{"field":"members"}}"#),
+            None,
+            Dialect::Sqlite
+        )
+        .is_err());
     }
 
     #[test]
     fn pages_by_keyset() {
         let s = schema();
-        let l = list(&s, &q(r#"{"model":"Project","sort":{"field":"name"},"after":{"sort":"Launch","id":100}}"#), None, Dialect::Sqlite).unwrap();
-        assert!(l.sql.contains("t.\"name\" > :after_sort OR (t.\"name\" = :after_sort AND t.id > :after_id)"), "{}", l.sql);
+        let l = list(
+            &s,
+            &q(r#"{"model":"Project","sort":{"field":"name"},"after":{"sort":"Launch","id":100}}"#),
+            None,
+            Dialect::Sqlite,
+        )
+        .unwrap();
+        assert!(
+            l.sql.contains(
+                "t.\"name\" > :after_sort OR (t.\"name\" = :after_sort AND t.id > :after_id)"
+            ),
+            "{}",
+            l.sql
+        );
         let inlined = inline(&l.sql, &l.params, Dialect::Sqlite);
-        assert!(inlined.contains("> 'Launch'") && inlined.contains("t.id > 100"), "{inlined}");
+        assert!(
+            inlined.contains("> 'Launch'") && inlined.contains("t.id > 100"),
+            "{inlined}"
+        );
         assert!(inlined.contains(":tenant"), "caller parameters stay");
     }
 }

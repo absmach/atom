@@ -68,7 +68,13 @@ pub const GRANT: &str = "Grant";
 pub const GRANT_ROLE: &str = "GrantRole";
 pub const GRANT_ROLE_TEMPLATE: &str = "GrantRoleTemplate";
 
-pub const LOGINS: [&str; 5] = ["password", "oauth", "certificate", "shared_key", "access_token"];
+pub const LOGINS: [&str; 5] = [
+    "password",
+    "oauth",
+    "certificate",
+    "shared_key",
+    "access_token",
+];
 
 /// The runtime a schema is compiled for: it decides what ids are and how the
 /// generated SQL stores them.
@@ -343,7 +349,11 @@ impl Schema {
     fn each_pred(&self, mut f: impl FnMut(&crate::policy::Pred)) {
         for m in self.models.values() {
             let a = &m.access;
-            let rules = a.actions.values().chain(a.custom.values()).chain(a.fields.values().flat_map(|r| r.values()));
+            let rules = a
+                .actions
+                .values()
+                .chain(a.custom.values())
+                .chain(a.fields.values().flat_map(|r| r.values()));
             for r in rules {
                 for p in r.allow.iter().chain(r.deny.iter()) {
                     f(p);
@@ -360,8 +370,10 @@ impl Schema {
     /// place here). A schema without principal models of its own has users
     /// and devices.
     pub fn principal_kinds(&self) -> Vec<PrincipalKind> {
-        let mut kinds: Vec<PrincipalKind> =
-            self.principal_models().filter_map(|m| m.principal.clone()).collect();
+        let mut kinds: Vec<PrincipalKind> = self
+            .principal_models()
+            .filter_map(|m| m.principal.clone())
+            .collect();
         if kinds.is_empty() {
             kinds = vec![PrincipalKind::user(), PrincipalKind::device()];
         }
@@ -457,12 +469,19 @@ pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
     }
     if runtime == Runtime::Atom {
         diagnostics.extend(schema.models.values().filter(|m| m.materialize).map(|m| {
-            Diagnostic::new("P0170", format!("@materialize on {} is not available on Atom yet", m.name))
-                .at(m.name.clone())
+            Diagnostic::new(
+                "P0170",
+                format!("@materialize on {} is not available on Atom yet", m.name),
+            )
+            .at(m.name.clone())
         }));
         // Atom's tenant administrators are the members holding `admin`: Atom
         // keeps its own tenant-admin role in step with that role.
-        if let Some(t) = schema.tenant.clone().filter(|_| !schema.roles.iter().any(|r| r == "admin")) {
+        if let Some(t) = schema
+            .tenant
+            .clone()
+            .filter(|_| !schema.roles.iter().any(|r| r == "admin"))
+        {
             diagnostics.push(
                 Diagnostic::new("P0175", format!("on Atom, the tenant {t} declares an `admin` role"))
                     .at(t)
@@ -655,7 +674,9 @@ impl Resolver {
                     err("P0107", format!("unknown top-level key `{key}`"))
                         .in_file(file)
                         .at(key.clone())
-                        .help("expected tenant, roles, role_includes, context, use, model or extend"),
+                        .help(
+                            "expected tenant, roles, role_includes, context, use, model or extend",
+                        ),
                 );
             }
         }
@@ -715,7 +736,17 @@ impl Resolver {
         }
         // Atom signs its callers in whether the project names them or not.
         if self.runtime == Runtime::Atom {
-            wanted.extend(["Human", "Device", "ServiceAccount", "Workload", "Application", "Agent"].map(String::from));
+            wanted.extend(
+                [
+                    "Human",
+                    "Device",
+                    "ServiceAccount",
+                    "Workload",
+                    "Application",
+                    "Agent",
+                ]
+                .map(String::from),
+            );
         }
         for raw in self.project.values() {
             wanted.extend(referenced_models(&raw.table));
@@ -792,7 +823,11 @@ impl Resolver {
                 "principal" => match v.as_str().and_then(PrincipalKind::new) {
                     Some(k) => model.principal = Some(k),
                     None => self.diags.push(
-                        err("P0112", "principal names a kind of caller: a lowercase name").at(path),
+                        err(
+                            "P0112",
+                            "principal names a kind of caller: a lowercase name",
+                        )
+                        .at(path),
                     ),
                 },
                 "membership" => model.membership = v.as_bool().unwrap_or(false),
@@ -803,7 +838,8 @@ impl Resolver {
                         if LOGINS.contains(&way) {
                             model.logins.push(way.to_string());
                         } else {
-                            let mut d = err("P0172", format!("unknown way to log in `{way}`")).at(path.clone());
+                            let mut d = err("P0172", format!("unknown way to log in `{way}`"))
+                                .at(path.clone());
                             if let Some(c) = closest(way, LOGINS) {
                                 d = d.help(format!("did you mean `{c}`?"));
                             }
@@ -814,8 +850,11 @@ impl Resolver {
                 "soft_delete" => match v.as_str() {
                     Some(c) if !c.is_empty() => model.soft_delete = Some(c.to_string()),
                     _ => self.diags.push(
-                        err("P0117", "soft_delete names the column that marks a row deleted")
-                            .at(path),
+                        err(
+                            "P0117",
+                            "soft_delete names the column that marks a row deleted",
+                        )
+                        .at(path),
                     ),
                 },
                 "scoped" => scoped = v.as_bool().unwrap_or(false),
@@ -938,7 +977,9 @@ impl Resolver {
                         }
                         "default" => field.default = toml_lit(val),
                         "pattern" => match val.as_str() {
-                            Some(p) if !p.is_empty() && !p.contains('\'') => field.pattern = Some(p.to_string()),
+                            Some(p) if !p.is_empty() && !p.contains('\'') => {
+                                field.pattern = Some(p.to_string())
+                            }
                             _ => self.diags.push(
                                 err("P0128", "pattern is a regular expression, without quotes")
                                     .at(format!("{path}.pattern")),
@@ -1094,8 +1135,16 @@ impl Resolver {
             }
             // A built-in may be put in groups: `entity Device in [Fleet]`,
             // and given actions of the app's own.
-            model.parents.extend(body.get("parents").and_then(string_list).unwrap_or_default());
-            model.actions.extend(body.get("actions").and_then(string_list).unwrap_or_default());
+            model.parents.extend(
+                body.get("parents")
+                    .and_then(string_list)
+                    .unwrap_or_default(),
+            );
+            model.actions.extend(
+                body.get("actions")
+                    .and_then(string_list)
+                    .unwrap_or_default(),
+            );
         }
     }
 
@@ -1248,13 +1297,25 @@ impl Resolver {
                 match holders.as_slice() {
                     [f] => fields.push(f.name.clone()),
                     [] => self.diags.push(
-                        err("P0118", format!("`{}` is in `{p}` but has no field of type `{p}`", m.name))
-                            .at(m.name.clone())
-                            .help(format!("add the field that holds the parent, such as `{}: {p}`", snake(&p))),
+                        err(
+                            "P0118",
+                            format!("`{}` is in `{p}` but has no field of type `{p}`", m.name),
+                        )
+                        .at(m.name.clone())
+                        .help(format!(
+                            "add the field that holds the parent, such as `{}: {p}`",
+                            snake(&p)
+                        )),
                     ),
                     _ => self.diags.push(
-                        err("P0118", format!("`{}` has more than one field of type `{p}`: which is its parent?", m.name))
-                            .at(m.name.clone()),
+                        err(
+                            "P0118",
+                            format!(
+                                "`{}` has more than one field of type `{p}`: which is its parent?",
+                                m.name
+                            ),
+                        )
+                        .at(m.name.clone()),
                     ),
                 }
             }
@@ -1266,35 +1327,57 @@ impl Resolver {
     /// which template, the caller it gives to, the record (or parent of
     /// records) it gives on, in which tenant, until when.
     fn add_grants(&mut self) {
-        let names: BTreeSet<String> = self.policies.iter().filter_map(|(_, r)| r.grant.clone()).collect();
+        let names: BTreeSet<String> = self
+            .policies
+            .iter()
+            .filter_map(|(_, r)| r.grant.clone())
+            .collect();
         if names.is_empty() {
             return;
         }
         let Some(tenant) = self.tenant.clone() else {
-            self.diags.push(err("P0218", "grants need a @tenant: a grant gives access inside one tenant"));
+            self.diags.push(err(
+                "P0218",
+                "grants need a @tenant: a grant gives access inside one tenant",
+            ));
             return;
         };
         for reserved in [GRANT, GRANT_ROLE, GRANT_ROLE_TEMPLATE] {
             if self.models.contains_key(reserved) {
-                self.diags.push(err("P0219", format!("`{reserved}` is reserved for grants")).at(reserved));
+                self.diags.push(
+                    err("P0219", format!("`{reserved}` is reserved for grants")).at(reserved),
+                );
                 return;
             }
         }
         // What a grant may point at: a template's model, and everything its
         // records are in.
         let mut on: BTreeSet<String> = BTreeSet::from([tenant.clone()]);
-        let mut stack: Vec<String> = self.policies.iter().filter(|(_, r)| r.grant.is_some()).map(|(m, _)| m.clone()).collect();
+        let mut stack: Vec<String> = self
+            .policies
+            .iter()
+            .filter(|(_, r)| r.grant.is_some())
+            .map(|(m, _)| m.clone())
+            .collect();
         while let Some(name) = stack.pop() {
-            let Some(m) = self.models.get(&name) else { continue };
+            let Some(m) = self.models.get(&name) else {
+                continue;
+            };
             if on.insert(name) {
                 for f in &m.parents {
-                    if let FieldType::Ref { target } | FieldType::Many { target, .. } = &m.fields[f].ty {
+                    if let FieldType::Ref { target } | FieldType::Many { target, .. } =
+                        &m.fields[f].ty
+                    {
                         stack.push(target.clone());
                     }
                 }
             }
         }
-        let id = if self.runtime == Runtime::Atom { Scalar::Uuid } else { Scalar::BigInt };
+        let id = if self.runtime == Runtime::Atom {
+            Scalar::Uuid
+        } else {
+            Scalar::BigInt
+        };
         // Groups callers are in: a grant may name one in place of a caller.
         let groups: BTreeSet<String> = self
             .models
@@ -1306,25 +1389,53 @@ impl Resolver {
                 _ => None,
             })
             .collect();
-        let enumeration = |values: BTreeSet<String>| FieldType::Enum { values: values.into_iter().collect(), name: None };
-        let generated = |name: &str, table: &str, fields: Vec<(&str, &str, FieldType, bool)>, scope: &str| {
-            let mut m = generated_join(name, "", "", "", "");
-            m.join = false;
-            m.table = table.into();
-            m.fields = fields
-                .into_iter()
-                .map(|(name, column, ty, optional)| (name.to_string(), Field { column: column.into(), ..implicit_field(name, ty, optional) }))
-                .collect();
-            m.scope = Scope::Tenant { field: scope.into() };
-            m.indexes = Vec::new();
-            m
+        let enumeration = |values: BTreeSet<String>| FieldType::Enum {
+            values: values.into_iter().collect(),
+            name: None,
         };
+        let generated =
+            |name: &str, table: &str, fields: Vec<(&str, &str, FieldType, bool)>, scope: &str| {
+                let mut m = generated_join(name, "", "", "", "");
+                m.join = false;
+                m.table = table.into();
+                m.fields = fields
+                    .into_iter()
+                    .map(|(name, column, ty, optional)| {
+                        (
+                            name.to_string(),
+                            Field {
+                                column: column.into(),
+                                ..implicit_field(name, ty, optional)
+                            },
+                        )
+                    })
+                    .collect();
+                m.scope = Scope::Tenant {
+                    field: scope.into(),
+                };
+                m.indexes = Vec::new();
+                m
+            };
         let mut role = generated(
             GRANT_ROLE,
             "grant_roles",
             vec![
-                ("tenant", "tenant_id", FieldType::Ref { target: tenant.clone() }, false),
-                ("name", "name", FieldType::Scalar { scalar: Scalar::Text }, false),
+                (
+                    "tenant",
+                    "tenant_id",
+                    FieldType::Ref {
+                        target: tenant.clone(),
+                    },
+                    false,
+                ),
+                (
+                    "name",
+                    "name",
+                    FieldType::Scalar {
+                        scalar: Scalar::Text,
+                    },
+                    false,
+                ),
             ],
             "tenant",
         );
@@ -1333,7 +1444,14 @@ impl Resolver {
             GRANT_ROLE_TEMPLATE,
             "grant_role_templates",
             vec![
-                ("role", "role_id", FieldType::Ref { target: GRANT_ROLE.into() }, false),
+                (
+                    "role",
+                    "role_id",
+                    FieldType::Ref {
+                        target: GRANT_ROLE.into(),
+                    },
+                    false,
+                ),
                 ("grant", "grant", enumeration(names.clone()), false),
             ],
             "role",
@@ -1345,19 +1463,54 @@ impl Resolver {
             GRANT,
             "grants",
             vec![
-                ("tenant", "tenant_id", FieldType::Ref { target: tenant }, false),
+                (
+                    "tenant",
+                    "tenant_id",
+                    FieldType::Ref { target: tenant },
+                    false,
+                ),
                 ("grant", "grant", enumeration(names), true),
-                ("role", "role_id", FieldType::Ref { target: GRANT_ROLE.into() }, true),
-                ("principal", "principal_id", FieldType::PrincipalRef, !groups.is_empty()),
+                (
+                    "role",
+                    "role_id",
+                    FieldType::Ref {
+                        target: GRANT_ROLE.into(),
+                    },
+                    true,
+                ),
+                (
+                    "principal",
+                    "principal_id",
+                    FieldType::PrincipalRef,
+                    !groups.is_empty(),
+                ),
                 ("resource_type", "resource_type", enumeration(on), false),
-                ("resource_id", "resource_id", FieldType::Scalar { scalar: id }, false),
-                ("expires_at", "expires_at", FieldType::Scalar { scalar: Scalar::BigInt }, true),
+                (
+                    "resource_id",
+                    "resource_id",
+                    FieldType::Scalar { scalar: id },
+                    false,
+                ),
+                (
+                    "expires_at",
+                    "expires_at",
+                    FieldType::Scalar {
+                        scalar: Scalar::BigInt,
+                    },
+                    true,
+                ),
             ],
             "tenant",
         );
-        m.indexes = vec![vec!["principal".into(), "grant".into()], vec!["resource_type".into(), "resource_id".into()]];
+        m.indexes = vec![
+            vec!["principal".into(), "grant".into()],
+            vec!["resource_type".into(), "resource_id".into()],
+        ];
         if !groups.is_empty() {
-            for (name, ty) in [("group_type", enumeration(groups)), ("group_id", FieldType::Scalar { scalar: id })] {
+            for (name, ty) in [
+                ("group_type", enumeration(groups)),
+                ("group_id", FieldType::Scalar { scalar: id }),
+            ] {
                 m.fields.insert(name.into(), implicit_field(name, ty, true));
             }
             m.indexes.push(vec!["group_type".into(), "group_id".into()]);
@@ -1393,7 +1546,11 @@ impl Resolver {
                     .fields
                     .values()
                     .find(|f| !f.optional && to_tenant(f))
-                    .or_else(|| marked.then(|| m.fields.values().find(|f| to_tenant(f))).flatten());
+                    .or_else(|| {
+                        marked
+                            .then(|| m.fields.values().find(|f| to_tenant(f)))
+                            .flatten()
+                    });
                 let via = m.fields.values().any(|f| {
                     !f.optional
                         && matches!(&f.ty, FieldType::Ref { target }
@@ -1435,7 +1592,11 @@ impl Resolver {
                         name.clone(),
                         Field {
                             name: name.clone(),
-                            column: if atom { "tenant_id".into() } else { format!("{name}_id") },
+                            column: if atom {
+                                "tenant_id".into()
+                            } else {
+                                format!("{name}_id")
+                            },
                             ty: FieldType::Ref {
                                 target: tenant.clone(),
                             },
@@ -1464,23 +1625,43 @@ impl Resolver {
         if let Some(tm) = tenant.as_ref().and_then(|t| self.models.get_mut(t)) {
             tm.table = "tenants".into();
             tm.soft_delete.get_or_insert_with(|| "deleted_at".into());
-            let mut alias = implicit_field("alias", FieldType::Scalar { scalar: Scalar::Text }, true);
+            let mut alias = implicit_field(
+                "alias",
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                true,
+            );
             alias.unique = true;
             alias.pattern = Some(TENANT_ALIAS.into());
             alias.reject = Some(UUID_SHAPED.into());
             let mut status = implicit_field(
                 "status",
                 FieldType::Enum {
-                    values: ["active", "inactive", "frozen", "deleted"].map(String::from).to_vec(),
+                    values: ["active", "inactive", "frozen", "deleted"]
+                        .map(String::from)
+                        .to_vec(),
                     name: None,
                 },
                 false,
             );
             status.default = Some(Lit::Str("active".into()));
             // Unique among live tenants: Atom finds a tenant by its name.
-            let mut name = implicit_field("name", FieldType::Scalar { scalar: Scalar::Text }, false);
+            let mut name = implicit_field(
+                "name",
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                false,
+            );
             name.unique = true;
-            let managed_by = implicit_field("managed_by", FieldType::Scalar { scalar: Scalar::Text }, true);
+            let managed_by = implicit_field(
+                "managed_by",
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                true,
+            );
             for f in [name, alias, status, managed_by] {
                 if !tm.fields.contains_key(&f.name) {
                     tm.fields.insert(f.name.clone(), f);
@@ -1498,23 +1679,40 @@ impl Resolver {
             if m.principal.is_none() {
                 if !m.logins.is_empty() {
                     self.diags.push(
-                        err("P0173", format!("@login on {} needs @principal", m.name)).at(m.name.clone()),
+                        err("P0173", format!("@login on {} needs @principal", m.name))
+                            .at(m.name.clone()),
                     );
                 }
                 continue;
             }
             let implicit = [
-                ("name", FieldType::Scalar { scalar: Scalar::Text }, false, None),
+                (
+                    "name",
+                    FieldType::Scalar {
+                        scalar: Scalar::Text,
+                    },
+                    false,
+                    None,
+                ),
                 (
                     "status",
                     FieldType::Enum {
-                        values: ["active", "inactive", "suspended"].map(String::from).to_vec(),
+                        values: ["active", "inactive", "suspended"]
+                            .map(String::from)
+                            .to_vec(),
                         name: None,
                     },
                     false,
                     Some(Lit::Str("active".into())),
                 ),
-                ("managed_by", FieldType::Scalar { scalar: Scalar::Text }, true, None),
+                (
+                    "managed_by",
+                    FieldType::Scalar {
+                        scalar: Scalar::Text,
+                    },
+                    true,
+                    None,
+                ),
             ];
             for (name, ty, optional, default) in implicit {
                 if m.fields.contains_key(name) {
@@ -1539,18 +1737,36 @@ impl Resolver {
             // A slug the caller is known by, and the id another system gives
             // it (a device's serial): each unique among the live callers of a
             // tenant, or of the global ones.
-            let mut alias = implicit_field("alias", FieldType::Scalar { scalar: Scalar::Text }, true);
+            let mut alias = implicit_field(
+                "alias",
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                true,
+            );
             alias.unique = true;
             alias.pattern = Some(TENANT_ALIAS.into());
             alias.reject = Some(UUID_SHAPED.into());
-            let mut external_id = implicit_field("external_id", FieldType::Scalar { scalar: Scalar::Text }, true);
+            let mut external_id = implicit_field(
+                "external_id",
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                true,
+            );
             external_id.unique = true;
             external_id.length = Some((1, 255));
             // Opaque, but neither starting nor ending with white space.
             external_id.pattern = Some("(?s)^[^[:space:]](.*[^[:space:]])?$".into());
             // How many times the caller was written: Atom's optimistic
             // concurrency compares it, and its triggers count each write.
-            let mut revision = implicit_field("revision", FieldType::Scalar { scalar: Scalar::Int }, false);
+            let mut revision = implicit_field(
+                "revision",
+                FieldType::Scalar {
+                    scalar: Scalar::Int,
+                },
+                false,
+            );
             revision.default = Some(Lit::Int(1));
             for f in [alias, external_id, revision] {
                 if !m.fields.contains_key(&f.name) {
@@ -1565,7 +1781,10 @@ impl Resolver {
             m.soft_delete.get_or_insert_with(|| "deleted_at".into());
             // A caller may belong to the tenant; one without is global.
             if let Some(t) = &tenant {
-                let holds = m.fields.values().any(|f| matches!(&f.ty, FieldType::Ref { target } if target == t));
+                let holds = m
+                    .fields
+                    .values()
+                    .any(|f| matches!(&f.ty, FieldType::Ref { target } if target == t));
                 if !holds {
                     m.fields.insert(
                         "tenant".into(),
@@ -1583,7 +1802,9 @@ impl Resolver {
                         },
                     );
                 }
-                m.scope = Scope::Tenant { field: String::new() };
+                m.scope = Scope::Tenant {
+                    field: String::new(),
+                };
             }
         }
     }

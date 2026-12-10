@@ -44,7 +44,10 @@ struct Data {
 
 fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, String> {
     let p = ws.project.as_ref().ok_or("the project could not be read")?;
-    let s = p.schema.as_ref().ok_or("the sources do not compile; see Source & model")?;
+    let s = p
+        .schema
+        .as_ref()
+        .ok_or("the sources do not compile; see Source & model")?;
     let roles = role.map(|r| s.role_closure(&[r.to_string()]));
     let mut filters = Vec::new();
     for m in s.models.values().filter(|m| !m.access.is_empty()) {
@@ -53,20 +56,35 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
             targets.extend(rules.keys().map(|fa| Target::Field(f.clone(), *fa)));
         }
         for t in targets {
-            filters.push(Filter { model: m.name.clone(), target: proton_core::smt::target_label(&t), sql: sql::select(s, &m.name, &t, roles.as_ref(), d) });
+            filters.push(Filter {
+                model: m.name.clone(),
+                target: proton_core::smt::target_label(&t),
+                sql: sql::select(s, &m.name, &t, roles.as_ref(), d),
+            });
         }
         // The list query: readable records, hidden fields NULL.
-        let q = proton_core::list::ListQuery { model: m.name.clone(), ..Default::default() };
+        let q = proton_core::list::ListQuery {
+            model: m.name.clone(),
+            ..Default::default()
+        };
         if let Ok(l) = proton_core::list::list(s, &q, roles.as_ref(), d) {
-            filters.push(Filter { model: m.name.clone(), target: "list".into(), sql: l.sql });
+            filters.push(Filter {
+                model: m.name.clone(),
+                target: "list".into(),
+                sql: l.sql,
+            });
         }
     }
     let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
-    let seeds = db::sql_files(&ws.dir.join("seeds").join(db::dialect_dir(d))).into_iter().map(|f| f.0).collect();
+    let seeds = db::sql_files(&ws.dir.join("seeds").join(db::dialect_dir(d)))
+        .into_iter()
+        .map(|f| f.0)
+        .collect();
     Ok(Data {
         // Atom applies the rules in the SQL it runs; Postgres's row-level
         // security is for Proton's own runtime.
-        rls: (d == Dialect::Postgres && s.runtime == proton_core::Runtime::Proton).then(|| proton_core::rls::script(s)),
+        rls: (d == Dialect::Postgres && s.runtime == proton_core::Runtime::Proton)
+            .then(|| proton_core::rls::script(s)),
         materialize: Some(proton_core::materialize::script(s, d)).filter(|m| !m.is_empty()),
         advice: proton_core::advise::advise(s),
         filters,
@@ -77,14 +95,25 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
 
 /// What a change does, for its card: a short verb and what it acts on.
 fn describe(c: &Change) -> (&'static str, String) {
-    let first = c.sql.lines().find(|l| !l.trim_start().starts_with("--")).unwrap_or("").trim();
+    let first = c
+        .sql
+        .lines()
+        .find(|l| !l.trim_start().starts_with("--"))
+        .unwrap_or("")
+        .trim();
     let quoted: Vec<&str> = first.split('"').skip(1).step_by(2).collect();
     let on = match quoted.as_slice() {
         [t, col, ..] if first.contains("COLUMN") => format!("{t}.{col}"),
         [t, ..] => t.to_string(),
         [] => first.chars().take(60).collect(),
     };
-    let verb = match first.split_whitespace().take(3).collect::<Vec<_>>().join(" ").to_ascii_uppercase() {
+    let verb = match first
+        .split_whitespace()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_uppercase()
+    {
         v if v.starts_with("CREATE TABLE") => "new table",
         v if v.starts_with("CREATE UNIQUE INDEX") || v.starts_with("CREATE INDEX") => "new index",
         v if v.starts_with("DROP TABLE") => "drop table",
@@ -100,7 +129,17 @@ fn describe(c: &Change) -> (&'static str, String) {
 /// A pending change as it would read in the migration file.
 fn change_text(c: &Change) -> String {
     let body = if c.commented {
-        c.sql.lines().map(|l| if l.starts_with("--") { l.to_string() } else { format!("-- {l}") }).collect::<Vec<_>>().join("\n")
+        c.sql
+            .lines()
+            .map(|l| {
+                if l.starts_with("--") {
+                    l.to_string()
+                } else {
+                    format!("-- {l}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     } else {
         c.sql.clone()
     };
@@ -138,18 +177,34 @@ pub struct SqlView {
 
 impl SqlView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let roles = cx.new(|cx| SelectState::new(vec![SharedString::from(NO_ROLE)], Some(IndexPath::new(0)), window, cx));
+        let roles = cx.new(|cx| {
+            SelectState::new(
+                vec![SharedString::from(NO_ROLE)],
+                Some(IndexPath::new(0)),
+                window,
+                cx,
+            )
+        });
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("what it does"));
         let database = cx.new(|cx| DatabaseView::new(workspace.clone(), window, cx));
         let schema = cx.new(|cx| SchemaView::new(workspace.clone(), cx));
         let query = cx.new(|cx| QueryView::new(workspace.clone(), database.clone(), window, cx));
         let subs = vec![
-            cx.observe_in(&workspace, window, |this, _, window, cx| this.refresh(window, cx)),
-            cx.subscribe_in(&roles, window, |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
-                let SelectEvent::Confirm(v) = ev;
-                this.role = v.as_ref().filter(|r| r.as_ref() != NO_ROLE).map(|r| r.to_string());
-                this.refresh(window, cx);
+            cx.observe_in(&workspace, window, |this, _, window, cx| {
+                this.refresh(window, cx)
             }),
+            cx.subscribe_in(
+                &roles,
+                window,
+                |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
+                    let SelectEvent::Confirm(v) = ev;
+                    this.role = v
+                        .as_ref()
+                        .filter(|r| r.as_ref() != NO_ROLE)
+                        .map(|r| r.to_string());
+                    this.refresh(window, cx);
+                },
+            ),
             // The schema sidebar shows the connected database too.
             cx.observe(&database, |this, db, cx| {
                 let conn = db.read(cx).conn();
@@ -186,10 +241,19 @@ impl SqlView {
         let ws = self.workspace.read(cx);
         self.data = compute(ws, self.dialect, self.role.as_deref());
         let roles: Vec<SharedString> = std::iter::once(NO_ROLE.to_string())
-            .chain(ws.project.iter().flat_map(|p| p.schema.iter()).flat_map(|s| s.roles.clone()))
+            .chain(
+                ws.project
+                    .iter()
+                    .flat_map(|p| p.schema.iter())
+                    .flat_map(|s| s.roles.clone()),
+            )
             .map(SharedString::from)
             .collect();
-        let at = self.role.as_ref().and_then(|r| roles.iter().position(|x| x.as_ref() == r)).unwrap_or(0);
+        let at = self
+            .role
+            .as_ref()
+            .and_then(|r| roles.iter().position(|x| x.as_ref() == r))
+            .unwrap_or(0);
         self.roles.update(cx, |s, cx| {
             s.set_items(roles, window, cx);
             s.set_selected_index(Some(IndexPath::new(at)), window, cx);
@@ -221,8 +285,14 @@ impl SqlView {
             cx.notify();
             return;
         };
-        self.note = match crate::schema_edit::add_index(&text, model, fields).and_then(|t| ws.save(&file, &t).map_err(|e| e.to_string())) {
-            Ok(()) => format!("added @indexes(\"{}\") to {model}; generate a migration for it", fields.join(", ")).into(),
+        self.note = match crate::schema_edit::add_index(&text, model, fields)
+            .and_then(|t| ws.save(&file, &t).map_err(|e| e.to_string()))
+        {
+            Ok(()) => format!(
+                "added @indexes(\"{}\") to {model}; generate a migration for it",
+                fields.join(", ")
+            )
+            .into(),
             Err(e) => e.into(),
         };
         cx.notify();
@@ -232,8 +302,14 @@ impl SqlView {
         let name = self.name.read(cx).value().to_string();
         let ws = self.workspace.read(cx);
         let written = (|| {
-            let s = ws.project.as_ref().and_then(|p| p.schema.as_ref()).ok_or("no schema")?;
-            migrations::load(&ws.dir, s, self.dialect).and_then(|m| m.write(&ws.dir, s, &name)).map_err(|e| format!("{e:#}"))
+            let s = ws
+                .project
+                .as_ref()
+                .and_then(|p| p.schema.as_ref())
+                .ok_or("no schema")?;
+            migrations::load(&ws.dir, s, self.dialect)
+                .and_then(|m| m.write(&ws.dir, s, &name))
+                .map_err(|e| format!("{e:#}"))
         })();
         self.note = match written {
             Ok(Some(f)) => format!("wrote {f}").into(),
@@ -251,8 +327,12 @@ impl SqlView {
         let dir = self.workspace.read(cx).dir.clone();
         let dialect_dir = db::dialect_dir(self.dialect);
         let db = self.database.read(cx);
-        let pending: Option<Vec<String>> = (db.dialect() == Some(self.dialect)).then(|| db.pending().map(|p| p.to_vec())).flatten();
-        let folder = |kind: &'static str, files: Vec<(String, bool, Option<bool>)>, cx: &mut Context<Self>| {
+        let pending: Option<Vec<String>> = (db.dialect() == Some(self.dialect))
+            .then(|| db.pending().map(|p| p.to_vec()))
+            .flatten();
+        let folder = |kind: &'static str,
+                      files: Vec<(String, bool, Option<bool>)>,
+                      cx: &mut Context<Self>| {
             let base = dir.join(kind).join(dialect_dir);
             let open_dir = base.clone();
             div()
@@ -263,10 +343,33 @@ impl SqlView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().font_family(mono.clone()).text_sm().text_color(theme.muted_foreground).child(format!("{kind}/{dialect_dir}")))
-                        .child(Button::new(SharedString::from(format!("dir-{kind}"))).tooltip("Open the folder in your file manager").xsmall().ghost().label("Open folder").on_click(cx.listener(move |this, _, _, cx| this.open_path(open_dir.clone(), cx)))),
+                        .child(
+                            div()
+                                .font_family(mono.clone())
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(format!("{kind}/{dialect_dir}")),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("dir-{kind}")))
+                                .tooltip("Open the folder in your file manager")
+                                .xsmall()
+                                .ghost()
+                                .label("Open folder")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_path(open_dir.clone(), cx)
+                                })),
+                        ),
                 )
-                .when(files.is_empty(), |el| el.child(div().pl_3().text_xs().text_color(theme.muted_foreground).child("none yet")))
+                .when(files.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .pl_3()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("none yet"),
+                    )
+                })
                 .children(files.into_iter().map(|(name, edited, applied)| {
                     let path = base.join(&name);
                     div()
@@ -275,14 +378,43 @@ impl SqlView {
                         .gap_2()
                         .pl_3()
                         .text_sm()
-                        .child(div().flex_1().font_family(mono.clone()).child(if edited { format!("{name} ✎") } else { name.clone() }))
+                        .child(div().flex_1().font_family(mono.clone()).child(if edited {
+                            format!("{name} ✎")
+                        } else {
+                            name.clone()
+                        }))
                         .when_some(applied, |el, a| {
-                            el.child(div().text_xs().text_color(if a { theme.success } else { theme.warning }).child(if a { "✓ applied" } else { "pending" }))
+                            el.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if a { theme.success } else { theme.warning })
+                                    .child(if a { "✓ applied" } else { "pending" }),
+                            )
                         })
-                        .child(Button::new(SharedString::from(format!("open-{kind}-{name}"))).tooltip("Open in your default editor").xsmall().ghost().label("Open").on_click(cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx))))
+                        .child(
+                            Button::new(SharedString::from(format!("open-{kind}-{name}")))
+                                .tooltip("Open in your default editor")
+                                .xsmall()
+                                .ghost()
+                                .label("Open")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_path(path.clone(), cx)
+                                })),
+                        )
                 }))
         };
-        let migration_files = d.migrations.files.iter().map(|f| (f.name.clone(), f.edited, pending.as_ref().map(|p| !p.contains(&f.name)))).collect();
+        let migration_files = d
+            .migrations
+            .files
+            .iter()
+            .map(|f| {
+                (
+                    f.name.clone(),
+                    f.edited,
+                    pending.as_ref().map(|p| !p.contains(&f.name)),
+                )
+            })
+            .collect();
         let seed_files = d.seeds.iter().map(|s| (s.clone(), false, None)).collect();
         div()
             .flex()
@@ -299,7 +431,9 @@ impl SqlView {
     /// Replace the dialect's migration files with one, from the model.
     fn squash(&mut self, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
-        let Some(schema) = ws.project.as_ref().and_then(|p| p.schema.clone()) else { return };
+        let Some(schema) = ws.project.as_ref().and_then(|p| p.schema.clone()) else {
+            return;
+        };
         self.squash_asked = false;
         self.note = match migrations::squash(&ws.dir, &schema, self.dialect, false) {
             Ok(Some(file)) => format!("squashed into {file}: a database that applied the old files needs to start fresh (Purge in the Database dialog)").into(),
@@ -313,7 +447,11 @@ impl SqlView {
     fn squash_row(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let files = &d.migrations.files;
-        let edited: Vec<String> = files.iter().filter(|f| f.edited).map(|f| f.name.clone()).collect();
+        let edited: Vec<String> = files
+            .iter()
+            .filter(|f| f.edited)
+            .map(|f| f.name.clone())
+            .collect();
         let dir = format!("migrations/{}", db::dialect_dir(self.dialect));
         let task = format!(
             "Squash the migrations in {dir}/ into one file, now that the model has settled: call the proton migrate tool \
@@ -362,7 +500,12 @@ impl SqlView {
     fn drift(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
         let findings = self.schema.read(cx).drift()?;
-        let dir = self.workspace.read(cx).dir.join("migrations").join(db::dialect_dir(self.dialect));
+        let dir = self
+            .workspace
+            .read(cx)
+            .dir
+            .join("migrations")
+            .join(db::dialect_dir(self.dialect));
         let errors = findings.iter().filter(|f| f.error).count();
         let task = format!(
             "The {} migrations no longer give the tables the Cedar schema describes: {}. Fix it with a new migration in \
@@ -499,7 +642,13 @@ impl SqlView {
     }
 
     /// A section that folds, open when its name is in `open`.
-    fn fold(&self, key: &'static str, title: String, body: impl FnOnce() -> AnyElement, cx: &mut Context<Self>) -> AnyElement {
+    fn fold(
+        &self,
+        key: &'static str,
+        title: String,
+        body: impl FnOnce() -> AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let open = self.open.contains(key);
         div()
@@ -530,7 +679,11 @@ impl SqlView {
     fn filters(&self, d: &Data, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let mono = theme.mono_font_family.clone();
-        let falsy = if self.dialect == Dialect::Sqlite { "0" } else { "FALSE" };
+        let falsy = if self.dialect == Dialect::Sqlite {
+            "0"
+        } else {
+            "FALSE"
+        };
         div()
             .flex()
             .flex_col()
@@ -566,7 +719,12 @@ fn script(text: String, note: &'static str, cx: &App) -> AnyElement {
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_xs().text_color(theme.muted_foreground).child(note))
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(note),
+        )
         .child(crate::ui::sql(&text, false, cx))
         .into_any_element()
 }
@@ -582,19 +740,47 @@ impl Render for SqlView {
             .p_2()
             .border_b_1()
             .border_color(theme.border)
-            .child(Button::new("schema-toggle").tooltip("Show or hide the schema sidebar").small().ghost().label("Schema").selected(self.show_schema).on_click(cx.listener(|this, _, _, cx| {
-                this.show_schema = !this.show_schema;
-                cx.notify();
-            })))
+            .child(
+                Button::new("schema-toggle")
+                    .tooltip("Show or hide the schema sidebar")
+                    .small()
+                    .ghost()
+                    .label("Schema")
+                    .selected(self.show_schema)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_schema = !this.show_schema;
+                        cx.notify();
+                    })),
+            )
             .child(div().ml_2().text_sm().child("Dialect"))
-            .children([(Dialect::Postgres, "Postgres"), (Dialect::Sqlite, "SQLite")].map(|(d, label)| {
-                Button::new(label).small().outline().label(label).selected(dialect == d).tooltip(format!("Show the SQL, migrations and schema for {label}")).on_click(cx.listener(move |this, _, window, cx| this.set_dialect(d, window, cx)))
-            }))
+            .children(
+                [(Dialect::Postgres, "Postgres"), (Dialect::Sqlite, "SQLite")].map(|(d, label)| {
+                    Button::new(label)
+                        .small()
+                        .outline()
+                        .label(label)
+                        .selected(dialect == d)
+                        .tooltip(format!("Show the SQL, migrations and schema for {label}"))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.set_dialect(d, window, cx)),
+                        )
+                }),
+            )
             .child(div().ml_4().text_sm().child("Fold roles as"))
             .child(div().w(px(160.)).child(Select::new(&self.roles).small()))
-            .child(div().ml_2().text_xs().text_color(theme.muted_foreground).child(self.note.clone()));
+            .child(
+                div()
+                    .ml_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(self.note.clone()),
+            );
         let main = match &self.data {
-            Err(e) => div().p_4().text_color(theme.danger).child(e.clone()).into_any_element(),
+            Err(e) => div()
+                .p_4()
+                .text_color(theme.danger)
+                .child(e.clone())
+                .into_any_element(),
             Ok(d) => {
                 let sep = || div().h(px(1.)).bg(theme.border);
                 let filters = self.filters(d, cx);
@@ -616,30 +802,45 @@ impl Render for SqlView {
                     .child(sep())
                     .child(self.query.clone())
                     .child(sep())
-                    .child(self.fold("filters", format!("Row filters and list queries ({})", d.filters.len()), || filters, cx));
+                    .child(self.fold(
+                        "filters",
+                        format!("Row filters and list queries ({})", d.filters.len()),
+                        || filters,
+                        cx,
+                    ));
                 if let Some(rls) = d.rls.clone() {
                     let body = script(rls, "The same rules enforced by Postgres on every query: the application sets proton.caller, proton.caller_kind and proton.tenant; membership and roles come from the membership table. Apply it as the tables' owner.", cx);
                     main = main.child(self.fold("rls", "Row-level security".into(), || body, cx));
                 }
                 if let Some(m) = d.materialize.clone() {
                     let body = script(m, "Who may read each record of the @materialize models, kept in access tables by triggers; their list queries look it up.", cx);
-                    main = main.child(self.fold("materialize", "Materialized access".into(), || body, cx));
+                    main = main.child(self.fold(
+                        "materialize",
+                        "Materialized access".into(),
+                        || body,
+                        cx,
+                    ));
                 }
                 main.into_any_element()
             }
         };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(bar)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .when(self.show_schema, |el| el.child(div().w(px(300.)).flex_shrink_0().h_full().border_r_1().border_color(theme.border).child(self.schema.clone())))
-                    .child(main),
-            )
+        div().size_full().flex().flex_col().child(bar).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .when(self.show_schema, |el| {
+                    el.child(
+                        div()
+                            .w(px(300.))
+                            .flex_shrink_0()
+                            .h_full()
+                            .border_r_1()
+                            .border_color(theme.border)
+                            .child(self.schema.clone()),
+                    )
+                })
+                .child(main),
+        )
     }
 }

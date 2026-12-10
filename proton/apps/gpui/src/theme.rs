@@ -27,13 +27,27 @@ pub fn init(cx: &mut App) {
             }
         }
     });
-    let light = saved().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|s| s.trim() == "light");
-    Theme::change(if light { ThemeMode::Light } else { ThemeMode::Dark }, None, cx);
+    let light = saved()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .is_some_and(|s| s.trim() == "light");
+    Theme::change(
+        if light {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        },
+        None,
+        cx,
+    );
 }
 
 /// Switch between the dark and the light theme, and remember the choice.
 pub fn toggle(window: &mut Window, cx: &mut App) {
-    let mode = if cx.global::<Theme>().is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
+    let mode = if cx.global::<Theme>().is_dark() {
+        ThemeMode::Light
+    } else {
+        ThemeMode::Dark
+    };
     Theme::change(mode, Some(window), cx);
     if let Some(p) = saved() {
         if let Some(dir) = p.parent() {

@@ -9,18 +9,18 @@ use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
 use crate::proofs::{ProofsEvent, ProofsView};
-use crate::tests::{TestsEvent, TestsView};
 use crate::source::SourceView;
 use crate::split::{HasSplit, PaneId, Split};
 use crate::sql::{SqlEvent, SqlView};
+use crate::tests::{TestsEvent, TestsView};
 use crate::workspace::Workspace;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState},
     theme::ActiveTheme as _,
     Icon, Sizable as _,
 };
-use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,7 +39,12 @@ const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
     ("GENERATED", &[(Tab::Cedar, "Cedar"), (Tab::Sql, "SQL")]),
     (
         "CHECKS",
-        &[(Tab::Proofs, "Proofs"), (Tab::Matrix, "Matrix"), (Tab::Tests, "Tests"), (Tab::Inspect, "Inspect")],
+        &[
+            (Tab::Proofs, "Proofs"),
+            (Tab::Matrix, "Matrix"),
+            (Tab::Tests, "Tests"),
+            (Tab::Inspect, "Inspect"),
+        ],
     ),
 ];
 
@@ -79,7 +84,9 @@ impl Studio {
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
                 match *ev {
                     AgentEvent::Fold => this.split.set_collapsed(PaneId::Agent, true),
-                    AgentEvent::Running(on) => this.source.update(cx, |s, cx| s.set_locked(on, window, cx)),
+                    AgentEvent::Running(on) => {
+                        this.source.update(cx, |s, cx| s.set_locked(on, window, cx))
+                    }
                 }
                 cx.notify();
             }),
@@ -97,10 +104,14 @@ impl Studio {
                 let SqlEvent::Ask(task) = ev;
                 this.ask_agent(task, window, cx);
             }),
-            cx.subscribe_in(&sql.read(cx).database.clone(), window, |this, _, ev: &DatabaseEvent, window, cx| match ev {
-                DatabaseEvent::Ask(task) => this.ask_agent(task, window, cx),
-                DatabaseEvent::Setup => DatabaseDialog::open(this.database.clone(), window, cx),
-            }),
+            cx.subscribe_in(
+                &sql.read(cx).database.clone(),
+                window,
+                |this, _, ev: &DatabaseEvent, window, cx| match ev {
+                    DatabaseEvent::Ask(task) => this.ask_agent(task, window, cx),
+                    DatabaseEvent::Setup => DatabaseDialog::open(this.database.clone(), window, cx),
+                },
+            ),
             cx.observe(&sql.read(cx).database.clone(), |_, _, cx| cx.notify()),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
@@ -140,7 +151,10 @@ impl Studio {
     fn ask_agent(&mut self, task: &str, window: &mut Window, cx: &mut Context<Self>) {
         let database = self.sql.read(cx).database.read(cx).described();
         let ws = self.workspace.read(cx);
-        let text = agent_context::request(&agent_context::brief(&ws.dir, ws.project.as_ref(), database.as_deref()), task);
+        let text = agent_context::request(
+            &agent_context::brief(&ws.dir, ws.project.as_ref(), database.as_deref()),
+            task,
+        );
         self.split.set_collapsed(PaneId::Agent, false);
         self.agent.update(cx, |a, cx| a.ask(&text, window, cx));
         cx.notify();
@@ -165,7 +179,9 @@ impl Studio {
             && !self.split.is_collapsed(PaneId::Graph)
             && key.key == "escape"
             && !key.modifiers.modified()
-            && self.graph.update(cx, |graph, cx| graph.dismiss_card(window, cx))
+            && self
+                .graph
+                .update(cx, |graph, cx| graph.dismiss_card(window, cx))
         {
             cx.stop_propagation();
         }
@@ -209,7 +225,12 @@ impl Studio {
     }
 
     /// A view's tab: the open one in the accent colour, underlined.
-    fn tab_button(&self, tab: Tab, label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab_button(
+        &self,
+        tab: Tab,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let active = self.tab == tab;
         div()
@@ -222,11 +243,17 @@ impl Studio {
             .cursor_pointer()
             .map(|d| {
                 if active {
-                    d.border_color(theme.primary).bg(theme.secondary).text_color(theme.primary).font_weight(FontWeight::SEMIBOLD)
+                    d.border_color(theme.primary)
+                        .bg(theme.secondary)
+                        .text_color(theme.primary)
+                        .font_weight(FontWeight::SEMIBOLD)
                 } else {
                     d.border_color(theme.transparent)
                         .text_color(theme.muted_foreground)
-                        .hover(|s| s.text_color(theme.foreground).bg(theme.secondary.opacity(0.5)))
+                        .hover(|s| {
+                            s.text_color(theme.foreground)
+                                .bg(theme.secondary.opacity(0.5))
+                        })
                 }
             })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -256,17 +283,30 @@ impl Studio {
             .cursor_pointer()
             .hover(|s| s.border_color(theme.primary))
             .on_click(move |_, window, cx| DatabaseDialog::open(dialog.clone(), window, cx))
-            .child(div().text_color(if described.is_some() { theme.success } else { theme.muted_foreground }).child("●"))
+            .child(
+                div()
+                    .text_color(if described.is_some() {
+                        theme.success
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .child("●"),
+            )
             .child(described.unwrap_or_else(|| "No database".into()))
     }
 
-    fn header(&self, edges: (Option<PaneId>, Option<PaneId>), cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(
+        &self,
+        edges: (Option<PaneId>, Option<PaneId>),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let ws = self.workspace.read(cx);
         let status = match &ws.project {
-            Some(p) if p.diagnostics.is_empty() => {
-                div().text_color(theme.success).child("● compiles").into_any_element()
-            }
+            Some(p) if p.diagnostics.is_empty() => div()
+                .text_color(theme.success)
+                .child("● compiles")
+                .into_any_element(),
             Some(p) => div()
                 .text_color(theme.danger)
                 .child(format!("{} problem(s)", p.diagnostics.len()))
@@ -274,7 +314,14 @@ impl Studio {
             None => div().into_any_element(),
         };
         let root = ws.dir.display().to_string();
-        let short: String = root.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/");
+        let short: String = root
+            .rsplit('/')
+            .take(2)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("/");
         let mut nav = div().flex().items_center().gap_1();
         for (group, tabs) in GROUPS {
             if !group.is_empty() {
@@ -307,15 +354,28 @@ impl Studio {
             .child(nav)
             .child(div().flex_1())
             .child(self.database_chip(cx))
-            .child(div().flex().gap_3().text_sm().child(status).child(
-                div().text_color(theme.muted_foreground).child(short),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .text_sm()
+                    .child(status)
+                    .child(div().text_color(theme.muted_foreground).child(short)),
+            )
             .child(
                 Button::new("theme")
-                    .tooltip(if theme.is_dark() { "Switch to the light theme" } else { "Switch to the dark theme" })
+                    .tooltip(if theme.is_dark() {
+                        "Switch to the light theme"
+                    } else {
+                        "Switch to the dark theme"
+                    })
                     .ghost()
                     .small()
-                    .icon(if theme.is_dark() { IconName::Sun } else { IconName::Moon })
+                    .icon(if theme.is_dark() {
+                        IconName::Sun
+                    } else {
+                        IconName::Moon
+                    })
                     .on_click(|_, window, cx| crate::theme::toggle(window, cx)),
             )
             .child(self.corner(edges.1, false, cx))
@@ -334,12 +394,24 @@ impl Render for Studio {
         let main = |label: &'static str, el: AnyElement| (PaneId::Main, label, el);
         let mut panes = match self.tab {
             Tab::Design => vec![
-                (PaneId::Source, "Source", self.source.clone().into_any_element()),
-                (PaneId::Graph, "Model", self.graph.clone().into_any_element()),
+                (
+                    PaneId::Source,
+                    "Source",
+                    self.source.clone().into_any_element(),
+                ),
+                (
+                    PaneId::Graph,
+                    "Model",
+                    self.graph.clone().into_any_element(),
+                ),
             ],
             Tab::Cedar => vec![main(
                 "Cedar",
-                div().size_full().p_2().child(Editor::new(&self.cedar).h_full()).into_any_element(),
+                div()
+                    .size_full()
+                    .p_2()
+                    .child(Editor::new(&self.cedar).h_full())
+                    .into_any_element(),
             )],
             Tab::Sql => vec![main("SQL", self.sql.clone().into_any_element())],
             Tab::Proofs => vec![main("Proofs", self.proofs.clone().into_any_element())],
@@ -347,7 +419,11 @@ impl Render for Studio {
             Tab::Tests => vec![main("Tests", self.tests.clone().into_any_element())],
             Tab::Inspect => vec![main("Inspect", self.inspect.clone().into_any_element())],
         };
-        panes.push((PaneId::Agent, "Agent", self.agent.clone().into_any_element()));
+        panes.push((
+            PaneId::Agent,
+            "Agent",
+            self.agent.clone().into_any_element(),
+        ));
         let ids: Vec<PaneId> = panes.iter().map(|p| p.0).collect();
         let edges = self.split.edges(&ids);
         div()

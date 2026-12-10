@@ -66,7 +66,9 @@ impl DatabaseView {
             s.set_value(".proton/dev.sqlite", window, cx);
             s
         });
-        let url = cx.new(|cx| InputState::new(window, cx).placeholder("postgres://user:password@localhost/db"));
+        let url = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("postgres://user:password@localhost/db")
+        });
         let subs = vec![cx.observe(&workspace, |this, _, cx| this.refresh(cx))];
         Self {
             workspace,
@@ -101,21 +103,37 @@ impl DatabaseView {
     }
 
     fn materialized(&self, cx: &App) -> bool {
-        self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.as_ref()).is_some_and(|s| s.models.values().any(|m| m.materialize))
+        self.workspace
+            .read(cx)
+            .project
+            .as_ref()
+            .and_then(|p| p.schema.as_ref())
+            .is_some_and(|s| s.models.values().any(|m| m.materialize))
     }
 
     pub fn dialect(&self) -> Option<Dialect> {
-        self.conn.as_ref().map(|c| c.lock().map_or(Dialect::Sqlite, |c| c.dialect()))
+        self.conn
+            .as_ref()
+            .map(|c| c.lock().map_or(Dialect::Sqlite, |c| c.dialect()))
     }
 
     /// Run `work` on the connection off the UI thread, then refresh.
-    fn run(&mut self, label: &str, work: impl FnOnce(&mut Conn) -> anyhow::Result<Option<Rows>> + Send + 'static, cx: &mut Context<Self>) {
-        let Some(conn) = self.conn.clone() else { return };
+    fn run(
+        &mut self,
+        label: &str,
+        work: impl FnOnce(&mut Conn) -> anyhow::Result<Option<Rows>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conn) = self.conn.clone() else {
+            return;
+        };
         self.busy = true;
         self.message = Some(format!("{label}…").into());
         let label = label.to_string();
         let job = cx.background_spawn(async move {
-            let mut c = conn.lock().map_err(|_| "the connection broke".to_string())?;
+            let mut c = conn
+                .lock()
+                .map_err(|_| "the connection broke".to_string())?;
             work(&mut c).map_err(|e| format!("{e:#}"))
         });
         self._task = Some(cx.spawn(async move |this, cx| {
@@ -151,7 +169,11 @@ impl DatabaseView {
 
     pub fn open_sqlite(&mut self, cx: &mut Context<Self>) {
         let p = self.path.read(cx).value().trim().to_string();
-        let path = self.workspace.read(cx).dir.join(if p.is_empty() { ".proton/dev.sqlite" } else { &p });
+        let path = self.workspace.read(cx).dir.join(if p.is_empty() {
+            ".proton/dev.sqlite"
+        } else {
+            &p
+        });
         self.open(db::open_sqlite(&path), cx);
     }
 
@@ -185,10 +207,17 @@ impl DatabaseView {
     }
 
     /// Run a Docker step off the UI thread; connect to the URL it returns.
-    fn docker_step(&mut self, label: String, work: impl FnOnce() -> anyhow::Result<Option<String>> + Send + 'static, cx: &mut Context<Self>) {
+    fn docker_step(
+        &mut self,
+        label: String,
+        work: impl FnOnce() -> anyhow::Result<Option<String>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.busy = true;
         self.message = Some(format!("{label}…").into());
-        let job = cx.background_spawn(async move { work().and_then(|url| url.map(|u| db::connect_pg(&u)).transpose()) });
+        let job = cx.background_spawn(async move {
+            work().and_then(|url| url.map(|u| db::connect_pg(&u)).transpose())
+        });
         self._task = Some(cx.spawn(async move |this, cx| {
             let r = job.await;
             let _ = this.update(cx, |v, cx| {
@@ -212,7 +241,11 @@ impl DatabaseView {
     /// the project's database there, and connect to it.
     pub fn start_docker(&mut self, cx: &mut Context<Self>) {
         let db = self.docker_database(cx);
-        self.docker_step(format!("Start Postgres in Docker, database {db}"), move || crate::docker_pg::start(&db).map(Some), cx);
+        self.docker_step(
+            format!("Start Postgres in Docker, database {db}"),
+            move || crate::docker_pg::start(&db).map(Some),
+            cx,
+        );
     }
 
     /// Empty the project's database in the container: drop it, make it again.
@@ -221,7 +254,11 @@ impl DatabaseView {
         if self.on_docker {
             self.conn = None;
         }
-        self.docker_step(format!("Purge database {db}"), move || crate::docker_pg::purge(&db).map(Some), cx);
+        self.docker_step(
+            format!("Purge database {db}"),
+            move || crate::docker_pg::purge(&db).map(Some),
+            cx,
+        );
     }
 
     /// Remove the container and its volume.
@@ -230,7 +267,11 @@ impl DatabaseView {
             self.conn = None;
             self.on_docker = false;
         }
-        self.docker_step("Delete the Postgres container and its data".into(), || crate::docker_pg::remove().map(|_| None), cx);
+        self.docker_step(
+            "Delete the Postgres container and its data".into(),
+            || crate::docker_pg::remove().map(|_| None),
+            cx,
+        );
     }
 
     pub fn connect_pg(&mut self, cx: &mut Context<Self>) {
@@ -239,31 +280,59 @@ impl DatabaseView {
     }
 
     fn folder(&self, kind: &str, cx: &App) -> Option<PathBuf> {
-        Some(self.workspace.read(cx).dir.join(kind).join(db::dialect_dir(self.dialect()?)))
+        Some(
+            self.workspace
+                .read(cx)
+                .dir
+                .join(kind)
+                .join(db::dialect_dir(self.dialect()?)),
+        )
     }
 
     /// Pending migrations, seed files and row counts, read off the UI thread.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (Some(conn), Some(mig), Some(seeds)) = (self.conn.clone(), self.folder("migrations", cx), self.folder("seeds", cx)) else {
+        let (Some(conn), Some(mig), Some(seeds)) = (
+            self.conn.clone(),
+            self.folder("migrations", cx),
+            self.folder("seeds", cx),
+        ) else {
             return;
         };
-        let tables: Vec<String> = match (self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.as_ref()), self.dialect()) {
+        let tables: Vec<String> = match (
+            self.workspace
+                .read(cx)
+                .project
+                .as_ref()
+                .and_then(|p| p.schema.as_ref()),
+            self.dialect(),
+        ) {
             (Some(s), Some(d)) => sql::tables(s, d).into_iter().map(|t| t.name).collect(),
             _ => Vec::new(),
         };
         let job = cx.background_spawn(async move {
             let mut c = conn.lock().ok()?;
             let applied = c.applied().unwrap_or_default();
-            let pending = db::sql_files(&mig).into_iter().map(|f| f.0).filter(|n| !applied.contains(n)).collect();
+            let pending = db::sql_files(&mig)
+                .into_iter()
+                .map(|f| f.0)
+                .filter(|n| !applied.contains(n))
+                .collect();
             let seeds = db::sql_files(&seeds).into_iter().map(|f| f.0).collect();
             let counts = tables
                 .into_iter()
                 .map(|t| {
-                    let n = c.query(&format!("SELECT count(*) FROM \"{t}\"")).ok().and_then(|r| r.1.first()?.first()?.parse().ok());
+                    let n = c
+                        .query(&format!("SELECT count(*) FROM \"{t}\""))
+                        .ok()
+                        .and_then(|r| r.1.first()?.first()?.parse().ok());
                     (t, n)
                 })
                 .collect();
-            Some(State { pending, seeds, counts })
+            Some(State {
+                pending,
+                seeds,
+                counts,
+            })
         });
         cx.spawn(async move |this, cx| {
             if let Some(s) = job.await {
@@ -277,14 +346,23 @@ impl DatabaseView {
     }
 
     pub fn apply(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.folder("migrations", cx) else { return };
+        let Some(dir) = self.folder("migrations", cx) else {
+            return;
+        };
         let pending = self.state.pending.clone();
-        self.run("Apply migrations", move |c| {
-            for (name, text) in db::sql_files(&dir).into_iter().filter(|f| pending.contains(&f.0)) {
-                c.apply(&name, &text)?;
-            }
-            Ok(None)
-        }, cx);
+        self.run(
+            "Apply migrations",
+            move |c| {
+                for (name, text) in db::sql_files(&dir)
+                    .into_iter()
+                    .filter(|f| pending.contains(&f.0))
+                {
+                    c.apply(&name, &text)?;
+                }
+                Ok(None)
+            },
+            cx,
+        );
     }
 
     /// How many seed files the dialect's folder holds.
@@ -293,20 +371,32 @@ impl DatabaseView {
     }
 
     pub fn seed(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.folder("seeds", cx) else { return };
-        self.run("Load seeds", move |c| {
-            for (name, text) in db::sql_files(&dir) {
-                c.batch(&text).map_err(|e| e.context(format!("in {name}")))?;
-            }
-            Ok(None)
-        }, cx);
+        let Some(dir) = self.folder("seeds", cx) else {
+            return;
+        };
+        self.run(
+            "Load seeds",
+            move |c| {
+                for (name, text) in db::sql_files(&dir) {
+                    c.batch(&text)
+                        .map_err(|e| e.context(format!("in {name}")))?;
+                }
+                Ok(None)
+            },
+            cx,
+        );
     }
 
     /// The SQLite file in the path box, deleted and opened again empty.
     pub fn reset_sqlite(&mut self, cx: &mut Context<Self>) {
         let p = self.path.read(cx).value().trim().to_string();
-        let path = self.workspace.read(cx).dir.join(if p.is_empty() { ".proton/dev.sqlite" } else { &p });
-        if matches!(self.conn.as_ref().and_then(|c| c.lock().ok()).as_deref(), Some(Conn::Sqlite(_, open)) if *open == path) {
+        let path = self.workspace.read(cx).dir.join(if p.is_empty() {
+            ".proton/dev.sqlite"
+        } else {
+            &p
+        });
+        if matches!(self.conn.as_ref().and_then(|c| c.lock().ok()).as_deref(), Some(Conn::Sqlite(_, open)) if *open == path)
+        {
             self.conn = None;
         }
         let _ = std::fs::remove_file(&path);
@@ -319,15 +409,34 @@ impl DatabaseView {
     /// ones planned; flag whole-table scans.
     fn explain(&mut self, cx: &mut Context<Self>) {
         use proton_core::list::{self, ListQuery, Value};
-        let (Some(conn), Some(d)) = (self.conn.clone(), self.dialect()) else { return };
-        let Some(schema) = self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.clone()) else { return };
+        let (Some(conn), Some(d)) = (self.conn.clone(), self.dialect()) else {
+            return;
+        };
+        let Some(schema) = self
+            .workspace
+            .read(cx)
+            .project
+            .as_ref()
+            .and_then(|p| p.schema.clone())
+        else {
+            return;
+        };
         let none = std::collections::BTreeSet::new();
         let queries: Vec<(String, String)> = schema
             .models
             .values()
             .filter(|m| !m.join && m.access.action(proton_core::policy::Action::Read).is_some())
             .filter_map(|m| {
-                let l = list::list(&schema, &ListQuery { model: m.name.clone(), ..Default::default() }, Some(&none), d).ok()?;
+                let l = list::list(
+                    &schema,
+                    &ListQuery {
+                        model: m.name.clone(),
+                        ..Default::default()
+                    },
+                    Some(&none),
+                    d,
+                )
+                .ok()?;
                 let mut params = l.params.clone();
                 params.extend([
                     ("caller".to_string(), Value::Int(1)),
@@ -340,7 +449,9 @@ impl DatabaseView {
             .collect();
         self.busy = true;
         let job = cx.background_spawn(async move {
-            let mut c = conn.lock().map_err(|_| "the connection broke".to_string())?;
+            let mut c = conn
+                .lock()
+                .map_err(|_| "the connection broke".to_string())?;
             queries
                 .into_iter()
                 .map(|(model, sql)| {
@@ -348,10 +459,20 @@ impl DatabaseView {
                         Dialect::Sqlite => ("EXPLAIN QUERY PLAN ", 3, "SCAN "),
                         Dialect::Postgres => ("EXPLAIN ", 0, "Seq Scan"),
                     };
-                    let rows = c.query(&format!("{prefix}{sql}")).map_err(|e| format!("{model}: {e:#}"))?;
-                    let lines: Vec<String> = rows.1.into_iter().filter_map(|r| r.get(col).cloned()).collect();
+                    let rows = c
+                        .query(&format!("{prefix}{sql}"))
+                        .map_err(|e| format!("{model}: {e:#}"))?;
+                    let lines: Vec<String> = rows
+                        .1
+                        .into_iter()
+                        .filter_map(|r| r.get(col).cloned())
+                        .collect();
                     let scans = lines.iter().filter(|l| l.contains(scan)).cloned().collect();
-                    Ok(Plan { model, lines, scans })
+                    Ok(Plan {
+                        model,
+                        lines,
+                        scans,
+                    })
                 })
                 .collect::<Result<Vec<_>, String>>()
         });
@@ -369,16 +490,41 @@ impl DatabaseView {
     /// Build the access tables of the `@materialize` models, with their
     /// triggers.
     fn build_access(&mut self, cx: &mut Context<Self>) {
-        let (Some(schema), Some(d)) = (self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.clone()), self.dialect()) else { return };
+        let (Some(schema), Some(d)) = (
+            self.workspace
+                .read(cx)
+                .project
+                .as_ref()
+                .and_then(|p| p.schema.clone()),
+            self.dialect(),
+        ) else {
+            return;
+        };
         let script = proton_core::materialize::script(&schema, d);
-        self.run("Build access tables", move |c| c.batch(&script).map(|_| None), cx);
+        self.run(
+            "Build access tables",
+            move |c| c.batch(&script).map(|_| None),
+            cx,
+        );
     }
 
     /// Postgres only: apply the row-level security script.
     fn apply_rls(&mut self, cx: &mut Context<Self>) {
-        let Some(schema) = self.workspace.read(cx).project.as_ref().and_then(|p| p.schema.clone()) else { return };
+        let Some(schema) = self
+            .workspace
+            .read(cx)
+            .project
+            .as_ref()
+            .and_then(|p| p.schema.clone())
+        else {
+            return;
+        };
         let script = proton_core::rls::script(&schema);
-        self.run("Apply row-level security", move |c| c.batch(&script).map(|_| None), cx);
+        self.run(
+            "Apply row-level security",
+            move |c| c.batch(&script).map(|_| None),
+            cx,
+        );
     }
 
     fn ask_indexes(&mut self, cx: &mut Context<Self>) {

@@ -123,7 +123,11 @@ pub fn finding(f: &Finding, smt: bool, verbose: bool) {
             if let Some(agrees) = cx.sql_agrees {
                 println!(
                     "    replay through SQL:           {}",
-                    if agrees { "agrees" } else { "DISAGREES (SQL translation bug)" }
+                    if agrees {
+                        "agrees"
+                    } else {
+                        "DISAGREES (SQL translation bug)"
+                    }
                 );
             }
             for s in &cx.steps {

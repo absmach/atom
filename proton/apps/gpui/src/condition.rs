@@ -17,7 +17,11 @@ pub fn explain(condition: &str) -> Vec<Vec<String>> {
                 }
             }
             // "customer is the caller" already says it is set.
-            let said: Vec<String> = clauses.iter().filter(|c| !c.ends_with(" is set")).cloned().collect();
+            let said: Vec<String> = clauses
+                .iter()
+                .filter(|c| !c.ends_with(" is set"))
+                .cloned()
+                .collect();
             clauses.retain(|c| match c.strip_suffix(" is set") {
                 Some(f) => !said.iter().any(|o| o.starts_with(&format!("{f} is "))),
                 None => true,
@@ -30,7 +34,11 @@ pub fn explain(condition: &str) -> Vec<Vec<String>> {
 /// A one-line summary: the first clause, and how many more there are.
 pub fn summary(condition: &str) -> String {
     let alts = explain(condition);
-    let first = alts.first().and_then(|a| a.first()).cloned().unwrap_or_default();
+    let first = alts
+        .first()
+        .and_then(|a| a.first())
+        .cloned()
+        .unwrap_or_default();
     let more = alts.iter().map(Vec::len).sum::<usize>().saturating_sub(1);
     match (alts.len(), more) {
         (1, 0) => format!("if {first}"),
@@ -101,11 +109,15 @@ fn term(t: &str) -> String {
     if t == "principal" {
         return "the caller".into();
     }
-    t.replace("resource.", "").replace("context.", "").replace("principal", "the caller")
+    t.replace("resource.", "")
+        .replace("context.", "")
+        .replace("principal", "the caller")
 }
 
 fn temporal(a: &str, b: &str) -> bool {
-    [a, b].iter().any(|t| t.contains("now") || t.trim_end().ends_with("At"))
+    [a, b]
+        .iter()
+        .any(|t| t.contains("now") || t.trim_end().ends_with("At"))
 }
 
 /// One clause, said plainly.
@@ -114,11 +126,28 @@ fn clause(c: &str) -> String {
     // A choice of values for one field: status is "a" or "b".
     let alts = split(c, "||");
     if alts.len() > 1 {
-        let pairs: Option<Vec<(String, String)>> = alts.iter().map(|a| a.split_once("==").map(|(l, r)| (term(l), r.trim().to_string()))).collect();
+        let pairs: Option<Vec<(String, String)>> = alts
+            .iter()
+            .map(|a| {
+                a.split_once("==")
+                    .map(|(l, r)| (term(l), r.trim().to_string()))
+            })
+            .collect();
         if let Some(p) = pairs.filter(|p| p.iter().all(|x| x.0 == p[0].0)) {
-            return format!("{} is {}", p[0].0, p.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(" or "));
+            return format!(
+                "{} is {}",
+                p[0].0,
+                p.iter()
+                    .map(|x| x.1.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            );
         }
-        return alts.iter().map(|a| clause(a)).collect::<Vec<_>>().join(", or ");
+        return alts
+            .iter()
+            .map(|a| clause(a))
+            .collect::<Vec<_>>()
+            .join(", or ");
     }
     if let Some(rest) = c.strip_prefix('!') {
         return format!("not ({})", clause(rest));
@@ -126,8 +155,18 @@ fn clause(c: &str) -> String {
     if let Some((_, f)) = c.split_once(" has ") {
         return format!("{} is set", term(f));
     }
-    for (op, word) in [("==", "is"), ("!=", "is not"), (">=", ""), ("<=", ""), (">", ""), ("<", ""), (" in ", "is in")] {
-        let Some((l, r)) = c.split_once(op) else { continue };
+    for (op, word) in [
+        ("==", "is"),
+        ("!=", "is not"),
+        (">=", ""),
+        ("<=", ""),
+        (">", ""),
+        ("<", ""),
+        (" in ", "is in"),
+    ] {
+        let Some((l, r)) = c.split_once(op) else {
+            continue;
+        };
         let (l, r) = (term(l), term(r));
         let word = match (word, op, temporal(&l, &r)) {
             ("", ">", true) => "is after",
@@ -158,20 +197,34 @@ mod tests {
         let c = r#"(resource.bookedBy == principal && resource.startsAt < resource.endsAt) || (resource has customer && resource.customer == principal && (resource.status == "pending" || resource.status == "confirmed") && resource.service.active == true && resource.startsAt > context.now)"#;
         let got = explain(c);
         assert_eq!(got.len(), 2, "{got:?}");
-        assert_eq!(got[0], ["bookedBy is the caller", "startsAt is before endsAt"]);
+        assert_eq!(
+            got[0],
+            ["bookedBy is the caller", "startsAt is before endsAt"]
+        );
         assert_eq!(
             got[1],
-            ["customer is the caller", r#"status is "pending" or "confirmed""#, "service.active", "startsAt is after now"],
+            [
+                "customer is the caller",
+                r#"status is "pending" or "confirmed""#,
+                "service.active",
+                "startsAt is after now"
+            ],
             "the set check folds into the equality"
         );
         assert_eq!(summary(c), "if bookedBy is the caller … (2 ways)");
-        assert_eq!(summary("resource has customer && resource.customer == principal"), "if customer is the caller");
+        assert_eq!(
+            summary("resource has customer && resource.customer == principal"),
+            "if customer is the caller"
+        );
     }
 
     #[test]
     fn plain_words_for_each_kind_of_clause() {
         assert_eq!(clause("resource.price >= 10"), "price is at least 10");
-        assert_eq!(clause("principal in resource.members"), "the caller is in members");
+        assert_eq!(
+            clause("principal in resource.members"),
+            "the caller is in members"
+        );
         assert_eq!(clause("resource.done == false"), "not done");
         assert_eq!(clause("resource has note"), "note is set");
         assert_eq!(clause("!(resource.draft == true)"), "not (draft)");

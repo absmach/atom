@@ -340,7 +340,15 @@ pub(crate) fn compile_rules(schema: &mut Schema) -> Vec<Diagnostic> {
                     .into_iter()
                     .map(|(t, deny, p)| {
                         let granted = Pred::Granted { grant: g.clone() };
-                        (t, deny, if p == Pred::True { granted } else { Pred::and(vec![granted, p]) })
+                        (
+                            t,
+                            deny,
+                            if p == Pred::True {
+                                granted
+                            } else {
+                                Pred::and(vec![granted, p])
+                            },
+                        )
                     })
                     .collect(),
             });
@@ -595,7 +603,8 @@ pub(crate) fn property(
     };
     let mut check = j.clone();
     if let Some(base) = base {
-        check["action"] = json!({ "op": "==", "entity": { "type": "Action", "id": base.as_str() } });
+        check["action"] =
+            json!({ "op": "==", "entity": { "type": "Action", "id": base.as_str() } });
     }
     check["annotations"] = json!({});
     let check = cp::Policy::from_json(Some(cp::PolicyId::new("property")), check)
@@ -662,7 +671,11 @@ impl Tr<'_> {
                 Some(Place::PlatformRoles)
             }
             None if dot["left"].get("Var").and_then(Value::as_str) == Some("context")
-                && self.schema.context.values().any(|attrs| attrs.contains(&attr)) =>
+                && self
+                    .schema
+                    .context
+                    .values()
+                    .any(|attrs| attrs.contains(&attr)) =>
             {
                 Some(Place::Context(attr))
             }
@@ -695,7 +708,11 @@ impl Tr<'_> {
             return Ok(None);
         };
         match b.get("Value").and_then(Value::as_str) {
-            Some(value) => Ok(Some(Pred::Context { name, like: false, value: value.to_string() })),
+            Some(value) => Ok(Some(Pred::Context {
+                name,
+                like: false,
+                value: value.to_string(),
+            })),
             None => tr_fail(format!("compare `context.{name}` with a string")),
         }
     }
@@ -1028,7 +1045,11 @@ impl Engine {
 
     /// The policies with every live grant of `world` linked into its
     /// templates: a grant is a template-linked policy, as Cedar stores them.
-    fn linked(&self, world: &World, now: i64) -> Result<std::borrow::Cow<'_, cp::PolicySet>, String> {
+    fn linked(
+        &self,
+        world: &World,
+        now: i64,
+    ) -> Result<std::borrow::Cow<'_, cp::PolicySet>, String> {
         if world.grants.is_empty() {
             return Ok(std::borrow::Cow::Borrowed(&self.policies));
         }
@@ -1047,11 +1068,21 @@ impl Engine {
                     continue;
                 }
                 let vals = std::collections::HashMap::from([
-                    (cp::SlotId::principal(), uid(&g.principal.model, g.principal.id)),
-                    (cp::SlotId::resource(), uid(&g.resource.model, g.resource.id)),
+                    (
+                        cp::SlotId::principal(),
+                        uid(&g.principal.model, g.principal.id),
+                    ),
+                    (
+                        cp::SlotId::resource(),
+                        uid(&g.resource.model, g.resource.id),
+                    ),
                 ]);
-                set.link(tid.clone(), cp::PolicyId::new(format!("grant {i}.{j}")), vals)
-                    .map_err(|e| e.to_string())?;
+                set.link(
+                    tid.clone(),
+                    cp::PolicyId::new(format!("grant {i}.{j}")),
+                    vals,
+                )
+                .map_err(|e| e.to_string())?;
             }
         }
         Ok(std::borrow::Cow::Owned(set))
@@ -1094,14 +1125,21 @@ impl Engine {
         let rec = world.get(ent);
         // Members pass a tenant's guard, and callers holding a platform role
         // the rules name.
-        let admitted = req.member || schema.platform_roles().iter().any(|r| req.platform_roles.contains(r));
+        let admitted = req.member
+            || schema
+                .platform_roles()
+                .iter()
+                .any(|r| req.platform_roles.contains(r));
         let guard = rec.is_some()
             && match &m.scope {
                 Scope::Global => true,
                 Scope::TenantRoot => admitted && req.tenant == Some(ent.id),
                 Scope::Tenant { field } => match req.tenant {
                     // With no tenant, the request reaches records outside any.
-                    None => schema.may_be_outside(m) && !matches!(rec.and_then(|r| r.get(field)), Some(Val::Int(_))),
+                    None => {
+                        schema.may_be_outside(m)
+                            && !matches!(rec.and_then(|r| r.get(field)), Some(Val::Int(_)))
+                    }
                     Some(_) => {
                         admitted
                             && matches!(rec.and_then(|r| r.get(field)), Some(Val::Int(t)) if Some(*t) == req.tenant)
@@ -1238,9 +1276,16 @@ pub fn entities_json(schema: &Schema, world: &World, req: &Request) -> Value {
             let is_caller = *model == req.caller.model && *id == req.caller.id;
             let mut parents: Vec<Value> = parent_fields(schema, m)
                 .flat_map(|f| match (&m.fields[f].ty, rec.get(f)) {
-                    (FieldType::Ref { target }, Some(Val::Int(i))) => vec![json!({ "type": target, "id": i.to_string() })],
-                    (_, Some(Val::Ent(e))) => vec![json!({ "type": e.model, "id": e.id.to_string() })],
-                    (_, Some(Val::List(items))) => items.iter().map(|e| json!({ "type": e.model, "id": e.id.to_string() })).collect(),
+                    (FieldType::Ref { target }, Some(Val::Int(i))) => {
+                        vec![json!({ "type": target, "id": i.to_string() })]
+                    }
+                    (_, Some(Val::Ent(e))) => {
+                        vec![json!({ "type": e.model, "id": e.id.to_string() })]
+                    }
+                    (_, Some(Val::List(items))) => items
+                        .iter()
+                        .map(|e| json!({ "type": e.model, "id": e.id.to_string() }))
+                        .collect(),
                     _ => vec![],
                 })
                 .collect();
@@ -1323,8 +1368,16 @@ mod tests {
         let c = build("entity Machine in [Shop, Rack] { shop: Shop, rack: Rack };");
         let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
         assert_eq!(s.models["Machine"].parents, ["rack"]);
-        assert!(s.cedar.schema.contains("entity Machine in [Rack, Shop]"), "{}", s.cedar.schema);
-        assert!(s.cedar.schema.contains("entity Rack in [Shop]"), "{}", s.cedar.schema);
+        assert!(
+            s.cedar.schema.contains("entity Machine in [Rack, Shop]"),
+            "{}",
+            s.cedar.schema
+        );
+        assert!(
+            s.cedar.schema.contains("entity Rack in [Shop]"),
+            "{}",
+            s.cedar.schema
+        );
         // Built-in callers too: Atom's devices in fleets.
         let c = compile_for(
             &[Source {
@@ -1335,9 +1388,19 @@ mod tests {
         );
         let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
         assert_eq!(s.models["Device"].parents, ["fleet"]);
-        assert!(s.cedar.schema.contains("entity Device in [Fleet, Role, Shop]"), "{}", s.cedar.schema);
+        assert!(
+            s.cedar
+                .schema
+                .contains("entity Device in [Fleet, Role, Shop]"),
+            "{}",
+            s.cedar.schema
+        );
         let c = build("entity Machine in [Shop, Rack] { shop: Shop };");
-        assert!(c.diagnostics.iter().any(|d| d.code == "P0118"), "{:?}", c.diagnostics);
+        assert!(
+            c.diagnostics.iter().any(|d| d.code == "P0118"),
+            "{:?}",
+            c.diagnostics
+        );
     }
 
     #[test]

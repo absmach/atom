@@ -62,7 +62,18 @@ impl Default for Split {
             PaneId::Agent => 0.9,
         };
         let order = vec![PaneId::Source, PaneId::Graph, PaneId::Main, PaneId::Agent];
-        let panes = order.iter().map(|&id| (id, Pane { weight: weight(id), collapsed: false })).collect();
+        let panes = order
+            .iter()
+            .map(|&id| {
+                (
+                    id,
+                    Pane {
+                        weight: weight(id),
+                        collapsed: false,
+                    },
+                )
+            })
+            .collect();
         Self {
             order,
             panes,
@@ -85,7 +96,10 @@ impl Split {
     }
 
     fn swap(&mut self, a: PaneId, b: PaneId) {
-        let (i, j) = (self.order.iter().position(|&x| x == a), self.order.iter().position(|&x| x == b));
+        let (i, j) = (
+            self.order.iter().position(|&x| x == a),
+            self.order.iter().position(|&x| x == b),
+        );
         if let (Some(i), Some(j)) = (i, j) {
             self.order.swap(i, j);
         }
@@ -95,24 +109,37 @@ impl Split {
         let Some(d) = self.drag else { return };
         let total = d.weights.0 + d.weights.1;
         let min = MIN / d.scale;
-        let left = (d.weights.0 + f32::from(x - d.start) / d.scale).clamp(min.min(total / 2.), (total - min).max(total / 2.));
+        let left = (d.weights.0 + f32::from(x - d.start) / d.scale)
+            .clamp(min.min(total / 2.), (total - min).max(total / 2.));
         self.panes.get_mut(&d.left).unwrap().weight = left;
         self.panes.get_mut(&d.right).unwrap().weight = total - left;
     }
 
     /// The panes of `children`, in the split's order, with dividers.
-    pub fn render<V: HasSplit>(&self, mut children: Vec<(PaneId, &'static str, AnyElement)>, cx: &mut Context<V>) -> AnyElement {
+    pub fn render<V: HasSplit>(
+        &self,
+        mut children: Vec<(PaneId, &'static str, AnyElement)>,
+        cx: &mut Context<V>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         children.sort_by_key(|(id, _, _)| self.order.iter().position(|x| x == id));
         let open = children.iter().filter(|c| !self.collapsed(c.0)).count();
-        let max = self.maximized.filter(|m| children.iter().any(|c| c.0 == *m));
+        let max = self
+            .maximized
+            .filter(|m| children.iter().any(|c| c.0 == *m));
         if let Some(m) = max {
             children.retain(|c| c.0 == m);
         }
         let ids: Vec<PaneId> = children.iter().map(|c| c.0).collect();
-        let open_weight: f32 = ids.iter().filter(|id| !self.collapsed(**id)).map(|id| self.panes[id].weight).sum();
+        let open_weight: f32 = ids
+            .iter()
+            .filter(|id| !self.collapsed(**id))
+            .map(|id| self.panes[id].weight)
+            .sum();
         let strips = ids.iter().filter(|id| self.collapsed(**id)).count() as f32;
-        let free = f32::from(self.width.get()) - strips * STRIP - (ids.len().saturating_sub(1)) as f32 * DIVIDER;
+        let free = f32::from(self.width.get())
+            - strips * STRIP
+            - (ids.len().saturating_sub(1)) as f32 * DIVIDER;
         let scale = (free / open_weight.max(0.01)).max(1.);
 
         let mut row = div().id("split").relative().size_full().flex();
@@ -129,7 +156,9 @@ impl Split {
                     .min_w_0()
                     .overflow_hidden()
                     .child(el)
-                    .when(max.is_some() || open > 1, |d| d.child(maximize(id, title, max.is_some(), &theme, cx)));
+                    .when(max.is_some() || open > 1, |d| {
+                        d.child(maximize(id, title, max.is_some(), &theme, cx))
+                    });
                 let s = pane.style();
                 s.flex_grow = Some(self.panes[&id].weight);
                 s.flex_shrink = Some(1.);
@@ -172,7 +201,14 @@ impl Split {
 
     /// A one-pixel line between two panes: drag it to resize them; the
     /// button across it near the bottom swaps them.
-    fn divider<V: HasSplit>(&self, left: PaneId, right: PaneId, scale: f32, theme: &gpui_kit::component::theme::Theme, cx: &mut Context<V>) -> impl IntoElement {
+    fn divider<V: HasSplit>(
+        &self,
+        left: PaneId,
+        right: PaneId,
+        scale: f32,
+        theme: &gpui_kit::component::theme::Theme,
+        cx: &mut Context<V>,
+    ) -> impl IntoElement {
         let resizable = !self.collapsed(left) && !self.collapsed(right);
         let key = format!("{left:?}-{right:?}");
         // Drawn above both panes, so the handle and the button reach over them.
@@ -230,7 +266,9 @@ impl Split {
             .h_full()
             .flex_shrink_0()
             .bg(theme.border)
-            .child(deferred(div().absolute().size_full().child(handle).child(swap)).with_priority(1))
+            .child(
+                deferred(div().absolute().size_full().child(handle).child(swap)).with_priority(1),
+            )
     }
 
     /// The first and the last pane of `ids` in the split's order: the ones
@@ -238,7 +276,10 @@ impl Split {
     pub fn edges(&self, ids: &[PaneId]) -> (Option<PaneId>, Option<PaneId>) {
         let mut ids = ids.to_vec();
         ids.sort_by_key(|id| self.order.iter().position(|x| x == id));
-        (ids.first().copied(), ids.last().copied().filter(|_| ids.len() > 1))
+        (
+            ids.first().copied(),
+            ids.last().copied().filter(|_| ids.len() > 1),
+        )
     }
 
     pub fn is_collapsed(&self, id: PaneId) -> bool {
@@ -248,10 +289,20 @@ impl Split {
 
 /// The corner button that fills the window with a panel, or restores the
 /// others when it already does.
-fn maximize<V: HasSplit>(id: PaneId, title: &'static str, on: bool, theme: &gpui_kit::component::theme::Theme, cx: &mut Context<V>) -> impl IntoElement {
+fn maximize<V: HasSplit>(
+    id: PaneId,
+    title: &'static str,
+    on: bool,
+    theme: &gpui_kit::component::theme::Theme,
+    cx: &mut Context<V>,
+) -> impl IntoElement {
     div()
         .id(SharedString::from(format!("max-{id:?}")))
-        .tooltip(crate::ui::tip(if on { "Bring the other panels back".to_string() } else { format!("Fill the window with {title}") }))
+        .tooltip(crate::ui::tip(if on {
+            "Bring the other panels back".to_string()
+        } else {
+            format!("Fill the window with {title}")
+        }))
         .absolute()
         .bottom_2()
         .right(px(18.))
@@ -263,7 +314,11 @@ fn maximize<V: HasSplit>(id: PaneId, title: &'static str, on: bool, theme: &gpui
         .border_1()
         .border_color(theme.border)
         .bg(theme.background.opacity(0.85))
-        .text_color(if on { theme.primary } else { theme.muted_foreground })
+        .text_color(if on {
+            theme.primary
+        } else {
+            theme.muted_foreground
+        })
         .cursor_pointer()
         .occlude()
         .hover(|s| s.bg(theme.secondary).text_color(theme.primary))
@@ -275,11 +330,23 @@ fn maximize<V: HasSplit>(id: PaneId, title: &'static str, on: bool, theme: &gpui
             }
             cx.notify();
         }))
-        .child(Icon::new(if on { IconName::Minimize2 } else { IconName::Maximize2 }).xsmall())
+        .child(
+            Icon::new(if on {
+                IconName::Minimize2
+            } else {
+                IconName::Maximize2
+            })
+            .xsmall(),
+        )
 }
 
 /// A collapsed pane: its name down a narrow strip; a click opens it.
-fn strip<V: HasSplit>(id: PaneId, title: &'static str, theme: &gpui_kit::component::theme::Theme, cx: &mut Context<V>) -> impl IntoElement {
+fn strip<V: HasSplit>(
+    id: PaneId,
+    title: &'static str,
+    theme: &gpui_kit::component::theme::Theme,
+    cx: &mut Context<V>,
+) -> impl IntoElement {
     div()
         .id(SharedString::from(format!("strip-{id:?}")))
         .tooltip(crate::ui::tip(format!("Open {title}")))

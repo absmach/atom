@@ -55,8 +55,19 @@ pub fn trace(t: &Trace, cx: &App) -> AnyElement {
                 .flex()
                 .gap_2()
                 .pl(px(depth as f32 * 16.))
-                .child(div().w(px(12.)).text_color(if t.value { theme.success } else { theme.danger }).child(if t.value { "✓" } else { "✗" }))
-                .child(div().flex_1().min_w_0().when(!t.value, |d| d.text_color(theme.muted_foreground)).child(t.label.clone()))
+                .child(
+                    div()
+                        .w(px(12.))
+                        .text_color(if t.value { theme.success } else { theme.danger })
+                        .child(if t.value { "✓" } else { "✗" }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!t.value, |d| d.text_color(theme.muted_foreground))
+                        .child(t.label.clone()),
+                )
                 .into_any_element(),
         );
         for c in &t.children {
@@ -66,7 +77,13 @@ pub fn trace(t: &Trace, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mut out = Vec::new();
     rows(t, 0, theme, &mut out);
-    div().flex().flex_col().gap_0p5().text_sm().children(out).into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .text_sm()
+        .children(out)
+        .into_any_element()
 }
 
 /// The records of a world, one block per model; values that differ from
@@ -80,27 +97,38 @@ pub fn world(w: &World, before: Option<&World>, cx: &App) -> AnyElement {
         .gap_2()
         .font_family(mono)
         .text_xs()
-        .children(w.records.iter().flat_map(|(model, recs)| {
-            recs.iter().map(move |(id, rec)| (model, id, rec))
-        }).map(|(model, id, rec)| {
-            let old = before.and_then(|b| b.records.get(model)?.get(id));
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_x_3()
-                .child(div().font_weight(FontWeight::BOLD).child(format!("{model}#{id}")))
-                .children(rec.iter().map(|(k, v)| {
-                    let changed = old.is_some_and(|o| o.get(k) != Some(v));
+        .children(
+            w.records
+                .iter()
+                .flat_map(|(model, recs)| recs.iter().map(move |(id, rec)| (model, id, rec)))
+                .map(|(model, id, rec)| {
+                    let old = before.and_then(|b| b.records.get(model)?.get(id));
                     div()
-                        .when(changed, |d| d.text_color(theme.warning))
-                        .child(format!("{k}={}", val(v)))
-                }))
-        }))
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_3()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .child(format!("{model}#{id}")),
+                        )
+                        .children(rec.iter().map(|(k, v)| {
+                            let changed = old.is_some_and(|o| o.get(k) != Some(v));
+                            div()
+                                .when(changed, |d| d.text_color(theme.warning))
+                                .child(format!("{k}={}", val(v)))
+                        }))
+                }),
+        )
         .into_any_element()
 }
 
 pub fn heading(s: impl Into<SharedString>) -> Div {
-    div().mt_3().mb_1().font_weight(FontWeight::BOLD).child(s.into())
+    div()
+        .mt_3()
+        .mb_1()
+        .font_weight(FontWeight::BOLD)
+        .child(s.into())
 }
 
 /// SQL as it reads best: coloured (keywords, strings, parameters, comments)
@@ -109,7 +137,11 @@ pub fn heading(s: impl Into<SharedString>) -> Div {
 pub fn sql(text: &str, query: bool, cx: &App) -> Div {
     use proton_core::sql::{self, SqlToken};
     let theme = cx.theme();
-    let text = if query { sql::pretty(text) } else { text.to_string() };
+    let text = if query {
+        sql::pretty(text)
+    } else {
+        text.to_string()
+    };
     let styles: Vec<_> = sql::highlight(&text)
         .into_iter()
         .map(|(range, token)| {
@@ -120,7 +152,14 @@ pub fn sql(text: &str, query: bool, cx: &App) -> Div {
                 SqlToken::Comment => theme.muted_foreground,
             };
             let bold = (token == SqlToken::Keyword).then_some(FontWeight::SEMIBOLD);
-            (range, HighlightStyle { color: Some(color), font_weight: bold, ..Default::default() })
+            (
+                range,
+                HighlightStyle {
+                    color: Some(color),
+                    font_weight: bold,
+                    ..Default::default()
+                },
+            )
         })
         .collect();
     div()

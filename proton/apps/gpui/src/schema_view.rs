@@ -38,7 +38,11 @@ pub struct SchemaView {
 
 /// Run `ddl` and each file in turn in a fresh scratch database, reading the
 /// shape after each.
-fn replay(d: Dialect, ddl: &str, files: &[(String, String)]) -> (Result<Shape, String>, Vec<(String, Result<Shape, String>)>) {
+fn replay(
+    d: Dialect,
+    ddl: &str,
+    files: &[(String, String)],
+) -> (Result<Shape, String>, Vec<(String, Result<Shape, String>)>) {
     let scratch = || match d {
         Dialect::Sqlite => db::memory(),
         Dialect::Postgres => db::scratch_pg(),
@@ -51,7 +55,11 @@ fn replay(d: Dialect, ddl: &str, files: &[(String, String)]) -> (Result<Shape, S
     });
     let mut steps = Vec::new();
     match scratch() {
-        Err(e) => steps.extend(files.iter().map(|(n, _)| (n.clone(), Err(err(anyhow::anyhow!("{e:#}")))))),
+        Err(e) => steps.extend(
+            files
+                .iter()
+                .map(|(n, _)| (n.clone(), Err(err(anyhow::anyhow!("{e:#}"))))),
+        ),
         Ok(mut c) => {
             for (name, text) in files {
                 let r = c.batch(text).and_then(|_| c.shape()).map_err(err);
@@ -134,8 +142,15 @@ impl SchemaView {
 
     /// Table and column names of the selected version, for completion.
     pub fn names(&self) -> Vec<String> {
-        let Some(Ok(shape)) = self.versions.get(self.selected).map(|v| &v.shape) else { return Vec::new() };
-        let mut out: Vec<String> = shape.iter().flat_map(|t| std::iter::once(t.name.clone()).chain(t.columns.iter().map(|c| c.name.clone()))).collect();
+        let Some(Ok(shape)) = self.versions.get(self.selected).map(|v| &v.shape) else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = shape
+            .iter()
+            .flat_map(|t| {
+                std::iter::once(t.name.clone()).chain(t.columns.iter().map(|c| c.name.clone()))
+            })
+            .collect();
         out.sort();
         out.dedup();
         out
@@ -143,7 +158,9 @@ impl SchemaView {
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
-        let Some(schema) = ws.project.as_ref().and_then(|p| p.schema.as_ref()) else { return };
+        let Some(schema) = ws.project.as_ref().and_then(|p| p.schema.as_ref()) else {
+            return;
+        };
         let d = self.dialect;
         let ddl = sql::ddl(schema, d);
         let files = db::sql_files(&ws.dir.join("migrations").join(db::dialect_dir(d)));
@@ -166,12 +183,24 @@ impl SchemaView {
             let (cedar, steps, live) = job.await;
             let _ = this.update(cx, |v, cx| {
                 let last = (!steps.is_empty()).then(|| steps.len());
-                let mut versions = vec![Version { label: "Generated from Cedar".into(), shape: cedar, base: last }];
+                let mut versions = vec![Version {
+                    label: "Generated from Cedar".into(),
+                    shape: cedar,
+                    base: last,
+                }];
                 for (i, (name, shape)) in steps.into_iter().enumerate() {
-                    versions.push(Version { label: name, shape, base: (i > 0).then_some(i) });
+                    versions.push(Version {
+                        label: name,
+                        shape,
+                        base: (i > 0).then_some(i),
+                    });
                 }
                 if let Some((name, shape)) = live {
-                    versions.push(Version { label: format!("Database: {name}"), shape, base: last });
+                    versions.push(Version {
+                        label: format!("Database: {name}"),
+                        shape,
+                        base: last,
+                    });
                 }
                 // Keep the selection on the same step when it still exists.
                 v.selected = v.selected.min(versions.len().saturating_sub(1));
@@ -203,42 +232,70 @@ impl Render for SchemaView {
             Mark::Changed => theme.warning,
             Mark::Removed => theme.danger,
         };
-        let versions = div().flex().flex_col().children(self.versions.iter().enumerate().map(|(i, v)| {
-            let on = i == self.selected;
-            div()
-                .id(("version", i))
-                .tooltip(crate::ui::tip("Show the tables at this step"))
-                .flex()
-                .gap_2()
-                .px_2()
-                .py_0p5()
-                .rounded_sm()
-                .cursor_pointer()
-                .text_sm()
-                .when(on, |d| d.bg(theme.secondary))
-                .hover(|s| s.bg(theme.secondary.opacity(0.6)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected = i;
-                    cx.notify();
-                }))
-                .child(div().text_color(theme.primary).child(if on { "●" } else { "○" }))
-                .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().when(v.shape.is_err(), |d| d.text_color(theme.danger)).child(v.label.clone()))
-        }));
+        let versions = div()
+            .flex()
+            .flex_col()
+            .children(self.versions.iter().enumerate().map(|(i, v)| {
+                let on = i == self.selected;
+                div()
+                    .id(("version", i))
+                    .tooltip(crate::ui::tip("Show the tables at this step"))
+                    .flex()
+                    .gap_2()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_sm()
+                    .when(on, |d| d.bg(theme.secondary))
+                    .hover(|s| s.bg(theme.secondary.opacity(0.6)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = i;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .text_color(theme.primary)
+                            .child(if on { "●" } else { "○" }),
+                    )
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .when(v.shape.is_err(), |d| d.text_color(theme.danger))
+                            .child(v.label.clone()),
+                    )
+            }));
         let mut tables = div().flex().flex_col().gap_0p5();
         if let Some(v) = self.versions.get(self.selected) {
-            let base = v.base.and_then(|b| self.versions.get(b)).and_then(|b| b.shape.as_ref().ok());
+            let base = v
+                .base
+                .and_then(|b| self.versions.get(b))
+                .and_then(|b| b.shape.as_ref().ok());
             match &v.shape {
-                Err(e) => tables = tables.child(div().p_2().text_xs().text_color(theme.danger).child(e.clone())),
+                Err(e) => {
+                    tables = tables.child(
+                        div()
+                            .p_2()
+                            .text_xs()
+                            .text_color(theme.danger)
+                            .child(e.clone()),
+                    )
+                }
                 Ok(shape) => {
                     for t in shape {
                         let mark = Self::table_mark(t, base);
-                        let open = self.open.contains(&t.name) || mark != Mark::Same && !self.open.contains(&format!("-{}", t.name));
+                        let open = self.open.contains(&t.name)
+                            || mark != Mark::Same && !self.open.contains(&format!("-{}", t.name));
                         let name = t.name.clone();
                         let bt = base.and_then(|b| b.iter().find(|x| x.name == t.name));
                         tables = tables.child(
                             div()
                                 .id(SharedString::from(format!("t-{}", t.name)))
-                                .tooltip(crate::ui::tip("Show or hide its columns, keys and indexes"))
+                                .tooltip(crate::ui::tip(
+                                    "Show or hide its columns, keys and indexes",
+                                ))
                                 .flex()
                                 .gap_1()
                                 .px_2()
@@ -266,37 +323,78 @@ impl Render for SchemaView {
                         if !open {
                             continue;
                         }
-                        let col_mark = |c: &db::Column| match bt.map(|b| b.columns.iter().find(|x| x.name == c.name)) {
+                        let col_mark = |c: &db::Column| match bt
+                            .map(|b| b.columns.iter().find(|x| x.name == c.name))
+                        {
                             None => Mark::Same,
                             Some(None) => Mark::Added,
                             Some(Some(x)) if x == c => Mark::Same,
                             Some(Some(_)) => Mark::Changed,
                         };
                         let row = |text: String, m: Mark| {
-                            div().pl_6().pr_2().font_family(mono.clone()).text_xs().text_color(color(m)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(text)
+                            div()
+                                .pl_6()
+                                .pr_2()
+                                .font_family(mono.clone())
+                                .text_xs()
+                                .text_color(color(m))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(text)
                         };
                         for c in &t.columns {
-                            let mut text = format!("{} {}{}", c.name, c.ty, if c.nullable { " null" } else { "" });
+                            let mut text = format!(
+                                "{} {}{}",
+                                c.name,
+                                c.ty,
+                                if c.nullable { " null" } else { "" }
+                            );
                             if let Some(d) = &c.default {
                                 text.push_str(&format!(" = {d}"));
                             }
                             tables = tables.child(row(text, col_mark(c)));
                         }
-                        for c in bt.into_iter().flat_map(|b| &b.columns).filter(|c| !t.columns.iter().any(|x| x.name == c.name)) {
+                        for c in bt
+                            .into_iter()
+                            .flat_map(|b| &b.columns)
+                            .filter(|c| !t.columns.iter().any(|x| x.name == c.name))
+                        {
                             tables = tables.child(row(format!("− {}", c.name), Mark::Removed));
                         }
-                        let listed = |items: &Vec<String>, old: Option<&Vec<String>>, prefix: &str| {
-                            items.iter().map(|k| {
-                                let m = if old.is_some_and(|o| !o.contains(k)) { Mark::Added } else { Mark::Same };
-                                (format!("{prefix}{k}"), m)
-                            }).collect::<Vec<_>>()
-                        };
-                        for (text, m) in listed(&t.keys, bt.map(|b| &b.keys), "key ").into_iter().chain(listed(&t.indexes, bt.map(|b| &b.indexes), "index ")) {
+                        let listed =
+                            |items: &Vec<String>, old: Option<&Vec<String>>, prefix: &str| {
+                                items
+                                    .iter()
+                                    .map(|k| {
+                                        let m = if old.is_some_and(|o| !o.contains(k)) {
+                                            Mark::Added
+                                        } else {
+                                            Mark::Same
+                                        };
+                                        (format!("{prefix}{k}"), m)
+                                    })
+                                    .collect::<Vec<_>>()
+                            };
+                        for (text, m) in listed(&t.keys, bt.map(|b| &b.keys), "key ")
+                            .into_iter()
+                            .chain(listed(&t.indexes, bt.map(|b| &b.indexes), "index "))
+                        {
                             tables = tables.child(row(text, m));
                         }
                     }
-                    for t in base.into_iter().flatten().filter(|b| !shape.iter().any(|t| t.name == b.name)) {
-                        tables = tables.child(div().px_2().text_sm().text_color(theme.danger).child(format!("− {}", t.name)));
+                    for t in base
+                        .into_iter()
+                        .flatten()
+                        .filter(|b| !shape.iter().any(|t| t.name == b.name))
+                    {
+                        tables = tables.child(
+                            div()
+                                .px_2()
+                                .text_sm()
+                                .text_color(theme.danger)
+                                .child(format!("− {}", t.name)),
+                        );
                     }
                 }
             }
@@ -331,18 +429,43 @@ mod tests {
         let ddl = sql::ddl(&schema, d);
         let files = vec![
             ("0001_init.sql".to_string(), ddl.clone()),
-            ("0002_notes.sql".to_string(), "ALTER TABLE task ADD COLUMN notes TEXT;".to_string()),
-            ("0003_bad.sql".to_string(), "ALTER TABLE nowhere ADD COLUMN x TEXT;".to_string()),
+            (
+                "0002_notes.sql".to_string(),
+                "ALTER TABLE task ADD COLUMN notes TEXT;".to_string(),
+            ),
+            (
+                "0003_bad.sql".to_string(),
+                "ALTER TABLE nowhere ADD COLUMN x TEXT;".to_string(),
+            ),
         ];
         let (cedar, steps) = replay(d, &ddl, &files);
         let cedar = cedar.unwrap();
         assert!(cedar.iter().any(|t| t.name == "project_member"));
         assert_eq!(steps.len(), 3);
-        let task = |i: usize| steps[i].1.as_ref().unwrap().iter().find(|t| t.name == "task").unwrap().clone();
+        let task = |i: usize| {
+            steps[i]
+                .1
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|t| t.name == "task")
+                .unwrap()
+                .clone()
+        };
         assert!(!task(0).columns.iter().any(|c| c.name == "notes"));
-        assert!(task(1).columns.iter().any(|c| c.name == "notes" && c.nullable));
-        assert_eq!(cedar.iter().find(|t| t.name == "task"), Some(&task(0)), "init is the generated tables");
-        assert!(steps[2].1.is_err(), "a failing migration stops the replay with its error");
+        assert!(task(1)
+            .columns
+            .iter()
+            .any(|c| c.name == "notes" && c.nullable));
+        assert_eq!(
+            cedar.iter().find(|t| t.name == "task"),
+            Some(&task(0)),
+            "init is the generated tables"
+        );
+        assert!(
+            steps[2].1.is_err(),
+            "a failing migration stops the replay with its error"
+        );
     }
 
     #[test]

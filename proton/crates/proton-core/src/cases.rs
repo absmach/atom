@@ -106,7 +106,11 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
                 }
                 // A missing value is filled in for the tables, except a
                 // reference: no placeholder points at a real record.
-                for f in m.fields.values().filter(|f| !f.optional && !f.implicit && !rec.contains_key(&f.name)) {
+                for f in m
+                    .fields
+                    .values()
+                    .filter(|f| !f.optional && !f.implicit && !rec.contains_key(&f.name))
+                {
                     if matches!(f.ty, FieldType::Ref { .. } | FieldType::PrincipalRef) {
                         diags.push(
                             Diagnostic::new("P0407", format!("{model}#{id} leaves out `{}`, a required reference", f.name))
@@ -123,21 +127,35 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
     // Grants: `[[grant]] grant = "viewer", principal = "human:7",
     // resource = "Rack:3"`, optionally `expires = <seconds>`; `role = <id>`
     // in place of `grant` gives every template of a GrantRole fixture.
-    for (i, g) in t.get("grant").and_then(Value::as_array).into_iter().flatten().enumerate() {
+    for (i, g) in t
+        .get("grant")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
         let path = format!("grant[{i}]");
         let get = |k: &str| g.get(k).and_then(Value::as_str);
         let record = |r: &str| {
             let (model, id) = r.split_once(':')?;
             schema.models.contains_key(model).then_some(())?;
-            Some(Ent { model: model.to_string(), id: id.parse().ok()? })
+            Some(Ent {
+                model: model.to_string(),
+                id: id.parse().ok()?,
+            })
         };
         let resource = get("resource").and_then(record);
         // A caller ("user:7"), or a group callers are in ("Team:5").
-        let groups = schema.models.get(crate::schema::GRANT).and_then(|m| m.fields.get("group_type")).map(|f| &f.ty);
+        let groups = schema
+            .models
+            .get(crate::schema::GRANT)
+            .and_then(|m| m.fields.get("group_type"))
+            .map(|f| &f.ty);
         let principal = get("principal").and_then(|p| {
             parse_principal(schema, p).or_else(|| {
                 let e = record(p)?;
-                matches!(groups, Some(FieldType::Enum { values, .. }) if values.contains(&e.model)).then_some(e)
+                matches!(groups, Some(FieldType::Enum { values, .. }) if values.contains(&e.model))
+                    .then_some(e)
             })
         });
         let role = g.get("role").and_then(Value::as_integer);
@@ -173,7 +191,11 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
                 .and_then(|m| schema.models.get(m))
                 .is_some_and(|m| m.actions.iter().any(|x| x == *a))
         });
-        let action = if custom.is_some() { Some(Action::Read) } else { named.and_then(Action::parse) };
+        let action = if custom.is_some() {
+            Some(Action::Read)
+        } else {
+            named.and_then(Action::parse)
+        };
         let (Some(caller), Some(model), Some(id), Some(action), Some(expect)) = (
             get("caller").and_then(Value::as_str),
             get("model").and_then(Value::as_str),
@@ -208,11 +230,20 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
             why: get("why").and_then(Value::as_str).map(str::to_string),
             platform_roles: get("platform_roles")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
                 .unwrap_or_default(),
             context: get("context")
                 .and_then(Value::as_table)
-                .map(|t| t.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+                .map(|t| {
+                    t.iter()
+                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                        .collect()
+                })
                 .unwrap_or_default(),
         });
     }
@@ -447,8 +478,14 @@ mod tests {
             why = "the grant on the whole shop has expired"
         "#;
         let c = compile(&[
-            Source { name: "schema/app.cedarschema".into(), text: schema.into() },
-            Source { name: "schema/access.cedar".into(), text: policies.into() },
+            Source {
+                name: "schema/app.cedarschema".into(),
+                text: schema.into(),
+            },
+            Source {
+                name: "schema/access.cedar".into(),
+                text: policies.into(),
+            },
         ]);
         let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
         let suite = parse(&s, "access.tests.toml", tests).unwrap_or_else(|d| panic!("{d:?}"));
@@ -476,6 +513,10 @@ mod tests {
                 text: "permit (principal in ?principal, action == Action::\"read\", resource is Rack in ?resource);".into(),
             },
         ]);
-        assert!(c.diagnostics.iter().any(|d| d.code == "P0217"), "{:?}", c.diagnostics);
+        assert!(
+            c.diagnostics.iter().any(|d| d.code == "P0217"),
+            "{:?}",
+            c.diagnostics
+        );
     }
 }

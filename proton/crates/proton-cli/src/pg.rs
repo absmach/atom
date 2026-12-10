@@ -9,11 +9,11 @@
 
 use crate::sandbox::{inserts, map_params, probes, SqlCase, V};
 use anyhow::{bail, Context, Result};
+use postgres::types::ToSql;
+use postgres::{Client, NoTls};
 use proton_core::cases::Suite;
 use proton_core::sql::{ident, Dialect};
 use proton_core::Schema;
-use postgres::types::ToSql;
-use postgres::{Client, NoTls};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -101,7 +101,10 @@ pub struct PgSandbox {
 
 /// The UUID an integer fixture id stands for, on a runtime with UUID ids.
 fn uuid_of(n: i64) -> String {
-    format!("00000000-0000-4000-8000-{:012x}", (n as u64) & 0xffff_ffff_ffff)
+    format!(
+        "00000000-0000-4000-8000-{:012x}",
+        (n as u64) & 0xffff_ffff_ffff
+    )
 }
 
 impl PgSandbox {
@@ -123,7 +126,9 @@ impl PgSandbox {
             arrays: Default::default(),
         };
         sb.client.batch_execute(ddl).context("creating tables")?;
-        let columns = |c: &mut Client, ty: &str| -> Result<std::collections::HashSet<(String, String)>> {
+        let columns = |c: &mut Client,
+                       ty: &str|
+         -> Result<std::collections::HashSet<(String, String)>> {
             Ok(c.query(
                 "SELECT table_name::text, column_name::text FROM information_schema.columns WHERE table_schema = current_schema() AND data_type = $1",
                 &[&ty],
@@ -149,7 +154,8 @@ impl PgSandbox {
                         V::Int(n) if self.uuids.contains(&col) => format!("'{}'", uuid_of(*n)),
                         V::Text(t) if self.arrays.contains(&col) => {
                             let items: Vec<String> = serde_json::from_str(t).unwrap_or_default();
-                            let items: Vec<String> = items.iter().map(|i| lit(&V::Text(i.clone()))).collect();
+                            let items: Vec<String> =
+                                items.iter().map(|i| lit(&V::Text(i.clone()))).collect();
                             format!("ARRAY[{}]::text[]", items.join(", "))
                         }
                         v => lit(v),
@@ -178,7 +184,8 @@ impl PgSandbox {
             let mut args: Vec<Box<dyn ToSql + Sync>> = Vec::new();
             let mut casts: Vec<(String, String)> = Vec::new();
             for (i, (name, v)) in p.params.iter().enumerate() {
-                let ids = !self.uuids.is_empty() && matches!(name.as_str(), "id" | "caller" | "tenant");
+                let ids =
+                    !self.uuids.is_empty() && matches!(name.as_str(), "id" | "caller" | "tenant");
                 let (ty, arg): (&str, Box<dyn ToSql + Sync>) = match v {
                     V::Int(n) if ids => ("text::uuid", Box::new(uuid_of(*n))),
                     V::Null if ids => ("text::uuid", Box::new(None::<String>)),
@@ -219,7 +226,10 @@ impl PgSandbox {
 /// foreign key refuses still got past the policy, so it counts as reached.
 fn rows_reached(tx: &mut postgres::Transaction, q: &str) -> Result<u64> {
     if q.starts_with("SELECT") {
-        return Ok(tx.query_one(q, &[]).with_context(|| format!("running\n{q}"))?.get::<_, i64>(0) as u64);
+        return Ok(tx
+            .query_one(q, &[])
+            .with_context(|| format!("running\n{q}"))?
+            .get::<_, i64>(0) as u64);
     }
     // In a savepoint, so a refused write leaves the transaction usable.
     let mut sp = tx.transaction()?;
@@ -261,17 +271,36 @@ impl PgSandbox {
         for (i, (c, ev)) in suite.cases.iter().zip(&evals).enumerate() {
             let m = &schema.models[&c.model];
             let t = ident(&m.table);
-            let Some(req) = proton_core::cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now) else {
+            let Some(req) =
+                proton_core::cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now)
+            else {
                 continue;
             };
-            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
+            let kind = schema
+                .models
+                .get(&req.caller.model)
+                .and_then(|m| m.principal.as_ref())
+                .map_or("user", |k| k.as_str());
             let query = match (&c.field, c.action) {
-                (None, Action::Read) => Some(format!("SELECT count(*) FROM {t} WHERE id = {}", c.id)),
-                (None, Action::Update) => Some(format!("UPDATE {t} SET id = id WHERE id = {}", c.id)),
+                (None, Action::Read) => {
+                    Some(format!("SELECT count(*) FROM {t} WHERE id = {}", c.id))
+                }
+                (None, Action::Update) => {
+                    Some(format!("UPDATE {t} SET id = id WHERE id = {}", c.id))
+                }
                 (None, Action::Delete) => Some(format!("DELETE FROM {t} WHERE id = {}", c.id)),
-                (Some(f), Action::Read) if !matches!(m.fields.get(f).map(|f| &f.ty), Some(FieldType::Many { .. }) | None) => {
+                (Some(f), Action::Read)
+                    if !matches!(
+                        m.fields.get(f).map(|f| &f.ty),
+                        Some(FieldType::Many { .. }) | None
+                    ) =>
+                {
                     let col = &m.fields[f].column;
-                    let member = if m.scope == proton_core::schema::Scope::Global { "" } else { "proton_member() AND " };
+                    let member = if m.scope == proton_core::schema::Scope::Global {
+                        ""
+                    } else {
+                        "proton_member() AND "
+                    };
                     Some(format!(
                         "SELECT count(*) FROM {t} v WHERE v.id = {} AND {member}proton_{}_read_{col}(v)",
                         c.id, m.table
@@ -296,7 +325,11 @@ impl PgSandbox {
                     Some(n > 0)
                 }
             };
-            out.push(RlsCase { index: i, rls_allowed, eval_allowed: ev.decision.allowed });
+            out.push(RlsCase {
+                index: i,
+                rls_allowed,
+                eval_allowed: ev.decision.allowed,
+            });
         }
         Ok(out)
     }
@@ -307,14 +340,26 @@ impl PgSandbox {
     /// disagree.
     pub fn rls_sweep(&mut self, schema: &Schema, suite: &Suite) -> Result<(usize, Vec<String>)> {
         use proton_core::policy::Action;
-        let mut who: Vec<(String, Option<i64>)> = suite.cases.iter().map(|c| (c.caller.clone(), c.tenant)).collect();
+        let mut who: Vec<(String, Option<i64>)> = suite
+            .cases
+            .iter()
+            .map(|c| (c.caller.clone(), c.tenant))
+            .collect();
         who.sort();
         who.dedup();
         let (mut ran, mut wrong) = (0, Vec::new());
         for (caller, tenant) in who {
-            let Some(req) = proton_core::cases::request(schema, &suite.world, &caller, tenant, suite.now) else { continue };
+            let Some(req) =
+                proton_core::cases::request(schema, &suite.world, &caller, tenant, suite.now)
+            else {
+                continue;
+            };
             let ev = proton_core::eval::Evaluator::new(schema, &suite.world, &req);
-            let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
+            let kind = schema
+                .models
+                .get(&req.caller.model)
+                .and_then(|m| m.principal.as_ref())
+                .map_or("user", |k| k.as_str());
             for (model, recs) in &suite.world.records {
                 let t = ident(&schema.models[model].table);
                 for id in recs.keys() {
@@ -363,22 +408,44 @@ impl PgSandbox {
         if script.is_empty() {
             return Ok((0, Vec::new()));
         }
-        self.client.batch_execute(&script).context("building the access tables")?;
-        let mut who: Vec<(String, Option<i64>)> = suite.cases.iter().map(|c| (c.caller.clone(), c.tenant)).collect();
+        self.client
+            .batch_execute(&script)
+            .context("building the access tables")?;
+        let mut who: Vec<(String, Option<i64>)> = suite
+            .cases
+            .iter()
+            .map(|c| (c.caller.clone(), c.tenant))
+            .collect();
         who.sort();
         who.dedup();
         let (mut ran, mut wrong) = (0, Vec::new());
         for m in schema.models.values().filter(|m| m.materialize) {
-            let proton_core::schema::Scope::Tenant { field } = &m.scope else { continue };
+            let proton_core::schema::Scope::Tenant { field } = &m.scope else {
+                continue;
+            };
             for (caller, tenant) in &who {
-                let Some(req) = proton_core::cases::request(schema, &suite.world, caller, *tenant, suite.now) else { continue };
+                let Some(req) =
+                    proton_core::cases::request(schema, &suite.world, caller, *tenant, suite.now)
+                else {
+                    continue;
+                };
                 if !req.member {
                     continue;
                 }
                 let ev = proton_core::eval::Evaluator::new(schema, &suite.world, &req);
-                let kind = schema.models.get(&req.caller.model).and_then(|m| m.principal.as_ref()).map_or("user", |k| k.as_str());
-                let mut expected: Vec<i64> = suite.world.records.get(&m.name).into_iter().flat_map(|r| r.keys().copied())
-                    .filter(|id| ev.decide(&m.name, Action::Read, *id).allowed).collect();
+                let kind = schema
+                    .models
+                    .get(&req.caller.model)
+                    .and_then(|m| m.principal.as_ref())
+                    .map_or("user", |k| k.as_str());
+                let mut expected: Vec<i64> = suite
+                    .world
+                    .records
+                    .get(&m.name)
+                    .into_iter()
+                    .flat_map(|r| r.keys().copied())
+                    .filter(|id| ev.decide(&m.name, Action::Read, *id).allowed)
+                    .collect();
                 expected.sort();
                 let q = format!(
                     "SELECT a.record_id FROM {} a JOIN {} t ON t.id = a.record_id WHERE a.principal_kind = '{kind}' AND a.principal_id = {} AND t.{} = {} ORDER BY 1",
@@ -388,7 +455,12 @@ impl PgSandbox {
                     ident(&m.fields[field].column),
                     tenant.unwrap_or(-1)
                 );
-                let got: Vec<i64> = self.client.query(&q, &[])?.iter().map(|r| r.get(0)).collect();
+                let got: Vec<i64> = self
+                    .client
+                    .query(&q, &[])?
+                    .iter()
+                    .map(|r| r.get(0))
+                    .collect();
                 ran += 1;
                 if got != expected {
                     wrong.push(format!("{} as {caller} in tenant {tenant:?}: access table {got:?}, evaluator {expected:?}", m.name));

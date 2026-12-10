@@ -168,7 +168,11 @@ mod runtime_tests {
 
     /// Loads a throwaway project made of the given files.
     fn project(files: &[(&str, &str)]) -> Project {
-        let dir = std::env::temp_dir().join(format!("proton-runtime-{}-{}", std::process::id(), files.len()));
+        let dir = std::env::temp_dir().join(format!(
+            "proton-runtime-{}-{}",
+            std::process::id(),
+            files.len()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("schema")).unwrap();
         for (name, text) in files {
@@ -181,16 +185,39 @@ mod runtime_tests {
 
     #[test]
     fn proton_toml_picks_the_runtime() {
-        let schema = ("schema/app.cedarschema", "@tenant entity Shop { name: String, admin: Role, member: Role };");
+        let schema = (
+            "schema/app.cedarschema",
+            "@tenant entity Shop { name: String, admin: Role, member: Role };",
+        );
         let atom = project(&[schema, ("proton.toml", "runtime = \"atom\"\n")]);
         assert_eq!(atom.runtime, Runtime::Atom);
-        let kinds: Vec<String> = atom.schema.unwrap().principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
-        assert_eq!(kinds, ["agent", "application", "device", "human", "service", "workload"], "Atom's callers");
+        let kinds: Vec<String> = atom
+            .schema
+            .unwrap()
+            .principal_kinds()
+            .iter()
+            .map(|k| k.as_str().to_string())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "agent",
+                "application",
+                "device",
+                "human",
+                "service",
+                "workload"
+            ],
+            "Atom's callers"
+        );
 
         let plain = project(&[schema]);
         assert_eq!(plain.runtime, Runtime::Proton);
 
         let bad = project(&[schema, ("proton.toml", "runtime = \"mars\"\n"), ("x", "")]);
-        assert_eq!(bad.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(), ["P0004"]);
+        assert_eq!(
+            bad.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+            ["P0004"]
+        );
     }
 }
