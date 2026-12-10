@@ -10,21 +10,14 @@ use crate::common;
 
 use atom::db::Database;
 use atom::{
-    authz::repo as authz_repo,
-    authz::resources as resource_repo,
     broker_auth::service::proto::{
         auth_service_client::AuthServiceClient, Action, AuthnReq, AuthzReq,
     },
-    config::{BrokerAuthConfig, BrokerTopicRef, Config, GrpcTlsConfig},
+    config::{BrokerAuthConfig, Config, GrpcTlsConfig},
     grpc,
     identity::{repo as identity_repo, service as identity_service},
     keys::{self, ActiveKeys},
-    models::{
-        entity::CreateEntity,
-        enums::{EntityKind, SubjectKind},
-        resource::CreateResource,
-        tenant::CreateTenant,
-    },
+    models::{entity::CreateEntity, enums::EntityKind, tenant::CreateTenant},
     state::AppState,
     tenants::repo as tenant_repo,
 };
@@ -47,7 +40,7 @@ fn slug(prefix: &str) -> String {
     format!("{prefix}-{}", &id[..12])
 }
 
-fn broker_config(template: &str, topic_ref: BrokerTopicRef) -> Config {
+fn broker_config(template: &str) -> Config {
     Config {
         broker_auth: BrokerAuthConfig {
             enabled: true,
@@ -55,7 +48,6 @@ fn broker_config(template: &str, topic_ref: BrokerTopicRef) -> Config {
                 template.to_string()
             ])
             .expect("template parses"),
-            topic_ref,
             ..BrokerAuthConfig::default()
         },
         ..Config::for_tests()
@@ -191,115 +183,6 @@ async fn make_device(pool: &Database, tenant_id: Option<Uuid>) -> (Uuid, String)
     (device.id, name)
 }
 
-/// A resource with an alias, standing in for an MQTT channel.
-async fn make_channel(pool: &Database, tenant_id: Option<Uuid>) -> (Uuid, String) {
-    // `publish` / `subscribe` applicability on `resource:channel` is
-    // product-specific and migration 007 strips the rows seeded by
-    // migration 001 — so the authz engine's capability lookup returns empty
-    // for `publish` / `subscribe` on a channel and every grant test in this
-    // file trips the "unknown action" deny path. Seeded inline (idempotent
-    // via ON CONFLICT) so the file stays product-agnostic without another
-    // shared fixture.
-    crate::common::db::query(
-        r#"INSERT INTO action_applicability (action_id, object_kind, object_type)
-           SELECT id, 'resource', 'resource:channel'
-             FROM actions WHERE name IN ('publish', 'subscribe')
-           ON CONFLICT DO NOTHING"#,
-        r#"INSERT INTO action_applicability (action_id, object_kind, object_type)
-           SELECT id, 'resource', 'resource:channel'
-             FROM actions WHERE name IN ('publish', 'subscribe')
-           ON CONFLICT DO NOTHING"#,
-    )
-    .execute(pool)
-    .await
-    .expect("seed publish/subscribe applicability on resource:channel");
-
-    let alias = slug("chan");
-    let resource = resource_repo::create_resource(
-        pool,
-        CreateResource {
-            id: None,
-            kind: "channel".to_string(),
-            profile_id: None,
-            profile_version_id: None,
-            name: Some(slug("channel")),
-            alias: Some(alias.clone()),
-            tenant_id,
-            owner_id: None,
-            attributes: json!({}),
-        },
-    )
-    .await
-    .expect("create resource");
-    (resource.id, alias)
-}
-
-/// Grant `action` on exactly one object, via a role assignment.
-async fn grant(
-    pool: &Database,
-    subject: Uuid,
-    tenant_id: Option<Uuid>,
-    object: Uuid,
-    action: &str,
-) {
-    let role = authz_repo::create_role(
-        pool,
-        atom::models::role::CreateRole {
-            name: slug("broker-role"),
-            tenant_id,
-            description: None,
-        },
-    )
-    .await
-    .expect("create role");
-
-    let action_id: Uuid = crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = $1",
-        r#"SELECT id FROM actions WHERE name = $1"#,
-    )
-    .bind(action)
-    .fetch_one(pool)
-    .await
-    .expect("seeded action");
-
-    let block: Uuid = crate::common::db::query_scalar(
-        "INSERT INTO permission_blocks (scope_mode, tenant_id, object_id, effect)
-         VALUES ('object', $1, $2, 'allow') RETURNING id",
-        r#"INSERT INTO permission_blocks (scope_mode, tenant_id, object_id, effect)
-         VALUES ('object', $1, $2, 'allow') RETURNING id"#,
-    )
-    .bind(tenant_id)
-    .bind(object)
-    .fetch_one(pool)
-    .await
-    .expect("permission block");
-
-    crate::common::db::query(
-        "INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)",
-        r#"INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)"#,
-    )
-    .bind(block)
-    .bind(action_id)
-    .execute(pool)
-    .await
-    .expect("block action");
-
-    authz_repo::replace_role_permission_block_links(pool, role.id, &[block])
-        .await
-        .expect("link block");
-    authz_repo::create_role_assignment(
-        pool,
-        atom::models::policy::CreateRoleAssignment {
-            tenant_id,
-            subject_kind: SubjectKind::Entity,
-            subject_id: subject,
-            role_id: role.id,
-        },
-    )
-    .await
-    .expect("assign role");
-}
-
 async fn serve(pool: &Database, mut cfg: Config) -> AuthServiceClient<Channel> {
     let (server_tls, client_tls) = if cfg.broker_auth.enabled {
         let (server_tls, client_tls) = configure_mtls(&mut cfg).await;
@@ -370,14 +253,12 @@ fn authz(external_id: &str, topic: &str, action: Action) -> Request<AuthzReq> {
 /// the authenticated subject.
 #[tokio::test]
 #[ignore]
-async fn device_authenticates_and_publishes_with_no_tenant_in_the_topic() {
+async fn device_authenticates_and_topics_need_an_app_model() {
     let pool = common::pool().await;
     let (tenant_id, _) = make_tenant(&pool).await;
     let (device_id, device_name) = make_device(&pool, Some(tenant_id)).await;
-    let (channel_id, channel_alias) = make_channel(&pool, Some(tenant_id)).await;
-    grant(&pool, device_id, Some(tenant_id), channel_id, "publish").await;
 
-    let mut client = serve(&pool, broker_config("{resource}/#", BrokerTopicRef::Alias)).await;
+    let mut client = serve(&pool, broker_config("{resource}/#")).await;
 
     let authenticated = client
         .authenticate(authn(&device_name, DEVICE_SECRET))
@@ -387,81 +268,19 @@ async fn device_authenticates_and_publishes_with_no_tenant_in_the_topic() {
     assert!(authenticated.authenticated);
     assert_eq!(authenticated.id, device_id.to_string());
 
-    let allowed = client
-        .authorize(authz(
-            &authenticated.id,
-            &format!("{channel_alias}/eu/temp"),
-            Action::Publish,
-        ))
+    // No app model addresses topics: the app's rules have nothing to decide
+    // on, and the topic is refused, as a verdict.
+    let refused = client
+        .authorize(authz(&authenticated.id, "channel/eu/temp", Action::Publish))
         .await
         .expect("authorize rpc")
         .into_inner();
+    assert!(!refused.authorized);
     assert!(
-        allowed.authorized,
-        "publish should be allowed: {}",
-        allowed.reason
+        refused.reason.contains("ATOM_BROKER_TOPIC_MODEL"),
+        "{}",
+        refused.reason
     );
-
-    // Only `publish` was granted.
-    let denied = client
-        .authorize(authz(&authenticated.id, &channel_alias, Action::Subscribe))
-        .await
-        .expect("authorize rpc")
-        .into_inner();
-    assert!(!denied.authorized);
-}
-
-/// A `{tenant}` segment scopes alias resolution, so a topic can address a
-/// channel without Atom consulting the subject's own tenant.
-#[tokio::test]
-#[ignore]
-async fn tenant_segment_scopes_alias_resolution() {
-    let pool = common::pool().await;
-    let (tenant_id, tenant_alias) = make_tenant(&pool).await;
-    let (device_id, _) = make_device(&pool, Some(tenant_id)).await;
-    let (channel_id, channel_alias) = make_channel(&pool, Some(tenant_id)).await;
-    grant(&pool, device_id, Some(tenant_id), channel_id, "publish").await;
-
-    let mut client = serve(
-        &pool,
-        broker_config("m/{tenant}/c/{resource}/#", BrokerTopicRef::Alias),
-    )
-    .await;
-
-    let allowed = client
-        .authorize(authz(
-            &device_id.to_string(),
-            &format!("m/{tenant_alias}/c/{channel_alias}/eu"),
-            Action::Publish,
-        ))
-        .await
-        .expect("authorize rpc")
-        .into_inner();
-    assert!(allowed.authorized, "{}", allowed.reason);
-}
-
-/// UUID topics skip alias resolution entirely.
-#[tokio::test]
-#[ignore]
-async fn uuid_topic_ref_addresses_the_object_directly() {
-    let pool = common::pool().await;
-    let (tenant_id, _) = make_tenant(&pool).await;
-    let (device_id, _) = make_device(&pool, Some(tenant_id)).await;
-    let (channel_id, _) = make_channel(&pool, Some(tenant_id)).await;
-    grant(&pool, device_id, Some(tenant_id), channel_id, "subscribe").await;
-
-    let mut client = serve(&pool, broker_config("{resource}/#", BrokerTopicRef::Uuid)).await;
-
-    let allowed = client
-        .authorize(authz(
-            &device_id.to_string(),
-            &format!("{channel_id}/eu/temp"),
-            Action::Subscribe,
-        ))
-        .await
-        .expect("authorize rpc")
-        .into_inner();
-    assert!(allowed.authorized, "{}", allowed.reason);
 }
 
 /// Every rejection must arrive as a successful RPC carrying a false verdict.
@@ -473,10 +292,8 @@ async fn every_rejection_is_a_verdict_not_an_rpc_error() {
     let pool = common::pool().await;
     let (tenant_id, _) = make_tenant(&pool).await;
     let (device_id, device_name) = make_device(&pool, Some(tenant_id)).await;
-    let (channel_id, channel_alias) = make_channel(&pool, Some(tenant_id)).await;
-    grant(&pool, device_id, Some(tenant_id), channel_id, "publish").await;
 
-    let mut client = serve(&pool, broker_config("{resource}/#", BrokerTopicRef::Alias)).await;
+    let mut client = serve(&pool, broker_config("{resource}/#")).await;
 
     let wrong_password = client
         .authenticate(authn(&device_name, "not-the-secret"))
@@ -501,7 +318,10 @@ async fn every_rejection_is_a_verdict_not_an_rpc_error() {
     assert!(!empty.authenticated);
 
     for (topic, why) in [
-        (format!("{channel_alias}/x"), "granted, for contrast"),
+        (
+            format!("{}/x", slug("channel")),
+            "no app model addresses it",
+        ),
         (slug("nosuchchannel"), "unknown object"),
         ("+/temp".to_string(), "wildcard on the object segment"),
         ("#".to_string(), "wildcard spanning everything"),
@@ -511,16 +331,12 @@ async fn every_rejection_is_a_verdict_not_an_rpc_error() {
             .await
             .unwrap_or_else(|err| panic!("{why} must not be an rpc error: {err}"))
             .into_inner();
-        if why == "granted, for contrast" {
-            assert!(response.authorized, "{why}: {}", response.reason);
-        } else {
-            assert!(!response.authorized, "{why} should be denied");
-        }
+        assert!(!response.authorized, "{why} should be denied");
     }
 
     // A client the broker never authenticated arrives with a protocol-level id.
     let unauthenticated = client
-        .authorize(authz("mqtt-client-7", &channel_alias, Action::Publish))
+        .authorize(authz("mqtt-client-7", "channel/x", Action::Publish))
         .await
         .expect("non-UUID subject must not be an rpc error")
         .into_inner();
@@ -530,7 +346,7 @@ async fn every_rejection_is_a_verdict_not_an_rpc_error() {
     let no_action = client
         .authorize(authz(
             &device_id.to_string(),
-            &channel_alias,
+            "channel/x",
             Action::Unspecified,
         ))
         .await
@@ -549,9 +365,8 @@ async fn the_allow_list_admits_operational_topics_and_nothing_wider() {
     let pool = common::pool().await;
     let (tenant_id, _) = make_tenant(&pool).await;
     let (device_id, _) = make_device(&pool, Some(tenant_id)).await;
-    let (_, channel_alias) = make_channel(&pool, Some(tenant_id)).await;
 
-    let mut cfg = broker_config("{resource}/#", BrokerTopicRef::Alias);
+    let mut cfg = broker_config("{resource}/#");
     cfg.broker_auth.topic_allow =
         atom::broker_auth::TopicAllowList::parse_list(&["hc/+".to_string()])
             .expect("allow list parses");
@@ -564,14 +379,10 @@ async fn the_allow_list_admits_operational_topics_and_nothing_wider() {
         .into_inner();
     assert!(health.authorized, "health topic should be admitted");
 
-    // The device holds no grant on this channel; the allow list must not have
-    // turned into a general bypass.
+    // An ordinary topic; the allow list must not have turned into a general
+    // bypass.
     let ungranted = client
-        .authorize(authz(
-            &device_id.to_string(),
-            &channel_alias,
-            Action::Publish,
-        ))
+        .authorize(authz(&device_id.to_string(), "channel/x", Action::Publish))
         .await
         .expect("authorize rpc")
         .into_inner();

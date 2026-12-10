@@ -288,9 +288,9 @@ Config (`ATOM_BROKER_*`), all optional:
 |---|---|---|
 | `ATOM_BROKER_AUTH_ENABLED` | `false` | mount the callout |
 | `ATOM_BROKER_TOPIC_TEMPLATE` | `{resource}/#` | comma-separated templates, tried in order |
-| `ATOM_BROKER_TOPIC_REF` | `alias` | `alias` or `uuid` — how a bound segment names an object |
+| `ATOM_BROKER_TOPIC_MODEL` | *(none)* | the app model topics address, `Model` (by id) or `Model.field` (by a `@unique` field); without one, every topic outside the allow list is refused |
 | `ATOM_BROKER_CREDENTIAL_KIND` | `password` | `password` or `shared_key` |
-| `ATOM_BROKER_TOPIC_ALLOW` | *(empty)* | comma-separated MQTT filters authorized **without consulting the PDP** |
+| `ATOM_BROKER_TOPIC_ALLOW` | *(empty)* | comma-separated MQTT filters authorized **without consulting the rules** |
 
 `ATOM_BROKER_TOPIC_ALLOW` is the only authorization bypass in the callout. It
 exists because brokers carry operational topics that address no object — a
@@ -319,13 +319,12 @@ Two invariants worth not relearning:
   **every** client connection; one device retrying a stale password must not be
   able to take the broker's whole auth path down. Rate limiting is on that list
   because it is the failure a bad client can trigger at will.
-- **Tenant comes from the subject, not from config or the topic.** Authenticate
-  resolves the identifier across tenants and the entity's own tenant comes back
-  with it, so the zero-configuration case needs no tenant in the topic and no
-  username grammar. A `{tenant}` template segment, when present, only scopes
-  alias resolution — it is deliberately **not** checked against the subject's
-  tenant, because cross-tenant grants are legitimate and that call belongs to
-  the PDP, not to a hardcoded equality test.
+- **The app's rules decide, in the record's tenant.** A topic names a record
+  of `ATOM_BROKER_TOPIC_MODEL`, by id or by a `@unique` field, and the app's
+  `publish` and `subscribe` rules decide on it in the tenant the record is in.
+  A `{tenant}` template segment, when present, only narrows the lookup — it is
+  deliberately **not** checked against the subject's tenant, because that call
+  belongs to the rules, not to a hardcoded equality test.
 
 An adapter service is still right where the mapping needs more than a grammar —
 route resolution, multi-service composition. Both speak the same wire contract,

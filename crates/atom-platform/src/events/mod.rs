@@ -648,14 +648,6 @@ mod tests {
         }
         assert_eq!(runtime_names, catalog_names);
 
-        // The check API's events are about a record of the app's model; the
-        // broker's, until its topics address the app's models, a resource.
-        assert!(include_str!("../../../atom-broker/src/service.rs")
-            .contains("const OBJECT_KIND: &str = \"resource\""));
-        runtime_targets
-            .entry("authz.check".to_string())
-            .or_default()
-            .insert(Some("resource".to_string()));
         assert_eq!(runtime_targets, catalog_targets);
 
         let required = catalog["requiredDetails"]

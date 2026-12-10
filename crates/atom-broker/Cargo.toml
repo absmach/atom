@@ -10,7 +10,6 @@ anyhow = { workspace = true }
 atom-app = { workspace = true }
 atom-core = { workspace = true }
 atom-domain = { workspace = true }
-atom-pki = { workspace = true }
 atom-platform = { workspace = true }
 atom-proto = { workspace = true }
 serde_json = { workspace = true }

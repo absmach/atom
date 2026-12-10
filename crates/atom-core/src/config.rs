@@ -125,27 +125,6 @@ pub struct Config {
     pub broker_auth: BrokerAuthConfig,
 }
 
-/// How a topic segment addresses an object.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BrokerTopicRef {
-    /// The bound segment is a tenant-scoped alias slug, resolved through the
-    /// same path as `AliasService.ResolveAlias`.
-    #[default]
-    Alias,
-    /// The bound segment is the object's UUID; no resolution step.
-    Uuid,
-}
-
-impl BrokerTopicRef {
-    fn from_env_value(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "" | "alias" => Ok(Self::Alias),
-            "uuid" => Ok(Self::Uuid),
-            other => anyhow::bail!("ATOM_BROKER_TOPIC_REF must be alias or uuid, got {other}"),
-        }
-    }
-}
-
 /// The broker auth callout — Atom implementing FluxMQ's `AuthService` so a
 /// broker can call it with no adapter service in between.
 ///
@@ -160,7 +139,6 @@ impl BrokerTopicRef {
 pub struct BrokerAuthConfig {
     pub enabled: bool,
     pub topic_templates: crate::broker_topic::TopicTemplateSet,
-    pub topic_ref: BrokerTopicRef,
     /// Which credential kind a broker's username/password pair is checked
     /// against. One kind, one lookup — the callout runs on the connect path and
     /// trying both would double the cost of every rejected connection.
@@ -169,8 +147,9 @@ pub struct BrokerAuthConfig {
     /// [`crate::broker_topic::TopicAllowList`] for why it exists and how narrow
     /// a pattern should be.
     pub topic_allow: crate::broker_topic::TopicAllowList,
-    /// The app model topics address, decided by the app's Cedar rules; none
-    /// for Atom's generic resources. See [`BrokerTopicModel`].
+    /// The app model topics address, decided by the app's Cedar rules. Without
+    /// one, every topic outside `topic_allow` is refused. See
+    /// [`BrokerTopicModel`].
     pub topic_model: Option<BrokerTopicModel>,
 }
 
@@ -220,7 +199,6 @@ impl Default for BrokerAuthConfig {
                 DEFAULT_BROKER_TOPIC_TEMPLATE.to_string(),
             ])
             .expect("the built-in default template must parse"),
-            topic_ref: BrokerTopicRef::default(),
             credential_kind: crate::models::enums::CredentialKind::Password,
             topic_allow: crate::broker_topic::TopicAllowList::default(),
             topic_model: None,
@@ -2025,9 +2003,6 @@ fn broker_auth_from_env() -> Result<BrokerAuthConfig> {
     Ok(BrokerAuthConfig {
         enabled,
         topic_templates: crate::broker_topic::TopicTemplateSet::parse_list(&templates)?,
-        topic_ref: BrokerTopicRef::from_env_value(
-            &std::env::var("ATOM_BROKER_TOPIC_REF").unwrap_or_default(),
-        )?,
         credential_kind: broker_credential_kind_from_env()?,
         topic_allow: crate::broker_topic::TopicAllowList::parse_list(&comma_list(
             "ATOM_BROKER_TOPIC_ALLOW",
@@ -3305,7 +3280,6 @@ mod tests {
             "ATOM_GRPC_TLS_CLIENT_CA_PATH",
             "ATOM_BROKER_AUTH_ENABLED",
             "ATOM_BROKER_TOPIC_TEMPLATE",
-            "ATOM_BROKER_TOPIC_REF",
             "ATOM_BROKER_CREDENTIAL_KIND",
             "ATOM_BROKER_TOPIC_ALLOW",
             "ATOM_BROKER_TOPIC_MODEL",

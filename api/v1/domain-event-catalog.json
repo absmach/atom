@@ -42,7 +42,7 @@
     {"name":"auth.refresh.reuse_detected","targetKinds":["session"],"outcomeProfile":"deny_only","publicationProfile":"mutation"},
     {"name":"auth.refresh.rotate","targetKinds":["session"],"outcomeProfile":"allow_only","publicationProfile":"mutation"},
     {"name":"auth.signup","targetKinds":["entity",null],"outcomeProfile":"decision","publicationProfile":"audit"},
-    {"name":"authz.check","targetKinds":["app","record","resource"],"outcomeProfile":"decision","publicationProfile":"hot_path"},
+    {"name":"authz.check","targetKinds":["record"],"outcomeProfile":"decision","publicationProfile":"hot_path"},
     {"name":"authz.explain","targetKinds":["record"],"outcomeProfile":"decision","publicationProfile":"audit"},
     {"name":"callout.deny","targetKinds":["callout"],"outcomeProfile":"deny_only","publicationProfile":"audit"},
     {"name":"certificate.authority_expiring","targetKinds":["pki_authority"],"outcomeProfile":"allow_only","publicationProfile":"lifecycle_outbox"},

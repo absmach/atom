@@ -22,7 +22,6 @@
     "ATOM_BROKER_CREDENTIAL_KIND",
     "ATOM_BROKER_TOPIC_ALLOW",
     "ATOM_BROKER_TOPIC_MODEL",
-    "ATOM_BROKER_TOPIC_REF",
     "ATOM_BROKER_TOPIC_TEMPLATE",
     "ATOM_CACHE_CONNECT_TIMEOUT_MS",
     "ATOM_CACHE_ENABLED",
@@ -215,7 +214,6 @@
     "ATOM_BROKER_CREDENTIAL_KIND": "password",
     "ATOM_BROKER_TOPIC_ALLOW": "",
     "ATOM_BROKER_TOPIC_MODEL": null,
-    "ATOM_BROKER_TOPIC_REF": "alias",
     "ATOM_BROKER_TOPIC_TEMPLATE": "{resource}/#",
     "ATOM_CACHE_CONNECT_TIMEOUT_MS": 2000,
     "ATOM_CACHE_ENABLED": null,
@@ -433,7 +431,6 @@
     ],
     "acceptedEnums": {
       "ATOM_BROKER_CREDENTIAL_KIND": ["password", "shared_key"],
-      "ATOM_BROKER_TOPIC_REF": ["alias", "uuid"],
       "ATOM_CACHE_MODE": ["disabled", "prepare", "enabled"],
       "ATOM_LOG_FORMAT": ["text", "json"],
       "ATOM_PKI_CA_KEY_BACKEND": ["encrypted_database", "pkcs11"],

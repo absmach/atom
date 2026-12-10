@@ -18,13 +18,7 @@ use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 use crate::{
-    audit,
-    authz::{engine, repo},
-    certs,
-    config::BrokerTopicRef,
-    error::AppError,
-    identity::service as identity_service,
-    models::{alias::AliasObjectClass, enums::AuditOutcome, policy::AuthzRequest},
+    audit, error::AppError, identity::service as identity_service, models::enums::AuditOutcome,
     state::AppState,
 };
 
@@ -43,10 +37,6 @@ use proto::{auth_service_server::AuthService, Action, AuthnReq, AuthnRes, AuthzR
 const REASON_SUCCESS: u32 = 0x00;
 const REASON_BAD_CREDENTIALS: u32 = 0x86;
 const REASON_NOT_AUTHORIZED: u32 = 0x87;
-
-/// The object kind every broker topic addresses. Topics name channels, which
-/// are `resources` in Atom's model.
-const OBJECT_KIND: &str = "resource";
 
 pub struct BrokerAuth {
     state: AppState,
@@ -211,96 +201,13 @@ impl AuthService for BrokerAuth {
             )));
         };
 
-        if let Some(model) = &self.state.config.broker_auth.topic_model {
-            return self
-                .authorize_in_app(subject_id, action, &matched, model, &req.topic)
-                .await;
-        }
-
-        let object_id = match self.resolve_object(subject_id, &matched).await {
-            Ok(object_id) => object_id,
-            Err(err) if is_decision(&err) => {
-                tracing::debug!(
-                    subject_id = %subject_id, topic = %req.topic, error = %err,
-                    "broker authorize: deny (unresolved object)"
-                );
-                return Ok(Response::new(authz_denied(err.to_string())));
-            }
-            Err(err) => {
-                tracing::error!(subject_id = %subject_id, topic = %req.topic, error = %err,
-                    "broker authorize: failed");
-                return Err(Status::from(err));
-            }
+        let Some(model) = &self.state.config.broker_auth.topic_model else {
+            return Ok(Response::new(authz_denied(
+                "no app model addresses topics (ATOM_BROKER_TOPIC_MODEL)",
+            )));
         };
-
-        let authz_req = AuthzRequest {
-            subject_id,
-            action: action.to_string(),
-            resource_id: None,
-            object_kind: Some(OBJECT_KIND.to_string()),
-            object_id: Some(object_id),
-            context: serde_json::json!({
-                "topic": req.topic,
-                "subtopic": matched.subtopic,
-                "connection": action,
-            }),
-        };
-
-        // No ceiling: the broker is not acting under a scoped access token, and
-        // the subject's own grants are the whole authority here.
-        let decision =
-            match engine::evaluate_with_ceiling(self.state.pool(), &authz_req, None).await {
-                Ok(decision) => decision,
-                Err(err) if is_decision(&err) => {
-                    return Ok(Response::new(authz_denied(err.to_string())))
-                }
-                Err(err) => {
-                    tracing::error!(subject_id = %subject_id, topic = %req.topic, error = %err,
-                    "broker authorize: evaluation failed");
-                    return Err(Status::from(err));
-                }
-            };
-
-        let tenant_id = matched
-            .tenant
-            .as_deref()
-            .and_then(|tenant| Uuid::parse_str(tenant).ok());
-        audit::write_hot_path(
-            self.state.pool(),
-            self.state.config.audit_policy,
-            self.state.config.events.enabled(),
-            audit::HotPathAuditKind::AuthzCheck,
-            audit::AuditEvent {
-                actor_entity_id: Some(subject_id),
-                tenant_id,
-                target_kind: Some(OBJECT_KIND),
-                target_id: Some(object_id),
-                event: "authz.check",
-                outcome: if decision.allowed {
-                    AuditOutcome::Allow
-                } else {
-                    AuditOutcome::Deny
-                },
-                details: serde_json::json!({
-                    "subject_id": subject_id,
-                    "action": action,
-                    "object_id": object_id,
-                    "topic": req.topic,
-                    "transport": "grpc:broker",
-                }),
-            },
-        )
-        .await;
-
-        Ok(Response::new(if decision.allowed {
-            AuthzRes {
-                authorized: true,
-                reason_code: REASON_SUCCESS,
-                reason: String::new(),
-            }
-        } else {
-            authz_denied(decision.reason)
-        }))
+        self.authorize_in_app(subject_id, action, &matched, model, &req.topic)
+            .await
     }
 }
 
@@ -395,7 +302,7 @@ impl BrokerAuth {
             audit::AuditEvent {
                 actor_entity_id: Some(subject_id),
                 tenant_id: record_tenant,
-                target_kind: Some("app"),
+                target_kind: Some("record"),
                 target_id: Some(id),
                 event: "authz.check",
                 outcome: if allowed {
@@ -405,9 +312,10 @@ impl BrokerAuth {
                 },
                 details: serde_json::json!({
                     "subject_id": subject_id,
-                    "action": action,
                     "model": model.model,
-                    "object_id": id,
+                    "id": id,
+                    "action": action,
+                    "reason": if allowed { "the app's rules allow it" } else { "the app's rules allow no such action" },
                     "topic": topic,
                     "transport": "grpc:broker",
                 }),
@@ -423,49 +331,6 @@ impl BrokerAuth {
         } else {
             authz_denied(format!("the app's rules allow no {action} here"))
         }))
-    }
-
-    /// Turn the bound topic segments into an object UUID.
-    ///
-    /// When the template carries no `{tenant}`, the subject's own tenant is the
-    /// resolution scope — which is why the zero-configuration case needs no
-    /// tenant in the topic at all.
-    async fn resolve_object(
-        &self,
-        subject_id: Uuid,
-        matched: &TopicMatch,
-    ) -> Result<Uuid, AppError> {
-        match self.state.config.broker_auth.topic_ref {
-            BrokerTopicRef::Uuid => Uuid::parse_str(&matched.resource)
-                .map_err(|_| AppError::bad_request("topic object segment is not a UUID")),
-            BrokerTopicRef::Alias => {
-                let (tenant_id, tenant_alias, global) = match matched.tenant.as_deref() {
-                    // A `{tenant}` segment scopes resolution on its own; it is
-                    // not checked against the subject's tenant. Cross-tenant
-                    // grants are legitimate, so that call belongs to the PDP,
-                    // not to a hardcoded equality test here.
-                    Some(alias) => (None, Some(alias), false),
-                    None => {
-                        match certs::repo::entity_tenant_id(self.state.pool(), subject_id).await? {
-                            Some(tenant_id) => (Some(tenant_id), None, false),
-                            // A tenantless subject addresses tenantless objects.
-                            None => (None, None, true),
-                        }
-                    }
-                };
-
-                let resolved = repo::resolve_alias(
-                    self.state.pool(),
-                    tenant_id,
-                    tenant_alias,
-                    global,
-                    AliasObjectClass::Resource,
-                    &matched.resource,
-                )
-                .await?;
-                Ok(resolved.object_id)
-            }
-        }
     }
 }
 

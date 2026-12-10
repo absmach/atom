@@ -562,7 +562,6 @@ dependencies = [
  "atom-app",
  "atom-core",
  "atom-domain",
- "atom-pki",
  "atom-platform",
  "atom-proto",
  "serde_json",

@@ -19,8 +19,7 @@
 // Paths such as `crate::config` and `crate::state` read as they did when
 // this code lived in the `atom` crate.
 use atom_core::{config, error, models};
-use atom_domain::{authz, identity};
-use atom_pki as certs;
+use atom_domain::identity;
 use atom_platform::{audit, state};
 
 pub mod service;
