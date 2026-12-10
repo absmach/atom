@@ -9,7 +9,9 @@
 @tenant
 entity Tenant {
   @unique name: String,
-  @includes("member") admin: Role,
+  @includes("member, directory") admin: Role,
+  // Looks up the tenant's people; a member without it sees only itself.
+  directory: Role,
   member: Role,
 };
 
@@ -17,10 +19,10 @@ entity Tenant {
 // credentials (passwords, access tokens, shared keys): Atom asks these when it
 // decides through Neutron (ATOM_DECISIONS).
 action "manage_members" appliesTo {
-  principal: [Human, Device, ServiceAccount, Workload, Application],
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
   resource: [Tenant],
 };
 action "manage_credentials" appliesTo {
-  principal: [Human, Device, ServiceAccount, Workload, Application],
-  resource: [Human, Device, ServiceAccount, Workload, Application],
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Human, Device, ServiceAccount, Workload, Application, Agent],
 };

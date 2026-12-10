@@ -1,9 +1,9 @@
-// Members of a tenant see the people who belong to it, and every caller sees
-// itself. Devices are for the tenant's admins, and for whoever an admin
-// grants them to.
+// Who holds the tenant's `directory` role (its admins do) sees the people who
+// belong to it, and every caller sees itself. Devices are for the tenant's
+// admins, and for whoever an admin grants them to.
 
 permit (principal, action == Action::"read", resource is Human)
-when { resource has tenant && principal in resource.tenant.member };
+when { resource has tenant && principal in resource.tenant.directory };
 
 permit (principal, action == Action::"read", resource is Human)
 when { resource == principal };
@@ -12,6 +12,14 @@ permit (principal, action == Action::"read", resource is Device)
 when { resource has tenant && principal in resource.tenant.admin };
 
 permit (principal, action == Action::"read", resource is Device)
+when { resource == principal };
+
+// Agents are for the tenant's admins too, and see themselves.
+
+permit (principal, action == Action::"read", resource is Agent)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"read", resource is Agent)
 when { resource == principal };
 
 // Members see their tenant, as Atom's membership has always let them.
@@ -29,6 +37,9 @@ permit (principal, action == Action::"update", resource is Device)
 when { resource has tenant && principal in resource.tenant.admin };
 
 permit (principal, action == Action::"update", resource is Human)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"update", resource is Agent)
 when { resource has tenant && principal in resource.tenant.admin };
 
 // What admins grant at runtime, on one device or on the whole tenant.
@@ -49,6 +60,9 @@ permit (principal, action in [Action::"read", Action::"update"], resource is Hum
 when { context.platform_roles.contains("atom-admin") };
 
 permit (principal, action in [Action::"read", Action::"update"], resource is Device)
+when { context.platform_roles.contains("atom-admin") };
+
+permit (principal, action in [Action::"read", Action::"update"], resource is Agent)
 when { context.platform_roles.contains("atom-admin") };
 
 // A tenant's admins manage its members and invitations; so do Atom's
@@ -76,4 +90,7 @@ permit (principal, action == Action::"manage_credentials", resource is Workload)
 when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
 
 permit (principal, action == Action::"manage_credentials", resource is Application)
+when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_credentials", resource is Agent)
 when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };

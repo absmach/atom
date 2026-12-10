@@ -796,3 +796,109 @@ async fn platform_admins_reach_every_tenant_where_rules_name_them() {
         "an outsider sees nothing"
     );
 }
+
+/// An agent is a caller of its own: created through GraphQL, signed in with
+/// its own access token, a member of a tenant, and decided on by the app's
+/// rules like any caller.
+#[tokio::test]
+#[ignore]
+async fn an_agent_is_a_caller_of_its_own() {
+    let db = crate::common::pool().await;
+    if db.kind() != atom::db::DatabaseKind::Postgres {
+        return;
+    }
+    let mut config = Config::for_tests();
+    config.self_registration_enabled = true;
+    config.dev_allow_unverified_email_login = true;
+    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
+    let active = keys::rotate(&db, &config.signing_keys)
+        .await
+        .expect("signing key");
+    let w = World {
+        state: AppState::new(db.clone(), config, active, None),
+        db: db.clone(),
+    };
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    w.join(acme, ada, "admin").await;
+    let press = w.device(acme, "press-1").await;
+    let token = |who: Uuid| {
+        let db = db.clone();
+        async move {
+            create_access_token(
+                &db,
+                &Default::default(),
+                who,
+                CreateAccessToken {
+                    name: format!("m60-agent-{}", Uuid::new_v4()),
+                    description: None,
+                    expires_at: None,
+                    permissions: vec![],
+                },
+                false,
+            )
+            .await
+            .expect("token")
+            .token
+        }
+    };
+
+    // Atom's admin creates the agent in Acme.
+    let admin_t = token(atom::config::ADMIN_ENTITY_ID).await;
+    let name = format!("planner-{}", Uuid::new_v4());
+    let mutation = format!(
+        r#"mutation {{ createEntity(input: {{ name: "{name}", kind: agent, tenantId: "{acme}" }}) {{ id kind }} }}"#
+    );
+    let (status, body) = w
+        .send(
+            Method::POST,
+            "/graphql",
+            &admin_t,
+            Some(json!({ "query": mutation })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["createEntity"]["kind"], "agent", "{body}");
+    let agent: Uuid = body["data"]["createEntity"]["id"]
+        .as_str()
+        .and_then(|id| id.parse().ok())
+        .expect("agent id");
+    query(
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, ARRAY['member'])",
+        "",
+    )
+    .bind(acme)
+    .bind(agent)
+    .execute(&db)
+    .await
+    .expect("agent joins");
+
+    // The agent signs in with its own token and asks as itself.
+    let agent_t = token(agent).await;
+    let check = |token: String, model: &'static str, id: Uuid, action: &'static str| {
+        let w = &w;
+        async move {
+            let body = json!({ "tenant_id": acme, "model": model, "id": id, "action": action });
+            let (status, body) = w.send(Method::POST, "/app/check", &token, Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["allowed"].as_bool().expect("allowed")
+        }
+    };
+    assert!(
+        check(agent_t.clone(), "Agent", agent, "read").await,
+        "an agent sees itself"
+    );
+    assert!(
+        !check(agent_t.clone(), "Device", press, "read").await,
+        "devices are for admins"
+    );
+    assert!(
+        !check(agent_t.clone(), "Agent", agent, "update").await,
+        "nor does it manage itself"
+    );
+    assert!(
+        check(ada_t.clone(), "Agent", agent, "update").await,
+        "its tenant's admins manage it"
+    );
+    assert!(check(ada_t, "Agent", agent, "manage_credentials").await);
+}

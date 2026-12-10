@@ -43,14 +43,30 @@ const ATOM_PROJECT: [(&str, &str); 2] = [
 
 /// The default app's data-model migrations, as `neutron migrate` wrote them
 /// into `project/migrations/`. A test keeps this list in step with the files.
-const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 1] = [(
-    "0001_init.sql",
-    include_str!("../project/migrations/postgres/0001_init.sql"),
-)];
-const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 1] = [(
-    "0001_init.sql",
-    include_str!("../project/migrations/sqlite/0001_init.sql"),
-)];
+const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 3] = [
+    (
+        "0001_init.sql",
+        include_str!("../project/migrations/postgres/0001_init.sql"),
+    ),
+    (
+        "0002_agents.sql",
+        include_str!("../project/migrations/postgres/0002_agents.sql"),
+    ),
+    (
+        "0003_directory_role.sql",
+        include_str!("../project/migrations/postgres/0003_directory_role.sql"),
+    ),
+];
+const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 2] = [
+    (
+        "0001_init.sql",
+        include_str!("../project/migrations/sqlite/0001_init.sql"),
+    ),
+    (
+        "0002_agents.sql",
+        include_str!("../project/migrations/sqlite/0002_agents.sql"),
+    ),
+];
 /// What the default app's migrations give, as `neutron migrate` recorded it.
 const ATOM_SNAPSHOT_POSTGRES: &str = include_str!("../project/migrations/postgres/schema.json");
 const ATOM_SNAPSHOT_SQLITE: &str = include_str!("../project/migrations/sqlite/schema.json");
@@ -463,7 +479,14 @@ mod tests {
             .collect();
         assert_eq!(
             kinds,
-            ["application", "device", "human", "service", "workload"]
+            [
+                "agent",
+                "application",
+                "device",
+                "human",
+                "service",
+                "workload"
+            ]
         );
         let ddl = app.ddl(DatabaseKind::Postgres);
         assert!(

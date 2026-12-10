@@ -50,7 +50,8 @@ async fn tenant(db: &Database, name: &str) -> Uuid {
         "INSERT INTO tenants (id, name) VALUES ($1, $2)",
     )
     .bind(id)
-    .bind(name)
+    // Tenant names are unique: a run leaves its tenants behind.
+    .bind(format!("{name}-{id}"))
     .execute(db)
     .await
     .expect("create tenant");
@@ -92,7 +93,7 @@ fn names(body: &Value) -> Vec<String> {
 
 #[tokio::test]
 #[ignore]
-async fn a_member_lists_the_people_of_their_tenant() {
+async fn the_directory_role_lists_the_people_of_a_tenant() {
     let db = crate::common::pool().await;
     if db.kind() != atom::db::DatabaseKind::Postgres {
         return;
@@ -117,7 +118,8 @@ async fn a_member_lists_the_people_of_their_tenant() {
         &state,
         "/auth/signup",
         None,
-        json!({ "name": "Ada", "email": email, "password": "Signup-Pass-4821!" }),
+        // A person's name is unique: tests run again leave theirs behind.
+        json!({ "name": format!("Ada-{}", Uuid::new_v4()), "email": email, "password": "Signup-Pass-4821!" }),
     )
     .await;
     assert!(status.is_success(), "signup: {status} {signup}");
@@ -150,10 +152,27 @@ async fn a_member_lists_the_people_of_their_tenant() {
     let list = |tenant: Uuid| json!({ "model": "Human", "tenant_id": tenant });
     let (status, body) = send(&state, "/app/list", Some(&token), list(acme)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        names(&body).is_empty(),
+        "a plain member looks no one up: {body}"
+    );
+
+    // The tenant's `directory` role does.
+    query(
+        "UPDATE tenant_memberships SET roles = ARRAY['member', 'directory'] WHERE tenant_id = $1 AND principal_id = $2",
+        "UPDATE tenant_memberships SET roles = json_array('member', 'directory') WHERE tenant_id = $1 AND principal_id = $2",
+    )
+    .bind(acme)
+    .bind(ada)
+    .execute(&db)
+    .await
+    .expect("Ada looks people up");
+    let (status, body) = send(&state, "/app/list", Some(&token), list(acme)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         names(&body),
         ["Grace"],
-        "a member sees Acme's people, not another tenant's: {body}"
+        "Acme's people, not another tenant's: {body}"
     );
 
     let (status, body) = send(&state, "/app/list", Some(&token), list(other)).await;

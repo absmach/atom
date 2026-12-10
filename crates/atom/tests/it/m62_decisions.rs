@@ -201,11 +201,12 @@ async fn answers(
                     || has_capability_in_scope(pool, &auth, "manage", Scope::Tenant(tenant))
                         .await
                         .unwrap();
-                let model = if target.starts_with("device") {
-                    "Device"
-                } else {
-                    "Human"
-                };
+                let kind: String = sqlx::query_scalar("SELECT kind FROM entities WHERE id = $1")
+                    .bind(*id)
+                    .fetch_one(pool.as_postgres())
+                    .await
+                    .expect("kind");
+                let model = atom::authz::neutron::caller_model(&kind).expect("caller model");
                 let check = Check {
                     kind: "credential",
                     subject: *who,
@@ -273,14 +274,32 @@ async fn neutron_decides_on_callers_members_and_credentials() {
     .await
     .expect("bob joins");
     let device = caller_in(&pool, "device", tenant).await;
+    // An agent, a member of the tenant like bob.
+    let agent = caller_in(&pool, "agent", tenant).await;
+    query(
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, ARRAY['member'])",
+        "",
+    )
+    .bind(tenant)
+    .bind(agent)
+    .execute(&pool)
+    .await
+    .expect("agent joins");
     let outsider = person(&pool).await;
     let callers = [
         ("ada", ada),
         ("bob", bob),
+        ("agent", agent),
         ("outsider", outsider),
         ("atom-admin", atom::config::ADMIN_ENTITY_ID),
     ];
-    let targets = [("bob", bob), ("device", device)];
+    let ada_target = ("ada", ada);
+    let targets = [
+        ("bob", bob),
+        ("device", device),
+        ("agent", agent),
+        ada_target,
+    ];
 
     set_decisions(Decisions::Atom);
     let atom = answers(&pool, &callers, tenant, &targets).await;
@@ -300,6 +319,44 @@ async fn neutron_decides_on_callers_members_and_credentials() {
         differ.is_empty(),
         "the engines disagree:\n{}",
         differ.join("\n")
+    );
+
+    // Seeing a tenant's people is a role of its own, `directory`, which only
+    // the app's rules know: given it, Bob reads Ada when Neutron decides.
+    query("UPDATE tenant_memberships SET roles = ARRAY['member', 'directory'] WHERE tenant_id = $1 AND principal_id = $2", "")
+        .bind(tenant)
+        .bind(bob)
+        .execute(&pool)
+        .await
+        .expect("bob looks people up");
+    let reads_ada = |mode| {
+        let pool = pool.clone();
+        async move {
+            set_decisions(mode);
+            let req = AuthzRequest {
+                subject_id: bob,
+                action: "read".into(),
+                resource_id: None,
+                object_kind: Some("entity".into()),
+                object_id: Some(ada),
+                context: json!({}),
+            };
+            let auth = atom::auth::AuthContext {
+                entity_id: bob,
+                ..Default::default()
+            };
+            let allowed = atom::authz::engine::evaluate(&pool, &req, &auth)
+                .await
+                .expect("evaluate")
+                .allowed;
+            set_decisions(Decisions::Shadow);
+            allowed
+        }
+    };
+    assert!(reads_ada(Decisions::Neutron).await);
+    assert!(
+        !reads_ada(Decisions::Atom).await,
+        "Atom's engine has no such role"
     );
 }
 

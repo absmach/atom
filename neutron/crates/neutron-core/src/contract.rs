@@ -831,7 +831,7 @@ mod tests {
     fn on_atom_callers_are_registered_tables_of_their_own() {
         let s = atom_schema();
         let kinds: Vec<String> = s.principal_kinds().iter().map(|k| k.as_str().to_string()).collect();
-        assert_eq!(kinds, ["application", "device", "human", "service", "workload"], "Atom's callers, not Neutron's");
+        assert_eq!(kinds, ["agent", "application", "device", "human", "service", "workload"], "Atom's callers, not Neutron's");
         assert_eq!(s.models["Human"].logins, ["password", "oauth"]);
         assert_eq!(s.models["Membership"].table, "tenant_memberships");
         assert_eq!(s.models["Tenant"].table, "tenants");
@@ -841,7 +841,7 @@ mod tests {
             // Neutron generates the tables policies see: the registry first.
             r#"CREATE TABLE "principals" (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  "kind" TEXT NOT NULL CHECK ("kind" IN ('application', 'device', 'human', 'service', 'workload')),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('agent', 'application', 'device', 'human', 'service', 'workload')),
   UNIQUE (id, "kind")"#,
             r#"CREATE TABLE "tenants" ("#,
             r#""alias" TEXT CHECK ("alias" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')"#,

@@ -42,6 +42,15 @@ principal = "application"
 logins = ["password", "shared_key", "access_token"]
 scoped = true
 
+# Agents: software that reasons and acts, such as an LLM agent calling tools,
+# with an identity of its own. It signs in by token or key, belongs to tenants
+# with roles like any caller, and rules single it out as `principal is Agent`.
+# Who answers for an agent is an ownership in Atom.
+[model.Agent]
+principal = "agent"
+logins = ["shared_key", "access_token"]
+scoped = true
+
 # Who belongs to which tenant, with which roles: Atom's tenant_memberships,
 # one per caller and tenant. Atom gives a caller's membership and roles in the
 # access context, so plans never read it.
