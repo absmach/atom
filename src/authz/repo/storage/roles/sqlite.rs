@@ -37,7 +37,8 @@ pub(super) async fn lock_live_role_row(
 
 pub(super) async fn get_role(pool: &sqlx::SqlitePool, id: Uuid) -> Result<Role, AppError> {
     sqlx::query_as::<_, Role>(
-        r#"SELECT id, name, tenant_id, description, deleted_at, deleted_by, created_at, updated_at
+        r#"SELECT id, name, tenant_id, description, deleted_at, deleted_by, created_at, updated_at,
+                  created_by, updated_by
            FROM roles WHERE id = $1 AND deleted_at IS NULL"#,
     )
     .bind(id)
@@ -59,7 +60,8 @@ pub(super) async fn list_roles(
     let derived_kind = params.derived_kind;
     let deleted = params.deleted.as_str();
     let items = sqlx::query_as::<_, Role>(
-        r#"SELECT id, name, tenant_id, description, deleted_at, deleted_by, created_at, updated_at, managed_by
+        r#"SELECT id, name, tenant_id, description, deleted_at, deleted_by, created_at, updated_at,
+                  created_by, updated_by, managed_by
            FROM roles
            WHERE ($1 IS NULL OR tenant_id = $1)
              AND ($2 IS NULL OR name LIKE $2 OR description LIKE $2)
@@ -151,10 +153,21 @@ pub(super) async fn insert_role(
     name: &str,
     tenant_id: &Option<Uuid>,
     description: &Option<String>,
+    actor: Option<Uuid>,
 ) -> Result<Role, sqlx::Error> {
-    sqlx::query_as(r#"INSERT INTO roles (id, name, tenant_id, description)
-           VALUES ($1, $2, $3, $4)
-           RETURNING id, name, tenant_id, description, deleted_at, deleted_by, created_at, updated_at"#).bind(id).bind(name).bind(tenant_id).bind(description).fetch_one(&mut *conn).await
+    sqlx::query_as(
+        r#"INSERT INTO roles (id, name, tenant_id, description, created_by)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING id, name, tenant_id, description, deleted_at, deleted_by,
+                     created_at, updated_at, created_by, updated_by"#,
+    )
+    .bind(id)
+    .bind(name)
+    .bind(tenant_id)
+    .bind(description)
+    .bind(actor)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 pub(super) async fn live_role_tenant_optional(
@@ -194,19 +207,22 @@ pub(super) async fn update_role_fields(
     id: &Uuid,
     name: &Option<String>,
     description: &Option<String>,
+    actor: Option<Uuid>,
 ) -> Result<Role, sqlx::Error> {
     sqlx::query_as(
         r#"UPDATE roles
            SET name        = COALESCE($2, name),
                description = COALESCE($3, description),
+               updated_by  = $4,
                updated_at  = now()
            WHERE id = $1 AND deleted_at IS NULL
            RETURNING id, name, tenant_id, description, deleted_at, deleted_by,
-                     created_at, updated_at, managed_by"#,
+                     created_at, updated_at, created_by, updated_by, managed_by"#,
     )
     .bind(id)
     .bind(name)
     .bind(description)
+    .bind(actor)
     .fetch_one(&mut *conn)
     .await
 }

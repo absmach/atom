@@ -375,8 +375,8 @@ pub(super) async fn group_ancestor_ids(
     .map_err(db_err)
 }
 
-pub(super) async fn effective_grants_for_subject(
-    pool: &sqlx::PgPool,
+pub(super) async fn effective_grants_for_subject<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
     entity_id: Uuid,
 ) -> Result<Vec<EffectiveGrant>, AppError> {
     // Canonical grant expansion lives in the `subject_effective_grants` SQL
@@ -388,7 +388,7 @@ pub(super) async fn effective_grants_for_subject(
            FROM subject_effective_grants($1)"#,
     )
     .bind(entity_id)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await
     .map_err(db_err)?;
 
@@ -1275,7 +1275,7 @@ pub(super) async fn selected_roles(
 ) -> Result<Vec<Role>, sqlx::Error> {
     sqlx::query_as(
         r#"SELECT id, name, tenant_id, description, deleted_at, deleted_by,
-                      created_at, updated_at, managed_by
+                      created_at, updated_at, created_by, updated_by, managed_by
                FROM roles
                WHERE id = ANY($1::uuid[])
                ORDER BY array_position($1::uuid[], id)"#,

@@ -34,6 +34,7 @@ pub const DEFAULT_TEMPLATES_DIR: &str = "email-templates";
 #[derive(Clone, Copy)]
 pub enum EmailTemplate {
     Verification,
+    TerminalSignupCode,
     PasswordReset,
     Invitation,
     /// Sent to the *proposed* new address; carries the confirmation link.
@@ -47,6 +48,7 @@ impl EmailTemplate {
     fn kind(self) -> &'static str {
         match self {
             EmailTemplate::Verification => "verification",
+            EmailTemplate::TerminalSignupCode => "terminal_signup_code",
             EmailTemplate::PasswordReset => "password_reset",
             EmailTemplate::Invitation => "invitation",
             EmailTemplate::EmailChange => "email_change",
@@ -69,8 +71,10 @@ pub async fn send_templated_email(
     log_url: &str,
     vars: &[(&str, &str)],
 ) -> Result<(), AppError> {
+    let allow_bypass = cfg.dev_allow_unverified_email_login
+        && !matches!(template, EmailTemplate::TerminalSignupCode);
     let Some(smtp) = cfg.smtp.as_ref() else {
-        if cfg.dev_allow_unverified_email_login {
+        if allow_bypass {
             tracing::warn!(
                 email = to,
                 kind = template.kind(),
@@ -89,7 +93,7 @@ pub async fn send_templated_email(
 
     let mailer = build_transport(smtp)?;
     if let Err(err) = mailer.send(message).await {
-        if cfg.dev_allow_unverified_email_login {
+        if allow_bypass {
             tracing::warn!(
                 email = to,
                 kind = template.kind(),
@@ -168,11 +172,19 @@ struct ParsedTemplate<'a> {
 /// the body — the same shape as a raw RFC 5322 message, chosen so both stay
 /// customizable without needing a second file per template.
 fn parse_template(raw: &str) -> Result<ParsedTemplate<'_>, AppError> {
-    let (header_block, body) = raw.split_once("\n\n").ok_or_else(|| {
-        AppError::Internal(anyhow::anyhow!(
-            "email template must have a 'Subject: ...' line, a blank line, then the body"
-        ))
-    })?;
+    let mut offset = 0;
+    let mut lines = raw.split_inclusive('\n');
+    let (header_block, body) = loop {
+        let Some(line) = lines.next() else {
+            return Err(AppError::Internal(anyhow::anyhow!(
+                "email template must have a 'Subject: ...' line, a blank line, then the body"
+            )));
+        };
+        if line == "\n" || line == "\r\n" {
+            break (&raw[..offset], &raw[offset + line.len()..]);
+        }
+        offset += line.len();
+    };
 
     let mut subject = None;
     let mut content_type = None;
@@ -292,6 +304,10 @@ mod tests {
             ),
             (
                 "Subject:  Verify {{ name }}  \nContent-Type: text/html\n\nHello {{ name }}",
+                "text/html",
+            ),
+            (
+                "Subject:  Verify {{ name }}  \r\nContent-Type: text/html\r\n\r\nHello {{ name }}",
                 "text/html",
             ),
         ] {

@@ -1,4 +1,4 @@
-import { getServerToken } from "@/lib/auth/session";
+import { getAtomUiSession } from "@/lib/auth/session";
 import { getGraphqlEndpoint } from "@/lib/graphql/client";
 
 const ENTITY_PROFILE_QUERY = `
@@ -26,15 +26,15 @@ export type EntityProfile = {
 export async function getEntityProfile(
   entityId: string,
 ): Promise<EntityProfile | null> {
-  const token = await getServerToken();
-  if (!token) return null;
+  const access = await getAtomUiSession();
+  if (access.status !== 200) return null;
 
   try {
     const response = await fetch(getGraphqlEndpoint(), {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${access.token}`,
       },
       body: JSON.stringify({
         query: ENTITY_PROFILE_QUERY,

@@ -1,4 +1,5 @@
-import { getServerToken } from "@/lib/auth/session";
+import { atomUiAccessMessage } from "@/lib/auth/atom-ui-access";
+import { getAtomUiSession } from "@/lib/auth/session";
 import {
   AtomGraphqlError,
   fetchGraphqlRaw,
@@ -12,18 +13,6 @@ type ServerGraphqlRequest = {
   operationName?: string;
 };
 
-async function serverInit(): Promise<RequestInit> {
-  const token = await getServerToken();
-  return {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-    cache: "no-store",
-  };
-}
-
 /**
  * Server-side counterpart to `graphqlClientRaw` — same decoding behavior
  * (issue #101), for callers that want partial data alongside errors instead
@@ -34,9 +23,20 @@ export async function graphqlServerRaw<TData>({
   variables,
   operationName,
 }: ServerGraphqlRequest): Promise<GraphqlRawResult<TData>> {
-  const init = await serverInit();
+  const access = await getAtomUiSession();
+  if (access.status !== 200) {
+    return {
+      data: null,
+      errors: [{ message: atomUiAccessMessage(access.status) }],
+    };
+  }
   return fetchGraphqlRaw<TData>(getGraphqlEndpoint(), {
-    ...init,
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${access.token}`,
+    },
+    cache: "no-store",
     body: JSON.stringify({ query, variables, operationName }),
   });
 }

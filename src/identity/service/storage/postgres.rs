@@ -1,5 +1,127 @@
 use super::*;
 
+pub(super) async fn issue_terminal_signup(
+    conn: &mut sqlx::PgConnection,
+    email: &str,
+    id: Uuid,
+    hash: &str,
+    now: i64,
+    expires: i64,
+    cutoff: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query("DELETE FROM terminal_signup_codes WHERE expires_at <= $1")
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(r#"INSERT INTO terminal_signup_codes (email,id,original_owner,secret_hash,sent_at,expires_at)
+             VALUES ($1,$2,(SELECT entity_id FROM entity_emails WHERE email=$1 AND deleted_at IS NULL),$3,$4,$5)
+             ON CONFLICT (email) DO UPDATE SET id=excluded.id,original_owner=excluded.original_owner,
+             secret_hash=excluded.secret_hash,sent_at=excluded.sent_at,expires_at=excluded.expires_at,
+             attempts=0,verified=FALSE
+             WHERE terminal_signup_codes.sent_at <= $6"#)
+        .bind(email)
+        .bind(id)
+        .bind(hash)
+        .bind(now)
+        .bind(expires)
+        .bind(cutoff)
+        .execute(&mut *conn)
+        .await
+        .map(|result| result.rows_affected() == 1)
+}
+
+pub(super) async fn charge_terminal_signup(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    now: i64,
+    attempt_limit: i32,
+) -> Result<Option<TerminalSignupCode>, sqlx::Error> {
+    sqlx::query_as::<_, TerminalSignupCode>(
+        r#"UPDATE terminal_signup_codes SET attempts=attempts+1
+             WHERE id=$1 AND expires_at>$2 AND attempts<$3 AND verified=FALSE
+             RETURNING email, original_owner, secret_hash"#,
+    )
+    .bind(id)
+    .bind(now)
+    .bind(attempt_limit)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+pub(super) async fn owner_terminal_signup(
+    conn: &mut sqlx::PgConnection,
+    email: &str,
+) -> Result<Option<EmailOwner>, sqlx::Error> {
+    sqlx::query_as::<_, EmailOwner>(r#"SELECT id AS email_id, entity_id FROM entity_emails WHERE email=$1 AND deleted_at IS NULL FOR UPDATE"#)
+        .bind(email)
+        .fetch_optional(&mut *conn)
+        .await
+}
+
+pub(super) async fn accept_terminal_signup(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    hash: &str,
+    now: i64,
+    expires: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE terminal_signup_codes SET verified=TRUE,secret_hash=$2,expires_at=$4
+             WHERE id=$1 AND verified=FALSE AND expires_at>$3"#,
+    )
+    .bind(id)
+    .bind(hash)
+    .bind(now)
+    .bind(expires)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected() == 1)
+}
+
+pub(super) async fn proof_terminal_signup(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+    now: i64,
+) -> Result<Option<TerminalSignupCode>, sqlx::Error> {
+    sqlx::query_as::<_, TerminalSignupCode>(
+        r#"SELECT email, original_owner, secret_hash FROM terminal_signup_codes
+             WHERE id=$1 AND expires_at>$2 AND verified=TRUE"#,
+    )
+    .bind(id)
+    .bind(now)
+    .fetch_optional(pool)
+    .await
+}
+
+pub(super) async fn delete_terminal_signup(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    verified: bool,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query(
+        r#"DELETE FROM terminal_signup_codes WHERE id=$1 AND verified=$2 AND expires_at>$3"#,
+    )
+    .bind(id)
+    .bind(verified)
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected() == 1)
+}
+
+pub(super) async fn is_terminal_member<'a>(
+    executor: impl sqlx::Executor<'a, Database = sqlx::Postgres>,
+    entity_id: Uuid,
+) -> Result<bool, AppError> {
+    sqlx::query_scalar(IS_TERMINAL_MEMBER)
+        .bind(TERMINAL_USERS_ID)
+        .bind(entity_id)
+        .fetch_one(executor)
+        .await
+        .map_err(db_err)
+}
+
 pub(super) async fn entity_tenant(
     pool: &sqlx::PgPool,
     entity_id: Uuid,
@@ -1256,6 +1378,7 @@ pub(super) async fn reveal_shared_key(
                   c.secret_hash,
                   c.secret_ciphertext,
                   c.secret_nonce,
+                  e.kind AS entity_kind,
                   e.status AS entity_status,
                   t.status AS tenant_status
            FROM credentials c

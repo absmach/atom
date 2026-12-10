@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell/app-shell";
+import { ATOM_UI_DENIED_PATH } from "@/lib/auth/constants";
 import {
+  getAtomUiSession,
   getServerSession,
-  getServerToken,
   isExpired,
 } from "@/lib/auth/session";
 import { getEntityProfile } from "@/lib/entity/profile";
@@ -16,10 +17,12 @@ export default async function AdminLayout({
   children: React.ReactNode;
 }) {
   const session = await getServerSession();
-  const token = await getServerToken();
-  if (!session || !token || isExpired(session.expiresAt)) {
+  if (!session || isExpired(session.expiresAt)) {
     redirect(REAUTH_PATH);
   }
+  const access = await getAtomUiSession();
+  if (access.status === 403) redirect(ATOM_UI_DENIED_PATH);
+  if (access.status !== 200) redirect(REAUTH_PATH);
 
   let profile: Awaited<ReturnType<typeof getEntityProfile>>;
   try {

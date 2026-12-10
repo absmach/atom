@@ -65,13 +65,14 @@ pub(in crate::authz::repo) async fn insert_role(
     name: &str,
     tenant_id: &Option<Uuid>,
     description: &Option<String>,
+    actor: Option<Uuid>,
 ) -> Result<Role, sqlx::Error> {
     match conn.connection() {
         crate::db::ConnectionRef::Postgres(conn) => {
-            postgres::insert_role(conn, id, name, tenant_id, description).await
+            postgres::insert_role(conn, id, name, tenant_id, description, actor).await
         }
         crate::db::ConnectionRef::Sqlite(conn) => {
-            sqlite::insert_role(conn, id, name, tenant_id, description).await
+            sqlite::insert_role(conn, id, name, tenant_id, description, actor).await
         }
     }
 }
@@ -119,13 +120,14 @@ pub(in crate::authz::repo) async fn update_role_fields(
     id: &Uuid,
     name: &Option<String>,
     description: &Option<String>,
+    actor: Option<Uuid>,
 ) -> Result<Role, sqlx::Error> {
     match conn.connection() {
         crate::db::ConnectionRef::Postgres(conn) => {
-            postgres::update_role_fields(conn, id, name, description).await
+            postgres::update_role_fields(conn, id, name, description, actor).await
         }
         crate::db::ConnectionRef::Sqlite(conn) => {
-            sqlite::update_role_fields(conn, id, name, description).await
+            sqlite::update_role_fields(conn, id, name, description, actor).await
         }
     }
 }

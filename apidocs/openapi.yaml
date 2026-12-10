@@ -201,6 +201,299 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /auth/terminal/signup:
+    post:
+      tags: [Authentication]
+      operationId: terminalSignup
+      summary: Register a terminal user through TU
+      description: Requires the dedicated TU scoped access token and a proof returned after email code verification.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_id, proof, name, password]
+              properties:
+                challenge_id: {type: string, format: uuid}
+                proof: {type: string}
+                name: {type: string}
+                password: {type: string}
+      responses:
+        "201":
+          description: Verified account created and added to the terminal-users group
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/terminal/signup/email:
+    post:
+      tags: [Authentication]
+      operationId: terminalSignupSendCode
+      summary: Email a terminal signup verification code
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+      responses:
+        "202":
+          description: Code sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge_id]
+                properties:
+                  challenge_id: {type: string, format: uuid}
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: SMTP delivery could not be initiated
+
+  /auth/terminal/signup/verify:
+    post:
+      tags: [Authentication]
+      operationId: terminalSignupVerifyCode
+      summary: Verify a terminal signup code
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_id, code]
+              properties:
+                challenge_id: {type: string, format: uuid}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        "200":
+          description: Signup proof for a new email or guidance for an existing account
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [new, terminal_account, platform_account]}
+                  proof: {type: string, description: Present for new email addresses}
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/terminal/session:
+    get:
+      tags: [Authentication]
+      operationId: terminalSession
+      summary: Check that a user session belongs to a verified terminal user
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Active terminal-user session
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /auth/terminal/devices:
+    get:
+      tags: [Authentication]
+      operationId: listTerminalDevices
+      summary: List devices and sharing invitations for the signed-in terminal user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Owned and shared devices with incoming and outgoing sharing records
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices, shares]
+                properties:
+                  devices:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, workspace_id, channel_id, access, status]
+                      properties:
+                        id: {type: string, format: uuid}
+                        name: {type: string}
+                        external_id: {type: string, nullable: true}
+                        workspace_id: {type: string, format: uuid}
+                        channel_id: {type: string, format: uuid}
+                        status: {type: string}
+                        access: {type: string, enum: [owner, shared]}
+                        shared_by: {type: string, nullable: true}
+                  shares:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, device_id, device_name, shared_by, access_level, status, direction]
+                      properties:
+                        id: {type: string, format: uuid}
+                        device_id: {type: string, format: uuid}
+                        device_name: {type: string}
+                        shared_by: {type: string}
+                        recipient: {type: string, nullable: true}
+                        access_level: {type: string, enum: [read_only]}
+                        status: {type: string, enum: [pending, active]}
+                        direction: {type: string, enum: [incoming, outgoing]}
+        "403":
+          description: A verified terminal account is required
+  /auth/terminal/devices/claim:
+    post:
+      tags: [Authentication]
+      operationId: claimTerminalDevice
+      summary: Claim an activated device using its single-use binding code
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string, maxLength: 95}
+      responses:
+        "201":
+          description: The signed-in terminal user is the primary owner
+        "400":
+          description: Binding code is invalid or already used
+        "409":
+          description: Device activation is required
+        "429":
+          description: Too many binding attempts
+  /auth/terminal/devices/{id}/shares:
+    post:
+      tags: [Authentication]
+      operationId: inviteTerminalDeviceShare
+      summary: Invite a verified terminal user to view an owned device
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: {type: string, format: email, maxLength: 254}
+      responses:
+        "201":
+          description: A pending invitation is available to the recipient
+        "400":
+          description: Recipient is unavailable
+        "404":
+          description: Device is unavailable to the caller
+        "409":
+          description: The user already has an active or pending share
+  /auth/terminal/devices/{id}/release:
+    post:
+      tags: [Authentication]
+      operationId: releaseTerminalDevice
+      summary: Revoke ownership and shares and issue a new binding code
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: The new binding code is returned once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [binding_code]
+                properties:
+                  binding_code: {type: string}
+        "404":
+          description: Device is unavailable to the caller
+  /auth/terminal/shares/{id}/decision:
+    post:
+      tags: [Authentication]
+      operationId: decideTerminalDeviceShare
+      summary: Accept, decline, remove, or revoke a device share
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: string, enum: [accept, revoke]}
+      responses:
+        "204":
+          description: Share decision recorded
+        "404":
+          description: Share is unavailable to the caller
+  /auth/terminal/email/resend:
+    post:
+      tags: [Authentication]
+      operationId: resendTerminalVerification
+      summary: Request another terminal-user verification email
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+      responses:
+        "202":
+          description: Request accepted
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /auth/login:
     post:
       tags: [Authentication]

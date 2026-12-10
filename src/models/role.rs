@@ -14,6 +14,8 @@ pub struct Role {
     pub deleted_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
+    pub created_by: Option<Uuid>,
+    pub updated_by: Option<Uuid>,
     /// `Some("config")` when provisioned from the bootstrap YAML.
     #[sqlx(default)]
     pub managed_by: Option<String>,
