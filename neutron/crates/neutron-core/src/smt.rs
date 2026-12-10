@@ -689,6 +689,13 @@ impl Encoder {
             }
             Pred::HasRole { role } => self.role(ns, role),
             Pred::PlatformRole { role } => self.platform_role(role),
+            // A request attribute's test is free: any request may carry any
+            // value, so what holds for every choice holds for every request.
+            Pred::Context { .. } => {
+                let name = format!("context.{p}");
+                self.var(&name, Sort::Bool);
+                q(&name)
+            }
             Pred::IsSet { path } => {
                 let (_, d, _) = self.path(schema, root, &path.0);
                 and(d)
@@ -1143,6 +1150,18 @@ impl Encoder {
                 .platform_roles()
                 .into_iter()
                 .filter(|r| named_bool(&format!("platform.{r}")))
+                .collect(),
+            // A test the solver made true, given a value that passes it.
+            context: schema
+                .context_tests()
+                .into_iter()
+                .filter(|(name, like, value)| {
+                    named_bool(&format!("context.{}", Pred::Context { name: name.clone(), like: *like, value: value.clone() }))
+                })
+                .map(|(name, like, value)| {
+                    let v = if like { value.replace("\\*", "\u{0}").replace('*', "").replace('\u{0}', "*") } else { value };
+                    (name, v)
+                })
                 .collect(),
         };
         let mut req2 = req.clone();

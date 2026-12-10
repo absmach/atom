@@ -26,6 +26,9 @@ pub struct Schema {
     /// Role inheritance: `admin = ["editor"]` means admin also holds editor.
     pub role_includes: BTreeMap<String, Vec<String>>,
     pub models: IndexMap<String, Model>,
+    /// The request attributes each of the app's own actions declares
+    /// (`publish`: `subtopic`), strings the runtime supplies per request.
+    pub context: BTreeMap<String, BTreeSet<String>>,
     /// The generated Cedar schema and policies.
     pub cedar: CedarText,
 }
@@ -315,16 +318,27 @@ impl Schema {
     /// past a tenant's guard without being a member: the rules then decide.
     pub fn platform_roles(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
+        self.each_pred(|p| p.platform_roles(&mut out));
+        out
+    }
+
+    /// Every request-attribute test in the rules: name, `like`, value.
+    pub fn context_tests(&self) -> BTreeSet<(String, bool, String)> {
+        let mut out = BTreeSet::new();
+        self.each_pred(|p| p.contexts(&mut out));
+        out
+    }
+
+    fn each_pred(&self, mut f: impl FnMut(&crate::policy::Pred)) {
         for m in self.models.values() {
             let a = &m.access;
             let rules = a.actions.values().chain(a.custom.values()).chain(a.fields.values().flat_map(|r| r.values()));
             for r in rules {
                 for p in r.allow.iter().chain(r.deny.iter()) {
-                    p.platform_roles(&mut out);
+                    f(p);
                 }
             }
         }
-        out
     }
 
     pub fn principal_models(&self) -> impl Iterator<Item = &Model> {
@@ -464,6 +478,7 @@ struct Resolver {
     tenant: Option<String>,
     roles: Vec<String>,
     role_includes: BTreeMap<String, Vec<String>>,
+    context: BTreeMap<String, BTreeSet<String>>,
     uses: Vec<String>,
     project: IndexMap<String, RawModel>,
     prelude: IndexMap<String, RawModel>,
@@ -598,6 +613,18 @@ impl Resolver {
                 }
             }
         }
+        if let Some(Value::Table(ctx)) = t.remove("context") {
+            for (action, v) in ctx {
+                match string_list(&v) {
+                    Some(names) => self.context.entry(action).or_default().extend(names),
+                    None => self.diags.push(
+                        err("N0115", "context values must be lists of attribute names")
+                            .in_file(file)
+                            .at(format!("context.{action}")),
+                    ),
+                }
+            }
+        }
         if let Some(Value::Table(ext)) = t.remove("extend") {
             for (name, v) in ext {
                 match v {
@@ -617,7 +644,7 @@ impl Resolver {
                     err("N0107", format!("unknown top-level key `{key}`"))
                         .in_file(file)
                         .at(key.clone())
-                        .help("expected tenant, roles, role_includes, use, model or extend"),
+                        .help("expected tenant, roles, role_includes, context, use, model or extend"),
                 );
             }
         }
@@ -1620,6 +1647,7 @@ impl Resolver {
             roles: self.roles,
             role_includes: self.role_includes,
             models: self.models,
+            context: self.context,
             cedar: CedarText::default(),
         }
     }

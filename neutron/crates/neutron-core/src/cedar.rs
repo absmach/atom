@@ -167,6 +167,15 @@ pub fn schema_text(schema: &Schema, raw: &[(String, RawRule)]) -> String {
         }
     }
     for (action, ms) in custom {
+        // And the request attributes it declares.
+        let attrs: String = schema
+            .context
+            .get(action)
+            .into_iter()
+            .flatten()
+            .map(|a| format!(", {a:?}: String"))
+            .collect();
+        let ctx = ctx.replacen(" }", &format!("{attrs} }}"), 1);
         s.push_str(&format!(
             "action \"{action}\" appliesTo {{\n  principal: [{ps}],\n  resource: [{}],\n  {ctx}\n}};\n",
             ms.join(", ")
@@ -622,6 +631,8 @@ enum Place {
     ContextNow,
     /// `context.platform_roles`, on Atom.
     PlatformRoles,
+    /// A request attribute an action declares: `context.subtopic`.
+    Context(String),
 }
 
 impl Tr<'_> {
@@ -650,6 +661,11 @@ impl Tr<'_> {
             {
                 Some(Place::PlatformRoles)
             }
+            None if dot["left"].get("Var").and_then(Value::as_str) == Some("context")
+                && self.schema.context.values().any(|attrs| attrs.contains(&attr)) =>
+            {
+                Some(Place::Context(attr))
+            }
             _ => None,
         }
     }
@@ -671,6 +687,17 @@ impl Tr<'_> {
             }
         }
         Ok((m, None))
+    }
+
+    /// `context.<name> == "value"`, when `a` is a request attribute.
+    fn context_cmp(&self, a: &Value, b: &Value) -> Result<Option<Pred>, TrError> {
+        let Some(Place::Context(name)) = self.place(a) else {
+            return Ok(None);
+        };
+        match b.get("Value").and_then(Value::as_str) {
+            Some(value) => Ok(Some(Pred::Context { name, like: false, value: value.to_string() })),
+            None => tr_fail(format!("compare `context.{name}` with a string")),
+        }
     }
 
     fn pred(&self, e: &Value) -> Result<Pred, TrError> {
@@ -710,11 +737,35 @@ impl Tr<'_> {
                     _ => Op::Ge,
                 };
                 let (l, r) = lr(body);
+                if let Some(p) = self.context_cmp(&l, &r)?.or(self.context_cmp(&r, &l)?) {
+                    return match op {
+                        Op::Eq => Ok(p),
+                        Op::Ne => Ok(Pred::not(p)),
+                        _ => tr_fail("request attributes are compared with == or !="),
+                    };
+                }
                 let lt = self.term(&l)?;
                 let rt = self.term(&r)?;
                 self.check_enum(&lt, &rt)?;
                 self.check_enum(&rt, &lt)?;
                 Ok(Pred::Cmp { lhs: lt, cmp: op, rhs: rt })
+            }
+            "like" => {
+                let Some(Place::Context(name)) = self.place(&body["left"]) else {
+                    return tr_fail("`like` is supported on request attributes: `context.subtopic like \"telemetry/*\"`");
+                };
+                // Cedar's pattern, with literal stars escaped.
+                let mut value = String::new();
+                for part in body["pattern"].as_array().into_iter().flatten() {
+                    match part {
+                        Value::String(w) if w == "Wildcard" => value.push('*'),
+                        _ => match part.get("Literal").and_then(Value::as_str) {
+                            Some(text) => value.push_str(&text.replace('\\', "\\\\").replace('*', "\\*")),
+                            None => return tr_fail("unexpected `like` pattern"),
+                        },
+                    }
+                }
+                Ok(Pred::Context { name, like: true, value })
             }
             "in" => {
                 let (l, r) = lr(body);
@@ -886,6 +937,9 @@ impl Tr<'_> {
             Some(Place::Principal) => Ok(Term::Caller),
             Some(Place::ContextNow) => Ok(Term::Now),
             Some(Place::PlatformRoles) => tr_fail("ask for one role: `context.platform_roles.contains(\"atom-admin\")`"),
+            Some(Place::Context(name)) => tr_fail(format!(
+                "compare `context.{name}` with a string: `context.{name} == \"x\"` or `context.{name} like \"x/*\"`"
+            )),
             Some(Place::Record(p)) if p.is_empty() => Ok(Term::Record),
             Some(Place::Record(p)) => {
                 let (_, f) = self.walk(&p)?;
@@ -897,7 +951,7 @@ impl Tr<'_> {
             None => {
                 if e.get(".").is_some() {
                     return Err((
-                        "only record fields and context.now can be read".into(),
+                        "only record fields, context.now and the attributes an action declares can be read".into(),
                         Some(
                             "attributes of the principal are not in the verified fragment yet"
                                 .into(),
@@ -930,14 +984,18 @@ impl Tr<'_> {
 // Deciding with Cedar's authorizer
 
 /// Cedar's schema and policies, ready to authorize requests.
-/// A request's Cedar context: the time, and on Atom the caller's platform
-/// roles.
-fn context_json(schema: &Schema, req: &Request) -> Value {
-    if schema.runtime == crate::Runtime::Atom {
+/// A request's Cedar context: the time, on Atom the caller's platform roles,
+/// and the attributes `action` declares (an absent one is empty).
+fn context_json(schema: &Schema, req: &Request, action: &str) -> Value {
+    let mut ctx = if schema.runtime == crate::Runtime::Atom {
         json!({ "now": req.now, "platform_roles": req.platform_roles })
     } else {
         json!({ "now": req.now })
+    };
+    for a in schema.context.get(action).into_iter().flatten() {
+        ctx[a] = json!(req.context.get(a).cloned().unwrap_or_default());
     }
+    ctx
 }
 
 pub struct Engine {
@@ -1069,7 +1127,7 @@ impl Engine {
                     cp::EntityId::new(&action),
                 ),
                 uid(&ent.model, ent.id),
-                cp::Context::from_json_value(context_json(schema, req), None)
+                cp::Context::from_json_value(context_json(schema, req, &action), None)
                     .map_err(|e| e.to_string())?,
                 None,
             )

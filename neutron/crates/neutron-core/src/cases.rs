@@ -7,7 +7,7 @@ use crate::eval::{parse_principal, Decision, Ent, Evaluator, Grant, Record, Requ
 use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{FieldType, Schema, Scope};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use toml::Value;
 
 #[derive(Clone, Debug, Serialize)]
@@ -26,6 +26,9 @@ pub struct Case {
     /// Platform roles the caller holds, outside any tenant (on Atom).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub platform_roles: Vec<String>,
+    /// The request's attributes (`context = { subtopic = "telemetry" }`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub context: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -207,6 +210,10 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default(),
+            context: get("context")
+                .and_then(Value::as_table)
+                .map(|t| t.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+                .unwrap_or_default(),
         });
     }
     if diags.is_empty() {
@@ -284,6 +291,7 @@ pub fn request(
         member,
         now,
         platform_roles: BTreeSet::new(),
+        context: BTreeMap::new(),
     })
 }
 
@@ -317,8 +325,13 @@ pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
                     member: false,
                     now: suite.now,
                     platform_roles: BTreeSet::new(),
+                    context: BTreeMap::new(),
                 });
-            let req = Request { platform_roles: c.platform_roles.iter().cloned().collect(), ..req };
+            let req = Request {
+                platform_roles: c.platform_roles.iter().cloned().collect(),
+                context: c.context.clone(),
+                ..req
+            };
             let ev = Evaluator::new(schema, &suite.world, &req);
             let decision = ev.decide_target(&c.model, &target(c), c.id);
             let ent = Ent {

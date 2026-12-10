@@ -92,6 +92,10 @@ pub struct Request {
     /// `atom-admin`).
     #[serde(default)]
     pub platform_roles: BTreeSet<String>,
+    /// The request's attributes, as the app declares them on its actions
+    /// (a topic's `subtopic` on `publish`).
+    #[serde(default)]
+    pub context: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -359,6 +363,9 @@ impl<'a> Evaluator<'a> {
             }
             Pred::HasRole { role } => Trace::leaf(p.to_string(), self.roles.contains(role)),
             Pred::PlatformRole { role } => Trace::leaf(p.to_string(), self.req.platform_roles.contains(role)),
+            Pred::Context { name, like, value } => {
+                Trace::leaf(p.to_string(), Pred::context_holds(name, *like, value, &self.req.context))
+            }
             Pred::Granted { grant } => {
                 let within = self.ancestors(ent);
                 let caller = self.ancestors(&self.req.caller);

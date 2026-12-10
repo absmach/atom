@@ -45,6 +45,10 @@ pub struct AccessContext {
     /// `atom-admin`); rules name them as `context.platform_roles`.
     #[serde(default)]
     pub platform_roles: BTreeSet<String>,
+    /// The request's attributes, as the app declares them on its actions:
+    /// a broker topic's `subtopic` on `publish`.
+    #[serde(default)]
+    pub context: std::collections::BTreeMap<String, String>,
 }
 
 impl AccessContext {
@@ -55,10 +59,12 @@ impl AccessContext {
     }
 
     /// The roles a plan is folded with: the caller's tenant roles with the
-    /// ones they include, and its platform roles as `platform:<role>`.
+    /// ones they include, its platform roles as `platform:<role>`, and the
+    /// request's attributes as `context:<name>=<value>`.
     pub fn plan_roles(&self, schema: &Schema) -> BTreeSet<String> {
         let mut roles = schema.role_closure(&self.roles.iter().cloned().collect::<Vec<_>>());
         roles.extend(self.platform_roles.iter().map(|r| crate::policy::platform_key(r)));
+        roles.extend(self.context.iter().map(|(k, v)| crate::policy::context_key(k, v)));
         roles
     }
 
@@ -543,11 +549,87 @@ mod tests {
             scoped_records: Vec::new(),
             now: 1_700_000_000,
             platform_roles: BTreeSet::new(),
+            context: Default::default(),
         }
     }
 
     fn q(json: &str) -> ListQuery {
         serde_json::from_str(json).unwrap()
+    }
+
+    /// An action of the app's own declares request attributes, which rules
+    /// test with `==`, `!=` and `like`; the plans, the evaluator and Cedar
+    /// agree on them, and an absent attribute is empty.
+    #[test]
+    fn request_attributes_decide_where_rules_test_them() {
+        let src = |name: &str, text: &str| crate::Source { name: name.into(), text: text.into() };
+        let sources = [
+            src(
+                "schema/app.cedarschema",
+                "@tenant entity Shop { name: String, admin: Role, member: Role };\n\
+                 entity Line in [Shop] { shop: Shop };\n\
+                 action \"publish\" appliesTo { principal: [Human], resource: [Line], context: { subtopic: String } };",
+            ),
+            src(
+                "schema/app.cedar",
+                r#"permit (principal, action == Action::"publish", resource is Line) when { principal in resource.shop.member && context.subtopic like "telemetry/*" };
+                   permit (principal, action == Action::"publish", resource is Line) when { principal in resource.shop.admin && context.subtopic != "x*y" };"#,
+            ),
+        ];
+        let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        assert_eq!(s.context["publish"], BTreeSet::from(["subtopic".to_string()]));
+
+        let ctx = |roles: &[&str], subtopic: Option<&str>| AccessContext {
+            caller: Caller { kind: "human".into(), id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()) },
+            tenant: Some(Value::Text("7c9e6679-7425-40de-944b-e07fc1f90ae7".into())),
+            member: true,
+            roles: roles.iter().map(|r| r.to_string()).collect(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 1_700_000_000,
+            platform_roles: BTreeSet::new(),
+            context: subtopic.map(|v| ("subtopic".to_string(), v.to_string())).into_iter().collect(),
+        };
+        let id = Value::Text("1f0e6d3a-0000-4000-8000-000000000001".into());
+        let publish = Target::Custom("publish".into());
+        let plan = |c: &AccessContext| check_target_plan(&s, "Line", &id, &publish, c, Dialect::Postgres).unwrap().sql;
+        for (roles, subtopic, open) in [
+            (&["member"][..], Some("telemetry/temp"), true),
+            (&["member"], Some("control"), false),
+            (&["member"], None, false),
+            (&["admin"], Some("control"), true),
+            (&["admin"], Some("x*y"), false),
+            (&["admin"], None, true),
+        ] {
+            let sql = plan(&ctx(roles, subtopic));
+            // Folded: the attribute tests are constants, so a closed plan is
+            // the guard and nothing the rules allow.
+            assert_eq!(!sql.contains("(1 = 0)") && !sql.ends_with("1 = 0"), open, "{roles:?} {subtopic:?}: {sql}");
+        }
+
+        // The test cases file, as an app writes it.
+        let case = |who: &str, subtopic: Option<&str>, expect: bool| {
+            let context = subtopic.map(|v| format!("context = {{ subtopic = {v:?} }}\n")).unwrap_or_default();
+            format!("[[case]]\ncaller = {who:?}\ntenant = 1\nmodel = \"Line\"\nid = 10\naction = \"publish\"\n{context}expect = {expect}\n\n")
+        };
+        let text = [
+            "now = 1700000000\n[fixtures]\nShop = [{ id = 1, name = \"Acme\" }]\nHuman = [{ id = 5 }, { id = 6 }]\n\
+             Membership = [{ id = 1, shop = 1, principal = \"human:5\", roles = [\"member\"] }, { id = 2, shop = 1, principal = \"human:6\", roles = [\"admin\"] }]\n\
+             Line = [{ id = 10, shop = 1 }]\n\n"
+                .to_string(),
+            case("human:5", Some("telemetry/temp"), true),
+            case("human:5", Some("control"), false),
+            case("human:5", None, false),
+            case("human:6", Some("control"), true),
+            case("human:6", Some("x*y"), false),
+        ]
+        .concat();
+        let suite = crate::cases::parse(&s, "app.tests.toml", &text).unwrap_or_else(|d| panic!("{d:?}"));
+        assert_eq!(suite.cases.len(), 5);
+        for r in crate::cases::run(&s, &suite) {
+            assert!(r.passed, "{} {:?}: evaluator {}, Cedar {} {:?}", r.case.caller, r.case.context, r.decision.allowed, r.cedar.allowed, r.cedar.errors);
+        }
     }
 
     /// A platform role named in a rule lets its holder past the tenant's
@@ -581,6 +663,7 @@ mod tests {
             scoped_records: Vec::new(),
             now: 1_700_000_000,
             platform_roles: platform.iter().map(|r| r.to_string()).collect(),
+            context: Default::default(),
         };
         let id = Value::Text("1f0e6d3a-0000-4000-8000-000000000001".into());
         let check = |ctx: &AccessContext, a: Action| check_plan(&s, "Note", &id, a, ctx, Dialect::Postgres).unwrap().sql;
@@ -615,6 +698,7 @@ mod tests {
             expect,
             why: None,
             platform_roles: platform.iter().map(|r| r.to_string()).collect(),
+            context: Default::default(),
         };
         let suite = crate::cases::Suite {
             now: 1_700_000_000,

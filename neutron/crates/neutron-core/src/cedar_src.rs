@@ -115,6 +115,7 @@ pub(crate) fn schema_table(file: &str, text: &str, builtins: &[&str]) -> Result<
         // Actions of the app's own (`publish` on a Channel): read, create,
         // update, delete and the field actions are generated.
         let mut custom: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
+        let mut context = Table::new();
         for (name, a) in ns.get("actions").and_then(J::as_object).into_iter().flatten() {
             if crate::policy::Action::parse(name).is_some() || name.contains('.') {
                 diags.push(
@@ -125,6 +126,22 @@ pub(crate) fn schema_table(file: &str, text: &str, builtins: &[&str]) -> Result<
             }
             for m in a["appliesTo"]["resourceTypes"].as_array().into_iter().flatten().filter_map(J::as_str) {
                 custom.entry(m.to_string()).or_default().push(Value::String(name.clone()));
+            }
+            // Its request attributes: strings the runtime supplies, such as a
+            // topic's `subtopic` on `publish`.
+            let mut attrs = Vec::new();
+            for (attr, ty) in a["appliesTo"]["context"]["attributes"].as_object().into_iter().flatten() {
+                let at = format!("action {name}.context.{attr}");
+                if matches!(attr.as_str(), "now" | "platform_roles") {
+                    diags.push(fail(file, at, "N0119", format!("`context.{attr}` is the runtime's")));
+                } else if type_name(ty) != Some("String") {
+                    diags.push(fail(file, at, "N0119", "request attributes are strings"));
+                } else {
+                    attrs.push(Value::String(attr.clone()));
+                }
+            }
+            if !attrs.is_empty() {
+                context.insert(name.clone(), Value::Array(attrs));
             }
         }
         let Some(types) = ns.get("entityTypes").and_then(J::as_object) else {
@@ -321,6 +338,9 @@ pub(crate) fn schema_table(file: &str, text: &str, builtins: &[&str]) -> Result<
         }
         if !extends.is_empty() {
             out.insert("extend".into(), Value::Table(extends));
+        }
+        if !context.is_empty() {
+            out.insert("context".into(), Value::Table(context));
         }
         if !models.is_empty() {
             out.insert("model".into(), Value::Table(models));

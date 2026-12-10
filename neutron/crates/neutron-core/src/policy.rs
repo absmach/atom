@@ -200,6 +200,14 @@ pub enum Pred {
     PlatformRole {
         role: String,
     },
+    /// A request attribute the app declares on its action (`subtopic` on
+    /// `publish`) equals `value`, or with `like`, matches it as a Cedar
+    /// pattern (`*` any text, `\*` a star): `context.subtopic like "telemetry/*"`.
+    Context {
+        name: String,
+        like: bool,
+        value: String,
+    },
     /// A live grant of template `grant` gives the caller this record: on the
     /// record itself, a parent of it, or its tenant. Grants are data (rows
     /// admins add at runtime); the template that gives them meaning is code.
@@ -261,6 +269,18 @@ impl Pred {
         }
     }
 
+    /// The request-attribute tests a predicate makes: name, `like`, value.
+    pub fn contexts(&self, out: &mut BTreeSet<(String, bool, String)>) {
+        match self {
+            Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| a.contexts(out)),
+            Pred::Not { arg } => arg.contexts(out),
+            Pred::Context { name, like, value } => {
+                out.insert((name.clone(), *like, value.clone()));
+            }
+            _ => {}
+        }
+    }
+
     /// Platform roles a predicate names.
     pub fn platform_roles(&self, out: &mut BTreeSet<String>) {
         match self {
@@ -312,6 +332,52 @@ pub fn platform_key(role: &str) -> String {
     format!("platform:{role}")
 }
 
+/// How a request attribute rides in a set of roles a plan is folded with.
+pub fn context_key(name: &str, value: &str) -> String {
+    format!("context:{name}={value}")
+}
+
+/// Whether `text` matches the Cedar `like` pattern `pattern`: `*` is any
+/// text, `\*` a star.
+pub fn like(text: &str, pattern: &str) -> bool {
+    // The pattern's pieces between unescaped stars, unescaped.
+    let mut parts = vec![String::new()];
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => parts.last_mut().expect("one part").push(chars.next().unwrap_or('\\')),
+            '*' => parts.push(String::new()),
+            c => parts.last_mut().expect("one part").push(c),
+        }
+    }
+    let (first, rest) = parts.split_first().expect("one part");
+    let Some(mut left) = text.strip_prefix(first.as_str()) else {
+        return false;
+    };
+    let Some((last, middle)) = rest.split_last() else {
+        return left.is_empty();
+    };
+    for part in middle {
+        match left.find(part.as_str()) {
+            Some(i) => left = &left[i + part.len()..],
+            None => return false,
+        }
+    }
+    left.len() >= last.len() && left.ends_with(last.as_str())
+}
+
+impl Pred {
+    /// Whether a request with the attributes `context` satisfies a
+    /// [`Pred::Context`]; an attribute the request lacks is empty.
+    pub fn context_holds(name: &str, like_: bool, value: &str, context: &std::collections::BTreeMap<String, String>) -> bool {
+        let v = context.get(name).map_or("", String::as_str);
+        match like_ {
+            true => like(v, value),
+            false => v == value,
+        }
+    }
+}
+
 /// Simplify a predicate once the caller's roles are known: `has_role`
 /// becomes true or false and constants propagate.
 pub fn fold(p: &Pred, roles: &BTreeSet<String>) -> Pred {
@@ -326,6 +392,19 @@ pub fn fold(p: &Pred, roles: &BTreeSet<String>) -> Pred {
         }
         Pred::HasRole { role } => {
             if roles.contains(role) {
+                Pred::True
+            } else {
+                Pred::False
+            }
+        }
+        // And the request's attributes, as `context:<name>=<value>`.
+        Pred::Context { name, like, value } => {
+            let prefix = context_key(name, "");
+            let context: std::collections::BTreeMap<String, String> = roles
+                .iter()
+                .filter_map(|k| Some((name.clone(), k.strip_prefix(&prefix)?.to_string())))
+                .collect();
+            if Pred::context_holds(name, *like, value, &context) {
                 Pred::True
             } else {
                 Pred::False
@@ -446,6 +525,8 @@ impl fmt::Display for Pred {
             }
             Pred::HasRole { role } => write!(f, "principal in tenant.{role}"),
             Pred::PlatformRole { role } => write!(f, "context.platform_roles.contains({role:?})"),
+            Pred::Context { name, like: false, value } => write!(f, "context.{name} == {value:?}"),
+            Pred::Context { name, like: true, value } => write!(f, "context.{name} like {value:?}"),
             Pred::Granted { grant } => write!(f, "granted({grant:?})"),
             Pred::IsSet { path } => match path.0.split_last() {
                 Some((last, [])) => write!(f, "resource has {last}"),
@@ -453,5 +534,22 @@ impl fmt::Display for Pred {
                 None => write!(f, "true"),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod like_tests {
+    #[test]
+    fn like_matches_cedar_patterns() {
+        use super::like;
+        assert!(like("telemetry/temp", "telemetry/*"));
+        assert!(like("telemetry", "telemetry*"));
+        assert!(!like("control/x", "telemetry/*"));
+        assert!(like("a/b/c", "*/b/*"));
+        assert!(like("ab", "a*b"));
+        assert!(!like("a", "a*a"));
+        assert!(like("x*y", "x\\*y"));
+        assert!(!like("xzy", "x\\*y"));
+        assert!(like("exact", "exact") && !like("exactly", "exact"));
     }
 }

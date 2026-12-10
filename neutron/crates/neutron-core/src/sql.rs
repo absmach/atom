@@ -747,6 +747,21 @@ impl Lower<'_> {
                     format!(":platform_{name} = {}", self.d.bool_lit(true))
                 }
             },
+            // Request attributes are folded in with the roles too, as
+            // `context:<name>=<value>`; unfolded, a parameter per attribute.
+            Pred::Context { name, like, value } => match self.roles {
+                Some(rs) => match crate::policy::fold(p, rs) {
+                    Pred::True => "1 = 1".into(),
+                    _ => "1 = 0".into(),
+                },
+                None => {
+                    let param: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                    match like {
+                        false => format!(":context_{param} = '{}'", value.replace('\'', "''")),
+                        true => format!(":context_{param} LIKE '{}' ESCAPE '\\'", like_pattern(value).replace('\'', "''")),
+                    }
+                }
+            },
             Pred::IsSet { path } => {
                 let s = self.path(m, t, &path.0);
                 format!("{} IS NOT NULL", s.v)
@@ -1290,4 +1305,24 @@ LIMIT 50"#;
             ]
         );
     }
+}
+
+/// A Cedar `like` pattern as SQL's: `*` becomes `%`, `\\*` a star, and SQL's
+/// own wildcards are escaped.
+fn like_pattern(cedar: &str) -> String {
+    let mut out = String::new();
+    let mut chars = cedar.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some(n @ ('%' | '_' | '\\')) => out.extend(['\\', n]),
+                Some(n) => out.push(n),
+                None => out.push_str("\\\\"),
+            },
+            '*' => out.push('%'),
+            '%' | '_' => out.extend(['\\', c]),
+            c => out.push(c),
+        }
+    }
+    out
 }
