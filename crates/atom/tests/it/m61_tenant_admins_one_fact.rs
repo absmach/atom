@@ -70,7 +70,11 @@ async fn roles(pool: &Database, tenant: Uuid, who: Uuid) -> Vec<String> {
     .expect("roles")
     .flatten()
     .unwrap_or_default();
-    joined.split(',').filter(|r| !r.is_empty()).map(String::from).collect()
+    joined
+        .split(',')
+        .filter(|r| !r.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 async fn holds_admin_role(pool: &Database, tenant: Uuid, who: Uuid) -> bool {
@@ -132,7 +136,10 @@ async fn a_tenants_admins_are_one_fact() {
         bob,
     )
     .await;
-    assert!(!may_delete(&pool, bob, ch).await, "a member does not delete");
+    assert!(
+        !may_delete(&pool, bob, ch).await,
+        "a member does not delete"
+    );
     exec(
         &pool,
         "UPDATE tenant_memberships SET roles = ARRAY['admin', 'member'] WHERE tenant_id = $1 AND principal_id = $2",
@@ -141,7 +148,10 @@ async fn a_tenants_admins_are_one_fact() {
     )
     .await;
     assert!(holds_admin_role(&pool, tenant, bob).await);
-    assert!(may_delete(&pool, bob, ch).await, "made admin on the membership");
+    assert!(
+        may_delete(&pool, bob, ch).await,
+        "made admin on the membership"
+    );
     exec(
         &pool,
         "UPDATE tenant_memberships SET roles = ARRAY['member'] WHERE tenant_id = $1 AND principal_id = $2",

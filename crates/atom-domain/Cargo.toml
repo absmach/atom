@@ -9,6 +9,7 @@ license.workspace = true
 anyhow = { workspace = true }
 argon2 = { workspace = true }
 async-graphql = { workspace = true }
+atom-app = { workspace = true }
 atom-callout = { workspace = true }
 atom-core = { workspace = true }
 atom-platform = { workspace = true }
@@ -29,4 +30,3 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-atom-app = { workspace = true }

@@ -449,14 +449,15 @@ pub async fn evaluate(
     } else {
         None
     };
-    evaluate_prepared(
+    let atom = evaluate_prepared(
         pool,
         req,
         auth.ceiling_for(req.subject_id),
         cached_grants,
         cache,
     )
-    .await
+    .await?;
+    super::neutron::decide(pool, req, auth, atom).await
 }
 
 /// Low-level PDP entry taking an explicit ceiling. For unit/parity tests and the

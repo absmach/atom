@@ -756,7 +756,11 @@ async fn platform_admins_reach_every_tenant_where_rules_name_them() {
     .expect("admin token")
     .token;
 
-    assert_eq!(w.devices(&admin_t, acme).await, ["press-1"], "the platform admin lists Acme's devices");
+    assert_eq!(
+        w.devices(&admin_t, acme).await,
+        ["press-1"],
+        "the platform admin lists Acme's devices"
+    );
     let check = |token: &str, model: &str, id: Uuid, action: &str| {
         let token = token.to_string();
         let body = json!({ "tenant_id": acme, "model": model, "id": id, "action": action });
@@ -769,12 +773,26 @@ async fn platform_admins_reach_every_tenant_where_rules_name_them() {
     };
     assert!(check(&admin_t, "Device", press, "update").await);
     assert!(check(&admin_t, "Tenant", acme, "update").await);
-    assert!(!check(&admin_t, "Device", press, "delete").await, "no rule lets it delete");
+    assert!(
+        !check(&admin_t, "Device", press, "delete").await,
+        "no rule lets it delete"
+    );
     let (status, body) = w
-        .send(Method::POST, "/app/explain", &admin_t, Some(json!({ "tenant_id": acme, "model": "Device", "id": press, "action": "read" })))
+        .send(
+            Method::POST,
+            "/app/explain",
+            &admin_t,
+            Some(json!({ "tenant_id": acme, "model": "Device", "id": press, "action": "read" })),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.to_string().contains("platform role atom-admin"), "the explanation says how it passed: {body}");
+    assert!(
+        body.to_string().contains("platform role atom-admin"),
+        "the explanation says how it passed: {body}"
+    );
 
-    assert!(w.devices(&outsider_t, acme).await.is_empty(), "an outsider sees nothing");
+    assert!(
+        w.devices(&outsider_t, acme).await.is_empty(),
+        "an outsider sees nothing"
+    );
 }

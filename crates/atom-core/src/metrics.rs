@@ -36,6 +36,10 @@ pub struct AuthorityMetricRow {
 
 /// Histogram (seconds) of PDP decision latency, labelled by `result`.
 pub const DECISION_DURATION: &str = "atom_authz_decision_duration_seconds";
+/// Counter of decisions both Atom's engine and Neutron made on one object,
+/// labelled by `kind` (the object kind, e.g. `tenant`) and `outcome`
+/// (`agree`, `atom_only`: only Atom allowed, `neutron_only`: only Neutron).
+pub const ENGINE_COMPARISONS: &str = "atom_authz_engine_comparisons_total";
 /// Counter of audit-log writes that failed and were dropped.
 pub const AUDIT_WRITE_FAILURES: &str = "atom_audit_write_failures_total";
 /// Counter of hot-path audit events intentionally kept out of `audit_logs`.
@@ -140,6 +144,10 @@ mod backend {
     pub fn record_decision(elapsed: Duration, allowed: bool) {
         let result = if allowed { "allow" } else { "deny" };
         metrics::histogram!(DECISION_DURATION, "result" => result).record(elapsed.as_secs_f64());
+    }
+
+    pub fn record_engine_comparison(kind: &'static str, outcome: &'static str) {
+        metrics::counter!(ENGINE_COMPARISONS, "kind" => kind, "outcome" => outcome).increment(1);
     }
 
     pub fn record_audit_failure() {
@@ -336,6 +344,8 @@ mod backend {
     #[inline]
     pub fn record_decision(_elapsed: Duration, _allowed: bool) {}
     #[inline]
+    pub fn record_engine_comparison(_kind: &'static str, _outcome: &'static str) {}
+    #[inline]
     pub fn record_audit_failure() {}
     #[inline]
     pub fn record_audit_db_suppressed(_category: &'static str) {}
@@ -393,8 +403,9 @@ mod backend {
 pub use backend::{
     enabled, init, record_audit_db_suppressed, record_audit_failure, record_cache_invalidation,
     record_cache_lookup, record_cache_populate, record_callout, record_decision,
-    record_outbox_exhausted, record_outbox_publish_failure, record_pki_crl, record_pki_enrollment,
-    record_pki_enrollment_connection_rejection, record_pki_enrollment_peer_rejection,
-    record_pki_fleet_snapshot, record_pki_key_provider_operation, record_pki_lifecycle_operation,
-    record_rate_limit_rejection, render,
+    record_engine_comparison, record_outbox_exhausted, record_outbox_publish_failure,
+    record_pki_crl, record_pki_enrollment, record_pki_enrollment_connection_rejection,
+    record_pki_enrollment_peer_rejection, record_pki_fleet_snapshot,
+    record_pki_key_provider_operation, record_pki_lifecycle_operation, record_rate_limit_rejection,
+    render,
 };
