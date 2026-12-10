@@ -3,7 +3,7 @@ use async_graphql::{Context, Object, Result, ID};
 use uuid::Uuid;
 
 use crate::{
-    auth::{has_capability_in_scope, require_capability, AuthContext, Scope},
+    auth::{AuthContext, Scope},
     authz::repo as authz_repo,
     error::AppError,
     models::access::{AdminPageQuery, AuditQuery, ExpiringCredentialsQuery},
@@ -104,7 +104,7 @@ impl AdminQuery {
     ) -> Result<Vec<OrphanPolicy>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        require_capability(state.pool(), &auth, "manage", Scope::Platform)
+        crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform"))
             .await
             .map_err(gql_error)?;
         let policies = authz_repo::orphan_policies(
@@ -130,7 +130,7 @@ impl AdminQuery {
     ) -> Result<Vec<Credential>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        require_capability(state.pool(), &auth, "manage", Scope::Platform)
+        crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform"))
             .await
             .map_err(gql_error)?;
         let credentials = authz_repo::expiring_credentials(
@@ -158,8 +158,8 @@ async fn audit_tenant_filter(
     auth: &AuthContext,
     requested_tenant_id: Option<Uuid>,
 ) -> std::result::Result<Option<Vec<Uuid>>, AppError> {
-    if has_capability_in_scope(pool, auth, "read", Scope::Platform).await?
-        || has_capability_in_scope(pool, auth, "manage", Scope::Platform).await?
+    if crate::authz::proton::allows(pool, auth, &[("read", Scope::Platform)], crate::authz::proton::Check::platform(auth, "read_platform")).await?
+        || crate::authz::proton::allows(pool, auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(auth, "manage_platform")).await?
     {
         return Ok(None);
     }

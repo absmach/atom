@@ -26,3 +26,22 @@ action "manage_credentials" appliesTo {
   principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
   resource: [Human, Device, ServiceAccount, Workload, Application, Agent],
 };
+
+// The platform Atom runs: one record, what is done above any tenant is done
+// to it. Atom keeps the one row (see atom-app's `PLATFORM`).
+entity Platform;
+
+// Above any tenant: start a tenant, run the platform (every tenant, deleted
+// ones too, signing keys, API endpoints, audit), read how it runs, rotate
+// its signing keys.
+action "create_tenant", "manage_platform", "read_platform", "rotate_keys" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Platform],
+};
+
+// Ask on behalf of another caller (Atom's check API), and provision a
+// tenant's certificate authority: across the platform, or in one tenant.
+action "check_access", "provision_pki" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Platform, Tenant],
+};

@@ -42,6 +42,35 @@ when { resource has tenant && principal in resource.tenant.admin };
 permit (principal, action == Action::"update", resource is Agent)
 when { resource has tenant && principal in resource.tenant.admin };
 
+permit (principal, action == Action::"update", resource is ServiceAccount)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"update", resource is Workload)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"update", resource is Application)
+when { resource has tenant && principal in resource.tenant.admin };
+
+// Admins remove the callers of their tenant.
+
+permit (principal, action == Action::"delete", resource is Human)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is Device)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is ServiceAccount)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is Workload)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is Application)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is Agent)
+when { resource has tenant && principal in resource.tenant.admin };
+
 // What admins grant at runtime, on one device or on the whole tenant.
 
 @grant("device_viewer")
@@ -49,21 +78,6 @@ permit (principal in ?principal, action == Action::"read", resource is Device in
 
 @grant("device_operator")
 permit (principal in ?principal, action in [Action::"read", Action::"update"], resource is Device in ?resource);
-
-// Atom's platform administrators (`atom-admin`, a role held outside any
-// tenant) see and manage every tenant, its people and its devices.
-
-permit (principal, action in [Action::"read", Action::"update"], resource is Tenant)
-when { context.platform_roles.contains("atom-admin") };
-
-permit (principal, action in [Action::"read", Action::"update"], resource is Human)
-when { context.platform_roles.contains("atom-admin") };
-
-permit (principal, action in [Action::"read", Action::"update"], resource is Device)
-when { context.platform_roles.contains("atom-admin") };
-
-permit (principal, action in [Action::"read", Action::"update"], resource is Agent)
-when { context.platform_roles.contains("atom-admin") };
 
 // A tenant's admins manage its members and invitations; so do Atom's
 // platform administrators.
@@ -94,3 +108,64 @@ when { resource == principal || (resource has tenant && principal in resource.te
 
 permit (principal, action == Action::"manage_credentials", resource is Agent)
 when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+// Services, workloads and applications are for the tenant's admins, as
+// devices are.
+
+permit (principal, action == Action::"read", resource is ServiceAccount)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"read", resource is Workload)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"read", resource is Application)
+when { resource has tenant && principal in resource.tenant.admin };
+
+// Every caller sees itself.
+
+permit (principal, action == Action::"read", resource is ServiceAccount)
+when { resource == principal };
+
+permit (principal, action == Action::"read", resource is Workload)
+when { resource == principal };
+
+permit (principal, action == Action::"read", resource is Application)
+when { resource == principal };
+
+// Atom's platform administrators read, manage and remove every caller and
+// tenant.
+
+permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is Tenant)
+when { context.platform_roles.contains("atom-admin") };
+
+permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is Human)
+when { context.platform_roles.contains("atom-admin") };
+
+permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is Device)
+when { context.platform_roles.contains("atom-admin") };
+
+permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is ServiceAccount)
+when { context.platform_roles.contains("atom-admin") };
+
+permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is Workload)
+when { context.platform_roles.contains("atom-admin") };
+
+permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is Application)
+when { context.platform_roles.contains("atom-admin") };
+
+permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is Agent)
+when { context.platform_roles.contains("atom-admin") };
+
+// Above any tenant. A person may start a tenant of their own; Atom's
+// platform administrators run the platform.
+
+permit (principal is Human, action == Action::"create_tenant", resource is Platform);
+
+permit (principal, action in [Action::"create_tenant", Action::"manage_platform", Action::"read_platform", Action::"rotate_keys", Action::"check_access", Action::"provision_pki"], resource is Platform)
+when { context.platform_roles.contains("atom-admin") };
+
+// A tenant's admins ask on behalf of its callers, and provision its
+// certificate authority; so do Atom's platform administrators.
+
+permit (principal, action in [Action::"check_access", Action::"provision_pki"], resource is Tenant)
+when { principal in resource.admin || context.platform_roles.contains("atom-admin") };

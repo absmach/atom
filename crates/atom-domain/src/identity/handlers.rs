@@ -966,7 +966,7 @@ pub async fn rotate_keys(
     State(state): State<AppState>,
     auth: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
-    require_capability(state.pool(), &auth, "rotate", Scope::Platform).await?;
+    crate::authz::proton::require(state.pool(), &auth, &[("rotate", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "rotate_keys")).await?;
     let new_keys = crate::keys::rotate(state.pool(), &state.config.signing_keys).await?;
     *state.keys.write().await = new_keys;
     Ok(StatusCode::NO_CONTENT)

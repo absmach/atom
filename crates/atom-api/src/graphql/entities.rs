@@ -108,7 +108,7 @@ impl EntityQuery {
         let offset = offset.map(i64::from).unwrap_or(0);
 
         if deleted != DeletedFilter::Live {
-            require_any_capability(state.pool(), &auth, &[("manage", Scope::Platform)]).await?;
+            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await.map_err(gql_error)?;
             let list = repo::list_entities(
                 state.pool(),
                 entity_model::ListEntities {
@@ -402,12 +402,9 @@ impl EntityMutation {
         let details = serde_json::json!({});
 
         let result = async {
-            crate::auth::require_any_capability(
-                state.pool(),
-                &auth,
-                &[("manage", Scope::Platform)],
-            )
-            .await?;
+            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform"))
+            .await
+            ?;
             // Separate function from `update_entity`/`change_entity_status`,
             // so it needs its own `entity_status` invalidation too.
             crate::cache::invalidate::guarded_mutation(
@@ -458,12 +455,9 @@ impl EntityMutation {
         let details = serde_json::json!({});
 
         let result = async {
-            crate::auth::require_any_capability(
-                state.pool(),
-                &auth,
-                &[("manage", Scope::Platform)],
-            )
-            .await?;
+            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform"))
+            .await
+            ?;
             repo::purge_entity_with_audit(
                 state.pool(),
                 state.config.events.enabled(),

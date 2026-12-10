@@ -482,7 +482,8 @@ async fn admins_grant_access_at_runtime() {
         StatusCode::OK
     );
     assert_eq!(w.devices(&ada_t, acme).await, ["carols", "press-2"]);
-    // No rule creates or deletes devices here; a bad action or value says so.
+    // No rule creates devices here, and only the tenant's admins delete
+    // them; a bad action or value says so.
     let (status, _) = w
         .send(
             Method::POST,
@@ -494,7 +495,7 @@ async fn admins_grant_access_at_runtime() {
     assert_ne!(status, StatusCode::CREATED);
     let del = json!({ "tenant_id": acme, "model": "Device", "id": d2 });
     assert_eq!(
-        w.send(Method::POST, "/app/delete", &ada_t, Some(del))
+        w.send(Method::POST, "/app/delete", &carol_t, Some(del))
             .await
             .0,
         StatusCode::FORBIDDEN
@@ -777,8 +778,8 @@ async fn platform_admins_reach_every_tenant_where_rules_name_them() {
     assert!(check(&admin_t, "Device", press, "update").await);
     assert!(check(&admin_t, "Tenant", acme, "update").await);
     assert!(
-        !check(&admin_t, "Device", press, "delete").await,
-        "no rule lets it delete"
+        check(&admin_t, "Device", press, "delete").await,
+        "platform admins remove callers too"
     );
     let (status, body) = w
         .send(

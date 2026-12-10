@@ -61,6 +61,122 @@ impl Check<'static> {
             action: "manage_members",
         }
     }
+
+    /// May the caller do `action` above any tenant: on the platform's one
+    /// record (`create_tenant`, `manage_platform`, `rotate_keys`, ...)?
+    pub fn platform(auth: &AuthContext, action: &'static str) -> Self {
+        Self {
+            kind: "platform",
+            subject: auth.entity_id,
+            model: atom_app::PLATFORM_MODEL,
+            id: atom_app::PLATFORM,
+            tenant: None,
+            action,
+        }
+    }
+
+    /// May the caller do `action` on `tenant` itself (`read`, `update`,
+    /// `check_access`, `provision_pki`)?
+    pub fn tenant(auth: &AuthContext, tenant: Uuid, action: &'static str) -> Self {
+        Self {
+            kind: "tenant",
+            subject: auth.entity_id,
+            model: "Tenant",
+            id: tenant,
+            tenant: Some(tenant),
+            action,
+        }
+    }
+
+    /// May the caller do `action` on the caller `id` (`read`, `update`,
+    /// `delete`, `manage_credentials`)? Its kind and tenant are looked up;
+    /// `None` when there is no such caller.
+    pub async fn caller(
+        pool: &Database,
+        auth: &AuthContext,
+        id: Uuid,
+        action: &'static str,
+    ) -> Result<Option<Self>, AppError> {
+        let sql = "SELECT kind, tenant_id FROM entities WHERE id = $1";
+        let found: Option<(String, Option<Uuid>)> = match pool {
+            Database::Postgres(p) => sqlx::query_as(sql).bind(id).fetch_optional(p).await,
+            Database::Sqlite(l) => sqlx::query_as(sql).bind(id).fetch_optional(&l.pool).await,
+        }
+        .map_err(|e| AppError::Internal(e.into()))?;
+        Ok(found.and_then(|(kind, tenant)| {
+            Some(Self {
+                kind: "entity",
+                subject: auth.entity_id,
+                model: caller_model(&kind)?,
+                id,
+                tenant,
+                action,
+            })
+        }))
+    }
+}
+
+impl Check<'static> {
+    /// The check in Atom's app that Atom's capability `capability` at
+    /// `scope` is: on the platform's record, on a tenant, or on a caller.
+    /// `None` for objects the app has no model of yet (resources, groups,
+    /// certificates, API endpoints): Atom's engine decides those.
+    pub async fn of(
+        pool: &Database,
+        auth: &AuthContext,
+        capability: &str,
+        scope: crate::auth::Scope,
+    ) -> Result<Option<Self>, AppError> {
+        use crate::auth::Scope;
+        Ok(match scope {
+            Scope::Platform => Some(Self::platform(
+                auth,
+                match capability {
+                    "read" => "read_platform",
+                    "rotate" => "rotate_keys",
+                    "create" => "create_tenant",
+                    "authz.check" => "check_access",
+                    "pki.provision" | "pki.provision_automated" => "provision_pki",
+                    _ => "manage_platform",
+                },
+            )),
+            Scope::Tenant(tenant) => Some(Self::tenant(
+                auth,
+                tenant,
+                match capability {
+                    "read" => "read",
+                    "policy.manage" | "role.manage" => "manage_members",
+                    "authz.check" => "check_access",
+                    "pki.provision" | "pki.provision_automated" => "provision_pki",
+                    _ => "update",
+                },
+            )),
+            Scope::Object(id) => {
+                let action = match capability {
+                    "read" => "read",
+                    "delete" => "delete",
+                    "revoke" | "rotate" => "manage_credentials",
+                    "manage" | "write" => "update",
+                    _ => return Ok(None),
+                };
+                Self::caller(pool, auth, id, action).await?
+            }
+        })
+    }
+}
+
+/// [`require`], answering whether rather than refusing.
+pub async fn allows(
+    pool: &Database,
+    auth: &AuthContext,
+    checks: &[(&str, crate::auth::Scope)],
+    check: Check<'_>,
+) -> Result<bool, AppError> {
+    match require(pool, auth, checks, check).await {
+        Ok(()) => Ok(true),
+        Err(AppError::Forbidden) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// Atom's capability gate over `checks`, passed through [`gate`] as `check`:
@@ -71,7 +187,7 @@ pub async fn require(
     checks: &[(&str, crate::auth::Scope)],
     check: Check<'_>,
 ) -> Result<(), AppError> {
-    let atom = match crate::auth::require_any_capability(pool, auth, checks).await {
+    let atom = match crate::auth::engine_require_any_capability(pool, auth, checks).await {
         Ok(()) => true,
         Err(AppError::Forbidden) => false,
         Err(e) => return Err(e),
@@ -91,16 +207,64 @@ pub async fn gate(
     atom: bool,
 ) -> Result<bool, AppError> {
     let mode = decisions();
-    if mode == Decisions::Atom || check.tenant.is_none() {
+    if mode == Decisions::Atom {
         return Ok(atom);
     }
-    let app = match atom_app::atom_project() {
-        Ok(app) => app,
-        Err(e) => return failed(mode, &check, e.to_string(), atom),
-    };
-    // An app of the deployment's own may not decide this: Atom does.
-    if app.target(check.model, check.action).is_err() {
+    match answer(pool, auth, &check).await {
+        Ok(None) => Ok(atom),
+        Ok(Some(proton)) => compare(mode, &check, atom, proton),
+        Err(e) => failed(mode, &check, e, atom),
+    }
+}
+
+/// Atom's answer `atom` to any of its capability `checks`, compared with
+/// Proton's, or replaced by it, where Atom's app has a counterpart (see
+/// [`Check::of`]): Proton allows when it allows any of them. Without a
+/// counterpart for any, Atom's answer stands.
+pub async fn gate_any(
+    pool: &Database,
+    auth: &AuthContext,
+    checks: &[(&str, crate::auth::Scope)],
+    atom: bool,
+) -> Result<bool, AppError> {
+    let mode = decisions();
+    if mode == Decisions::Atom {
         return Ok(atom);
+    }
+    let mut first = None;
+    let mut proton = false;
+    for (capability, scope) in checks {
+        let Some(check) = Check::of(pool, auth, capability, *scope).await? else {
+            continue;
+        };
+        match answer(pool, auth, &check).await {
+            Ok(None) => continue,
+            Ok(Some(allowed)) => proton |= allowed,
+            Err(e) => return failed(mode, &check, e, atom),
+        }
+        first.get_or_insert(check);
+    }
+    match first {
+        None => Ok(atom),
+        Some(check) => compare(mode, &check, atom, proton),
+    }
+}
+
+/// Proton's answer to `check`: `None` where the app has no rule for it, as an
+/// app of the deployment's own may not. Lifecycle stays Atom's: an inactive
+/// caller, or tenant, is allowed nothing.
+async fn answer(pool: &Database, auth: &AuthContext, check: &Check<'_>) -> Result<Option<bool>, String> {
+    let app = atom_app::atom_project().map_err(|e| e.to_string())?;
+    if app.target(check.model, check.action).is_err() {
+        return Ok(None);
+    }
+    let active = crate::auth::actor_is_active(pool, check.subject).await.map_err(|e| e.to_string())?
+        && match (check.model, check.tenant) {
+            ("Tenant", Some(t)) => crate::auth::tenant_is_active(pool, t).await.map_err(|e| e.to_string())?,
+            _ => true,
+        };
+    if !active {
+        return Ok(Some(false));
     }
     // The caller with its token's scopes; another subject as itself.
     let token = match (
@@ -109,13 +273,13 @@ pub async fn gate(
     ) {
         (false, _) => None,
         (true, Some(c)) => Some(c),
-        (true, None) => return Ok(false),
+        (true, None) => return Ok(Some(false)),
     };
     let who = atom_app::Who {
         caller: check.subject,
         token,
     };
-    let proton = match app
+    match app
         .check(
             pool,
             who,
@@ -126,10 +290,15 @@ pub async fn gate(
         )
         .await
     {
-        Ok(allowed) => allowed,
-        Err(atom_app::ListError::UnknownCaller) => false,
-        Err(e) => return failed(mode, &check, e.to_string(), atom),
-    };
+        Ok(allowed) => Ok(Some(allowed)),
+        Err(atom_app::ListError::UnknownCaller) => Ok(Some(false)),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Count how Atom's engine and Proton compare on `check`, and say who
+/// decides.
+fn compare(mode: Decisions, check: &Check<'_>, atom: bool, proton: bool) -> Result<bool, AppError> {
     let outcome = match (atom, proton) {
         (true, true) | (false, false) => "agree",
         (true, false) => "atom_only",

@@ -43,7 +43,7 @@ const ATOM_PROJECT: [(&str, &str); 2] = [
 
 /// The default app's data-model migrations, as `proton migrate` wrote them
 /// into `project/migrations/`. A test keeps this list in step with the files.
-const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 3] = [
+const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 4] = [
     (
         "0001_init.sql",
         include_str!("../project/migrations/postgres/0001_init.sql"),
@@ -56,8 +56,12 @@ const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 3] = [
         "0003_directory_role.sql",
         include_str!("../project/migrations/postgres/0003_directory_role.sql"),
     ),
+    (
+        "0004_platform.sql",
+        include_str!("../project/migrations/postgres/0004_platform.sql"),
+    ),
 ];
-const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 2] = [
+const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 3] = [
     (
         "0001_init.sql",
         include_str!("../project/migrations/sqlite/0001_init.sql"),
@@ -65,6 +69,10 @@ const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 2] = [
     (
         "0002_agents.sql",
         include_str!("../project/migrations/sqlite/0002_agents.sql"),
+    ),
+    (
+        "0003_platform.sql",
+        include_str!("../project/migrations/sqlite/0003_platform.sql"),
     ),
 ];
 /// What the default app's migrations give, as `proton migrate` recorded it.
@@ -97,6 +105,13 @@ pub fn atom_project() -> Result<&'static App, &'static LoadError> {
     })
     .as_ref()
 }
+
+/// The model of the platform Atom runs: one record, what is done above any
+/// tenant is done to it (`create_tenant`, `rotate_keys`, ...).
+pub const PLATFORM_MODEL: &str = "Platform";
+
+/// The platform's one record.
+pub const PLATFORM: uuid::Uuid = uuid::Uuid::nil();
 
 /// The environment variable naming the folder of the Proton app Atom runs.
 pub const APP_DIR: &str = "ATOM_APP_DIR";
@@ -310,6 +325,25 @@ impl App {
         match db {
             Database::Postgres(pool) => postgres::entities(pool, &kinds).await?,
             Database::Sqlite(lite) => sqlite::entities(&lite.pool, &kinds).await?,
+        }
+        // The platform's one record, where the app declares it.
+        if let Some(m) = self.schema.models.get(PLATFORM_MODEL) {
+            let sql = format!(
+                "INSERT INTO {} (id) SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM {} WHERE id = $1)",
+                sql::ident(&m.table),
+                sql::ident(&m.table)
+            );
+            match db {
+                Database::Postgres(pool) => {
+                    sqlx::query(&sql).bind(PLATFORM).execute(pool).await?;
+                }
+                Database::Sqlite(lite) => {
+                    sqlx::query(&sql.replace('$', "?"))
+                        .bind(PLATFORM)
+                        .execute(&lite.pool)
+                        .await?;
+                }
+            }
         }
         Ok(applied)
     }

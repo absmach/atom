@@ -1049,6 +1049,17 @@ pub async fn has_capability_in_scope(
     capability_name: &str,
     scope: Scope,
 ) -> Result<bool, AppError> {
+    let atom = engine_has_capability_in_scope(pool, auth, capability_name, scope).await?;
+    crate::authz::proton::gate_any(pool, auth, &[(capability_name, scope)], atom).await
+}
+
+/// [`has_capability_in_scope`] as Atom's engine alone decides it.
+pub async fn engine_has_capability_in_scope(
+    pool: &Database,
+    auth: &AuthContext,
+    capability_name: &str,
+    scope: Scope,
+) -> Result<bool, AppError> {
     let entity_id = auth.entity_id;
     if !actor_is_active(pool, entity_id).await? {
         return Ok(false);
@@ -1170,11 +1181,11 @@ fn is_unconditional(conditions: &serde_json::Value) -> bool {
     conditions.as_object().is_some_and(|map| map.is_empty())
 }
 
-async fn actor_is_active(pool: &Database, entity_id: Uuid) -> Result<bool, AppError> {
+pub(crate) async fn actor_is_active(pool: &Database, entity_id: Uuid) -> Result<bool, AppError> {
     repository::actor_is_active(pool, entity_id).await
 }
 
-async fn tenant_is_active(pool: &Database, tenant_id: Uuid) -> Result<bool, AppError> {
+pub(crate) async fn tenant_is_active(pool: &Database, tenant_id: Uuid) -> Result<bool, AppError> {
     repository::tenant_is_active(pool, tenant_id).await
 }
 
@@ -1182,7 +1193,27 @@ async fn action_id_by_name(pool: &Database, name: &str) -> Result<Option<Uuid>, 
     repository::action_id_by_name(pool, name).await
 }
 
+/// Whether the caller holds any of `checks`: Atom's engine decides, and
+/// Proton is asked beside it, or decides, as `ATOM_DECISIONS` says (see
+/// [`crate::authz::proton`]).
 pub async fn require_any_capability(
+    pool: &Database,
+    auth: &AuthContext,
+    checks: &[(&str, Scope)],
+) -> Result<(), AppError> {
+    let atom = match engine_require_any_capability(pool, auth, checks).await {
+        Ok(()) => true,
+        Err(AppError::Forbidden) => false,
+        Err(e) => return Err(e),
+    };
+    match crate::authz::proton::gate_any(pool, auth, checks, atom).await? {
+        true => Ok(()),
+        false => Err(AppError::Forbidden),
+    }
+}
+
+/// [`require_any_capability`] as Atom's engine alone decides it.
+pub async fn engine_require_any_capability(
     pool: &Database,
     auth: &AuthContext,
     checks: &[(&str, Scope)],
@@ -1327,21 +1358,15 @@ pub async fn require_policy_read(
 }
 
 pub async fn require_explain_access(pool: &Database, auth: &AuthContext) -> Result<(), AppError> {
-    require_any_capability(
-        pool,
-        auth,
-        &[
-            ("policy.manage", Scope::Platform),
-            ("manage", Scope::Platform),
-        ],
-    )
+    crate::authz::proton::require(pool, auth, &[("policy.manage", Scope::Platform),
+            ("manage", Scope::Platform),], crate::authz::proton::Check::platform(auth, "manage_platform"))
     .await
 }
 
 /// Convenience for the common platform-`manage` check used by the existing
 /// `RequireManage` extractor and admin hygiene endpoints.
 pub async fn has_global_manage(pool: &Database, auth: &AuthContext) -> Result<bool, AppError> {
-    has_capability_in_scope(pool, auth, "manage", Scope::Platform).await
+    crate::authz::proton::allows(pool, auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(auth, "manage_platform")).await
 }
 
 /// Imperative gate: returns `Forbidden` if the entity does not hold the
