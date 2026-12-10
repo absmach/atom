@@ -96,13 +96,13 @@ async fn proton_decides_on_tenants_when_asked_to() {
         out
     };
 
-    assert_eq!(decisions(), Decisions::Shadow, "shadow by default");
+    assert_eq!(decisions(), Decisions::Proton, "proton by default");
+    set_decisions(Decisions::Shadow);
     let shadow = table(pool.clone()).await;
     set_decisions(Decisions::Atom);
     let atom = table(pool.clone()).await;
     set_decisions(Decisions::Proton);
     let proton = table(pool.clone()).await;
-    set_decisions(Decisions::Shadow);
 
     assert_eq!(shadow, atom, "in shadow, Atom's engine still decides");
     let got = |t: &[(&str, &str, bool)], who: &str, action: &str| {
@@ -304,6 +304,7 @@ async fn proton_decides_on_callers_members_and_credentials() {
     let proton = answers(&pool, &callers, tenant, &targets).await;
     set_decisions(Decisions::Shadow);
     let shadow = answers(&pool, &callers, tenant, &targets).await;
+    set_decisions(Decisions::Proton);
 
     assert_eq!(shadow, atom, "in shadow, Atom's engine still decides");
     let differ: Vec<_> = atom
@@ -346,7 +347,7 @@ async fn proton_decides_on_callers_members_and_credentials() {
                 .await
                 .expect("evaluate")
                 .allowed;
-            set_decisions(Decisions::Shadow);
+            set_decisions(Decisions::Proton);
             allowed
         }
     };
