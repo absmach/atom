@@ -662,6 +662,7 @@ enum EntityKind {
 	service
 	workload
 	application
+	agent
 }
 
 type EntityList {

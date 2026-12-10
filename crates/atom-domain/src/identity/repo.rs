@@ -912,6 +912,7 @@ fn entity_kind_from_profile(kind: &str) -> Result<EntityKind, AppError> {
         "service" => Ok(EntityKind::Service),
         "workload" => Ok(EntityKind::Workload),
         "application" => Ok(EntityKind::Application),
+        "agent" => Ok(EntityKind::Agent),
         other => Err(AppError::bad_request(format!(
             "profile kind '{other}' is not a valid entity kind"
         ))),
@@ -925,6 +926,7 @@ fn entity_kind_as_str(kind: &EntityKind) -> &'static str {
         EntityKind::Service => "service",
         EntityKind::Workload => "workload",
         EntityKind::Application => "application",
+        EntityKind::Agent => "agent",
     }
 }
 

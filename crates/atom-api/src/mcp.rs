@@ -743,7 +743,7 @@ fn list_entities_input_schema() -> Value {
             "q": { "type": "string", "description": "Free-text search." },
             "kind": {
                 "type": "string",
-                "enum": ["human", "device", "service", "workload", "application"],
+                "enum": ["human", "device", "service", "workload", "application", "agent"],
             },
             "tenantId": uuid("Only entities in this tenant."),
             "status": { "type": "string", "enum": ["active", "inactive", "suspended"] },

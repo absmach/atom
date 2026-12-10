@@ -30,6 +30,7 @@ pub enum GqlEntityKind {
     Service,
     Workload,
     Application,
+    Agent,
 }
 
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
@@ -3029,6 +3030,7 @@ impl From<GqlEntityKind> for EntityKind {
             GqlEntityKind::Service => EntityKind::Service,
             GqlEntityKind::Workload => EntityKind::Workload,
             GqlEntityKind::Application => EntityKind::Application,
+            GqlEntityKind::Agent => EntityKind::Agent,
         }
     }
 }
@@ -3041,6 +3043,7 @@ impl From<&EntityKind> for GqlEntityKind {
             EntityKind::Service => GqlEntityKind::Service,
             EntityKind::Workload => GqlEntityKind::Workload,
             EntityKind::Application => GqlEntityKind::Application,
+            EntityKind::Agent => GqlEntityKind::Agent,
         }
     }
 }

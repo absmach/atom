@@ -9,6 +9,10 @@ pub enum EntityKind {
     Service,
     Workload,
     Application,
+    // Software that reasons and acts, such as an LLM agent calling tools, with
+    // an identity of its own. (A plain comment: a doc comment changes the
+    // bootstrap schema's shape for the whole enum.)
+    Agent,
 }
 
 impl EntityKind {

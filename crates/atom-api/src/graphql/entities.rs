@@ -184,6 +184,7 @@ fn entity_object_type(kind: &crate::models::enums::EntityKind) -> String {
         crate::models::enums::EntityKind::Service => "entity:service",
         crate::models::enums::EntityKind::Workload => "entity:workload",
         crate::models::enums::EntityKind::Application => "entity:application",
+        crate::models::enums::EntityKind::Agent => "entity:agent",
     }
     .to_string()
 }

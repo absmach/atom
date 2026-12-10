@@ -134,6 +134,7 @@ fn persisted_v1_enum_spellings_match_runtime() {
             EntityKind::Service,
             EntityKind::Workload,
             EntityKind::Application,
+            EntityKind::Agent,
         ]),
         expected("entityKind")
     );

@@ -537,7 +537,14 @@ mod tests {
 
         assert_eq!(
             enum_names(&data, "entityKind"),
-            set(&["human", "device", "service", "workload", "application"])
+            set(&[
+                "human",
+                "device",
+                "service",
+                "workload",
+                "application",
+                "agent"
+            ])
         );
         assert_eq!(
             enum_names(&data, "entityStatus"),

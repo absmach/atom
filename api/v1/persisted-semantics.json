@@ -24,7 +24,7 @@
     "credentialStatus": ["active", "revocation_pending", "revoked"],
     "deletedFilter": ["live", "deleted", "all"],
     "effect": ["allow", "deny"],
-    "entityKind": ["human", "device", "service", "workload", "application"],
+    "entityKind": ["human", "device", "service", "workload", "application", "agent"],
     "entityOrderField": [
       "created_at",
       "updated_at",

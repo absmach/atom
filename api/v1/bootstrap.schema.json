@@ -660,7 +660,8 @@
         "device",
         "service",
         "workload",
-        "application"
+        "application",
+        "agent"
       ],
       "type": "string"
     },
