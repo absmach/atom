@@ -167,6 +167,8 @@ async fn platform_gate_inherits_manage_into_any_tenant() {
 #[tokio::test]
 #[ignore]
 async fn tenant_policy_manage_does_not_leak_to_other_tenants_or_platform() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let p = pool().await;
     let t1 = tenant(&p).await;
     let t2 = tenant(&p).await;
@@ -229,6 +231,8 @@ async fn tenant_owned_object_kind_policy_is_bounded_by_policy_tenant_id() {
 #[tokio::test]
 #[ignore]
 async fn manage_at_tenant_scope_does_not_satisfy_platform_lifecycle_gate() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let p = pool().await;
     let t = tenant(&p).await;
     let actor = entity(&p, None).await;

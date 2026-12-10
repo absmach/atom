@@ -1,13 +1,14 @@
-//! Proton's say on Atom's own objects, beside Atom's engine, while Atom
-//! moves its decisions onto Proton ([`Decisions`]): asked and compared in
-//! `shadow`, deciding in `proton`.
+//! Proton decides on Atom's own objects ([`Decisions`]): deciding in
+//! `proton`, the default; asked beside Atom's engine and compared in
+//! `shadow`; not asked in `atom`.
 //!
-//! What both decide is compared: on a tenant and on a caller (a person, a
-//! device...), `read`, and `manage` as Proton's `update`; who manages a
-//! tenant's members (`manage_members` on `Tenant`) and a caller's credentials
-//! (`manage_credentials` on the caller). Anything else, a lifecycle denial
-//! (an inactive tenant or caller), a record outside any tenant, and an action
-//! the app declares no rule for stay with Atom's engine.
+//! Atom's capability checks become checks in Atom's app ([`Check::of`]): on
+//! the platform's one record (`create_tenant`, `manage_platform`, ...), on a
+//! tenant (`read`, `update`, `manage_members`, ...), on a caller (`read`,
+//! `update`, `delete`, `manage_credentials`). Lifecycle stays Atom's: an
+//! inactive caller or tenant is allowed nothing. Objects the app has no model
+//! of yet (resources, groups, certificates, API endpoints), and actions the
+//! app declares no rule for, stay with Atom's engine.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -21,7 +22,7 @@ use crate::{
     models::policy::{AuthzRequest, AuthzResponse},
 };
 
-static MODE: AtomicU8 = AtomicU8::new(Decisions::Shadow as u8);
+static MODE: AtomicU8 = AtomicU8::new(Decisions::Proton as u8);
 
 /// Set who decides on Atom's own objects, from `ATOM_DECISIONS`.
 pub fn set_decisions(mode: Decisions) {
@@ -31,8 +32,8 @@ pub fn set_decisions(mode: Decisions) {
 pub fn decisions() -> Decisions {
     match MODE.load(Ordering::Relaxed) {
         m if m == Decisions::Atom as u8 => Decisions::Atom,
-        m if m == Decisions::Proton as u8 => Decisions::Proton,
-        _ => Decisions::Shadow,
+        m if m == Decisions::Shadow as u8 => Decisions::Shadow,
+        _ => Decisions::Proton,
     }
 }
 

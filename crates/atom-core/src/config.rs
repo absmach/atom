@@ -129,13 +129,13 @@ pub struct Config {
 
 /// Who decides on Atom's own objects, tenants, callers, memberships and
 /// credentials (`ATOM_DECISIONS`): Atom's engine alone; Atom's engine with
-/// Proton asked too and any disagreement logged and counted (`shadow`, the
-/// default); or Proton, from the app's Cedar rules.
+/// Proton asked too and any disagreement logged and counted (`shadow`); or
+/// Proton, from the app's Cedar rules (the default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Decisions {
     Atom,
-    #[default]
     Shadow,
+    #[default]
     Proton,
 }
 
@@ -143,8 +143,8 @@ impl Decisions {
     pub fn from_env_value(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "atom" => Ok(Self::Atom),
-            "" | "shadow" => Ok(Self::Shadow),
-            "proton" => Ok(Self::Proton),
+            "shadow" => Ok(Self::Shadow),
+            "" | "proton" => Ok(Self::Proton),
             other => {
                 anyhow::bail!("ATOM_DECISIONS must be atom, shadow, or proton, got {other}")
             }

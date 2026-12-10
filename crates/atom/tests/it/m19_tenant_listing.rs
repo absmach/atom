@@ -284,6 +284,8 @@ async fn inactive_membership_statuses_do_not_list_tenant() {
 #[tokio::test]
 #[ignore]
 async fn explicit_tenant_read_deny_overrides_membership_visibility() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let p = pool().await;
     let target = make_tenant(&p).await;
     let caller = make_human(&p, None).await;

@@ -77,3 +77,68 @@ pub fn admin_id() -> uuid::Uuid {
 pub fn admin_role_id() -> uuid::Uuid {
     "00000000-0000-0000-0000-000000000002".parse().unwrap()
 }
+
+/// Make `subject` an active member of `tenant` holding its `admin` role:
+/// what lets a caller manage the tenant and its callers under Atom's app
+/// rules (`crates/atom-app/project`).
+pub async fn make_tenant_admin(pool: &Database, subject: uuid::Uuid, tenant: uuid::Uuid) {
+    db::query(
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles, status)
+         SELECT $1, kind, $2, ARRAY['admin'], 'active' FROM principals WHERE id = $2
+         ON CONFLICT (tenant_id, principal_id) DO UPDATE SET roles = ARRAY['admin'], status = 'active'",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles, status)
+         SELECT $1, kind, $2, json_array('admin'), 'active' FROM principals WHERE id = $2
+         ON CONFLICT (tenant_id, principal_id) DO UPDATE SET roles = json_array('admin'), status = 'active'",
+    )
+    .bind(tenant)
+    .bind(subject)
+    .execute(pool)
+    .await
+    .expect("make a tenant admin");
+}
+
+/// Give `subject` Atom's platform role `atom-admin`, held outside any
+/// tenant: it runs the platform and reaches every tenant and caller.
+pub async fn make_platform_admin(pool: &Database, subject: uuid::Uuid) {
+    db::query_shared(
+        "INSERT INTO role_assignments (tenant_id, subject_kind, subject_id, role_id)
+         VALUES (NULL, 'entity', $1, $2)",
+    )
+    .bind(subject)
+    .bind(admin_role_id())
+    .execute(pool)
+    .await
+    .expect("make a platform admin");
+}
+
+/// Make `subject` an active member of `tenant` holding no role: it reads the
+/// tenant and what the app's rules give every member.
+pub async fn make_tenant_member(pool: &Database, subject: uuid::Uuid, tenant: uuid::Uuid) {
+    db::query_shared(
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+         SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
+         ON CONFLICT (tenant_id, principal_id) DO UPDATE SET status = 'active'",
+    )
+    .bind(tenant)
+    .bind(subject)
+    .execute(pool)
+    .await
+    .expect("make a tenant member");
+}
+
+/// Atom's engine decides, rather than Proton, while the guard lives. For the
+/// tests of the engine's own behaviour (runtime roles, groups, deny
+/// policies, per-record policies), which go when the engine does.
+#[must_use]
+pub struct EngineDecides;
+
+pub fn engine_decides() -> EngineDecides {
+    atom::authz::proton::set_decisions(atom::config::Decisions::Atom);
+    EngineDecides
+}
+
+impl Drop for EngineDecides {
+    fn drop(&mut self) {
+        atom::authz::proton::set_decisions(atom::config::Decisions::Proton);
+    }
+}

@@ -617,6 +617,8 @@ async fn create_policy_and_authz_check_allow_and_deny() {
 #[tokio::test]
 #[ignore]
 async fn deleted_role_listing_accepts_platform_manage_without_role_read() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let pool = common::pool().await;
     let actor = entity(&pool, "human").await;
     let role_id: Uuid = crate::common::db::query_scalar(
@@ -729,6 +731,8 @@ async fn role_and_assignment_lists_refuse_callers_without_read_capabilities() {
 #[tokio::test]
 #[ignore]
 async fn policy_deletion_takes_effect_within_same_graphql_request() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let pool = common::pool().await;
     let actor = entity(&pool, "human").await;
     let manage_id = seeded_action(&pool, "manage").await;
@@ -1440,6 +1444,8 @@ async fn graphql_entity_read_object_deny_overrides_tenant_allow() {
 #[tokio::test]
 #[ignore]
 async fn graphql_entity_read_allowed_via_object_type_manage() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let pool = common::pool().await;
     let tenant_id = tenant(&pool).await;
     let subject = tenant_entity(&pool, tenant_id, "human").await;
@@ -1490,6 +1496,8 @@ async fn graphql_entity_read_allowed_via_object_type_manage() {
 #[tokio::test]
 #[ignore]
 async fn graphql_tenant_read_matches_listing_object_kind_grant() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let pool = common::pool().await;
     let tenant_id = tenant(&pool).await;
     let subject = tenant_entity(&pool, tenant_id, "human").await;

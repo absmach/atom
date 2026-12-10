@@ -22,10 +22,11 @@ when { resource has tenant && principal in resource.tenant.admin };
 permit (principal, action == Action::"read", resource is Agent)
 when { resource == principal };
 
-// Members see their tenant, as Atom's membership has always let them.
+// Members see their tenant, whatever roles they hold, as Atom's membership
+// has always let them: the tenant's guard admits only its members (and the
+// platform roles a rule names).
 
-permit (principal, action == Action::"read", resource is Tenant)
-when { principal in resource.member };
+permit (principal, action == Action::"read", resource is Tenant);
 
 // Admins manage the tenant (its custom roles), its people and its devices,
 // and so who may see or operate them.

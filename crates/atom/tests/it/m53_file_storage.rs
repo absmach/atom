@@ -199,6 +199,14 @@ async fn tenant_member(pool: &Database, actions: &[&str]) -> (Uuid, Uuid) {
     if actions.is_empty() {
         return (tenant_id, entity_id);
     }
+    // Proton decides on the tenant (writing its files is its admins',
+    // reading them any member's); Atom's engine still decides on the files
+    // themselves, which are resources until they address app records.
+    if actions.iter().any(|a| matches!(*a, "write" | "manage")) {
+        crate::common::make_tenant_admin(pool, entity_id, tenant_id).await;
+    } else {
+        crate::common::make_tenant_member(pool, entity_id, tenant_id).await;
+    }
 
     let mut action_ids = Vec::new();
     for action in actions {
@@ -829,6 +837,8 @@ async fn deny_on_resources(pool: &Database, tenant_id: Uuid, entity_id: Uuid, ac
 #[tokio::test]
 #[ignore]
 async fn resource_policies_beyond_tenant_scope_govern_files() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let h = Harness::new(|_| {}).await;
     let (tenant_id, member) = tenant_member(&h.pool, &["write", "read"]).await;
     let token = h.token(member, Some(tenant_id)).await;

@@ -144,34 +144,14 @@ async fn wait_for_application_lock(pool: &Database, application_name: &str) -> b
     false
 }
 
-async fn allow_tenant_action(pool: &Database, subject_id: Uuid, tenant_id: Uuid, action: &str) {
-    let block_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO permission_blocks (id, tenant_id, scope_mode, effect) \
-         VALUES ($1, $2, 'tenant', 'allow')", r#"INSERT INTO permission_blocks (id, tenant_id, scope_mode, effect) VALUES ($1, $2, 'tenant', 'allow')"#)
-    .bind(block_id)
-    .bind(tenant_id)
-    .execute(pool)
-    .await
-    .expect("insert tenant permission block");
-    crate::common::db::query("INSERT INTO permission_block_actions (permission_block_id, action_id) \
-         SELECT $1, id FROM actions WHERE name = $2", r#"INSERT INTO permission_block_actions (permission_block_id, action_id) SELECT $1, id FROM actions WHERE name = $2"#)
-    .bind(block_id)
-    .bind(action)
-    .execute(pool)
-    .await
-    .expect("link tenant action");
-    crate::common::db::query("INSERT INTO direct_policies \
-         (tenant_id, subject_kind, subject_id, permission_block_id) \
-         VALUES ($1, 'entity', $2, $3)", r#"INSERT INTO direct_policies (tenant_id, subject_kind, subject_id, permission_block_id) VALUES ($1, 'entity', $2, $3)"#)
-    .bind(tenant_id)
-    .bind(subject_id)
-    .bind(block_id)
-    .execute(pool)
-    .await
-    .expect("assign tenant policy");
+/// Authority over `tenant`'s callers: its `admin` role.
+async fn allow_tenant_action(pool: &Database, subject_id: Uuid, tenant_id: Uuid, _action: &str) {
+    crate::common::make_tenant_admin(pool, subject_id, tenant_id).await;
 }
 
-async fn allow_object_action(pool: &Database, subject_id: Uuid, object_id: Uuid, action: &str) {
+/// Authority over one caller: the `admin` role of its tenant, or for a
+/// caller outside any tenant, Atom's platform role.
+async fn allow_object_action(pool: &Database, subject_id: Uuid, object_id: Uuid, _action: &str) {
     let tenant_id: Option<Uuid> = crate::common::db::query_scalar(
         "SELECT tenant_id FROM entities WHERE id = $1",
         r#"SELECT tenant_id FROM entities WHERE id = $1"#,
@@ -180,32 +160,10 @@ async fn allow_object_action(pool: &Database, subject_id: Uuid, object_id: Uuid,
     .fetch_one(pool)
     .await
     .expect("object tenant");
-    let block_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO permission_blocks \
-         (id, tenant_id, scope_mode, object_id, effect) \
-         VALUES ($1, $2, 'object', $3, 'allow')", r#"INSERT INTO permission_blocks (id, tenant_id, scope_mode, object_id, effect) VALUES ($1, $2, 'object', $3, 'allow')"#)
-    .bind(block_id)
-    .bind(tenant_id)
-    .bind(object_id)
-    .execute(pool)
-    .await
-    .expect("insert object permission block");
-    crate::common::db::query("INSERT INTO permission_block_actions (permission_block_id, action_id) \
-         SELECT $1, id FROM actions WHERE name = $2", r#"INSERT INTO permission_block_actions (permission_block_id, action_id) SELECT $1, id FROM actions WHERE name = $2"#)
-    .bind(block_id)
-    .bind(action)
-    .execute(pool)
-    .await
-    .expect("link object action");
-    crate::common::db::query("INSERT INTO direct_policies \
-         (tenant_id, subject_kind, subject_id, permission_block_id) \
-         VALUES ($1, 'entity', $2, $3)", r#"INSERT INTO direct_policies (tenant_id, subject_kind, subject_id, permission_block_id) VALUES ($1, 'entity', $2, $3)"#)
-    .bind(tenant_id)
-    .bind(subject_id)
-    .bind(block_id)
-    .execute(pool)
-    .await
-    .expect("assign object policy");
+    match tenant_id {
+        Some(tenant_id) => crate::common::make_tenant_admin(pool, subject_id, tenant_id).await,
+        None => crate::common::make_platform_admin(pool, subject_id).await,
+    }
 }
 
 async fn entity_profile(pool: &Database, kind: &str, json_schema: Value) -> (Uuid, Uuid) {

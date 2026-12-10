@@ -45,20 +45,26 @@ pub(crate) fn records(limits: &[Limit]) -> Vec<ScopedRecord> {
     limits
         .iter()
         .filter(|l| l.mode == "object")
-        .filter_map(|l| {
-            Some(ScopedRecord {
-                action: action(&l.action)?,
-                id: proton_core::list::Value::Text(l.object?.to_string()),
+        .flat_map(|l| {
+            let id = l.object;
+            actions(&l.action).into_iter().filter_map(move |action| {
+                Some(ScopedRecord {
+                    action,
+                    id: proton_core::list::Value::Text(id?.to_string()),
+                })
             })
         })
         .collect()
 }
 
 /// Atom's name for an action, as Proton's: Atom changes a record by `write`.
-fn action(name: &str) -> Option<Action> {
+/// Atom's name for an action, as Proton's: Atom changes a record by
+/// `write`, and `manage` is the whole of it, reading, changing, removing.
+fn actions(name: &str) -> Vec<Action> {
     match name {
-        "write" => Some(Action::Update),
-        a => Action::parse(a),
+        "write" => vec![Action::Update],
+        "manage" => vec![Action::Read, Action::Update, Action::Delete],
+        a => Action::parse(a).into_iter().collect(),
     }
 }
 
@@ -66,17 +72,30 @@ fn action(name: &str) -> Option<Action> {
 pub(crate) fn scopes(schema: &Schema, limits: &[Limit], tenant: Option<Uuid>) -> BTreeSet<Scope> {
     let mut out = BTreeSet::new();
     for l in limits {
-        let Some(action) = action(&l.action) else {
-            continue;
-        };
         if l.tenant.is_some() && l.tenant != tenant {
             continue;
         }
+        // Atom's own objects: its callers by kind, and the tenant.
+        let callers = |kind: Option<&str>| -> Vec<&String> {
+            schema
+                .principal_models()
+                .filter(|m| kind.is_none_or(|k| m.principal.as_ref().is_some_and(|p| p.as_str() == k)))
+                .map(|m| &m.name)
+                .collect()
+        };
         let models: Vec<&String> =
             match (l.mode.as_str(), l.kind.as_deref(), l.object_type.as_deref()) {
                 ("platform" | "tenant", _, _) | ("object_kind", Some("app"), _) => {
                     schema.models.keys().collect()
                 }
+                ("object_kind", Some("entity"), _) => callers(None),
+                ("object_type", Some("entity"), Some(t)) => callers(t.strip_prefix("entity:")),
+                ("object_kind" | "object_type", Some("tenant"), _) => schema
+                    .tenant
+                    .as_ref()
+                    .and_then(|t| schema.models.get_key_value(t))
+                    .map(|(k, _)| vec![k])
+                    .unwrap_or_default(),
                 ("object_type", Some("app"), Some(t)) => t
                     .strip_prefix("app:")
                     .and_then(|m| schema.models.get_key_value(m))
@@ -84,10 +103,12 @@ pub(crate) fn scopes(schema: &Schema, limits: &[Limit], tenant: Option<Uuid>) ->
                     .unwrap_or_default(),
                 _ => Vec::new(),
             };
-        out.extend(models.into_iter().map(|m| Scope {
-            model: m.clone(),
-            action,
-        }));
+        for action in actions(&l.action) {
+            out.extend(models.iter().map(|m| Scope {
+                model: (*m).clone(),
+                action,
+            }));
+        }
     }
     out
 }
@@ -158,22 +179,25 @@ mod tests {
             limit(
                 "object_type",
                 None,
-                Some("entity"),
-                Some("entity:device"),
-                "read",
-            ),
-            limit(
-                "object_type",
-                None,
                 Some("app"),
                 Some("app:Nothing"),
                 "read",
             ),
             limit("object_kind", None, Some("resource"), None, "read"),
-            limit("platform", None, None, None, "manage"),
         ] {
             assert!(scopes(s, &[l], Some(t)).is_empty());
         }
+        // Atom's own objects are the app's callers and tenant; `manage` is
+        // the whole of a record.
+        let devices = scopes(
+            s,
+            &[limit("object_type", None, Some("entity"), Some("entity:device"), "read")],
+            Some(t),
+        );
+        assert_eq!(devices.len(), 1);
+        assert!(has(&devices, "Device", Action::Read));
+        let all = scopes(s, &[limit("platform", None, None, None, "manage")], Some(t));
+        assert!(has(&all, "Human", Action::Delete) && has(&all, "Tenant", Action::Read));
         // A limit on one record reaches that record, for the actions it names.
         let one_record = records(&[
             limit("object", None, None, None, "read"),
@@ -183,7 +207,7 @@ mod tests {
         ]);
         assert_eq!(
             one_record.iter().map(|r| r.action).collect::<Vec<_>>(),
-            [Action::Read, Action::Update]
+            [Action::Read, Action::Update, Action::Read, Action::Update, Action::Delete]
         );
     }
 }

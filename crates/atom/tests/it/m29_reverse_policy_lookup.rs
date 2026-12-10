@@ -900,6 +900,8 @@ async fn a_widely_shared_object_paginates() {
 #[tokio::test]
 #[ignore]
 async fn group_scope_matching_agrees_with_the_pdp() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let pool = common::pool().await;
     let tenant_id = tenant(&pool).await;
     let read = seeded_action(&pool, "read").await;

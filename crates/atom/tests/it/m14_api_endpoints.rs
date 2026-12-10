@@ -19,9 +19,6 @@ use atom::{
     keys::{self, ActiveKeys},
     models::{
         api_endpoint::{CreateApiEndpoint, ListApiEndpoints, UpdateApiEndpoint},
-        enums::{Effect, SubjectKind},
-        policy::{CreatePermissionBlock, CreateRoleAssignment},
-        role::CreateRole,
     },
     routes::create_router,
     state::AppState,
@@ -124,54 +121,7 @@ async fn tenant_manager(pool: &Database) -> (Uuid, Uuid) {
     .await
     .expect("insert tenant manager");
 
-    let manage_action_id: Uuid = crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = 'manage'",
-        r#"SELECT id FROM actions WHERE name = 'manage'"#,
-    )
-    .fetch_one(pool)
-    .await
-    .expect("seeded manage action");
-    let role = authz_repo::create_role(
-        pool,
-        CreateRole {
-            name: format!("endpoint-manager-{entity_id}"),
-            tenant_id: Some(tenant_id),
-            description: None,
-        },
-    )
-    .await
-    .expect("create tenant-manager role");
-    let block = authz_repo::create_permission_block(
-        pool,
-        CreatePermissionBlock {
-            tenant_id: Some(tenant_id),
-            scope_mode: "tenant".into(),
-            object_kind: None,
-            object_type: None,
-            object_id: None,
-            group_id: None,
-            effect: Effect::Allow,
-            conditions: json!({}),
-            action_ids: vec![manage_action_id],
-        },
-    )
-    .await
-    .expect("create tenant-manage block");
-    authz_repo::replace_role_permission_block_links(pool, role.id, &[block.id])
-        .await
-        .expect("link tenant-manage block");
-    authz_repo::create_role_assignment(
-        pool,
-        CreateRoleAssignment {
-            tenant_id: Some(tenant_id),
-            subject_kind: SubjectKind::Entity,
-            subject_id: entity_id,
-            role_id: role.id,
-        },
-    )
-    .await
-    .expect("assign tenant-manager role");
-
+    crate::common::make_tenant_admin(pool, entity_id, tenant_id).await;
     (tenant_id, entity_id)
 }
 

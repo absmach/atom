@@ -477,6 +477,8 @@ async fn access_tokens_are_self_scoped_with_permission_ceiling() {
 #[tokio::test]
 #[ignore]
 async fn access_token_ceiling_intersects_owner_grants() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     use atom::authz::{engine, repo as authz_repo};
     use atom::models::policy::AuthzRequest;
 
@@ -639,6 +641,8 @@ async fn access_token_ceiling_intersects_owner_grants() {
 #[tokio::test]
 #[ignore]
 async fn scoped_token_cannot_manage_credentials_or_escalate_self_check() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     use atom::authz::repo as authz_repo;
 
     let pool = common::pool().await;
@@ -1430,6 +1434,8 @@ async fn add_and_remove_ownership() {
 #[tokio::test]
 #[ignore]
 async fn delegated_access_token_mint_requires_manage_and_unscoped_caller() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     use atom::authz::repo::CredentialCeiling;
 
     let pool = common::pool().await;

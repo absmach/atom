@@ -199,6 +199,8 @@ async fn cleanup(pool: &atom::db::Database, tenant_id: Uuid) {
 #[tokio::test]
 #[ignore]
 async fn role_via_parent_group_satisfies_gate() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let p = pool().await;
     let tenant_id = make_tenant(&p).await;
     let actor = make_human(&p, tenant_id).await;
@@ -243,6 +245,8 @@ async fn role_via_parent_group_satisfies_gate() {
 #[tokio::test]
 #[ignore]
 async fn role_with_only_deny_block_does_not_satisfy_gate() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let p = pool().await;
     let tenant_id = make_tenant(&p).await;
     let actor = make_human(&p, tenant_id).await;
@@ -476,6 +480,8 @@ async fn object_gate_honours_assignment_tenant_boundary() {
 #[tokio::test]
 #[ignore]
 async fn object_deny_overrides_tenant_allow_in_read_gate() {
+    // The engine's own behaviour: goes with the engine.
+    let _engine = crate::common::engine_decides();
     let p = pool().await;
     let tenant_id = make_tenant(&p).await;
     let actor = make_human(&p, tenant_id).await;

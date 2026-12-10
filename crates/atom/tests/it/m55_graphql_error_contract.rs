@@ -58,16 +58,16 @@ fn authed_as(entity_id: Uuid, query: impl Into<String>) -> Request {
     })
 }
 
-async fn human(pool: &Database) -> Uuid {
+async fn device(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
     common::db::query_shared(
-        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
+        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'device', $2, 'active')",
     )
     .bind(id)
     .bind(format!("error-contract-{id}"))
     .execute(pool)
     .await
-    .expect("insert human");
+    .expect("insert device");
     id
 }
 
@@ -144,7 +144,8 @@ async fn conflict_resolver_error_carries_contract_extensions() {
 #[ignore]
 async fn forbidden_resolver_error_carries_contract_extensions() {
     let pool = common::pool().await;
-    let caller = human(&pool).await;
+    // A device: any person may start a tenant, a device may not.
+    let caller = device(&pool).await;
     let schema = build_schema(state(pool));
     let name = format!("error-contract-forbidden-{}", Uuid::new_v4());
 
