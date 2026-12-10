@@ -22,6 +22,7 @@ pub use atom_pki as certs;
 pub use atom_platform::{audit, cache, events, http_server, keys, mail, rate_limit, state};
 pub use atom_storage as storage;
 
+pub mod app_move;
 pub mod bootstrap;
 #[cfg(test)]
 mod contract_tests;

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 atom-api = { workspace = true }
 atom-app = { workspace = true }
+neutron-core = { workspace = true }
 atom-broker = { workspace = true }
 atom-callout = { workspace = true }
 atom-core = { workspace = true }
