@@ -12,3 +12,15 @@ entity Tenant {
   @includes("member") admin: Role,
   member: Role,
 };
+
+// Who manages a tenant's members and invitations, and who manages a caller's
+// credentials (passwords, access tokens, shared keys): Atom asks these when it
+// decides through Neutron (ATOM_DECISIONS).
+action "manage_members" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application],
+  resource: [Tenant],
+};
+action "manage_credentials" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application],
+  resource: [Human, Device, ServiceAccount, Workload, Application],
+};

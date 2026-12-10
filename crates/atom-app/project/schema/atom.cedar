@@ -19,13 +19,16 @@ when { resource == principal };
 permit (principal, action == Action::"read", resource is Tenant)
 when { principal in resource.member };
 
-// Admins manage the tenant (its custom roles) and its devices, and so who may
-// see or operate them.
+// Admins manage the tenant (its custom roles), its people and its devices,
+// and so who may see or operate them.
 
 permit (principal, action == Action::"update", resource is Tenant)
 when { principal in resource.admin };
 
 permit (principal, action == Action::"update", resource is Device)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"update", resource is Human)
 when { resource has tenant && principal in resource.tenant.admin };
 
 // What admins grant at runtime, on one device or on the whole tenant.
@@ -42,8 +45,35 @@ permit (principal in ?principal, action in [Action::"read", Action::"update"], r
 permit (principal, action in [Action::"read", Action::"update"], resource is Tenant)
 when { context.platform_roles.contains("atom-admin") };
 
-permit (principal, action == Action::"read", resource is Human)
+permit (principal, action in [Action::"read", Action::"update"], resource is Human)
 when { context.platform_roles.contains("atom-admin") };
 
 permit (principal, action in [Action::"read", Action::"update"], resource is Device)
 when { context.platform_roles.contains("atom-admin") };
+
+// A tenant's admins manage its members and invitations; so do Atom's
+// platform administrators.
+
+permit (principal, action == Action::"manage_members", resource is Tenant)
+when { principal in resource.admin };
+
+permit (principal, action == Action::"manage_members", resource is Tenant)
+when { context.platform_roles.contains("atom-admin") };
+
+// A caller manages its own credentials; a tenant's admins manage those of
+// the callers in their tenant, and Atom's platform administrators anyone's.
+
+permit (principal, action == Action::"manage_credentials", resource is Human)
+when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_credentials", resource is Device)
+when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_credentials", resource is ServiceAccount)
+when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_credentials", resource is Workload)
+when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_credentials", resource is Application)
+when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
