@@ -38,8 +38,7 @@
   "delegatedAuthzInvocation": {
     "operations": ["authorizedObjectIds","authzCheck","authzBulkCheck"],
     "self": "An authenticated subject may check or list its own authorization without an invocation capability; the caller's scoped-token ceiling still applies.",
-    "delegated": "A check or authorized-object listing for another subject requires authz.check in the requested object's resolved tenant scope or at platform scope. policy.manage and manage are not substitutes.",
-    "tenantResolutionKinds": ["tenant","entity","credential","policy","api_endpoint","platform"]
+    "delegated": "A check or authorized-object listing for another subject requires the app's check_access on the request's tenant, or on the platform."
   },
   "entityMutationAuthorization": {
     "operations": ["updateEntity","deleteEntity"],

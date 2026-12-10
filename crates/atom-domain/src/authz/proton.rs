@@ -183,7 +183,17 @@ pub async fn allowed(
     auth: &AuthContext,
     check: Check<'_>,
 ) -> Result<bool, AppError> {
-    match answer(pool, auth, &check).await {
+    allowed_in_context(pool, auth, check, Default::default()).await
+}
+
+/// [`allowed`], with the request attributes the app declares on the action.
+pub async fn allowed_in_context(
+    pool: &Database,
+    auth: &AuthContext,
+    check: Check<'_>,
+    context: std::collections::BTreeMap<String, String>,
+) -> Result<bool, AppError> {
+    match answer(pool, auth, &check, context).await {
         Ok(allowed) => Ok(allowed == Some(true)),
         Err(e) => Err(AppError::Internal(anyhow::anyhow!(
             "Proton on {}: {e}",
@@ -222,6 +232,44 @@ pub async fn allows_any(
     Ok(false)
 }
 
+/// Atom's app, or an internal error when it does not load.
+fn project() -> Result<&'static atom_app::App, AppError> {
+    atom_app::atom_project().map_err(|e| AppError::Internal(anyhow::anyhow!("{e}")))
+}
+
+/// Refused, as a bad request, unless the app has `model` and `action` on it.
+pub fn known(model: &str, action: &str) -> Result<(), AppError> {
+    project()?
+        .target(model, action)
+        .map(|_| ())
+        .map_err(|e| AppError::bad_request(e.to_string()))
+}
+
+/// Lifecycle stays Atom's: whether the subject of `check`, and the tenant it
+/// is about, are active.
+async fn active(pool: &Database, check: &Check<'_>) -> Result<bool, AppError> {
+    Ok(crate::auth::actor_is_active(pool, check.subject).await?
+        && match (check.model, check.tenant) {
+            ("Tenant", Some(t)) => crate::auth::tenant_is_active(pool, t).await?,
+            _ => true,
+        })
+}
+
+/// Who the app is asked about: the caller with its token's scopes, another
+/// subject as itself. `None` for a scoped caller whose credential is unknown,
+/// which is allowed nothing.
+fn who(auth: &AuthContext, subject: Uuid) -> Option<atom_app::Who> {
+    let token = match (subject == auth.entity_id && auth.scoped, auth.credential_id) {
+        (false, _) => None,
+        (true, Some(c)) => Some(c),
+        (true, None) => return None,
+    };
+    Some(atom_app::Who {
+        caller: subject,
+        token,
+    })
+}
+
 /// Proton's answer to `check`: `None` where the app has no rule for it, as an
 /// app of the deployment's own may not. Lifecycle stays Atom's: an inactive
 /// caller, or tenant, is allowed nothing.
@@ -229,44 +277,141 @@ async fn answer(
     pool: &Database,
     auth: &AuthContext,
     check: &Check<'_>,
+    context: std::collections::BTreeMap<String, String>,
 ) -> Result<Option<bool>, String> {
     let app = atom_app::atom_project().map_err(|e| e.to_string())?;
     if app.target(check.model, check.action).is_err() {
         return Ok(None);
     }
-    let active = crate::auth::actor_is_active(pool, check.subject)
-        .await
-        .map_err(|e| e.to_string())?
-        && match (check.model, check.tenant) {
-            ("Tenant", Some(t)) => crate::auth::tenant_is_active(pool, t)
-                .await
-                .map_err(|e| e.to_string())?,
-            _ => true,
-        };
-    if !active {
+    if !active(pool, check).await.map_err(|e| e.to_string())? {
         return Ok(Some(false));
     }
-    // The caller with its token's scopes; another subject as itself.
-    let token = match (
-        check.subject == auth.entity_id && auth.scoped,
-        auth.credential_id,
-    ) {
-        (false, _) => None,
-        (true, Some(c)) => Some(c),
-        (true, None) => return Ok(Some(false)),
-    };
-    let who = atom_app::Who {
-        caller: check.subject,
-        token,
+    let Some(who) = who(auth, check.subject) else {
+        return Ok(Some(false));
     };
     match app
-        .check(pool, who, check.tenant, check.model, check.id, check.action)
+        .check_in_context(
+            pool,
+            who,
+            check.tenant,
+            check.model,
+            check.id,
+            check.action,
+            context,
+        )
         .await
     {
         Ok(allowed) => Ok(Some(allowed)),
         Err(atom_app::ListError::UnknownCaller) => Ok(Some(false)),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Why the app allows `check` or not: the tenant guard, and each allow and
+/// deny of the rule with whether it holds, as `{allowed, steps}`. An
+/// inactive subject or tenant, or an unknown caller, is a step of its own.
+pub async fn explain(
+    pool: &Database,
+    auth: &AuthContext,
+    check: Check<'_>,
+) -> Result<serde_json::Value, AppError> {
+    known(check.model, check.action)?;
+    let refused = |kind: &str, rule: &str| {
+        serde_json::json!({
+            "allowed": false,
+            "steps": [{ "kind": kind, "rule": rule, "holds": false }],
+        })
+    };
+    if !active(pool, &check).await? {
+        return Ok(refused("active", "the subject and the tenant are active"));
+    }
+    let Some(who) = who(auth, check.subject) else {
+        return Ok(refused("token", "the token's credential is known"));
+    };
+    match project()?
+        .explain(pool, who, check.tenant, check.model, check.id, check.action)
+        .await
+    {
+        Ok(explained) => Ok(explained),
+        Err(atom_app::ListError::UnknownCaller) => {
+            Ok(refused("caller", "the subject is a registered caller"))
+        }
+        Err(e) => Err(AppError::Internal(anyhow::anyhow!("Proton: {e}"))),
+    }
+}
+
+/// The ids of the records of `model` that `subject` may do `action` on in
+/// `tenant`, by id, after `after`, `limit` at most. They are found among the
+/// records the subject may read; for another action each is checked.
+#[allow(clippy::too_many_arguments)]
+pub async fn authorized_ids(
+    pool: &Database,
+    auth: &AuthContext,
+    subject: Uuid,
+    tenant: Option<Uuid>,
+    model: &str,
+    action: &str,
+    limit: u32,
+    mut after: Option<Uuid>,
+) -> Result<Vec<Uuid>, AppError> {
+    known(model, action)?;
+    let probe = Check {
+        kind: "list",
+        subject,
+        model,
+        id: Uuid::nil(),
+        tenant,
+        action,
+    };
+    if !active(pool, &probe).await? {
+        return Ok(Vec::new());
+    }
+    let Some(who) = who(auth, subject) else {
+        return Ok(Vec::new());
+    };
+    let app = project()?;
+    let page = limit.clamp(1, 1000);
+    let mut ids = Vec::new();
+    // A few pages of readable records at most: what one call may scan.
+    for _ in 0..10 {
+        let query: atom_app::ListQuery = serde_json::from_value(serde_json::json!({
+            "model": model,
+            "limit": page,
+            "after": after.map(|id| serde_json::json!({ "id": id.to_string() })),
+        }))
+        .map_err(|e| AppError::Internal(e.into()))?;
+        let rows = match app.list(pool, who, tenant, &query).await {
+            Ok(rows) => rows,
+            Err(atom_app::ListError::UnknownCaller) => return Ok(Vec::new()),
+            Err(e) => return Err(AppError::Internal(anyhow::anyhow!("Proton: {e}"))),
+        };
+        let found = rows.len();
+        for row in rows {
+            let Some(id) = row
+                .get("id")
+                .and_then(|v| v.as_str())
+                .and_then(|v| Uuid::parse_str(v).ok())
+            else {
+                continue;
+            };
+            after = Some(id);
+            let allowed = action == "read"
+                || app
+                    .check(pool, who, tenant, model, id, action)
+                    .await
+                    .map_err(|e| AppError::Internal(anyhow::anyhow!("Proton: {e}")))?;
+            if allowed {
+                ids.push(id);
+                if ids.len() == limit as usize {
+                    return Ok(ids);
+                }
+            }
+        }
+        if found < page as usize {
+            break;
+        }
+    }
+    Ok(ids)
 }
 
 /// The action in Atom's app that an Atom action on a tenant or a caller is.

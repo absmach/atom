@@ -1619,10 +1619,8 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
 
     let access = include_str!("../../atom-domain/src/authz/access.rs");
     assert!(access.contains("if auth.entity_id == subject_id"));
-    assert!(access.contains("(\"authz.check\", scope)"));
-    assert!(access.contains("(\"authz.check\", Scope::Platform)"));
-    assert!(!access.contains("(\"policy.manage\", scope)"));
-    assert!(!access.contains("(\"manage\", scope)"));
+    assert!(access.contains("Check::tenant(auth, tenant, \"check_access\")"));
+    assert!(access.contains("Check::platform(auth, \"check_access\")"));
     assert_eq!(
         contract_strings(&artifact["delegatedAuthzInvocation"]["operations"]),
         ["authorizedObjectIds", "authzCheck", "authzBulkCheck"].map(str::to_string)

@@ -360,26 +360,27 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "authz_check",
         title: "Check access",
-        description: "Ask Atom's policy decision point whether a subject may perform an \
-                      action on a resource or object. Returns allowed plus a reason.",
+        description: "Ask whether a subject may perform an action on one record of the \
+                      app's model, as the app's rules decide. Returns allowed plus a \
+                      reason.",
         input_schema: authz_input_schema,
         access: Access::Read,
         query: "mutation McpAuthzCheck($input: AuthzCheckInput!) { \
-                authzCheck(input: $input) { allowed reason details } }",
+                authzCheck(input: $input) { allowed reason } }",
         field: "authzCheck",
         wrap_input: true,
     },
     Tool {
         name: "authz_explain",
         title: "Explain access decision",
-        description: "Like authz_check, but also returns every grant that was evaluated \
-                      and the one that decided the outcome. Use it to find out why \
-                      access is allowed or denied.",
+        description: "Like authz_check, but also returns each step of the decision: \
+                      the tenant guard, and every allow and deny of the rule with \
+                      whether it holds. Use it to find out why access is allowed or \
+                      denied.",
         input_schema: authz_input_schema,
         access: Access::Read,
         query: "mutation McpAuthzExplain($input: AuthzCheckInput!) { \
-                authzExplain(input: $input) { allowed reason subject resource \
-                capability matchedBinding evaluatedBindings } }",
+                authzExplain(input: $input) { allowed steps { kind rule holds } } }",
         field: "authzExplain",
         wrap_input: true,
     },
@@ -392,20 +393,20 @@ const TOOLS: &[Tool] = &[
         input_schema: authz_bulk_input_schema,
         access: Access::Read,
         query: "mutation McpAuthzBulkCheck($checks: [AuthzCheckInput!]!) { \
-                authzBulkCheck(input: $checks) { allowed reason details } }",
+                authzBulkCheck(input: $checks) { allowed reason } }",
         field: "authzBulkCheck",
         wrap_input: false,
     },
     Tool {
         name: "authorized_object_ids",
         title: "List what a subject can access",
-        description: "The reverse of authz_check: list the ids of every object of one \
-                      kind (entity, resource, group, role, policy, api_endpoint) that a \
-                      subject may perform an action on. Paginate with limit/offset.",
+        description: "The reverse of authz_check: list the ids of the records of one of \
+                      the app's models that a subject may perform an action on. Page \
+                      with limit, and after set to the previous page's nextAfter.",
         input_schema: authorized_object_ids_input_schema,
         access: Access::Read,
         query: "query McpAuthorizedObjectIds($input: AuthorizedObjectIdsInput!) { \
-                authorizedObjectIds(input: $input) { total ids } }",
+                authorizedObjectIds(input: $input) { ids nextAfter } }",
         field: "authorizedObjectIds",
         wrap_input: true,
     },
@@ -535,23 +536,24 @@ fn authz_input_schema() -> Value {
     object_schema(
         json!({
             "subjectId": uuid("Entity whose access is being checked."),
+            "model": {
+                "type": "string",
+                "description": "The app's model the record belongs to, e.g. `Tenant`, \
+                                `Human`, `File`.",
+            },
+            "id": uuid("The record to check against."),
             "action": {
                 "type": "string",
-                "description": "Action name, e.g. `read`, `manage`, `revoke`.",
+                "description": "The app's action, e.g. `read`, `update`, `delete`.",
             },
-            "resourceId": uuid("Resource to check against."),
-            "objectKind": {
-                "type": "string",
-                "description": "Kind of a non-resource object (e.g. `entity`, `group`, \
-                                `tenant`); use together with objectId.",
-            },
-            "objectId": uuid("Non-resource object to check against."),
+            "tenantId": gated_tenant(),
             "context": {
                 "type": "object",
-                "description": "Request context visible to ABAC conditions as `context.*`.",
+                "additionalProperties": { "type": "string" },
+                "description": "Request attributes the app declares on the action.",
             },
         }),
-        &["subjectId", "action"],
+        &["subjectId", "model", "id", "action"],
     )
 }
 
@@ -623,24 +625,19 @@ fn authorized_object_ids_input_schema() -> Value {
     object_schema(
         json!({
             "subjectId": uuid("Entity whose access is being listed."),
+            "model": {
+                "type": "string",
+                "description": "The app's model to list, e.g. `Human`, `File`.",
+            },
             "action": {
                 "type": "string",
-                "description": "Action name, e.g. `read`, `manage`.",
-            },
-            "objectKind": {
-                "type": "string",
-                "enum": ["entity", "resource", "group", "role", "policy", "api_endpoint"],
-            },
-            "objectType": {
-                "type": "string",
-                "description": "Narrow to one type within the kind, e.g. `device`.",
+                "description": "The app's action, e.g. `read`, `update`.",
             },
             "tenantId": gated_tenant(),
-            "q": { "type": "string", "description": "Free-text search." },
             "limit": limit(),
-            "offset": offset(),
+            "after": uuid("The previous page's nextAfter."),
         }),
-        &["subjectId", "action", "objectKind"],
+        &["subjectId", "model", "action"],
     )
 }
 
@@ -772,14 +769,18 @@ const PROMPTS: &[Prompt] = &[
                 required: true,
             },
             PromptArgument {
-                name: "objectId",
-                description: "Resource id, or the id of the object named by objectKind.",
+                name: "model",
+                description: "The app's model the record belongs to, e.g. `Tenant`, `File`.",
                 required: true,
             },
             PromptArgument {
-                name: "objectKind",
-                description: "Kind of the object when it is not a resource, e.g. `entity`, \
-                              `group`, `tenant`.",
+                name: "id",
+                description: "The record's id.",
+                required: true,
+            },
+            PromptArgument {
+                name: "tenantId",
+                description: "The tenant the request is in, if any.",
                 required: false,
             },
         ],
@@ -802,16 +803,12 @@ const PROMPTS: &[Prompt] = &[
 fn render_why_denied(args: &PromptArgs) -> String {
     let subject = args.value("subjectId");
     let action = args.value("action");
-    let object_id = args.value("objectId");
-    let (target, object_args) = match args.get("objectKind") {
-        Some(kind) => (
-            format!("{kind} {object_id}"),
-            format!("objectKind `{kind}` and objectId {object_id}"),
-        ),
-        None => (
-            format!("resource {object_id}"),
-            format!("resourceId {object_id}"),
-        ),
+    let model = args.value("model");
+    let id = args.value("id");
+    let target = format!("{model} {id}");
+    let object_args = match args.get("tenantId") {
+        Some(tenant) => format!("model `{model}`, id {id} and tenantId {tenant}"),
+        None => format!("model `{model}` and id {id}"),
     };
     format!(
         "Find out whether entity {subject} may `{action}` on {target}, and why.
@@ -819,11 +816,11 @@ fn render_why_denied(args: &PromptArgs) -> String {
 1. Call authz_explain with subjectId {subject}, action `{action}` and {object_args}. \
 If you are not allowed to call it, use authz_check with the same arguments and work \
 from its reason in the steps below.
-2. If access is allowed, name the rule that allowed it and what the subject holds that \
+2. If access is allowed, name the allow step that holds and what the subject holds that \
 satisfies it: a role in the tenant, a platform role, or a grant.
-3. If access is denied, say whether a deny matched or no rule allowed it, and what the \
-subject would need: a role in the tenant, a platform role, a grant, or an active \
-entity or tenant.
+3. If access is denied, say which step fails: the tenant guard, no allow holding, a deny \
+holding, or an inactive subject or tenant. Say what the subject would need: a role in \
+the tenant, a platform role, a grant, or an active entity or tenant.
 4. Suggest the smallest change that would give the expected outcome, and who would \
 need to make it.
 

@@ -61,6 +61,7 @@ mod m61_tenant_admins_one_fact;
 mod m62_decisions;
 mod m63_broker_app_topics;
 mod m65_platform_roles;
+mod m66_check_api;
 mod m7_audit;
 mod m9_profiles;
 mod object_coordination;

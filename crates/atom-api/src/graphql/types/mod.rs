@@ -1,4 +1,4 @@
-use async_graphql::{Context, Enum, InputObject, MaybeUndefined, Object, Result, ID};
+use async_graphql::{Context, Enum, InputObject, MaybeUndefined, Object, Result, SimpleObject, ID};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
@@ -1701,61 +1701,62 @@ impl From<policy_model::DirectPolicy> for DirectPolicy {
     }
 }
 
-pub struct AuthzResponse(pub crate::models::policy::AuthzResponse);
+/// The app's answer to one check.
+pub struct AuthzResponse {
+    pub allowed: bool,
+    pub reason: String,
+}
 
 #[Object]
 impl AuthzResponse {
     async fn allowed(&self) -> bool {
-        self.0.allowed
-    }
-
-    async fn reason(&self) -> &str {
-        &self.0.reason
-    }
-
-    async fn details(&self) -> Option<&Value> {
-        self.0.details.as_ref()
-    }
-}
-
-pub struct AuthzExplainResponse {
-    pub allowed: bool,
-    pub reason: String,
-    pub subject: Option<Value>,
-    pub resource: Option<Value>,
-    pub capability: Option<Value>,
-    pub matched_binding: Option<Value>,
-    pub evaluated_bindings: Value,
-}
-
-#[Object]
-impl AuthzExplainResponse {
-    async fn allowed(&self) -> bool {
         self.allowed
     }
 
+    /// Why, in words.
     async fn reason(&self) -> &str {
         &self.reason
     }
+}
 
-    async fn subject(&self) -> Option<&Value> {
-        self.subject.as_ref()
-    }
+/// Why the app allows a check or not: its tenant guard, and each allow and
+/// deny of the rule with whether it holds. Allowed is the guard, some allow,
+/// and no deny.
+#[derive(SimpleObject)]
+pub struct AuthzExplainResponse {
+    pub allowed: bool,
+    pub steps: Vec<AuthzExplainStep>,
+}
 
-    async fn resource(&self) -> Option<&Value> {
-        self.resource.as_ref()
-    }
+/// One step of an explanation.
+#[derive(SimpleObject)]
+pub struct AuthzExplainStep {
+    /// `guard`, `allow` or `deny`; or `active`, `token`, `caller` when Atom
+    /// refuses before asking the rule.
+    pub kind: String,
+    pub rule: String,
+    pub holds: bool,
+}
 
-    async fn capability(&self) -> Option<&Value> {
-        self.capability.as_ref()
-    }
-
-    async fn matched_binding(&self) -> Option<&Value> {
-        self.matched_binding.as_ref()
-    }
-
-    async fn evaluated_bindings(&self) -> &Value {
-        &self.evaluated_bindings
+impl From<serde_json::Value> for AuthzExplainResponse {
+    fn from(explained: serde_json::Value) -> Self {
+        let steps = explained["steps"]
+            .as_array()
+            .map(|steps| {
+                steps
+                    .iter()
+                    .map(|step| AuthzExplainStep {
+                        kind: step["kind"].as_str().unwrap_or_default().to_string(),
+                        rule: step["rule"].as_str().unwrap_or_default().to_string(),
+                        holds: step["holds"].as_bool().unwrap_or(false),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            allowed: explained["allowed"].as_bool().unwrap_or(false),
+            steps,
+        }
     }
 }
 
@@ -2220,13 +2221,19 @@ pub struct CreateDirectPolicyInput {
     pub permission_block_id: ID,
 }
 
+/// One check: may `subjectId` do `action` on record `id` of the app's
+/// `model`, in `tenantId`?
 #[derive(InputObject)]
 pub struct AuthzCheckInput {
     pub subject_id: ID,
+    pub model: String,
+    pub id: ID,
     pub action: String,
-    pub resource_id: Option<ID>,
-    pub object_kind: Option<String>,
-    pub object_id: Option<ID>,
+    /// The tenant the request is in; without one, only records outside any
+    /// tenant are reached.
+    pub tenant_id: Option<ID>,
+    /// The request attributes the app declares on the action, as an object
+    /// of strings.
     pub context: Option<Value>,
 }
 
@@ -2567,48 +2574,25 @@ impl SubjectRoleAssignmentList {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, SimpleObject)]
 pub struct AuthorizedObjectIdList {
     pub ids: Vec<ID>,
-    pub total: i64,
+    /// Pass as `after` for the next page; none when this page is the last.
+    pub next_after: Option<ID>,
 }
 
+/// Which records of the app's `model` may `subjectId` do `action` on, in
+/// `tenantId`?
 #[derive(InputObject)]
 pub struct AuthorizedObjectIdsInput {
     pub subject_id: ID,
+    pub model: String,
     pub action: String,
-    pub object_kind: String,
-    pub object_type: Option<String>,
     pub tenant_id: Option<ID>,
-    pub q: Option<String>,
-    pub attributes_contains: Option<Value>,
-    pub external_id: Option<String>,
-    pub profile_id: Option<ID>,
-    pub entity_status: Option<GqlEntityStatus>,
-    pub parent_group_id: Option<ID>,
-    pub include_descendants: Option<bool>,
+    /// At most this many ids (default 100, at most 1000).
     pub limit: Option<i32>,
-    pub offset: Option<i32>,
-}
-
-#[Object]
-impl AuthorizedObjectIdList {
-    async fn ids(&self) -> &[ID] {
-        &self.ids
-    }
-
-    async fn total(&self) -> i64 {
-        self.total
-    }
-}
-
-impl From<access_model::AuthorizedObjectIdsResponse> for AuthorizedObjectIdList {
-    fn from(response: access_model::AuthorizedObjectIdsResponse) -> Self {
-        Self {
-            ids: response.ids.into_iter().map(id).collect(),
-            total: response.total,
-        }
-    }
+    /// The `nextAfter` of the previous page.
+    pub after: Option<ID>,
 }
 
 #[derive(Default)]
@@ -2794,35 +2778,6 @@ impl From<crate::models::policy::PolicyBinding> for PolicyBinding {
             conditions: policy.conditions,
             created_at: policy.created_at,
         })
-    }
-}
-
-impl From<crate::models::policy::AuthzResponse> for AuthzResponse {
-    fn from(response: crate::models::policy::AuthzResponse) -> Self {
-        AuthzResponse(response)
-    }
-}
-
-impl From<access_model::AuthzExplainResponse> for AuthzExplainResponse {
-    fn from(response: access_model::AuthzExplainResponse) -> Self {
-        AuthzExplainResponse {
-            allowed: response.allowed,
-            reason: response.reason,
-            subject: response
-                .subject
-                .map(|value| serde_json::to_value(value).unwrap_or(serde_json::Value::Null)),
-            resource: response
-                .resource
-                .map(|value| serde_json::to_value(value).unwrap_or(serde_json::Value::Null)),
-            capability: response
-                .capability
-                .map(|value| serde_json::to_value(value).unwrap_or(serde_json::Value::Null)),
-            matched_binding: response
-                .matched_binding
-                .map(|value| serde_json::to_value(value).unwrap_or(serde_json::Value::Null)),
-            evaluated_bindings: serde_json::to_value(response.evaluated_bindings)
-                .unwrap_or_else(|_| serde_json::json!([])),
-        }
     }
 }
 

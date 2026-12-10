@@ -1,23 +1,23 @@
-use async_graphql::{Context, Object, Result};
+//! Atom's check API: may a subject do an action on a record of the app's
+//! model? The app's Cedar rules answer, through Proton.
+
+use async_graphql::{Context, Object, Result, ID};
 use uuid::Uuid;
 
 use crate::{
     audit,
-    authz::{access, engine, repo as authz_repo},
+    auth::AuthContext,
+    authz::{access, proton},
     config::AuditPolicyConfig,
-    models::{
-        access::{self as access_model, AuthorizedObjectIdsQuery},
-        enums::AuditOutcome,
-        policy::{AuthzRequest, AuthzResponse as ModelAuthzResponse},
-    },
+    models::enums::AuditOutcome,
     state::AppState,
 };
 
 use super::{
     auth::{gql_error, require_auth, require_explain_access},
     types::{
-        parse_id, parse_optional_entity_status, parse_optional_id, AuthorizedObjectIdList,
-        AuthorizedObjectIdsInput, AuthzCheckInput, AuthzExplainResponse, AuthzResponse,
+        parse_id, parse_optional_id, AuthorizedObjectIdList, AuthorizedObjectIdsInput,
+        AuthzCheckInput, AuthzExplainResponse, AuthzResponse,
     },
 };
 
@@ -33,50 +33,32 @@ impl AuthzQuery {
     ) -> Result<AuthorizedObjectIdList> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let subject_id = parse_id(input.subject_id, "subjectId")?;
-        let tenant_id = parse_optional_id(input.tenant_id, "tenantId")?;
-        let profile_id = parse_optional_id(input.profile_id, "profileId")?;
-        let parent_group_id = parse_optional_id(input.parent_group_id, "parentGroupId")?;
-        let entity_status = parse_optional_entity_status(input.entity_status);
-        access::require_authz_check_access(state.pool(), &auth, subject_id, tenant_id)
+        let subject = parse_id(input.subject_id, "subjectId")?;
+        let tenant = parse_optional_id(input.tenant_id, "tenantId")?;
+        let after = parse_optional_id(input.after, "after")?;
+        access::require_authz_check_access(state.pool(), &auth, subject, tenant)
             .await
             .map_err(gql_error)?;
-        // A scoped token listing its own authorized set gets the ceiling-filtered
-        // answer (owner ∩ unconditional ceiling entries) straight from the SQL; a
-        // delegated listing about another subject is unaffected, mirroring
-        // `authzCheck` semantics. The filters below narrow that same result set —
-        // they are conjunctive with it, applied in the query alongside the
-        // ceiling, never a separate widening step.
-        let response = authz_repo::authorized_object_ids(
+        let limit = input.limit.unwrap_or(100).clamp(1, 1000) as u32;
+        let ids = proton::authorized_ids(
             state.pool(),
             &auth,
-            AuthorizedObjectIdsQuery {
-                subject_id,
-                action: input.action,
-                object_kind: input.object_kind,
-                object_type: input.object_type,
-                tenant_id,
-                id: None,
-                q: input.q,
-                attributes_contains: input.attributes_contains,
-                external_id: input.external_id,
-                profile_id,
-                entity_status,
-                group_type: None,
-                parent_group_id,
-                include_descendants: input.include_descendants.unwrap_or(false),
-                limit: input.limit.map(i64::from).unwrap_or(100),
-                offset: input.offset.map(i64::from).unwrap_or(0),
-                entity_order: Default::default(),
-                resource_order: Default::default(),
-                group_order: Default::default(),
-                dir: Default::default(),
-                resource_attrs: Default::default(),
-            },
+            subject,
+            tenant,
+            &input.model,
+            &input.action,
+            limit,
+            after,
         )
         .await
         .map_err(gql_error)?;
-        Ok(response.into())
+        let next_after = (ids.len() == limit as usize)
+            .then(|| ids.last().map(|id| ID(id.to_string())))
+            .flatten();
+        Ok(AuthorizedObjectIdList {
+            ids: ids.into_iter().map(|id| ID(id.to_string())).collect(),
+            next_after,
+        })
     }
 }
 
@@ -92,30 +74,7 @@ impl AuthzMutation {
     ) -> Result<AuthzResponse> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let req = authz_request(input)?;
-        let tenant_id = access::authz_request_tenant_id(state.pool(), &req)
-            .await
-            .map_err(gql_error)?;
-        access::require_authz_check_access(state.pool(), &auth, req.subject_id, tenant_id)
-            .await
-            .map_err(gql_error)?;
-        // Self-check via a scoped token returns the token-limited answer (owner ∩
-        // ceiling); a delegated check about another subject is unaffected — the
-        // engine derives the ceiling from the caller's context.
-        let response = engine::evaluate(state.pool(), &req, &auth)
-            .await
-            .map_err(gql_error)?;
-        audit_authz_check(
-            state.pool(),
-            state.config.audit_policy,
-            state.config.events.enabled(),
-            auth.entity_id,
-            &req,
-            &response,
-            tenant_id,
-        )
-        .await;
-        Ok(response.into())
+        check(state, &auth, input).await
     }
 
     async fn authz_explain(
@@ -126,23 +85,21 @@ impl AuthzMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         require_explain_access(state.pool(), &auth).await?;
-        let req = authz_request(input)?;
-        let tenant_id = access::authz_request_tenant_id(state.pool(), &req)
+        let request = Request::parse(input)?;
+        let explained = proton::explain(state.pool(), &auth, request.check())
             .await
             .map_err(gql_error)?;
-        let response = engine::explain(state.pool(), &req, &auth)
-            .await
-            .map_err(gql_error)?;
-        audit_authz_explain(
-            state.pool(),
-            state.config.events.enabled(),
+        let response = AuthzExplainResponse::from(explained);
+        audit_check(
+            state,
             auth.entity_id,
-            &req,
-            &response,
-            tenant_id,
+            &request,
+            response.allowed,
+            "authz.explain",
+            None,
         )
         .await;
-        Ok(response.into())
+        Ok(response)
     }
 
     async fn authz_bulk_check(
@@ -159,143 +116,141 @@ impl AuthzMutation {
         let state = ctx.data::<AppState>()?;
         let mut responses = Vec::with_capacity(input.len());
         for item in input {
-            let req = authz_request(item)?;
-            let tenant_id = access::authz_request_tenant_id(state.pool(), &req)
-                .await
-                .map_err(gql_error)?;
-            access::require_authz_check_access(state.pool(), &auth, req.subject_id, tenant_id)
-                .await
-                .map_err(gql_error)?;
-            let response = engine::evaluate(state.pool(), &req, &auth)
-                .await
-                .map_err(gql_error)?;
-            audit_authz_check(
-                state.pool(),
-                state.config.audit_policy,
-                state.config.events.enabled(),
-                auth.entity_id,
-                &req,
-                &response,
-                tenant_id,
-            )
-            .await;
-            responses.push(response.into());
+            responses.push(check(state, &auth, item).await?);
         }
         Ok(responses)
     }
 }
 
-fn authz_request(input: AuthzCheckInput) -> Result<AuthzRequest> {
-    Ok(AuthzRequest {
-        subject_id: parse_id(input.subject_id, "subjectId")?,
-        action: input.action,
-        resource_id: parse_optional_id(input.resource_id, "resourceId")?,
-        object_kind: input.object_kind,
-        object_id: parse_optional_id(input.object_id, "objectId")?,
-        context: input.context.unwrap_or_else(|| serde_json::json!({})),
+/// One parsed check.
+pub(crate) struct Request {
+    pub subject: Uuid,
+    pub model: String,
+    pub id: Uuid,
+    pub action: String,
+    pub tenant: Option<Uuid>,
+    pub context: std::collections::BTreeMap<String, String>,
+}
+
+impl Request {
+    fn parse(input: AuthzCheckInput) -> Result<Self> {
+        Ok(Self {
+            subject: parse_id(input.subject_id, "subjectId")?,
+            model: input.model,
+            id: parse_id(input.id, "id")?,
+            action: input.action,
+            tenant: parse_optional_id(input.tenant_id, "tenantId")?,
+            context: context(input.context)?,
+        })
+    }
+
+    pub fn check(&self) -> proton::Check<'_> {
+        proton::Check {
+            kind: "check",
+            subject: self.subject,
+            model: &self.model,
+            id: self.id,
+            tenant: self.tenant,
+            action: &self.action,
+        }
+    }
+}
+
+async fn check(
+    state: &AppState,
+    auth: &AuthContext,
+    input: AuthzCheckInput,
+) -> Result<AuthzResponse> {
+    let request = Request::parse(input)?;
+    access::require_authz_check_access(state.pool(), auth, request.subject, request.tenant)
+        .await
+        .map_err(gql_error)?;
+    proton::known(&request.model, &request.action).map_err(gql_error)?;
+    let allowed =
+        proton::allowed_in_context(state.pool(), auth, request.check(), request.context.clone())
+            .await
+            .map_err(gql_error)?;
+    audit_check(
+        state,
+        auth.entity_id,
+        &request,
+        allowed,
+        "authz.check",
+        Some(state.config.audit_policy),
+    )
+    .await;
+    Ok(AuthzResponse {
+        allowed,
+        reason: reason(allowed).into(),
     })
 }
 
-fn authz_request_target(req: &AuthzRequest) -> (Option<&str>, Option<Uuid>) {
-    match (req.object_kind.as_deref(), req.object_id) {
-        (Some(kind), Some(id)) => (Some(kind), Some(id)),
-        _ => (req.resource_id.map(|_| "resource"), req.resource_id),
+/// The request attributes of a check: an object of strings.
+fn context(value: Option<serde_json::Value>) -> Result<std::collections::BTreeMap<String, String>> {
+    let Some(value) = value else {
+        return Ok(Default::default());
+    };
+    let bad = || {
+        gql_error(crate::error::AppError::bad_request(
+            "context must be an object of strings",
+        ))
+    };
+    value
+        .as_object()
+        .ok_or_else(bad)?
+        .iter()
+        .map(|(k, v)| Ok((k.clone(), v.as_str().ok_or_else(bad)?.to_string())))
+        .collect()
+}
+
+/// A decision, in words.
+pub(crate) fn reason(allowed: bool) -> &'static str {
+    match allowed {
+        true => "the app's rules allow it",
+        false => "the app's rules allow no such action",
     }
 }
 
-async fn audit_authz_check(
-    pool: &crate::db::Database,
-    audit_policy: AuditPolicyConfig,
-    events_enabled: bool,
-    actor_id: Uuid,
-    req: &AuthzRequest,
-    response: &ModelAuthzResponse,
-    tenant_id: Option<Uuid>,
+/// Audit one check, or explanation: on the hot path, sampled by
+/// `audit_policy`, for checks.
+async fn audit_check(
+    state: &AppState,
+    actor: Uuid,
+    request: &Request,
+    allowed: bool,
+    event: &'static str,
+    audit_policy: Option<AuditPolicyConfig>,
 ) {
-    let mut details = serde_json::json!({
-        "subject_id": req.subject_id,
-        "action": req.action,
-        "resource_id": req.resource_id,
-        "object_kind": req.object_kind,
-        "object_id": req.object_id,
-        "reason": response.reason,
-    });
-    if let Some(extra) = response
-        .details
-        .as_ref()
-        .and_then(|value| value.as_object())
-    {
-        if let Some(map) = details.as_object_mut() {
-            for (key, value) in extra {
-                map.insert(key.clone(), value.clone());
-            }
-        }
-    }
-
-    let (target_kind, target_id) = authz_request_target(req);
-    audit::write_hot_path(
-        pool,
-        audit_policy,
-        events_enabled,
-        audit::HotPathAuditKind::AuthzCheck,
-        audit::AuditEvent {
-            actor_entity_id: Some(actor_id),
-            tenant_id,
-            target_kind,
-            target_id,
-            event: "authz.check",
-            outcome: if response.allowed {
-                AuditOutcome::Allow
-            } else {
-                AuditOutcome::Deny
-            },
-            details,
+    let event = audit::AuditEvent {
+        actor_entity_id: Some(actor),
+        tenant_id: request.tenant,
+        target_kind: Some("record"),
+        target_id: Some(request.id),
+        event,
+        outcome: match allowed {
+            true => AuditOutcome::Allow,
+            false => AuditOutcome::Deny,
         },
-    )
-    .await;
-}
-
-async fn audit_authz_explain(
-    pool: &crate::db::Database,
-    events_enabled: bool,
-    actor_id: Uuid,
-    req: &AuthzRequest,
-    response: &access_model::AuthzExplainResponse,
-    tenant_id: Option<Uuid>,
-) {
-    let mut details = serde_json::json!({
-        "subject_id": req.subject_id,
-        "action": req.action,
-        "resource_id": req.resource_id,
-        "object_kind": req.object_kind,
-        "object_id": req.object_id,
-        "reason": response.reason,
-    });
-    if response.reason.starts_with("tenant is ") {
-        if let Some(state_word) = response.reason.strip_prefix("tenant is ") {
-            if let Some(map) = details.as_object_mut() {
-                map.insert("tenant_status".into(), serde_json::json!(state_word));
-            }
+        details: serde_json::json!({
+            "subject_id": request.subject,
+            "model": request.model,
+            "id": request.id,
+            "action": request.action,
+            "reason": reason(allowed),
+        }),
+    };
+    let events = state.config.events.enabled();
+    match audit_policy {
+        Some(policy) => {
+            audit::write_hot_path(
+                state.pool(),
+                policy,
+                events,
+                audit::HotPathAuditKind::AuthzCheck,
+                event,
+            )
+            .await
         }
+        None => audit::write(state.pool(), events, event).await,
     }
-
-    let (target_kind, target_id) = authz_request_target(req);
-    audit::write(
-        pool,
-        events_enabled,
-        audit::AuditEvent {
-            actor_entity_id: Some(actor_id),
-            tenant_id,
-            target_kind,
-            target_id,
-            event: "authz.explain",
-            outcome: if response.allowed {
-                AuditOutcome::Allow
-            } else {
-                AuditOutcome::Deny
-            },
-            details,
-        },
-    )
-    .await;
 }

@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::{
     audit,
     auth::{authenticate_token, require_any_capability, scope_for_tenant, AuthContext, Scope},
-    authz::{access, engine, repo},
+    authz::{access, proton, repo},
     broker_auth::{service::BrokerAuthServiceServer, BrokerAuth},
     callout::{envelope::Actor as CalloutActor, CalloutOutcome, Surface},
     certs,
@@ -20,7 +20,6 @@ use crate::{
     models::{
         alias::AliasObjectClass,
         enums::{AuditOutcome, CredentialKind},
-        policy::AuthzRequest,
     },
     state::{AppState, GrpcRuntimeStatus},
 };
@@ -109,13 +108,6 @@ async fn callout_check_grpc(
     }
 }
 
-fn authz_request_target(req: &AuthzRequest) -> (Option<&str>, Option<Uuid>) {
-    match (req.object_kind.as_deref(), req.object_id) {
-        (Some(kind), Some(id)) => (Some(kind), Some(id)),
-        _ => (req.resource_id.map(|_| "resource"), req.resource_id),
-    }
-}
-
 // ─── AuthzService ─────────────────────────────────────────────────────────────
 
 struct AtomAuthz {
@@ -124,52 +116,23 @@ struct AtomAuthz {
 
 #[tonic::async_trait]
 impl AuthzService for AtomAuthz {
+    // Tonic handlers return `Status`, which is large by design.
+    #[allow(clippy::result_large_err)]
     async fn check(
         &self,
         request: Request<CheckRequest>,
     ) -> Result<Response<CheckResponse>, Status> {
         let auth = auth_context_from_metadata(&self.state, request.metadata()).await?;
         let req = request.into_inner();
-
-        let subject_id = Uuid::parse_str(&req.subject_id)
-            .map_err(|_| Status::invalid_argument("invalid subject_id: expected UUID"))?;
-
-        let resource_id = if req.resource_id.is_empty() {
-            None
-        } else {
-            Some(
-                Uuid::parse_str(&req.resource_id)
-                    .map_err(|_| Status::invalid_argument("invalid resource_id: expected UUID"))?,
-            )
+        let uuid = |value: &str, field: &str| {
+            Uuid::parse_str(value)
+                .map_err(|_| Status::invalid_argument(format!("invalid {field}: expected UUID")))
         };
-
-        let object_kind = if req.object_kind.is_empty() {
-            None
-        } else {
-            Some(req.object_kind)
-        };
-        let object_id = if req.object_id.is_empty() {
-            None
-        } else {
-            Some(
-                Uuid::parse_str(&req.object_id)
-                    .map_err(|_| Status::invalid_argument("invalid object_id: expected UUID"))?,
-            )
-        };
-
-        let context = if req.context.is_empty() {
-            serde_json::Value::Object(Default::default())
-        } else {
-            serde_json::to_value(&req.context).unwrap_or_default()
-        };
-
-        let authz_req = AuthzRequest {
-            subject_id,
-            action: req.action,
-            resource_id,
-            object_kind,
-            object_id,
-            context,
+        let subject = uuid(&req.subject_id, "subject_id")?;
+        let id = uuid(&req.id, "id")?;
+        let tenant = match req.tenant_id.is_empty() {
+            true => None,
+            false => Some(uuid(&req.tenant_id, "tenant_id")?),
         };
 
         callout_check_grpc(
@@ -177,36 +140,33 @@ impl AuthzService for AtomAuthz {
             &auth,
             callout_ops::AUTHZ_CHECK,
             serde_json::json!({
-                "subject_id": authz_req.subject_id,
-                "action": authz_req.action,
-                "resource_id": authz_req.resource_id,
-                "object_kind": authz_req.object_kind,
-                "object_id": authz_req.object_id,
+                "subject_id": subject,
+                "model": req.model,
+                "id": id,
+                "action": req.action,
+                "tenant_id": tenant,
             }),
         )
         .await?;
 
-        let tenant_id = access::authz_request_tenant_id(self.state.pool(), &authz_req)
+        // The caller's token caps its right to ask on behalf of another.
+        access::require_authz_check_access(self.state.pool(), &auth, subject, tenant)
             .await
             .map_err(Status::from)?;
-        // The caller's token ceiling caps its right to invoke check; enforced
-        // inside the gate via AuthContext.
-        access::require_authz_check_access(
-            self.state.pool(),
-            &auth,
-            authz_req.subject_id,
-            tenant_id,
-        )
-        .await
-        .map_err(Status::from)?;
-
-        // Self-check via a scoped token returns the token-limited answer; a
-        // delegated check about another subject is unaffected — the engine
-        // derives the ceiling from the caller's context.
-        let resp = engine::evaluate(self.state.pool(), &authz_req, &auth)
+        proton::known(&req.model, &req.action).map_err(Status::from)?;
+        let check = proton::Check {
+            kind: "check",
+            subject,
+            model: &req.model,
+            id,
+            tenant,
+            action: &req.action,
+        };
+        let context = req.context.clone().into_iter().collect();
+        let allowed = proton::allowed_in_context(self.state.pool(), &auth, check, context)
             .await
             .map_err(Status::from)?;
-        let (target_kind, target_id) = authz_request_target(&authz_req);
+        let reason = crate::graphql::authz::reason(allowed).to_string();
         audit::write_hot_path(
             self.state.pool(),
             self.state.config.audit_policy,
@@ -214,32 +174,28 @@ impl AuthzService for AtomAuthz {
             audit::HotPathAuditKind::AuthzCheck,
             audit::AuditEvent {
                 actor_entity_id: Some(auth.entity_id),
-                tenant_id,
-                target_kind,
-                target_id,
+                tenant_id: tenant,
+                target_kind: Some("record"),
+                target_id: Some(id),
                 event: "authz.check",
-                outcome: if resp.allowed {
+                outcome: if allowed {
                     AuditOutcome::Allow
                 } else {
                     AuditOutcome::Deny
                 },
                 details: serde_json::json!({
-                    "subject_id": authz_req.subject_id,
-                    "action": authz_req.action,
-                    "resource_id": authz_req.resource_id,
-                    "object_kind": authz_req.object_kind,
-                    "object_id": authz_req.object_id,
-                    "reason": resp.reason,
+                    "subject_id": subject,
+                    "model": req.model,
+                    "id": id,
+                    "action": req.action,
+                    "reason": reason,
                     "transport": "grpc",
                 }),
             },
         )
         .await;
 
-        Ok(Response::new(CheckResponse {
-            allowed: resp.allowed,
-            reason: resp.reason,
-        }))
+        Ok(Response::new(CheckResponse { allowed, reason }))
     }
 }
 

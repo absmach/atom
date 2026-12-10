@@ -475,22 +475,24 @@ const ENDPOINT_PRESETS: EndpointPreset[] = [
   },
   {
     label: "Authorization Check",
-    description: "Evaluate whether an entity can perform an action.",
+    description: "Ask whether an entity may perform an action on a record.",
     values: {
       key: "authz_check",
       name: "Authorization Check",
       description:
-        "Explains the authorization decision for a given entity, action, and resource.",
+        "Asks the app's rules whether an entity may perform an action on one record of a model.",
       method: "POST",
       path: "/api/custom/authz/check",
-      operationKind: "query",
-      graphql: `query AuthzCheck($entityId: ID!, $action: String!, $resourceId: ID) {\n  explain(entityId: $entityId, action: $action, resourceId: $resourceId) {\n    decision\n    reason\n  }\n}`,
+      operationKind: "mutation",
+      graphql: `mutation AuthzCheck($subjectId: ID!, $model: String!, $id: ID!, $action: String!, $tenantId: ID) {\n  authzCheck(input: { subjectId: $subjectId, model: $model, id: $id, action: $action, tenantId: $tenantId }) {\n    allowed\n    reason\n  }\n}`,
       authMode: "caller_context",
       variablesMapping: JSON.stringify(
         {
-          entityId: "$body.entityId",
+          subjectId: "$body.subjectId",
+          model: "$body.model",
+          id: "$body.id",
           action: "$body.action",
-          resourceId: "$body.resourceId",
+          tenantId: "$body.tenantId",
         },
         null,
         2,
@@ -498,11 +500,13 @@ const ENDPOINT_PRESETS: EndpointPreset[] = [
       requestSchema: JSON.stringify(
         {
           type: "object",
-          required: ["entityId", "action"],
+          required: ["subjectId", "model", "id", "action"],
           properties: {
-            entityId: { type: "string" },
+            subjectId: { type: "string" },
+            model: { type: "string" },
+            id: { type: "string" },
             action: { type: "string" },
-            resourceId: { type: "string" },
+            tenantId: { type: "string" },
           },
         },
         null,

@@ -126,8 +126,8 @@
       "executionActions": ["execute", "manage"]
     },
     "listAuthorization": "canonical_grants_deny_overrides_allow_before_pagination",
-    "delegatedInvocation": "authz.check_in_resolved_tenant_or_platform",
-    "selfInvocation": "authenticated_without_authz.check"
+    "delegatedInvocation": "app_check_access_on_request_tenant_or_platform",
+    "selfInvocation": "authenticated_without_check_access"
   },
   "bootstrapReconciliation": {
     "transaction": "one_locked_transaction_for_complete_document",

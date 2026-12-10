@@ -163,49 +163,81 @@ type AuthorityImportResult {
 
 type AuthorizedObjectIdList {
 	ids: [ID!]!
-	total: Int!
+	"""
+	Pass as `after` for the next page; none when this page is the last.
+	"""
+	nextAfter: ID
 }
 
+"""
+Which records of the app's `model` may `subjectId` do `action` on, in
+`tenantId`?
+"""
 input AuthorizedObjectIdsInput {
 	subjectId: ID!
+	model: String!
 	action: String!
-	objectKind: String!
-	objectType: String
 	tenantId: ID
-	q: String
-	attributesContains: JSON
-	externalId: String
-	profileId: ID
-	entityStatus: EntityStatus
-	parentGroupId: ID
-	includeDescendants: Boolean
+	"""
+	At most this many ids (default 100, at most 1000).
+	"""
 	limit: Int
-	offset: Int
+	"""
+	The `nextAfter` of the previous page.
+	"""
+	after: ID
 }
 
+"""
+One check: may `subjectId` do `action` on record `id` of the app's
+`model`, in `tenantId`?
+"""
 input AuthzCheckInput {
 	subjectId: ID!
+	model: String!
+	id: ID!
 	action: String!
-	resourceId: ID
-	objectKind: String
-	objectId: ID
+	"""
+	The tenant the request is in; without one, only records outside any
+	tenant are reached.
+	"""
+	tenantId: ID
+	"""
+	The request attributes the app declares on the action, as an object
+	of strings.
+	"""
 	context: JSON
 }
 
+"""
+Why the app allows a check or not: its tenant guard, and each allow and
+deny of the rule with whether it holds. Allowed is the guard, some allow,
+and no deny.
+"""
 type AuthzExplainResponse {
 	allowed: Boolean!
-	reason: String!
-	subject: JSON
-	resource: JSON
-	capability: JSON
-	matchedBinding: JSON
-	evaluatedBindings: JSON!
+	steps: [AuthzExplainStep!]!
+}
+
+"""
+One step of an explanation.
+"""
+type AuthzExplainStep {
+	"""
+	`guard`, `allow` or `deny`; or `active`, `token`, `caller` when Atom
+	refuses before asking the rule.
+	"""
+	kind: String!
+	rule: String!
+	holds: Boolean!
 }
 
 type AuthzResponse {
 	allowed: Boolean!
+	"""
+	Why, in words.
+	"""
 	reason: String!
-	details: JSON
 }
 
 type BulkRevokeCertificateItem {

@@ -557,6 +557,7 @@ mod tests {
         // These sites pass an event name through a helper or enqueue function
         // rather than spelling it directly in an `AuditEvent.event` field.
         let indirect = [
+            "authz.explain",
             "certificate.authority_expiring",
             "certificate.enroll_replayed",
             "certificate.expiring",
@@ -584,6 +585,7 @@ mod tests {
         ];
         let joined_sources = sources.join("\n");
         let indirect_targets = [
+            ("authz.explain", "record"),
             ("certificate.authority_expiring", "pki_authority"),
             ("certificate.enroll_replayed", "credential"),
             ("certificate.expiring", "credential"),
@@ -646,32 +648,14 @@ mod tests {
         }
         assert_eq!(runtime_names, catalog_names);
 
-        // GraphQL and gRPC derive these targets from the request rather than
-        // spelling a literal beside the event. The engine's exhaustive object
-        // loader is the runtime authority for the accepted kinds; `platform`
-        // deliberately serializes as a null event target because it has no id.
-        let engine_source = include_str!("../../../atom-domain/src/authz/engine.rs");
-        for kind in ["resource", "tenant", "entity", "group", "credential"] {
-            assert!(engine_source.contains(&format!("\"{kind}\" =>")));
-        }
-        assert!(engine_source.contains("object_kind.as_deref() == Some(\"platform\")"));
+        // The check API's events are about a record of the app's model; the
+        // broker's, until its topics address the app's models, a resource.
         assert!(include_str!("../../../atom-broker/src/service.rs")
             .contains("const OBJECT_KIND: &str = \"resource\""));
-        for event in ["authz.check", "authz.explain"] {
-            runtime_targets.insert(
-                event.to_string(),
-                [
-                    Some("resource".to_string()),
-                    Some("tenant".to_string()),
-                    Some("entity".to_string()),
-                    Some("group".to_string()),
-                    Some("credential".to_string()),
-                    None,
-                ]
-                .into_iter()
-                .collect(),
-            );
-        }
+        runtime_targets
+            .entry("authz.check".to_string())
+            .or_default()
+            .insert(Some("resource".to_string()));
         assert_eq!(runtime_targets, catalog_targets);
 
         let required = catalog["requiredDetails"]

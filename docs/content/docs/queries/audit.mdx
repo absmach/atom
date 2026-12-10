@@ -63,8 +63,8 @@ Successful high-volume `authz.check`, `auth.login`, and gRPC credential-authenti
 
 | Event | When it's written | Details contain |
 |---|---|---|
-| `authz.check` | Authorization check decision; successful allows require `ATOM_AUDIT_HOT_PATH_ALLOW_DB_ENABLED=true` | `action`, `resource_id`, `reason` |
-| `authz.explain` | Authorization explanation decision | `action`, `resource_id`, `reason` |
+| `authz.check` | Authorization check decision; successful allows require `ATOM_AUDIT_HOT_PATH_ALLOW_DB_ENABLED=true` | `subject_id`, `model`, `id`, `action`, `reason` |
+| `authz.explain` | Authorization explanation decision | `subject_id`, `model`, `id`, `action`, `reason` |
 | `auth.login` | Login decision; successful allows require `ATOM_AUDIT_HOT_PATH_ALLOW_DB_ENABLED=true` | `identifier` |
 | `auth.logout` | Session revocation | `{}` |
 | `entity.update` / `entity.enable` / `entity.disable` / `entity.delete` / `entity.restore` / `entity.purge` | Entity lifecycle changes | changed fields or status where relevant |

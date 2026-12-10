@@ -343,7 +343,6 @@ mod backend {
     #[inline]
     pub fn record_decision(_elapsed: Duration, _allowed: bool) {}
     #[inline]
-    #[inline]
     pub fn record_deprecated_call(_api: String) {}
     #[inline]
     pub fn record_audit_failure() {}
