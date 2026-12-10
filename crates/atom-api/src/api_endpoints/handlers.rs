@@ -106,8 +106,8 @@ pub async fn custom_endpoint(
         }
     };
 
-    if let Err(err) = crate::authz::proton::require_endpoint(state.pool(), &caller, endpoint.id, true)
-        .await
+    if let Err(err) =
+        crate::authz::proton::require_endpoint(state.pool(), &caller, endpoint.id, true).await
     {
         record_execution(
             &state,

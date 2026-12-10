@@ -95,9 +95,7 @@ fn app() -> Result<&'static atom_app::App, AppError> {
 
 fn list_error(e: ListError) -> AppError {
     match e {
-        ListError::Plan(_) | ListError::NotAnId(_) => {
-            AppError::bad_request(e.to_string())
-        }
+        ListError::Plan(_) | ListError::NotAnId(_) => AppError::bad_request(e.to_string()),
         ListError::UnknownCaller => AppError::unauthorized(e.to_string()),
         ListError::Database(e) => AppError::Database(e),
     }
@@ -253,9 +251,7 @@ pub async fn delete_grant(
     Query(q): Query<TenantQuery>,
 ) -> Result<StatusCode, AppError> {
     let tenant = q.tenant_id.or(auth.tenant_id);
-    let result = app()?
-        .revoke(state.pool(), who(&auth)?, tenant, id)
-        .await;
+    let result = app()?.revoke(state.pool(), who(&auth)?, tenant, id).await;
     record(
         &state,
         &auth,
@@ -286,13 +282,7 @@ pub async fn create_role(
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
     let result = app()?
-        .create_role(
-            state.pool(),
-            who(&auth)?,
-            tenant,
-            &req.name,
-            &req.templates,
-        )
+        .create_role(state.pool(), who(&auth)?, tenant, &req.name, &req.templates)
         .await;
     let details = json!({ "name": req.name, "templates": req.templates });
     let target = result.as_ref().ok().copied();
@@ -387,13 +377,7 @@ pub async fn create(
     let tenant = req.tenant_id.or(auth.tenant_id);
     let values = atom_app::write_values(&req.values).map_err(list_error)?;
     let id = app()?
-        .create(
-            state.pool(),
-            who(&auth)?,
-            tenant,
-            &req.model,
-            &values,
-        )
+        .create(state.pool(), who(&auth)?, tenant, &req.model, &values)
         .await
         .map_err(list_error)?;
     let event = "app.record.create";
@@ -472,14 +456,7 @@ pub async fn update(
     let id = target_id(&req)?;
     let values = atom_app::write_values(&req.values).map_err(list_error)?;
     let written = app()?
-        .update(
-            state.pool(),
-            who(&auth)?,
-            tenant,
-            &req.model,
-            id,
-            &values,
-        )
+        .update(state.pool(), who(&auth)?, tenant, &req.model, id, &values)
         .await
         .map_err(list_error)?;
     let event = "app.record.update";
@@ -508,13 +485,7 @@ pub async fn delete(
     let tenant = req.tenant_id.or(auth.tenant_id);
     let id = target_id(&req)?;
     let written = app()?
-        .delete(
-            state.pool(),
-            who(&auth)?,
-            tenant,
-            &req.model,
-            id,
-        )
+        .delete(state.pool(), who(&auth)?, tenant, &req.model, id)
         .await
         .map_err(list_error)?;
     let details = json!({ "model": req.model });

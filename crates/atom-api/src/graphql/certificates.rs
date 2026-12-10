@@ -1114,12 +1114,22 @@ async fn resolve_list_tenant_filter(
         return Ok(Some(tenant_id));
     }
 
-    if crate::authz::proton::allows(state.pool(), auth, &[("read", Scope::Platform)], crate::authz::proton::Check::platform(auth, "read_platform"))
+    if crate::authz::proton::allows(
+        state.pool(),
+        auth,
+        &[("read", Scope::Platform)],
+        crate::authz::proton::Check::platform(auth, "read_platform"),
+    )
+    .await
+    .map_err(gql_error)?
+        || crate::authz::proton::allows(
+            state.pool(),
+            auth,
+            &[("manage", Scope::Platform)],
+            crate::authz::proton::Check::platform(auth, "manage_platform"),
+        )
         .await
         .map_err(gql_error)?
-        || crate::authz::proton::allows(state.pool(), auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(auth, "manage_platform"))
-            .await
-            .map_err(gql_error)?
     {
         return Ok(None);
     }

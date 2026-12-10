@@ -408,10 +408,10 @@ async fn admins_grant_access_at_runtime() {
         "SELECT revision FROM entities WHERE id = $1",
         "SELECT revision FROM entities WHERE id = $1",
     )
-        .bind(d1)
-        .fetch_one(&db)
-        .await
-        .unwrap();
+    .bind(d1)
+    .fetch_one(&db)
+    .await
+    .unwrap();
     assert_eq!(revision, 2);
     assert_eq!(
         w.send(Method::POST, "/app/update", &carol_t, Some(rename("mine")))
@@ -710,10 +710,10 @@ async fn admins_grant_access_at_runtime() {
         "SELECT count(*) FROM grants WHERE tenant_id = $1",
         "SELECT count(*) FROM grants WHERE tenant_id = $1",
     )
-        .bind(acme)
-        .fetch_one(&db)
-        .await
-        .unwrap();
+    .bind(acme)
+    .fetch_one(&db)
+    .await
+    .unwrap();
     assert_eq!(left, 0);
 }
 

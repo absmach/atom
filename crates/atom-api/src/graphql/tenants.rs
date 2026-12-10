@@ -76,7 +76,14 @@ impl TenantQuery {
             dir: parse_sort_dir(dir),
         };
         let list = if deleted != DeletedFilter::Live {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await.map_err(gql_error)?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await
+            .map_err(gql_error)?;
             tenant_repo::list_tenants(state.pool(), params)
                 .await
                 .map_err(gql_error)?
@@ -310,9 +317,13 @@ impl TenantMutation {
         });
 
         let result = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform), ("create", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "create_tenant"))
-            .await
-            ?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform), ("create", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "create_tenant"),
+            )
+            .await?;
             // `create_tenant` bootstraps a tenant-admin role, role assignment
             // and membership for the creator in the same transaction, so it
             // grows the creator's own grant set. The capability gate directly
@@ -430,7 +441,13 @@ impl TenantMutation {
         let details = serde_json::json!({});
 
         let result: std::result::Result<(), AppError> = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await?;
             // `tenant_status` invalidation alone is *not* sufficient: this
             // also bulk-revokes sessions, which would otherwise become a
             // stale cache hit again the moment `restoreTenant` repopulates
@@ -523,7 +540,13 @@ impl TenantMutation {
         let details = serde_json::json!({});
 
         let result = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await?;
             // Unlike the tenant-status-only case in `delete_tenant`, this
             // also reactivates credentials, which need their own
             // invalidation: `verify_api_key_snapshot` checks a credential's
@@ -631,7 +654,13 @@ impl TenantMutation {
         let details = serde_json::json!({});
 
         let result = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await?;
             tenant_repo::purge_tenant_with_audit(
                 state.pool(),
                 state.config.events.enabled(),
@@ -919,7 +948,13 @@ async fn change_tenant_status(ctx: &Context<'_>, id: ID, status: TenantStatus) -
     let event = tenant_status_event(&status);
     let status_detail = status.clone();
     let result = async {
-        crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await?;
+        crate::authz::proton::require(
+            state.pool(),
+            &auth,
+            &[("manage", Scope::Platform)],
+            crate::authz::proton::Check::platform(&auth, "manage_platform"),
+        )
+        .await?;
         // Only `tenant_status`, not `grants`: the PDP's tenant-lifecycle deny
         // check runs before grant matching (see `authz::engine::
         // load_decision_context`), so a stale tenant-membership-implicit

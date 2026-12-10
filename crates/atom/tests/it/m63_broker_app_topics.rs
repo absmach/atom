@@ -178,10 +178,10 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
         "SELECT alias FROM tenants WHERE id = $1",
         "SELECT alias FROM tenants WHERE id = $1",
     )
-        .bind(acme)
-        .fetch_one(&pool)
-        .await
-        .expect("alias");
+    .bind(acme)
+    .fetch_one(&pool)
+    .await
+    .expect("alias");
 
     // By id: members publish, admins subscribe, outsiders do neither.
     let by_id = broker(&pool, app, "{resource}/{subtopic}", "Line").await;

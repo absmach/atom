@@ -199,13 +199,13 @@ async fn answers(
                         .await
                         .unwrap();
                 let kind: String = crate::common::db::query_scalar(
-        "SELECT kind FROM entities WHERE id = $1",
-        "SELECT kind FROM entities WHERE id = $1",
-    )
-                    .bind(*id)
-                    .fetch_one(&pool)
-                    .await
-                    .expect("kind");
+                    "SELECT kind FROM entities WHERE id = $1",
+                    "SELECT kind FROM entities WHERE id = $1",
+                )
+                .bind(*id)
+                .fetch_one(&pool)
+                .await
+                .expect("kind");
                 let model = atom::authz::proton::caller_model(&kind).expect("caller model");
                 let check = Check {
                     kind: "credential",
@@ -254,12 +254,15 @@ async fn proton_decides_on_callers_members_and_credentials() {
     .await
     .expect("create tenant")
     .id;
-    query("UPDATE entities SET tenant_id = $1 WHERE id = $2", "UPDATE entities SET tenant_id = $1 WHERE id = $2")
-        .bind(tenant)
-        .bind(ada)
-        .execute(&pool)
-        .await
-        .expect("ada's tenant");
+    query(
+        "UPDATE entities SET tenant_id = $1 WHERE id = $2",
+        "UPDATE entities SET tenant_id = $1 WHERE id = $2",
+    )
+    .bind(tenant)
+    .bind(ada)
+    .execute(&pool)
+    .await
+    .expect("ada's tenant");
     let bob = caller_in(&pool, "human", tenant).await;
     query(
         "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])",

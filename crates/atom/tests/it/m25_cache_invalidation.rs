@@ -29,9 +29,8 @@ use atom::{
     graphql::build_schema,
     identity::{access_tokens, repo as identity_repo},
     models::{
-        enums::{Effect, SubjectKind},
         group::CreateGroup,
-        policy::{AuthzRequest, CreateDirectPolicy, CreatePermissionBlock, CreateRoleAssignment},
+        policy::AuthzRequest,
         role::CreateRole,
         token::{AccessTokenPermission, CreateAccessToken},
     },
@@ -89,21 +88,6 @@ async fn active_entity(pool: &Database, kind: &str) -> Uuid {
     id
 }
 
-async fn resource(pool: &Database, kind: &str) -> Uuid {
-    let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO resources (id, kind, name) VALUES ($1, $2, $3)",
-        r#"INSERT INTO resources (id, kind, name) VALUES ($1, $2, $3)"#,
-    )
-    .bind(id)
-    .bind(kind)
-    .bind(format!("cache-test-res-{id}"))
-    .execute(pool)
-    .await
-    .expect("insert resource");
-    id
-}
-
 async fn read_action_id(pool: &Database) -> Uuid {
     crate::common::db::query_scalar(
         "SELECT id FROM actions WHERE name = 'read' LIMIT 1",
@@ -112,29 +96,6 @@ async fn read_action_id(pool: &Database) -> Uuid {
     .fetch_one(pool)
     .await
     .expect("read action")
-}
-
-/// A platform-scope allow block granting `read`, ready to attach via a
-/// direct policy or a role.
-async fn make_read_block(pool: &Database) -> Uuid {
-    let action_id = read_action_id(pool).await;
-    authz_repo::create_permission_block(
-        pool,
-        CreatePermissionBlock {
-            tenant_id: None,
-            scope_mode: "platform".into(),
-            object_kind: None,
-            object_type: None,
-            object_id: None,
-            group_id: None,
-            effect: Effect::Allow,
-            conditions: json!({}),
-            action_ids: vec![action_id],
-        },
-    )
-    .await
-    .expect("create permission block")
-    .id
 }
 
 async fn new_group(pool: &Database, label: &str) -> Uuid {
@@ -189,303 +150,9 @@ async fn raw_redis_conn() -> redis::aio::MultiplexedConnection {
         .expect("connect to test redis")
 }
 
-async fn evaluate_read(
-    pool: &Database,
-    subject_id: Uuid,
-    resource_id: Uuid,
-    cache: Arc<CacheClient>,
-) -> bool {
-    let req = AuthzRequest {
-        subject_id,
-        action: "read".into(),
-        resource_id: Some(resource_id),
-        object_kind: None,
-        object_id: None,
-        context: json!({}),
-    };
-    let auth = auth_context(subject_id, cache);
-    engine::evaluate(pool, &req, &auth)
-        .await
-        .expect("evaluate")
-        .allowed
-}
-
 // ─── Direct policy ──────────────────────────────────────────────────────────
 
-#[tokio::test]
-#[ignore]
-async fn direct_policy_revoke_is_immediately_reflected() {
-    let p = pool().await;
-    let (state, cache) = state_with_cache(p.clone()).await;
-    let subject = active_entity(&p, "service").await;
-    let res = resource(&p, "channel").await;
-    let block_id = make_read_block(&p).await;
-
-    let policy = authz_repo::create_direct_policy(
-        &p,
-        CreateDirectPolicy {
-            tenant_id: None,
-            subject_kind: SubjectKind::Entity,
-            subject_id: subject,
-            permission_block_id: block_id,
-        },
-    )
-    .await
-    .expect("create direct policy");
-
-    assert!(
-        evaluate_read(&p, subject, res, cache.clone()).await,
-        "direct policy should grant read"
-    );
-
-    let schema = build_schema(state);
-    let resp = schema
-        .execute(authed(
-            common::admin_id(),
-            cache.clone(),
-            format!(r#"mutation {{ deleteDirectPolicy(id: "{}") }}"#, policy.id),
-        ))
-        .await;
-    assert!(resp.errors.is_empty(), "delete failed: {:?}", resp.errors);
-
-    assert!(
-        !evaluate_read(&p, subject, res, cache.clone()).await,
-        "revoked direct policy must deny immediately, not after a TTL"
-    );
-}
-
-#[tokio::test]
-#[ignore]
-async fn direct_policy_revoke_for_group_subject_is_immediately_reflected() {
-    let p = pool().await;
-    let (state, cache) = state_with_cache(p.clone()).await;
-    let member = active_entity(&p, "service").await;
-    let res = resource(&p, "channel").await;
-    let block_id = make_read_block(&p).await;
-
-    let group = new_group(&p, "direct-policy-group").await;
-    identity_repo::add_group_member(&p, group, member)
-        .await
-        .expect("add member");
-
-    let policy = authz_repo::create_direct_policy(
-        &p,
-        CreateDirectPolicy {
-            tenant_id: None,
-            subject_kind: SubjectKind::Group,
-            subject_id: group,
-            permission_block_id: block_id,
-        },
-    )
-    .await
-    .expect("create group direct policy");
-
-    assert!(evaluate_read(&p, member, res, cache.clone()).await);
-
-    let schema = build_schema(state);
-    let resp = schema
-        .execute(authed(
-            common::admin_id(),
-            cache.clone(),
-            format!(r#"mutation {{ deleteDirectPolicy(id: "{}") }}"#, policy.id),
-        ))
-        .await;
-    assert!(resp.errors.is_empty(), "delete failed: {:?}", resp.errors);
-
-    assert!(
-        !evaluate_read(&p, member, res, cache.clone()).await,
-        "group-subject revoke must immediately deny the group's member"
-    );
-}
-
 // ─── Role assignment / role delete ─────────────────────────────────────────
-
-#[tokio::test]
-#[ignore]
-async fn role_assignment_revoke_is_immediately_reflected() {
-    let p = pool().await;
-    let (state, cache) = state_with_cache(p.clone()).await;
-    let subject = active_entity(&p, "service").await;
-    let res = resource(&p, "channel").await;
-    let block_id = make_read_block(&p).await;
-
-    let role = authz_repo::create_role(
-        &p,
-        CreateRole {
-            name: format!("cache-test-role-{}", Uuid::new_v4()),
-            tenant_id: None,
-            description: None,
-        },
-    )
-    .await
-    .expect("create role");
-    authz_repo::replace_role_permission_block_links(&p, role.id, &[block_id])
-        .await
-        .expect("link block");
-
-    let assignment = authz_repo::create_role_assignment(
-        &p,
-        CreateRoleAssignment {
-            tenant_id: None,
-            subject_kind: SubjectKind::Entity,
-            subject_id: subject,
-            role_id: role.id,
-        },
-    )
-    .await
-    .expect("create role assignment");
-
-    assert!(evaluate_read(&p, subject, res, cache.clone()).await);
-
-    let schema = build_schema(state);
-    let resp = schema
-        .execute(authed(
-            common::admin_id(),
-            cache.clone(),
-            format!(
-                r#"mutation {{ deleteRoleAssignment(id: "{}") }}"#,
-                assignment.id
-            ),
-        ))
-        .await;
-    assert!(resp.errors.is_empty(), "delete failed: {:?}", resp.errors);
-
-    assert!(
-        !evaluate_read(&p, subject, res, cache.clone()).await,
-        "revoked role assignment must deny immediately"
-    );
-}
-
-/// The fan-out case: a role assigned to a group three levels of nesting away
-/// from the actual member must invalidate that member's cached grants too.
-#[tokio::test]
-#[ignore]
-async fn role_delete_invalidates_three_level_nested_group_members() {
-    let p = pool().await;
-    let (state, cache) = state_with_cache(p.clone()).await;
-    let member = active_entity(&p, "service").await;
-    let res = resource(&p, "channel").await;
-    let block_id = make_read_block(&p).await;
-
-    // grandparent -> parent -> child, member belongs to `child`, role is
-    // assigned to `grandparent`.
-    let grandparent = new_group(&p, "gp").await;
-    let parent = new_group(&p, "parent").await;
-    let child = new_group(&p, "child").await;
-
-    identity_repo::set_group_parent(&p, parent, grandparent)
-        .await
-        .expect("parent under grandparent");
-    identity_repo::set_group_parent(&p, child, parent)
-        .await
-        .expect("child under parent");
-    identity_repo::add_group_member(&p, child, member)
-        .await
-        .expect("add member to child");
-
-    let role = authz_repo::create_role(
-        &p,
-        CreateRole {
-            name: format!("cache-test-nested-role-{}", Uuid::new_v4()),
-            tenant_id: None,
-            description: None,
-        },
-    )
-    .await
-    .expect("create role");
-    authz_repo::replace_role_permission_block_links(&p, role.id, &[block_id])
-        .await
-        .expect("link block");
-    authz_repo::create_role_assignment(
-        &p,
-        CreateRoleAssignment {
-            tenant_id: None,
-            subject_kind: SubjectKind::Group,
-            subject_id: grandparent,
-            role_id: role.id,
-        },
-    )
-    .await
-    .expect("assign role to grandparent");
-
-    assert!(
-        evaluate_read(&p, member, res, cache.clone()).await,
-        "member three levels deep should inherit the grandparent's role grant"
-    );
-
-    let schema = build_schema(state);
-    let resp = schema
-        .execute(authed(
-            common::admin_id(),
-            cache.clone(),
-            format!(r#"mutation {{ deleteRole(id: "{}") }}"#, role.id),
-        ))
-        .await;
-    assert!(resp.errors.is_empty(), "delete failed: {:?}", resp.errors);
-
-    assert!(
-        !evaluate_read(&p, member, res, cache.clone()).await,
-        "deleting the role must immediately deny the deeply-nested member, not after a TTL"
-    );
-}
-
-#[tokio::test]
-#[ignore]
-async fn group_membership_removal_is_immediately_reflected() {
-    let p = pool().await;
-    let (state, cache) = state_with_cache(p.clone()).await;
-    let member = active_entity(&p, "service").await;
-    let res = resource(&p, "channel").await;
-    let block_id = make_read_block(&p).await;
-
-    let group = new_group(&p, "membership-remove").await;
-    identity_repo::add_group_member(&p, group, member)
-        .await
-        .expect("add member");
-    let role = authz_repo::create_role(
-        &p,
-        CreateRole {
-            name: format!("cache-test-membership-role-{}", Uuid::new_v4()),
-            tenant_id: None,
-            description: None,
-        },
-    )
-    .await
-    .expect("create role");
-    authz_repo::replace_role_permission_block_links(&p, role.id, &[block_id])
-        .await
-        .expect("link block");
-    authz_repo::create_role_assignment(
-        &p,
-        CreateRoleAssignment {
-            tenant_id: None,
-            subject_kind: SubjectKind::Group,
-            subject_id: group,
-            role_id: role.id,
-        },
-    )
-    .await
-    .expect("assign role to group");
-
-    assert!(evaluate_read(&p, member, res, cache.clone()).await);
-
-    let schema = build_schema(state);
-    let resp = schema
-        .execute(authed(
-            common::admin_id(),
-            cache.clone(),
-            format!(
-                r#"mutation {{ removeGroupMember(groupId: "{group}", entityId: "{member}") }}"#
-            ),
-        ))
-        .await;
-    assert!(resp.errors.is_empty(), "remove failed: {:?}", resp.errors);
-
-    assert!(
-        !evaluate_read(&p, member, res, cache.clone()).await,
-        "removing group membership must immediately deny the role grant it carried"
-    );
-}
 
 // ─── Session / JWT ──────────────────────────────────────────────────────────
 
@@ -1719,62 +1386,20 @@ async fn a_stale_jwt_from_before_a_tenant_move_cannot_poison_the_old_tenants_sta
     );
 }
 
-/// A platform-scope allow block granting `create`, so a non-admin subject can
-/// be given exactly the capability `createTenant`'s gate requires.
-async fn make_platform_create_block(pool: &Database) -> Uuid {
-    let action_id: Uuid = crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = 'create' LIMIT 1",
-        r#"SELECT id FROM actions WHERE name = 'create' LIMIT 1"#,
-    )
-    .fetch_one(pool)
-    .await
-    .expect("create action");
-    authz_repo::create_permission_block(
-        pool,
-        CreatePermissionBlock {
-            tenant_id: None,
-            scope_mode: "platform".into(),
-            object_kind: None,
-            object_type: None,
-            object_id: None,
-            group_id: None,
-            effect: Effect::Allow,
-            conditions: json!({}),
-            action_ids: vec![action_id],
-        },
-    )
-    .await
-    .expect("create permission block")
-    .id
-}
-
-/// Regression test for a review finding: `createTenant` bootstraps a
-/// tenant-admin role, role assignment and membership for the creator in the
-/// same transaction — growing the creator's own grant set — but ran with no
-/// `grants` invalidation. The capability gate immediately above it warms that
-/// exact key, so a creator without platform-wide `manage` could not administer
-/// the tenant they had just created until the grants TTL lapsed.
+/// Regression test for a review finding: `createTenant` makes the creator a
+/// tenant admin in the same transaction, growing the creator's own access,
+/// but ran with no cache invalidation. The gate immediately above it warms the
+/// creator's cached state, so the creator could not administer the tenant they
+/// had just created until the TTL lapsed.
 #[tokio::test]
 #[ignore]
 async fn tenant_creation_immediately_grants_the_creator_tenant_admin() {
     let p = pool().await;
     let (state, cache) = state_with_cache(p.clone()).await;
-    // Deliberately *not* a platform admin: with platform-wide `manage` the
-    // creator would pass the post-creation check no matter what the cache
-    // held, and the test would prove nothing.
-    let creator = active_entity(&p, "service").await;
-    let block_id = make_platform_create_block(&p).await;
-    authz_repo::create_direct_policy(
-        &p,
-        CreateDirectPolicy {
-            tenant_id: None,
-            subject_kind: SubjectKind::Entity,
-            subject_id: creator,
-            permission_block_id: block_id,
-        },
-    )
-    .await
-    .expect("create direct policy");
+    // Deliberately *not* a platform admin: a platform admin would pass the
+    // post-creation check no matter what the cache held, and the test would
+    // prove nothing. Any human may create a tenant.
+    let creator = active_entity(&p, "human").await;
 
     let schema = build_schema(state.clone());
     let resp = schema
@@ -1799,22 +1424,20 @@ async fn tenant_creation_immediately_grants_the_creator_tenant_admin() {
         .parse()
         .expect("parse created tenant id");
 
-    // The creator's grants were warmed by `createTenant`'s own capability
-    // gate, moments before the bootstrap added the tenant-admin assignment.
-    let req = AuthzRequest {
-        subject_id: creator,
-        action: "manage".into(),
-        resource_id: None,
-        object_kind: Some("tenant".into()),
-        object_id: Some(tenant_id),
-        context: json!({}),
-    };
-    let auth = auth_context(creator, cache.clone());
-    let decision = engine::evaluate(&p, &req, &auth).await.expect("evaluate");
+    let renamed = schema
+        .execute(authed(
+            creator,
+            cache.clone(),
+            format!(
+                r#"mutation {{ updateTenant(id: "{tenant_id}", input: {{ name: "cache-test-renamed" }}) {{ id }} }}"#
+            ),
+        ))
+        .await;
     assert!(
-        decision.allowed,
+        renamed.errors.is_empty(),
         "the creator must be able to manage the tenant they just created on the very next \
-         request, not after the grants TTL expires"
+         request, not after the cache TTL expires: {:?}",
+        renamed.errors
     );
 }
 
@@ -2158,147 +1781,6 @@ async fn cached_role_mutation_locks_tenant_before_role() {
         .expect("preparation completes after tenant release");
     release_sender.send(()).expect("release preparation tx");
     handle.await.expect("join cached role preparation");
-}
-
-/// Regression test for a review finding: `createRoleAssignment`'s
-/// group-subject path locked the subject group's closure first and only
-/// reached the role lock afterward (inside `create_role_assignment_in_tx`'s
-/// own `lock_role` call) — the reverse of every role mutation
-/// (`replaceRolePermissionBlocks`/`deleteRole`/`restoreRole`, via
-/// `lock_role_and_collect_grants_keys`), which always locks the tenant and
-/// role before any assigned groups' closures. If role R is already assigned to an
-/// ancestor group and a concurrent pair of requests ran — assign R to a
-/// descendant group; mutate R's blocks — they could hold the descendant
-/// group's row and the role row in opposite order: a genuine wait-for cycle,
-/// which Postgres detects and resolves by aborting one side with a
-/// "deadlock detected" error.
-///
-/// Fixed by having `createRoleAssignment`'s group-subject path lock the role
-/// *before* the group closure too, via the canonical
-/// `authz::repo::prepare_role_assignment_in_tx` helper.
-///
-/// A first version of this test held only the role lock and asserted
-/// `createRoleAssignment` blocked on it — but that passes under *either*
-/// lock order (the old order still reaches the role lock eventually, via
-/// `create_role_assignment_in_tx`'s own `lock_role` call, just later), so it
-/// couldn't actually distinguish fixed from unfixed (confirmed: it passed
-/// even with the fix reverted). This version instead reconstructs the
-/// actual two-resource cycle: hold the role lock, let the spawned
-/// `createRoleAssignment` block on it, then — *while it's still blocked* —
-/// try to lock the descendant group ourselves. With the fix, the spawned
-/// task hasn't touched the group yet (it's queued for the role first), so
-/// our lock attempt succeeds immediately. With the old order, the spawned
-/// task would already be holding the group (locked before it ever reached
-/// for the role), so our attempt would itself block — the two sides
-/// waiting on each other — which is exactly the cycle this fix closes.
-#[tokio::test]
-#[ignore]
-async fn create_role_assignment_for_group_subject_locks_the_role_before_the_group() {
-    let p = pool().await;
-    let (state, cache) = state_with_cache(p.clone()).await;
-    let ancestor = new_group(&p, "lock-order-ancestor").await;
-    let descendant = new_group(&p, "lock-order-descendant").await;
-    identity_repo::set_group_parent(&p, descendant, ancestor)
-        .await
-        .expect("set parent");
-    let role = authz_repo::create_role(
-        &p,
-        CreateRole {
-            name: format!("m25-lock-order-role-{}", Uuid::new_v4()),
-            tenant_id: None,
-            description: None,
-        },
-    )
-    .await
-    .expect("create role");
-    // Assigning R to the ancestor puts `descendant` in R's assigned-group
-    // closure — exactly what `lock_role_and_collect_grants_keys` would lock
-    // for a mutation on R.
-    authz_repo::create_role_assignment(
-        &p,
-        CreateRoleAssignment {
-            tenant_id: None,
-            subject_kind: SubjectKind::Group,
-            subject_id: ancestor,
-            role_id: role.id,
-        },
-    )
-    .await
-    .expect("assign role to ancestor");
-
-    // Hold only the role lock — exactly what a role mutation
-    // (`lock_role_and_collect_grants_keys`) holds at the point it's already
-    // past its own first step, before it reaches for the assigned groups'
-    // closures.
-    let mut tx = p.clone().begin().await.expect("begin tx");
-    crate::common::db::query(
-        "SELECT id FROM roles WHERE id = $1 FOR UPDATE",
-        r#"SELECT id FROM roles WHERE id = $1"#,
-    )
-    .locked()
-    .bind(role.id)
-    .fetch_one(&mut tx)
-    .await
-    .expect("lock role");
-
-    // Concurrently: assign R to the descendant group, through the real,
-    // wired GraphQL path.
-    let schema = build_schema(state.clone());
-    let cache2 = cache.clone();
-    let role_id = role.id;
-    let handle = tokio::spawn(async move {
-        schema
-            .execute(authed(
-                common::admin_id(),
-                cache2,
-                format!(
-                    r#"mutation {{
-                        createRoleAssignment(input: {{
-                            subjectKind: group,
-                            subjectId: "{descendant}",
-                            roleId: "{role_id}"
-                        }}) {{ id }}
-                    }}"#
-                ),
-            ))
-            .await
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(
-        !handle.is_finished(),
-        "createRoleAssignment must block on the role lock"
-    );
-
-    // The decisive check: while the spawned task is blocked waiting for the
-    // role lock, we must still be able to lock the descendant group
-    // immediately — proving the spawned task has not already acquired it
-    // (which the old, reversed order would have done before ever touching
-    // the role).
-    tokio::time::timeout(
-        std::time::Duration::from_millis(500),
-        crate::common::db::query(
-            "SELECT id FROM principal_groups WHERE id = $1 FOR UPDATE",
-            r#"SELECT id FROM principal_groups WHERE id = $1"#,
-        )
-        .locked()
-        .bind(descendant)
-        .fetch_one(&mut tx),
-    )
-    .await
-    .expect(
-        "locking the descendant group must not block while createRoleAssignment is blocked on \
-         the role lock — a block here means it's holding the group while waiting on the role, \
-         i.e. the exact deadlock cycle this fix closes",
-    )
-    .expect("lock descendant group");
-
-    tx.commit().await.expect("commit tx");
-    let resp = handle.await.expect("join createRoleAssignment task");
-    assert!(
-        resp.errors.is_empty(),
-        "createRoleAssignment failed: {:?}",
-        resp.errors
-    );
 }
 
 // An end-to-end complement to the test above — racing a real

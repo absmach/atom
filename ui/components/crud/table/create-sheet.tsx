@@ -1,17 +1,8 @@
 import type { FormEvent } from "react";
-import {
-  ActionApplicabilityCreateForm,
-  ActionCreateForm,
-} from "@/components/actions/action-create-form";
 import { FallbackCreateForm } from "@/components/crud/table/quick-create-form";
 import { singularize } from "@/components/crud/table/utils";
 import { EntityCreateForm } from "@/components/entities/entity-create-form";
-import { ActionAssignmentRuleCreateForm } from "@/components/guardrails/action-assignment-rule-create-form";
-import { PermissionBlockCreateForm } from "@/components/permission-blocks/permission-block-create-form";
-import { PolicyCreateForm } from "@/components/policy/policy-create-form";
 import { ProfileCreateForm } from "@/components/profiles/profile-create-form";
-import { ResourceCreateForm } from "@/components/resources/resource-create-form";
-import { RoleCreateForm } from "@/components/roles/role-create-form";
 import { TenantCreateForm } from "@/components/tenants/tenant-create-form";
 import {
   Sheet,
@@ -66,48 +57,6 @@ export function CrudCreateSheet({
               onCreated={onRefresh}
             />
           ) : null}
-          {resource.key === "resources" ? (
-            <ResourceCreateForm
-              onCancel={() => onOpenChange(false)}
-              onSaved={onRefresh}
-            />
-          ) : null}
-          {resource.key === "roles" ? (
-            <RoleCreateForm
-              onCancel={() => onOpenChange(false)}
-              onSaved={onRefresh}
-            />
-          ) : null}
-          {resource.key === "permission-blocks" ? (
-            <PermissionBlockCreateForm
-              onCancel={() => onOpenChange(false)}
-              onSaved={onRefresh}
-            />
-          ) : null}
-          {resource.key === "actions" ? (
-            <ActionCreateForm
-              onCancel={() => onOpenChange(false)}
-              onSaved={onRefresh}
-            />
-          ) : null}
-          {resource.key === "action-applicability" ? (
-            <ActionApplicabilityCreateForm
-              onCancel={() => onOpenChange(false)}
-              onSaved={onRefresh}
-            />
-          ) : null}
-          {resource.key === "action-assignment-rules" ? (
-            <ActionAssignmentRuleCreateForm
-              onCancel={() => onOpenChange(false)}
-              onSaved={onRefresh}
-            />
-          ) : null}
-          {resource.key === "policies" ? (
-            <PolicyCreateForm
-              onCancel={() => onOpenChange(false)}
-              onSaved={onRefresh}
-            />
-          ) : null}
           {usesFallbackCreateForm(resource.key) ? (
             <FallbackCreateForm
               formAttributes={resource.formAttributes}
@@ -123,16 +72,5 @@ export function CrudCreateSheet({
 }
 
 function usesFallbackCreateForm(resourceKey: string) {
-  return ![
-    "entities",
-    "profiles",
-    "tenants",
-    "resources",
-    "roles",
-    "permission-blocks",
-    "actions",
-    "action-applicability",
-    "action-assignment-rules",
-    "policies",
-  ].includes(resourceKey);
+  return !["entities", "profiles", "tenants"].includes(resourceKey);
 }

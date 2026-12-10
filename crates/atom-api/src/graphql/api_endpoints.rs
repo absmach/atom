@@ -116,7 +116,13 @@ impl ApiEndpointMutation {
         let tenant_id = parse_optional_id(input.tenant_id, "tenantId")?;
         let service_entity_id = parse_optional_id(input.service_entity_id, "serviceEntityId")?;
         let result = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await?;
             api_endpoint_repo::create_api_endpoint_with_audit(
                 state.pool(),
                 state.config.events.enabled(),
@@ -173,7 +179,13 @@ impl ApiEndpointMutation {
         let endpoint_id = parse_id(id, "id")?;
         let service_entity_id = parse_optional_id(input.service_entity_id, "serviceEntityId")?;
         let result = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await?;
             api_endpoint_repo::update_api_endpoint_with_audit(
                 state.pool(),
                 state.config.events.enabled(),
@@ -224,7 +236,13 @@ impl ApiEndpointMutation {
         let state = ctx.data::<AppState>()?;
         let endpoint_id = parse_id(id, "id")?;
         let result = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await?;
             api_endpoint_repo::enable_api_endpoint_with_audit(
                 state.pool(),
                 state.config.events.enabled(),
@@ -258,7 +276,13 @@ impl ApiEndpointMutation {
         let state = ctx.data::<AppState>()?;
         let endpoint_id = parse_id(id, "id")?;
         let result = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await?;
             api_endpoint_repo::disable_api_endpoint_with_audit(
                 state.pool(),
                 state.config.events.enabled(),

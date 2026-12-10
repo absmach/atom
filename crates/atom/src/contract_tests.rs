@@ -335,15 +335,9 @@ fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
         "\n",
         include_str!("../../atom-domain/src/tenants/repo/storage/postgres.rs")
     );
-    let bootstrap = concat!(
-        include_str!("bootstrap.rs"),
-        "\n",
-        include_str!("bootstrap/storage/postgres.rs")
-    );
     let managed_by_guard = include_str!("../../atom-domain/src/managed_by/mod.rs");
     let tenant_admin_migration = include_str!("../../../migrations/001_initial.sql");
     assert!(tenant_repo.contains("'system:tenant-admin'"));
-    assert!(bootstrap.contains("managed_by = 'system:tenant-admin'"));
     assert!(managed_by_guard.contains("value == \"config\""));
     assert!(tenant_admin_migration.contains("'config', 'system:tenant-admin'"));
 
@@ -1597,18 +1591,6 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
         (
             include_str!("../../atom-api/src/graphql/entities.rs"),
             &["restore_entity", "purge_entity"][..],
-        ),
-        (
-            include_str!("../../atom-api/src/graphql/resources.rs"),
-            &["restore_resource", "purge_resource"][..],
-        ),
-        (
-            include_str!("../../atom-api/src/graphql/groups.rs"),
-            &["restore_group", "purge_group"][..],
-        ),
-        (
-            include_str!("../../atom-api/src/graphql/policies.rs"),
-            &["restore_role", "purge_role"][..],
         ),
         (
             include_str!("../../atom-api/src/graphql/api_endpoints.rs"),

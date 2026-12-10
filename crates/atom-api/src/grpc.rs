@@ -401,9 +401,14 @@ async fn require_credential_auth_access(
         )
         .await
         .map_err(Status::from),
-        None => crate::authz::proton::require(pool, auth, &[("authz.check", Scope::Platform)], crate::authz::proton::Check::platform(auth, "check_access"))
-            .await
-            .map_err(Status::from),
+        None => crate::authz::proton::require(
+            pool,
+            auth,
+            &[("authz.check", Scope::Platform)],
+            crate::authz::proton::Check::platform(auth, "check_access"),
+        )
+        .await
+        .map_err(Status::from),
     }
 }
 

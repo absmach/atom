@@ -53,12 +53,10 @@ Add actions to the ceiling only for the tools you want the agent to use:
 | `authz_check`, `authz_bulk_check`, `authorized_object_ids` | `authz.check` in the subject's tenant (or platform) |
 | `authz_explain` | `policy.manage` or `manage` at **platform** scope |
 | `list_audit_logs` | `read` or `manage` at platform scope, or `read` on `audit_log` in the tenant |
-| `expiring_credentials`, `orphan_policies` | `manage` at **platform** scope |
-| `assign_role`, `remove_role_assignment` | `policy.manage` in the tenant (or platform for global assignments) |
-| `add_group_member`, `remove_group_member` | `manage` on the group or its tenant |
+| `expiring_credentials` | `manage` at **platform** scope |
 
-With a tenant-scoped token, `authorized_object_ids`, `list_role_assignments`,
-`list_direct_policies`, and `list_audit_logs` must be given `tenantId`; without
+With a tenant-scoped token, `authorized_object_ids` and `list_audit_logs` must
+be given `tenantId`; without
 it they check platform scope and are refused. The tool descriptions tell the
 model this.
 
@@ -188,28 +186,14 @@ the token's ceiling or the owner's grants do not cover that tool.
 | `authz_explain` | Same, plus every grant evaluated and the one that decided | read |
 | `authz_bulk_check` | Up to 20 checks in one call, results in input order | read |
 | `authorized_object_ids` | The reverse: which entities, resources, groups, roles, ... can X do Y on? | read |
-| `list_entities` / `get_entity` | Search identities, fetch one with attributes and groups | read |
-| `list_resources` / `get_resource` | Search resources, fetch one | read |
+| `list_entities` / `get_entity` | Search identities, fetch one with attributes | read |
 | `list_tenants` | Search tenants | read |
-| `list_groups` / `list_group_members` | Walk the group hierarchy and membership | read |
-| `list_entity_groups` | Groups an entity is a direct member of | read |
-| `list_roles` | Roles with their permission blocks and actions | read |
-| `list_role_assignments` | Who holds which role (direct assignments only) | read |
-| `list_direct_policies` | Permission blocks granted to a subject without a role | read |
 | `list_audit_logs` | Search the audit trail by actor, target, event, outcome, time | read |
 | `expiring_credentials` | Credentials expiring soon or already expired (metadata only) | read |
-| `orphan_policies` | Assignments whose subject, role, or block no longer exists | read |
-| `assign_role` | Grant a role to an entity or group | write |
-| `add_group_member` | Add an entity to a group | write |
-| `remove_role_assignment` | Revoke a role assignment | write |
-| `remove_group_member` | Remove an entity from a group | write |
 
-Read tools are marked `readOnlyHint`, so clients can run them without asking.
-Every write tool is marked `destructiveHint`, including `assign_role` and
-`add_group_member`: a role or group can carry a deny, and deny overrides allow,
-so granting one can remove access. Clients that confirm destructive tools ask
-before each of them. List tools page with `limit` / `offset` and return a
-`total` count.
+Every tool is read-only and marked `readOnlyHint`, so clients can run them
+without asking. List tools page with `limit` / `offset` and return a `total`
+count.
 
 No tool returns a secret: there is no tool to mint a token, reveal a
 credential, or rotate keys, because tool output lands in the model's context
@@ -227,9 +211,7 @@ the agent's token.
 | Prompt | Arguments | What it does |
 | --- | --- | --- |
 | `why_denied` | `subjectId`, `action`, `objectId`, optional `objectKind` | Explains an allow or deny decision and suggests the smallest fix. Read-only. |
-| `access_review` | `tenantId` | Reviews roles, assignments, and direct policies in a tenant and flags broad or stale grants. Read-only. |
-| `credential_hygiene` | optional `days` (default 30) | Lists expiring and expired credentials, failing credential logins, and orphaned assignments. Read-only; needs platform `manage`. |
-| `offboard_entity` | `entityId` | Gathers an entity's roles, direct policies, and groups, presents a removal plan, and removes roles and group memberships only after you confirm. |
+| `credential_hygiene` | optional `days` (default 30) | Lists expiring and expired credentials and failing credential logins. Read-only; needs platform `manage`. |
 
 ## Security
 

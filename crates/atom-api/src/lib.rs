@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! Atom's APIs: the HTTP router, GraphQL schema, gRPC services, MCP endpoint
 //! and health checks, over the domain and feature crates below.
 

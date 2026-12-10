@@ -108,7 +108,14 @@ impl EntityQuery {
         let offset = offset.map(i64::from).unwrap_or(0);
 
         if deleted != DeletedFilter::Live {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform")).await.map_err(gql_error)?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await
+            .map_err(gql_error)?;
             let list = repo::list_entities(
                 state.pool(),
                 entity_model::ListEntities {
@@ -402,9 +409,13 @@ impl EntityMutation {
         let details = serde_json::json!({});
 
         let result = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform"))
-            .await
-            ?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await?;
             // Separate function from `update_entity`/`change_entity_status`,
             // so it needs its own `entity_status` invalidation too.
             crate::cache::invalidate::guarded_mutation(
@@ -455,9 +466,13 @@ impl EntityMutation {
         let details = serde_json::json!({});
 
         let result = async {
-            crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform"))
-            .await
-            ?;
+            crate::authz::proton::require(
+                state.pool(),
+                &auth,
+                &[("manage", Scope::Platform)],
+                crate::authz::proton::Check::platform(&auth, "manage_platform"),
+            )
+            .await?;
             repo::purge_entity_with_audit(
                 state.pool(),
                 state.config.events.enabled(),
@@ -480,160 +495,6 @@ impl EntityMutation {
         }
 
         result.map(|_| true).map_err(gql_error)
-    }
-
-    /// Add the entity to an object group. Membership is many-to-many, so this
-    /// adds to the set rather than replacing it, and re-adding an existing
-    /// membership is an idempotent no-op.
-    #[graphql(
-        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
-    )]
-    async fn add_entity_to_object_group(
-        &self,
-        ctx: &Context<'_>,
-        entity_id: ID,
-        object_group_id: ID,
-    ) -> Result<Entity> {
-        let auth = require_auth(ctx)?;
-        let state = ctx.data::<AppState>()?;
-        let entity_id = parse_id(entity_id, "entityId")?;
-        let group_id = parse_id(object_group_id, "objectGroupId")?;
-        let result = async {
-            let entity = repo::get_entity(state.pool(), entity_id).await?;
-            let group = repo::get_group(state.pool(), group_id).await?;
-            crate::auth::require_any_capability(
-                state.pool(),
-                &auth,
-                &[
-                    ("manage", Scope::Object(entity_id)),
-                    ("write", Scope::Object(entity_id)),
-                    ("write", Scope::Object(group_id)),
-                    ("manage", scope_for_tenant(entity.tenant_id)),
-                    ("write", scope_for_tenant(entity.tenant_id)),
-                    ("manage", scope_for_tenant(group.tenant_id)),
-                    ("write", scope_for_tenant(group.tenant_id)),
-                ],
-            )
-            .await?;
-            repo::add_entity_to_object_group_with_audit(
-                state.pool(),
-                state.config.events.enabled(),
-                Some(auth.entity_id),
-                entity_id,
-                group_id,
-            )
-            .await
-        }
-        .await;
-        if let Err(ref err) = result {
-            let meta = audit::AuditMeta {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: None,
-                target_kind: "entity",
-                target_id: Some(entity_id),
-                event: "entity.object_group.add",
-            };
-            let details = serde_json::json!({ "group_id": group_id });
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
-        result.map(Entity::from).map_err(gql_error)
-    }
-
-    /// Remove the entity from **one** object group; its other memberships, and
-    /// the grants that flow through them, are untouched.
-    #[graphql(
-        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
-    )]
-    async fn remove_entity_from_object_group(
-        &self,
-        ctx: &Context<'_>,
-        entity_id: ID,
-        object_group_id: ID,
-    ) -> Result<Entity> {
-        let auth = require_auth(ctx)?;
-        let state = ctx.data::<AppState>()?;
-        let entity_id = parse_id(entity_id, "entityId")?;
-        let group_id = parse_id(object_group_id, "objectGroupId")?;
-        let result = async {
-            require_entity_group_manage(state, &auth, entity_id).await?;
-            repo::remove_entity_from_object_group_with_audit(
-                state.pool(),
-                state.config.events.enabled(),
-                Some(auth.entity_id),
-                entity_id,
-                group_id,
-            )
-            .await
-        }
-        .await;
-        if let Err(ref err) = result {
-            let meta = audit::AuditMeta {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: None,
-                target_kind: "entity",
-                target_id: Some(entity_id),
-                event: "entity.object_group.remove",
-            };
-            let details = serde_json::json!({ "group_id": group_id });
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
-        result.map(Entity::from).map_err(gql_error)
-    }
-
-    /// Remove the entity from **every** object group it belongs to. Kept
-    /// distinct from `removeEntityFromObjectGroup` so "clear the group" can
-    /// never be read as either one by accident.
-    #[graphql(
-        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
-    )]
-    async fn clear_entity_object_groups(&self, ctx: &Context<'_>, entity_id: ID) -> Result<Entity> {
-        let auth = require_auth(ctx)?;
-        let state = ctx.data::<AppState>()?;
-        let entity_id = parse_id(entity_id, "entityId")?;
-        let result = async {
-            require_entity_group_manage(state, &auth, entity_id).await?;
-            repo::clear_entity_object_groups_with_audit(
-                state.pool(),
-                state.config.events.enabled(),
-                Some(auth.entity_id),
-                entity_id,
-            )
-            .await
-        }
-        .await;
-        if let Err(ref err) = result {
-            let meta = audit::AuditMeta {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: None,
-                target_kind: "entity",
-                target_id: Some(entity_id),
-                event: "entity.object_groups.clear",
-            };
-            let details = serde_json::json!({});
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
-        result.map(Entity::from).map_err(gql_error)
     }
 
     async fn enable_entity(&self, ctx: &Context<'_>, id: ID) -> Result<Entity> {
@@ -778,28 +639,6 @@ async fn require_ownership_manage(
         &[
             ("manage", Scope::Object(owned_id)),
             ("manage", scope_for_tenant(owned.tenant_id)),
-        ],
-    )
-    .await
-}
-
-/// Group-membership mutations on an entity need write/manage over the entity
-/// itself (or its tenant). Shared by remove-from-one and remove-from-all so the
-/// two removal semantics cannot drift apart on authorization.
-async fn require_entity_group_manage(
-    state: &AppState,
-    auth: &AuthContext,
-    entity_id: uuid::Uuid,
-) -> std::result::Result<(), AppError> {
-    let entity = repo::get_entity(state.pool(), entity_id).await?;
-    crate::auth::require_any_capability(
-        state.pool(),
-        auth,
-        &[
-            ("manage", Scope::Object(entity_id)),
-            ("write", Scope::Object(entity_id)),
-            ("manage", scope_for_tenant(entity.tenant_id)),
-            ("write", scope_for_tenant(entity.tenant_id)),
         ],
     )
     .await

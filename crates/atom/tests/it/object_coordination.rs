@@ -73,16 +73,15 @@ async fn batch_is_atomic_replayable_and_native_updates_advance_snapshot_revision
     changed["changes"][0]["attributes"] = json!({"value":9});
     let conflict = schema.execute(request(COMMIT, changed)).await;
     assert_eq!(conflict.errors[0].message, "IDEMPOTENCY_CONFLICT");
-    let native=schema.execute(request("mutation($id: ID!) { updateResource(id:$id, input:{attributes:{value:2}}) { id attributes revision } }",json!({"id":b}))).await;
+    let native=schema.execute(request("mutation($id: ID!) { updateEntity(id:$id, input:{attributes:{value:2}}) { id attributes revision } }",json!({"id":a}))).await;
     assert!(native.errors.is_empty(), "{:?}", native.errors);
     let value = native.data.into_json().expect("JSON");
-    assert_eq!(value["updateResource"]["revision"], 2);
-    assert_eq!(value["updateResource"]["attributes"]["value"], 2);
+    assert_eq!(value["updateEntity"]["revision"], 2);
     let absent = Uuid::new_v4();
     let conflict = schema
         .execute(request(
             COMMIT,
-            json!({"request":Uuid::new_v4(),"changes":[create(absent,"resource"),update(b,1,3)]}),
+            json!({"request":Uuid::new_v4(),"changes":[create(absent,"resource"),{"objectKind":"entity","operation":"update","id":a,"expectedRevision":1,"attributes":{"value":3}}]}),
         ))
         .await;
     assert_eq!(conflict.errors[0].message, "REVISION_CONFLICT");
@@ -95,10 +94,15 @@ async fn batch_is_atomic_replayable_and_native_updates_advance_snapshot_revision
     .await
     .expect("exists"));
     // Response snapshots remain self-consistent in ordinary list and get paths.
-    let read=schema.execute(request("query($id:ID!) { resource(id:$id) { attributes revision } resources(kind:\"test_record\",limit:100) { items { id attributes revision } } }",json!({"id":b}))).await;
+    let read = schema
+        .execute(request(
+            "query($id:ID!) { entity(id:$id) { revision } }",
+            json!({"id":a}),
+        ))
+        .await;
     assert!(read.errors.is_empty(), "{:?}", read.errors);
     assert_eq!(
-        read.data.into_json().expect("JSON")["resource"]["revision"],
+        read.data.into_json().expect("JSON")["entity"]["revision"],
         2
     );
     let audit_count: i64 = crate::common::db::query_scalar(

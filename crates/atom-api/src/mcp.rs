@@ -320,9 +320,8 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
 enum Access {
     Read,
     /// Changes access. Always `destructiveHint: true`, which the spec defines
-    /// as "not only additive": even granting a role or a group membership can
-    /// remove access, because the new grants may carry a deny and deny
-    /// overrides allow.
+    /// as "not only additive". No tool changes access today.
+    #[allow(dead_code)]
     Write,
 }
 
@@ -441,35 +440,6 @@ const TOOLS: &[Tool] = &[
         wrap_input: false,
     },
     // --- Resources ---------------------------------------------------------
-    Tool {
-        name: "list_resources",
-        title: "List resources",
-        description: "Deprecated: generic resources are retired in favour of the app's own \
-                      models. List protected resources visible to the caller, with optional \
-                      search and filters by kind and tenant. Paginate with limit/offset.",
-        input_schema: list_resources_input_schema,
-        access: Access::Read,
-        query: "query McpListResources($q: String, $kind: String, $tenantId: ID, \
-                $limit: Int, $offset: Int) { resources(q: $q, kind: $kind, \
-                tenantId: $tenantId, limit: $limit, offset: $offset) { total items { \
-                id kind name alias tenantId ownerId attributes createdAt } } }",
-        field: "resources",
-        wrap_input: false,
-    },
-    Tool {
-        name: "get_resource",
-        title: "Get resource",
-        description: "Deprecated: generic resources are retired in favour of the app's own \
-                      models. Fetch one resource by id, including its attributes, owner, and \
-                      the object groups it belongs to.",
-        input_schema: id_input_schema,
-        access: Access::Read,
-        query: "query McpGetResource($id: ID!) { resource(id: $id) { id kind name alias \
-                tenantId ownerId objectGroupIds attributes createdAt updatedAt \
-                managedBy } }",
-        field: "resource",
-        wrap_input: false,
-    },
     // --- Tenants and groups ------------------------------------------------
     Tool {
         name: "list_tenants",
@@ -485,145 +455,7 @@ const TOOLS: &[Tool] = &[
         field: "tenants",
         wrap_input: false,
     },
-    Tool {
-        name: "list_groups",
-        title: "List groups",
-        description: "List groups visible to the caller. Filter by tenant or by parent \
-                      group to walk the hierarchy. Paginate with limit/offset.",
-        input_schema: list_groups_input_schema,
-        access: Access::Read,
-        query: "query McpListGroups($q: String, $tenantId: ID, $parentId: ID, \
-                $limit: Int, $offset: Int) { groups(q: $q, tenantId: $tenantId, \
-                parentId: $parentId, limit: $limit, offset: $offset) { total items { \
-                id name tenantId groupType description parentId status attributes \
-                createdAt } } }",
-        field: "groups",
-        wrap_input: false,
-    },
-    Tool {
-        name: "list_group_members",
-        title: "List group members",
-        description: "List the entities that are members of a group.",
-        input_schema: group_input_schema,
-        access: Access::Read,
-        query: "query McpListGroupMembers($groupId: ID!) { groupMembers(groupId: $groupId) \
-                { id kind name alias tenantId status } }",
-        field: "groupMembers",
-        wrap_input: false,
-    },
-    Tool {
-        name: "list_entity_groups",
-        title: "List an entity's groups",
-        description: "List the ids of the groups an entity is a direct member of.",
-        input_schema: entity_input_schema,
-        access: Access::Read,
-        query: "query McpListEntityGroups($entityId: ID!) { entityGroups(entityId: $entityId) }",
-        field: "entityGroups",
-        wrap_input: false,
-    },
     // --- Roles -------------------------------------------------------------
-    Tool {
-        name: "list_roles",
-        title: "List roles",
-        description: "List roles with their permission blocks (scope, effect, ABAC \
-                      conditions, and actions). Use it to find the role id to assign.",
-        input_schema: list_roles_input_schema,
-        access: Access::Read,
-        query: "query McpListRoles($tenantId: ID, $q: String, $limit: Int, $offset: Int) { \
-                roles(tenantId: $tenantId, q: $q, limit: $limit, offset: $offset) { \
-                total items { id name tenantId description permissionBlocks { id \
-                scopeMode objectKind objectType objectId groupId effect conditions \
-                actions { name } } } } }",
-        field: "roles",
-        wrap_input: false,
-    },
-    Tool {
-        name: "list_role_assignments",
-        title: "List role assignments",
-        description: "List which roles are assigned to which subjects. Filter by subject \
-                      to see an entity's or group's direct roles (group inheritance is \
-                      not expanded — use authz_explain for effective access), or by role \
-                      to see who holds it.",
-        input_schema: list_role_assignments_input_schema,
-        access: Access::Read,
-        query: "query McpListRoleAssignments($tenantId: ID, $subjectKind: SubjectKind, \
-                $subjectId: ID, $roleId: ID, $limit: Int, $offset: Int) { \
-                roleAssignments(tenantId: $tenantId, subjectKind: $subjectKind, \
-                subjectId: $subjectId, roleId: $roleId, limit: $limit, offset: $offset) \
-                { total items { id tenantId subjectKind subjectId roleId role { name } \
-                createdAt managedBy } } }",
-        field: "roleAssignments",
-        wrap_input: false,
-    },
-    Tool {
-        name: "list_direct_policies",
-        title: "List direct policies",
-        description: "Deprecated: rules now live in Cedar, runtime access in grants. List \
-                      permission blocks granted to a subject directly rather than \
-                      through a role. Filter forward by subject or backward by the object \
-                      a block names. Together with list_role_assignments this is \
-                      everything granted to a subject directly.",
-        input_schema: list_direct_policies_input_schema,
-        access: Access::Read,
-        query: "query McpListDirectPolicies($tenantId: ID, $subjectKind: SubjectKind, \
-                $subjectId: ID, $objectId: ID, $objectKind: String, $limit: Int, \
-                $offset: Int) { directPolicies(tenantId: $tenantId, \
-                subjectKind: $subjectKind, subjectId: $subjectId, objectId: $objectId, \
-                objectKind: $objectKind, limit: $limit, offset: $offset) { total items { \
-                id tenantId subjectKind subjectId createdAt managedBy permissionBlock { \
-                id scopeMode objectKind objectType objectId groupId effect conditions \
-                actions { name } } } } }",
-        field: "directPolicies",
-        wrap_input: false,
-    },
-    Tool {
-        name: "assign_role",
-        title: "Assign role",
-        description: "Grant a role to an entity or group, optionally within a tenant. \
-                      Takes effect on the next authorization check.",
-        input_schema: assign_role_input_schema,
-        access: Access::Write,
-        query: "mutation McpAssignRole($input: CreateRoleAssignmentInput!) { \
-                createRoleAssignment(input: $input) { id tenantId subjectKind subjectId \
-                roleId createdAt } }",
-        field: "createRoleAssignment",
-        wrap_input: true,
-    },
-    Tool {
-        name: "remove_role_assignment",
-        title: "Remove role assignment",
-        description: "Revoke a role assignment by its id (from list_role_assignments). \
-                      The subject loses the role's access immediately.",
-        input_schema: id_input_schema,
-        access: Access::Write,
-        query: "mutation McpRemoveRoleAssignment($id: ID!) { deleteRoleAssignment(id: $id) }",
-        field: "deleteRoleAssignment",
-        wrap_input: false,
-    },
-    Tool {
-        name: "add_group_member",
-        title: "Add group member",
-        description: "Add an entity to a group; it inherits the group's grants. Adding an \
-                      existing member is a no-op.",
-        input_schema: group_member_input_schema,
-        access: Access::Write,
-        query: "mutation McpAddGroupMember($groupId: ID!, $entityId: ID!) { \
-                addGroupMember(groupId: $groupId, entityId: $entityId) }",
-        field: "addGroupMember",
-        wrap_input: false,
-    },
-    Tool {
-        name: "remove_group_member",
-        title: "Remove group member",
-        description: "Remove an entity from a group; it loses the access it inherited \
-                      through that group immediately.",
-        input_schema: group_member_input_schema,
-        access: Access::Write,
-        query: "mutation McpRemoveGroupMember($groupId: ID!, $entityId: ID!) { \
-                removeGroupMember(groupId: $groupId, entityId: $entityId) }",
-        field: "removeGroupMember",
-        wrap_input: false,
-    },
     // --- Audit -------------------------------------------------------------
     Tool {
         name: "list_audit_logs",
@@ -660,20 +492,6 @@ const TOOLS: &[Tool] = &[
                 limit: $limit, offset: $offset) { id entityId kind identifier status \
                 expiresAt createdAt } }",
         field: "expiringCredentials",
-        wrap_input: false,
-    },
-    Tool {
-        name: "orphan_policies",
-        title: "List orphan policies",
-        description: "List role assignments and direct policies whose subject, role, or \
-                      permission block no longer exists (orphanReason says which). They \
-                      are clutter worth cleaning up. Platform administrators only.",
-        input_schema: page_input_schema,
-        access: Access::Read,
-        query: "query McpOrphanPolicies($limit: Int, $offset: Int) { \
-                orphanPolicies(limit: $limit, offset: $offset) { id tenantId sourceKind \
-                subjectKind subjectId roleId permissionBlockId orphanReason createdAt } }",
-        field: "orphanPolicies",
         wrap_input: false,
     },
 ];
@@ -754,19 +572,6 @@ fn list_entities_input_schema() -> Value {
     )
 }
 
-fn list_resources_input_schema() -> Value {
-    object_schema(
-        json!({
-            "q": { "type": "string", "description": "Free-text search." },
-            "kind": { "type": "string", "description": "Resource kind, e.g. `file`." },
-            "tenantId": uuid("Only resources in this tenant."),
-            "limit": limit(),
-            "offset": offset(),
-        }),
-        &[],
-    )
-}
-
 fn list_tenants_input_schema() -> Value {
     object_schema(
         json!({
@@ -779,71 +584,6 @@ fn list_tenants_input_schema() -> Value {
             "offset": offset(),
         }),
         &[],
-    )
-}
-
-fn list_groups_input_schema() -> Value {
-    object_schema(
-        json!({
-            "q": { "type": "string", "description": "Free-text search." },
-            "tenantId": uuid("Only groups in this tenant."),
-            "parentId": uuid("Only direct children of this group."),
-            "limit": limit(),
-            "offset": offset(),
-        }),
-        &[],
-    )
-}
-
-fn group_input_schema() -> Value {
-    object_schema(json!({ "groupId": uuid("Group id.") }), &["groupId"])
-}
-
-fn group_member_input_schema() -> Value {
-    object_schema(
-        json!({
-            "groupId": uuid("Group id."),
-            "entityId": uuid("Entity to add or remove."),
-        }),
-        &["groupId", "entityId"],
-    )
-}
-
-fn list_roles_input_schema() -> Value {
-    object_schema(
-        json!({
-            "tenantId": uuid("Only roles in this tenant."),
-            "q": { "type": "string", "description": "Free-text search." },
-            "limit": limit(),
-            "offset": offset(),
-        }),
-        &[],
-    )
-}
-
-fn list_role_assignments_input_schema() -> Value {
-    object_schema(
-        json!({
-            "tenantId": gated_tenant(),
-            "subjectKind": { "type": "string", "enum": ["entity", "group"] },
-            "subjectId": uuid("Entity or group holding the role."),
-            "roleId": uuid("Only assignments of this role."),
-            "limit": limit(),
-            "offset": offset(),
-        }),
-        &[],
-    )
-}
-
-fn assign_role_input_schema() -> Value {
-    object_schema(
-        json!({
-            "subjectKind": { "type": "string", "enum": ["entity", "group"] },
-            "subjectId": uuid("Entity or group receiving the role."),
-            "roleId": uuid("Role to assign (see list_roles)."),
-            "tenantId": uuid("Tenant the assignment applies in; omit for a global assignment."),
-        }),
-        &["subjectKind", "subjectId", "roleId"],
     )
 }
 
@@ -863,14 +603,6 @@ fn list_audit_logs_input_schema() -> Value {
         }),
         &[],
     )
-}
-
-fn entity_input_schema() -> Value {
-    object_schema(json!({ "entityId": uuid("Entity id.") }), &["entityId"])
-}
-
-fn page_input_schema() -> Value {
-    object_schema(json!({ "limit": limit(), "offset": offset() }), &[])
 }
 
 fn authz_bulk_input_schema() -> Value {
@@ -909,21 +641,6 @@ fn authorized_object_ids_input_schema() -> Value {
             "offset": offset(),
         }),
         &["subjectId", "action", "objectKind"],
-    )
-}
-
-fn list_direct_policies_input_schema() -> Value {
-    object_schema(
-        json!({
-            "tenantId": gated_tenant(),
-            "subjectKind": { "type": "string", "enum": ["entity", "group"] },
-            "subjectId": uuid("Entity or group holding the policy."),
-            "objectId": uuid("Only blocks that name this object."),
-            "objectKind": { "type": "string", "description": "e.g. `resource`, `entity`." },
-            "limit": limit(),
-            "offset": offset(),
-        }),
-        &[],
     )
 }
 
@@ -1069,18 +786,6 @@ const PROMPTS: &[Prompt] = &[
         render: render_why_denied,
     },
     Prompt {
-        name: "access_review",
-        title: "Review access in a tenant",
-        description: "Read-only review of roles, role assignments, and direct policies in a \
-                      tenant, flagging broad or stale grants.",
-        arguments: &[PromptArgument {
-            name: "tenantId",
-            description: "Tenant to review.",
-            required: true,
-        }],
-        render: render_access_review,
-    },
-    Prompt {
         name: "credential_hygiene",
         title: "Check credential hygiene",
         description: "Find expiring and expired credentials, failing credential logins, and \
@@ -1091,18 +796,6 @@ const PROMPTS: &[Prompt] = &[
             required: false,
         }],
         render: render_credential_hygiene,
-    },
-    Prompt {
-        name: "offboard_entity",
-        title: "Offboard an entity",
-        description: "Gather everything granted to an entity, present a removal plan, and \
-                      carry it out only after explicit confirmation.",
-        arguments: &[PromptArgument {
-            name: "entityId",
-            description: "Entity to offboard.",
-            required: true,
-        }],
-        render: render_offboard_entity,
     },
 ];
 
@@ -1126,42 +819,15 @@ fn render_why_denied(args: &PromptArgs) -> String {
 1. Call authz_explain with subjectId {subject}, action `{action}` and {object_args}. \
 If you are not allowed to call it, use authz_check with the same arguments and work \
 from its reason in the steps below.
-2. If access is allowed, name the grant that allowed it (matchedBinding) and how the \
-subject holds it: a role assignment, a direct policy, or a group it belongs to.
-3. If access is denied, say whether an explicit deny matched or no allow matched. Use \
-list_role_assignments, list_direct_policies and list_entity_groups for the subject, and \
-list_roles, to show what it does hold and the closest grant that falls short: wrong \
-scope, missing action, a failing ABAC condition, or an inactive entity or tenant.
+2. If access is allowed, name the rule that allowed it and what the subject holds that \
+satisfies it: a role in the tenant, a platform role, or a grant.
+3. If access is denied, say whether a deny matched or no rule allowed it, and what the \
+subject would need: a role in the tenant, a platform role, a grant, or an active \
+entity or tenant.
 4. Suggest the smallest change that would give the expected outcome, and who would \
 need to make it.
 
 This is an investigation only: do not call any tool that changes access."
-    )
-}
-
-fn render_access_review(args: &PromptArgs) -> String {
-    let tenant = args.value("tenantId");
-    format!(
-        "Review who has access to what in tenant {tenant}. This is a read-only review: do \
-not call any tool that changes access.
-
-1. Call list_roles for the tenant, and again without tenantId for global roles. Note \
-each role's permission blocks: scope, effect, actions, and conditions.
-2. Call list_role_assignments and list_direct_policies for the tenant. Page through all \
-results using limit, offset, and total.
-3. Name the subjects with get_entity, or list_groups for groups. Use list_group_members \
-for groups that hold roles.
-4. If you are allowed to, call orphan_policies and include the ones in this tenant.
-
-Report:
-- A table of roles: what each allows and how many subjects hold it.
-- Broad grants worth a second look: `manage` or tenant-wide scope, grants to large \
-groups, and unconditional allows on sensitive actions such as `policy.manage`, \
-`role.manage`, and `revoke`.
-- Direct policies that duplicate or bypass a role.
-- Grants held by inactive or suspended entities, and orphaned assignments.
-
-End with a short, prioritized list of recommended changes."
     )
 }
 
@@ -1176,32 +842,8 @@ by owner (get_entity for names) and by kind. Call out credentials that have alre
 expired but are still active.
 2. Call list_audit_logs with event `auth.credential_authenticate` and outcome `deny` for \
 the last 7 days (the `from` filter, RFC 3339) to spot credentials that keep failing.
-3. Call orphan_policies to find assignments left behind by deleted subjects or roles.
 
 Report what needs renewal, by date and owner, and what needs cleaning up."
-    )
-}
-
-fn render_offboard_entity(args: &PromptArgs) -> String {
-    let entity = args.value("entityId");
-    format!(
-        "Prepare to offboard entity {entity} by removing the access it holds.
-
-Step 1, gather (read-only):
-- get_entity for its name, kind, tenant, and status.
-- list_role_assignments with subjectId {entity}.
-- list_direct_policies with subjectId {entity}.
-- list_entity_groups with entityId {entity}.
-
-Step 2, present a numbered plan: each role assignment and each group membership to \
-remove, with names, not just ids. List separately what these tools cannot do and an \
-administrator must do in the Atom admin UI or GraphQL API: removing direct policies, \
-revoking credentials and sessions, and deleting the entity (which also revokes its \
-credentials and sessions).
-
-Step 3, stop and ask for explicit confirmation. Only after the user confirms, call \
-remove_role_assignment and remove_group_member for the approved items. Then repeat step \
-1 and report what remains."
     )
 }
 
@@ -1248,7 +890,10 @@ mod tests {
         let schema = Schema::build(QueryRoot::default(), mutation_root(), EmptySubscription)
             .extension(probe.clone())
             .finish();
-        for tool in TOOLS.iter().filter(|tool| tool.access == Access::Write) {
+        for tool in TOOLS
+            .iter()
+            .filter(|tool| tool.query.starts_with("mutation"))
+        {
             let valid = sample(&(tool.input_schema)());
             let mut unsupported = valid.clone();
             unsupported["dryRun"] = json!(true);
@@ -1265,14 +910,18 @@ mod tests {
                 assert_eq!(probe.0.load(Ordering::SeqCst), 0);
             }
         }
-        // Positive control: the exact deletion document reaches execution
-        // when its arguments are valid, so the probe detects a missing guard.
+        // Positive control: a mutation document reaches execution when its
+        // arguments are valid, so the probe detects a missing guard.
+        let check = TOOLS
+            .iter()
+            .find(|tool| tool.name == "authz_check")
+            .expect("authz_check");
         let result = call_tool(
             &schema,
             AuthContext::default(),
             &json!({
-                "name": "remove_role_assignment",
-                "arguments": {"id": uuid::Uuid::new_v4().to_string()},
+                "name": check.name,
+                "arguments": sample(&(check.input_schema)()),
             }),
         )
         .await
@@ -1415,10 +1064,6 @@ mod tests {
                     assert_eq!(annotations["destructiveHint"], true, "{}", tool.name);
                 }
             }
-        }
-        for name in ["assign_role", "add_group_member"] {
-            let tool = TOOLS.iter().find(|tool| tool.name == name).expect(name);
-            assert_eq!(tool.access, Access::Write, "{name}");
         }
     }
 

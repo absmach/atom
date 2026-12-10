@@ -89,7 +89,6 @@
     {"name":"group.purge","targetKinds":["group"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"group.restore","targetKinds":["group"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"group.suspend","targetKinds":["group"],"outcomeProfile":"operation","publicationProfile":"mutation"},
-    {"name":"group.update","targetKinds":["group"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"group_member.add","targetKinds":["group"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"group_member.remove","targetKinds":["group"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"permission_block.create","targetKinds":["permission_block"],"outcomeProfile":"operation","publicationProfile":"mutation"},

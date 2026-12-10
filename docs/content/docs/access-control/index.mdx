@@ -1,103 +1,40 @@
 ---
 title: Access Control
-description: How Atom decides what each entity is allowed to do.
+description: How Atom decides what each caller may do.
 ---
 
 Atom answers one question:
 
 ```text
-Can subject S perform action A on object O?
+May caller C perform action A on record R?
 ```
 
-Example:
+The answer comes from Cedar rules. An app writes them next to its models, and
+[Proton](/architecture/proton) compiles them. The same rules decide a single
+request, filter every list in SQL, and are checked by the solver before the app
+runs. When Atom runs without an app of its own, its default app's rules apply.
 
-```text
-Can device meter-001 publish to channel telemetry?
-```
+## What the rules can see
 
-## The Model
-
-```text
-Subject gets a Role.
-Role contains Permission Blocks.
-Direct Policy gives a Subject one Permission Block directly.
-Permission Block is the only place where scope and actions are defined.
-```
-
-## Vocabulary
-
-| Term | Meaning |
+| Input | Where it comes from |
 |---|---|
-| Subject | Entity or principal group receiving access. |
-| Action | Operation name such as `read`, `publish`, `subscribe`, or `manage`. |
-| Action Applicability | Valid action/object pair, such as `publish` on `resource:channel`. |
-| Permission Block | Scope, actions, effect, and optional conditions. |
-| Assignment Guardrail | Assignment-time rule that allows or blocks an action from being granted to an entity kind. |
-| Role | Friendly name for a set of permission blocks. |
-| Role Assignment | Gives a role to an entity or principal group. |
-| Direct Policy | Gives one permission block directly to an entity or principal group. |
-| Principal Group | Who-container. Members receive role assignments through the group. |
-| Object Group | Where-container. Permission blocks can target objects inside it. |
+| The caller | A `Human`, `Device`, `ServiceAccount`, `Workload`, `Application` or `Agent` |
+| The caller's roles in a tenant | The membership: `tenant_memberships.roles`, for example `admin` or `member` |
+| The caller's platform roles | `platform_roles`, managed through `platformRoles`, `grantPlatformRole` and `revokePlatformRole`, or the bootstrap file |
+| Grants | Access to one record, given by someone allowed to share it |
+| The record | Its tenant and attributes, as the app's models declare them |
 
-## Core Rules
+A request carries at most one tenant. With a tenant it reaches that tenant's
+records. With none it reaches only the records outside every tenant.
 
-- Deny overrides allow.
-- No matching allow means denied.
-- Tokens do not contain permissions.
-- Scope and actions live in permission blocks.
-- Role assignments do not define scope.
-- Direct policies do not redefine scope.
-- Assignment guardrails prevent unsafe access state from being created.
-- Groups do not grant access by themselves; assignments and permission blocks do.
+## Atom's default rules
 
-## Actions And Applicability
+- Any person may create a tenant and becomes its admin.
+- A tenant's admins manage its members, ask the check API on behalf of its
+  callers, provision its certificate authority and call its custom endpoints.
+- A tenant's members read its files. Its admins replace and remove them.
+- Callers who hold the `atom-admin` platform role run the platform: every
+  tenant, signing keys, API endpoints and audit.
 
-Actions are global operation names. Atom uses names such as `read`, `write`,
-`delete`, `publish`, `subscribe`, `execute`, `manage`, `create`, `revoke`,
-`rotate`, `policy.manage`, `role.manage`, and `authz.check`.
-
-Do not model object-specific action names such as `client_read`,
-`channel_publish`, or `report_execute`. The action stays global; Action
-Applicability decides where that action is valid.
-
-Action Applicability validates action/object pairs. It does not grant access by
-itself.
-
-Examples:
-
-| Action | Valid object kind/type |
-|---|---|
-| `publish`, `subscribe` | `resource` with type `resource:channel` |
-| `execute` | `resource` with rule or report types |
-| `read`, `write`, `delete` | common protected objects |
-| `manage`, `revoke` | `credential` |
-| `create`, `manage` | `tenant` |
-| `rotate` | `signing_key` |
-| `role.manage`, `policy.manage` | role and policy administration scopes |
-
-Invalid pairs, such as `publish` on an entity or `execute` on a channel, are
-rejected before permission blocks are evaluated.
-
-## Assignment Guardrails
-
-Assignment Guardrails validate whether it is safe to create access state, such
-as a role assignment, direct policy, role-to-permission-block link, or group
-membership that would grant inherited access.
-
-They are different from runtime authorization. `/authz/check` answers whether
-the current subject may perform the current action on the current object.
-Assignment Guardrails run when access is being assigned or changed.
-
-For example, Atom can allow devices to receive `publish` on
-`resource:channel`, while denying devices from receiving `manage` on
-`resource:channel`.
-
-## Where To Go Next
-
-<Cards>
-  <Card title="Roles" href="/access-control/rbac" description="How named roles bundle permission blocks." />
-  <Card title="Conditions" href="/access-control/abac" description="How JSON conditions narrow a permission block." />
-  <Card title="Permission Blocks" href="/access-control/policies" description="The source of scope, actions, allow, deny, and conditions." />
-  <Card title="Assignment Guardrails" href="/access-control/assignment-guardrails" description="How Atom blocks unsafe access from being assigned." />
-  <Card title="Evaluation" href="/access-control/evaluation" description="How Atom turns the model into an allow or deny answer." />
-</Cards>
+An app replaces these with its own rules for its own models. Atom's built-in
+models keep theirs.

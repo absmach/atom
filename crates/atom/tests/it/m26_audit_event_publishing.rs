@@ -1,4 +1,4 @@
-//! Proves the actual gap this feature closes: `resource.create` (and other
+//! Proves the actual gap this feature closes: `profile.create` (and other
 //! observe-channeled operations) are never persisted to
 //! `audit_logs` today, but must still produce a domain event when publishing
 //! is configured — since those are exactly the events an external consumer
@@ -66,15 +66,16 @@ fn authed(query: impl Into<String>) -> Request {
     })
 }
 
-async fn create_resource_via_graphql(schema: &AtomSchema, name: &str) -> Uuid {
+async fn create_profile_via_graphql(schema: &AtomSchema, key: &str) -> Uuid {
     let created = schema
         .execute(authed(format!(
             r#"
             mutation {{
-              createResource(input: {{
-                kind: "channel",
-                name: "{name}",
-                attributes: {{ source: "m26-test" }}
+              createProfile(input: {{
+                objectKind: "entity",
+                kind: "device",
+                key: "{key}",
+                displayName: "{key}"
               }}) {{
                 id
               }}
@@ -84,11 +85,11 @@ async fn create_resource_via_graphql(schema: &AtomSchema, name: &str) -> Uuid {
         .await;
     assert!(created.errors.is_empty(), "{:?}", created.errors);
     let value: Value = created.data.into_json().expect("json data");
-    value["createResource"]["id"]
+    value["createProfile"]["id"]
         .as_str()
-        .expect("resource id")
+        .expect("profile id")
         .parse()
-        .expect("resource id is a uuid")
+        .expect("profile id is a uuid")
 }
 
 async fn outbox_row_for(pool: &Database, event: &str, target_id: Uuid) -> Option<Value> {
@@ -105,40 +106,40 @@ async fn outbox_row_for(pool: &Database, event: &str, target_id: Uuid) -> Option
     .expect("query event_outbox")
 }
 
-/// `resource.create` is transactionally observe-enqueued inside `create_resource_with_audit`
-/// (see `src/authz/repo.rs`) and is *never* written to `audit_logs` — confirming this produces a
-/// domain event when publishing is enabled is the core correctness claim of
-/// this feature: hooking events only into the already-DB-persisted `write`
-/// path would have silently missed this (and `tenant.create`, `group.create`, `entity.create`).
+/// `profile.create` is observe-channeled: it is enqueued in the same
+/// transaction and is *never* written to `audit_logs`. Confirming it still
+/// produces a domain event when publishing is enabled is the core claim of
+/// this feature: hooking events only into the DB-persisted `write` path would
+/// have silently missed every observe-channel operation.
 #[tokio::test]
 #[ignore]
-async fn resource_create_produces_an_event_even_though_it_is_never_db_audited() {
+async fn profile_create_produces_an_event_even_though_it_is_never_db_audited() {
     let pool = common::pool().await;
     let state = state_with_events_enabled(pool.clone()).await;
     let schema = build_schema(state);
-    let name = format!("m26-resource-{}", Uuid::new_v4());
+    let key = format!("m26-profile-{}", Uuid::new_v4());
 
-    let resource_id = create_resource_via_graphql(&schema, &name).await;
+    let profile_id = create_profile_via_graphql(&schema, &key).await;
 
     let audited: Option<Uuid> = crate::common::db::query_scalar(
-        "SELECT target_id FROM audit_logs WHERE event = 'resource.create' AND target_id = $1",
-        r#"SELECT target_id FROM audit_logs WHERE event = 'resource.create' AND target_id = $1"#,
+        "SELECT target_id FROM audit_logs WHERE event = 'profile.create' AND target_id = $1",
+        r#"SELECT target_id FROM audit_logs WHERE event = 'profile.create' AND target_id = $1"#,
     )
-    .bind(resource_id)
+    .bind(profile_id)
     .fetch_optional(&pool)
     .await
     .expect("query audit_logs");
     assert!(
         audited.is_none(),
-        "resource.create is observe-channeled (not DB-audited) and must NOT reach audit_logs \
+        "profile.create is observe-channeled (not DB-audited) and must NOT reach audit_logs \
          (this assertion documents the existing behavior this feature works around)"
     );
 
-    let payload = outbox_row_for(&pool, "resource.create", resource_id)
+    let payload = outbox_row_for(&pool, "profile.create", profile_id)
         .await
-        .expect("resource.create must still produce an event_outbox row");
-    assert_eq!(payload["event"], "resource.create");
-    assert_eq!(payload["target_kind"], "resource");
+        .expect("profile.create must still produce an event_outbox row");
+    assert_eq!(payload["event"], "profile.create");
+    assert_eq!(payload["target_kind"], "profile");
     assert_eq!(payload["outcome"], "allow");
     assert_eq!(payload["schema_version"], 1);
 }
@@ -152,11 +153,11 @@ async fn no_event_outbox_rows_are_written_when_events_are_not_configured() {
     let pool = common::pool().await;
     let state = state_with_events_disabled(pool.clone()).await;
     let schema = build_schema(state);
-    let name = format!("m26-resource-disabled-{}", Uuid::new_v4());
+    let key = format!("m26-profile-disabled-{}", Uuid::new_v4());
 
-    let resource_id = create_resource_via_graphql(&schema, &name).await;
+    let profile_id = create_profile_via_graphql(&schema, &key).await;
 
-    let payload = outbox_row_for(&pool, "resource.create", resource_id).await;
+    let payload = outbox_row_for(&pool, "profile.create", profile_id).await;
     assert!(
         payload.is_none(),
         "no event_outbox row should be written when EventsConfig::enabled() is false"

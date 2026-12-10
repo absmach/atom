@@ -771,7 +771,10 @@ async fn the_apps_rules_govern_files() {
 
     let file = h.uploaded(&admin_token, "", PNG).await;
     let path = format!("/files/{}", id_of(&file));
-    assert_eq!(h.get(&path, Some(&member_token)).await.status(), StatusCode::OK);
+    assert_eq!(
+        h.get(&path, Some(&member_token)).await.status(),
+        StatusCode::OK
+    );
     let replace = |token: &str| {
         Request::put(&path)
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
@@ -784,10 +787,19 @@ async fn the_apps_rules_govern_files() {
             .body(Body::empty())
             .unwrap()
     };
-    assert_eq!(h.send(replace(&member_token)).await.status(), StatusCode::FORBIDDEN);
-    assert_eq!(h.send(delete(&member_token)).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        h.send(replace(&member_token)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        h.send(delete(&member_token)).await.status(),
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(h.send(replace(&admin_token)).await.status(), StatusCode::OK);
-    assert_eq!(h.send(delete(&admin_token)).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        h.send(delete(&admin_token)).await.status(),
+        StatusCode::NO_CONTENT
+    );
 }
 
 #[tokio::test]

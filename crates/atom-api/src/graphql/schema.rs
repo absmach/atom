@@ -209,35 +209,16 @@ mod tests {
             "profileVersions",
             "entities",
             "entity",
-            "resources",
-            "resource",
             "apiEndpoints",
             "apiEndpoint",
             "apiEndpointExecutions",
-            "groups",
-            "group",
-            "objectGroups",
-            "principalGroups",
-            "groupMembers",
-            "entityGroups",
             "credentials",
             "certificates",
             "certificate",
             "ownedEntities",
             "authorizedObjectIds",
-            "roles",
-            "role",
-            "actions",
-            "action",
-            "actionApplicability",
-            "actionAssignmentRules",
-            "permissionBlocks",
-            "permissionBlock",
-            "roleAssignments",
-            "directPolicies",
             "auditLogs",
             "entityAuditLogs",
-            "orphanPolicies",
             "expiringCredentials",
             "systemStatus",
             "signingKeys",
@@ -261,27 +242,10 @@ mod tests {
             "createProfile",
             "createProfileVersion",
             "createEntity",
-            "addEntityToObjectGroup",
-            "removeEntityFromObjectGroup",
-            "clearEntityObjectGroups",
-            "createResource",
-            "updateResource",
-            "addResourceToObjectGroup",
-            "removeResourceFromObjectGroup",
-            "clearResourceObjectGroups",
-            "deleteResource",
             "createApiEndpoint",
             "updateApiEndpoint",
             "enableApiEndpoint",
             "disableApiEndpoint",
-            "createGroup",
-            "createObjectGroup",
-            "createPrincipalGroup",
-            "setObjectGroupParent",
-            "removeObjectGroupParent",
-            "deleteGroup",
-            "addGroupMember",
-            "removeGroupMember",
             "createPassword",
             "createAccessToken",
             "replaceAccessTokenPermissions",
@@ -297,22 +261,6 @@ mod tests {
             "revokeEntityCertificates",
             "addOwnership",
             "removeOwnership",
-            "createRole",
-            "deleteRole",
-            "replaceRolePermissionBlocks",
-            "createAction",
-            "updateAction",
-            "deleteAction",
-            "addActionApplicability",
-            "removeActionApplicability",
-            "createActionAssignmentRule",
-            "deleteActionAssignmentRule",
-            "createPermissionBlock",
-            "deletePermissionBlock",
-            "createRoleAssignment",
-            "deleteRoleAssignment",
-            "createDirectPolicy",
-            "deleteDirectPolicy",
             "authzCheck",
             "authzExplain",
             "authzBulkCheck",
@@ -335,6 +283,25 @@ mod tests {
             "rolePolicies",
             "subjectRoleAssignments",
             "unprotectedResources",
+            "resources",
+            "groups",
+            "group",
+            "objectGroups",
+            "principalGroups",
+            "groupMembers",
+            "entityGroups",
+            "roles",
+            "actionApplicability",
+            "actionAssignmentRules",
+            "permissionBlocks",
+            "permissionBlock",
+            "roleAssignments",
+            "directPolicies",
+            "orphanPolicies",
+            "resource",
+            "role",
+            "actions",
+            "action",
         ] {
             assert!(
                 !query_fields.contains(name),
@@ -359,6 +326,39 @@ mod tests {
             "deleteCapability",
             "createPolicy",
             "deletePolicy",
+            "addEntityToObjectGroup",
+            "removeEntityFromObjectGroup",
+            "clearEntityObjectGroups",
+            "createResource",
+            "updateResource",
+            "addResourceToObjectGroup",
+            "removeResourceFromObjectGroup",
+            "clearResourceObjectGroups",
+            "deleteResource",
+            "createGroup",
+            "createObjectGroup",
+            "createPrincipalGroup",
+            "setObjectGroupParent",
+            "removeObjectGroupParent",
+            "deleteGroup",
+            "addGroupMember",
+            "removeGroupMember",
+            "createRole",
+            "deleteRole",
+            "replaceRolePermissionBlocks",
+            "createAction",
+            "updateAction",
+            "deleteAction",
+            "addActionApplicability",
+            "removeActionApplicability",
+            "createActionAssignmentRule",
+            "deleteActionAssignmentRule",
+            "createPermissionBlock",
+            "deletePermissionBlock",
+            "createRoleAssignment",
+            "deleteRoleAssignment",
+            "createDirectPolicy",
+            "deleteDirectPolicy",
         ] {
             assert!(
                 !mutation_fields.contains(name),
@@ -424,93 +424,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn roles_query_exposes_derived_kind_filter() {
-        let schema = build_schema(test_state());
-
-        let response = schema
-            .execute(Request::new(
-                r#"
-                {
-                  __schema {
-                    queryType {
-                      fields(includeDeprecated: true) {
-                        name
-                        args { name }
-                      }
-                    }
-                  }
-                }
-                "#,
-            ))
-            .await;
-
-        assert!(response.errors.is_empty(), "{:?}", response.errors);
-        let data = response.data.into_json().expect("json data");
-        let query_fields = data["__schema"]["queryType"]["fields"]
-            .as_array()
-            .expect("query fields");
-        let roles_field = query_fields
-            .iter()
-            .find(|field| field["name"].as_str() == Some("roles"))
-            .expect("roles field");
-        let arg_names = field_names(&roles_field["args"]);
-
-        assert!(arg_names.contains("derivedKind"));
-    }
-
-    /// `entities`, `groups` and `resources` all carry a JSONB `attributes`
-    /// column, so all three should expose the same containment filter under
-    /// the same name and type.
-    #[tokio::test]
-    async fn entity_group_and_resource_queries_expose_attributes_contains_filter() {
-        let schema = build_schema(test_state());
-
-        let response = schema
-            .execute(Request::new(
-                r#"
-                {
-                  __schema {
-                    queryType {
-                      fields(includeDeprecated: true) {
-                        name
-                        args {
-                          name
-                          type { name }
-                        }
-                      }
-                    }
-                  }
-                }
-                "#,
-            ))
-            .await;
-
-        assert!(response.errors.is_empty(), "{:?}", response.errors);
-        let data = response.data.into_json().expect("json data");
-        let query_fields = data["__schema"]["queryType"]["fields"]
-            .as_array()
-            .expect("query fields");
-
-        for name in ["entities", "groups", "resources"] {
-            let field = query_fields
-                .iter()
-                .find(|field| field["name"].as_str() == Some(name))
-                .unwrap_or_else(|| panic!("missing query field {name}"));
-            let filter = field["args"]
-                .as_array()
-                .expect("args")
-                .iter()
-                .find(|arg| arg["name"].as_str() == Some("attributesContains"))
-                .unwrap_or_else(|| panic!("{name} is missing the attributesContains filter"));
-            assert_eq!(
-                filter["type"]["name"].as_str(),
-                Some("JSON"),
-                "{name}.attributesContains must be an optional JSON object"
-            );
-        }
-    }
-
-    #[tokio::test]
     async fn schema_enum_values_match_atom_storage_values() {
         let schema = build_schema(test_state());
 
@@ -521,12 +434,8 @@ mod tests {
                   entityKind: __type(name: "EntityKind") { enumValues { name } }
                   entityStatus: __type(name: "EntityStatus") { enumValues { name } }
                   tenantStatus: __type(name: "TenantStatus") { enumValues { name } }
-                  subjectKind: __type(name: "SubjectKind") { enumValues { name } }
-                  effect: __type(name: "Effect") { enumValues { name } }
                   credentialKind: __type(name: "CredentialKind") { enumValues { name } }
                   auditOutcome: __type(name: "AuditOutcome") { enumValues { name } }
-                  assignmentRuleDecision: __type(name: "ActionAssignmentRuleDecision") { enumValues { name } }
-                  createAssignmentRuleDecision: __type(name: "CreateActionAssignmentRuleDecision") { enumValues { name } }
                 }
                 "#,
             ))
@@ -554,8 +463,6 @@ mod tests {
             enum_names(&data, "tenantStatus"),
             set(&["active", "inactive", "frozen", "deleted"])
         );
-        assert_eq!(enum_names(&data, "subjectKind"), set(&["entity", "group"]));
-        assert_eq!(enum_names(&data, "effect"), set(&["allow", "deny"]));
         assert_eq!(
             enum_names(&data, "credentialKind"),
             set(&["password", "access_token", "certificate", "shared_key"])
@@ -563,70 +470,6 @@ mod tests {
         assert_eq!(
             enum_names(&data, "auditOutcome"),
             set(&["allow", "deny", "error"])
-        );
-        assert_eq!(
-            enum_names(&data, "assignmentRuleDecision"),
-            set(&["allow", "deny", "require_override"])
-        );
-        assert_eq!(
-            enum_names(&data, "createAssignmentRuleDecision"),
-            set(&["allow", "deny"])
-        );
-    }
-
-    /// The exclusion is surprising unless it is written down where a caller
-    /// reads it, so the field description is part of the deliverable, not a
-    /// nicety: `directPolicies(objectId:)` returns policies *naming* the
-    /// object, never everyone who can reach it.
-    #[tokio::test]
-    async fn direct_policies_documents_that_the_object_filter_is_not_effective_access() {
-        let schema = build_schema(test_state());
-
-        let response = schema
-            .execute(Request::new(
-                r#"
-                {
-                  __schema {
-                    queryType {
-                      fields(includeDeprecated: true) {
-                        name
-                        description
-                        args { name }
-                      }
-                    }
-                  }
-                }
-                "#,
-            ))
-            .await;
-
-        assert!(response.errors.is_empty(), "{:?}", response.errors);
-        let data = response.data.into_json().expect("json data");
-        let field = data["__schema"]["queryType"]["fields"]
-            .as_array()
-            .expect("field array")
-            .iter()
-            .find(|field| field["name"] == "directPolicies")
-            .expect("directPolicies field")
-            .clone();
-
-        let args = field_names(&field["args"]);
-        for arg in ["objectId", "objectKind", "objectType"] {
-            assert!(args.contains(arg), "missing {arg} argument");
-        }
-
-        let description = field["description"]
-            .as_str()
-            .expect("directPolicies must carry a field description");
-        for excluded in ["platform", "tenant", "object_kind", "object_type"] {
-            assert!(
-                description.contains(excluded),
-                "the description must name the excluded {excluded} scope"
-            );
-        }
-        assert!(
-            description.contains("not effective access"),
-            "the description must say the result is not effective access"
         );
     }
 

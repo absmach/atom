@@ -54,7 +54,9 @@ impl PlatformQuery {
     ) -> Result<Vec<GqlPlatformRole>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let principal = principal_id.map(|id| parse_id(id, "principalId")).transpose()?;
+        let principal = principal_id
+            .map(|id| parse_id(id, "principalId"))
+            .transpose()?;
         // A caller sees its own; seeing anyone's is reading the platform.
         if principal != Some(auth.entity_id) {
             proton::require_app(state.pool(), &auth, Check::platform(&auth, "read_platform"))
@@ -74,13 +76,23 @@ impl PlatformQuery {
 impl PlatformMutation {
     /// Give `principalId` the platform role `role`. True when it did not
     /// hold it already.
-    async fn grant_platform_role(&self, ctx: &Context<'_>, principal_id: ID, role: String) -> Result<bool> {
+    async fn grant_platform_role(
+        &self,
+        ctx: &Context<'_>,
+        principal_id: ID,
+        role: String,
+    ) -> Result<bool> {
         change(ctx, principal_id, role, true).await
     }
 
     /// Take the platform role `role` from `principalId`. True when it held
     /// it. One the bootstrap file provisions changes only there.
-    async fn revoke_platform_role(&self, ctx: &Context<'_>, principal_id: ID, role: String) -> Result<bool> {
+    async fn revoke_platform_role(
+        &self,
+        ctx: &Context<'_>,
+        principal_id: ID,
+        role: String,
+    ) -> Result<bool> {
         change(ctx, principal_id, role, false).await
     }
 }
@@ -94,9 +106,13 @@ async fn change(ctx: &Context<'_>, principal_id: ID, role: String, grant: bool) 
             "a platform role is lowercase letters, digits, `_` and `-`, starting with a letter",
         )));
     }
-    proton::require_app(state.pool(), &auth, Check::platform(&auth, "manage_platform"))
-        .await
-        .map_err(gql_error)?;
+    proton::require_app(
+        state.pool(),
+        &auth,
+        Check::platform(&auth, "manage_platform"),
+    )
+    .await
+    .map_err(gql_error)?;
     let mut tx = state
         .begin()
         .await
@@ -115,7 +131,11 @@ async fn change(ctx: &Context<'_>, principal_id: ID, role: String, grant: bool) 
             tenant_id: None,
             target_kind: Some("entity"),
             target_id: Some(principal),
-            event: if grant { "platform_role.grant" } else { "platform_role.revoke" },
+            event: if grant {
+                "platform_role.grant"
+            } else {
+                "platform_role.revoke"
+            },
             outcome: AuditOutcome::Allow,
             details: serde_json::json!({ "role": role, "changed": changed }),
         },

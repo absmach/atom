@@ -14,16 +14,14 @@ pub use atom_core::{
     shutdown,
 };
 pub use atom_domain::{
-    auth, authz, guardrails, identity, managed_by, object_changes, platform_roles, protected_objects, purge,
-    tenants,
+    auth, authz, guardrails, identity, managed_by, object_changes, platform_roles,
+    protected_objects, purge, tenants,
 };
 pub use atom_files as files;
 pub use atom_pki as certs;
 pub use atom_platform::{audit, cache, events, http_server, keys, mail, rate_limit, state};
 pub use atom_storage as storage;
 
-pub mod app_move;
-pub mod app_parity;
 pub mod bootstrap;
 #[cfg(test)]
 mod contract_tests;

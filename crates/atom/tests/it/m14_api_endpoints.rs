@@ -17,9 +17,7 @@ use atom::{
     graphql::build_schema,
     identity::repo as identity_repo,
     keys::{self, ActiveKeys},
-    models::{
-        api_endpoint::{CreateApiEndpoint, ListApiEndpoints, UpdateApiEndpoint},
-    },
+    models::api_endpoint::{CreateApiEndpoint, ListApiEndpoints, UpdateApiEndpoint},
     routes::create_router,
     state::AppState,
 };

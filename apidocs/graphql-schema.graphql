@@ -49,90 +49,6 @@ type AccessTokenResponse {
 	expiresAt: String
 }
 
-type Action {
-	id: ID!
-	name: String!
-	applicability: [ActionApplicability!]!
-	description: String
-	createdAt: String!
-	updatedAt: String
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type ActionApplicability {
-	objectKind: String!
-	objectType: String
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type ActionApplicabilityEntry {
-	id: String!
-	actionId: ID!
-	actionName: String!
-	description: String
-	objectKind: String!
-	objectType: String
-	createdAt: String!
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-input ActionApplicabilityInput {
-	objectKind: String!
-	objectType: String
-}
-
-type ActionApplicabilityList {
-	items: [ActionApplicabilityEntry!]!
-	total: Int!
-}
-
-type ActionAssignmentRule {
-	id: ID!
-	tenantId: ID
-	entityKind: EntityKind!
-	actionName: String!
-	objectKind: String!
-	objectType: String
-	decision: ActionAssignmentRuleDecision!
-	isAbsolute: Boolean!
-	createdAt: String!
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-enum ActionAssignmentRuleDecision {
-	allow
-	deny
-	require_override
-}
-
-type ActionAssignmentRuleList {
-	items: [ActionAssignmentRule!]!
-	total: Int!
-}
-
-type ActionList {
-	items: [Action!]!
-	total: Int!
-}
-
-input AddActionApplicabilityInput {
-	actionId: ID!
-	objectKind: String!
-	objectType: String
-}
-
 type ApiEndpoint {
 	id: ID!
 	tenantId: ID
@@ -174,20 +90,6 @@ type ApiEndpointExecutionList {
 type ApiEndpointList {
 	items: [ApiEndpoint!]!
 	total: Int!
-}
-
-"""
-How `orderAttribute` values are compared.
-"""
-enum AttributeValueType {
-	"""
-	Compare the attribute as text.
-	"""
-	TEXT
-	"""
-	Compare numerically; non-numeric and missing values sort last.
-	"""
-	NUMBER
 }
 
 type AuditLog {
@@ -408,27 +310,6 @@ input CreateAccessTokenInput {
 	scoped: Boolean
 }
 
-enum CreateActionAssignmentRuleDecision {
-	allow
-	deny
-}
-
-input CreateActionAssignmentRuleInput {
-	tenantId: ID
-	entityKind: EntityKind!
-	actionName: String!
-	objectKind: String!
-	objectType: String
-	decision: CreateActionAssignmentRuleDecision!
-	isAbsolute: Boolean
-}
-
-input CreateActionInput {
-	name: String!
-	description: String
-	applicability: [ActionApplicabilityInput!]
-}
-
 input CreateApiEndpointInput {
 	tenantId: ID
 	key: String!
@@ -444,13 +325,6 @@ input CreateApiEndpointInput {
 	requestSchema: JSON
 	responseMapping: JSON
 	status: String
-}
-
-input CreateDirectPolicyInput {
-	tenantId: ID
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	permissionBlockId: ID!
 }
 
 input CreateEntityInput {
@@ -470,27 +344,6 @@ input CreateEntityInput {
 	attributes: JSON
 }
 
-input CreateGroupInput {
-	id: ID
-	name: String!
-	tenantId: ID
-	groupType: String
-	description: String
-	attributes: JSON
-}
-
-input CreatePermissionBlockInput {
-	tenantId: ID
-	scopeMode: String!
-	objectKind: String
-	objectType: String
-	objectId: ID
-	groupId: ID
-	effect: Effect
-	conditions: JSON
-	actionIds: [ID!]!
-}
-
 input CreateProfileInput {
 	tenantId: ID
 	objectKind: String!
@@ -507,31 +360,6 @@ input CreateProfileVersionInput {
 	jsonSchema: JSON
 	uiSchema: JSON
 	status: String
-}
-
-input CreateResourceInput {
-	id: ID
-	kind: String
-	profileId: ID
-	profileVersionId: ID
-	name: String
-	alias: String
-	tenantId: ID
-	ownerId: ID
-	attributes: JSON
-}
-
-input CreateRoleAssignmentInput {
-	tenantId: ID
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	roleId: ID!
-}
-
-input CreateRoleInput {
-	name: String!
-	tenantId: ID
-	description: String
 }
 
 input CreateSharedKeyInput {
@@ -600,30 +428,6 @@ enum DeletedFilter {
 	all
 }
 
-type DirectPolicy {
-	id: ID!
-	tenantId: ID
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	permissionBlockId: ID!
-	permissionBlock: PermissionBlock!
-	createdAt: String!
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type DirectPolicyList {
-	items: [DirectPolicy!]!
-	total: Int!
-}
-
-enum Effect {
-	allow
-	deny
-}
-
 type Entity {
 	revision: Int!
 	id: ID!
@@ -686,37 +490,6 @@ enum EntityStatus {
 	active
 	inactive
 	suspended
-}
-
-type Group {
-	id: ID!
-	name: String!
-	tenantId: ID
-	groupType: String!
-	description: String
-	parentId: ID
-	status: EntityStatus!
-	attributes: JSON!
-	deletedAt: String
-	deletedBy: ID
-	createdAt: String!
-	updatedAt: String
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type GroupList {
-	items: [Group!]!
-	total: Int!
-}
-
-enum GroupOrderField {
-	created_at
-	updated_at
-	name
-	status
 }
 
 enum InvitationState {
@@ -846,86 +619,14 @@ type MutationRoot {
 	window. Deliberate, irreversible, platform-admin only, and audit-logged.
 	"""
 	purgeEntity(id: ID!): Boolean!
-	"""
-	Add the entity to an object group. Membership is many-to-many, so this
-	adds to the set rather than replacing it, and re-adding an existing
-	membership is an idempotent no-op.
-	"""
-	addEntityToObjectGroup(entityId: ID!, objectGroupId: ID!): Entity! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
-	"""
-	Remove the entity from **one** object group; its other memberships, and
-	the grants that flow through them, are untouched.
-	"""
-	removeEntityFromObjectGroup(entityId: ID!, objectGroupId: ID!): Entity! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
-	"""
-	Remove the entity from **every** object group it belongs to. Kept
-	distinct from `removeEntityFromObjectGroup` so "clear the group" can
-	never be read as either one by accident.
-	"""
-	clearEntityObjectGroups(entityId: ID!): Entity! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
 	enableEntity(id: ID!): Entity!
 	disableEntity(id: ID!): Entity!
 	addOwnership(ownerId: ID!, ownedId: ID!, relation: String): Ownership!
 	removeOwnership(ownerId: ID!, ownedId: ID!): Boolean!
-	createResource(input: CreateResourceInput!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
-	updateResource(id: ID!, input: UpdateResourceInput!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
-	deleteResource(id: ID!): Boolean! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
-	"""
-	Restore a soft-deleted resource within the retention window. Platform-admin
-	only and audit-logged.
-	"""
-	restoreResource(id: ID!): Boolean! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
-	"""
-	Physically purge an already-soft-deleted resource, bypassing the retention
-	window. Deliberate, irreversible, platform-admin only, and audit-logged.
-	"""
-	purgeResource(id: ID!): Boolean! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
-	"""
-	Add the resource to an object group. Membership is many-to-many, so this
-	adds to the set rather than replacing it, and re-adding an existing
-	membership is an idempotent no-op.
-	"""
-	addResourceToObjectGroup(resourceId: ID!, objectGroupId: ID!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
-	"""
-	Remove the resource from **one** object group; its other memberships,
-	and the grants that flow through them, are untouched.
-	"""
-	removeResourceFromObjectGroup(resourceId: ID!, objectGroupId: ID!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
-	"""
-	Remove the resource from **every** object group it belongs to. Kept
-	distinct from `removeResourceFromObjectGroup` so "clear the group" can
-	never be read as either one by accident.
-	"""
-	clearResourceObjectGroups(resourceId: ID!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	createApiEndpoint(input: CreateApiEndpointInput!): ApiEndpoint!
 	updateApiEndpoint(id: ID!, input: UpdateApiEndpointInput!): ApiEndpoint!
 	enableApiEndpoint(id: ID!): ApiEndpoint!
 	disableApiEndpoint(id: ID!): ApiEndpoint!
-	createGroup(input: CreateGroupInput!): Group!
-	createObjectGroup(input: CreateGroupInput!): Group! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
-	createPrincipalGroup(input: CreateGroupInput!): Group!
-	updateGroup(id: ID!, input: UpdateGroupInput!): Group!
-	enableGroup(id: ID!): Group!
-	disableGroup(id: ID!): Group!
-	suspendGroup(id: ID!): Group!
-	setGroupParent(id: ID!, parentId: ID!): Group!
-	setObjectGroupParent(objectGroupId: ID!, parentGroupId: ID!): Group! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
-	removeGroupParent(id: ID!): Boolean!
-	removeObjectGroupParent(objectGroupId: ID!): Boolean! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
-	deleteGroup(id: ID!): Boolean!
-	"""
-	Restore a soft-deleted group within the retention window. Platform-admin
-	only and audit-logged, since restoring a group reinstates the membership
-	paths and grants that flowed through it.
-	"""
-	restoreGroup(id: ID!): Boolean!
-	"""
-	Physically purge an already-soft-deleted group, bypassing the retention
-	window. Deliberate, irreversible, platform-admin only, and audit-logged.
-	"""
-	purgeGroup(id: ID!): Boolean!
-	addGroupMember(groupId: ID!, entityId: ID!): Boolean!
-	removeGroupMember(groupId: ID!, entityId: ID!): Boolean!
 	changeOwnPassword(currentPassword: String!, newPassword: String!): Boolean!
 	createPassword(entityId: ID!, password: String!): Boolean!
 	createAccessToken(input: CreateAccessTokenInput!): AccessTokenResponse!
@@ -964,36 +665,6 @@ type MutationRoot {
 	provisionTenantAuthorityAutomatically(tenantId: ID!): AuthorityImportResult!
 	beginAuthorityRetirement(authorityId: ID!): Authority!
 	completeAuthorityRetirement(authorityId: ID!): Authority!
-	createRole(input: CreateRoleInput!): Role!
-	updateRole(id: ID!, input: UpdateRoleInput!): Role!
-	replaceRolePermissionBlocks(roleId: ID!, permissionBlockIds: [ID!]!): Boolean! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
-	deleteRole(id: ID!): Boolean!
-	"""
-	Restore a soft-deleted role within the retention window. The role's
-	permission blocks survived the soft delete, so its grants resume flowing
-	through the PDP the moment it is restored — hence platform-admin only and
-	audit-logged.
-	"""
-	restoreRole(id: ID!): Boolean!
-	"""
-	Physically purge an already-soft-deleted role, bypassing the retention
-	window. GCs permission blocks left orphaned by the removal. Deliberate,
-	irreversible, platform-admin only, and audit-logged.
-	"""
-	purgeRole(id: ID!): Boolean!
-	createAction(input: CreateActionInput!): Action!
-	addActionApplicability(input: AddActionApplicabilityInput!): ActionApplicabilityEntry!
-	removeActionApplicability(input: RemoveActionApplicabilityInput!): Boolean!
-	createActionAssignmentRule(input: CreateActionAssignmentRuleInput!): ActionAssignmentRule! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
-	deleteActionAssignmentRule(id: ID!): Boolean! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
-	updateAction(id: ID!, input: UpdateActionInput!): Action!
-	deleteAction(id: ID!): Boolean!
-	createPermissionBlock(input: CreatePermissionBlockInput!): PermissionBlock! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
-	deletePermissionBlock(id: ID!): Boolean! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
-	createRoleAssignment(input: CreateRoleAssignmentInput!): RoleAssignment!
-	deleteRoleAssignment(id: ID!): Boolean!
-	createDirectPolicy(input: CreateDirectPolicyInput!): DirectPolicy! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
-	deleteDirectPolicy(id: ID!): Boolean! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
 	authzCheck(input: AuthzCheckInput!): AuthzResponse!
 	authzExplain(input: AuthzCheckInput!): AuthzExplainResponse!
 	authzBulkCheck(input: [AuthzCheckInput!]!): [AuthzResponse!]!
@@ -1044,49 +715,11 @@ input ObjectLeaseInput {
 	ttlSeconds: Int!
 }
 
-type OrphanPolicy {
-	id: ID!
-	tenantId: ID
-	sourceKind: String!
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	roleId: ID
-	permissionBlockId: ID
-	orphanReason: String!
-	createdAt: String!
-}
-
 type Ownership {
 	ownerId: ID!
 	ownedId: ID!
 	relation: String!
 	createdAt: String!
-}
-
-type PermissionBlock {
-	id: ID!
-	tenantId: ID
-	scopeMode: String!
-	objectKind: String
-	objectType: String
-	objectId: ID
-	groupId: ID
-	effect: Effect!
-	conditions: JSON!
-	actions: [Action!]!
-	createdAt: String!
-	updatedAt: String!
-	"""
-	`"config"` for bootstrap-owned blocks; `"system:tenant-admin"` for the
-	block attached to Atom-created tenant administration roles. Only
-	`"config"` makes the row immutable through the API.
-	"""
-	managedBy: String
-}
-
-type PermissionBlockList {
-	items: [PermissionBlock!]!
-	total: Int!
 }
 
 """
@@ -1152,30 +785,9 @@ type QueryRoot {
 	ownedEntities(ownerId: ID!): [Entity!]!
 	entity(id: ID!): Entity!
 	entities(id: String, q: String, kind: EntityKind, externalId: String, profileId: ID, tenantId: ID, attributesContains: JSON, parentGroupId: ID, includeDescendants: Boolean, status: EntityStatus, deleted: DeletedFilter, order: EntityOrderField, dir: SortDir, limit: Int, offset: Int): EntityList!
-	resourceKinds(tenantId: ID): [String!]! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
-	"""
-	List resources the caller can read.
-	`attributesIn` matches resources whose top-level attribute equals any of
-	the listed values: an object mapping a key to a non-empty array of
-	scalars (any of within a key, all keys must match), ANDed with the other
-	filters. `orderAttribute` sorts by one top-level attribute instead of
-	`order`, compared as `orderAttributeType` (TEXT by default); resources
-	without a usable value sort last in both directions and ties break by
-	creation time, newest first. TEXT ordering is defined for string
-	attributes; other JSON types compare by backend-specific rendering.
-	"""
-	resources(q: String, kind: String, tenantId: ID, attributesContains: JSON, attributesIn: JSON, parentGroupId: ID, includeDescendants: Boolean, deleted: DeletedFilter, order: ResourceOrderField, orderAttribute: String, orderAttributeType: AttributeValueType, dir: SortDir, limit: Int, offset: Int): ResourceList! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
-	resource(id: ID!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	apiEndpoints(tenantId: ID, status: String, limit: Int, offset: Int): ApiEndpointList!
 	apiEndpoint(id: ID!): ApiEndpoint!
 	apiEndpointExecutions(endpointId: ID!, limit: Int, offset: Int): ApiEndpointExecutionList!
-	groups(q: String, tenantId: ID, attributesContains: JSON, parentId: ID, status: EntityStatus, deleted: DeletedFilter, order: GroupOrderField, dir: SortDir, limit: Int, offset: Int): GroupList!
-	group(id: ID!): Group!
-	groupMembers(groupId: ID!): [Entity!]!
-	entityGroups(entityId: ID!): [ID!]!
-	childGroups(parentId: ID!, limit: Int, offset: Int): GroupList!
-	objectGroups(q: String, tenantId: ID, parentId: ID, status: EntityStatus, deleted: DeletedFilter, order: GroupOrderField, dir: SortDir, limit: Int, offset: Int): GroupList! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
-	principalGroups(q: String, tenantId: ID, status: EntityStatus, deleted: DeletedFilter, order: GroupOrderField, dir: SortDir, limit: Int, offset: Int): GroupList!
 	credentials(entityId: ID!): CredentialList!
 	"""
 	The caller's own tokens by default. `subjectId` names another owner —
@@ -1189,38 +801,8 @@ type QueryRoot {
 	pkiAuthority(id: ID!): Authority!
 	pkiAuthorities(tenantId: ID): [Authority!]!
 	authorizedObjectIds(input: AuthorizedObjectIdsInput!): AuthorizedObjectIdList!
-	roles(tenantId: ID, derivedKind: String, q: String, deleted: DeletedFilter, limit: Int, offset: Int): RoleList!
-	role(id: ID!): Role!
-	actions(objectKind: String, objectType: String, tenantId: ID, limit: Int! = 50, offset: Int! = 0): ActionList!
-	actionApplicability(tenantId: ID, actionName: String, objectKind: String, objectType: String, limit: Int! = 50, offset: Int! = 0): ActionApplicabilityList!
-	actionAssignmentRules(tenantId: ID, entityKind: EntityKind, actionName: String, objectKind: String, objectType: String, decision: ActionAssignmentRuleDecision, limit: Int! = 50, offset: Int! = 0): ActionAssignmentRuleList! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
-	action(id: ID!): Action!
-	permissionBlocks(tenantId: ID, scopeMode: String, limit: Int, offset: Int): PermissionBlockList! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
-	permissionBlock(id: ID!): PermissionBlock! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
-	roleAssignments(tenantId: ID, subjectKind: SubjectKind, subjectId: ID, roleId: ID, limit: Int, offset: Int): RoleAssignmentList!
-	"""
-	Direct policies, filtered forward by subject and/or backward by object.
-	
-	`objectId` returns every direct policy whose permission block **names**
-	the object: `object` (direct), `group` (the object *is* the named
-	group), `group_direct_objects`/`group_descendant_objects` (object is a
-	member/descendant-member of the block's group), or
-	`group_child_groups`/`group_descendant_groups` (object is a group
-	covered by the block's hierarchy scope).
-	
-	This is a policy lookup, not effective access. Blocks that reach the
-	object without naming it (`platform`, `tenant`, `object_kind`,
-	`object_type`) are excluded — this answers "who is this object shared
-	with", not "who can see it".
-	
-	`objectKind`/`objectType` are co-filters that disambiguate an id across
-	kinds; they require `objectId`. Omitting `objectId` is unchanged from
-	today's subject-only listing.
-	"""
-	directPolicies(tenantId: ID, subjectKind: SubjectKind, subjectId: ID, permissionBlockId: ID, objectId: ID, objectKind: String, objectType: String, limit: Int, offset: Int): DirectPolicyList! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
 	auditLogs(actorEntityId: ID, tenantId: ID, targetKind: String, targetId: ID, event: String, outcome: AuditOutcome, from: String, to: String, limit: Int, offset: Int): AuditLogList!
 	entityAuditLogs(entityId: ID!): AuditLogList!
-	orphanPolicies(limit: Int, offset: Int): [OrphanPolicy!]!
 	expiringCredentials(days: Int, entityId: ID, kind: CredentialKind, limit: Int, offset: Int): [Credential!]!
 	"""
 	The platform roles held, by one caller when `principalId` is given.
@@ -1249,12 +831,6 @@ input RefreshTokenInput {
 	refreshToken: String!
 }
 
-input RemoveActionApplicabilityInput {
-	actionId: ID!
-	objectKind: String!
-	objectType: String
-}
-
 input RenewCertificateFromCsrV2Input {
 	credentialId: ID!
 	ttlSecs: Int
@@ -1270,93 +846,12 @@ input RenewGeneratedCertificateV2Input {
 	idempotencyKey: String!
 }
 
-type Resource {
-	revision: Int!
-	id: ID!
-	kind: String!
-	profileId: ID
-	profileVersionId: ID
-	name: String
-	alias: String
-	tenantId: ID
-	ownerId: ID
-	"""
-	Every object group the resource belongs to. Membership is many-to-many,
-	so this is a set — there is no single "parent" group.
-	"""
-	objectGroupIds: [ID!]!
-	attributes: JSON!
-	deletedAt: String
-	deletedBy: ID
-	createdAt: String!
-	updatedAt: String
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type ResourceList {
-	items: [Resource!]!
-	total: Int!
-}
-
-enum ResourceOrderField {
-	created_at
-	updated_at
-	name
-	kind
-}
-
 input RevokeCertificateV2Input {
 	credentialId: ID
 	fingerprintSha256: String
 	issuerId: ID
 	serialNumber: String
 	reason: String
-}
-
-type Role {
-	id: ID!
-	name: String!
-	tenantId: ID
-	description: String
-	derivedKind: String!
-	permissionBlocks: [PermissionBlock!]!
-	deletedAt: String
-	deletedBy: ID
-	createdAt: String!
-	updatedAt: String
-	"""
-	`"config"` for bootstrap-owned roles; `"system:tenant-admin"` for the
-	Atom-created tenant administration role. Only `"config"` makes the row
-	immutable through the API.
-	"""
-	managedBy: String
-}
-
-type RoleAssignment {
-	id: ID!
-	tenantId: ID
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	roleId: ID!
-	role: Role!
-	createdAt: String!
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type RoleAssignmentList {
-	items: [RoleAssignment!]!
-	total: Int!
-}
-
-type RoleList {
-	items: [Role!]!
-	total: Int!
 }
 
 type Session {
@@ -1411,11 +906,6 @@ type SignupResponse {
 enum SortDir {
 	asc
 	desc
-}
-
-enum SubjectKind {
-	entity
-	group
 }
 
 type SystemStatus {
@@ -1519,12 +1009,6 @@ type TokenPairResponse {
 	sessionId: ID!
 }
 
-input UpdateActionInput {
-	name: String
-	description: String
-	applicability: [ActionApplicabilityInput!]
-}
-
 input UpdateApiEndpointInput {
 	key: String
 	name: String
@@ -1556,13 +1040,6 @@ input UpdateEntityInput {
 	attributes: JSON
 }
 
-input UpdateGroupInput {
-	name: String
-	description: String
-	status: EntityStatus
-	attributes: JSON
-}
-
 input UpdateProfileInput {
 	displayName: String
 	description: String
@@ -1572,19 +1049,6 @@ input UpdateProfileInput {
 
 input UpdateProfileVersionInput {
 	status: String
-}
-
-input UpdateResourceInput {
-	name: String
-	alias: String
-	profileId: ID
-	profileVersionId: ID
-	attributes: JSON
-}
-
-input UpdateRoleInput {
-	name: String
-	description: String
 }
 
 input UpdateTenantInput {

@@ -16,8 +16,7 @@ use crate::{
     error::AppError,
     models::{
         entity::{CreateEntity, CreateOwnership, ListEntities, UpdateEntity},
-        enums::{AuditOutcome, EntityStatus},
-        group::{AddMember, CreateGroup, ListGroups, SetGroupParent, UpdateGroup},
+        enums::AuditOutcome,
         profile::{CreateProfile, CreateProfileVersion, ListProfiles},
         session::{
             EmailChangeConfirmRequest, EmailChangeRequest, LoginRequest, OAuthCallbackQuery,
@@ -675,247 +674,6 @@ async fn credential_tenant_id(
 
 // ─── Groups ───────────────────────────────────────────────────────────────────
 
-pub async fn create_group(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Json(req): Json<CreateGroup>,
-) -> Result<impl IntoResponse, AppError> {
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(req.tenant_id),
-    )
-    .await?;
-    let group = repo::create_group(state.pool(), req).await?;
-    Ok((StatusCode::CREATED, Json(group)))
-}
-
-pub async fn get_group(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), id).await?;
-    require_read_access(state.pool(), &auth, group.tenant_id, id).await?;
-    Ok(Json(group))
-}
-
-pub async fn update_group(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-    Json(req): Json<UpdateGroup>,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), id).await?;
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(group.tenant_id),
-    )
-    .await?;
-    let group = repo::update_group(state.pool(), id, req).await?;
-    Ok(Json(group))
-}
-
-pub async fn enable_group(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    change_group_status(state, auth, id, EntityStatus::Active).await
-}
-
-pub async fn disable_group(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    change_group_status(state, auth, id, EntityStatus::Inactive).await
-}
-
-pub async fn suspend_group(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    change_group_status(state, auth, id, EntityStatus::Suspended).await
-}
-
-async fn change_group_status(
-    state: AppState,
-    auth: AuthContext,
-    id: Uuid,
-    status: EntityStatus,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), id).await?;
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(group.tenant_id),
-    )
-    .await?;
-    let group = repo::update_group(
-        state.pool(),
-        id,
-        UpdateGroup {
-            name: None,
-            description: None,
-            status: Some(status),
-            attributes: None,
-        },
-    )
-    .await?;
-    Ok(Json(group))
-}
-
-pub async fn list_groups(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Query(params): Query<ListGroups>,
-) -> Result<impl IntoResponse, AppError> {
-    require_list_access(state.pool(), &auth, params.tenant_id).await?;
-    let list = repo::list_groups(state.pool(), params).await?;
-    Ok(Json(list))
-}
-
-pub async fn delete_group(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), id).await?;
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(group.tenant_id),
-    )
-    .await?;
-    repo::delete_group(state.pool(), id, Some(auth.entity_id)).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn set_group_parent(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-    Json(req): Json<SetGroupParent>,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), id).await?;
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(group.tenant_id),
-    )
-    .await?;
-    let group = repo::set_group_parent(state.pool(), id, req.parent_id).await?;
-    Ok(Json(group))
-}
-
-pub async fn remove_group_parent(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), id).await?;
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(group.tenant_id),
-    )
-    .await?;
-    repo::remove_group_parent(state.pool(), id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn list_child_groups(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-    Query(params): Query<ListGroups>,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), id).await?;
-    require_read_access(state.pool(), &auth, group.tenant_id, id).await?;
-    let list = repo::list_child_groups(state.pool(), id, params.limit, params.offset).await?;
-    Ok(Json(list))
-}
-
-pub async fn add_group_member(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(group_id): Path<Uuid>,
-    Json(req): Json<AddMember>,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), group_id).await?;
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(group.tenant_id),
-    )
-    .await?;
-    crate::cache::invalidate::guarded_mutation(
-        state.cache.as_deref(),
-        crate::cache::CacheCategory::Grants,
-        std::slice::from_ref(&crate::cache::keys::grants(req.entity_id)),
-        || repo::add_group_member(state.pool(), group_id, req.entity_id),
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn list_group_members(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(group_id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), group_id).await?;
-    require_read_access(state.pool(), &auth, group.tenant_id, group_id).await?;
-    let members = repo::list_group_members(state.pool(), group_id).await?;
-    Ok(Json(serde_json::json!({"items": members})))
-}
-
-pub async fn remove_group_member(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path((group_id, entity_id)): Path<(Uuid, Uuid)>,
-) -> Result<impl IntoResponse, AppError> {
-    let group = repo::get_group(state.pool(), group_id).await?;
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(group.tenant_id),
-    )
-    .await?;
-    crate::cache::invalidate::guarded_mutation(
-        state.cache.as_deref(),
-        crate::cache::CacheCategory::Grants,
-        std::slice::from_ref(&crate::cache::keys::grants(entity_id)),
-        || repo::remove_group_member(state.pool(), group_id, entity_id),
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn get_entity_groups(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(entity_id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let entity = repo::get_entity(state.pool(), entity_id).await?;
-    if auth.entity_id != entity_id {
-        require_read_access(state.pool(), &auth, entity.tenant_id, entity_id).await?;
-    }
-    let group_ids = repo::get_entity_groups(state.pool(), entity_id).await?;
-    Ok(Json(serde_json::json!({"items": group_ids})))
-}
-
 // ─── Ownerships ───────────────────────────────────────────────────────────────
 
 pub async fn add_ownership(
@@ -966,7 +724,13 @@ pub async fn rotate_keys(
     State(state): State<AppState>,
     auth: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
-    crate::authz::proton::require(state.pool(), &auth, &[("rotate", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "rotate_keys")).await?;
+    crate::authz::proton::require(
+        state.pool(),
+        &auth,
+        &[("rotate", Scope::Platform)],
+        crate::authz::proton::Check::platform(&auth, "rotate_keys"),
+    )
+    .await?;
     let new_keys = crate::keys::rotate(state.pool(), &state.config.signing_keys).await?;
     *state.keys.write().await = new_keys;
     Ok(StatusCode::NO_CONTENT)

@@ -28,13 +28,7 @@ export function FallbackCreateForm({
       {resourceKey !== "tenants" ? (
         <QuickField name="name" label="Name" required />
       ) : null}
-      {resourceKey === "groups" || resourceKey === "roles" ? (
-        <QuickField name="description" label="Description" />
-      ) : null}
-      {resourceKey === "groups" ? <GroupTypeField /> : null}
-      {resourceKey !== "tenants" && resourceKey !== "action-applicability" ? (
-        <TenantPickerField />
-      ) : null}
+      {resourceKey !== "tenants" ? <TenantPickerField /> : null}
       {formAttributes ? (
         <div className="grid gap-2">
           <Label htmlFor="attributes">Attributes JSON</Label>
@@ -96,30 +90,6 @@ function RequiredLabel({
         </span>
       ) : null}
     </span>
-  );
-}
-
-function GroupTypeField() {
-  return (
-    <div className="grid gap-2">
-      <RequiredLabel htmlFor="groupType" required>
-        Group type
-      </RequiredLabel>
-      <select
-        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        defaultValue="object"
-        id="groupType"
-        name="groupType"
-        required
-      >
-        <option value="object">Object group</option>
-        <option value="principal">Principal group</option>
-      </select>
-      <p className="text-xs text-muted-foreground">
-        Object groups scope access to objects. Principal groups collect
-        identities that receive role assignments.
-      </p>
-    </div>
   );
 }
 

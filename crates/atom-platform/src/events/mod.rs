@@ -502,7 +502,7 @@ mod tests {
             events.len(),
             "event names must be unique"
         );
-        assert_eq!(catalog_names.len(), 119, "review any v1 event-name change");
+        assert_eq!(catalog_names.len(), 118, "review any v1 event-name change");
 
         let outcomes = catalog["outcomeProfiles"]
             .as_object()
@@ -575,6 +575,8 @@ mod tests {
             "pki.authority.retirement_completion_replayed",
             "pki.authority.retirement_start_replayed",
             "pki.authority.retiring",
+            "platform_role.grant",
+            "platform_role.revoke",
             "tenant.disable",
             "tenant.enable",
             "tenant.freeze",
@@ -606,6 +608,8 @@ mod tests {
             ),
             ("pki.authority.retirement_start_replayed", "pki_authority"),
             ("pki.authority.retiring", "pki_authority"),
+            ("platform_role.grant", "entity"),
+            ("platform_role.revoke", "entity"),
             ("tenant.disable", "tenant"),
             ("tenant.enable", "tenant"),
             ("tenant.freeze", "tenant"),

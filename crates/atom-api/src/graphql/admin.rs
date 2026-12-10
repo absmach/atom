@@ -6,7 +6,7 @@ use crate::{
     auth::{AuthContext, Scope},
     authz::repo as authz_repo,
     error::AppError,
-    models::access::{AdminPageQuery, AuditQuery, ExpiringCredentialsQuery},
+    models::access::{AuditQuery, ExpiringCredentialsQuery},
     state::AppState,
 };
 
@@ -15,7 +15,7 @@ use super::{
     types::{
         parse_id, parse_optional_audit_outcome, parse_optional_credential_kind, parse_optional_id,
         parse_optional_timestamp, AuditLog, AuditLogList, Credential, GqlAuditOutcome,
-        GqlCredentialKind, OrphanPolicy,
+        GqlCredentialKind,
     },
 };
 
@@ -96,29 +96,6 @@ impl AdminQuery {
         })
     }
 
-    async fn orphan_policies(
-        &self,
-        ctx: &Context<'_>,
-        limit: Option<i32>,
-        offset: Option<i32>,
-    ) -> Result<Vec<OrphanPolicy>> {
-        let auth = require_auth(ctx)?;
-        let state = ctx.data::<AppState>()?;
-        crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform"))
-            .await
-            .map_err(gql_error)?;
-        let policies = authz_repo::orphan_policies(
-            state.pool(),
-            AdminPageQuery {
-                limit: limit.map(i64::from).unwrap_or(50),
-                offset: offset.map(i64::from).unwrap_or(0),
-            },
-        )
-        .await
-        .map_err(gql_error)?;
-        Ok(policies.items.into_iter().map(OrphanPolicy::from).collect())
-    }
-
     async fn expiring_credentials(
         &self,
         ctx: &Context<'_>,
@@ -130,9 +107,14 @@ impl AdminQuery {
     ) -> Result<Vec<Credential>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform"))
-            .await
-            .map_err(gql_error)?;
+        crate::authz::proton::require(
+            state.pool(),
+            &auth,
+            &[("manage", Scope::Platform)],
+            crate::authz::proton::Check::platform(&auth, "manage_platform"),
+        )
+        .await
+        .map_err(gql_error)?;
         let credentials = authz_repo::expiring_credentials(
             state.pool(),
             ExpiringCredentialsQuery {
@@ -158,8 +140,20 @@ async fn audit_tenant_filter(
     auth: &AuthContext,
     requested_tenant_id: Option<Uuid>,
 ) -> std::result::Result<Option<Vec<Uuid>>, AppError> {
-    if crate::authz::proton::allows(pool, auth, &[("read", Scope::Platform)], crate::authz::proton::Check::platform(auth, "read_platform")).await?
-        || crate::authz::proton::allows(pool, auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(auth, "manage_platform")).await?
+    if crate::authz::proton::allows(
+        pool,
+        auth,
+        &[("read", Scope::Platform)],
+        crate::authz::proton::Check::platform(auth, "read_platform"),
+    )
+    .await?
+        || crate::authz::proton::allows(
+            pool,
+            auth,
+            &[("manage", Scope::Platform)],
+            crate::authz::proton::Check::platform(auth, "manage_platform"),
+        )
+        .await?
     {
         return Ok(None);
     }

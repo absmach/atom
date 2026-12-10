@@ -8,7 +8,6 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 import { toast } from "sonner";
 import {
-  DeleteActionButtons,
   EntityActionButtons,
   ProfileActionButtons,
   TenantActionButtons,
@@ -67,14 +66,6 @@ export function CrudTable({
   const [editingTenant, setEditingTenant] = React.useState<Row | null>(null);
   const [editingEntity, setEditingEntity] = React.useState<Row | null>(null);
   const [editingProfile, setEditingProfile] = React.useState<Row | null>(null);
-  const [editingGroup, setEditingGroup] = React.useState<Row | null>(null);
-  const [editingResource, setEditingResource] = React.useState<Row | null>(
-    null,
-  );
-  const [editingRole, setEditingRole] = React.useState<Row | null>(null);
-  const [editingPolicy, setEditingPolicy] = React.useState<Row | null>(null);
-  const [editingActionApplicability, setEditingActionApplicability] =
-    React.useState<Row | null>(null);
 
   const nameMap = useNameMap(extractIds(resourceKey, rows));
 
@@ -323,22 +314,12 @@ export function CrudTable({
     tenant: editingTenant,
     entity: editingEntity,
     profile: editingProfile,
-    group: editingGroup,
-    resource: editingResource,
-    role: editingRole,
-    actionApplicability: editingActionApplicability,
-    policy: editingPolicy,
   };
 
   const editingSetters: EditingSetters = {
     setTenant: setEditingTenant,
     setEntity: setEditingEntity,
     setProfile: setEditingProfile,
-    setGroup: setEditingGroup,
-    setResource: setEditingResource,
-    setRole: setEditingRole,
-    setActionApplicability: setEditingActionApplicability,
-    setPolicy: setEditingPolicy,
   };
 
   return (
@@ -546,83 +527,6 @@ function TableRowActions({
           onEdit={() => defer(() => onEdit.setProfile(row))}
           onStatusChange={onProfileStatusChange}
           row={row}
-        />
-      ) : resourceKey === "groups" ? (
-        <DeleteActionButtons
-          isDestroyPending={destroyPending}
-          onEdit={() => defer(() => onEdit.setGroup(row))}
-          onDelete={() =>
-            onDelete(
-              `Delete group "${String(row.name ?? row.id)}"? ${SOFT_DELETE_RETENTION_NOTE}`,
-            )
-          }
-        />
-      ) : resourceKey === "resources" ? (
-        <DeleteActionButtons
-          isDestroyPending={destroyPending}
-          onEdit={() => defer(() => onEdit.setResource(row))}
-          onDelete={() =>
-            onDelete(
-              `Delete resource "${String(row.name ?? row.id)}"? ${SOFT_DELETE_RETENTION_NOTE}`,
-            )
-          }
-        />
-      ) : resourceKey === "roles" ? (
-        <DeleteActionButtons
-          isDestroyPending={destroyPending}
-          onEdit={() => defer(() => onEdit.setRole(row))}
-          onDelete={() =>
-            onDelete(
-              `Delete role "${String(row.name ?? row.id)}"? ${SOFT_DELETE_RETENTION_NOTE}`,
-            )
-          }
-        />
-      ) : resourceKey === "action-applicability" ? (
-        <>
-          {!missingUpdate && (
-            <Button
-              onClick={() => defer(() => onEdit.setActionApplicability(row))}
-              size="sm"
-              variant="outline"
-            >
-              Edit
-            </Button>
-          )}
-          <Button
-            disabled={missingDelete || destroyPending}
-            onClick={() =>
-              onDelete(
-                `Delete applicability row "${String(row.actionName ?? row.id)}" on "${String(row.objectKind)}:${String(row.objectType ?? "NULL")}"? This cannot be undone.`,
-              )
-            }
-            size="sm"
-            variant="outline"
-            className="border-red-500/50 text-red-600 hover:bg-red-500/10 hover:text-red-600 dark:border-red-500/40 dark:text-red-400"
-          >
-            Delete
-          </Button>
-        </>
-      ) : resourceKey === "action-assignment-rules" ? (
-        <Button
-          disabled={missingDelete || destroyPending}
-          onClick={() =>
-            onDelete(
-              `Delete assignment guardrail "${String(row.entityKind)} ${String(row.actionName)} ${String(row.objectKind)}:${String(row.objectType ?? "NULL")}"? This cannot be undone.`,
-            )
-          }
-          size="sm"
-          variant="outline"
-          className="border-red-500/50 text-red-600 hover:bg-red-500/10 hover:text-red-600 dark:border-red-500/40 dark:text-red-400"
-        >
-          Delete
-        </Button>
-      ) : resourceKey === "policies" ? (
-        <DeleteActionButtons
-          isDestroyPending={destroyPending}
-          onEdit={() => defer(() => onEdit.setPolicy(row))}
-          onDelete={() =>
-            onDelete("Delete this direct policy? This cannot be undone.")
-          }
         />
       ) : (
         <>

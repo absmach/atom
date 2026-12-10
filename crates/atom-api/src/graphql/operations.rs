@@ -124,9 +124,14 @@ impl OperationsQuery {
     async fn system_status(&self, ctx: &Context<'_>) -> Result<GqlSystemStatus> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        crate::authz::proton::require(state.pool(), &auth, &[("manage", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "manage_platform"))
-            .await
-            .map_err(gql_error)?;
+        crate::authz::proton::require(
+            state.pool(),
+            &auth,
+            &[("manage", Scope::Platform)],
+            crate::authz::proton::Check::platform(&auth, "manage_platform"),
+        )
+        .await
+        .map_err(gql_error)?;
         let (_, axum::Json(status)) = health::readiness(state).await;
         Ok(status.into())
     }
@@ -134,9 +139,14 @@ impl OperationsQuery {
     async fn signing_keys(&self, ctx: &Context<'_>) -> Result<Vec<GqlSigningKey>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        crate::authz::proton::require(state.pool(), &auth, &[("read", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "read_platform"))
-            .await
-            .map_err(gql_error)?;
+        crate::authz::proton::require(
+            state.pool(),
+            &auth,
+            &[("read", Scope::Platform)],
+            crate::authz::proton::Check::platform(&auth, "read_platform"),
+        )
+        .await
+        .map_err(gql_error)?;
         keys::list_metadata(state.pool())
             .await
             .map(|keys| keys.into_iter().map(GqlSigningKey::from).collect())
@@ -149,9 +159,14 @@ impl OperationsMutation {
     async fn rotate_signing_keys(&self, ctx: &Context<'_>) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        crate::authz::proton::require(state.pool(), &auth, &[("rotate", Scope::Platform)], crate::authz::proton::Check::platform(&auth, "rotate_keys"))
-            .await
-            .map_err(gql_error)?;
+        crate::authz::proton::require(
+            state.pool(),
+            &auth,
+            &[("rotate", Scope::Platform)],
+            crate::authz::proton::Check::platform(&auth, "rotate_keys"),
+        )
+        .await
+        .map_err(gql_error)?;
         let mut tx = state
             .begin()
             .await

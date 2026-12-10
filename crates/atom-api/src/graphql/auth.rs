@@ -311,26 +311,6 @@ pub(crate) async fn require_read_access(
         .map_err(gql_error)
 }
 
-pub(crate) async fn require_role_read(
-    pool: &crate::db::Database,
-    auth: &AuthContext,
-    tenant_id: Option<Uuid>,
-) -> Result<()> {
-    crate::auth::require_role_read(pool, auth, tenant_id)
-        .await
-        .map_err(gql_error)
-}
-
-pub(crate) async fn require_policy_read(
-    pool: &crate::db::Database,
-    auth: &AuthContext,
-    tenant_id: Option<Uuid>,
-) -> Result<()> {
-    crate::auth::require_policy_read(pool, auth, tenant_id)
-        .await
-        .map_err(gql_error)
-}
-
 pub(crate) async fn require_explain_access(
     pool: &crate::db::Database,
     auth: &AuthContext,

@@ -103,9 +103,12 @@ async fn entity(pool: &Database, tenant_id: Option<Uuid>, kind: &str) -> Uuid {
 }
 
 async fn add_tenant_member(pool: &Database, tenant_id: Uuid, entity_id: Uuid) {
-    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) \
-         SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2", "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) \
-         SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2")
+    crate::common::db::query(
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) \
+         SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2",
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) \
+         SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2",
+    )
     .bind(tenant_id)
     .bind(entity_id)
     .execute(pool)

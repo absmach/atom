@@ -5,18 +5,15 @@ description: Operator queries for understanding access, audit, and system hygien
 
 Atom is not only a runtime decision engine. Operators also need to answer questions such as:
 
-- What can this entity access?
-- Who can access this resource?
 - Why was this request denied?
-- Which entities hold this role?
-- Which credentials are expiring or revoked?
+- What security events happened?
+- Which credentials are expiring?
 
 ## Query Principles
 
 - Queries are authenticated.
 - List results are paginated.
 - Results should be resolved enough for humans to understand.
-- Access listings should show where access came from: role assignment, direct policy, principal group, and permission block.
 - Tenant-aware filters should be available where the object model is tenant-scoped.
 
 ## Guide Pages
@@ -24,11 +21,6 @@ Atom is not only a runtime decision engine. Operators also need to answer questi
 | Page | Question answered |
 |---|---|
 | [Authorization Explain](/queries/authz-explain) | Why did one decision allow or deny? |
-| [Entity Access](/queries/entity-access) | What can one entity access? |
-| [Resource Access](/queries/resource-access) | Who can access one resource? |
 | [Audit](/queries/audit) | What security events happened? |
 | [Bulk Check](/queries/bulk-check) | Can several actions be checked together? |
-| [Role Holders](/queries/role-holders) | Who receives a role? |
-| [Group Access](/queries/group-access) | What access comes from a principal group? |
-| [Effective Actions](/queries/effective-actions) | What actions does an entity effectively hold? |
-| [Admin Hygiene](/queries/admin-hygiene) | What needs operator cleanup? |
+| [Admin Hygiene](/queries/admin-hygiene) | Which credentials are about to expire? |
