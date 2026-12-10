@@ -161,6 +161,9 @@ impl GroupQuery {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[graphql(
+        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
+    )]
     async fn object_groups(
         &self,
         ctx: &Context<'_>,
@@ -376,6 +379,9 @@ impl GroupMutation {
         result.map(Into::into).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
+    )]
     async fn create_object_group(
         &self,
         ctx: &Context<'_>,
@@ -609,6 +615,9 @@ impl GroupMutation {
         result.map(Into::into).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
+    )]
     async fn set_object_group_parent(
         &self,
         ctx: &Context<'_>,
@@ -697,6 +706,9 @@ impl GroupMutation {
         result.map(|_| true).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
+    )]
     async fn remove_object_group_parent(
         &self,
         ctx: &Context<'_>,

@@ -28,6 +28,9 @@ pub struct ResourceQuery;
 
 #[Object]
 impl ResourceQuery {
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn resource_kinds(
         &self,
         ctx: &Context<'_>,
@@ -52,6 +55,9 @@ impl ResourceQuery {
     /// creation time, newest first. TEXT ordering is defined for string
     /// attributes; other JSON types compare by backend-specific rendering.
     #[allow(clippy::too_many_arguments)]
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn resources(
         &self,
         ctx: &Context<'_>,
@@ -160,6 +166,9 @@ impl ResourceQuery {
         })
     }
 
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn resource(&self, ctx: &Context<'_>, id: ID) -> Result<Resource> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
@@ -207,6 +216,9 @@ fn resource_update_fields(input: &UpdateResourceInput) -> Vec<&'static str> {
 
 #[Object]
 impl ResourceMutation {
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn create_resource(
         &self,
         ctx: &Context<'_>,
@@ -277,6 +289,9 @@ impl ResourceMutation {
         result.map(Resource::from).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn update_resource(
         &self,
         ctx: &Context<'_>,
@@ -343,6 +358,9 @@ impl ResourceMutation {
         result.map(Resource::from).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn delete_resource(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
@@ -395,6 +413,9 @@ impl ResourceMutation {
 
     /// Restore a soft-deleted resource within the retention window. Platform-admin
     /// only and audit-logged.
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn restore_resource(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
@@ -442,6 +463,9 @@ impl ResourceMutation {
 
     /// Physically purge an already-soft-deleted resource, bypassing the retention
     /// window. Deliberate, irreversible, platform-admin only, and audit-logged.
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn purge_resource(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
@@ -489,6 +513,9 @@ impl ResourceMutation {
     /// Add the resource to an object group. Membership is many-to-many, so this
     /// adds to the set rather than replacing it, and re-adding an existing
     /// membership is an idempotent no-op.
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn add_resource_to_object_group(
         &self,
         ctx: &Context<'_>,
@@ -546,6 +573,9 @@ impl ResourceMutation {
 
     /// Remove the resource from **one** object group; its other memberships,
     /// and the grants that flow through them, are untouched.
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn remove_resource_from_object_group(
         &self,
         ctx: &Context<'_>,
@@ -592,6 +622,9 @@ impl ResourceMutation {
     /// Remove the resource from **every** object group it belongs to. Kept
     /// distinct from `removeResourceFromObjectGroup` so "clear the group" can
     /// never be read as either one by accident.
+    #[graphql(
+        deprecation = "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources."
+    )]
     async fn clear_resource_object_groups(
         &self,
         ctx: &Context<'_>,

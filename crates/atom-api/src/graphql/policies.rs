@@ -173,6 +173,9 @@ impl PolicyQuery {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn action_assignment_rules(
         &self,
         ctx: &Context<'_>,
@@ -223,6 +226,9 @@ impl PolicyQuery {
         Ok(action.into())
     }
 
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn permission_blocks(
         &self,
         ctx: &Context<'_>,
@@ -252,6 +258,9 @@ impl PolicyQuery {
         })
     }
 
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn permission_block(&self, ctx: &Context<'_>, id: ID) -> Result<PermissionBlock> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
@@ -317,6 +326,9 @@ impl PolicyQuery {
     /// kinds; they require `objectId`. Omitting `objectId` is unchanged from
     /// today's subject-only listing.
     #[allow(clippy::too_many_arguments)]
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn direct_policies(
         &self,
         ctx: &Context<'_>,
@@ -505,6 +517,9 @@ impl PolicyMutation {
         result.map(Into::into).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn replace_role_permission_blocks(
         &self,
         ctx: &Context<'_>,
@@ -972,6 +987,9 @@ impl PolicyMutation {
         result.map(|_| true).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn create_action_assignment_rule(
         &self,
         ctx: &Context<'_>,
@@ -1008,6 +1026,9 @@ impl PolicyMutation {
         Ok(ActionAssignmentRule(rule))
     }
 
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn delete_action_assignment_rule(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
@@ -1124,6 +1145,9 @@ impl PolicyMutation {
         result.map(|_| true).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn create_permission_block(
         &self,
         ctx: &Context<'_>,
@@ -1185,6 +1209,9 @@ impl PolicyMutation {
         result.map(Into::into).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn delete_permission_block(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
@@ -1462,6 +1489,9 @@ impl PolicyMutation {
         result.map(|_| true).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn create_direct_policy(
         &self,
         ctx: &Context<'_>,
@@ -1576,6 +1606,9 @@ impl PolicyMutation {
         result.map(Into::into).map_err(gql_error)
     }
 
+    #[graphql(
+        deprecation = "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind."
+    )]
     async fn delete_direct_policy(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;

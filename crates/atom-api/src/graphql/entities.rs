@@ -490,6 +490,9 @@ impl EntityMutation {
     /// Add the entity to an object group. Membership is many-to-many, so this
     /// adds to the set rather than replacing it, and re-adding an existing
     /// membership is an idempotent no-op.
+    #[graphql(
+        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
+    )]
     async fn add_entity_to_object_group(
         &self,
         ctx: &Context<'_>,
@@ -550,6 +553,9 @@ impl EntityMutation {
 
     /// Remove the entity from **one** object group; its other memberships, and
     /// the grants that flow through them, are untouched.
+    #[graphql(
+        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
+    )]
     async fn remove_entity_from_object_group(
         &self,
         ctx: &Context<'_>,
@@ -596,6 +602,9 @@ impl EntityMutation {
     /// Remove the entity from **every** object group it belongs to. Kept
     /// distinct from `removeEntityFromObjectGroup` so "clear the group" can
     /// never be read as either one by accident.
+    #[graphql(
+        deprecation = "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups."
+    )]
     async fn clear_entity_object_groups(&self, ctx: &Context<'_>, entity_id: ID) -> Result<Entity> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;

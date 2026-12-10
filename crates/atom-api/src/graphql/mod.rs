@@ -5,6 +5,7 @@ pub mod authz;
 pub mod callout_ext;
 pub mod certificates;
 pub mod credentials;
+pub mod deprecation_ext;
 pub mod entities;
 pub mod groups;
 pub mod mutation;

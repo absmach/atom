@@ -24,6 +24,7 @@ pub fn build_schema(state: AppState) -> AtomSchema {
         .limit_depth(limits.max_depth)
         .limit_complexity(limits.max_complexity)
         .extension(CalloutExtensionFactory)
+        .extension(super::deprecation_ext::DeprecationExtensionFactory)
         .data(state)
         .disable_suggestions();
     if limits.introspection_enabled {
@@ -432,7 +433,7 @@ mod tests {
                 {
                   __schema {
                     queryType {
-                      fields {
+                      fields(includeDeprecated: true) {
                         name
                         args { name }
                       }
@@ -470,7 +471,7 @@ mod tests {
                 {
                   __schema {
                     queryType {
-                      fields {
+                      fields(includeDeprecated: true) {
                         name
                         args {
                           name
@@ -580,7 +581,7 @@ mod tests {
                 {
                   __schema {
                     queryType {
-                      fields {
+                      fields(includeDeprecated: true) {
                         name
                         description
                         args { name }

@@ -868,67 +868,67 @@ type MutationRoot {
 	adds to the set rather than replacing it, and re-adding an existing
 	membership is an idempotent no-op.
 	"""
-	addEntityToObjectGroup(entityId: ID!, objectGroupId: ID!): Entity!
+	addEntityToObjectGroup(entityId: ID!, objectGroupId: ID!): Entity! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
 	"""
 	Remove the entity from **one** object group; its other memberships, and
 	the grants that flow through them, are untouched.
 	"""
-	removeEntityFromObjectGroup(entityId: ID!, objectGroupId: ID!): Entity!
+	removeEntityFromObjectGroup(entityId: ID!, objectGroupId: ID!): Entity! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
 	"""
 	Remove the entity from **every** object group it belongs to. Kept
 	distinct from `removeEntityFromObjectGroup` so "clear the group" can
 	never be read as either one by accident.
 	"""
-	clearEntityObjectGroups(entityId: ID!): Entity!
+	clearEntityObjectGroups(entityId: ID!): Entity! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
 	enableEntity(id: ID!): Entity!
 	disableEntity(id: ID!): Entity!
 	addOwnership(ownerId: ID!, ownedId: ID!, relation: String): Ownership!
 	removeOwnership(ownerId: ID!, ownedId: ID!): Boolean!
-	createResource(input: CreateResourceInput!): Resource!
-	updateResource(id: ID!, input: UpdateResourceInput!): Resource!
-	deleteResource(id: ID!): Boolean!
+	createResource(input: CreateResourceInput!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
+	updateResource(id: ID!, input: UpdateResourceInput!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
+	deleteResource(id: ID!): Boolean! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	"""
 	Restore a soft-deleted resource within the retention window. Platform-admin
 	only and audit-logged.
 	"""
-	restoreResource(id: ID!): Boolean!
+	restoreResource(id: ID!): Boolean! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	"""
 	Physically purge an already-soft-deleted resource, bypassing the retention
 	window. Deliberate, irreversible, platform-admin only, and audit-logged.
 	"""
-	purgeResource(id: ID!): Boolean!
+	purgeResource(id: ID!): Boolean! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	"""
 	Add the resource to an object group. Membership is many-to-many, so this
 	adds to the set rather than replacing it, and re-adding an existing
 	membership is an idempotent no-op.
 	"""
-	addResourceToObjectGroup(resourceId: ID!, objectGroupId: ID!): Resource!
+	addResourceToObjectGroup(resourceId: ID!, objectGroupId: ID!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	"""
 	Remove the resource from **one** object group; its other memberships,
 	and the grants that flow through them, are untouched.
 	"""
-	removeResourceFromObjectGroup(resourceId: ID!, objectGroupId: ID!): Resource!
+	removeResourceFromObjectGroup(resourceId: ID!, objectGroupId: ID!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	"""
 	Remove the resource from **every** object group it belongs to. Kept
 	distinct from `removeResourceFromObjectGroup` so "clear the group" can
 	never be read as either one by accident.
 	"""
-	clearResourceObjectGroups(resourceId: ID!): Resource!
+	clearResourceObjectGroups(resourceId: ID!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	createApiEndpoint(input: CreateApiEndpointInput!): ApiEndpoint!
 	updateApiEndpoint(id: ID!, input: UpdateApiEndpointInput!): ApiEndpoint!
 	enableApiEndpoint(id: ID!): ApiEndpoint!
 	disableApiEndpoint(id: ID!): ApiEndpoint!
 	createGroup(input: CreateGroupInput!): Group!
-	createObjectGroup(input: CreateGroupInput!): Group!
+	createObjectGroup(input: CreateGroupInput!): Group! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
 	createPrincipalGroup(input: CreateGroupInput!): Group!
 	updateGroup(id: ID!, input: UpdateGroupInput!): Group!
 	enableGroup(id: ID!): Group!
 	disableGroup(id: ID!): Group!
 	suspendGroup(id: ID!): Group!
 	setGroupParent(id: ID!, parentId: ID!): Group!
-	setObjectGroupParent(objectGroupId: ID!, parentGroupId: ID!): Group!
+	setObjectGroupParent(objectGroupId: ID!, parentGroupId: ID!): Group! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
 	removeGroupParent(id: ID!): Boolean!
-	removeObjectGroupParent(objectGroupId: ID!): Boolean!
+	removeObjectGroupParent(objectGroupId: ID!): Boolean! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
 	deleteGroup(id: ID!): Boolean!
 	"""
 	Restore a soft-deleted group within the retention window. Platform-admin
@@ -983,7 +983,7 @@ type MutationRoot {
 	completeAuthorityRetirement(authorityId: ID!): Authority!
 	createRole(input: CreateRoleInput!): Role!
 	updateRole(id: ID!, input: UpdateRoleInput!): Role!
-	replaceRolePermissionBlocks(roleId: ID!, permissionBlockIds: [ID!]!): Boolean!
+	replaceRolePermissionBlocks(roleId: ID!, permissionBlockIds: [ID!]!): Boolean! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
 	deleteRole(id: ID!): Boolean!
 	"""
 	Restore a soft-deleted role within the retention window. The role's
@@ -1001,16 +1001,16 @@ type MutationRoot {
 	createAction(input: CreateActionInput!): Action!
 	addActionApplicability(input: AddActionApplicabilityInput!): ActionApplicabilityEntry!
 	removeActionApplicability(input: RemoveActionApplicabilityInput!): Boolean!
-	createActionAssignmentRule(input: CreateActionAssignmentRuleInput!): ActionAssignmentRule!
-	deleteActionAssignmentRule(id: ID!): Boolean!
+	createActionAssignmentRule(input: CreateActionAssignmentRuleInput!): ActionAssignmentRule! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
+	deleteActionAssignmentRule(id: ID!): Boolean! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
 	updateAction(id: ID!, input: UpdateActionInput!): Action!
 	deleteAction(id: ID!): Boolean!
-	createPermissionBlock(input: CreatePermissionBlockInput!): PermissionBlock!
-	deletePermissionBlock(id: ID!): Boolean!
+	createPermissionBlock(input: CreatePermissionBlockInput!): PermissionBlock! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
+	deletePermissionBlock(id: ID!): Boolean! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
 	createRoleAssignment(input: CreateRoleAssignmentInput!): RoleAssignment!
 	deleteRoleAssignment(id: ID!): Boolean!
-	createDirectPolicy(input: CreateDirectPolicyInput!): DirectPolicy!
-	deleteDirectPolicy(id: ID!): Boolean!
+	createDirectPolicy(input: CreateDirectPolicyInput!): DirectPolicy! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
+	deleteDirectPolicy(id: ID!): Boolean! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
 	authzCheck(input: AuthzCheckInput!): AuthzResponse!
 	authzExplain(input: AuthzCheckInput!): AuthzExplainResponse!
 	authzBulkCheck(input: [AuthzCheckInput!]!): [AuthzResponse!]!
@@ -1146,7 +1146,7 @@ type QueryRoot {
 	ownedEntities(ownerId: ID!): [Entity!]!
 	entity(id: ID!): Entity!
 	entities(id: String, q: String, kind: EntityKind, externalId: String, profileId: ID, tenantId: ID, attributesContains: JSON, parentGroupId: ID, includeDescendants: Boolean, status: EntityStatus, deleted: DeletedFilter, order: EntityOrderField, dir: SortDir, limit: Int, offset: Int): EntityList!
-	resourceKinds(tenantId: ID): [String!]!
+	resourceKinds(tenantId: ID): [String!]! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	"""
 	List resources the caller can read.
 	`attributesIn` matches resources whose top-level attribute equals any of
@@ -1158,8 +1158,8 @@ type QueryRoot {
 	creation time, newest first. TEXT ordering is defined for string
 	attributes; other JSON types compare by backend-specific rendering.
 	"""
-	resources(q: String, kind: String, tenantId: ID, attributesContains: JSON, attributesIn: JSON, parentGroupId: ID, includeDescendants: Boolean, deleted: DeletedFilter, order: ResourceOrderField, orderAttribute: String, orderAttributeType: AttributeValueType, dir: SortDir, limit: Int, offset: Int): ResourceList!
-	resource(id: ID!): Resource!
+	resources(q: String, kind: String, tenantId: ID, attributesContains: JSON, attributesIn: JSON, parentGroupId: ID, includeDescendants: Boolean, deleted: DeletedFilter, order: ResourceOrderField, orderAttribute: String, orderAttributeType: AttributeValueType, dir: SortDir, limit: Int, offset: Int): ResourceList! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
+	resource(id: ID!): Resource! @deprecated(reason: "Generic resources are retired: declare the model in your app's Cedar schema and use /app; `atom app move` moves existing resources.")
 	apiEndpoints(tenantId: ID, status: String, limit: Int, offset: Int): ApiEndpointList!
 	apiEndpoint(id: ID!): ApiEndpoint!
 	apiEndpointExecutions(endpointId: ID!, limit: Int, offset: Int): ApiEndpointExecutionList!
@@ -1168,7 +1168,7 @@ type QueryRoot {
 	groupMembers(groupId: ID!): [Entity!]!
 	entityGroups(entityId: ID!): [ID!]!
 	childGroups(parentId: ID!, limit: Int, offset: Int): GroupList!
-	objectGroups(q: String, tenantId: ID, parentId: ID, status: EntityStatus, deleted: DeletedFilter, order: GroupOrderField, dir: SortDir, limit: Int, offset: Int): GroupList!
+	objectGroups(q: String, tenantId: ID, parentId: ID, status: EntityStatus, deleted: DeletedFilter, order: GroupOrderField, dir: SortDir, limit: Int, offset: Int): GroupList! @deprecated(reason: "Object groups are retired with generic resources: declare a group model in your app (`entity Group in [Group]`); `atom app move` moves existing groups.")
 	principalGroups(q: String, tenantId: ID, status: EntityStatus, deleted: DeletedFilter, order: GroupOrderField, dir: SortDir, limit: Int, offset: Int): GroupList!
 	credentials(entityId: ID!): CredentialList!
 	"""
@@ -1187,10 +1187,10 @@ type QueryRoot {
 	role(id: ID!): Role!
 	actions(objectKind: String, objectType: String, tenantId: ID, limit: Int! = 50, offset: Int! = 0): ActionList!
 	actionApplicability(tenantId: ID, actionName: String, objectKind: String, objectType: String, limit: Int! = 50, offset: Int! = 0): ActionApplicabilityList!
-	actionAssignmentRules(tenantId: ID, entityKind: EntityKind, actionName: String, objectKind: String, objectType: String, decision: ActionAssignmentRuleDecision, limit: Int! = 50, offset: Int! = 0): ActionAssignmentRuleList!
+	actionAssignmentRules(tenantId: ID, entityKind: EntityKind, actionName: String, objectKind: String, objectType: String, decision: ActionAssignmentRuleDecision, limit: Int! = 50, offset: Int! = 0): ActionAssignmentRuleList! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
 	action(id: ID!): Action!
-	permissionBlocks(tenantId: ID, scopeMode: String, limit: Int, offset: Int): PermissionBlockList!
-	permissionBlock(id: ID!): PermissionBlock!
+	permissionBlocks(tenantId: ID, scopeMode: String, limit: Int, offset: Int): PermissionBlockList! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
+	permissionBlock(id: ID!): PermissionBlock! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
 	roleAssignments(tenantId: ID, subjectKind: SubjectKind, subjectId: ID, roleId: ID, limit: Int, offset: Int): RoleAssignmentList!
 	"""
 	Direct policies, filtered forward by subject and/or backward by object.
@@ -1211,7 +1211,7 @@ type QueryRoot {
 	kinds; they require `objectId`. Omitting `objectId` is unchanged from
 	today's subject-only listing.
 	"""
-	directPolicies(tenantId: ID, subjectKind: SubjectKind, subjectId: ID, permissionBlockId: ID, objectId: ID, objectKind: String, objectType: String, limit: Int, offset: Int): DirectPolicyList!
+	directPolicies(tenantId: ID, subjectKind: SubjectKind, subjectId: ID, permissionBlockId: ID, objectId: ID, objectKind: String, objectType: String, limit: Int, offset: Int): DirectPolicyList! @deprecated(reason: "Permission blocks and direct policies are retired: write the rules in Cedar and give access at runtime with grants and custom roles (/app/grants, /app/roles); `atom app parity` lists what a move leaves behind.")
 	auditLogs(actorEntityId: ID, tenantId: ID, targetKind: String, targetId: ID, event: String, outcome: AuditOutcome, from: String, to: String, limit: Int, offset: Int): AuditLogList!
 	entityAuditLogs(entityId: ID!): AuditLogList!
 	orphanPolicies(limit: Int, offset: Int): [OrphanPolicy!]!

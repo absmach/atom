@@ -90,3 +90,13 @@ storage-azure = ["atom-storage/storage-azure"]
 
 [dev-dependencies]
 insta = { workspace = true }
+
+# The schema exporters live in the repository's `examples/`, where the docs
+# and the API-docs workflow run them from.
+[[example]]
+name = "export-graphql-schema"
+path = "../../examples/export-graphql-schema.rs"
+
+[[example]]
+name = "export-bootstrap-schema"
+path = "../../examples/export-bootstrap-schema.rs"

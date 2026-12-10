@@ -444,7 +444,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "list_resources",
         title: "List resources",
-        description: "List protected resources visible to the caller, with optional \
+        description: "Deprecated: generic resources are retired in favour of the app's own \
+                      models. List protected resources visible to the caller, with optional \
                       search and filters by kind and tenant. Paginate with limit/offset.",
         input_schema: list_resources_input_schema,
         access: Access::Read,
@@ -458,8 +459,9 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "get_resource",
         title: "Get resource",
-        description: "Fetch one resource by id, including its attributes, owner, and the \
-                      object groups it belongs to.",
+        description: "Deprecated: generic resources are retired in favour of the app's own \
+                      models. Fetch one resource by id, including its attributes, owner, and \
+                      the object groups it belongs to.",
         input_schema: id_input_schema,
         access: Access::Read,
         query: "query McpGetResource($id: ID!) { resource(id: $id) { id kind name alias \
@@ -556,7 +558,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "list_direct_policies",
         title: "List direct policies",
-        description: "List permission blocks granted to a subject directly rather than \
+        description: "Deprecated: rules now live in Cedar, runtime access in grants. List \
+                      permission blocks granted to a subject directly rather than \
                       through a role. Filter forward by subject or backward by the object \
                       a block names. Together with list_role_assignments this is \
                       everything granted to a subject directly.",
