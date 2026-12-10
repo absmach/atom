@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+atom-app = { workspace = true }
 atom-core = { workspace = true }
 atom-domain = { workspace = true }
 atom-pki = { workspace = true }

@@ -557,6 +557,7 @@ name = "atom-broker"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "atom-app",
  "atom-core",
  "atom-domain",
  "atom-pki",

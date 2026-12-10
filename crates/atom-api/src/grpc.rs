@@ -716,6 +716,20 @@ where
     {
         anyhow::bail!("broker auth cannot start without ATOM_GRPC_TLS_CLIENT_CA_PATH");
     }
+    if let (true, Some(model)) = (
+        state.config.broker_auth.enabled,
+        &state.config.broker_auth.topic_model,
+    ) {
+        // Topics that address an app model fail at startup, not on the first
+        // publish, when the app cannot decide on them.
+        if state.pool().kind() != crate::db::DatabaseKind::Postgres {
+            anyhow::bail!("ATOM_BROKER_TOPIC_MODEL needs PostgreSQL");
+        }
+        atom_app::atom_project()
+            .map_err(|e| anyhow::anyhow!("Atom's Neutron project: {e}"))?
+            .check_topic_model(&model.model, model.field.as_deref())
+            .map_err(|e| anyhow::anyhow!("ATOM_BROKER_TOPIC_MODEL: {e}"))?;
+    }
     tracing::info!("grpc listening on {addr}");
     let incoming = match TcpIncoming::from_listener(listener, true, None) {
         Ok(incoming) => incoming,

@@ -1,0 +1,268 @@
+//! Broker topics that address an app model (`ATOM_BROKER_TOPIC_MODEL`): the
+//! topic names a record, by id or by one of its fields, and the app's Cedar
+//! rules decide `publish` and `subscribe` on it. PostgreSQL only.
+
+use atom::broker_auth::service::proto::{auth_service_server::AuthService, Action, AuthzReq};
+use atom::broker_auth::BrokerAuth;
+use atom::config::{BrokerAuthConfig, BrokerTopicModel, Config};
+use atom::db::{Database, DatabaseKind};
+use atom::state::AppState;
+use tonic::Request;
+use uuid::Uuid;
+
+use crate::common::db::query;
+
+/// Atom's default app, and a `Line` model of its tenants whose members
+/// publish and whose admins subscribe.
+fn app() -> &'static atom_app::App {
+    let dir = std::env::temp_dir().join(format!("atom-m63-{}", Uuid::new_v4()));
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../atom-app/project");
+    std::fs::create_dir_all(dir.join("schema")).expect("project folder");
+    for f in [
+        "neutron.toml",
+        "schema/atom.cedarschema",
+        "schema/atom.cedar",
+    ] {
+        std::fs::copy(project.join(f), dir.join(f)).expect(f);
+    }
+    std::fs::write(
+        dir.join("schema/lines.cedarschema"),
+        r#"@indexes("tenant, route")
+entity Line in [Tenant] { tenant: Tenant, route: String };
+action "publish", "subscribe" appliesTo { principal: [Human, Device], resource: [Line] };
+"#,
+    )
+    .expect("schema");
+    std::fs::write(
+        dir.join("schema/lines.cedar"),
+        r#"permit (principal, action == Action::"publish", resource is Line) when { principal in resource.tenant.member };
+permit (principal, action == Action::"subscribe", resource is Line) when { principal in resource.tenant.admin };
+"#,
+    )
+    .expect("rules");
+    let app = atom_app::App::load(&dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::remove_dir_all(&dir).expect("remove project folder");
+    Box::leak(Box::new(app))
+}
+
+async fn person(pool: &Database) -> Uuid {
+    let id = Uuid::new_v4();
+    query(
+        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
+        "",
+    )
+    .bind(id)
+    .bind(format!("m63-{id}"))
+    .execute(pool)
+    .await
+    .expect("person");
+    id
+}
+
+async fn tenant(pool: &Database, alias: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    query(
+        "INSERT INTO tenants (id, name, alias) VALUES ($1, $2, $3)",
+        "",
+    )
+    .bind(id)
+    .bind(format!("m63-{id}"))
+    .bind(alias)
+    .execute(pool)
+    .await
+    .expect("tenant");
+    id
+}
+
+async fn join(pool: &Database, tenant: Uuid, who: Uuid, role: &str) {
+    query(
+        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY[$3])",
+        "",
+    )
+    .bind(tenant)
+    .bind(who)
+    .bind(role)
+    .execute(pool)
+    .await
+    .expect("join");
+}
+
+async fn line(pool: &Database, tenant: Uuid, route: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    query(
+        "INSERT INTO line (id, tenant_id, route) VALUES ($1, $2, $3)",
+        "",
+    )
+    .bind(id)
+    .bind(tenant)
+    .bind(route)
+    .execute(pool)
+    .await
+    .expect("line");
+    id
+}
+
+async fn broker(
+    pool: &Database,
+    app: &'static atom_app::App,
+    template: &str,
+    model: &str,
+) -> BrokerAuth {
+    let config = Config {
+        broker_auth: BrokerAuthConfig {
+            enabled: true,
+            topic_templates: atom::broker_auth::TopicTemplateSet::parse_list(&[
+                template.to_string()
+            ])
+            .expect("template"),
+            topic_model: BrokerTopicModel::from_env_value(model).expect("model"),
+            ..BrokerAuthConfig::default()
+        },
+        ..Config::for_tests()
+    };
+    let keys = atom::keys::rotate(pool, &config.signing_keys)
+        .await
+        .expect("signing key");
+    BrokerAuth::with_app(AppState::new(pool.clone(), config, keys, None), app)
+}
+
+async fn may(b: &BrokerAuth, who: Uuid, action: Action, topic: &str) -> bool {
+    b.authorize(Request::new(AuthzReq {
+        external_id: who.to_string(),
+        topic: topic.into(),
+        action: action as i32,
+        ..Default::default()
+    }))
+    .await
+    .expect("authorize")
+    .into_inner()
+    .authorized
+}
+
+#[tokio::test]
+#[ignore]
+async fn app_rules_decide_on_topics_that_address_their_model() {
+    let pool = crate::common::pool().await;
+    if pool.kind() != DatabaseKind::Postgres {
+        return;
+    }
+    let app = app();
+    query("DROP TABLE IF EXISTS line", "")
+        .execute(&pool)
+        .await
+        .expect("drop");
+    for statement in app
+        .ddl(DatabaseKind::Postgres)
+        .split(";\n")
+        .filter(|s| s.contains("\"line\""))
+    {
+        query(statement, "")
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{e}: {statement}"));
+    }
+    let acme = tenant(&pool, &format!("acme-{}", &Uuid::new_v4().to_string()[..8])).await;
+    let other = tenant(
+        &pool,
+        &format!("other-{}", &Uuid::new_v4().to_string()[..8]),
+    )
+    .await;
+    let (ada, bob, eve) = (
+        person(&pool).await,
+        person(&pool).await,
+        person(&pool).await,
+    );
+    join(&pool, acme, ada, "admin").await;
+    join(&pool, acme, bob, "member").await;
+    join(&pool, other, eve, "admin").await;
+    let press = line(&pool, acme, "press").await;
+    line(&pool, other, "press").await;
+    let acme_alias: String = sqlx::query_scalar("SELECT alias FROM tenants WHERE id = $1")
+        .bind(acme)
+        .fetch_one(pool.as_postgres())
+        .await
+        .expect("alias");
+
+    // By id: members publish, admins subscribe, outsiders do neither.
+    let by_id = broker(&pool, app, "{resource}/#", "Line").await;
+    let t = format!("{press}/telemetry");
+    assert!(may(&by_id, bob, Action::Publish, &t).await);
+    assert!(!may(&by_id, bob, Action::Subscribe, &t).await);
+    assert!(may(&by_id, ada, Action::Subscribe, &t).await);
+    assert!(
+        !may(&by_id, eve, Action::Publish, &t).await,
+        "another tenant's admin"
+    );
+    assert!(
+        !may(
+            &by_id,
+            bob,
+            Action::Publish,
+            &format!("{}/x", Uuid::new_v4())
+        )
+        .await,
+        "no such record"
+    );
+
+    // By field, in the tenant the topic names by alias or id: two tenants
+    // both have a `press` line, and each topic reaches its own.
+    let by_route = broker(&pool, app, "m/{tenant}/c/{resource}/#", "Line.route").await;
+    assert!(
+        may(
+            &by_route,
+            bob,
+            Action::Publish,
+            &format!("m/{acme_alias}/c/press")
+        )
+        .await
+    );
+    assert!(
+        may(
+            &by_route,
+            bob,
+            Action::Publish,
+            &format!("m/{acme}/c/press/x")
+        )
+        .await
+    );
+    assert!(
+        !may(
+            &by_route,
+            bob,
+            Action::Publish,
+            &format!("m/{other}/c/press")
+        )
+        .await
+    );
+    assert!(
+        may(
+            &by_route,
+            eve,
+            Action::Subscribe,
+            &format!("m/{other}/c/press")
+        )
+        .await
+    );
+    assert!(
+        !may(
+            &by_route,
+            eve,
+            Action::Subscribe,
+            &format!("m/{acme_alias}/c/press")
+        )
+        .await
+    );
+    assert!(
+        !may(&by_route, bob, Action::Publish, "m/nowhere/c/press").await,
+        "no such tenant"
+    );
+
+    // A route that is not one record, with no tenant to narrow it, is refused.
+    let ambiguous = broker(&pool, app, "{resource}/#", "Line.route").await;
+    assert!(!may(&ambiguous, bob, Action::Publish, "press/x").await);
+
+    query("DROP TABLE line", "")
+        .execute(&pool)
+        .await
+        .expect("drop");
+}

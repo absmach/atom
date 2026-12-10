@@ -272,7 +272,11 @@ impl EventPublisher for LazyAmqpPublisher {
             tracing::info!("connected to the AMQP broker for event publishing");
             *inner = Some(publisher);
         }
-        let result = inner.as_ref().expect("connected above").publish(events).await;
+        let result = inner
+            .as_ref()
+            .expect("connected above")
+            .publish(events)
+            .await;
         if result.is_err() {
             // A failed batch may be a broken connection: connect again next tick.
             *inner = None;

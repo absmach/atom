@@ -50,11 +50,30 @@ const OBJECT_KIND: &str = "resource";
 
 pub struct BrokerAuth {
     state: AppState,
+    /// The app whose rules decide on topics that address its model
+    /// (`ATOM_BROKER_TOPIC_MODEL`); Atom's project unless given.
+    app: Option<&'static atom_app::App>,
 }
 
 impl BrokerAuth {
     pub fn new(state: AppState) -> Self {
-        Self { state }
+        Self { state, app: None }
+    }
+
+    /// Decide app-model topics with `app`'s rules rather than Atom's project.
+    pub fn with_app(state: AppState, app: &'static atom_app::App) -> Self {
+        Self {
+            state,
+            app: Some(app),
+        }
+    }
+
+    fn app(&self) -> Result<&'static atom_app::App, AppError> {
+        match self.app {
+            Some(app) => Ok(app),
+            None => atom_app::atom_project()
+                .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Neutron project: {e}"))),
+        }
     }
 }
 
@@ -192,6 +211,12 @@ impl AuthService for BrokerAuth {
             )));
         };
 
+        if let Some(model) = &self.state.config.broker_auth.topic_model {
+            return self
+                .authorize_in_app(subject_id, action, &matched, model, &req.topic)
+                .await;
+        }
+
         let object_id = match self.resolve_object(subject_id, &matched).await {
             Ok(object_id) => object_id,
             Err(err) if is_decision(&err) => {
@@ -280,6 +305,114 @@ impl AuthService for BrokerAuth {
 }
 
 impl BrokerAuth {
+    /// Decide a topic that addresses a record of the app's `model`: find the
+    /// record (in the topic's tenant, when it names one), then ask the app's
+    /// rules whether `subject` may `action` it, in the record's tenant.
+    async fn authorize_in_app(
+        &self,
+        subject_id: Uuid,
+        action: &'static str,
+        matched: &TopicMatch,
+        model: &crate::config::BrokerTopicModel,
+        topic: &str,
+    ) -> Result<Response<AuthzRes>, Status> {
+        let pool = self.state.pool();
+        let app = self.app().map_err(Status::from)?;
+        let failed = |e: String| {
+            tracing::error!(subject_id = %subject_id, topic = %topic, error = %e, "broker authorize: failed");
+            Status::internal("broker authorization failed")
+        };
+        let tenant = match matched.tenant.as_deref() {
+            None => None,
+            Some(segment) => match Uuid::parse_str(segment) {
+                Ok(id) => Some(id),
+                Err(_) => {
+                    let id: Option<Uuid> = sqlx::query_scalar(
+                        "SELECT id FROM tenants WHERE alias = $1 AND deleted_at IS NULL",
+                    )
+                    .bind(segment)
+                    .fetch_optional(pool.as_postgres())
+                    .await
+                    .map_err(|e| failed(e.to_string()))?;
+                    match id {
+                        Some(id) => Some(id),
+                        None => return Ok(Response::new(authz_denied("topic names no tenant"))),
+                    }
+                }
+            },
+        };
+        let found = app
+            .locate(
+                pool.as_postgres(),
+                &model.model,
+                model.field.as_deref(),
+                &matched.resource,
+                tenant,
+            )
+            .await
+            .map_err(|e| failed(e.to_string()))?;
+        let Some((id, record_tenant)) = found else {
+            return Ok(Response::new(authz_denied(
+                "topic does not address one record",
+            )));
+        };
+        let who = atom_app::Who {
+            caller: subject_id,
+            token: None,
+        };
+        let allowed = match app
+            .check(
+                pool.as_postgres(),
+                who,
+                record_tenant,
+                &model.model,
+                id,
+                action,
+            )
+            .await
+        {
+            Ok(allowed) => allowed,
+            Err(atom_app::ListError::UnknownCaller) => false,
+            Err(e) => return Err(failed(e.to_string())),
+        };
+        audit::write_hot_path(
+            pool,
+            self.state.config.audit_policy,
+            self.state.config.events.enabled(),
+            audit::HotPathAuditKind::AuthzCheck,
+            audit::AuditEvent {
+                actor_entity_id: Some(subject_id),
+                tenant_id: record_tenant,
+                target_kind: Some("app"),
+                target_id: Some(id),
+                event: "authz.check",
+                outcome: if allowed {
+                    AuditOutcome::Allow
+                } else {
+                    AuditOutcome::Deny
+                },
+                details: serde_json::json!({
+                    "subject_id": subject_id,
+                    "action": action,
+                    "model": model.model,
+                    "object_id": id,
+                    "topic": topic,
+                    "transport": "grpc:broker",
+                }),
+            },
+        )
+        .await;
+        Ok(Response::new(if allowed {
+            AuthzRes {
+                authorized: true,
+                reason_code: REASON_SUCCESS,
+                reason: String::new(),
+            }
+        } else {
+            authz_denied(format!("the app's rules allow no {action} here"))
+        }))
+    }
+
     /// Turn the bound topic segments into an object UUID.
     ///
     /// When the template carries no `{tenant}`, the subject's own tenant is the

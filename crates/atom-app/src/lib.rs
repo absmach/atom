@@ -7,6 +7,7 @@
 //! binds and runs the plan as it is, so the SQL that runs is the SQL Neutron
 //! checked.
 
+mod broker;
 mod grants;
 mod postgres;
 mod scopes;

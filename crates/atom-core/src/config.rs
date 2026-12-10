@@ -195,6 +195,42 @@ pub struct BrokerAuthConfig {
     /// [`crate::broker_topic::TopicAllowList`] for why it exists and how narrow
     /// a pattern should be.
     pub topic_allow: crate::broker_topic::TopicAllowList,
+    /// The app model topics address, decided by the app's Cedar rules; none
+    /// for Atom's generic resources. See [`BrokerTopicModel`].
+    pub topic_model: Option<BrokerTopicModel>,
+}
+
+/// The app model broker topics address (`ATOM_BROKER_TOPIC_MODEL`): with
+/// `Channel`, a topic's `{resource}` segment is a `Channel`'s id; with
+/// `Channel.route`, its `route`. A `{tenant}` segment is the tenant's id or
+/// alias. The app's rules then decide `publish` and `subscribe`, which it
+/// declares as actions on that model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokerTopicModel {
+    pub model: String,
+    pub field: Option<String>,
+}
+
+impl BrokerTopicModel {
+    pub fn from_env_value(value: &str) -> Result<Option<Self>> {
+        let value = value.trim();
+        if value.is_empty() {
+            return Ok(None);
+        }
+        let (model, field) = match value.split_once('.') {
+            Some((m, f)) => (m, Some(f.to_string())),
+            None => (value, None),
+        };
+        let name =
+            |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !name(model) || !field.as_deref().is_none_or(name) {
+            anyhow::bail!("ATOM_BROKER_TOPIC_MODEL must be Model or Model.field, got {value}");
+        }
+        Ok(Some(Self {
+            model: model.to_string(),
+            field,
+        }))
+    }
 }
 
 /// First segment names the object, the rest is unconstrained — the near
@@ -212,6 +248,7 @@ impl Default for BrokerAuthConfig {
             topic_ref: BrokerTopicRef::default(),
             credential_kind: crate::models::enums::CredentialKind::Password,
             topic_allow: crate::broker_topic::TopicAllowList::default(),
+            topic_model: None,
         }
     }
 }
@@ -2024,6 +2061,9 @@ fn broker_auth_from_env() -> Result<BrokerAuthConfig> {
         topic_allow: crate::broker_topic::TopicAllowList::parse_list(&comma_list(
             "ATOM_BROKER_TOPIC_ALLOW",
         ))?,
+        topic_model: BrokerTopicModel::from_env_value(
+            &std::env::var("ATOM_BROKER_TOPIC_MODEL").unwrap_or_default(),
+        )?,
     })
 }
 
@@ -3297,6 +3337,7 @@ mod tests {
             "ATOM_BROKER_TOPIC_REF",
             "ATOM_BROKER_CREDENTIAL_KIND",
             "ATOM_BROKER_TOPIC_ALLOW",
+            "ATOM_BROKER_TOPIC_MODEL",
             "ATOM_PKI_ENROLLMENT_ENABLED",
             "ATOM_PKI_ENROLLMENT_LISTEN_ADDR",
             "ATOM_PKI_ENROLLMENT_TLS_CERT_PATH",

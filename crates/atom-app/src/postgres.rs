@@ -249,20 +249,23 @@ pub(crate) async fn caller(
     .await
 }
 
+/// A limit's scope mode, tenant, kind, type, object and action name.
+type LimitRow = (
+    String,
+    Option<uuid::Uuid>,
+    Option<String>,
+    Option<String>,
+    Option<uuid::Uuid>,
+    String,
+);
+
 /// The limits of a scoped token's ceiling, one row per action. A token whose
 /// limits are gone has none, and is allowed nothing.
 async fn limits(
     pool: &PgPool,
     token: uuid::Uuid,
 ) -> Result<Vec<crate::scopes::Limit>, crate::ListError> {
-    let rows: Vec<(
-        String,
-        Option<uuid::Uuid>,
-        Option<String>,
-        Option<String>,
-        Option<uuid::Uuid>,
-        String,
-    )> = sqlx::query_as(
+    let rows: Vec<LimitRow> = sqlx::query_as(
         r#"SELECT l.scope_mode, l.tenant_id, l.object_kind, l.object_type, l.object_id, a.name
            FROM credential_permission_limits l
            JOIN credential_permission_limit_actions la ON la.limit_id = l.id
