@@ -3,7 +3,6 @@ import type { Row } from "@/components/crud/table/types";
 import { EntityAuditLog } from "@/components/entities/entity-audit-log";
 import { EntityCredentials } from "@/components/entities/entity-credentials";
 import { EntityInspectDetails } from "@/components/entities/entity-inspect-details";
-import { ProfileInspectDetails } from "@/components/profiles/profile-inspect-details";
 import { TenantMembersPanel } from "@/components/tenants/tenant-members-panel";
 import { Button } from "@/components/ui/button";
 import {
@@ -67,9 +66,6 @@ function InspectBody({
   inspected: Row | null;
   resourceKey: string;
 }) {
-  if (resourceKey === "profiles") {
-    return <ProfileInspectDetails row={inspected} />;
-  }
   if (resourceKey === "tenants") {
     return (
       <Tabs defaultValue="details">
@@ -118,5 +114,5 @@ function InspectBody({
 }
 
 function usesWideInspectSheet(resourceKey: string) {
-  return ["profiles", "tenants", "entities"].includes(resourceKey);
+  return ["tenants", "entities"].includes(resourceKey);
 }

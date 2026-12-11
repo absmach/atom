@@ -2,7 +2,6 @@ import type { FormEvent } from "react";
 import { FallbackCreateForm } from "@/components/crud/table/quick-create-form";
 import { singularize } from "@/components/crud/table/utils";
 import { EntityCreateForm } from "@/components/entities/entity-create-form";
-import { ProfileCreateForm } from "@/components/profiles/profile-create-form";
 import { TenantCreateForm } from "@/components/tenants/tenant-create-form";
 import {
   Sheet,
@@ -45,12 +44,6 @@ export function CrudCreateSheet({
               onCreated={onRefresh}
             />
           ) : null}
-          {resource.key === "profiles" ? (
-            <ProfileCreateForm
-              onCancel={() => onOpenChange(false)}
-              onCreated={onRefresh}
-            />
-          ) : null}
           {resource.key === "tenants" ? (
             <TenantCreateForm
               onCancel={() => onOpenChange(false)}
@@ -72,5 +65,5 @@ export function CrudCreateSheet({
 }
 
 function usesFallbackCreateForm(resourceKey: string) {
-  return !["entities", "profiles", "tenants"].includes(resourceKey);
+  return !["entities", "tenants"].includes(resourceKey);
 }

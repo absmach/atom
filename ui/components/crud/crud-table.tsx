@@ -9,13 +9,11 @@ import * as React from "react";
 import { toast } from "sonner";
 import {
   EntityActionButtons,
-  ProfileActionButtons,
   TenantActionButtons,
 } from "@/components/crud/table/action-buttons";
 import { renderCell } from "@/components/crud/table/cell-rendering";
 import {
   ENTITY_STATUS_MUTATIONS,
-  PROFILE_STATUS_MUTATION,
   TENANT_STATUS_MUTATIONS,
 } from "@/components/crud/table/constants";
 import { CrudCreateSheet } from "@/components/crud/table/create-sheet";
@@ -60,12 +58,11 @@ export function CrudTable({
 }: CrudTableProps) {
   const resource = requireResource(resourceKey);
   const router = useRouter();
-  const queryClient = useQueryClient();
+  const _queryClient = useQueryClient();
   const [open, setOpen] = React.useState(false);
   const [inspected, setInspected] = React.useState<Row | null>(null);
   const [editingTenant, setEditingTenant] = React.useState<Row | null>(null);
   const [editingEntity, setEditingEntity] = React.useState<Row | null>(null);
-  const [editingProfile, setEditingProfile] = React.useState<Row | null>(null);
 
   const nameMap = useNameMap(extractIds(resourceKey, rows));
 
@@ -202,30 +199,6 @@ export function CrudTable({
     onError: (error) => toast.error(error.message),
   });
 
-  const profileStatus = useMutation({
-    mutationFn: async ({
-      status,
-      row,
-    }: {
-      status: "active" | "disabled";
-      row: Row;
-    }) =>
-      graphqlClient({
-        query: PROFILE_STATUS_MUTATION,
-        variables: { id: row.id, input: { status } },
-      }),
-    onSuccess: (_data, variables) => {
-      toast.success(
-        `Profile ${variables.status === "active" ? "enabled" : "disabled"}`,
-      );
-      queryClient.invalidateQueries({
-        queryKey: ["profile-inspect", String(variables.row.id)],
-      });
-      router.refresh();
-    },
-    onError: (error) => toast.error(error.message),
-  });
-
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -293,13 +266,9 @@ export function CrudTable({
           onEntityStatusChange={(action) =>
             entityStatus.mutate({ action, row: row.original })
           }
-          onProfileStatusChange={(status) =>
-            profileStatus.mutate({ status, row: row.original })
-          }
           onTenantStatusChange={(action) =>
             tenantStatus.mutate({ action, row: row.original })
           }
-          profileStatusPending={profileStatus.isPending}
           missingDelete={Boolean(resource.missing.delete)}
           missingUpdate={Boolean(resource.missing.update)}
           resourceKey={resource.key}
@@ -313,13 +282,11 @@ export function CrudTable({
   const editingRows: EditingRows = {
     tenant: editingTenant,
     entity: editingEntity,
-    profile: editingProfile,
   };
 
   const editingSetters: EditingSetters = {
     setTenant: setEditingTenant,
     setEntity: setEditingEntity,
-    setProfile: setEditingProfile,
   };
 
   return (
@@ -410,11 +377,9 @@ function TableRowActions({
   onEdit,
   onEntityStatusChange,
   onInspect,
-  onProfileStatusChange,
   onTenantStatusChange,
   missingDelete,
   missingUpdate,
-  profileStatusPending,
   resourceKey,
   row,
   tenantStatusPending,
@@ -431,11 +396,9 @@ function TableRowActions({
   onEdit: EditingSetters;
   onEntityStatusChange: (action: keyof typeof ENTITY_STATUS_MUTATIONS) => void;
   onInspect: () => void;
-  onProfileStatusChange: (status: "active" | "disabled") => void;
   onTenantStatusChange: (action: keyof typeof TENANT_STATUS_MUTATIONS) => void;
   missingDelete: boolean;
   missingUpdate: boolean;
-  profileStatusPending: boolean;
   resourceKey: string;
   row: Row;
   tenantStatusPending: boolean;
@@ -519,13 +482,6 @@ function TableRowActions({
           }
           onEdit={() => defer(() => onEdit.setEntity(row))}
           onStatusChange={onEntityStatusChange}
-          row={row}
-        />
-      ) : resourceKey === "profiles" ? (
-        <ProfileActionButtons
-          isPending={profileStatusPending}
-          onEdit={() => defer(() => onEdit.setProfile(row))}
-          onStatusChange={onProfileStatusChange}
           row={row}
         />
       ) : (

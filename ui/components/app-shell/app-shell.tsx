@@ -2,7 +2,6 @@
 
 import {
   Activity,
-  Braces,
   Building2,
   Code2,
   FileKey,
@@ -66,7 +65,6 @@ const navSections: NavSection[] = [
     title: "Identity & Access",
     items: [
       { title: "Entities", href: "/entities", icon: Fingerprint },
-      { title: "Profiles", href: "/profiles", icon: Braces },
       { title: "Audit", href: "/audit", icon: ScrollText },
     ],
   },

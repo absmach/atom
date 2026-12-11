@@ -1,7 +1,5 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  Boxes,
-  Braces,
   Building2,
   FileKey,
   Fingerprint,
@@ -152,8 +150,8 @@ export const crudResources: CrudResource[] = [
     icon: Fingerprint,
     queryName: "entities",
     tenantFilter: true,
-    listQuery: `query Entities($q: String, $tenantId: ID, $kind: EntityKind, $status: EntityStatus, $deleted: DeletedFilter, $order: EntityOrderField, $dir: SortDir, $limit: Int = 50, $offset: Int = 0) { entities(q: $q, tenantId: $tenantId, kind: $kind, status: $status, deleted: $deleted, order: $order, dir: $dir, limit: $limit, offset: $offset) { total items { id kind profileId profileVersionId name alias externalId tenantId attributes status deletedAt deletedBy createdAt updatedAt managedBy } } }`,
-    createMutation: `mutation CreateEntity($input: CreateEntityInput!) { createEntity(input: $input) { id kind profileId profileVersionId name alias externalId tenantId status createdAt updatedAt } }`,
+    listQuery: `query Entities($q: String, $tenantId: ID, $kind: EntityKind, $status: EntityStatus, $deleted: DeletedFilter, $order: EntityOrderField, $dir: SortDir, $limit: Int = 50, $offset: Int = 0) { entities(q: $q, tenantId: $tenantId, kind: $kind, status: $status, deleted: $deleted, order: $order, dir: $dir, limit: $limit, offset: $offset) { total items { id kind name alias externalId tenantId attributes status deletedAt deletedBy createdAt updatedAt managedBy } } }`,
+    createMutation: `mutation CreateEntity($input: CreateEntityInput!) { createEntity(input: $input) { id kind name alias externalId tenantId status createdAt updatedAt } }`,
     deleteMutation: `mutation DeleteEntity($id: ID!) { deleteEntity(id: $id) }`,
     restoreMutation: `mutation RestoreEntity($id: ID!) { restoreEntity(id: $id) }`,
     purgeMutation: `mutation PurgeEntity($id: ID!) { purgeEntity(id: $id) }`,
@@ -190,7 +188,6 @@ export const crudResources: CrudResource[] = [
       { key: "alias", label: "Alias", priority: "medium" },
       { key: "externalId", label: "External ID", priority: "medium" },
       { key: "kind", label: "Kind", priority: "high" },
-      { key: "profileId", label: "Profile", priority: "medium" },
       { key: "status", label: "Status", priority: "high" },
       { key: "managedBy", label: "Managed", priority: "medium" },
       { key: "tenantId", label: "Tenant", priority: "medium" },
@@ -207,37 +204,6 @@ export const crudResources: CrudResource[] = [
         kind: "device",
         status: "active",
         tenantId: "factory-a",
-      },
-    ],
-    missing: {},
-  },
-  {
-    key: "profiles",
-    title: "Profiles",
-    route: "/profiles",
-    description:
-      "Schema-backed platform modeling for entities and future object types.",
-    icon: Braces,
-    queryName: "profiles",
-    tenantFilter: true,
-    listQuery: `query Profiles($tenantId: ID, $limit: Int = 50, $offset: Int = 0) { profiles(tenantId: $tenantId, limit: $limit, offset: $offset) { total items { id objectKind kind key displayName tenantId status createdAt updatedAt } } }`,
-    createMutation: `mutation CreateProfile($input: CreateProfileInput!) { createProfile(input: $input) { id objectKind kind key displayName status createdAt updatedAt } }`,
-    columns: [
-      { key: "displayName", label: "Display name", priority: "high" },
-      { key: "objectKind", label: "Object", priority: "medium" },
-      { key: "kind", label: "Kind", priority: "medium" },
-      { key: "tenantId", label: "Scope", priority: "medium" },
-      { key: "status", label: "Status", priority: "high" },
-      { key: "createdAt", label: "Created", priority: "low" },
-      { key: "updatedAt", label: "Updated", priority: "low" },
-    ],
-    sampleRows: [
-      {
-        id: "profile-user",
-        displayName: "User",
-        objectKind: "entity",
-        kind: "human",
-        status: "active",
       },
     ],
     missing: {},
@@ -269,27 +235,6 @@ export const secondaryResources: CrudResource[] = [
       create: "Audit logs are system-written.",
       update: "Audit logs are immutable.",
       delete: "Audit logs are immutable.",
-    },
-  },
-  {
-    key: "profile-versions",
-    title: "Profile Versions",
-    route: "/profiles",
-    description:
-      "JSON Schema and UI schema revisions for profile-driven forms.",
-    icon: Boxes,
-    queryName: "profileVersions",
-    columns: [
-      { key: "version", label: "Version", priority: "high" },
-      { key: "status", label: "Status", priority: "high" },
-      { key: "createdAt", label: "Created", priority: "medium" },
-    ],
-    sampleRows: [
-      { id: "profile-v1", version: 1, status: "active", createdAt: "seeded" },
-    ],
-    missing: {
-      update: "Profile version updates are not available yet.",
-      delete: "Profile version deletion is not available yet.",
     },
   },
   {

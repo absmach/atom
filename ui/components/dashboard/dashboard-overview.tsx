@@ -3,7 +3,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  Braces,
   Building2,
   Clock,
   Database,
@@ -49,9 +48,6 @@ type CoreSummaryResponse = {
 };
 
 type ControlPlaneSummaryResponse = {
-  profiles: Count;
-  profilesActive: Count;
-  profilesDisabled: Count;
   auditLogs: Count;
 };
 
@@ -110,9 +106,6 @@ const CORE_SUMMARY_QUERY = `
 
 const CONTROL_PLANE_SUMMARY_QUERY = `
   query DashboardControlPlaneSummary {
-    profiles(limit: 1, offset: 0) { total }
-    profilesActive: profiles(status: "active", limit: 1, offset: 0) { total }
-    profilesDisabled: profiles(status: "disabled", limit: 1, offset: 0) { total }
     auditLogs(limit: 1, offset: 0) { total }
   }
 `;
@@ -587,27 +580,14 @@ function buildSummaryCards(
   });
 
   if (controlPlane) {
-    cards.push(
-      {
-        label: "Profiles",
-        value: controlPlane.profiles.total,
-        href: "/profiles",
-        icon: Braces,
-        status: [
-          { label: "active", value: controlPlane.profilesActive.total },
-          { label: "inactive", value: controlPlane.profilesDisabled.total },
-        ],
-        description: null,
-      },
-      {
-        label: "Audit Events",
-        value: controlPlane.auditLogs.total,
-        href: "/audit",
-        icon: ScrollText,
-        status: null,
-        description: "Total events visible to this session.",
-      },
-    );
+    cards.push({
+      label: "Audit Events",
+      value: controlPlane.auditLogs.total,
+      href: "/audit",
+      icon: ScrollText,
+      status: null,
+      description: "Total events visible to this session.",
+    });
   }
 
   return cards;
