@@ -11,7 +11,6 @@ pub mod mutation;
 pub mod operations;
 pub mod pki_authorities;
 pub mod platform;
-pub mod profiles;
 pub mod query;
 pub mod schema;
 pub mod tenants;

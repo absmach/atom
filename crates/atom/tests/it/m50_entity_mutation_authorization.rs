@@ -167,31 +167,6 @@ async fn allow_object_action(pool: &Database, subject_id: Uuid, object_id: Uuid,
     }
 }
 
-async fn entity_profile(pool: &Database, kind: &str, json_schema: Value) -> (Uuid, Uuid) {
-    let profile_id = Uuid::new_v4();
-    let profile_version_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO profiles \
-         (id, object_kind, kind, key, display_name, status) \
-         VALUES ($1, 'entity', $2, $3, $4, 'active')", r#"INSERT INTO profiles (id, object_kind, kind, key, display_name, status) VALUES ($1, 'entity', $2, $3, $4, 'active')"#)
-    .bind(profile_id)
-    .bind(kind)
-    .bind(format!("entity-auth-{kind}-{profile_id}"))
-    .bind(format!("Entity auth {kind} {profile_id}"))
-    .execute(pool)
-    .await
-    .expect("insert profile");
-    crate::common::db::query("INSERT INTO profile_versions \
-         (id, profile_id, version, json_schema, ui_schema, status) \
-         VALUES ($1, $2, 1, $3, '{}', 'active')", r#"INSERT INTO profile_versions (id, profile_id, version, json_schema, ui_schema, status) VALUES ($1, $2, 1, $3, '{}', 'active')"#)
-    .bind(profile_version_id)
-    .bind(profile_id)
-    .bind(json_schema)
-    .execute(pool)
-    .await
-    .expect("insert profile version");
-    (profile_id, profile_version_id)
-}
-
 #[tokio::test]
 #[ignore]
 async fn self_update_and_delete_require_real_grants() {
@@ -366,8 +341,6 @@ async fn concurrent_tenant_move_invalidates_the_authorized_snapshot() {
                 alias: None,
                 external_id: None,
                 tenant_id: Some(requested_destination),
-                profile_id: None,
-                profile_version_id: None,
                 status: None,
                 attributes: None,
             },
@@ -500,26 +473,6 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
     let pool = common::pool().await;
     let caller = entity(&pool, None, "human").await;
     let target = entity(&pool, None, "human").await;
-    let (old_profile_id, old_profile_version_id) = entity_profile(
-        &pool,
-        "human",
-        serde_json::json!({
-            "type": "object",
-            "required": ["legacy"],
-            "properties": { "legacy": { "type": "boolean" } }
-        }),
-    )
-    .await;
-    crate::common::db::query("UPDATE entities \
-         SET profile_id = $2, profile_version_id = $3, attributes = $4 \
-         WHERE id = $1", r#"UPDATE entities SET profile_id = $2, profile_version_id = $3, attributes = $4 WHERE id = $1"#)
-    .bind(target)
-    .bind(old_profile_id)
-    .bind(old_profile_version_id)
-    .bind(serde_json::json!({ "legacy": true }))
-    .execute(&pool)
-    .await
-    .expect("bind old profile");
     allow_object_action(&pool, caller, target, "manage").await;
     let schema = build_schema(state(pool.clone()));
 
@@ -565,17 +518,6 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
         .expect("entity tombstone after ceiling denial");
     assert!(deleted_at_after_denied_delete.is_none());
 
-    let (_profile_id, _profile_version_id) = entity_profile(
-        &pool,
-        "service",
-        serde_json::json!({
-            "type": "object",
-            "required": ["marker"],
-            "properties": { "marker": { "const": "authorized" } }
-        }),
-    )
-    .await;
-
     let name = format!("authorized-update-{target}");
     let alias = format!("authorized-{}", target.simple());
     let external_id = format!("external-{target}");
@@ -590,7 +532,7 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
                         externalId: "{external_id}"
                         status: suspended
                     }}) {{
-                        id name kind alias externalId profileId profileVersionId status attributes
+                        id name kind alias externalId status attributes
                     }}
                 }}"#
             ),
@@ -603,7 +545,7 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
     );
     let updated = &authorized_update.data.into_json().expect("json")["updateEntity"];
     assert_eq!(updated["name"], name);
-    // A caller keeps its kind, and keeps no profile or attributes.
+    // A caller keeps its kind.
     assert_eq!(updated["kind"], "human");
     assert_eq!(updated["alias"], alias);
     assert_eq!(updated["externalId"], external_id);
@@ -614,12 +556,13 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
         String,
         Option<String>,
         Option<String>,
-        Option<Uuid>,
-        Option<Uuid>,
         String,
         Value,
-    ) = crate::common::db::query_as("SELECT name, kind, alias, external_id, profile_id, profile_version_id, status, attributes \
-         FROM entities WHERE id = $1", r#"SELECT name, kind, alias, external_id, profile_id, profile_version_id, status, attributes FROM entities WHERE id = $1"#)
+    ) = crate::common::db::query_as(
+        "SELECT name, kind, alias, external_id, status, attributes \
+         FROM entities WHERE id = $1",
+        r#"SELECT name, kind, alias, external_id, status, attributes FROM entities WHERE id = $1"#,
+    )
     .bind(target)
     .fetch_one(&pool)
     .await
@@ -628,7 +571,7 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
     assert_eq!(persisted.1, "human");
     assert_eq!(persisted.2.as_deref(), Some(alias.as_str()));
     assert_eq!(persisted.3.as_deref(), Some(external_id.as_str()));
-    assert_eq!(persisted.6, "suspended");
+    assert_eq!(persisted.4, "suspended");
 
     let authorized_delete = schema
         .execute(authed_as(

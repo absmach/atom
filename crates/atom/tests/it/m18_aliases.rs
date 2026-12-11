@@ -47,8 +47,6 @@ fn device_req(tenant_id: Option<Uuid>, alias: &str) -> CreateEntity {
     CreateEntity {
         id: None,
         kind: Some(EntityKind::Device),
-        profile_id: None,
-        profile_version_id: None,
         name: slug("device"),
         alias: Some(alias.to_string()),
         external_id: None,
@@ -201,8 +199,6 @@ async fn alias_updates_can_clear_existing_values() {
         CreateEntity {
             id: None,
             kind: Some(EntityKind::Device),
-            profile_id: None,
-            profile_version_id: None,
             name: slug("device"),
             alias: Some(slug("entity")),
             external_id: None,
@@ -222,8 +218,6 @@ async fn alias_updates_can_clear_existing_values() {
             alias: Some(None),
             external_id: None,
             tenant_id: None,
-            profile_id: None,
-            profile_version_id: None,
             status: None,
             attributes: None,
         },

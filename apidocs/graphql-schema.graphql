@@ -356,8 +356,6 @@ input CreateApiEndpointInput {
 
 input CreateEntityInput {
 	id: ID
-	profileId: ID
-	profileVersionId: ID
 	kind: EntityKind
 	name: String!
 	alias: String
@@ -369,24 +367,6 @@ input CreateEntityInput {
 	externalId: String
 	tenantId: ID
 	attributes: JSON
-}
-
-input CreateProfileInput {
-	tenantId: ID
-	objectKind: String!
-	kind: String!
-	key: String!
-	displayName: String!
-	description: String
-	status: String
-	enforced: Boolean
-}
-
-input CreateProfileVersionInput {
-	version: Int!
-	jsonSchema: JSON
-	uiSchema: JSON
-	status: String
 }
 
 input CreateSharedKeyInput {
@@ -462,8 +442,6 @@ type Entity {
 	revision: Int!
 	id: ID!
 	kind: EntityKind!
-	profileId: ID
-	profileVersionId: ID
 	name: String!
 	alias: String
 	"""
@@ -625,10 +603,6 @@ type MutationRoot {
 	roles, by name.
 	"""
 	setTenantMemberRoles(tenantId: ID!, entityId: ID!, roles: [String!]!): Boolean!
-	createProfile(input: CreateProfileInput!): Profile!
-	createProfileVersion(profileId: ID!, input: CreateProfileVersionInput!): ProfileVersion!
-	updateProfile(id: ID!, input: UpdateProfileInput!): Profile!
-	updateProfileVersion(id: ID!, input: UpdateProfileVersionInput!): ProfileVersion!
 	createEntity(input: CreateEntityInput!): Entity!
 	updateEntity(id: ID!, input: UpdateEntityInput!): Entity!
 	deleteEntity(id: ID!): Boolean!
@@ -727,35 +701,6 @@ type PlatformRole {
 	createdAt: String!
 }
 
-type Profile {
-	id: ID!
-	tenantId: ID
-	objectKind: String!
-	kind: String!
-	key: String!
-	displayName: String!
-	description: String
-	status: String!
-	enforced: Boolean!
-	createdAt: String!
-	updatedAt: String
-}
-
-type ProfileList {
-	items: [Profile!]!
-	total: Int!
-}
-
-type ProfileVersion {
-	id: ID!
-	profileId: ID!
-	version: Int!
-	jsonSchema: JSON!
-	uiSchema: JSON!
-	status: String!
-	createdAt: String!
-}
-
 type QueryRoot {
 	health: String!
 	session(id: ID!): Session!
@@ -769,12 +714,9 @@ type QueryRoot {
 	"""
 	myTenantRoles(tenantId: ID!): [String!]!
 	myTenantInvitations(limit: Int, offset: Int, state: InvitationState): TenantInvitationList!
-	profiles(objectKind: String, kind: String, tenantId: ID, status: String, limit: Int, offset: Int): ProfileList!
-	profile(id: ID!): Profile!
-	profileVersions(profileId: ID!): [ProfileVersion!]!
 	ownedEntities(ownerId: ID!): [Entity!]!
 	entity(id: ID!): Entity!
-	entities(id: String, q: String, kind: EntityKind, externalId: String, profileId: ID, tenantId: ID, attributesContains: JSON, status: EntityStatus, deleted: DeletedFilter, order: EntityOrderField, dir: SortDir, limit: Int, offset: Int): EntityList!
+	entities(id: String, q: String, kind: EntityKind, externalId: String, tenantId: ID, attributesContains: JSON, status: EntityStatus, deleted: DeletedFilter, order: EntityOrderField, dir: SortDir, limit: Int, offset: Int): EntityList!
 	apiEndpoints(tenantId: ID, status: String, limit: Int, offset: Int): ApiEndpointList!
 	apiEndpoint(id: ID!): ApiEndpoint!
 	apiEndpointExecutions(endpointId: ID!, limit: Int, offset: Int): ApiEndpointExecutionList!
@@ -1015,21 +957,8 @@ input UpdateEntityInput {
 	"""
 	externalId: String
 	tenantId: ID
-	profileId: ID
-	profileVersionId: ID
 	status: EntityStatus
 	attributes: JSON
-}
-
-input UpdateProfileInput {
-	displayName: String
-	description: String
-	status: String
-	enforced: Boolean
-}
-
-input UpdateProfileVersionInput {
-	status: String
 }
 
 input UpdateTenantInput {

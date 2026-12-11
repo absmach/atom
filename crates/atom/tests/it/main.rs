@@ -6,7 +6,6 @@
 mod common;
 
 mod api_contract;
-mod m10_graphql_profiles;
 mod m11_graphql_primitives;
 mod m12_graphql_identity;
 mod m14_api_endpoints;
@@ -63,6 +62,5 @@ mod m65_platform_roles;
 mod m66_check_api;
 mod m67_entity_listing;
 mod m7_audit;
-mod m9_profiles;
 mod sqlite_operations;
 mod stateless_runtime;

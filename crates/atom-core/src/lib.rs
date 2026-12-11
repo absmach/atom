@@ -11,5 +11,4 @@ pub mod error;
 pub mod metrics;
 pub mod models;
 pub mod request_id;
-pub mod schema;
 pub mod shutdown;

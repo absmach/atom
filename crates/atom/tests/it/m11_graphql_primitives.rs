@@ -13,15 +13,12 @@ use atom::{
     auth::AuthContext,
     config::Config,
     graphql::build_schema,
-    identity::{profile_repo, repo, service},
+    identity::{repo, service},
     keys,
-    models::{
-        profile::{CreateProfile, CreateProfileVersion},
-        tenant::Tenant,
-    },
+    models::tenant::Tenant,
     state::AppState,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 use uuid::Uuid;
 
 async fn state(pool: Database) -> AppState {
@@ -81,47 +78,6 @@ async fn create_device(pool: &Database) -> Uuid {
     .await
     .expect("insert device");
     id
-}
-
-async fn seeded_client_profile(pool: &Database) -> Uuid {
-    crate::common::db::query_scalar("SELECT id FROM profiles WHERE object_kind = 'entity' AND kind = 'device' AND key = 'client' AND tenant_id IS NULL", r#"SELECT id FROM profiles WHERE object_kind = 'entity' AND kind = 'device' AND key = 'client' AND tenant_id IS NULL"#)
-    .fetch_one(pool)
-    .await
-    .expect("seeded client profile")
-}
-
-async fn profile_with_schema(pool: &Database, json_schema: Value) -> Uuid {
-    let suffix = Uuid::new_v4();
-    let profile = profile_repo::create_profile(
-        pool,
-        CreateProfile {
-            tenant_id: None,
-            object_kind: "entity".into(),
-            kind: "device".into(),
-            key: format!("graphql-primitive-device-{suffix}"),
-            display_name: "GraphQL Primitive Device".into(),
-            description: None,
-            status: None,
-            enforced: None,
-        },
-    )
-    .await
-    .expect("create profile");
-
-    profile_repo::create_profile_version(
-        pool,
-        profile.id,
-        CreateProfileVersion {
-            version: 1,
-            json_schema,
-            ui_schema: json!({}),
-            status: None,
-        },
-    )
-    .await
-    .expect("create profile version");
-
-    profile.id
 }
 
 async fn delete_tenant_row(pool: &Database, tenant_id: Uuid) {
@@ -743,42 +699,6 @@ async fn create_list_and_get_tenant() {
 
 #[tokio::test]
 #[ignore]
-async fn create_entity_with_profile_still_derives_kind() {
-    let pool = common::pool().await;
-    let profile_id = seeded_client_profile(&pool).await;
-    let schema = build_schema(state(pool).await);
-    let name = format!("graphql-client-{}", Uuid::new_v4());
-
-    let response = schema
-        .execute(authed(format!(
-            r#"
-            mutation {{
-              createEntity(input: {{
-                profileId: "{profile_id}",
-                name: "{name}",
-                attributes: {{ serial_no: "WM-001" }}
-              }}) {{
-                id
-                kind
-                profileId
-                profileVersionId
-                attributes
-              }}
-            }}
-            "#
-        )))
-        .await;
-
-    assert!(response.errors.is_empty(), "{:?}", response.errors);
-    let entity = &response.data.into_json().expect("json data")["createEntity"];
-    assert_eq!(entity["kind"], "device");
-    assert_eq!(entity["profileId"], profile_id.to_string());
-    assert!(entity["profileVersionId"].as_str().is_some());
-    // Callers keep no attributes now: an app declares fields instead.
-}
-
-#[tokio::test]
-#[ignore]
 async fn create_entity_with_kind_enum_still_works() {
     let pool = common::pool().await;
     let schema = build_schema(state(pool).await);
@@ -807,42 +727,4 @@ async fn create_entity_with_kind_enum_still_works() {
     let entity = &response.data.into_json().expect("json data")["createEntity"];
     assert_eq!(entity["kind"], "service");
     assert_eq!(entity["name"], name);
-}
-
-#[tokio::test]
-#[ignore]
-async fn create_entity_schema_validation_failure_still_errors() {
-    let pool = common::pool().await;
-    let profile_id = profile_with_schema(
-        &pool,
-        json!({
-            "type": "object",
-            "required": ["serial_no"],
-            "properties": {
-                "serial_no": { "type": "string" }
-            }
-        }),
-    )
-    .await;
-    let schema = build_schema(state(pool).await);
-    let name = format!("graphql-schema-fail-{}", Uuid::new_v4());
-
-    let response = schema
-        .execute(authed(format!(
-            r#"
-            mutation {{
-              createEntity(input: {{
-                profileId: "{profile_id}",
-                name: "{name}",
-                attributes: {{}}
-              }}) {{
-                id
-              }}
-            }}
-            "#
-        )))
-        .await;
-
-    assert!(!response.errors.is_empty());
-    assert!(response.errors[0].message.contains("schema validation"));
 }

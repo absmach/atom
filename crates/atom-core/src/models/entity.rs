@@ -46,8 +46,6 @@ pub struct Entity {
     /// [`crate::models::external_id`].
     pub external_id: Option<String>,
     pub tenant_id: Option<Uuid>,
-    pub profile_id: Option<Uuid>,
-    pub profile_version_id: Option<Uuid>,
     pub status: EntityStatus,
     pub attributes: Value,
     pub deleted_at: Option<DateTime<Utc>>,
@@ -68,8 +66,6 @@ pub struct Entity {
 pub struct CreateEntity {
     pub id: Option<Uuid>,
     pub kind: Option<EntityKind>,
-    pub profile_id: Option<Uuid>,
-    pub profile_version_id: Option<Uuid>,
     pub name: String,
     pub alias: Option<String>,
     pub external_id: Option<String>,
@@ -94,8 +90,6 @@ pub struct UpdateEntity {
     )]
     pub external_id: Option<Option<String>>,
     pub tenant_id: Option<Uuid>,
-    pub profile_id: Option<Uuid>,
-    pub profile_version_id: Option<Uuid>,
     pub status: Option<EntityStatus>,
     pub attributes: Option<Value>,
 }
@@ -108,7 +102,6 @@ pub struct ListEntities {
     /// Exact-match filter (case-sensitive, trimmed). Not part of the `q`
     /// substring search — an external identifier is looked up, not browsed.
     pub external_id: Option<String>,
-    pub profile_id: Option<Uuid>,
     pub tenant_id: Option<Uuid>,
     pub attributes_contains: Option<Value>,
     pub status: Option<EntityStatus>,

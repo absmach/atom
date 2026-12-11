@@ -5,8 +5,7 @@ pub(super) async fn fetch_entity<'e, E: sqlx::Executor<'e, Database = sqlx::Post
     id: Uuid,
 ) -> Result<Entity, AppError> {
     sqlx::query_as::<_, Entity>(
-        r#"SELECT id, kind, name, alias, external_id, tenant_id, profile_id, profile_version_id,
-                  status, attributes, deleted_at, deleted_by, created_at, updated_at, managed_by, revision
+        r#"SELECT id, kind, name, alias, external_id, tenant_id, status, attributes, deleted_at, deleted_by, created_at, updated_at, managed_by, revision
            FROM entities
            WHERE id = $1 AND deleted_at IS NULL"#,
     )
@@ -28,8 +27,7 @@ pub(super) async fn list_entities_by_ids(
     }
 
     sqlx::query_as::<_, Entity>(
-        r#"SELECT id, kind, name, alias, external_id, tenant_id, profile_id, profile_version_id,
-                  status, attributes, deleted_at, deleted_by, created_at, updated_at, managed_by, revision
+        r#"SELECT id, kind, name, alias, external_id, tenant_id, status, attributes, deleted_at, deleted_by, created_at, updated_at, managed_by, revision
            FROM entities
            WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
            ORDER BY array_position($1::uuid[], id)"#,
@@ -213,11 +211,9 @@ pub(super) async fn insert_entity(
 ) -> Result<Entity, AppError> {
     sqlx::query_as::<_, Entity>(
         r#"INSERT INTO entities
-           (id, kind, name, alias, external_id, tenant_id, profile_id, profile_version_id,
-            attributes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-           RETURNING id, kind, name, alias, external_id, tenant_id, profile_id,
-                     profile_version_id, status, attributes, deleted_at, deleted_by,
+           (id, kind, name, alias, external_id, tenant_id, attributes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING id, kind, name, alias, external_id, tenant_id, status, attributes, deleted_at, deleted_by,
                      created_at, updated_at, managed_by, revision"#,
     )
     .bind(entity.id)
@@ -226,8 +222,6 @@ pub(super) async fn insert_entity(
     .bind(entity.alias)
     .bind(entity.external_id)
     .bind(entity.tenant_id)
-    .bind(entity.profile_id)
-    .bind(entity.profile_version_id)
     .bind(entity.attributes)
     .fetch_one(&mut *conn)
     .await
@@ -277,7 +271,6 @@ pub(super) async fn list_entities(
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
     let kind = params.kind;
-    let profile_id = params.profile_id;
     let tenant_id = params.tenant_id;
     let status = params.status;
     let deleted = params.deleted.as_str();
@@ -288,28 +281,25 @@ pub(super) async fn list_entities(
     let order_by = entity_order_by(params.order, params.dir);
 
     let items_sql = format!(
-        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.profile_id,
-                  e.profile_version_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
+        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
                   e.created_at, e.updated_at, e.managed_by, e.revision
            FROM entities e
            WHERE ($1::text IS NULL OR e.kind = $1)
-             AND ($2::uuid IS NULL OR e.profile_id = $2)
-             AND ($3::uuid IS NULL OR e.tenant_id = $3)
-             AND ($4::text IS NULL OR e.status = $4)
-             AND ($5::text IS NULL OR e.name ILIKE $5 OR e.alias ILIKE $5 OR e.attributes::text ILIKE $5)
-             AND ($9::jsonb IS NULL OR e.attributes @> $9::jsonb)
-             AND ($8::text = 'all'
-                  OR ($8::text = 'live' AND e.deleted_at IS NULL)
-                  OR ($8::text = 'deleted' AND e.deleted_at IS NOT NULL))
-             AND ($10::text IS NULL OR e.external_id = $10)
-             AND ($11::text IS NULL OR e.id::text ILIKE $11)
-             AND ($12::uuid[] IS NULL OR e.id = ANY($12))
+             AND ($2::uuid IS NULL OR e.tenant_id = $2)
+             AND ($3::text IS NULL OR e.status = $3)
+             AND ($4::text IS NULL OR e.name ILIKE $4 OR e.alias ILIKE $4 OR e.attributes::text ILIKE $4)
+             AND ($8::jsonb IS NULL OR e.attributes @> $8::jsonb)
+             AND ($7::text = 'all'
+                  OR ($7::text = 'live' AND e.deleted_at IS NULL)
+                  OR ($7::text = 'deleted' AND e.deleted_at IS NOT NULL))
+             AND ($9::text IS NULL OR e.external_id = $9)
+             AND ($10::text IS NULL OR e.id::text ILIKE $10)
+             AND ($11::uuid[] IS NULL OR e.id = ANY($11))
            ORDER BY {order_by}
-           LIMIT $6 OFFSET $7"#,
+           LIMIT $5 OFFSET $6"#,
     );
     let items = sqlx::query_as::<_, Entity>(&items_sql)
         .bind(kind.clone())
-        .bind(profile_id)
         .bind(tenant_id)
         .bind(status.clone())
         .bind(q.clone())
@@ -328,20 +318,18 @@ pub(super) async fn list_entities(
         r#"SELECT COUNT(*)
            FROM entities e
            WHERE ($1::text IS NULL OR e.kind = $1)
-             AND ($2::uuid IS NULL OR e.profile_id = $2)
-             AND ($3::uuid IS NULL OR e.tenant_id = $3)
-             AND ($4::text IS NULL OR e.status = $4)
-             AND ($5::text IS NULL OR e.name ILIKE $5 OR e.alias ILIKE $5 OR e.attributes::text ILIKE $5)
-             AND ($7::jsonb IS NULL OR e.attributes @> $7::jsonb)
-             AND ($6::text = 'all'
-                  OR ($6::text = 'live' AND e.deleted_at IS NULL)
-                  OR ($6::text = 'deleted' AND e.deleted_at IS NOT NULL))
-             AND ($8::text IS NULL OR e.external_id = $8)
-             AND ($9::text IS NULL OR e.id::text ILIKE $9)
-             AND ($10::uuid[] IS NULL OR e.id = ANY($10))"#,
+             AND ($2::uuid IS NULL OR e.tenant_id = $2)
+             AND ($3::text IS NULL OR e.status = $3)
+             AND ($4::text IS NULL OR e.name ILIKE $4 OR e.alias ILIKE $4 OR e.attributes::text ILIKE $4)
+             AND ($6::jsonb IS NULL OR e.attributes @> $6::jsonb)
+             AND ($5::text = 'all'
+                  OR ($5::text = 'live' AND e.deleted_at IS NULL)
+                  OR ($5::text = 'deleted' AND e.deleted_at IS NOT NULL))
+             AND ($7::text IS NULL OR e.external_id = $7)
+             AND ($8::text IS NULL OR e.id::text ILIKE $8)
+             AND ($9::uuid[] IS NULL OR e.id = ANY($9))"#,
     )
     .bind(kind)
-    .bind(profile_id)
     .bind(tenant_id)
     .bind(status)
     .bind(q)
@@ -374,7 +362,7 @@ pub(super) async fn lock_entity_update(
     current_tenant_id: Option<Uuid>,
 ) -> Result<Option<LockedEntityUpdate>, AppError> {
     sqlx::query_as::<_, LockedEntityUpdate>(
-        r#"SELECT kind, name, profile_id, profile_version_id, attributes FROM entities
+        r#"SELECT kind, name, attributes FROM entities
            WHERE id = $1
              AND tenant_id IS NOT DISTINCT FROM $2
              AND deleted_at IS NULL
@@ -430,25 +418,20 @@ pub(super) async fn update_entity(
            SET name               = COALESCE($2, name),
                kind               = COALESCE($3, kind),
                tenant_id          = COALESCE($4, tenant_id),
-               profile_id         = COALESCE($5, profile_id),
-               profile_version_id = COALESCE($6, profile_version_id),
-               status             = COALESCE($7, status),
-               attributes         = COALESCE($8, attributes),
-               alias              = CASE WHEN $9 THEN $10 ELSE alias END,
-               external_id        = CASE WHEN $11 THEN $12 ELSE external_id END,
+               status             = COALESCE($5, status),
+               attributes         = COALESCE($6, attributes),
+               alias              = CASE WHEN $7 THEN $8 ELSE alias END,
+               external_id        = CASE WHEN $9 THEN $10 ELSE external_id END,
                revision = revision + 1,
                updated_at         = now()
            WHERE id = $1 AND deleted_at IS NULL
-           RETURNING id, kind, name, alias, external_id, tenant_id, profile_id,
-                     profile_version_id, status, attributes, deleted_at, deleted_by,
+           RETURNING id, kind, name, alias, external_id, tenant_id, status, attributes, deleted_at, deleted_by,
                      created_at, updated_at, managed_by, revision"#,
     )
     .bind(id)
     .bind(req.name)
     .bind(req.kind)
     .bind(req.tenant_id)
-    .bind(req.profile_id)
-    .bind(req.profile_version_id)
     .bind(req.status)
     .bind(attributes)
     .bind(alias_is_set)
@@ -477,56 +460,6 @@ pub(super) async fn lock_entity(
     )
     .bind(entity_id)
     .bind(tenant_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn lock_profile(
-    conn: &mut sqlx::PgConnection,
-    profile_id: Uuid,
-) -> Result<Option<(String, String, String)>, AppError> {
-    sqlx::query_as(
-        r#"SELECT object_kind, kind, status
-           FROM profiles
-           WHERE id = $1
-           FOR SHARE"#,
-    )
-    .bind(profile_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn lock_latest_profile_version(
-    conn: &mut sqlx::PgConnection,
-    profile_id: Uuid,
-) -> Result<Option<Uuid>, AppError> {
-    sqlx::query_scalar(
-        r#"SELECT id
-               FROM profile_versions
-               WHERE profile_id = $1 AND status = 'active'
-               ORDER BY version DESC
-               LIMIT 1
-               FOR SHARE"#,
-    )
-    .bind(profile_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn lock_profile_version(
-    conn: &mut sqlx::PgConnection,
-    profile_version_id: Uuid,
-) -> Result<Option<(Uuid, Value)>, AppError> {
-    sqlx::query_as(
-        r#"SELECT profile_id, json_schema
-           FROM profile_versions
-           WHERE id = $1
-           FOR SHARE"#,
-    )
-    .bind(profile_version_id)
     .fetch_optional(&mut *conn)
     .await
     .map_err(db_err)
@@ -784,8 +717,7 @@ pub(super) async fn list_group_members(
     group_id: Uuid,
 ) -> Result<Vec<Entity>, AppError> {
     sqlx::query_as::<_, Entity>(
-        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.profile_id,
-                  e.profile_version_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
+        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
                   e.created_at, e.updated_at, e.managed_by, e.revision
            FROM entities e
            JOIN principal_group_members gm ON gm.entity_id = e.id
@@ -819,8 +751,7 @@ pub(super) async fn list_owned(
     owner_id: Uuid,
 ) -> Result<Vec<Entity>, AppError> {
     sqlx::query_as::<_, Entity>(
-        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.profile_id,
-                  e.profile_version_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
+        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
                   e.created_at, e.updated_at, e.managed_by, e.revision
            FROM entities e
            JOIN ownerships o ON o.owned_id = e.id

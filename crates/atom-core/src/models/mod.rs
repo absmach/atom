@@ -5,7 +5,6 @@ pub mod entity;
 pub mod enums;
 pub mod external_id;
 pub mod group;
-pub mod profile;
 pub mod refresh_token;
 pub mod session;
 pub mod tenant;

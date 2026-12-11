@@ -17,7 +17,6 @@ use crate::{
     models::{
         entity::{CreateEntity, CreateOwnership, ListEntities, UpdateEntity},
         enums::AuditOutcome,
-        profile::{CreateProfile, CreateProfileVersion, ListProfiles},
         session::{
             EmailChangeConfirmRequest, EmailChangeRequest, LoginRequest, OAuthCallbackQuery,
             OAuthExchangeRequest, OAuthStartQuery, PasswordResetConfirmRequest,
@@ -28,7 +27,7 @@ use crate::{
     state::AppState,
 };
 
-use super::{profile_repo, repo, service};
+use super::{repo, service};
 
 async fn require_credential_management(
     state: &AppState,
@@ -507,71 +506,6 @@ pub async fn delete_entity(
 }
 
 // ─── Profiles ────────────────────────────────────────────────────────────────
-
-pub async fn create_profile(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Json(req): Json<CreateProfile>,
-) -> Result<impl IntoResponse, AppError> {
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(req.tenant_id),
-    )
-    .await?;
-    let profile = profile_repo::create_profile(state.pool(), req).await?;
-    Ok((StatusCode::CREATED, Json(profile)))
-}
-
-pub async fn list_profiles(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Query(params): Query<ListProfiles>,
-) -> Result<impl IntoResponse, AppError> {
-    require_list_access(state.pool(), &auth, params.tenant_id).await?;
-    let list = profile_repo::list_profiles(state.pool(), params).await?;
-    Ok(Json(list))
-}
-
-pub async fn get_profile(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let profile = profile_repo::get_profile(state.pool(), id).await?;
-    require_read_access(state.pool(), &auth, profile.tenant_id, id).await?;
-    Ok(Json(profile))
-}
-
-pub async fn create_profile_version(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(profile_id): Path<Uuid>,
-    Json(req): Json<CreateProfileVersion>,
-) -> Result<impl IntoResponse, AppError> {
-    let profile = profile_repo::get_profile(state.pool(), profile_id).await?;
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(profile.tenant_id),
-    )
-    .await?;
-    let version = profile_repo::create_profile_version(state.pool(), profile_id, req).await?;
-    Ok((StatusCode::CREATED, Json(version)))
-}
-
-pub async fn list_profile_versions(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(profile_id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let profile = profile_repo::get_profile(state.pool(), profile_id).await?;
-    require_read_access(state.pool(), &auth, profile.tenant_id, profile_id).await?;
-    let versions = profile_repo::list_profile_versions(state.pool(), profile_id).await?;
-    Ok(Json(serde_json::json!({"items": versions})))
-}
 
 // ─── Credentials ──────────────────────────────────────────────────────────────
 

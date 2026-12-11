@@ -10,8 +10,7 @@ pub use atom_api::{api_endpoints, graphql, grpc, health, mcp, routes};
 pub use atom_broker as broker_auth;
 pub use atom_callout as callout;
 pub use atom_core::{
-    broker_topic, build_info, config, crypto, db, error, metrics, models, request_id, schema,
-    shutdown,
+    broker_topic, build_info, config, crypto, db, error, metrics, models, request_id, shutdown,
 };
 pub use atom_domain::{admin, auth, authz, identity, managed_by, platform_roles, purge, tenants};
 pub use atom_files as files;

@@ -49,8 +49,6 @@ fn profile_fields_only(req: &UpdateEntity) -> bool {
         && req.alias.is_none()
         && req.external_id.is_none()
         && req.tenant_id.is_none()
-        && req.profile_id.is_none()
-        && req.profile_version_id.is_none()
         && req.status.is_none()
         && req.attributes.as_ref().is_none_or(profile_attributes_only)
 }
@@ -66,7 +64,7 @@ fn profile_fields_only(req: &UpdateEntity) -> bool {
 ///
 /// This is intentionally *not* available to API/access-token authentication:
 /// `session_id` must be present and scoped credentials are rejected. The
-/// administrative fields (`kind`, tenant/profile binding, status, external id,
+/// administrative fields (`kind`, tenant, status, external id,
 /// alias) can never use this path.
 pub(crate) async fn try_update(
     pool: &Database,
@@ -134,8 +132,6 @@ mod tests {
             alias: None,
             external_id: None,
             tenant_id: None,
-            profile_id: None,
-            profile_version_id: None,
             status: None,
             attributes,
         }

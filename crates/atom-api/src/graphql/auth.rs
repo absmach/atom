@@ -290,16 +290,6 @@ pub(crate) async fn require_any_capability(
 // Thin GraphQL adapters over the single core gate (map AppError → GraphQL error).
 // Keeping the logic in crate::auth avoids a divergent second copy.
 
-pub(crate) async fn require_list_access(
-    pool: &crate::db::Database,
-    auth: &AuthContext,
-    tenant_id: Option<Uuid>,
-) -> Result<()> {
-    crate::auth::require_list_access(pool, auth, tenant_id)
-        .await
-        .map_err(gql_error)
-}
-
 pub(crate) async fn require_read_access(
     pool: &crate::db::Database,
     auth: &AuthContext,

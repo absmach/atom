@@ -3,7 +3,6 @@ pub mod alias;
 pub mod handlers;
 pub(crate) mod oauth_apple;
 pub(crate) mod oauth_github;
-pub mod profile_repo;
 pub mod refresh_tokens;
 pub mod repo;
 pub mod self_profile;

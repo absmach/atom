@@ -79,7 +79,6 @@ impl EntityQuery {
         q: Option<String>,
         kind: Option<GqlEntityKind>,
         external_id: Option<String>,
-        profile_id: Option<ID>,
         tenant_id: Option<ID>,
         attributes_contains: Option<Value>,
         status: Option<GqlEntityStatus>,
@@ -92,7 +91,6 @@ impl EntityQuery {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_optional_id(tenant_id, "tenantId")?;
-        let profile_id = parse_optional_id(profile_id, "profileId")?;
         let parsed_kind = parse_optional_entity_kind(kind);
         let parsed_status = parse_optional_entity_status(status);
         let deleted = parse_deleted_filter(deleted);
@@ -116,7 +114,6 @@ impl EntityQuery {
                     q,
                     kind: parsed_kind,
                     external_id,
-                    profile_id,
                     tenant_id,
                     attributes_contains,
                     status: parsed_status,
@@ -143,7 +140,6 @@ impl EntityQuery {
                 q,
                 kind: parsed_kind,
                 external_id,
-                profile_id,
                 tenant_id,
                 attributes_contains,
                 status: parsed_status,
@@ -171,11 +167,6 @@ fn entity_update_fields(input: &UpdateEntityInput) -> Vec<&'static str> {
         (!matches!(input.external_id, async_graphql::MaybeUndefined::Undefined))
             .then_some("external_id"),
         input.tenant_id.is_some().then_some("tenant_id"),
-        input.profile_id.is_some().then_some("profile_id"),
-        input
-            .profile_version_id
-            .is_some()
-            .then_some("profile_version_id"),
         input.status.is_some().then_some("status"),
         input.attributes.is_some().then_some("attributes"),
     ]
@@ -202,8 +193,6 @@ impl EntityMutation {
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_optional_id(input.tenant_id, "tenantId")?;
         let id = parse_optional_id(input.id, "id")?;
-        let profile_id = parse_optional_id(input.profile_id, "profileId")?;
-        let profile_version_id = parse_optional_id(input.profile_version_id, "profileVersionId")?;
         let kind = parse_optional_entity_kind(input.kind);
         let meta = audit::AuditMeta {
             actor_entity_id: Some(auth.entity_id),
@@ -236,8 +225,6 @@ impl EntityMutation {
                 entity_model::CreateEntity {
                     id,
                     kind,
-                    profile_id,
-                    profile_version_id,
                     name: input.name,
                     alias: input.alias,
                     external_id: input.external_id,
@@ -274,8 +261,6 @@ impl EntityMutation {
         let id = parse_id(id, "id")?;
         let updated_fields = entity_update_fields(&input);
         let tenant_id = parse_optional_id(input.tenant_id, "tenantId")?;
-        let profile_id = parse_optional_id(input.profile_id, "profileId")?;
-        let profile_version_id = parse_optional_id(input.profile_version_id, "profileVersionId")?;
         let meta = audit::AuditMeta {
             actor_entity_id: Some(auth.entity_id),
             tenant_id: None,
@@ -290,8 +275,6 @@ impl EntityMutation {
             alias: input.alias.into(),
             external_id: input.external_id.into(),
             tenant_id,
-            profile_id,
-            profile_version_id,
             status: input.status.map(Into::into),
             attributes: input.attributes,
         };
@@ -551,8 +534,6 @@ async fn change_entity_status(ctx: &Context<'_>, id: ID, status: EntityStatus) -
                         alias: None,
                         external_id: None,
                         tenant_id: None,
-                        profile_id: None,
-                        profile_version_id: None,
                         status: Some(status),
                         attributes: None,
                     },

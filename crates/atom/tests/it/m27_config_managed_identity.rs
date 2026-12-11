@@ -93,8 +93,6 @@ async fn bootstrap_entity_is_stamped_and_rejects_api_mutations() {
             alias: None,
             external_id: None,
             tenant_id: None,
-            profile_id: None,
-            profile_version_id: None,
             status: None,
             attributes: None,
         },

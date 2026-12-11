@@ -14,7 +14,6 @@ use crate::{
         group::{CreateGroup, Group, GroupList, ListGroups, UpdateGroup},
         session::Session,
     },
-    schema,
 };
 
 // ─── Entities ────────────────────────────────────────────────────────────────
@@ -65,14 +64,9 @@ pub async fn create_entity_with_audit(
 ) -> Result<Entity, AppError> {
     let id = req.id.unwrap_or_else(Uuid::new_v4);
     let attrs = normalize_attributes(req.attributes);
-    let (kind, profile_id, profile_version_id) = resolve_entity_profile(
-        pool,
-        req.kind,
-        req.profile_id,
-        req.profile_version_id,
-        &attrs,
-    )
-    .await?;
+    let kind = req
+        .kind
+        .ok_or_else(|| AppError::bad_request("kind is required"))?;
     let is_human = kind == EntityKind::Human;
     let alias = crate::models::alias::validate_alias_opt(req.alias)?;
     let external_id = crate::models::external_id::validate_external_id_opt(req.external_id)?;
@@ -88,8 +82,6 @@ pub async fn create_entity_with_audit(
             alias,
             external_id,
             tenant_id: req.tenant_id,
-            profile_id,
-            profile_version_id,
             attributes: attrs.clone(),
         },
     )
@@ -304,8 +296,6 @@ enum EntityAttributeUpdateMode {
 struct LockedEntityUpdate {
     kind: EntityKind,
     name: String,
-    profile_id: Option<Uuid>,
-    profile_version_id: Option<Uuid>,
     attributes: Value,
 }
 
@@ -372,8 +362,6 @@ async fn update_entity_with_audit_inner(
     let LockedEntityUpdate {
         kind: current_kind,
         name: current_name,
-        profile_id: current_profile_id,
-        profile_version_id: current_profile_version_id,
         attributes: current_attributes,
     } = locked;
     crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "entities", id).await?;
@@ -407,38 +395,6 @@ async fn update_entity_with_audit_inner(
             .map(|attributes| merge_profile_attributes(&current_attributes, attributes))
             .transpose()?,
     };
-    if req.kind.is_some()
-        || req.profile_id.is_some()
-        || req.profile_version_id.is_some()
-        || attributes.is_some()
-    {
-        let profile_changed = req
-            .profile_id
-            .is_some_and(|profile_id| Some(profile_id) != current_profile_id);
-        let proposed_profile_version_id = if profile_changed {
-            req.profile_version_id
-        } else {
-            req.profile_version_id.or(current_profile_version_id)
-        };
-        let validated_profile_version_id = validate_proposed_entity_profile_in_tx(
-            &mut tx,
-            ProposedEntityProfile {
-                kind: req.kind.as_ref().unwrap_or(&current_kind),
-                profile_id: req.profile_id.or(current_profile_id),
-                profile_version_id: proposed_profile_version_id,
-                attributes: attributes.as_ref().unwrap_or(&current_attributes),
-                profile_changed,
-            },
-        )
-        .await?;
-        // `profileId` without `profileVersionId` follows create semantics:
-        // bind the active/latest version of the new profile. Persist the
-        // normalized id, rather than validating one version and leaving the
-        // previous profile's id in the row.
-        if profile_changed && req.profile_version_id.is_none() {
-            req.profile_version_id = validated_profile_version_id;
-        }
-    }
     let sync_email = req.kind.as_ref().is_some_and(|kind| kind != &current_kind)
         || req
             .attributes
@@ -513,145 +469,6 @@ pub async fn update_entity(
     .await
 }
 
-async fn resolve_entity_profile(
-    pool: &Database,
-    requested_kind: Option<EntityKind>,
-    profile_id: Option<Uuid>,
-    requested_profile_version_id: Option<Uuid>,
-    attributes: &Value,
-) -> Result<(EntityKind, Option<Uuid>, Option<Uuid>), AppError> {
-    let Some(profile_id) = profile_id else {
-        if requested_profile_version_id.is_some() {
-            return Err(AppError::bad_request(
-                "profile_version_id requires profile_id",
-            ));
-        }
-        let kind = requested_kind
-            .ok_or_else(|| AppError::bad_request("kind is required without profile_id"))?;
-        return Ok((kind, None, None));
-    };
-
-    let profile = super::profile_repo::get_profile(pool, profile_id).await?;
-    if profile.object_kind != "entity" {
-        return Err(AppError::bad_request(format!(
-            "profile {profile_id} is for object_kind '{}', not 'entity'",
-            profile.object_kind
-        )));
-    }
-    if profile.status != "active" {
-        return Err(AppError::bad_request(format!(
-            "profile {profile_id} is not active"
-        )));
-    }
-
-    let kind = entity_kind_from_profile(&profile.kind)?;
-    if let Some(requested_kind) = requested_kind {
-        if requested_kind != kind {
-            return Err(AppError::bad_request(format!(
-                "profile kind '{}' conflicts with requested entity kind '{}'",
-                profile.kind,
-                entity_kind_as_str(&requested_kind)
-            )));
-        }
-    }
-
-    let version = match requested_profile_version_id {
-        Some(version_id) => {
-            let version = super::profile_repo::get_profile_version(pool, version_id).await?;
-            if version.profile_id != profile_id {
-                return Err(AppError::bad_request(format!(
-                    "profile_version_id {version_id} does not belong to profile_id {profile_id}"
-                )));
-            }
-            version
-        }
-        None => super::profile_repo::get_active_profile_version(pool, profile_id)
-            .await?
-            .ok_or_else(|| {
-                AppError::bad_request(format!("profile {profile_id} has no active version"))
-            })?,
-    };
-
-    schema::validate_json_schema(&version.json_schema, attributes)?;
-    Ok((kind, Some(profile_id), Some(version.id)))
-}
-
-struct ProposedEntityProfile<'a> {
-    kind: &'a EntityKind,
-    profile_id: Option<Uuid>,
-    profile_version_id: Option<Uuid>,
-    attributes: &'a Value,
-    profile_changed: bool,
-}
-
-/// Validate the state the UPDATE will actually persist, after the entity row
-/// is locked and on the same transaction. In particular, a request that
-/// changes a profile and attributes together must be checked against the new
-/// profile version, not the entity's pre-update version. The share locks keep
-/// that profile metadata stable until the entity write commits.
-async fn validate_proposed_entity_profile_in_tx(
-    tx: &mut DbTransaction<'_>,
-    proposed: ProposedEntityProfile<'_>,
-) -> Result<Option<Uuid>, AppError> {
-    let Some(profile_id) = proposed.profile_id else {
-        if proposed.profile_version_id.is_some() {
-            return Err(AppError::bad_request(
-                "profile_version_id requires profile_id",
-            ));
-        }
-        return Ok(None);
-    };
-
-    let profile: Option<(String, String, String)> = storage::lock_profile(tx, profile_id).await?;
-    let Some((object_kind, profile_kind, profile_status)) = profile else {
-        return Err(AppError::not_found(format!(
-            "profile {profile_id} not found"
-        )));
-    };
-    if object_kind != "entity" {
-        return Err(AppError::bad_request(format!(
-            "profile {profile_id} is for object_kind '{object_kind}', not 'entity'"
-        )));
-    }
-    if proposed.profile_changed && profile_status != "active" {
-        return Err(AppError::bad_request(format!(
-            "profile {profile_id} is not active"
-        )));
-    }
-    let expected_kind = entity_kind_from_profile(&profile_kind)?;
-    if proposed.kind != &expected_kind {
-        return Err(AppError::bad_request(format!(
-            "profile kind '{}' conflicts with requested entity kind '{}'",
-            profile_kind,
-            entity_kind_as_str(proposed.kind)
-        )));
-    }
-
-    let profile_version_id = match proposed.profile_version_id {
-        Some(profile_version_id) => profile_version_id,
-        None if proposed.profile_changed => storage::lock_latest_profile_version(tx, profile_id)
-            .await?
-            .ok_or_else(|| {
-                AppError::bad_request(format!("profile {profile_id} has no active version"))
-            })?,
-        None => return Ok(None),
-    };
-    let version: Option<(Uuid, Value)> =
-        storage::lock_profile_version(tx, profile_version_id).await?;
-    let Some((version_profile_id, json_schema)) = version else {
-        return Err(AppError::not_found(format!(
-            "profile version {profile_version_id} not found"
-        )));
-    };
-    if version_profile_id != profile_id {
-        return Err(AppError::bad_request(format!(
-            "profile_version_id {profile_version_id} does not belong to profile_id {profile_id}"
-        )));
-    }
-    schema::validate_json_schema(&json_schema, proposed.attributes)?;
-    Ok(Some(profile_version_id))
-}
-
 fn normalize_attributes(attributes: Value) -> Value {
     if attributes == Value::Null {
         serde_json::json!({})
@@ -724,20 +541,6 @@ fn normalized_email_attr(attributes: &Value) -> Option<String> {
         return None;
     }
     Some(email)
-}
-
-fn entity_kind_from_profile(kind: &str) -> Result<EntityKind, AppError> {
-    match kind {
-        "human" => Ok(EntityKind::Human),
-        "device" => Ok(EntityKind::Device),
-        "service" => Ok(EntityKind::Service),
-        "workload" => Ok(EntityKind::Workload),
-        "application" => Ok(EntityKind::Application),
-        "agent" => Ok(EntityKind::Agent),
-        other => Err(AppError::bad_request(format!(
-            "profile kind '{other}' is not a valid entity kind"
-        ))),
-    }
 }
 
 fn entity_kind_as_str(kind: &EntityKind) -> &'static str {

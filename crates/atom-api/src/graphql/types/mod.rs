@@ -12,8 +12,8 @@ use crate::{
             EntityOrderField, EntityStatus, InvitationState, SortDir, TenantOrderField,
             TenantStatus,
         },
-        profile as profile_model, refresh_token as refresh_token_model, session as session_model,
-        tenant as tenant_model, token as token_model,
+        refresh_token as refresh_token_model, session as session_model, tenant as tenant_model,
+        token as token_model,
     },
 };
 
@@ -120,88 +120,6 @@ pub enum GqlAuditOutcome {
     Error,
 }
 
-pub struct Profile(pub profile_model::Profile);
-
-#[Object]
-impl Profile {
-    async fn id(&self) -> ID {
-        id(self.0.id)
-    }
-
-    async fn tenant_id(&self) -> Option<ID> {
-        self.0.tenant_id.map(id)
-    }
-
-    async fn object_kind(&self) -> &str {
-        &self.0.object_kind
-    }
-
-    async fn kind(&self) -> &str {
-        &self.0.kind
-    }
-
-    async fn key(&self) -> &str {
-        &self.0.key
-    }
-
-    async fn display_name(&self) -> &str {
-        &self.0.display_name
-    }
-
-    async fn description(&self) -> Option<&str> {
-        self.0.description.as_deref()
-    }
-
-    async fn status(&self) -> &str {
-        &self.0.status
-    }
-
-    async fn enforced(&self) -> bool {
-        self.0.enforced
-    }
-
-    async fn created_at(&self) -> String {
-        timestamp(self.0.created_at)
-    }
-
-    async fn updated_at(&self) -> Option<String> {
-        self.0.updated_at.map(timestamp)
-    }
-}
-
-pub struct ProfileVersion(pub profile_model::ProfileVersion);
-
-#[Object]
-impl ProfileVersion {
-    async fn id(&self) -> ID {
-        id(self.0.id)
-    }
-
-    async fn profile_id(&self) -> ID {
-        id(self.0.profile_id)
-    }
-
-    async fn version(&self) -> i32 {
-        self.0.version
-    }
-
-    async fn json_schema(&self) -> &Value {
-        &self.0.json_schema
-    }
-
-    async fn ui_schema(&self) -> &Value {
-        &self.0.ui_schema
-    }
-
-    async fn status(&self) -> &str {
-        &self.0.status
-    }
-
-    async fn created_at(&self) -> String {
-        timestamp(self.0.created_at)
-    }
-}
-
 pub struct Entity(pub entity_model::Entity);
 
 #[Object]
@@ -215,14 +133,6 @@ impl Entity {
 
     async fn kind(&self) -> GqlEntityKind {
         GqlEntityKind::from(&self.0.kind)
-    }
-
-    async fn profile_id(&self) -> Option<ID> {
-        self.0.profile_id.map(id)
-    }
-
-    async fn profile_version_id(&self) -> Option<ID> {
-        self.0.profile_version_id.map(id)
     }
 
     async fn name(&self) -> &str {
@@ -953,47 +863,8 @@ pub struct SignupInput {
 }
 
 #[derive(InputObject)]
-pub struct CreateProfileInput {
-    pub tenant_id: Option<ID>,
-    pub object_kind: String,
-    pub kind: String,
-    pub key: String,
-    pub display_name: String,
-    pub description: Option<String>,
-    pub status: Option<String>,
-    pub enforced: Option<bool>,
-}
-
-#[derive(InputObject)]
-pub struct CreateProfileVersionInput {
-    pub version: i32,
-    pub json_schema: Option<Value>,
-    pub ui_schema: Option<Value>,
-    pub status: Option<String>,
-}
-
-#[derive(InputObject)]
-pub struct UpdateProfileInput {
-    pub display_name: Option<String>,
-    pub description: Option<String>,
-    pub status: Option<String>,
-    pub enforced: Option<bool>,
-}
-
-// Status only — jsonSchema/uiSchema stay immutable once a version is created,
-// since a bound entity's writes validate against exactly the schema its
-// version had at bind time. Retargeting that schema out from under it would
-// silently change what already-bound entities are allowed to write.
-#[derive(InputObject)]
-pub struct UpdateProfileVersionInput {
-    pub status: Option<String>,
-}
-
-#[derive(InputObject)]
 pub struct CreateEntityInput {
     pub id: Option<ID>,
-    pub profile_id: Option<ID>,
-    pub profile_version_id: Option<ID>,
     pub kind: Option<GqlEntityKind>,
     pub name: String,
     pub alias: Option<String>,
@@ -1013,8 +884,6 @@ pub struct UpdateEntityInput {
     /// Omit to leave unchanged, or pass `null` to clear.
     pub external_id: MaybeUndefined<String>,
     pub tenant_id: Option<ID>,
-    pub profile_id: Option<ID>,
-    pub profile_version_id: Option<ID>,
     pub status: Option<GqlEntityStatus>,
     pub attributes: Option<Value>,
 }
@@ -1138,23 +1007,6 @@ pub struct AuthzCheckInput {
     /// The request attributes the app declares on the action, as an object
     /// of strings.
     pub context: Option<Value>,
-}
-
-#[derive(Default)]
-pub struct ProfileList {
-    pub items: Vec<Profile>,
-    pub total: i64,
-}
-
-#[Object]
-impl ProfileList {
-    async fn items(&self) -> &[Profile] {
-        &self.items
-    }
-
-    async fn total(&self) -> i64 {
-        self.total
-    }
 }
 
 #[derive(Default)]
@@ -1311,18 +1163,6 @@ impl AccessTokenList {
 
     async fn total(&self) -> i64 {
         self.total
-    }
-}
-
-impl From<profile_model::Profile> for Profile {
-    fn from(profile: profile_model::Profile) -> Self {
-        Profile(profile)
-    }
-}
-
-impl From<profile_model::ProfileVersion> for ProfileVersion {
-    fn from(version: profile_model::ProfileVersion) -> Self {
-        ProfileVersion(version)
     }
 }
 

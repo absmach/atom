@@ -138,8 +138,6 @@ pub(super) struct NewEntity {
     pub alias: Option<String>,
     pub external_id: Option<String>,
     pub tenant_id: Option<Uuid>,
-    pub profile_id: Option<Uuid>,
-    pub profile_version_id: Option<Uuid>,
     pub attributes: Value,
 }
 
@@ -229,40 +227,6 @@ pub(super) async fn lock_entity(
     match conn {
         DbTransaction::Postgres(conn) => postgres::lock_entity(conn, entity_id, tenant_id).await,
         DbTransaction::Sqlite(conn) => sqlite::lock_entity(conn, entity_id, tenant_id).await,
-    }
-}
-
-pub(super) async fn lock_profile(
-    conn: &mut DbTransaction<'_>,
-    profile_id: Uuid,
-) -> Result<Option<(String, String, String)>, AppError> {
-    match conn {
-        DbTransaction::Postgres(conn) => postgres::lock_profile(conn, profile_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_profile(conn, profile_id).await,
-    }
-}
-
-pub(super) async fn lock_latest_profile_version(
-    conn: &mut DbTransaction<'_>,
-    profile_id: Uuid,
-) -> Result<Option<Uuid>, AppError> {
-    match conn {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_latest_profile_version(conn, profile_id).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::lock_latest_profile_version(conn, profile_id).await,
-    }
-}
-
-pub(super) async fn lock_profile_version(
-    conn: &mut DbTransaction<'_>,
-    profile_version_id: Uuid,
-) -> Result<Option<(Uuid, Value)>, AppError> {
-    match conn {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_profile_version(conn, profile_version_id).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::lock_profile_version(conn, profile_version_id).await,
     }
 }
 

@@ -5,7 +5,7 @@
 // Paths such as `crate::config` and `crate::state` read as they did when these
 // modules lived in the `atom` crate.
 use atom_callout as callout;
-use atom_core::{config, crypto, db, error, metrics, models, schema};
+use atom_core::{config, crypto, db, error, metrics, models};
 use atom_platform::{audit, cache, keys, mail, state};
 
 pub mod admin;

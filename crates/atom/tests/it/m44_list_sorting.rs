@@ -69,7 +69,6 @@ async fn direct_lists_apply_order_before_pagination() {
             q: Some(prefix.clone()),
             kind: None,
             external_id: None,
-            profile_id: None,
             tenant_id: Some(tenant_id),
             attributes_contains: None,
             status: None,

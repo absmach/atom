@@ -12,7 +12,6 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 hex = { workspace = true }
 ipnet = { workspace = true }
-jsonschema = { workspace = true }
 libsqlite3-sys = { workspace = true }
 md-5 = { workspace = true }
 metrics = { workspace = true, optional = true }

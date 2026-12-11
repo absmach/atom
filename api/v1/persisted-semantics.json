@@ -39,11 +39,6 @@
     "apiMutationRejectedMarkers": ["config"]
   },
   "persistedStrings": {
-    "profileObjectKind": ["entity", "resource", "group", "tenant", "credential"],
-    "profileEntityKind": ["human", "device", "service", "workload", "application"],
-    "profileNonEntityKindConstraint": "non_null_text",
-    "profileStatus": ["active", "deprecated", "disabled"],
-    "profileVersionStatus": ["draft", "active", "deprecated", "disabled"],
     "tenantMembershipStatus": ["active", "invited", "suspended", "left"],
     "groupType": ["principal"],
     "signingKeyAlgorithm": ["ES256"],

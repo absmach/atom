@@ -434,7 +434,7 @@ const TOOLS: &[Tool] = &[
         input_schema: id_input_schema,
         access: Access::Read,
         query: "query McpGetEntity($id: ID!) { entity(id: $id) { id kind name alias \
-                externalId tenantId profileId status attributes \
+                externalId tenantId status attributes \
                 createdAt updatedAt managedBy } }",
         field: "entity",
         wrap_input: false,

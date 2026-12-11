@@ -84,8 +84,6 @@ async fn make_device(pool: &Database, tenant_id: Uuid) -> (Uuid, String, String,
         CreateEntity {
             id: None,
             kind: Some(EntityKind::Device),
-            profile_id: None,
-            profile_version_id: None,
             name: name.clone(),
             alias: Some(alias.clone()),
             external_id: None,
@@ -115,8 +113,6 @@ async fn make_service(pool: &Database) -> Uuid {
         CreateEntity {
             id: None,
             kind: Some(EntityKind::Service),
-            profile_id: None,
-            profile_version_id: None,
             name: slug("svc"),
             alias: None,
             external_id: None,

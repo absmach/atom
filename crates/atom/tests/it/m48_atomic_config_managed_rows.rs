@@ -285,8 +285,6 @@ async fn row_updates_recheck_config_ownership_inside_the_write_transaction() {
                 alias: None,
                 external_id: None,
                 tenant_id: None,
-                profile_id: None,
-                profile_version_id: None,
                 status: None,
                 attributes: None,
             },

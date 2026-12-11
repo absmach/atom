@@ -601,7 +601,6 @@ dependencies = [
  "chrono",
  "hex",
  "ipnet",
- "jsonschema",
  "libsqlite3-sys",
  "md-5",
  "metrics",

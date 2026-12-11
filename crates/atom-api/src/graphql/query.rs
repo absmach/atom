@@ -4,7 +4,6 @@ use async_graphql::MergedObject;
 pub struct QueryRoot(
     super::auth::AuthQuery,
     super::tenants::TenantQuery,
-    super::profiles::ProfileQuery,
     super::entities::EntityQuery,
     super::api_endpoints::ApiEndpointQuery,
     super::credentials::CredentialQuery,

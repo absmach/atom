@@ -223,23 +223,6 @@ fn database_string_domains_match_the_v1_contract() {
 
     let persisted = &contract["persistedStrings"];
     assert_eq!(
-        contract_strings(&persisted["profileObjectKind"]),
-        ["entity", "resource", "group", "tenant", "credential"]
-    );
-    assert_eq!(
-        contract_strings(&persisted["profileEntityKind"]),
-        ["human", "device", "service", "workload", "application"]
-    );
-    assert_eq!(persisted["profileNonEntityKindConstraint"], "non_null_text");
-    assert_eq!(
-        contract_strings(&persisted["profileStatus"]),
-        ["active", "deprecated", "disabled"]
-    );
-    assert_eq!(
-        contract_strings(&persisted["profileVersionStatus"]),
-        ["draft", "active", "deprecated", "disabled"]
-    );
-    assert_eq!(
         contract_strings(&persisted["tenantMembershipStatus"]),
         ["active", "invited", "suspended", "left"]
     );
@@ -263,10 +246,6 @@ fn database_string_domains_match_the_v1_contract() {
     ));
     for exact_constraint in [
         "CHECK (status IN ('active', 'inactive', 'frozen', 'deleted'))",
-        "CHECK (object_kind IN ('entity', 'resource', 'group', 'tenant', 'credential'))",
-        "OR kind IN ('human', 'device', 'service', 'workload', 'application')",
-        "CHECK (status IN ('active', 'deprecated', 'disabled'))",
-        "CHECK (status IN ('draft', 'active', 'deprecated', 'disabled'))",
         "CHECK (kind IN ('human', 'device', 'service', 'workload', 'application'))",
         "CHECK (status IN ('active', 'inactive', 'suspended'))",
         "CHECK (kind IN ('password', 'access_token', 'certificate', 'shared_key'))",
@@ -291,10 +270,6 @@ fn database_string_domains_match_the_v1_contract() {
             .contains("'principal'::text AS group_type")
     );
 
-    let profile_resolver = include_str!("../../atom-api/src/graphql/profiles.rs");
-    assert!(profile_resolver.contains("Some(\"active\" | \"deprecated\" | \"disabled\") | None"));
-    assert!(profile_resolver
-        .contains("Some(\"draft\" | \"active\" | \"deprecated\" | \"disabled\") | None"));
     assert!(include_str!("../../../migrations/001_initial.sql")
         .contains("status IN ('active', 'revoked')"));
     assert!(include_str!("../../../migrations/001_initial.sql")

@@ -4,7 +4,6 @@ use async_graphql::MergedObject;
 pub struct MutationRoot(
     super::auth::AuthMutation,
     super::tenants::TenantMutation,
-    super::profiles::ProfileMutation,
     super::entities::EntityMutation,
     super::api_endpoints::ApiEndpointMutation,
     super::credentials::CredentialMutation,
