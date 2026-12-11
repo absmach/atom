@@ -178,21 +178,6 @@ pub(super) async fn remove_member(
     }
 }
 
-pub(super) async fn remove_member_assignments(
-    tx: &mut DbTransaction<'_>,
-    tenant_id: Uuid,
-    entity_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::remove_member_assignments(conn, tenant_id, entity_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::remove_member_assignments(conn, tenant_id, entity_id).await
-        }
-    }
-}
-
 pub(super) async fn remove_member_groups(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
@@ -205,19 +190,6 @@ pub(super) async fn remove_member_groups(
         DbTransaction::Sqlite(conn) => {
             sqlite::remove_member_groups(conn, tenant_id, entity_id).await
         }
-    }
-}
-
-pub(super) async fn member_assignments(
-    tx: &mut DbTransaction<'_>,
-    tenant_id: Uuid,
-    entity_id: Uuid,
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::member_assignments(conn, tenant_id, entity_id).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::member_assignments(conn, tenant_id, entity_id).await,
     }
 }
 
@@ -454,16 +426,6 @@ pub(super) async fn purge_rate_windows(
     match tx {
         DbTransaction::Postgres(conn) => postgres::purge_rate_windows(conn, tenant_ids).await,
         DbTransaction::Sqlite(conn) => sqlite::purge_rate_windows(conn, tenant_ids).await,
-    }
-}
-
-pub(super) async fn purge_object_ids(
-    tx: &mut DbTransaction<'_>,
-    tenant_ids: &[Uuid],
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::purge_object_ids(conn, tenant_ids).await,
-        DbTransaction::Sqlite(conn) => sqlite::purge_object_ids(conn, tenant_ids).await,
     }
 }
 

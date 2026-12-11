@@ -21,9 +21,9 @@ use crate::{
 };
 
 /// Simple object tables purged generically (one batch each). Entities (their
-/// credentials must be captured first), roles (scoped block GC), and tenants
-/// (cascade across every table) are handled specially in [`purge_expired`].
-const PURGE_TABLES: &[&str] = &["object_groups", "principal_groups", "resources"];
+/// enrollment windows go first) and tenants (cascade across every table) are
+/// handled specially in [`purge_expired`].
+const PURGE_TABLES: &[&str] = &["principal_groups"];
 
 #[derive(Debug, Clone)]
 pub struct PurgeSummary {
@@ -152,14 +152,7 @@ pub fn spawn_refresh_token_cleanup_with_shutdown(
 /// Physically delete one bounded batch of tombstoned rows per table.
 ///
 /// A transaction-scoped advisory lock ensures only one application replica
-/// performs cleanup at a time. Permission-block GC is limited to blocks linked
-/// to roles physically removed by this transaction; standalone blocks are
-/// first-class objects and must not be treated as garbage. Every object UUID
-/// removed by the run (including cascaded entity credentials and tenant
-/// children) is fed through the canonical
-/// [`crate::authz::repo::purge_authz_references_for_ids`] so no bare-UUID authz
-/// reference (`permission_blocks.object_id`, `*_id` subject grants) is left
-/// dangling — the same cleanup the explicit purge mutations use.
+/// performs cleanup at a time.
 pub async fn purge_expired(pool: &Database, cfg: PurgeConfig) -> Result<PurgeSummary, AppError> {
     let cutoff = Utc::now() - Duration::days(cfg.retention_days);
     let mut tx = pool.begin().await?;
@@ -173,40 +166,23 @@ pub async fn purge_expired(pool: &Database, cfg: PurgeConfig) -> Result<PurgeSum
     }
 
     let mut deleted_rows = 0_i64;
-    // Every object UUID physically removed by this run, so a single canonical
-    // pass can drop the bare-UUID authz references (permission_blocks.object_id,
-    // direct_policies/role_assignments.subject_id) that no foreign key cleans up.
-    let mut doomed_ids: Vec<Uuid> = Vec::new();
-
     for table in PURGE_TABLES {
         let ids = storage::select_doomed(&mut tx, table, cutoff, cfg.batch_size).await?;
         deleted_rows += storage::delete_by_ids(&mut tx, table, &ids).await?;
-        doomed_ids.extend(ids);
     }
 
-    // Entities: capture cascaded credential ids before the delete removes them.
     let entity_ids = storage::select_doomed(&mut tx, "entities", cutoff, cfg.batch_size).await?;
     if !entity_ids.is_empty() {
-        let credential_ids = storage::prepare_entity_purge(&mut tx, &entity_ids).await?;
+        storage::prepare_entity_purge(&mut tx, &entity_ids).await?;
         deleted_rows += storage::delete_by_ids(&mut tx, "entities", &entity_ids).await?;
-        doomed_ids.extend(entity_ids);
-        doomed_ids.extend(credential_ids);
     }
 
-    let role_ids = storage::purge_roles(&mut tx, cutoff, cfg.batch_size).await?;
-    deleted_rows += i64::try_from(role_ids.len()).unwrap_or(i64::MAX);
-    doomed_ids.extend(role_ids);
-
-    // Tenants: gather the tenant + all cascaded children before the cascade.
+    // Tenants: their PKI first, then the cascade across every table.
     let tenant_ids = storage::select_doomed(&mut tx, "tenants", cutoff, cfg.batch_size).await?;
     if !tenant_ids.is_empty() {
-        let child_ids = crate::tenants::repo::tenant_purge_object_ids(&mut tx, &tenant_ids).await?;
         crate::tenants::repo::purge_tenant_pki_in_tx(&mut tx, &tenant_ids).await?;
         deleted_rows += storage::delete_by_ids(&mut tx, "tenants", &tenant_ids).await?;
-        doomed_ids.extend(child_ids); // already includes the tenant ids themselves
     }
-
-    crate::authz::repo::purge_authz_references_for_ids(&mut tx, &doomed_ids).await?;
 
     tx.commit().await?;
 

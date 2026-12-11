@@ -3,8 +3,8 @@ use async_graphql::{Context, Object, Result, ID};
 use uuid::Uuid;
 
 use crate::{
+    admin as admin_repo,
     auth::AuthContext,
-    authz::repo as authz_repo,
     error::AppError,
     models::access::{AuditQuery, ExpiringCredentialsQuery},
     state::AppState,
@@ -57,7 +57,7 @@ impl AdminQuery {
         let allowed_tenant_ids = audit_tenant_filter(state.pool(), &auth, tenant_id)
             .await
             .map_err(gql_error)?;
-        let logs = authz_repo::audit_logs(state.pool(), params, allowed_tenant_ids)
+        let logs = admin_repo::audit_logs(state.pool(), params, allowed_tenant_ids)
             .await
             .map_err(gql_error)?;
         Ok(AuditLogList {
@@ -81,7 +81,7 @@ impl AdminQuery {
             limit: 50,
             offset: 0,
         };
-        let logs = authz_repo::audit_logs(
+        let logs = admin_repo::audit_logs(
             state.pool(),
             params,
             audit_tenant_filter(state.pool(), &auth, None)
@@ -114,7 +114,7 @@ impl AdminQuery {
         )
         .await
         .map_err(gql_error)?;
-        let credentials = authz_repo::expiring_credentials(
+        let credentials = admin_repo::expiring_credentials(
             state.pool(),
             ExpiringCredentialsQuery {
                 days: days.map(i64::from).unwrap_or(30),

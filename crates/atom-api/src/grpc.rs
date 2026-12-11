@@ -12,15 +12,12 @@ use uuid::Uuid;
 use crate::{
     audit,
     auth::{authenticate_token, require_any_capability, scope_for_tenant, AuthContext, Scope},
-    authz::{access, proton, repo},
+    authz::{access, proton},
     broker_auth::{service::BrokerAuthServiceServer, BrokerAuth},
     callout::{envelope::Actor as CalloutActor, CalloutOutcome, Surface},
     certs,
     identity::service as identity_service,
-    models::{
-        alias::AliasObjectClass,
-        enums::{AuditOutcome, CredentialKind},
-    },
+    models::enums::{AuditOutcome, CredentialKind},
     state::{AppState, GrpcRuntimeStatus},
 };
 
@@ -539,16 +536,17 @@ impl AliasService for AtomAlias {
         };
         let tenant_alias = (!req.tenant_alias.is_empty()).then_some(req.tenant_alias.as_str());
 
-        let class = parse_alias_object_class(&req.object_kind).ok_or_else(|| {
-            Status::invalid_argument("invalid object_kind: expected 'entity' or 'resource'")
-        })?;
+        if !req.object_kind.trim().eq_ignore_ascii_case("entity") {
+            return Err(Status::invalid_argument(
+                "invalid object_kind: expected 'entity'",
+            ));
+        }
 
-        let resolved = repo::resolve_alias(
+        let resolved = crate::identity::alias::resolve_alias(
             self.state.pool(),
             tenant_id,
             tenant_alias,
             req.global,
-            class,
             &req.object_alias,
         )
         .await
@@ -561,17 +559,6 @@ impl AliasService for AtomAlias {
                 .unwrap_or_default(),
             object_id: resolved.object_id.to_string(),
         }))
-    }
-}
-
-fn parse_alias_object_class(value: &str) -> Option<AliasObjectClass> {
-    let value = value.trim();
-    if value.eq_ignore_ascii_case("entity") {
-        Some(AliasObjectClass::Entity)
-    } else if value.eq_ignore_ascii_case("resource") {
-        Some(AliasObjectClass::Resource)
-    } else {
-        None
     }
 }
 
@@ -946,19 +933,6 @@ mod tests {
             state.grpc_status().await.state,
             crate::state::GrpcRuntimeState::Serving
         );
-    }
-
-    #[test]
-    fn alias_object_kind_rejects_unknown_values() {
-        assert_eq!(
-            parse_alias_object_class("entity"),
-            Some(AliasObjectClass::Entity)
-        );
-        assert_eq!(
-            parse_alias_object_class(" RESOURCE "),
-            Some(AliasObjectClass::Resource)
-        );
-        assert_eq!(parse_alias_object_class("entitiy"), None);
     }
 
     async fn health_client(addr: SocketAddr) -> HealthClient<tonic::transport::Channel> {

@@ -320,13 +320,6 @@ pub(super) async fn insert_tenant(
     }
 }
 
-pub(super) async fn entity_ids(tx: &mut DbTransaction<'_>) -> Result<Vec<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::entity_ids(conn).await,
-        DbTransaction::Sqlite(conn) => sqlite::entity_ids(conn).await,
-    }
-}
-
 pub(super) async fn lock_configuration_tables(
     tx: &mut DbTransaction<'_>,
 ) -> Result<u64, sqlx::Error> {

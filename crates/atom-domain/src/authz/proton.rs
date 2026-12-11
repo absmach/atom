@@ -247,11 +247,14 @@ pub fn known(model: &str, action: &str) -> Result<(), AppError> {
 
 /// Lifecycle stays Atom's: whether the subject of `check`, and the tenant it
 /// is about, are active.
+/// Whether the subject is active and, when the check names a tenant, the
+/// tenant is too (active and not deleted): nothing in an inactive or deleted
+/// tenant is allowed, whatever its model.
 async fn active(pool: &Database, check: &Check<'_>) -> Result<bool, AppError> {
     Ok(crate::auth::actor_is_active(pool, check.subject).await?
-        && match (check.model, check.tenant) {
-            ("Tenant", Some(t)) => crate::auth::tenant_is_active(pool, t).await?,
-            _ => true,
+        && match check.tenant {
+            Some(t) => crate::auth::tenant_is_active(pool, t).await?,
+            None => true,
         })
 }
 

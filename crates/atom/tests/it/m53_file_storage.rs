@@ -15,17 +15,12 @@ use std::sync::Arc;
 
 use atom::{
     auth::encode_jwt,
-    authz::repo as authz_repo,
     config::{Config, SecretBytes},
     db::Database,
     files::worker,
     identity::repo as identity_repo,
     keys::{self, ActiveKeys},
-    models::{
-        enums::{Effect, SubjectKind, TenantStatus},
-        policy::{CreatePermissionBlock, CreateRoleAssignment},
-        role::CreateRole,
-    },
+    models::enums::TenantStatus,
     routes::create_router,
     state::AppState,
     storage::{
@@ -39,7 +34,7 @@ use axum::{
     Router,
 };
 use futures_util::StreamExt;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -198,67 +193,13 @@ async fn tenant_member(pool: &Database, actions: &[&str]) -> (Uuid, Uuid) {
     if actions.is_empty() {
         return (tenant_id, entity_id);
     }
-    // Proton decides on the tenant (writing its files is its admins',
-    // reading them any member's); Atom's engine still decides on the files
-    // themselves, which are resources until they address app records.
+    // Proton decides on the tenant: writing its files is its admins',
+    // reading them any member's.
     if actions.iter().any(|a| matches!(*a, "write" | "manage")) {
         crate::common::make_tenant_admin(pool, entity_id, tenant_id).await;
     } else {
         crate::common::make_tenant_member(pool, entity_id, tenant_id).await;
     }
-
-    let mut action_ids = Vec::new();
-    for action in actions {
-        let id: Uuid = crate::common::db::query_scalar(
-            "SELECT id FROM actions WHERE name = $1",
-            "SELECT id FROM actions WHERE name = $1",
-        )
-        .bind(*action)
-        .fetch_one(pool)
-        .await
-        .expect("seeded action");
-        action_ids.push(id);
-    }
-    let role = authz_repo::create_role(
-        pool,
-        CreateRole {
-            name: format!("files-role-{entity_id}"),
-            tenant_id: Some(tenant_id),
-            description: None,
-        },
-    )
-    .await
-    .expect("create role");
-    let block = authz_repo::create_permission_block(
-        pool,
-        CreatePermissionBlock {
-            tenant_id: Some(tenant_id),
-            scope_mode: "tenant".into(),
-            object_kind: None,
-            object_type: None,
-            object_id: None,
-            group_id: None,
-            effect: Effect::Allow,
-            conditions: json!({}),
-            action_ids,
-        },
-    )
-    .await
-    .expect("create block");
-    authz_repo::replace_role_permission_block_links(pool, role.id, &[block.id])
-        .await
-        .expect("link block");
-    authz_repo::create_role_assignment(
-        pool,
-        CreateRoleAssignment {
-            tenant_id: Some(tenant_id),
-            subject_kind: SubjectKind::Entity,
-            subject_id: entity_id,
-            role_id: role.id,
-        },
-    )
-    .await
-    .expect("assign role");
     (tenant_id, entity_id)
 }
 

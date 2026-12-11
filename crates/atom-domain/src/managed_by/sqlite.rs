@@ -11,19 +11,12 @@ pub(super) async fn marker(
         "entities" => "SELECT managed_by FROM entities WHERE id = $1",
         "credentials" => "SELECT managed_by FROM credentials WHERE id = $1",
         "tenants" => "SELECT managed_by FROM tenants WHERE id = $1",
-        "resources" => "SELECT managed_by FROM resources WHERE id = $1",
         "principal_groups" => "SELECT managed_by FROM principal_groups WHERE id = $1",
         "object_groups" => "SELECT managed_by FROM object_groups WHERE id = $1",
         // The `groups` view unions principal_groups + object_groups. Group
         // mutations don't know upfront which underlying table an id belongs
         // to, so lookups go through the view.
         "groups" => "SELECT managed_by FROM groups WHERE id = $1",
-        "roles" => "SELECT managed_by FROM roles WHERE id = $1",
-        "permission_blocks" => "SELECT managed_by FROM permission_blocks WHERE id = $1",
-        "role_assignments" => "SELECT managed_by FROM role_assignments WHERE id = $1",
-        "direct_policies" => "SELECT managed_by FROM direct_policies WHERE id = $1",
-        "actions" => "SELECT managed_by FROM actions WHERE id = $1",
-        "action_assignment_rules" => "SELECT managed_by FROM action_assignment_rules WHERE id = $1",
         _ => {
             return Err(AppError::Internal(anyhow::anyhow!(
                 "ensure_not_config_managed called with unknown table {table}"
@@ -47,15 +40,8 @@ pub(super) async fn locked_marker(
         "entities" => "SELECT managed_by FROM entities WHERE id = $1",
         "credentials" => "SELECT managed_by FROM credentials WHERE id = $1",
         "tenants" => "SELECT managed_by FROM tenants WHERE id = $1",
-        "resources" => "SELECT managed_by FROM resources WHERE id = $1",
         "principal_groups" => "SELECT managed_by FROM principal_groups WHERE id = $1",
         "object_groups" => "SELECT managed_by FROM object_groups WHERE id = $1",
-        "actions" => "SELECT managed_by FROM actions WHERE id = $1",
-        "roles" => "SELECT managed_by FROM roles WHERE id = $1",
-        "permission_blocks" => "SELECT managed_by FROM permission_blocks WHERE id = $1",
-        "role_assignments" => "SELECT managed_by FROM role_assignments WHERE id = $1",
-        "direct_policies" => "SELECT managed_by FROM direct_policies WHERE id = $1",
-        "action_assignment_rules" => "SELECT managed_by FROM action_assignment_rules WHERE id = $1",
         _ => {
             return Err(AppError::Internal(anyhow::anyhow!(
                 "ensure_not_config_managed_in_tx called with unknown or non-lockable table {table}"

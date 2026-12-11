@@ -591,11 +591,6 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(admins, 1);
-        let registered: i64 = sqlx::query_scalar("SELECT count(*) FROM protected_object_ids")
-            .fetch_one(&lite.pool)
-            .await
-            .unwrap();
-        assert!(registered >= 3);
         // A caller written through the view lands in its kind's table.
         let id = uuid::Uuid::new_v4();
         sqlx::query("INSERT INTO entities (id, kind, name) VALUES (?1, 'device', 'press')")

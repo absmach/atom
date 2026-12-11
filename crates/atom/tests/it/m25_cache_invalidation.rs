@@ -23,14 +23,12 @@ use async_graphql::Request;
 use atom::db::Database;
 use atom::{
     auth::{self, AuthContext},
-    authz::repo as authz_repo,
     cache::CacheClient,
     config::Config,
     graphql::build_schema,
     identity::{access_tokens, repo as identity_repo},
     models::{
         group::CreateGroup,
-        role::CreateRole,
         token::{AccessTokenScope, CreateAccessToken},
     },
     state::AppState,
@@ -63,7 +61,6 @@ fn auth_context(entity_id: Uuid, cache: Arc<CacheClient>) -> AuthContext {
         session_id: None,
         credential_id: None,
         scoped: false,
-        ceiling: None,
         cache: Some(cache),
     }
 }
@@ -85,23 +82,6 @@ async fn active_entity(pool: &Database, kind: &str) -> Uuid {
     .await
     .expect("insert entity");
     id
-}
-
-async fn new_group(pool: &Database, label: &str) -> Uuid {
-    identity_repo::create_group(
-        pool,
-        CreateGroup {
-            id: None,
-            name: format!("cache-test-{label}-{}", Uuid::new_v4()),
-            tenant_id: None,
-            group_type: Some("principal".into()),
-            description: None,
-            attributes: json!({}),
-        },
-    )
-    .await
-    .expect("create group")
-    .id
 }
 
 async fn new_group_in_tenant(
@@ -1467,291 +1447,6 @@ async fn group_hierarchy_mutation_locks_tenant_before_advisory() {
         .await
         .expect("join hierarchy mutation")
         .expect("hierarchy mutation completes after release");
-}
-
-/// The generic closure preparation is shared by cached group mutations and
-/// bootstrap object-group linking. Object roots do not produce a
-/// `principal_groups` row lock, so this specifically proves the tenant barrier
-/// happens before the advisory lock even for that otherwise-empty closure.
-#[tokio::test]
-#[ignore]
-async fn object_group_closure_preparation_locks_tenant_before_advisory() {
-    let p = pool().await;
-    let tenant_id = tenant(&p).await;
-    let object_group = new_group_in_tenant(&p, tenant_id, "object", "object-lock-order").await;
-
-    let mut tenant_tx = p.clone().begin().await.expect("begin tenant-locking tx");
-    crate::common::db::query(
-        "SELECT id FROM tenants WHERE id = $1 FOR UPDATE",
-        r#"SELECT id FROM tenants WHERE id = $1"#,
-    )
-    .locked()
-    .bind(tenant_id)
-    .fetch_one(&mut tenant_tx)
-    .await
-    .expect("lock tenant");
-
-    let p2 = p.clone();
-    let handle = tokio::spawn(async move {
-        let mut mutation_tx = p2
-            .clone()
-            .begin()
-            .await
-            .expect("begin closure-preparation tx");
-        authz_repo::lock_group_closures_and_collect_member_ids(&mut mutation_tx, &[object_group])
-            .await
-            .expect("prepare object-group closure");
-        // Mirrors the old mutation/bootstrap body which reached for the tenant
-        // only after preparation had already acquired the advisory lock.
-        crate::common::db::query(
-            "SELECT id FROM tenants WHERE id = $1 FOR UPDATE",
-            r#"SELECT id FROM tenants WHERE id = $1"#,
-        )
-        .locked()
-        .bind(tenant_id)
-        .fetch_one(&mut mutation_tx)
-        .await
-        .expect("re-lock tenant in mutation body");
-        mutation_tx.commit().await.expect("commit preparation tx");
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(
-        !handle.is_finished(),
-        "object-group preparation must wait for the tenant lock"
-    );
-
-    let advisory_available: bool = crate::common::db::query_scalar(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended('atom:group-hierarchy', 0))",
-        r#"SELECT 1"#,
-    )
-    .fetch_one(&mut tenant_tx)
-    .await
-    .expect("try hierarchy advisory lock");
-    assert!(
-        advisory_available,
-        "object-group preparation waiting on its tenant must not hold the hierarchy advisory lock"
-    );
-
-    tenant_tx
-        .commit()
-        .await
-        .expect("release tenant and advisory locks");
-    handle.await.expect("join object-group preparation");
-}
-
-/// A closure can contain both object and principal groups. Group mutations lock
-/// all object rows before principal rows, so closure preparation must use that
-/// same cross-table order or the two paths can deadlock.
-#[tokio::test]
-#[ignore]
-async fn group_closure_preparation_locks_object_rows_before_principal_rows() {
-    let p = pool().await;
-    let tenant_id = tenant(&p).await;
-    let object_group_id =
-        new_group_in_tenant(&p, tenant_id, "object", "object-physical-lock").await;
-    let principal_group_id =
-        new_group_in_tenant(&p, tenant_id, "principal", "principal-physical-lock").await;
-
-    let mut object_tx = p.clone().begin().await.expect("begin object-locking tx");
-    crate::common::db::query(
-        "SELECT id FROM object_groups WHERE id = $1 FOR UPDATE",
-        r#"SELECT id FROM object_groups WHERE id = $1"#,
-    )
-    .locked()
-    .bind(object_group_id)
-    .fetch_one(&mut object_tx)
-    .await
-    .expect("lock object-group row");
-
-    let p2 = p.clone();
-    let handle = tokio::spawn(async move {
-        let mut closure_tx = p2.clone().begin().await.expect("begin closure tx");
-        authz_repo::lock_group_closures_and_collect_member_ids(
-            &mut closure_tx,
-            &[principal_group_id, object_group_id],
-        )
-        .await
-        .expect("prepare mixed-kind group closure");
-        closure_tx.commit().await.expect("commit closure tx");
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(
-        !handle.is_finished(),
-        "closure preparation must wait for the object-group row before reaching the principal row"
-    );
-
-    tokio::time::timeout(
-        std::time::Duration::from_millis(500),
-        crate::common::db::query(
-            "SELECT id FROM principal_groups WHERE id = $1 FOR UPDATE",
-            r#"SELECT id FROM principal_groups WHERE id = $1"#,
-        )
-        .locked()
-        .bind(principal_group_id)
-        .fetch_one(&mut object_tx),
-    )
-    .await
-    .expect("principal row must remain unlocked while closure preparation waits for the object row")
-    .expect("lock principal-group row");
-
-    object_tx
-        .commit()
-        .await
-        .expect("release physical group rows");
-    handle.await.expect("join closure preparation");
-}
-
-/// Regression test for a review finding: resolving a group-subject
-/// mutation's affected `grants` keys from "current members" alone has a
-/// race against a concurrent `add_group_member` for the same group — a
-/// member added in between the enumeration and the mutation's own commit
-/// would never be in the enumerated set, so their `grants` key would never
-/// be invalidated, letting a stale cached grant (or a stale cached lack of
-/// one) survive until the grants TTL.
-///
-/// Fixed by locking the group's row — the same lock
-/// `identity::repo::add_group_member`/`remove_group_member` already take —
-/// via `authz::repo::lock_group_closures_and_collect_member_ids`, for the
-/// caller's entire transaction (enumeration through commit). This test
-/// proves the lock actually serializes against a concurrent membership
-/// change, mirroring `m8_guardrails.rs`'s
-/// `concurrent_block_link_and_role_assignment_serialize` for the analogous
-/// role-lock case.
-#[tokio::test]
-#[ignore]
-async fn concurrent_group_membership_change_serializes_against_the_group_subject_lock() {
-    let p = pool().await;
-    let group = new_group(&p, "concurrent-lock").await;
-    let existing_member = active_entity(&p, "service").await;
-    identity_repo::add_group_member(&p, group, existing_member)
-        .await
-        .expect("seed existing member");
-
-    // Created up front: SQLite admits one writer at a time, so no other write
-    // may be issued while the lock-holding transaction below is open.
-    let new_member = active_entity(&p, "service").await;
-
-    // Hold the lock a group-subject mutation resolver would (e.g.
-    // `deleteDirectPolicy`'s) — the exact enumeration step, kept open (not
-    // yet committed).
-    let mut tx = p.clone().begin().await.expect("begin tx");
-    let member_ids = authz_repo::lock_group_closures_and_collect_member_ids(&mut tx, &[group])
-        .await
-        .expect("lock and enumerate");
-    assert_eq!(
-        member_ids,
-        vec![existing_member],
-        "enumeration should see only the pre-existing member while the lock is held"
-    );
-
-    // `add_group_member` locks the same group row, so it must block until
-    // the transaction above commits — not silently add a member our
-    // (already-captured) enumeration has already missed.
-    let p2 = p.clone();
-    let handle =
-        tokio::spawn(async move { identity_repo::add_group_member(&p2, group, new_member).await });
-
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(
-        !handle.is_finished(),
-        "add_group_member must block on the same group-row lock the enumeration holds, not \
-         commit a membership change the enumeration has already missed"
-    );
-
-    tx.commit().await.expect("commit lock-holding tx");
-    handle
-        .await
-        .expect("join add_group_member task")
-        .expect("add_group_member should succeed once unblocked");
-}
-
-/// Tenant-scoped role mutations and role-assignment creation must acquire the
-/// same resources in the same order. Assignment preparation locks the tenant
-/// before the role. The cached role-mutation preparation used to lock the role
-/// first, while its mutation body later reached for the tenant through
-/// `lock_role`; a concurrent assignment holding the tenant and waiting for the
-/// role completed the tenant <-> role cycle.
-///
-/// Hold the tenant, start the exact cached preparation helper, then try to lock
-/// the role from the tenant-owning transaction. With the canonical tenant ->
-/// role order the helper is still queued on the tenant and the role is
-/// immediately available. With the old order the helper already owns the role.
-#[tokio::test]
-#[ignore]
-async fn cached_role_mutation_locks_tenant_before_role() {
-    let p = pool().await;
-    let tenant_id = tenant(&p).await;
-    let role = authz_repo::create_role(
-        &p,
-        CreateRole {
-            name: format!("m25-tenant-role-lock-order-{}", Uuid::new_v4()),
-            tenant_id: Some(tenant_id),
-            description: None,
-        },
-    )
-    .await
-    .expect("create tenant role");
-
-    let mut tx = p.clone().begin().await.expect("begin tenant-locking tx");
-    crate::common::db::query(
-        "SELECT id FROM tenants WHERE id = $1 FOR UPDATE",
-        r#"SELECT id FROM tenants WHERE id = $1"#,
-    )
-    .locked()
-    .bind(tenant_id)
-    .fetch_one(&mut tx)
-    .await
-    .expect("lock tenant");
-
-    let role_id = role.id;
-    let p2 = p.clone();
-    let (prepared_sender, mut prepared_receiver) = tokio::sync::oneshot::channel();
-    let (release_sender, release_receiver) = tokio::sync::oneshot::channel();
-    let handle = tokio::spawn(async move {
-        let mut mutation_tx = p2
-            .clone()
-            .begin()
-            .await
-            .expect("begin cached-preparation tx");
-        authz_repo::lock_role_and_collect_grants_keys(&mut mutation_tx, role_id)
-            .await
-            .expect("prepare cached role mutation");
-        prepared_sender.send(()).expect("report preparation");
-        let _ = release_receiver.await;
-        mutation_tx.commit().await.expect("commit preparation tx");
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(
-        matches!(
-            prepared_receiver.try_recv(),
-            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
-        ),
-        "cached role preparation must wait for the owning tenant before locking the role"
-    );
-
-    tokio::time::timeout(
-        std::time::Duration::from_millis(500),
-        crate::common::db::query(
-            "SELECT id FROM roles WHERE id = $1 FOR UPDATE",
-            r#"SELECT id FROM roles WHERE id = $1"#,
-        )
-        .locked()
-        .bind(role_id)
-        .fetch_one(&mut tx),
-    )
-    .await
-    .expect(
-        "role must remain unlocked while the cached mutation waits for its tenant; a timeout \
-         proves the old role -> tenant inversion is still present",
-    )
-    .expect("lock role");
-
-    tx.commit().await.expect("release tenant and role locks");
-    prepared_receiver
-        .await
-        .expect("preparation completes after tenant release");
-    release_sender.send(()).expect("release preparation tx");
-    handle.await.expect("join cached role preparation");
 }
 
 // An end-to-end complement to the test above — racing a real

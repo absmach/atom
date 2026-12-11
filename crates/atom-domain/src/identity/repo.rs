@@ -1302,7 +1302,6 @@ pub async fn purge_entity_with_audit(
     let (tenant_id, credential_ids) = storage::purge_entity(&mut tx, id).await?;
     let mut doomed = credential_ids;
     doomed.push(id);
-    crate::authz::repo::purge_authz_references_for_ids(&mut tx, &doomed).await?;
 
     let event = crate::audit::AuditEvent {
         actor_entity_id: actor_id,
@@ -1639,6 +1638,44 @@ pub async fn set_group_parent_with_audit(
     Ok(group)
 }
 
+/// Lock a hierarchy mutation in the order every one takes: the tenants of
+/// `child_id` and `parent_id` (both, so an invalid cross-tenant request is
+/// ordered too), then the hierarchy itself. PostgreSQL serializes hierarchy
+/// changes with a transaction advisory lock; SQLite's `BEGIN IMMEDIATE`
+/// already serializes every writer.
+async fn lock_group_hierarchy_mutation(
+    tx: &mut DbTransaction<'_>,
+    child_id: Uuid,
+    parent_id: Option<Uuid>,
+) -> Result<(), AppError> {
+    let mut ids = vec![child_id];
+    ids.extend(parent_id);
+    let tenants: Vec<Option<Uuid>> =
+        match tx {
+            DbTransaction::Postgres(conn) => {
+                sqlx::query_scalar("SELECT tenant_id FROM groups WHERE id = ANY($1)")
+                    .bind(&ids)
+                    .fetch_all(&mut **conn)
+                    .await
+            }
+            DbTransaction::Sqlite(conn) => sqlx::query_scalar(
+                "SELECT tenant_id FROM groups WHERE id IN (SELECT unhex(value) FROM json_each($1))",
+            )
+            .bind(crate::db::native::uuid_array_json(&ids))
+            .fetch_all(&mut **conn)
+            .await,
+        }
+        .map_err(db_err)?;
+    crate::tenants::repo::lock_tenant_rows_in_order(tx, &tenants).await?;
+    if let DbTransaction::Postgres(conn) = tx {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('atom:group-hierarchy', 0))")
+            .execute(&mut **conn)
+            .await
+            .map_err(db_err)?;
+    }
+    Ok(())
+}
+
 /// Body of [`set_group_parent`] (minus its post-commit `get_group` read).
 /// Preparation is defensive and always happens here: cache-aware callers run
 /// the same helper once before `cache.begin()`, then safely reacquire these
@@ -1656,8 +1693,7 @@ pub async fn set_group_parent_in_tx(
     // cache-disabled callers must use the same tenant(s) -> hierarchy advisory
     // -> group-row order, and an invalid cross-tenant request must pre-lock both
     // ownership sets before it reaches the advisory lock.
-    crate::authz::repo::prepare_group_hierarchy_mutation_in_tx(tx, child_id, Some(parent_id))
-        .await?;
+    lock_group_hierarchy_mutation(tx, child_id, Some(parent_id)).await?;
 
     if child_id == parent_id {
         return Err(AppError::bad_request("group cannot be its own parent"));
@@ -1775,7 +1811,7 @@ pub async fn remove_group_parent_in_tx(
     actor_id: Option<Uuid>,
     child_id: Uuid,
 ) -> Result<Option<Uuid>, AppError> {
-    crate::authz::repo::prepare_group_hierarchy_mutation_in_tx(tx, child_id, None).await?;
+    lock_group_hierarchy_mutation(tx, child_id, None).await?;
 
     let tenant_id: Option<Option<Uuid>> = storage::live_group_tenant(tx, child_id).await?;
     let Some(tenant_id) = tenant_id else {
@@ -1999,8 +2035,6 @@ pub async fn purge_group_with_audit(
     let tenant_id = purged_tenant_id
         .ok_or_else(|| AppError::not_found(format!("no soft-deleted group {id} to purge")))?;
 
-    crate::authz::repo::purge_authz_references_for_ids(&mut tx, &[id]).await?;
-
     let event = crate::audit::AuditEvent {
         actor_entity_id: actor_id,
         tenant_id,
@@ -2108,9 +2142,6 @@ async fn add_group_member_in_tx_impl(
         crate::managed_by::ensure_not_config_managed_in_tx(tx, "principal_groups", group_id)
             .await?;
     }
-    // On this transaction's connection: reaching into the pool for a second one
-    // while holding a transaction deadlocks a saturated pool.
-    crate::guardrails::validate_group_member(tx, group_id, entity_id).await?;
     let inserted = storage::insert_member(tx, group_id, entity_id).await?;
     // Adding an entity that is already a member is a successful no-op, not a
     // state change — publishing `group_member.add` for it would tell consumers

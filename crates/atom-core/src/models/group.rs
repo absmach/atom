@@ -72,13 +72,3 @@ pub struct GroupList {
     pub items: Vec<Group>,
     pub total: i64,
 }
-
-#[derive(Debug, Deserialize)]
-pub struct AddMember {
-    pub entity_id: Uuid,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SetGroupParent {
-    pub parent_id: Uuid,
-}

@@ -18,7 +18,6 @@ use atom::db::Database;
 use atom::{
     audit::{self, AuditEvent, AuditMeta},
     auth::AuthContext,
-    authz::repo as authz_repo,
     config::Config,
     graphql::{build_schema, AtomSchema},
     keys,
@@ -164,72 +163,6 @@ async fn no_event_outbox_rows_are_written_when_events_are_not_configured() {
     );
 }
 
-/// Adding an existing applicability row is an idempotent replay, not a domain
-/// mutation. It must return the existing row without publishing a second
-/// `action_applicability.add` event.
-#[tokio::test]
-#[ignore]
-async fn duplicate_action_applicability_add_does_not_publish_a_false_event() {
-    let pool = common::pool().await;
-    let action_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO actions (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(action_id)
-    .bind(format!("m26-applicability-{action_id}"))
-    .execute(&pool)
-    .await
-    .expect("insert action");
-
-    authz_repo::add_capability_applicability_with_audit(
-        &pool,
-        true,
-        Some(common::admin_id()),
-        action_id,
-        "resource".to_string(),
-        Some("m26-idempotent".to_string()),
-    )
-    .await
-    .expect("add action applicability");
-    authz_repo::add_capability_applicability_with_audit(
-        &pool,
-        true,
-        Some(common::admin_id()),
-        action_id,
-        "resource".to_string(),
-        Some("m26-idempotent".to_string()),
-    )
-    .await
-    .expect("replay action applicability add");
-
-    let event_count: i64 = crate::common::db::query_scalar(
-        r#"SELECT COUNT(*) FROM event_outbox
-           WHERE event = 'action_applicability.add'
-             AND (payload->>'target_id')::uuid = $1"#,
-        r#"SELECT COUNT(*) FROM event_outbox
-           WHERE event = 'action_applicability.add'
-             AND atom_uuid((payload->>'target_id')) = $1"#,
-    )
-    .bind(action_id)
-    .fetch_one(&pool)
-    .await
-    .expect("count applicability events");
-    assert_eq!(
-        event_count, 1,
-        "an idempotent replay must not claim a second mutation occurred"
-    );
-
-    crate::common::db::query(
-        "DELETE FROM actions WHERE id = $1",
-        r#"DELETE FROM actions WHERE id = $1"#,
-    )
-    .bind(action_id)
-    .execute(&pool)
-    .await
-    .expect("clean up action");
-}
-
 /// Installs a `BEFORE INSERT` trigger on `table` that raises for exactly one
 /// sentinel event name, so a single audit/outbox write can be forced to fail.
 ///
@@ -255,8 +188,8 @@ async fn drop_rejecting_trigger(pool: &Database, name: &str, table: &str) {
 
 async fn action_exists(pool: &Database, action_id: Uuid) -> bool {
     crate::common::db::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM actions WHERE id = $1)",
-        r#"SELECT EXISTS (SELECT 1 FROM actions WHERE id = $1)"#,
+        "SELECT EXISTS (SELECT 1 FROM principal_groups WHERE id = $1)",
+        r#"SELECT EXISTS (SELECT 1 FROM principal_groups WHERE id = $1)"#,
     )
     .bind(action_id)
     .fetch_one(pool)
@@ -282,8 +215,8 @@ async fn outbox_failure_rolls_back_the_domain_mutation() {
     let action_name = format!("m26-atomic-{action_id}");
     let mut tx = pool.clone().begin().await.expect("begin transaction");
     crate::common::db::query(
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO actions (id, name) VALUES ($1, $2)"#,
+        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
+        r#"INSERT INTO principal_groups (id, name) VALUES ($1, $2)"#,
     )
     .bind(action_id)
     .bind(&action_name)
@@ -307,8 +240,8 @@ async fn outbox_failure_rolls_back_the_domain_mutation() {
 
     drop_rejecting_trigger(&pool, "m26_reject_atomic_test_event", "event_outbox").await;
     crate::common::db::query(
-        "DELETE FROM actions WHERE id = $1",
-        r#"DELETE FROM actions WHERE id = $1"#,
+        "DELETE FROM principal_groups WHERE id = $1",
+        r#"DELETE FROM principal_groups WHERE id = $1"#,
     )
     .bind(action_id)
     .execute(&pool)
@@ -323,53 +256,6 @@ async fn outbox_failure_rolls_back_the_domain_mutation() {
         !survived,
         "domain mutation must roll back with outbox insert"
     );
-}
-
-/// Exercise the domain repository itself, including its insert and commit,
-/// rather than only the shared commit helper.
-#[tokio::test]
-#[ignore]
-async fn resource_repository_rolls_back_when_outbox_insert_fails() {
-    let pool = common::pool().await;
-    let id = Uuid::new_v4();
-    atom::db::testing::install_rejecting_trigger(
-        &pool,
-        "m26_reject_resource_creation",
-        "event_outbox",
-        &format!(
-            "NEW.event = 'resource.create' AND NEW.payload->>'target_id' = '{}'",
-            id
-        ),
-        "forced resource outbox failure",
-    )
-    .await;
-    let result = atom::authz::resources::create_resource_with_audit(
-        &pool,
-        true,
-        Some(common::admin_id()),
-        atom::models::resource::CreateResource {
-            id: Some(id),
-            kind: "channel".into(),
-            profile_id: None,
-            profile_version_id: None,
-            name: Some(format!("m26-rollback-{id}")),
-            alias: None,
-            tenant_id: None,
-            owner_id: None,
-            attributes: serde_json::json!({}),
-        },
-    )
-    .await;
-    drop_rejecting_trigger(&pool, "m26_reject_resource_creation", "event_outbox").await;
-    assert!(result.is_err(), "the outbox failure must reach the caller");
-    assert!(
-        matches!(
-            atom::authz::resources::get_resource(&pool, id).await,
-            Err(atom::error::AppError::NotFound(_))
-        ),
-        "resource insertion must roll back with its outbox event"
-    );
-    assert!(outbox_row_for(&pool, "resource.create", id).await.is_none());
 }
 
 /// Persisted audit storage is a separate fire-and-forget channel: its failure
@@ -390,8 +276,8 @@ async fn audit_storage_failure_does_not_fail_the_domain_mutation() {
     let action_name = format!("m26-audit-{action_id}");
     let mut tx = pool.clone().begin().await.expect("begin transaction");
     crate::common::db::query(
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO actions (id, name) VALUES ($1, $2)"#,
+        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
+        r#"INSERT INTO principal_groups (id, name) VALUES ($1, $2)"#,
     )
     .bind(action_id)
     .bind(&action_name)
@@ -417,8 +303,8 @@ async fn audit_storage_failure_does_not_fail_the_domain_mutation() {
 
     drop_rejecting_trigger(&pool, "m26_reject_audit_test_event", "audit_logs").await;
     crate::common::db::query(
-        "DELETE FROM actions WHERE id = $1",
-        r#"DELETE FROM actions WHERE id = $1"#,
+        "DELETE FROM principal_groups WHERE id = $1",
+        r#"DELETE FROM principal_groups WHERE id = $1"#,
     )
     .bind(action_id)
     .execute(&pool)
@@ -510,8 +396,8 @@ async fn failed_savepoint_preserves_the_outer_transaction() {
     let second = Uuid::new_v4();
     let mut outer = pool.begin().await.expect("begin outer transaction");
     crate::common::db::query(
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
+        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
+        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
     )
     .bind(first)
     .bind(format!("savepoint-{first}"))
@@ -521,8 +407,8 @@ async fn failed_savepoint_preserves_the_outer_transaction() {
 
     let mut failed = outer.begin().await.expect("begin retry savepoint");
     let error = crate::common::db::query(
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
+        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
+        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
     )
     .bind(first)
     .bind(format!("duplicate-{first}"))
@@ -534,8 +420,8 @@ async fn failed_savepoint_preserves_the_outer_transaction() {
 
     let mut retry = outer.begin().await.expect("begin next savepoint");
     crate::common::db::query(
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
+        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
+        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
     )
     .bind(second)
     .bind(format!("savepoint-{second}"))
@@ -546,8 +432,8 @@ async fn failed_savepoint_preserves_the_outer_transaction() {
     outer.commit().await.expect("commit outer transaction");
 
     let count: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM actions WHERE id IN ($1, $2)",
-        "SELECT COUNT(*) FROM actions WHERE id IN ($1, $2)",
+        "SELECT COUNT(*) FROM principal_groups WHERE id IN ($1, $2)",
+        "SELECT COUNT(*) FROM principal_groups WHERE id IN ($1, $2)",
     )
     .bind(first)
     .bind(second)

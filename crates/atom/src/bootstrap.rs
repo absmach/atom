@@ -2,26 +2,22 @@
 //!
 //! Standing up a fresh Atom deployment previously meant either setting a handful
 //! of `*_SECRET` env vars or driving the API by hand to create the initial
-//! tenants, entities, roles and policies. Neither is friendly for repeatable,
-//! reviewable platform management.
+//! tenants and entities. Neither is friendly for repeatable, reviewable
+//! platform management.
 //!
 //! This module lets an operator describe the desired baseline in a single YAML
 //! file (pointed to by `ATOM_BOOTSTRAP_FILE`). The file is loaded once at
 //! startup, right after migrations, and applied **idempotently**: every record
 //! is keyed on a stable identity, and an existing record is accepted only when
 //! its normalized persisted semantics match the declaration exactly. Drift
-//! fails startup rather than clobbering runtime data or attaching config links
-//! to a different object. It runs *alongside* the env-var bootstrap, not instead
-//! of it.
+//! fails startup rather than clobbering runtime data. It runs *alongside* the
+//! env-var bootstrap, not instead of it.
 //!
-//! It provisions the full RBAC graph, applied in dependency order:
-//! tenants → entities (+ credentials) → resources → principal groups
-//! (+ members) → object groups (+ members, hierarchy) → capabilities
-//! (+ applicability) → assignment guardrails → permission blocks (+ actions)
-//! → roles (+ block links) → role assignments → direct policies.
+//! It provisions, in dependency order: tenants → entities (+ credentials) →
+//! platform roles. Who may do what is the app's Cedar rules, not data here.
 //! Records may reference rows that already exist in the database (for example
-//! the pre-seeded `admin` entity or `atom-admin` role); foreign-key violations
-//! for genuinely missing references abort startup.
+//! the pre-seeded `admin` entity); foreign-key violations for genuinely missing
+//! references abort startup.
 //!
 //! ## Example
 //!
@@ -40,27 +36,9 @@
 //!       - kind: shared_key
 //!         key: a-strong-device-secret
 //!
-//! permission_blocks:
-//!   - id: 44444444-4444-4444-4444-444444444444
-//!     scope:
-//!       mode: object_type
-//!       tenant_id: 33333333-3333-3333-3333-333333333333
-//!       object_kind: resource
-//!       object_type: resource:channel
-//!     actions: [publish, subscribe]
-//!     effect: allow
-//!
-//! roles:
-//!   - id: 55555555-5555-5555-5555-555555555555
-//!     name: publisher
-//!     tenant_id: 33333333-3333-3333-3333-333333333333
-//!     permission_blocks: [44444444-4444-4444-4444-444444444444]
-//!
-//! role_assignments:
-//!   - id: 66666666-6666-6666-6666-666666666666
-//!     tenant_id: 33333333-3333-3333-3333-333333333333
-//!     subject: { kind: entity, id: 22222222-2222-2222-2222-222222222222 }
-//!     role_id: 55555555-5555-5555-5555-555555555555
+//! platform_roles:
+//!   - principal_id: 00000000-0000-0000-0000-000000000001
+//!     role: atom-admin
 //! ```
 
 mod storage;
@@ -324,15 +302,6 @@ pub async fn apply(
     signing_keys: &SigningKeyConfig,
     cfg: &BootstrapConfig,
 ) -> Result<()> {
-    apply_with_cache(pool, signing_keys, cfg, None).await
-}
-
-pub async fn apply_with_cache(
-    pool: &Database,
-    signing_keys: &SigningKeyConfig,
-    cfg: &BootstrapConfig,
-    cache: Option<&crate::cache::CacheClient>,
-) -> Result<()> {
     cfg.validate()?;
     let mut tx = pool
         .begin()
@@ -345,34 +314,7 @@ pub async fn apply_with_cache(
         .await
         .context("failed to acquire bootstrap write barrier")?;
 
-    let mut entity_ids: Vec<Uuid> = storage::entity_ids(&mut tx)
-        .await
-        .context("failed to enumerate bootstrap grants-cache subjects")?;
-    entity_ids.extend(cfg.entities.iter().map(|entity| entity.id));
-    entity_ids.sort_unstable();
-    entity_ids.dedup();
-    let grants_keys = entity_ids
-        .into_iter()
-        .map(crate::cache::keys::grants)
-        .collect::<Vec<_>>();
-    let lease = match cache {
-        Some(cache) => match cache
-            .begin(crate::cache::CacheCategory::Grants, &grants_keys)
-            .await
-        {
-            Ok(lease) => Some(lease),
-            Err(err) => {
-                tx.rollback()
-                    .await
-                    .context("failed to roll back bootstrap after cache barrier failure")?;
-                return Err(anyhow!("bootstrap cache barrier failed: {err}"));
-            }
-        },
-        None => None,
-    };
-
-    let result = apply_in_tx(&mut tx, signing_keys, cfg).await;
-    let result = match result {
+    match apply_in_tx(&mut tx, signing_keys, cfg).await {
         Ok(()) => tx
             .commit()
             .await
@@ -383,11 +325,7 @@ pub async fn apply_with_cache(
                 Err(err.context(format!("bootstrap rollback also failed: {rollback_err}")))
             }
         },
-    };
-    if let (Some(cache), Some(lease)) = (cache, lease) {
-        cache.end(lease).await;
     }
-    result
 }
 
 /// The platform role, held by its caller and provisioned by the bootstrap

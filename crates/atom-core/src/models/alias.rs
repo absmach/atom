@@ -12,15 +12,6 @@ use serde::{Deserialize, Deserializer};
 /// Maximum slug length (DNS-label-like).
 pub const MAX_ALIAS_LEN: usize = 63;
 
-/// Which addressable table an alias resolves against. Aliases are unique per
-/// `(tenant, table)`, so resolution must say whether it wants an entity
-/// (client/device) or a resource (channel).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AliasObjectClass {
-    Entity,
-    Resource,
-}
-
 /// Validate and normalize a single alias slug. Input is trimmed and lowercased
 /// before validation; the normalized form is returned.
 pub fn validate_alias(input: &str) -> Result<String, AppError> {

@@ -1072,7 +1072,6 @@ pub async fn confirm_email_change(
         .map(crate::cache::keys::session)
         .collect();
     let entity_status_keys = [crate::cache::keys::entity_status(entity_id)];
-    let grants_keys = [crate::cache::keys::grants(entity_id)];
 
     let leases = match cache {
         Some(cache) => Some(
@@ -1087,7 +1086,6 @@ pub async fn confirm_email_change(
                         crate::cache::CacheCategory::EntityStatus,
                         entity_status_keys.as_slice(),
                     ),
-                    (crate::cache::CacheCategory::Grants, grants_keys.as_slice()),
                 ],
             )
             .await?,
@@ -3287,17 +3285,13 @@ pub async fn update_entity_authorized(
     };
 
     // Entity kind, tenant, and active status all affect authorization and
-    // authentication. Keep both cache categories behind one barrier for the
+    // authentication. Keep the entity's status behind one barrier for the
     // complete transaction.
     let entity_status_keys = [crate::cache::keys::entity_status(id)];
-    let grants_keys = [crate::cache::keys::grants(id)];
-    let groups = [
-        (
-            crate::cache::CacheCategory::EntityStatus,
-            entity_status_keys.as_slice(),
-        ),
-        (crate::cache::CacheCategory::Grants, grants_keys.as_slice()),
-    ];
+    let groups = [(
+        crate::cache::CacheCategory::EntityStatus,
+        entity_status_keys.as_slice(),
+    )];
     let leases = crate::cache::invalidate::begin_all(cache, &groups).await?;
     let result = mutate().await;
     crate::cache::invalidate::end_all(cache, leases).await;

@@ -264,9 +264,6 @@ pub(super) async fn set_status(
 }
 fn endpoint_db_err(err: sqlx::Error) -> AppError {
     if crate::error::is_unique_violation(&err) {
-        if crate::error::unique_violation_constraint(&err) == Some("protected_object_ids_pkey") {
-            return AppError::conflict("api endpoint id is already used by another object");
-        }
         return AppError::conflict("api endpoint key or active method/path already exists");
     }
     db_err(err)

@@ -12,11 +12,9 @@ use atom::{
     config::PurgeConfig,
     identity::service,
     models::{
-        entity::{ListEntities, UpdateEntity},
+        entity::ListEntities,
         enums::DeletedFilter,
-        group::{CreateGroup, ListGroups, UpdateGroup},
-        resource::{ListResources, UpdateResource},
-        role::{ListRoles, UpdateRole},
+        group::{CreateGroup, ListGroups},
         session::{PasswordResetConfirmRequest, PasswordResetRequest},
         tenant::{CreateTenantInvitation, ListTenants},
         token::{AccessTokenScope, CreateAccessToken},
@@ -514,166 +512,6 @@ async fn create_group_requires_explicit_group_type() {
 
 #[tokio::test]
 #[ignore]
-async fn soft_deleted_role_and_resource_are_hidden() {
-    let pool = common::pool().await;
-
-    let role_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO roles (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(role_id)
-    .bind(format!("sd-role-{role_id}"))
-    .execute(&pool)
-    .await
-    .expect("insert role");
-    atom::authz::repo::delete_role(&pool, role_id, None)
-        .await
-        .expect("delete role");
-    assert!(atom::authz::repo::get_role(&pool, role_id).await.is_err());
-
-    let resource_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO resources (id, kind, name) VALUES ($1, 'channel', $2)",
-        r#"INSERT INTO resources (id, kind, name) VALUES ($1, 'channel', $2)"#,
-    )
-    .bind(resource_id)
-    .bind(format!("sd-res-{resource_id}"))
-    .execute(&pool)
-    .await
-    .expect("insert resource");
-    atom::authz::resources::delete_resource(&pool, resource_id, None)
-        .await
-        .expect("delete resource");
-    assert!(atom::authz::resources::get_resource(&pool, resource_id)
-        .await
-        .is_err());
-}
-
-#[tokio::test]
-#[ignore]
-async fn soft_deleted_objects_are_read_only() {
-    let pool = common::pool().await;
-
-    let entity_id = make_entity(
-        &pool,
-        &format!("sd-readonly-entity-{}", Uuid::new_v4()),
-        None,
-    )
-    .await;
-    atom::identity::repo::delete_entity(&pool, entity_id, None)
-        .await
-        .expect("delete entity");
-    assert!(
-        atom::identity::repo::update_entity(
-            &pool,
-            entity_id,
-            UpdateEntity {
-                name: Some("mutated".to_string()),
-                kind: None,
-                alias: None,
-                external_id: None,
-                tenant_id: None,
-                profile_id: None,
-                profile_version_id: None,
-                status: None,
-                attributes: None,
-            },
-        )
-        .await
-        .is_err(),
-        "deleted entity must reject updates"
-    );
-
-    let group_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO object_groups (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO object_groups (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(group_id)
-    .bind(format!("sd-readonly-group-{group_id}"))
-    .execute(&pool)
-    .await
-    .expect("insert group");
-    atom::identity::repo::delete_group(&pool, group_id, None)
-        .await
-        .expect("delete group");
-    assert!(
-        atom::identity::repo::update_group(
-            &pool,
-            group_id,
-            UpdateGroup {
-                name: Some("mutated".to_string()),
-                description: None,
-                status: None,
-                attributes: None,
-            },
-        )
-        .await
-        .is_err(),
-        "deleted group must reject updates"
-    );
-
-    let resource_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO resources (id, kind, name) VALUES ($1, 'channel', $2)",
-        r#"INSERT INTO resources (id, kind, name) VALUES ($1, 'channel', $2)"#,
-    )
-    .bind(resource_id)
-    .bind(format!("sd-readonly-resource-{resource_id}"))
-    .execute(&pool)
-    .await
-    .expect("insert resource");
-    atom::authz::resources::delete_resource(&pool, resource_id, None)
-        .await
-        .expect("delete resource");
-    assert!(
-        atom::authz::resources::update_resource(
-            &pool,
-            resource_id,
-            UpdateResource {
-                name: Some("mutated".to_string()),
-                alias: None,
-                profile_id: None,
-                profile_version_id: None,
-                attributes: None,
-            },
-        )
-        .await
-        .is_err(),
-        "deleted resource must reject updates"
-    );
-
-    let role_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO roles (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(role_id)
-    .bind(format!("sd-readonly-role-{role_id}"))
-    .execute(&pool)
-    .await
-    .expect("insert role");
-    atom::authz::repo::delete_role(&pool, role_id, None)
-        .await
-        .expect("delete role");
-    assert!(
-        atom::authz::repo::update_role(
-            &pool,
-            role_id,
-            UpdateRole {
-                name: Some("mutated".to_string()),
-                description: None,
-            },
-        )
-        .await
-        .is_err(),
-        "deleted role must reject updates"
-    );
-}
-
-#[tokio::test]
-#[ignore]
 async fn deleted_filter_lists_soft_deleted_objects() {
     let pool = common::pool().await;
 
@@ -842,110 +680,6 @@ async fn deleted_filter_lists_soft_deleted_objects() {
         .items
         .iter()
         .any(|group| group.id == group_id));
-
-    let resource_name = format!("sd-filter-resource-{}", Uuid::new_v4());
-    let resource_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO resources (id, kind, name) VALUES ($1, 'channel', $2)",
-        r#"INSERT INTO resources (id, kind, name) VALUES ($1, 'channel', $2)"#,
-    )
-    .bind(resource_id)
-    .bind(&resource_name)
-    .execute(&pool)
-    .await
-    .expect("insert resource");
-    atom::authz::resources::delete_resource(&pool, resource_id, None)
-        .await
-        .expect("delete resource");
-    let live_resources = atom::authz::resources::list_resources(
-        &pool,
-        ListResources {
-            q: Some(resource_name.clone()),
-            kind: None,
-            tenant_id: None,
-            attributes_contains: None,
-            parent_group_id: None,
-            include_descendants: false,
-            deleted: DeletedFilter::Live,
-            limit: 50,
-            offset: 0,
-            order: Default::default(),
-            dir: Default::default(),
-            attrs: Default::default(),
-        },
-    )
-    .await
-    .expect("list live resources");
-    assert!(live_resources
-        .items
-        .iter()
-        .all(|resource| resource.id != resource_id));
-    let deleted_resources = atom::authz::resources::list_resources(
-        &pool,
-        ListResources {
-            q: Some(resource_name),
-            kind: None,
-            tenant_id: None,
-            attributes_contains: None,
-            parent_group_id: None,
-            include_descendants: false,
-            deleted: DeletedFilter::Deleted,
-            limit: 50,
-            offset: 0,
-            order: Default::default(),
-            dir: Default::default(),
-            attrs: Default::default(),
-        },
-    )
-    .await
-    .expect("list deleted resources");
-    assert!(deleted_resources
-        .items
-        .iter()
-        .any(|resource| resource.id == resource_id));
-
-    let role_name = format!("sd-filter-role-{}", Uuid::new_v4());
-    let role_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO roles (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(role_id)
-    .bind(&role_name)
-    .execute(&pool)
-    .await
-    .expect("insert role");
-    atom::authz::repo::delete_role(&pool, role_id, None)
-        .await
-        .expect("delete role");
-    let live_roles = atom::authz::repo::list_roles(
-        &pool,
-        ListRoles {
-            tenant_id: None,
-            derived_kind: None,
-            q: Some(role_name.clone()),
-            deleted: DeletedFilter::Live,
-            limit: 50,
-            offset: 0,
-        },
-    )
-    .await
-    .expect("list live roles");
-    assert!(live_roles.items.iter().all(|role| role.id != role_id));
-    let deleted_roles = atom::authz::repo::list_roles(
-        &pool,
-        ListRoles {
-            tenant_id: None,
-            derived_kind: None,
-            q: Some(role_name),
-            deleted: DeletedFilter::Deleted,
-            limit: 50,
-            offset: 0,
-        },
-    )
-    .await
-    .expect("list deleted roles");
-    assert!(deleted_roles.items.iter().any(|role| role.id == role_id));
 }
 
 #[tokio::test]
@@ -1091,200 +825,6 @@ async fn purge_limits_each_table_to_one_configured_batch_per_run() {
 
 #[tokio::test]
 #[ignore]
-async fn soft_deleted_role_is_not_assignable_or_listed() {
-    use atom::models::enums::SubjectKind;
-    use atom::models::policy::{CreateRoleAssignment, ListRoleAssignments};
-    let pool = common::pool().await;
-    let tenant_id = make_tenant(&pool, &format!("sd-asg-{}", Uuid::new_v4())).await;
-    let subject = make_entity(
-        &pool,
-        &format!("sd-asgsubj-{}", Uuid::new_v4()),
-        Some(tenant_id),
-    )
-    .await;
-    // Make the subject a tenant member so the subject boundary passes.
-    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2", r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2"#)
-    .bind(tenant_id)
-    .bind(subject)
-    .execute(&pool)
-    .await
-    .expect("membership");
-
-    let role_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)",
-        r#"INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-    )
-    .bind(role_id)
-    .bind(format!("sd-asg-role-{role_id}"))
-    .bind(tenant_id)
-    .execute(&pool)
-    .await
-    .expect("role");
-
-    let req = || CreateRoleAssignment {
-        tenant_id: Some(tenant_id),
-        subject_kind: SubjectKind::Entity,
-        subject_id: subject,
-        role_id,
-    };
-
-    // Assignable while the role is live.
-    atom::authz::repo::create_role_assignment(&pool, req())
-        .await
-        .expect("assign live role");
-
-    atom::authz::repo::delete_role(&pool, role_id, None)
-        .await
-        .expect("delete role");
-
-    // Creating a new assignment to the deleted role is rejected (no zombie rows).
-    assert!(
-        atom::authz::repo::create_role_assignment(&pool, req())
-            .await
-            .is_err(),
-        "a soft-deleted role must not be assignable"
-    );
-
-    // Listing excludes assignments whose role is deleted.
-    let listed = atom::authz::repo::list_role_assignments(
-        &pool,
-        ListRoleAssignments {
-            tenant_id: Some(tenant_id),
-            subject_kind: None,
-            subject_id: None,
-            role_id: Some(role_id),
-            limit: 50,
-            offset: 0,
-        },
-    )
-    .await
-    .expect("list");
-    assert_eq!(
-        listed.total, 0,
-        "assignments to a deleted role must not list"
-    );
-    assert!(listed.items.is_empty());
-}
-
-#[tokio::test]
-#[ignore]
-async fn assignment_to_soft_deleted_subject_is_rejected_and_unlisted() {
-    use atom::models::enums::SubjectKind;
-    use atom::models::policy::{CreateRoleAssignment, ListRoleAssignments};
-    let pool = common::pool().await;
-    let tenant_id = make_tenant(&pool, &format!("sd-subj-asg-{}", Uuid::new_v4())).await;
-    let subject = make_entity(
-        &pool,
-        &format!("sd-asgvic-{}", Uuid::new_v4()),
-        Some(tenant_id),
-    )
-    .await;
-    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2", r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2"#)
-    .bind(tenant_id)
-    .bind(subject)
-    .execute(&pool)
-    .await
-    .expect("membership");
-    let role_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)",
-        r#"INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-    )
-    .bind(role_id)
-    .bind(format!("sd-subj-role-{role_id}"))
-    .bind(tenant_id)
-    .execute(&pool)
-    .await
-    .expect("role");
-
-    let req = || CreateRoleAssignment {
-        tenant_id: Some(tenant_id),
-        subject_kind: SubjectKind::Entity,
-        subject_id: subject,
-        role_id,
-    };
-    atom::authz::repo::create_role_assignment(&pool, req())
-        .await
-        .expect("assign live subject");
-
-    atom::identity::repo::delete_entity(&pool, subject, None)
-        .await
-        .expect("delete subject");
-
-    assert!(
-        atom::authz::repo::create_role_assignment(&pool, req())
-            .await
-            .is_err(),
-        "a soft-deleted subject must not be assignable"
-    );
-    let listed = atom::authz::repo::list_role_assignments(
-        &pool,
-        ListRoleAssignments {
-            tenant_id: Some(tenant_id),
-            subject_kind: None,
-            subject_id: Some(subject),
-            role_id: None,
-            limit: 50,
-            offset: 0,
-        },
-    )
-    .await
-    .expect("list");
-    assert_eq!(
-        listed.total, 0,
-        "assignments to a deleted subject must not list"
-    );
-}
-
-#[tokio::test]
-#[ignore]
-async fn composite_role_helpers_reject_deleted_child_roles() {
-    let pool = common::pool().await;
-    let tenant_id = make_tenant(&pool, &format!("sd-comp-ten-{}", Uuid::new_v4())).await;
-    let parent_role = Uuid::new_v4();
-    let child_role = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3), ($4, $5, $3)",
-        r#"INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3), ($4, $5, $3)"#,
-    )
-    .bind(parent_role)
-    .bind(format!("sd-comp-parent-{parent_role}"))
-    .bind(tenant_id)
-    .bind(child_role)
-    .bind(format!("sd-comp-child-{child_role}"))
-    .execute(&pool)
-    .await
-    .expect("roles");
-    atom::authz::repo::delete_role(&pool, child_role, None)
-        .await
-        .expect("delete child role");
-
-    assert!(
-        atom::authz::repo::add_composite_role_child(&pool, parent_role, child_role)
-            .await
-            .is_err(),
-        "deleted child roles must not be copied into live parents"
-    );
-    assert!(
-        atom::authz::repo::replace_composite_role_children(&pool, parent_role, &[child_role])
-            .await
-            .is_err(),
-        "deleted replacement children must not be copied into live parents"
-    );
-    let copied_blocks: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM role_permission_blocks WHERE role_id = $1",
-        r#"SELECT COUNT(*) FROM role_permission_blocks WHERE role_id = $1"#,
-    )
-    .bind(parent_role)
-    .fetch_one(&pool)
-    .await
-    .expect("parent block count");
-    assert_eq!(copied_blocks, 0);
-}
-
-#[tokio::test]
-#[ignore]
 async fn set_group_parent_rejects_deleted_parent_or_child() {
     let pool = common::pool().await;
     let tenant_id = make_tenant(&pool, &format!("sd-grp-parent-ten-{}", Uuid::new_v4())).await;
@@ -1342,77 +882,6 @@ async fn set_group_parent_rejects_deleted_parent_or_child() {
     .await
     .expect("hierarchy count");
     assert_eq!(hierarchy_rows, 0);
-}
-
-#[tokio::test]
-#[ignore]
-async fn add_resource_to_object_group_rejects_deleted_resource_or_group() {
-    let pool = common::pool().await;
-    let tenant_id = make_tenant(&pool, &format!("sd-res-parent-ten-{}", Uuid::new_v4())).await;
-    let live_resource = Uuid::new_v4();
-    let deleted_resource = Uuid::new_v4();
-    let live_group = Uuid::new_v4();
-    let deleted_group = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO resources (id, kind, name, tenant_id)
-         VALUES ($1, 'channel', $2, $5), ($3, 'channel', $4, $5)",
-        r#"INSERT INTO resources (id, kind, name, tenant_id)
-         VALUES ($1, 'channel', $2, $5), ($3, 'channel', $4, $5)"#,
-    )
-    .bind(live_resource)
-    .bind(format!("sd-live-resource-{live_resource}"))
-    .bind(deleted_resource)
-    .bind(format!("sd-deleted-resource-{deleted_resource}"))
-    .bind(tenant_id)
-    .execute(&pool)
-    .await
-    .expect("resources");
-    crate::common::db::query(
-        "INSERT INTO object_groups (id, name, tenant_id)
-         VALUES ($1, $2, $5), ($3, $4, $5)",
-        r#"INSERT INTO object_groups (id, name, tenant_id)
-         VALUES ($1, $2, $5), ($3, $4, $5)"#,
-    )
-    .bind(live_group)
-    .bind(format!("sd-live-res-group-{live_group}"))
-    .bind(deleted_group)
-    .bind(format!("sd-deleted-res-group-{deleted_group}"))
-    .bind(tenant_id)
-    .execute(&pool)
-    .await
-    .expect("groups");
-    atom::authz::resources::delete_resource(&pool, deleted_resource, None)
-        .await
-        .expect("delete resource");
-    atom::identity::repo::delete_group(&pool, deleted_group, None)
-        .await
-        .expect("delete group");
-
-    assert!(
-        atom::authz::repo::add_resource_to_object_group(&pool, live_resource, deleted_group)
-            .await
-            .is_err(),
-        "live resource must not be attached to a deleted object group"
-    );
-    assert!(
-        atom::authz::repo::add_resource_to_object_group(&pool, deleted_resource, live_group)
-            .await
-            .is_err(),
-        "deleted resource must not be attached to a live object group"
-    );
-    let edges: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM object_group_resources
-         WHERE resource_id = $1 OR resource_id = $2 OR group_id = $3",
-        r#"SELECT COUNT(*) FROM object_group_resources
-         WHERE resource_id = $1 OR resource_id = $2 OR group_id = $3"#,
-    )
-    .bind(live_resource)
-    .bind(deleted_resource)
-    .bind(deleted_group)
-    .fetch_one(&pool)
-    .await
-    .expect("resource group edge count");
-    assert_eq!(edges, 0);
 }
 
 #[tokio::test]
@@ -1495,7 +964,7 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
         invitation_id: Uuid,
         tenant_id: Uuid,
         invitee_id: Uuid,
-    ) -> (Option<chrono::DateTime<chrono::Utc>>, i64, i64) {
+    ) -> (Option<chrono::DateTime<chrono::Utc>>, i64) {
         let accepted_at = crate::common::db::query_scalar(
             "SELECT accepted_at FROM tenant_invitations WHERE id = $1",
             r#"SELECT accepted_at FROM tenant_invitations WHERE id = $1"#,
@@ -1513,16 +982,7 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
         .fetch_one(pool)
         .await
         .expect("membership count");
-        let assignments = crate::common::db::query_scalar(
-            "SELECT COUNT(*) FROM role_assignments WHERE tenant_id = $1 AND subject_id = $2",
-            r#"SELECT COUNT(*) FROM role_assignments WHERE tenant_id = $1 AND subject_id = $2"#,
-        )
-        .bind(tenant_id)
-        .bind(invitee_id)
-        .fetch_one(pool)
-        .await
-        .expect("assignment count");
-        (accepted_at, memberships, assignments)
+        (accepted_at, memberships)
     }
 
     let pool = common::pool().await;
@@ -1563,7 +1023,7 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
             tenant_invitee
         )
         .await,
-        (None, 0, 0)
+        (None, 0)
     );
 
     let deleted_subject_tenant =
@@ -1607,107 +1067,14 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
             deleted_subject
         )
         .await,
-        (None, 0, 0)
-    );
-}
-
-#[tokio::test]
-#[ignore]
-async fn listing_excludes_objects_under_soft_deleted_tenant() {
-    use atom::models::access::AuthorizedObjectIdsQuery;
-    let pool = common::pool().await;
-    let tenant_id = make_tenant(&pool, &format!("sd-ten-list-{}", Uuid::new_v4())).await;
-    let subject = make_entity(&pool, &format!("sd-ten-subj-{}", Uuid::new_v4()), None).await;
-    let target = make_entity(
-        &pool,
-        &format!("sd-ten-tgt-{}", Uuid::new_v4()),
-        Some(tenant_id),
-    )
-    .await;
-
-    // Platform read grant: subject can read entities across all tenants.
-    let block_id: Uuid = crate::common::db::query_scalar("INSERT INTO permission_blocks (scope_mode, effect) VALUES ('platform', 'allow') RETURNING id", r#"INSERT INTO permission_blocks (scope_mode, effect) VALUES ('platform', 'allow') RETURNING id"#)
-    .fetch_one(&pool)
-    .await
-    .expect("block");
-    let read_id: Uuid = crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = 'read' LIMIT 1",
-        r#"SELECT id FROM actions WHERE name = 'read' LIMIT 1"#,
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("read action");
-    crate::common::db::query(
-        "INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)",
-        r#"INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)"#,
-    )
-    .bind(block_id)
-    .bind(read_id)
-    .execute(&pool)
-    .await
-    .expect("block action");
-    crate::common::db::query("INSERT INTO direct_policies (subject_kind, subject_id, permission_block_id) VALUES ('entity', $1, $2)", r#"INSERT INTO direct_policies (subject_kind, subject_id, permission_block_id) VALUES ('entity', $1, $2)"#)
-        .bind(subject)
-        .bind(block_id)
-        .execute(&pool)
-        .await
-        .expect("policy");
-
-    let lists_target = || async {
-        atom::authz::repo::authorized_object_ids_with_ceiling(
-            &pool,
-            AuthorizedObjectIdsQuery {
-                subject_id: subject,
-                action: "read".to_string(),
-                object_kind: "entity".to_string(),
-                object_type: None,
-                tenant_id: None,
-                id: None,
-                q: None,
-                attributes_contains: None,
-                external_id: None,
-                profile_id: None,
-                entity_status: None,
-                group_type: None,
-                parent_group_id: None,
-                include_descendants: false,
-                limit: 500,
-                offset: 0,
-                entity_order: Default::default(),
-                resource_order: Default::default(),
-                group_order: Default::default(),
-                dir: Default::default(),
-                resource_attrs: Default::default(),
-            },
-            None,
-        )
-        .await
-        .expect("listing")
-        .ids
-        .contains(&target)
-    };
-
-    assert!(
-        lists_target().await,
-        "target should list while tenant is active"
-    );
-
-    atom::tenants::repo::soft_delete_tenant(&pool, tenant_id, None)
-        .await
-        .expect("soft delete tenant");
-
-    assert!(
-        !lists_target().await,
-        "objects under a soft-deleted tenant must not be listed (PDP denies them)"
+        (None, 0)
     );
 }
 
 #[tokio::test]
 #[ignore]
 async fn tombstoned_tenant_cannot_be_reactivated_or_authorized() {
-    use atom::models::{
-        access::AuthorizedObjectIdsQuery, enums::TenantStatus, tenant::UpdateTenant,
-    };
+    use atom::models::{enums::TenantStatus, tenant::UpdateTenant};
 
     let pool = common::pool().await;
     let tenant_id = make_tenant(&pool, &format!("sd-ten-react-{}", Uuid::new_v4())).await;
@@ -1724,65 +1091,40 @@ async fn tombstoned_tenant_cannot_be_reactivated_or_authorized() {
     )
     .await;
 
-    let block_id: Uuid = crate::common::db::query_scalar("INSERT INTO permission_blocks (scope_mode, effect) VALUES ('platform', 'allow') RETURNING id", r#"INSERT INTO permission_blocks (scope_mode, effect) VALUES ('platform', 'allow') RETURNING id"#)
-    .fetch_one(&pool)
-    .await
-    .expect("block");
-    let read_id: Uuid = crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = 'read' LIMIT 1",
-        r#"SELECT id FROM actions WHERE name = 'read' LIMIT 1"#,
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("read action");
-    crate::common::db::query(
-        "INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)",
-        r#"INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)"#,
-    )
-    .bind(block_id)
-    .bind(read_id)
-    .execute(&pool)
-    .await
-    .expect("block action");
-    crate::common::db::query("INSERT INTO direct_policies (subject_kind, subject_id, permission_block_id) VALUES ('entity', $1, $2)", r#"INSERT INTO direct_policies (subject_kind, subject_id, permission_block_id) VALUES ('entity', $1, $2)"#)
-        .bind(subject)
-        .bind(block_id)
-        .execute(&pool)
-        .await
-        .expect("policy");
+    // The subject administers the tenant: it lists the tenant's callers.
+    common::make_tenant_admin(&pool, subject, tenant_id).await;
 
     let lists_target = || async {
-        atom::authz::repo::authorized_object_ids_with_ceiling(
+        let auth = atom::auth::AuthContext {
+            entity_id: subject,
+            ..Default::default()
+        };
+        atom::identity::repo::list_entities_for_caller(
             &pool,
-            AuthorizedObjectIdsQuery {
-                subject_id: subject,
-                action: "read".to_string(),
-                object_kind: "entity".to_string(),
-                object_type: None,
-                tenant_id: None,
-                id: None,
+            &auth,
+            atom::models::entity::ListEntities {
+                id: Some(target.to_string()),
                 q: None,
-                attributes_contains: None,
+                kind: None,
                 external_id: None,
                 profile_id: None,
-                entity_status: None,
-                group_type: None,
+                tenant_id: None,
+                attributes_contains: None,
+                status: None,
+                deleted: DeletedFilter::Live,
                 parent_group_id: None,
                 include_descendants: false,
-                limit: 500,
+                limit: 100,
                 offset: 0,
-                entity_order: Default::default(),
-                resource_order: Default::default(),
-                group_order: Default::default(),
+                order: Default::default(),
                 dir: Default::default(),
-                resource_attrs: Default::default(),
             },
-            None,
         )
         .await
         .expect("listing")
-        .ids
-        .contains(&target)
+        .items
+        .iter()
+        .any(|entity| entity.id == target)
     };
 
     assert!(
@@ -1857,28 +1199,6 @@ async fn purge_tenant_removes_owned_objects_instead_of_orphaning_them() {
     .execute(&pool)
     .await
     .expect("enrollment rate windows");
-    let role_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)",
-        r#"INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-    )
-    .bind(role_id)
-    .bind(format!("sd-purge-role-{role_id}"))
-    .bind(tenant_id)
-    .execute(&pool)
-    .await
-    .expect("role");
-    let resource_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO resources (id, kind, name, tenant_id) VALUES ($1, 'channel', $2, $3)",
-        r#"INSERT INTO resources (id, kind, name, tenant_id) VALUES ($1, 'channel', $2, $3)"#,
-    )
-    .bind(resource_id)
-    .bind(format!("sd-purge-res-{resource_id}"))
-    .bind(tenant_id)
-    .execute(&pool)
-    .await
-    .expect("resource");
     let group_id = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO object_groups (id, name, tenant_id) VALUES ($1, $2, $3)",
@@ -1899,11 +1219,7 @@ async fn purge_tenant_removes_owned_objects_instead_of_orphaning_them() {
         .expect("purge tenant");
 
     // Tenant-owned rows must be gone, not relinked to NULL (global).
-    for (table, id) in [
-        ("roles", role_id),
-        ("resources", resource_id),
-        ("object_groups", group_id),
-    ] {
+    for (table, id) in [("object_groups", group_id)] {
         let exists: bool = crate::common::db::query_scalar(
             &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = $1)"),
             &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = $1)"),

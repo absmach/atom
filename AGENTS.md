@@ -47,9 +47,10 @@ crates/
   │  identity/         handlers, service (writes auth.login audit events), access
   │                     tokens, refresh tokens, repositories
   │  authz/            proton.rs: every decision asks Atom's app (Cedar rules,
-  │                     compiled by proton-core); repo.rs: the old engine's tables,
-  │                     still read by token ceilings until they become scopes
-  │  tenants/, guardrails/, managed_by/, protected_objects/, purge/
+  │                     compiled by proton-core); access.rs: who may ask the
+  │                     check API on behalf of another subject
+  │  admin/            the audit trail and expiring-credential listings
+  │  tenants/, managed_by/, purge/
   atom-pki/          — certificate authorities, profiles, issuance, renewal, CRL/OCSP,
   │                     lifecycle, EST enrollment
   atom-files/        — files as resources of kind `file`: upload/replace/delete/download,
@@ -84,7 +85,6 @@ migrations/          — Postgres; migrations/sqlite/ for SQLite
 - **Typed enums:** all constrained domain fields (`EntityKind`, `Effect`, `ScopeKind`, etc.) are Rust enums deriving `sqlx::Type` + serde. Invalid values are rejected at deserialization — no manual validators in handlers.
 - **No special user type:** every principal is an `Entity` with a `kind` field.
 - **Online authorization:** tokens carry no permissions; every authz check (GraphQL `authzCheck` / gRPC `AuthzService.Check`) hits the DB, so revocation and policy changes take effect immediately.
-- **One canonical grant expansion:** the `subject_effective_grants(uuid)` SQL function (in migration `001`) is the single "what does this subject hold" expansion for the *runtime* path. The PDP (`engine::evaluate`), `explain`, and the control-plane gates consume it through `repo::effective_grants_for_subject`; the authorized-listing readers (`authorized_object_ids` for entity/resource/group) select from it directly and filter candidates with the shared `grant_scope_matches(...)` SQL predicate, which mirrors the PDP's Rust `scope_values_match` (a parity test pins them together); the same predicate filters a scoped access token's ceiling rows (`credential_permission_limit_scopes`) inside those listings, so listing and PDP ceiling semantics cannot drift either. The scope_mode→(scope_kind, scope_ref) mapping lives once in the `permission_block_scopes` view. Group membership is resolved recursively; each grant carries its own scope/effect/conditions. Do not reintroduce a per-reader flattener or a parallel listing evaluator. Every *subject-forward decision/visibility* reader is now on the canonical expansion: the entity/resource/group authorized listers, the tenant-listing visibility filter (`tenants::repo::list_tenants`), and the audit tenant-scoping filter (`tenant_ids_for_action_on_object_kind`). `effective_access_edges()` survives only where the canonical subject-forward expansion does not fit: the **reverse** assignment-time guardrail validators in `guardrails.rs` (which resolve role/group → affected subjects, the opposite direction), the **policy-object lookups** in `authz/repo.rs` (id → object kind / owning tenant, using the edge view as a convenience over `direct_policies`+`role_assignments`), and the **assignment-metadata** listers (`subject_role_assignments`, which list raw assignments, not effective access). Do not route a subject's effective-access decision through `effective_access_edges()`.
 - **Three channels — DB audit, domain events, stdout observability.** `audit_logs` (the persisted compliance trail) is written by `audit::write()` / `write_hot_path()`, **fire-and-forget** — it logs failures but never propagates them to the caller. That set is unchanged: auth (`auth.login`/`signup`/`credential_authenticate`), authz (`authz.check`/`explain`), `entity`/`resource` update+delete, the `*.restore`/`*.purge` admin ops, certs, credentials, `action_assignment_rule`. `event_outbox` (the broker feed) is **transactional** — enqueued inside the mutation's own transaction, so a published event can never describe a mutation that rolled back. Observability is **stdout/stderr only** — `log_audit_event` emits a structured tracing line per event (level keyed to outcome, `details` included).
 
   Mutations must go through one of two commit helpers in `audit.rs`, which take the caller's open `Transaction` **by value** and own the commit:
@@ -96,7 +96,7 @@ migrations/          — Postgres; migrations/sqlite/ for SQLite
 - **Domain events are not membership no-ops.** `add_group_member`/`add_tenant_member` are idempotent, so publishing on every call would tell consumers membership changed when it did not. Both check `rows_affected()` and commit without an event when nothing changed; `tenant_memberships` needs `DO UPDATE ... WHERE status IS DISTINCT FROM 'active'` for that count to be meaningful, and `create_role_assignment_if_missing_in_tx` returns whether it actually inserted.
 - **`event_outbox` has no foreign keys** (migration `004`). It records what happened, not what currently exists: failure events legitimately carry ids that do not exist — "tenant not found" being a common reason to fail at all — and the FK used to reject exactly those rows, so invalid-target failures were the one event class that could never publish. `ON DELETE SET NULL` also silently rewrote already-delivered rows. Do not add the constraints back.
 - **Never block the runtime on file I/O.** Startup paths are wrapped in timeouts (`AmqpPublisher::connect`, the gRPC TLS load), and `tokio::time::timeout` can only cancel at an await point — a `std::fs` read on a wedged mount pins a worker thread and hangs straight through the timeout meant to prevent it. Use `tokio::fs` for anything read during startup or request handling.
-- **Never borrow a second pool connection while holding a transaction.** A repo function that has an open `Transaction` must run every follow-up query on that transaction, not on `&PgPool` — a second `pool.acquire()` deadlocks a saturated pool and hangs outright at `max_connections = 1` (pinned by `deleting_role_assignment_works_with_a_single_connection_pool`). The guardrail validators that run mid-transaction (`guardrails::validate_group_member`, `validate_role_permission_block_links`) take `&mut PgConnection` for exactly this reason.
+- **Never borrow a second pool connection while holding a transaction.** A repo function that has an open `Transaction` must run every follow-up query on that transaction, not on `&PgPool` — a second `pool.acquire()` deadlocks a saturated pool and hangs outright at `max_connections = 1`.
 
 ## Authorization Model
 
@@ -115,10 +115,11 @@ another engine.
 - `explain` and `authorized_ids` back `authzExplain` and
   `authorizedObjectIds`.
 
-Each decision records `atom_authz_decision_duration_seconds`. Roles,
-permission blocks, direct policies and ABAC conditions no longer decide
-anything; their tables go with the token ceiling, which becomes `Model:action`
-scopes.
+Each decision records `atom_authz_decision_duration_seconds`. A scoped access
+token's `Model:action` scopes (`access_token_scopes`) narrow every plan Proton
+runs for it. Roles, permission blocks, direct policies, ABAC conditions, the
+token permission ceiling and the generic `resources` store are gone
+(migration 015).
 
 ## Self-Authorization
 
@@ -451,7 +452,6 @@ change in `crates/atom-core/src/metrics.rs` only — call sites do not move.
 - No `PUT /groups/:id` — groups are immutable after creation (name/tenant change would break policy references).
 - Enum variants must stay in sync with DB CHECK constraints — changing a variant's serialized name is a schema-breaking change requiring a migration.
 - `audit::write()` must never be `?`-propagated — it is always fire-and-forget to avoid blocking auth decisions on audit failures.
-- `subject_effective_grants(uuid)` (in migration `001`) is the one canonical grant expansion for the runtime path — the PDP, `explain`, the control-plane gates, and the authorized-listing readers all consume it (the listers add the shared `grant_scope_matches` SQL predicate, which mirrors the PDP's Rust scope matching). Do not add a second flattener, a per-listing-reader role expansion, or a parallel listing evaluator. The tenant-listing visibility filter and the audit tenant-scoping filter are on the canonical expansion too. `effective_access_edges()` is now confined to readers the subject-forward expansion cannot serve: the reverse assignment-time guardrail validators (`guardrails.rs`), the policy-object id→kind/tenant lookups, and the assignment-metadata listers. Never route a subject's effective-access decision through it.
 - A group scope is matched against an object's **whole** membership set, never one arbitrary group. `grant_scope_matches(..., p_parent_groups UUID[], p_ancestors UUID[])` and its Rust mirror `scope_values_match` both take sets; `AuthzObjectRecord`/`ProtectedObject` carry `parent_group_ids`, aggregated on the object's own row rather than joined (a join projecting the group multiplies listing rows and lets `fetch_optional` keep one arbitrary membership). `ancestor_group_ids` is the union of the ancestors of every membership group, so an object in two subtrees is reachable from either. Reading membership through a single-valued path is how grants get silently dropped — non-deterministically, which is the worst failure mode this codebase has.
 - Role-linked permission blocks carry their own effect and conditions through expansion — a role-linked deny must override, and a role-linked conditional must stay conditional. Never re-flatten role edges to a hard-coded `allow`/`{}`.
 - Permission blocks are shared and immutable: never `DELETE FROM permission_blocks` by role. Unlink the role's links, then GC only blocks left unreferenced (`unlink_role_blocks_and_gc`).

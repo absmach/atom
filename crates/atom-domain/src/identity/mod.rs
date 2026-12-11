@@ -1,4 +1,5 @@
 pub mod access_tokens;
+pub mod alias;
 pub mod handlers;
 pub(crate) mod oauth_apple;
 pub(crate) mod oauth_github;

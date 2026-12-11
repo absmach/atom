@@ -13,12 +13,7 @@ use atom::{
     config::PkiLifecycleConfig,
     graphql::build_schema,
     identity, metrics,
-    models::{
-        enums::{Effect, SubjectKind},
-        group::CreateGroup,
-        policy::{CreatePermissionBlock, CreateRoleAssignment},
-        role::CreateRole,
-    },
+    models::group::CreateGroup,
 };
 use chrono::{DateTime, Duration, Utc};
 use rcgen::{CertificateParams, KeyPair};
@@ -222,7 +217,7 @@ async fn lifecycle_automation_enforces_the_pr015_contract() {
     // A tenant-scoped operator sees only its tenant because the filter is part
     // of the SQL query; expiry pagination is stable and reports the true total.
     let tenant_operator = common::pki::create_entity(&pool, tenant_a, "life-operator").await;
-    grant_tenant_manage(&pool, tenant_a, tenant_operator).await;
+    common::make_tenant_admin(&pool, tenant_operator, tenant_a).await;
     let from = (now - Duration::days(1)).to_rfc3339();
     let before = (now + Duration::days(2)).to_rfc3339();
     let page_one = schema
@@ -813,56 +808,6 @@ async fn assert_authority_event(pool: &Database, issuer_id: Uuid, tenant_id: Uui
     assert_eq!(details["rotation_procedure"], "PR-003");
     assert!(details["credential_id"].is_null());
     assert!(details["entity_id"].is_null());
-}
-
-async fn grant_tenant_manage(pool: &Database, tenant_id: Uuid, actor_id: Uuid) {
-    let manage: Uuid = crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = 'manage' LIMIT 1",
-        r#"SELECT id FROM actions WHERE name = 'manage' LIMIT 1"#,
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap();
-    let role = atom::authz::repo::create_role(
-        pool,
-        CreateRole {
-            name: format!("m40-manager-{}", Uuid::new_v4()),
-            tenant_id: Some(tenant_id),
-            description: None,
-        },
-    )
-    .await
-    .unwrap();
-    let block = atom::authz::repo::create_permission_block(
-        pool,
-        CreatePermissionBlock {
-            tenant_id: Some(tenant_id),
-            scope_mode: "tenant".into(),
-            object_kind: None,
-            object_type: None,
-            object_id: None,
-            group_id: None,
-            effect: Effect::Allow,
-            conditions: json!({}),
-            action_ids: vec![manage],
-        },
-    )
-    .await
-    .unwrap();
-    atom::authz::repo::replace_role_permission_block_links(pool, role.id, &[block.id])
-        .await
-        .unwrap();
-    atom::authz::repo::create_role_assignment(
-        pool,
-        CreateRoleAssignment {
-            tenant_id: Some(tenant_id),
-            subject_kind: SubjectKind::Entity,
-            subject_id: actor_id,
-            role_id: role.id,
-        },
-    )
-    .await
-    .unwrap();
 }
 
 async fn create_principal_group(pool: &Database, tenant_id: Uuid, members: &[Uuid]) -> Uuid {

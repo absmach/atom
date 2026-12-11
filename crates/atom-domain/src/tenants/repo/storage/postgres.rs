@@ -266,24 +266,6 @@ pub(super) async fn remove_member(
     .map(|result| result.rows_affected())
 }
 
-pub(super) async fn remove_member_assignments(
-    conn: &mut sqlx::PgConnection,
-    tenant_id: Uuid,
-    entity_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"DELETE FROM role_assignments
-           WHERE tenant_id = $1
-             AND subject_kind = 'entity'
-             AND subject_id = $2"#,
-    )
-    .bind(tenant_id)
-    .bind(entity_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
 pub(super) async fn remove_member_groups(
     conn: &mut sqlx::PgConnection,
     tenant_id: Uuid,
@@ -301,24 +283,6 @@ pub(super) async fn remove_member_groups(
     .execute(&mut *conn)
     .await
     .map(|result| result.rows_affected())
-}
-
-pub(super) async fn member_assignments(
-    conn: &mut sqlx::PgConnection,
-    tenant_id: Uuid,
-    entity_id: Uuid,
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT id FROM role_assignments
-           WHERE tenant_id = $1
-             AND subject_kind = 'entity'
-             AND subject_id = $2
-           ORDER BY id"#,
-    )
-    .bind(tenant_id)
-    .bind(entity_id)
-    .fetch_all(&mut *conn)
-    .await
 }
 
 pub(super) async fn member_groups(
@@ -706,26 +670,6 @@ pub(super) async fn purge_rate_windows(
     .execute(&mut *conn)
     .await
     .map(|result| result.rows_affected())
-}
-
-pub(super) async fn purge_object_ids(
-    conn: &mut sqlx::PgConnection,
-    tenant_ids: &[Uuid],
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT id FROM unnest($1::uuid[]) AS t(id)
-           UNION ALL SELECT id FROM entities WHERE tenant_id = ANY($1)
-           UNION ALL SELECT c.id FROM credentials c
-                     JOIN entities e ON e.id = c.entity_id
-                     WHERE e.tenant_id = ANY($1)
-           UNION ALL SELECT id FROM object_groups WHERE tenant_id = ANY($1)
-           UNION ALL SELECT id FROM principal_groups WHERE tenant_id = ANY($1)
-           UNION ALL SELECT id FROM roles WHERE tenant_id = ANY($1)
-           UNION ALL SELECT id FROM resources WHERE tenant_id = ANY($1)"#,
-    )
-    .bind(tenant_ids)
-    .fetch_all(&mut *conn)
-    .await
 }
 
 pub(super) async fn reactivate_credentials(

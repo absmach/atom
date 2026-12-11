@@ -273,19 +273,9 @@ pub async fn profile_version_tenant_target(
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(crate) struct LockedProfile {
-    pub id: Uuid,
     pub tenant_id: Option<Uuid>,
     pub object_kind: String,
     pub kind: String,
-    pub status: String,
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub(crate) struct LockedProfileVersion {
-    pub id: Uuid,
-    pub profile_id: Uuid,
-    pub status: String,
-    pub json_schema: Value,
 }
 
 pub(crate) async fn peek_profile_in_tx(
@@ -295,55 +285,5 @@ pub(crate) async fn peek_profile_in_tx(
     match tx {
         crate::db::DbTransaction::Postgres(conn) => postgres::peek_profile(conn, id).await,
         crate::db::DbTransaction::Sqlite(conn) => sqlite::peek_profile(conn, id).await,
-    }
-}
-
-pub(crate) async fn lock_profile_in_tx(
-    tx: &mut crate::db::DbTransaction<'_>,
-    id: Uuid,
-) -> Result<Option<LockedProfile>, AppError> {
-    match tx {
-        crate::db::DbTransaction::Postgres(conn) => postgres::lock_profile(conn, id).await,
-        crate::db::DbTransaction::Sqlite(conn) => sqlite::lock_profile(conn, id).await,
-    }
-}
-
-pub(crate) async fn lock_enforced_profile_in_tx(
-    tx: &mut crate::db::DbTransaction<'_>,
-    tenant_id: Option<Uuid>,
-    object_kind: &str,
-    kind: &str,
-) -> Result<Option<LockedProfile>, AppError> {
-    match tx {
-        crate::db::DbTransaction::Postgres(conn) => {
-            postgres::lock_enforced_profile(conn, tenant_id, object_kind, kind).await
-        }
-        crate::db::DbTransaction::Sqlite(conn) => {
-            sqlite::lock_enforced_profile(conn, tenant_id, object_kind, kind).await
-        }
-    }
-}
-
-pub(crate) async fn lock_profile_version_in_tx(
-    tx: &mut crate::db::DbTransaction<'_>,
-    id: Uuid,
-) -> Result<Option<LockedProfileVersion>, AppError> {
-    match tx {
-        crate::db::DbTransaction::Postgres(conn) => postgres::lock_profile_version(conn, id).await,
-        crate::db::DbTransaction::Sqlite(conn) => sqlite::lock_profile_version(conn, id).await,
-    }
-}
-
-pub(crate) async fn lock_latest_active_profile_version_in_tx(
-    tx: &mut crate::db::DbTransaction<'_>,
-    profile_id: Uuid,
-) -> Result<Option<LockedProfileVersion>, AppError> {
-    match tx {
-        crate::db::DbTransaction::Postgres(conn) => {
-            postgres::lock_latest_active_profile_version(conn, profile_id).await
-        }
-        crate::db::DbTransaction::Sqlite(conn) => {
-            sqlite::lock_latest_active_profile_version(conn, profile_id).await
-        }
     }
 }

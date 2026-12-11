@@ -280,41 +280,31 @@ impl CredentialMutation {
             .into_iter()
             .map(scope_input_into_model)
             .collect::<Result<Vec<_>>>()?;
-        crate::cache::invalidate::guarded_mutation(
-            state.cache.as_deref(),
-            crate::cache::CacheCategory::CredentialCeiling,
-            std::slice::from_ref(&crate::cache::keys::cred_ceiling(credential_id)),
-            || async {
-                let mut tx = state.begin().await.map_err(db_err)?;
-                service::replace_access_token_scopes_in_tx(
-                    &mut tx,
-                    owner_id,
-                    credential_id,
-                    scopes,
-                )
+        (async {
+            let mut tx = state.begin().await.map_err(db_err)?;
+            service::replace_access_token_scopes_in_tx(&mut tx, owner_id, credential_id, scopes)
                 .await?;
-                audit::commit_with_audit(
-                    state.pool(),
-                    tx,
-                    state.config.events.enabled(),
-                    &audit::AuditEvent {
-                        actor_entity_id: Some(auth.entity_id),
-                        tenant_id: audit_tenant_id,
-                        target_kind: Some("credential"),
-                        target_id: Some(credential_id),
-                        event: "credential.update",
-                        outcome: AuditOutcome::Allow,
-                        details: serde_json::json!({
-                            "entity_id": owner_id,
-                            "kind": "access_token",
-                            "delegated": delegated,
-                            "credential_id": credential_id
-                        }),
-                    },
-                )
-                .await
-            },
-        )
+            audit::commit_with_audit(
+                state.pool(),
+                tx,
+                state.config.events.enabled(),
+                &audit::AuditEvent {
+                    actor_entity_id: Some(auth.entity_id),
+                    tenant_id: audit_tenant_id,
+                    target_kind: Some("credential"),
+                    target_id: Some(credential_id),
+                    event: "credential.update",
+                    outcome: AuditOutcome::Allow,
+                    details: serde_json::json!({
+                        "entity_id": owner_id,
+                        "kind": "access_token",
+                        "delegated": delegated,
+                        "credential_id": credential_id
+                    }),
+                },
+            )
+            .await
+        })
         .await
         .map_err(gql_error)?;
         Ok(true)

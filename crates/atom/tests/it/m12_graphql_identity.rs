@@ -58,29 +58,14 @@ fn authed_as(entity_id: Uuid, query: impl Into<String>) -> Request {
     })
 }
 
-fn authed_scoped(
-    entity_id: Uuid,
-    ceiling: atom::authz::repo::CredentialCeiling,
-    query: impl Into<String>,
-) -> Request {
-    authed_scoped_with_credential(entity_id, Uuid::new_v4(), ceiling, query)
-}
-
-/// Like `authed_scoped`, but with the real credential id — required by the
-/// ceiling-aware listing surfaces, which re-read the ceiling rows by credential.
-fn authed_scoped_with_credential(
-    entity_id: Uuid,
-    credential_id: Uuid,
-    ceiling: atom::authz::repo::CredentialCeiling,
-    query: impl Into<String>,
-) -> Request {
+/// A request as a scoped access token of `entity_id` holding no scope.
+fn authed_scoped(entity_id: Uuid, query: impl Into<String>) -> Request {
     Request::new(query).data(AuthContext {
         entity_id,
         tenant_id: None,
         session_id: None,
-        credential_id: Some(credential_id),
+        credential_id: Some(Uuid::new_v4()),
         scoped: true,
-        ceiling: Some(std::sync::Arc::new(ceiling)),
         cache: None,
     })
 }
@@ -830,8 +815,6 @@ async fn add_and_remove_ownership() {
 #[tokio::test]
 #[ignore]
 async fn unscoped_access_token_carries_owner_authority() {
-    use atom::authz::repo::CredentialCeiling;
-
     let pool = common::pool().await;
     let owner = entity(&pool, "service").await;
     let app_state = state(pool.clone());
@@ -878,7 +861,6 @@ async fn unscoped_access_token_carries_owner_authority() {
     let ctx = authenticate_token(&app_state, &token).await.expect("auth");
     assert_eq!(ctx.entity_id, owner);
     assert!(!ctx.scoped);
-    assert!(ctx.ceiling.is_none());
 
     // An unscoped request may not carry a ceiling.
     let bad = schema
@@ -896,7 +878,6 @@ async fn unscoped_access_token_carries_owner_authority() {
     let scoped_caller = schema
         .execute(authed_scoped(
             owner,
-            CredentialCeiling { entries: vec![] },
             r#"mutation { createAccessToken(input: { name: "esc", scoped: false, scopes: [] }) { credentialId } }"#,
         ))
         .await;
@@ -1211,8 +1192,6 @@ async fn access_token_authentication_stamps_last_used_at() {
 #[tokio::test]
 #[ignore]
 async fn admin_lists_and_manages_delegated_tokens() {
-    use atom::authz::repo::CredentialCeiling;
-
     let pool = common::pool().await;
     let owner = entity(&pool, "service").await;
     let outsider = entity(&pool, "human").await;
@@ -1256,11 +1235,7 @@ async fn admin_lists_and_manages_delegated_tokens() {
         "caller without manage must not list another subject's tokens"
     );
     let scoped_denied = schema
-        .execute(authed_scoped(
-            common::admin_id(),
-            CredentialCeiling { entries: vec![] },
-            list_query,
-        ))
+        .execute(authed_scoped(common::admin_id(), list_query))
         .await;
     assert!(
         !scoped_denied.errors.is_empty(),

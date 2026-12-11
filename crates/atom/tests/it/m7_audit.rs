@@ -10,14 +10,8 @@ use crate::common;
 use atom::{
     audit,
     config::AuditPolicyConfig,
-    models::{
-        access::AuditQuery,
-        enums::{AuditOutcome, Effect, GrantKind, ScopeKind, SubjectKind},
-        policy::CreatePolicyBinding,
-        tenant::CreateTenant,
-    },
+    models::{enums::AuditOutcome, tenant::CreateTenant},
 };
-use chrono::Utc;
 use common::pool;
 use serde_json::json;
 use uuid::Uuid;
@@ -51,17 +45,6 @@ async fn human(pool: &atom::db::Database, tenant_id: Option<Uuid>) -> Uuid {
     id
 }
 
-async fn capability_id(pool: &atom::db::Database, name: &str) -> Uuid {
-    crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = $1 LIMIT 1",
-        r#"SELECT id FROM actions WHERE name = $1 LIMIT 1"#,
-    )
-    .bind(name)
-    .fetch_one(pool)
-    .await
-    .expect("capability")
-}
-
 #[tokio::test]
 #[ignore]
 async fn audit_write_persists_tenant_id() {
@@ -90,93 +73,6 @@ async fn audit_write_persists_tenant_id() {
     .await
     .expect("audit tenant id");
     assert_eq!(stored, t);
-}
-
-#[tokio::test]
-#[ignore]
-async fn tenant_audit_filter_returns_only_allowed_tenant_rows() {
-    let p = pool().await;
-    let t1 = tenant(&p).await;
-    let t2 = tenant(&p).await;
-    let auditor = human(&p, None).await;
-
-    atom::authz::repo::create_policy(
-        &p,
-        CreatePolicyBinding {
-            tenant_id: Some(t1),
-            subject_kind: SubjectKind::Entity,
-            subject_id: auditor,
-            grant_kind: GrantKind::Capability,
-            grant_id: capability_id(&p, "read").await,
-            scope_kind: ScopeKind::ObjectKind,
-            scope_ref: Some("audit_log".to_string()),
-            effect: Effect::Allow,
-            conditions: json!({}),
-        },
-    )
-    .await
-    .expect("audit log read policy");
-
-    audit::write(
-        &p,
-        false,
-        audit::AuditEvent {
-            actor_entity_id: Some(auditor),
-            tenant_id: Some(t1),
-            target_kind: Some("entity"),
-            target_id: Some(auditor),
-            event: "m7.visible",
-            outcome: AuditOutcome::Allow,
-            details: json!({}),
-        },
-    )
-    .await;
-    audit::write(
-        &p,
-        false,
-        audit::AuditEvent {
-            actor_entity_id: Some(auditor),
-            tenant_id: Some(t2),
-            target_kind: Some("entity"),
-            target_id: Some(auditor),
-            event: "m7.hidden",
-            outcome: AuditOutcome::Allow,
-            details: json!({}),
-        },
-    )
-    .await;
-
-    let allowed = atom::authz::repo::tenant_ids_for_action_on_object_kind(
-        &p,
-        auditor,
-        "read",
-        "audit_log",
-        None,
-    )
-    .await
-    .expect("tenant filter");
-    let logs = atom::authz::repo::audit_logs(
-        &p,
-        AuditQuery {
-            actor_entity_id: Some(auditor),
-            tenant_id: None,
-            target_kind: None,
-            target_id: None,
-            event: None,
-            outcome: None,
-            from: Some(Utc::now() - chrono::Duration::minutes(5)),
-            to: None,
-            limit: 20,
-            offset: 0,
-        },
-        Some(allowed),
-    )
-    .await
-    .expect("audit logs");
-
-    assert!(logs.items.iter().any(|item| item.event == "m7.visible"));
-    assert!(!logs.items.iter().any(|item| item.event == "m7.hidden"));
-    assert!(logs.items.iter().all(|item| item.tenant_id == Some(t1)));
 }
 
 #[tokio::test]
@@ -274,158 +170,6 @@ async fn hot_path_allow_db_audit_can_be_enabled() {
     assert_eq!(
         details["identifier"],
         json!(format!("m7-human-{entity_id}"))
-    );
-}
-
-/// Create a role carrying one tenant-scoped block (the given effect) for `read`,
-/// assigned to `subject`. Returns the role id.
-async fn read_role(
-    pool: &atom::db::Database,
-    tenant_id: Uuid,
-    subject: Uuid,
-    effect: &str,
-) -> Uuid {
-    let read = capability_id(pool, "read").await;
-    let role = atom::authz::repo::create_role(
-        pool,
-        atom::models::role::CreateRole {
-            name: format!("m7-role-{}", Uuid::new_v4()),
-            tenant_id: Some(tenant_id),
-            description: None,
-        },
-    )
-    .await
-    .expect("create role");
-    let block: Uuid = crate::common::db::query_scalar("INSERT INTO permission_blocks (scope_mode, tenant_id, effect) VALUES ('tenant', $1, $2) RETURNING id", r#"INSERT INTO permission_blocks (scope_mode, tenant_id, effect) VALUES ('tenant', $1, $2) RETURNING id"#)
-    .bind(tenant_id)
-    .bind(effect)
-    .fetch_one(pool)
-    .await
-    .expect("block");
-    crate::common::db::query(
-        "INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)",
-        r#"INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)"#,
-    )
-    .bind(block)
-    .bind(read)
-    .execute(pool)
-    .await
-    .expect("block action");
-    atom::authz::repo::replace_role_permission_block_links(pool, role.id, &[block])
-        .await
-        .expect("link");
-    atom::authz::repo::create_role_assignment(
-        pool,
-        atom::models::policy::CreateRoleAssignment {
-            tenant_id: Some(tenant_id),
-            subject_kind: SubjectKind::Entity,
-            subject_id: subject,
-            role_id: role.id,
-        },
-    )
-    .await
-    .expect("assign role");
-    role.id
-}
-
-/// A scoped access token reads audit logs only where its ceiling also allows
-/// it: owner authority alone must not admit a tenant the ceiling excludes.
-#[tokio::test]
-#[ignore]
-async fn audit_tenant_filter_honours_the_token_ceiling() {
-    let p = pool().await;
-    let t = tenant(&p).await;
-    let owner = human(&p, Some(t)).await;
-    read_role(&p, t, owner, "allow").await;
-    let read = capability_id(&p, "read").await;
-    let ceiling = |object_kind: &str| atom::authz::repo::CredentialCeiling {
-        entries: vec![atom::authz::repo::EffectiveGrant {
-            assignment_id: Uuid::new_v4(),
-            block_id: Uuid::new_v4(),
-            role_id: None,
-            role_name: None,
-            via: "access_token_ceiling".to_string(),
-            tenant_boundary: None,
-            scope_kind: atom::models::enums::ScopeKind::ObjectKind,
-            scope_ref: Some(object_kind.to_string()),
-            capability_id: read,
-            effect: atom::models::enums::Effect::Allow,
-            conditions: json!({}),
-        }],
-    };
-
-    let resource_only = ceiling("resource");
-    let tenants = atom::authz::repo::tenant_ids_for_action_on_object_kind(
-        &p,
-        owner,
-        "read",
-        "audit_log",
-        Some(&resource_only),
-    )
-    .await
-    .expect("tenant ids");
-    assert!(
-        !tenants.contains(&t),
-        "a ceiling of read on resources must not admit audit logs, got: {tenants:?}"
-    );
-
-    // Control: a ceiling that does allow audit logs keeps the owner's tenant.
-    let audit = ceiling("audit_log");
-    let tenants = atom::authz::repo::tenant_ids_for_action_on_object_kind(
-        &p,
-        owner,
-        "read",
-        "audit_log",
-        Some(&audit),
-    )
-    .await
-    .expect("tenant ids");
-    assert!(
-        tenants.contains(&t),
-        "a ceiling of read on audit_log must keep the tenant"
-    );
-}
-
-/// The audit-log tenant filter must honour role-block effect: a role whose only
-/// read block is a *deny* must not grant the tenant's audit logs (the legacy
-/// query treated any role with a read block as an unconditional allow).
-#[tokio::test]
-#[ignore]
-async fn audit_tenant_filter_honours_role_deny() {
-    let p = pool().await;
-    let t = tenant(&p).await;
-    let denied_subject = human(&p, Some(t)).await;
-    let allowed_subject = human(&p, Some(t)).await;
-
-    read_role(&p, t, denied_subject, "deny").await;
-    let tenants = atom::authz::repo::tenant_ids_for_action_on_object_kind(
-        &p,
-        denied_subject,
-        "read",
-        "audit_log",
-        None,
-    )
-    .await
-    .expect("tenant ids");
-    assert!(
-        !tenants.contains(&t),
-        "a role whose only read block is a deny must not grant audit access, got: {tenants:?}"
-    );
-
-    // Control: a separate subject with an allow role does get the tenant.
-    read_role(&p, t, allowed_subject, "allow").await;
-    let tenants = atom::authz::repo::tenant_ids_for_action_on_object_kind(
-        &p,
-        allowed_subject,
-        "read",
-        "audit_log",
-        None,
-    )
-    .await
-    .expect("tenant ids");
-    assert!(
-        tenants.contains(&t),
-        "a role with an allow read block must grant audit access"
     );
 }
 

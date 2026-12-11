@@ -87,14 +87,6 @@ fn persisted_v1_enum_spellings_match_runtime() {
     };
 
     assert_eq!(
-        serialized(&[
-            ActionAssignmentDecision::Allow,
-            ActionAssignmentDecision::Deny,
-            ActionAssignmentDecision::RequireOverride,
-        ]),
-        expected("actionAssignmentDecision")
-    );
-    assert_eq!(
         serialized(&[AuditOutcome::Allow, AuditOutcome::Deny, AuditOutcome::Error]),
         expected("auditOutcome")
     );
@@ -122,10 +114,6 @@ fn persisted_v1_enum_spellings_match_runtime() {
             DeletedFilter::All
         ]),
         expected("deletedFilter")
-    );
-    assert_eq!(
-        serialized(&[Effect::Allow, Effect::Deny]),
-        expected("effect")
     );
     assert_eq!(
         serialized(&[
@@ -161,10 +149,6 @@ fn persisted_v1_enum_spellings_match_runtime() {
         expected("entityStatus")
     );
     assert_eq!(
-        serialized(&[GrantKind::Capability, GrantKind::Role]),
-        expected("grantKind")
-    );
-    assert_eq!(
         serialized(&[
             GroupOrderField::CreatedAt,
             GroupOrderField::UpdatedAt,
@@ -174,50 +158,8 @@ fn persisted_v1_enum_spellings_match_runtime() {
         expected("groupOrderField")
     );
     assert_eq!(
-        serialized(&[
-            ObjectKind::Entity,
-            ObjectKind::Resource,
-            ObjectKind::Group,
-            ObjectKind::Tenant,
-            ObjectKind::Role,
-            ObjectKind::Policy,
-            ObjectKind::Credential,
-            ObjectKind::ApiEndpoint,
-            ObjectKind::AuditLog,
-            ObjectKind::SigningKey,
-        ]),
-        expected("objectKind")
-    );
-    assert_eq!(
-        serialized(&[
-            ResourceOrderField::CreatedAt,
-            ResourceOrderField::UpdatedAt,
-            ResourceOrderField::Name,
-            ResourceOrderField::Kind,
-        ]),
-        expected("resourceOrderField")
-    );
-    assert_eq!(
-        serialized(&[
-            ScopeKind::Platform,
-            ScopeKind::Tenant,
-            ScopeKind::ObjectKind,
-            ScopeKind::ObjectType,
-            ScopeKind::Object,
-            ScopeKind::GroupObjectType,
-            ScopeKind::GroupTreeObjectType,
-            ScopeKind::GroupChildKind,
-            ScopeKind::GroupDescendantKind,
-        ]),
-        expected("scopeKind")
-    );
-    assert_eq!(
         serialized(&[SortDir::Asc, SortDir::Desc]),
         expected("sortDir")
-    );
-    assert_eq!(
-        serialized(&[SubjectKind::Entity, SubjectKind::Group]),
-        expected("subjectKind")
     );
     assert_eq!(
         serialized(&[
@@ -248,56 +190,22 @@ fn persisted_v1_enum_spellings_match_runtime() {
             assert_eq!(schema_values, contract_values);
         };
     }
-    schema_matches!(ActionAssignmentDecision, "actionAssignmentDecision");
     schema_matches!(AuditOutcome, "auditOutcome");
     schema_matches!(CredentialKind, "credentialKind");
     schema_matches!(CredentialStatus, "credentialStatus");
     schema_matches!(DeletedFilter, "deletedFilter");
-    schema_matches!(Effect, "effect");
     schema_matches!(EntityKind, "entityKind");
     schema_matches!(EntityOrderField, "entityOrderField");
     schema_matches!(EntityStatus, "entityStatus");
-    schema_matches!(GrantKind, "grantKind");
     schema_matches!(GroupOrderField, "groupOrderField");
-    schema_matches!(ObjectKind, "objectKind");
-    schema_matches!(ResourceOrderField, "resourceOrderField");
-    schema_matches!(ScopeKind, "scopeKind");
     schema_matches!(SortDir, "sortDir");
-    schema_matches!(SubjectKind, "subjectKind");
     schema_matches!(TenantOrderField, "tenantOrderField");
     schema_matches!(TenantStatus, "tenantStatus");
 }
 
 #[test]
-fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
-    fn seeded_actions(sql: &str) -> Vec<String> {
-        let marker = "INSERT INTO actions (name, description) VALUES";
-        sql.split(marker)
-            .skip(1)
-            .flat_map(|tail| tail.split(';').next().into_iter())
-            .flat_map(str::lines)
-            .filter_map(|line| {
-                let rest = line.trim().strip_prefix("('")?;
-                let end = rest.find("',")?;
-                Some(rest[..end].to_string())
-            })
-            .collect()
-    }
-
+fn database_string_domains_match_the_v1_contract() {
     let contract = contract();
-    let runtime_actions = seeded_actions(include_str!("../../../migrations/001_initial.sql"));
-    assert_eq!(
-        runtime_actions,
-        contract_strings(&contract["seededActions"])
-    );
-
-    let endpoint_authorization = &contract["authorizationTargets"]["api_endpoint"];
-    assert_eq!(
-        contract_strings(&endpoint_authorization["mutationActions"]),
-        ["manage"]
-    );
-    assert_eq!(endpoint_authorization["mutationScope"], "platform");
-
     assert_eq!(
         contract["bootstrapReconciliation"]["tenantCreator"],
         "active_membership_holding_admin"
@@ -306,23 +214,12 @@ fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
     let managed_by = &contract["managedBy"];
     assert!(managed_by["apiManaged"].is_null());
     assert_eq!(managed_by["configOwned"], "config");
-    assert_eq!(managed_by["systemTenantAdmin"], "system:tenant-admin");
-    assert_eq!(
-        managed_by["systemTenantAdminTables"],
-        serde_json::json!(["roles", "permission_blocks"])
-    );
     assert_eq!(
         managed_by["apiMutationRejectedMarkers"],
         serde_json::json!(["config"])
     );
-    assert_eq!(
-        managed_by["bootstrapReconciledMarkers"],
-        serde_json::json!(["system:tenant-admin"])
-    );
     let managed_by_guard = include_str!("../../atom-domain/src/managed_by/mod.rs");
-    let tenant_admin_migration = include_str!("../../../migrations/001_initial.sql");
     assert!(managed_by_guard.contains("value == \"config\""));
-    assert!(tenant_admin_migration.contains("'config', 'system:tenant-admin'"));
 
     let persisted = &contract["persistedStrings"];
     assert_eq!(
@@ -358,25 +255,6 @@ fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
         contract_strings(&persisted["signingKeyStatus"]),
         ["primary", "standby", "retired"]
     );
-    assert_eq!(
-        contract_strings(&persisted["permissionBlockScopeMode"]),
-        [
-            "platform",
-            "tenant",
-            "object_kind",
-            "object_type",
-            "object",
-            "group",
-            "group_direct_objects",
-            "group_descendant_objects",
-            "group_child_groups",
-            "group_descendant_groups",
-        ]
-    );
-    assert_eq!(
-        contract_strings(&persisted["accessTokenCeilingScopeMode"]),
-        ["platform", "tenant", "object_kind", "object_type", "object"]
-    );
 
     // Atom's migrations, and the tables Proton generates for Atom's default
     // app: callers, tenants and memberships now live in the latter, with
@@ -397,13 +275,7 @@ fn seeded_actions_and_database_string_domains_match_the_v1_contract() {
         "CHECK (kind IN ('password', 'access_token', 'certificate', 'shared_key'))",
         "CHECK (status IN ('primary', 'standby', 'retired'))",
         "CHECK (status IN ('active', 'invited', 'suspended', 'left'))",
-        "CHECK (object_kind IN ('entity', 'resource', 'group', 'tenant', 'role', 'policy', 'credential', 'audit_log', 'signing_key'))",
-        "CHECK (scope_mode IN ('platform', 'tenant', 'object_kind', 'object_type', 'object', 'group', 'group_direct_objects', 'group_descendant_objects', 'group_child_groups', 'group_descendant_groups'))",
-        "CHECK (effect IN ('allow', 'deny'))",
-        "CHECK (subject_kind IN ('entity', 'group'))",
-        "CHECK (scope_mode IN ('platform', 'tenant', 'object_kind', 'object_type', 'object'))",
         "CHECK (outcome IN ('allow', 'deny', 'error'))",
-        "CHECK (decision IN ('allow', 'deny', 'require_override'))",
         "CHECK (method IN ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'))",
         "CHECK (operation_kind IN ('query', 'mutation'))",
         "CHECK (auth_mode IN ('caller_context', 'service_context'))",
@@ -1092,7 +964,7 @@ fn deployment_environment_surface_matches_v1_contract() {
     );
     assert_eq!(
         artifact_names.len(),
-        190,
+        188,
         "review any deployment API addition"
     );
 
@@ -1252,11 +1124,6 @@ fn deployment_environment_surface_matches_v1_contract() {
         default("ATOM_CACHE_TTL_CREDENTIAL_SECS"),
         cache.ttl.credential_secs
     );
-    assert_eq!(
-        default("ATOM_CACHE_TTL_CREDENTIAL_CEILING_SECS"),
-        cache.ttl.credential_ceiling_secs
-    );
-    assert_eq!(default("ATOM_CACHE_TTL_GRANTS_SECS"), cache.ttl.grants_secs);
 
     let enrollment = crate::config::EnrollmentConfig::default();
     assert_eq!(default("ATOM_PKI_ENROLLMENT_ENABLED"), enrollment.enabled);
@@ -1734,7 +1601,6 @@ mod cache_wire {
     use uuid::Uuid;
 
     use crate::{
-        authz::repo::{CredentialCeiling, EffectiveGrant},
         cache::{
             entries::{
                 CredentialCacheEntry, EntityStatusCacheEntry, SessionCacheEntry,
@@ -1743,7 +1609,7 @@ mod cache_wire {
             keys, CacheClient,
         },
         config::{CacheConfig, CacheMode},
-        models::enums::{CredentialStatus, Effect, EntityStatus, ScopeKind, TenantStatus},
+        models::enums::{CredentialStatus, EntityStatus, TenantStatus},
     };
 
     fn insert_wire<T: Serialize>(values: &mut BTreeMap<String, String>, name: &str, value: &T) {
@@ -1758,9 +1624,6 @@ mod cache_wire {
         let nil = Uuid::nil();
         let id1 = Uuid::from_u128(1);
         let id2 = Uuid::from_u128(2);
-        let id3 = Uuid::from_u128(3);
-        let id4 = Uuid::from_u128(4);
-        let id5 = Uuid::from_u128(5);
         let at = Utc
             .timestamp_opt(1_700_000_000, 123_456_789)
             .single()
@@ -1836,51 +1699,6 @@ mod cache_wire {
             },
         );
 
-        let role_grant = EffectiveGrant {
-            assignment_id: nil,
-            block_id: id1,
-            role_id: Some(id2),
-            role_name: Some("operator".into()),
-            via: "group:parent -> child".into(),
-            tenant_boundary: Some(id3),
-            scope_kind: ScopeKind::GroupTreeObjectType,
-            scope_ref: Some(format!("{id4}:resource:channel")),
-            capability_id: id5,
-            effect: Effect::Deny,
-            conditions: serde_json::json!({
-                "context.ip": {"in": ["192.0.2.1", "2001:db8::1"]},
-                "entity.risk": {"gte": 7},
-                "sentinel": [true, null, "v1"]
-            }),
-        };
-        let direct_grant = EffectiveGrant {
-            assignment_id: id5,
-            block_id: id4,
-            role_id: None,
-            role_name: None,
-            via: "direct".into(),
-            tenant_boundary: None,
-            scope_kind: ScopeKind::Platform,
-            scope_ref: None,
-            capability_id: id3,
-            effect: Effect::Allow,
-            conditions: serde_json::json!({}),
-        };
-        insert_wire(&mut values, "payload.effective_grant.role", &role_grant);
-        insert_wire(&mut values, "payload.effective_grant.direct", &direct_grant);
-        insert_wire(
-            &mut values,
-            "payload.grants",
-            &vec![role_grant.clone(), direct_grant.clone()],
-        );
-        insert_wire(
-            &mut values,
-            "payload.credential_ceiling",
-            &CredentialCeiling {
-                entries: vec![direct_grant],
-            },
-        );
-
         for (name, value) in [
             ("active", EntityStatus::Active),
             ("inactive", EntityStatus::Inactive),
@@ -1906,22 +1724,6 @@ mod cache_wire {
                 &format!("enum.credential_status.{name}"),
                 &value,
             );
-        }
-        for (name, value) in [
-            ("platform", ScopeKind::Platform),
-            ("tenant", ScopeKind::Tenant),
-            ("object_kind", ScopeKind::ObjectKind),
-            ("object_type", ScopeKind::ObjectType),
-            ("object", ScopeKind::Object),
-            ("group_object_type", ScopeKind::GroupObjectType),
-            ("group_tree_object_type", ScopeKind::GroupTreeObjectType),
-            ("group_child_kind", ScopeKind::GroupChildKind),
-            ("group_descendant_kind", ScopeKind::GroupDescendantKind),
-        ] {
-            insert_wire(&mut values, &format!("enum.scope_kind.{name}"), &value);
-        }
-        for (name, value) in [("allow", Effect::Allow), ("deny", Effect::Deny)] {
-            insert_wire(&mut values, &format!("enum.effect.{name}"), &value);
         }
         values
     }
@@ -1965,16 +1767,6 @@ mod cache_wire {
                 keys::credential(id),
                 "atom:v1:credential:00000000-0000-0000-0000-000000000000",
                 "atom:v1:credential:<credential-uuid>",
-            ),
-            (
-                keys::cred_ceiling(id),
-                "atom:v1:cred_ceiling:00000000-0000-0000-0000-000000000000",
-                "atom:v1:cred_ceiling:<credential-uuid>",
-            ),
-            (
-                keys::grants(id),
-                "atom:v1:grants:00000000-0000-0000-0000-000000000000",
-                "atom:v1:grants:<subject-uuid>",
             ),
         ] {
             assert_eq!(key, expected);
@@ -2053,56 +1845,6 @@ mod cache_wire {
                 true,
             )
         );
-
-        let grant = EffectiveGrant {
-            assignment_id: id,
-            block_id: Uuid::from_u128(2),
-            role_id: Some(Uuid::from_u128(3)),
-            role_name: Some("operator".into()),
-            via: "group:path".into(),
-            tenant_boundary: Some(Uuid::from_u128(4)),
-            scope_kind: ScopeKind::Tenant,
-            scope_ref: Some("scope-ref".into()),
-            capability_id: Uuid::from_u128(5),
-            effect: Effect::Deny,
-            conditions: serde_json::json!({"sentinel": 7}),
-        };
-        type GrantWire = (
-            Uuid,
-            Uuid,
-            Option<Uuid>,
-            Option<String>,
-            String,
-            Option<Uuid>,
-            ScopeKind,
-            Option<String>,
-            Uuid,
-            Effect,
-            serde_json::Value,
-        );
-        let expected_grant: GrantWire = (
-            id,
-            Uuid::from_u128(2),
-            Some(Uuid::from_u128(3)),
-            Some("operator".into()),
-            "group:path".into(),
-            Some(Uuid::from_u128(4)),
-            ScopeKind::Tenant,
-            Some("scope-ref".into()),
-            Uuid::from_u128(5),
-            Effect::Deny,
-            serde_json::json!({"sentinel": 7}),
-        );
-        let grant_bytes = rmp_serde::to_vec(&grant).expect("grant");
-        let positional: GrantWire = rmp_serde::from_slice(&grant_bytes).expect("grant positions");
-        assert_eq!(positional, expected_grant);
-        let ceiling = CredentialCeiling {
-            entries: vec![grant],
-        };
-        let ceiling_positional: (Vec<GrantWire>,) =
-            rmp_serde::from_slice(&rmp_serde::to_vec(&ceiling).expect("ceiling"))
-                .expect("ceiling positions");
-        assert_eq!(ceiling_positional, (vec![expected_grant],));
     }
 }
 

@@ -408,8 +408,6 @@ pub enum CacheCategory {
     EntityStatus,
     TenantStatus,
     Credential,
-    CredentialCeiling,
-    Grants,
 }
 
 impl CacheCategory {
@@ -419,8 +417,6 @@ impl CacheCategory {
             Self::EntityStatus => "entity_status",
             Self::TenantStatus => "tenant_status",
             Self::Credential => "credential",
-            Self::CredentialCeiling => "credential_ceiling",
-            Self::Grants => "grants",
         }
     }
 
@@ -433,8 +429,6 @@ impl CacheCategory {
             Self::EntityStatus => cfg.entity_status_secs,
             Self::TenantStatus => cfg.tenant_status_secs,
             Self::Credential => cfg.credential_secs,
-            Self::CredentialCeiling => cfg.credential_ceiling_secs,
-            Self::Grants => cfg.grants_secs,
         };
         Duration::from_secs(secs)
     }
@@ -1567,7 +1561,7 @@ mod tests {
         let old_client = CacheClient::connect(&cfg).await.expect("old client");
         let key = unique_key("replacement-reader");
         let (version, epoch) = match old_client
-            .lookup::<Payload>(CacheCategory::Grants, &key)
+            .lookup::<Payload>(CacheCategory::Session, &key)
             .await
         {
             Lookup::Miss { version, epoch } => (version, epoch),
@@ -1597,7 +1591,7 @@ mod tests {
             value: "loaded before Redis replacement".into(),
         };
         old_client
-            .try_populate(CacheCategory::Grants, &key, version, epoch, &stale)
+            .try_populate(CacheCategory::Session, &key, version, epoch, &stale)
             .await;
         assert!(
             old_client.incarnation_unsafe.load(Ordering::Acquire),
@@ -1605,12 +1599,12 @@ mod tests {
         );
         assert!(matches!(
             old_client
-                .lookup::<Payload>(CacheCategory::Grants, &key)
+                .lookup::<Payload>(CacheCategory::Session, &key)
                 .await,
             Lookup::Unavailable
         ));
         assert!(old_client
-            .begin(CacheCategory::Grants, std::slice::from_ref(&key))
+            .begin(CacheCategory::Session, std::slice::from_ref(&key))
             .await
             .is_err());
         assert!(matches!(
@@ -1619,7 +1613,7 @@ mod tests {
         ));
 
         let (new_version, new_epoch) = match new_client
-            .lookup::<Payload>(CacheCategory::Grants, &key)
+            .lookup::<Payload>(CacheCategory::Session, &key)
             .await
         {
             Lookup::Miss { version, epoch } => (version, epoch),
@@ -1629,10 +1623,10 @@ mod tests {
             value: "loaded after replacement".into(),
         };
         new_client
-            .try_populate(CacheCategory::Grants, &key, new_version, new_epoch, &fresh)
+            .try_populate(CacheCategory::Session, &key, new_version, new_epoch, &fresh)
             .await;
         match new_client
-            .lookup::<Payload>(CacheCategory::Grants, &key)
+            .lookup::<Payload>(CacheCategory::Session, &key)
             .await
         {
             Lookup::Hit(got) => assert_eq!(got, fresh),
@@ -1658,7 +1652,7 @@ mod tests {
             .expect("delete marker");
 
         assert!(matches!(
-            client.lookup::<Payload>(CacheCategory::Grants, &key).await,
+            client.lookup::<Payload>(CacheCategory::Session, &key).await,
             Lookup::Unavailable
         ));
         let _: () = redis::cmd("SET")
@@ -1672,7 +1666,7 @@ mod tests {
             Err(CacheError::IncarnationChanged)
         ));
         assert!(client
-            .begin(CacheCategory::Grants, std::slice::from_ref(&key))
+            .begin(CacheCategory::Session, std::slice::from_ref(&key))
             .await
             .is_err());
     }
@@ -1685,7 +1679,7 @@ mod tests {
         let old_client = CacheClient::connect(&cfg).await.expect("old client");
         let key = unique_key("replacement-writer");
         let lease = old_client
-            .begin(CacheCategory::Grants, std::slice::from_ref(&key))
+            .begin(CacheCategory::Session, std::slice::from_ref(&key))
             .await
             .expect("begin old-generation mutation");
         let mut conn = old_client.get_conn().await.expect("conn");
@@ -1721,7 +1715,7 @@ mod tests {
             .expect("peer client");
         let key = unique_key("lost-end-lease");
         let lease = first
-            .begin(CacheCategory::Grants, std::slice::from_ref(&key))
+            .begin(CacheCategory::Session, std::slice::from_ref(&key))
             .await
             .expect("begin mutation");
 
@@ -1761,7 +1755,7 @@ mod tests {
         first.end(lease).await;
         assert!(first.incarnation_unsafe.load(Ordering::Acquire));
         assert!(matches!(
-            peer.lookup::<Payload>(CacheCategory::Grants, &key).await,
+            peer.lookup::<Payload>(CacheCategory::Session, &key).await,
             Lookup::Unavailable
         ));
         assert!(peer.incarnation_unsafe.load(Ordering::Acquire));
@@ -1786,7 +1780,7 @@ mod tests {
     async fn lookup_on_absent_key_is_a_clean_miss_at_version_zero() {
         let client = test_client().await;
         let key = unique_key("lookup-miss");
-        match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Miss { version, epoch } => assert_eq!((version, epoch), (0, 0)),
             other => panic!("expected a clean miss, got {other:?}"),
         }
@@ -1801,15 +1795,15 @@ mod tests {
             value: "hello".into(),
         };
 
-        let (version, epoch) = match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        let (version, epoch) = match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Miss { version, epoch } => (version, epoch),
             other => panic!("expected miss before populate, got {other:?}"),
         };
         client
-            .try_populate(CacheCategory::Grants, &key, version, epoch, &value)
+            .try_populate(CacheCategory::Session, &key, version, epoch, &value)
             .await;
 
-        match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Hit(got) => assert_eq!(got, value),
             other => panic!("expected a hit after populate, got {other:?}"),
         }
@@ -1841,7 +1835,7 @@ mod tests {
             .await
             .expect("seed corrupt payload");
 
-        match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Miss { .. } => {}
             other => panic!("expected corrupt payload to be a miss, got {other:?}"),
         }
@@ -1898,7 +1892,7 @@ mod tests {
 
         // A mutation opens its barrier *after* the reader observed version 1.
         let _lease = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("begin");
 
@@ -1928,7 +1922,7 @@ mod tests {
         // A concurrent mutation bumps the version between the reader's
         // initial lookup and its populate attempt.
         let lease = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("begin");
         client.end(lease).await;
@@ -1969,11 +1963,11 @@ mod tests {
             value: "stale".into(),
         };
         client
-            .try_populate(CacheCategory::Grants, &key, 0, 0, &stale_value)
+            .try_populate(CacheCategory::Session, &key, 0, 0, &stale_value)
             .await;
 
         // Must still be a miss — the stale write was discarded.
-        match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Miss { .. } => {}
             Lookup::Hit(got) => panic!("stale write should have been rejected, got {got:?}"),
             other => panic!("unexpected lookup outcome: {other:?}"),
@@ -1987,7 +1981,7 @@ mod tests {
         let key = unique_key("dirty");
         let keys = vec![key.clone()];
 
-        let (version, epoch) = match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        let (version, epoch) = match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Miss { version, epoch } => (version, epoch),
             other => panic!("expected miss, got {other:?}"),
         };
@@ -1995,21 +1989,21 @@ mod tests {
             value: "before-mutation".into(),
         };
         client
-            .try_populate(CacheCategory::Grants, &key, version, epoch, &value)
+            .try_populate(CacheCategory::Session, &key, version, epoch, &value)
             .await;
         // Confirm it's actually cached before dirtying it.
         assert!(matches!(
-            client.lookup::<Payload>(CacheCategory::Grants, &key).await,
+            client.lookup::<Payload>(CacheCategory::Session, &key).await,
             Lookup::Hit(_)
         ));
 
         // `begin` marks it dirty and clears the payload without an `end`.
         let _lease = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("begin");
 
-        match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Miss { .. } => {}
             Lookup::Hit(got) => panic!("dirty entry served as a hit: {got:?}"),
             other => panic!("unexpected outcome: {other:?}"),
@@ -2023,7 +2017,7 @@ mod tests {
         let keys: Vec<String> = (0..5).map(|i| unique_key(&format!("bulk-{i}"))).collect();
 
         let lease = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("begin");
         for key in &keys {
@@ -2070,7 +2064,7 @@ mod tests {
         keys.push(keys[0].clone());
 
         let lease = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("begin deduplicated bulk mutation");
         assert_eq!(lease.logical_keys.len(), BULK_CHUNK_SIZE + 1);
@@ -2095,7 +2089,7 @@ mod tests {
         let calls = std::sync::atomic::AtomicUsize::new(0);
 
         let first: Payload = client
-            .get_or_load(CacheCategory::Grants, &key, || {
+            .get_or_load(CacheCategory::Session, &key, || {
                 calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 async {
                     Ok(Payload {
@@ -2109,7 +2103,7 @@ mod tests {
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         let second: Payload = client
-            .get_or_load(CacheCategory::Grants, &key, || {
+            .get_or_load(CacheCategory::Session, &key, || {
                 calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 async {
                     Ok(Payload {
@@ -2144,7 +2138,7 @@ mod tests {
 
         // Reader observes the version before any mutation has happened.
         let (observed_version, observed_epoch) =
-            match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+            match client.lookup::<Payload>(CacheCategory::Session, &key).await {
                 Lookup::Miss { version, epoch } => (version, epoch),
                 other => panic!("expected initial miss, got {other:?}"),
             };
@@ -2154,7 +2148,7 @@ mod tests {
         // version and marks dirty, then end clears dirty after the mutation
         // commits.
         let lease = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("begin");
         client.end(lease).await;
@@ -2166,7 +2160,7 @@ mod tests {
         };
         client
             .try_populate(
-                CacheCategory::Grants,
+                CacheCategory::Session,
                 &key,
                 observed_version,
                 observed_epoch,
@@ -2178,7 +2172,7 @@ mod tests {
         // next reader must see a clean miss (correctness bound: even though
         // the mutation revealed no new payload of its own, the stale write
         // must never have applied), never the disallowed value.
-        match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Hit(got) => assert_ne!(
                 got, stale_value,
                 "stale reader was able to poison the cache after a concurrent mutation"
@@ -2208,14 +2202,14 @@ mod tests {
 
         // The mutation begins — the key is now dirty.
         let lease = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("begin");
 
         // A reader's `lookup` lands *while the mutation is still in
         // flight* — this is the case the previous test didn't cover.
         let (dirty_window_version, dirty_window_epoch) =
-            match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+            match client.lookup::<Payload>(CacheCategory::Session, &key).await {
                 Lookup::Miss { version, epoch } => (version, epoch),
                 other => panic!("expected a miss while dirty, got {other:?}"),
             };
@@ -2233,7 +2227,7 @@ mod tests {
         };
         client
             .try_populate(
-                CacheCategory::Grants,
+                CacheCategory::Session,
                 &key,
                 dirty_window_version,
                 dirty_window_epoch,
@@ -2241,7 +2235,7 @@ mod tests {
             )
             .await;
 
-        match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Hit(got) => assert_ne!(
                 got, stale_value,
                 "a reader that started during the mutation's dirty window was able to poison \
@@ -2274,11 +2268,11 @@ mod tests {
         // Two mutations both touch this key concurrently — M1 begins first,
         // then M2 begins while M1 is still in flight.
         let lease_1 = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("M1 begin");
         let lease_2 = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("M2 begin");
 
@@ -2301,7 +2295,7 @@ mod tests {
         // must be a miss, not a hit, and the version it observes here must
         // never successfully populate the cache.
         let (gap_version, gap_epoch) =
-            match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+            match client.lookup::<Payload>(CacheCategory::Session, &key).await {
                 Lookup::Miss { version, epoch } => (version, epoch),
                 other => panic!(
                     "expected a miss while M2 is still in flight (M1's end must not have cleared \
@@ -2313,14 +2307,14 @@ mod tests {
         };
         client
             .try_populate(
-                CacheCategory::Grants,
+                CacheCategory::Session,
                 &key,
                 gap_version,
                 gap_epoch,
                 &stale_value,
             )
             .await;
-        match client.lookup::<Payload>(CacheCategory::Grants, &key).await {
+        match client.lookup::<Payload>(CacheCategory::Session, &key).await {
             Lookup::Hit(got) => assert_ne!(
                 got, stale_value,
                 "a reader landing between M1's `end` and M2's commit was able to poison the \
@@ -2344,7 +2338,7 @@ mod tests {
             "clean entry hash should regain bounded TTL"
         );
         let (clean_version, clean_epoch) = match client
-            .lookup::<Payload>(CacheCategory::Grants, &key)
+            .lookup::<Payload>(CacheCategory::Session, &key)
             .await
         {
             Lookup::Miss { version, epoch } => (version, epoch),
@@ -2357,7 +2351,7 @@ mod tests {
         };
         client
             .try_populate(
-                CacheCategory::Grants,
+                CacheCategory::Session,
                 &key,
                 clean_version,
                 clean_epoch,
@@ -2366,7 +2360,7 @@ mod tests {
             .await;
         assert!(
             matches!(
-                client.lookup::<Payload>(CacheCategory::Grants, &key).await,
+                client.lookup::<Payload>(CacheCategory::Session, &key).await,
                 Lookup::Hit(got) if got == fresh_value
             ),
             "once every overlapping mutation has called `end`, the barrier must clear and a \
@@ -2382,7 +2376,7 @@ mod tests {
         let keys = vec![key.clone()];
         let redis_key = client.redis_key(&key);
         let lease = client
-            .begin(CacheCategory::Grants, &keys)
+            .begin(CacheCategory::Session, &keys)
             .await
             .expect("begin");
 

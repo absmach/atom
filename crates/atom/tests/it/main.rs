@@ -47,7 +47,6 @@ mod m44_list_sorting;
 mod m47_config_managed_links;
 mod m48_atomic_config_managed_rows;
 mod m50_entity_mutation_authorization;
-mod m50_protected_object_registry;
 mod m51_refresh_tokens;
 mod m51_self_profile_update;
 mod m52_email_change;

@@ -537,18 +537,6 @@ pub async fn restore_tenant_with_audit(
     Ok(tenant)
 }
 
-pub(crate) async fn tenant_purge_object_ids(
-    tx: &mut DbTransaction<'_>,
-    tenant_ids: &[Uuid],
-) -> Result<Vec<Uuid>, AppError> {
-    if tenant_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    storage::purge_object_ids(tx, tenant_ids)
-        .await
-        .map_err(db_err)
-}
-
 pub(crate) async fn purge_tenant_pki_in_tx(
     tx: &mut DbTransaction<'_>,
     tenant_ids: &[Uuid],
@@ -587,7 +575,6 @@ pub async fn purge_tenant_with_audit(
 
     crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "tenants", id).await?;
 
-    let doomed = tenant_purge_object_ids(&mut tx, &[id]).await?;
     purge_tenant_pki_in_tx(&mut tx, &[id]).await?;
 
     let purged = storage::purge_tenant(&mut tx, id).await.map_err(db_err)?;
@@ -596,8 +583,6 @@ pub async fn purge_tenant_with_audit(
             "no soft-deleted tenant {id} to purge"
         )));
     };
-
-    crate::authz::repo::purge_authz_references_for_ids(&mut tx, &doomed).await?;
 
     let event = crate::audit::AuditEvent {
         actor_entity_id: actor_id,
@@ -908,24 +893,8 @@ pub async fn remove_tenant_member_with_audit(
         crate::managed_by::ensure_not_config_managed_in_tx(&mut tx, "principal_groups", group_id)
             .await?;
     }
-    let affected_assignment_ids: Vec<Uuid> =
-        storage::member_assignments(&mut tx, tenant_id, entity_id)
-            .await
-            .map_err(db_err)?;
-    for assignment_id in affected_assignment_ids {
-        crate::managed_by::ensure_not_config_managed_in_tx(
-            &mut tx,
-            "role_assignments",
-            assignment_id,
-        )
-        .await?;
-    }
 
     storage::remove_member_groups(&mut tx, tenant_id, entity_id)
-        .await
-        .map_err(db_err)?;
-
-    storage::remove_member_assignments(&mut tx, tenant_id, entity_id)
         .await
         .map_err(db_err)?;
 
@@ -969,7 +938,7 @@ pub async fn add_tenant_member_with_audit(
     let roles = roles.map(valid_member_roles).transpose()?;
     let mut tx = pool.begin().await.map_err(db_err)?;
     lock_active_tenant(&mut tx, tenant_id).await?;
-    crate::authz::repo::lock_live_entity_subject_in_tx(&mut tx, Some(tenant_id), entity_id).await?;
+    lock_member_entity(&mut tx, entity_id).await?;
 
     // The `WHERE` on the conflict branch keeps `rows_affected` honest: without
     // it a `DO UPDATE` reports one row even when it rewrote 'active' as
@@ -1141,6 +1110,17 @@ async fn accept_invitation_row(
         .map_err(db_err)
 }
 
+/// Lock `entity_id` (and its own tenant) as a live, active entity, or refuse
+/// it as a member.
+async fn lock_member_entity(tx: &mut DbTransaction<'_>, entity_id: Uuid) -> Result<(), AppError> {
+    match crate::identity::repo::lock_active_entity(tx, entity_id).await? {
+        Some(_) => Ok(()),
+        None => Err(AppError::bad_request(
+            "a member must be a live, active entity",
+        )),
+    }
+}
+
 /// Make the invitee an active member holding the invitation's `roles`.
 async fn join_as_invited(
     tx: &mut DbTransaction<'_>,
@@ -1149,8 +1129,7 @@ async fn join_as_invited(
     roles: &[String],
 ) -> Result<(), AppError> {
     lock_active_tenant(tx, tenant_id).await?;
-    crate::authz::repo::lock_live_entity_subject_in_tx(tx, Some(tenant_id), invitee_user_id)
-        .await?;
+    lock_member_entity(tx, invitee_user_id).await?;
     storage::add_invited_member(tx, tenant_id, invitee_user_id)
         .await
         .map_err(db_err)?;

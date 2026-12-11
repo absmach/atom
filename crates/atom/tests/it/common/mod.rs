@@ -73,11 +73,6 @@ pub fn admin_id() -> uuid::Uuid {
     "00000000-0000-0000-0000-000000000001".parse().unwrap()
 }
 
-/// Well-known seeded admin role.
-pub fn admin_role_id() -> uuid::Uuid {
-    "00000000-0000-0000-0000-000000000002".parse().unwrap()
-}
-
 /// Make `subject` an active member of `tenant` holding its `admin` role:
 /// what lets a caller manage the tenant and its callers under Atom's app
 /// rules (`crates/atom-app/project`).

@@ -258,14 +258,6 @@ pub(super) async fn insert_tenant(
     .map(|result| result.rows_affected())
 }
 
-pub(super) async fn entity_ids(
-    conn: &mut sqlx::SqliteConnection,
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(r#"SELECT id FROM entities"#)
-        .fetch_all(&mut *conn)
-        .await
-}
-
 pub(super) async fn lock_configuration_tables(
     _conn: &mut sqlx::SqliteConnection,
 ) -> Result<u64, sqlx::Error> {

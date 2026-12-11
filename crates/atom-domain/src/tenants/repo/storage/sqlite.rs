@@ -262,24 +262,6 @@ pub(super) async fn remove_member(
     .map(|result| result.rows_affected())
 }
 
-pub(super) async fn remove_member_assignments(
-    conn: &mut sqlx::SqliteConnection,
-    tenant_id: Uuid,
-    entity_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"DELETE FROM role_assignments
-           WHERE tenant_id = $1
-             AND subject_kind = 'entity'
-             AND subject_id = $2"#,
-    )
-    .bind(tenant_id)
-    .bind(entity_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
 pub(super) async fn remove_member_groups(
     conn: &mut sqlx::SqliteConnection,
     tenant_id: Uuid,
@@ -288,24 +270,6 @@ pub(super) async fn remove_member_groups(
     sqlx::query(r#"DELETE FROM principal_group_members AS gm WHERE EXISTS (SELECT 1 FROM principal_groups g WHERE gm.group_id = g.id
              AND g.tenant_id = $1
              AND gm.entity_id = $2)"#).bind(tenant_id).bind(entity_id).execute(&mut *conn).await.map(|result| result.rows_affected())
-}
-
-pub(super) async fn member_assignments(
-    conn: &mut sqlx::SqliteConnection,
-    tenant_id: Uuid,
-    entity_id: Uuid,
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT id FROM role_assignments
-           WHERE tenant_id = $1
-             AND subject_kind = 'entity'
-             AND subject_id = $2
-           ORDER BY id"#,
-    )
-    .bind(tenant_id)
-    .bind(entity_id)
-    .fetch_all(&mut *conn)
-    .await
 }
 
 pub(super) async fn member_groups(
@@ -734,21 +698,6 @@ pub(super) async fn purge_rate_windows(
               OR (scope_kind = 'entity' AND scope_id IN (
                     SELECT id FROM entities WHERE tenant_id IN (SELECT unhex(value) FROM json_each($1))
                  ))"#).bind(crate::db::native::uuid_array_json(tenant_ids)).execute(&mut *conn).await.map(|result| result.rows_affected())
-}
-
-pub(super) async fn purge_object_ids(
-    conn: &mut sqlx::SqliteConnection,
-    tenant_ids: &[Uuid],
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(r#"SELECT id FROM (SELECT unhex(value) AS id FROM json_each($1)) AS t
-           UNION ALL SELECT id FROM entities WHERE tenant_id IN (SELECT unhex(value) FROM json_each($1))
-           UNION ALL SELECT c.id FROM credentials c
-                     JOIN entities e ON e.id = c.entity_id
-                     WHERE e.tenant_id IN (SELECT unhex(value) FROM json_each($1))
-           UNION ALL SELECT id FROM object_groups WHERE tenant_id IN (SELECT unhex(value) FROM json_each($1))
-           UNION ALL SELECT id FROM principal_groups WHERE tenant_id IN (SELECT unhex(value) FROM json_each($1))
-           UNION ALL SELECT id FROM roles WHERE tenant_id IN (SELECT unhex(value) FROM json_each($1))
-           UNION ALL SELECT id FROM resources WHERE tenant_id IN (SELECT unhex(value) FROM json_each($1))"#).bind(crate::db::native::uuid_array_json(tenant_ids)).fetch_all(&mut *conn).await
 }
 
 pub(super) async fn reactivate_credentials(

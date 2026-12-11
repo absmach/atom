@@ -76,8 +76,7 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     if let (Some(path), Some(bootstrap_cfg)) =
         (cfg.bootstrap_file.as_deref(), bootstrap_cfg.as_ref())
     {
-        bootstrap::apply_with_cache(&pool, &cfg.signing_keys, bootstrap_cfg, cache.as_ref())
-            .await?;
+        bootstrap::apply(&pool, &cfg.signing_keys, bootstrap_cfg).await?;
         tracing::info!("bootstrap file applied: {path}");
     }
 

@@ -109,18 +109,13 @@ pub(crate) async fn try_update(
         return mutate().await.map(SelfProfileUpdate::Updated);
     };
 
-    // Keep the same invalidation envelope as the normal entity update path.
-    // Name/attributes may participate in authentication lookup or ABAC context,
-    // and keeping both paths identical prevents cache behavior from drifting.
+    // Keep the same invalidation envelope as the normal entity update path,
+    // so cache behavior cannot drift between the two.
     let entity_status_keys = [crate::cache::keys::entity_status(id)];
-    let grants_keys = [crate::cache::keys::grants(id)];
-    let groups = [
-        (
-            crate::cache::CacheCategory::EntityStatus,
-            entity_status_keys.as_slice(),
-        ),
-        (crate::cache::CacheCategory::Grants, grants_keys.as_slice()),
-    ];
+    let groups = [(
+        crate::cache::CacheCategory::EntityStatus,
+        entity_status_keys.as_slice(),
+    )];
     let leases = crate::cache::invalidate::begin_all(cache, &groups).await?;
     let result = mutate().await;
     crate::cache::invalidate::end_all(cache, leases).await;

@@ -24,16 +24,6 @@ pub(super) async fn delete_by_ids(
         DbTransaction::Sqlite(conn) => sqlite::delete_by_ids(conn, table, ids).await,
     }
 }
-pub(super) async fn purge_roles(
-    tx: &mut DbTransaction<'_>,
-    cutoff: chrono::DateTime<Utc>,
-    batch_size: i64,
-) -> Result<Vec<Uuid>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::purge_roles(conn, cutoff, batch_size).await,
-        DbTransaction::Sqlite(conn) => sqlite::purge_roles(conn, cutoff, batch_size).await,
-    }
-}
 pub(super) async fn claim_sweep(tx: &mut DbTransaction<'_>) -> Result<bool, AppError> {
     match tx {
         DbTransaction::Postgres(conn) => postgres::claim_sweep(conn).await,

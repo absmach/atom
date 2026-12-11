@@ -161,10 +161,10 @@ async fn a_rolled_back_transaction_leaves_no_trace() {
     .execute(&mut tx)
     .await
     .expect("insert in tx");
-    // The registry row is written by a trigger in the same transaction.
+    // The principal's row is written by a trigger in the same transaction.
     let registered: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM protected_object_ids WHERE id = $1",
-        r#"SELECT COUNT(*) FROM protected_object_ids WHERE id = $1"#,
+        "SELECT COUNT(*) FROM principals WHERE id = $1",
+        r#"SELECT COUNT(*) FROM principals WHERE id = $1"#,
     )
     .bind(entity_id)
     .fetch_one(&mut tx)
@@ -173,7 +173,7 @@ async fn a_rolled_back_transaction_leaves_no_trace() {
     assert_eq!(registered, 1);
     tx.rollback().await.expect("rollback");
 
-    for table in ["entities", "protected_object_ids"] {
+    for table in ["entities", "principals"] {
         let n: i64 = crate::common::db::query_scalar(
             &format!("SELECT COUNT(*) FROM {table} WHERE id = $1"),
             &format!("SELECT COUNT(*) FROM {table} WHERE id = $1"),

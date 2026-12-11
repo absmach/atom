@@ -11,7 +11,6 @@ use async_graphql::{Request, Response};
 use atom::db::Database;
 use atom::{
     auth::AuthContext,
-    authz::repo::CredentialCeiling,
     config::Config,
     error::AppError,
     graphql::build_schema,
@@ -59,7 +58,6 @@ fn authed_scoped(entity_id: Uuid, query: impl Into<String>) -> Request {
         session_id: None,
         credential_id: Some(Uuid::new_v4()),
         scoped: true,
-        ceiling: Some(std::sync::Arc::new(CredentialCeiling { entries: vec![] })),
         cache: None,
     })
 }

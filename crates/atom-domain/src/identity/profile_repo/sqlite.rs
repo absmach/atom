@@ -11,7 +11,7 @@ use crate::{
     },
 };
 
-use super::{LockedProfile, LockedProfileVersion};
+use super::LockedProfile;
 
 pub(super) async fn get_profile(pool: &Database, id: Uuid) -> Result<Profile, AppError> {
     sqlx::query_as::<_, Profile>(
@@ -138,14 +138,6 @@ pub(super) async fn list_profile_versions(
 // SQLite runs transactions under `BEGIN IMMEDIATE`, which serializes writers at
 // transaction start, so advisory locks are a no-op; these counterparts keep the
 // backend interface symmetric with `postgres.rs`.
-async fn lock_enforced_profile_shared(
-    _conn: &mut Connection,
-    _tenant_id: Option<Uuid>,
-    _object_kind: &str,
-    _kind: &str,
-) -> Result<(), AppError> {
-    Ok(())
-}
 
 async fn lock_enforced_profile_exclusive(
     _conn: &mut Connection,
@@ -316,66 +308,6 @@ pub(super) async fn lock_profile(
            WHERE id = $1"#,
     )
     .bind(id)
-    .fetch_optional(conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn lock_enforced_profile(
-    conn: &mut Connection,
-    tenant_id: Option<Uuid>,
-    object_kind: &str,
-    kind: &str,
-) -> Result<Option<LockedProfile>, AppError> {
-    lock_enforced_profile_shared(conn, tenant_id, object_kind, kind).await?;
-    sqlx::query_as::<_, LockedProfile>(
-        r#"SELECT id, tenant_id, object_kind, kind, status
-           FROM profiles
-           WHERE object_kind = $2
-             AND kind = $3
-             AND status = 'active'
-             AND enforced = 1
-             AND (($1 IS NOT NULL AND (tenant_id = $1 OR tenant_id IS NULL))
-                  OR ($1 IS NULL AND tenant_id IS NULL))
-           ORDER BY (tenant_id IS NULL) ASC
-           LIMIT 1"#,
-    )
-    .bind(tenant_id)
-    .bind(object_kind)
-    .bind(kind)
-    .fetch_optional(conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn lock_profile_version(
-    conn: &mut Connection,
-    id: Uuid,
-) -> Result<Option<LockedProfileVersion>, AppError> {
-    sqlx::query_as::<_, LockedProfileVersion>(
-        r#"SELECT id, profile_id, status, json_schema
-           FROM profile_versions
-           WHERE id = $1"#,
-    )
-    .bind(id)
-    .fetch_optional(conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn lock_latest_active_profile_version(
-    conn: &mut Connection,
-    profile_id: Uuid,
-) -> Result<Option<LockedProfileVersion>, AppError> {
-    sqlx::query_as::<_, LockedProfileVersion>(
-        r#"SELECT id, profile_id, status, json_schema
-           FROM profile_versions
-           WHERE profile_id = $1
-             AND status = 'active'
-           ORDER BY version DESC
-           LIMIT 1"#,
-    )
-    .bind(profile_id)
     .fetch_optional(conn)
     .await
     .map_err(db_err)

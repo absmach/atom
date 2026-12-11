@@ -54,13 +54,10 @@ pub struct AuthContext {
     /// The credential that authenticated this request, when it was an access
     /// token (`atom_...`). `None` for JWT/session auth.
     pub credential_id: Option<Uuid>,
-    /// True when authenticated by a *scoped* access token — its authority is
-    /// capped by `ceiling`. Fails closed: a scoped token with an empty ceiling
-    /// grants nothing.
+    /// True when authenticated by a *scoped* access token: Proton narrows
+    /// every decision to the token's scopes (`credential_id`), read on each
+    /// decision. A scoped token holding no scope allows nothing.
     pub scoped: bool,
-    /// The loaded permission ceiling for a scoped access token; `None` for
-    /// unscoped tokens and JWT/session auth (no cap).
-    pub ceiling: Option<std::sync::Arc<crate::authz::repo::CredentialCeiling>>,
     /// The cache backing this request's lookups (see `src/cache/mod.rs`).
     /// Carried here rather than threaded through every call site, since
     /// `AuthContext` is constructed in exactly a few places. `None` reproduces
@@ -645,29 +642,12 @@ async fn finish_api_key_auth(
         );
     }
 
-    // Scoped access tokens carry a permission ceiling loaded here once per
-    // request and intersected with the owner's live grants at every
-    // authorization point.
-    let ceiling = if snapshot.scoped {
-        let ceiling: crate::authz::repo::CredentialCeiling = crate::cache::cached_or_load(
-            state.cache.as_deref(),
-            CacheCategory::CredentialCeiling,
-            &cache_keys::cred_ceiling(cred_id),
-            || crate::authz::repo::load_credential_ceiling(state.pool(), cred_id),
-        )
-        .await?;
-        Some(std::sync::Arc::new(ceiling))
-    } else {
-        None
-    };
-
     Ok(AuthContext {
         entity_id: snapshot.entity_id,
         tenant_id: snapshot.tenant_id,
         session_id: None,
         credential_id: Some(cred_id),
         scoped: snapshot.scoped,
-        ceiling,
         cache: state.cache.clone(),
     })
 }
@@ -845,29 +825,6 @@ async fn auth_from_api_key(state: &AppState, key: &str) -> Result<AuthContext, A
 }
 
 impl AuthContext {
-    /// The permission ceiling to apply when `subject_id` is the token owner
-    /// acting on its own behalf. Returns `None` for unscoped/JWT auth and for
-    /// decisions about a *different* subject (delegated `authz.check`), where the
-    /// caller's token must not alter the subject's decision.
-    pub fn ceiling_for(&self, subject_id: Uuid) -> Option<&crate::authz::repo::CredentialCeiling> {
-        if self.scoped && subject_id == self.entity_id {
-            self.ceiling.as_deref()
-        } else {
-            None
-        }
-    }
-
-    /// The credential whose ceiling must filter an authorized listing when the
-    /// listed subject is the token owner itself. `None` for unscoped/JWT auth
-    /// and for delegated listings about another subject (the caller's ceiling
-    /// caps its right to *invoke* the listing via the gates, not the other
-    /// subject's answer — same rule as `ceiling_for`). Passed into the listing
-    /// SQL, which intersects the owner's grants with the token's unconditional
-    /// ceiling entries.
-    pub fn ceiling_credential_for(&self, subject_id: Uuid) -> Option<Uuid> {
-        self.ceiling_for(subject_id).and(self.credential_id)
-    }
-
     /// Credential management (minting or rewriting credentials) is never available
     /// to a scoped access token, even for its own entity — otherwise a
     /// least-privilege token could mint or widen a sibling credential and

@@ -20,11 +20,3 @@ pub fn tenant_status(tenant_id: Uuid) -> String {
 pub fn credential(credential_id: Uuid) -> String {
     format!("{NAMESPACE}:credential:{credential_id}")
 }
-
-pub fn cred_ceiling(credential_id: Uuid) -> String {
-    format!("{NAMESPACE}:cred_ceiling:{credential_id}")
-}
-
-pub fn grants(subject_id: Uuid) -> String {
-    format!("{NAMESPACE}:grants:{subject_id}")
-}

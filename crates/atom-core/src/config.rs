@@ -272,8 +272,6 @@ pub struct CacheTtlConfig {
     pub entity_status_secs: u64,
     pub tenant_status_secs: u64,
     pub credential_secs: u64,
-    pub credential_ceiling_secs: u64,
-    pub grants_secs: u64,
 }
 
 impl Default for CacheTtlConfig {
@@ -283,8 +281,6 @@ impl Default for CacheTtlConfig {
             entity_status_secs: 60,
             tenant_status_secs: 60,
             credential_secs: 60,
-            credential_ceiling_secs: 60,
-            grants_secs: 60,
         }
     }
 }
@@ -1517,11 +1513,6 @@ fn cache_from_env() -> Result<CacheConfig> {
                 "ATOM_CACHE_TTL_CREDENTIAL_SECS",
                 default_ttl.credential_secs,
             )?,
-            credential_ceiling_secs: env_parse(
-                "ATOM_CACHE_TTL_CREDENTIAL_CEILING_SECS",
-                default_ttl.credential_ceiling_secs,
-            )?,
-            grants_secs: env_parse("ATOM_CACHE_TTL_GRANTS_SECS", default_ttl.grants_secs)?,
         },
     };
     if cfg.mode.configured() {
@@ -1550,8 +1541,6 @@ fn cache_from_env() -> Result<CacheConfig> {
             ttl.entity_status_secs,
             ttl.tenant_status_secs,
             ttl.credential_secs,
-            ttl.credential_ceiling_secs,
-            ttl.grants_secs,
         ];
         if ttls.contains(&0) {
             anyhow::bail!("ATOM_CACHE_TTL_* values must all be greater than zero");
@@ -2748,9 +2737,9 @@ mod tests {
         std::env::set_var("ATOM_CACHE_ENABLED", "true");
         std::env::set_var("ATOM_CACHE_REDIS_URL", "redis://localhost:6379/0");
         std::env::set_var("ATOM_CACHE_NAMESPACE", "config-test");
-        std::env::set_var("ATOM_CACHE_TTL_GRANTS_SECS", "0");
+        std::env::set_var("ATOM_CACHE_TTL_SESSION_SECS", "0");
 
-        let err = Config::from_env().expect_err("zero grants ttl");
+        let err = Config::from_env().expect_err("zero session ttl");
         assert!(err.to_string().contains("ATOM_CACHE_TTL"));
 
         clear_hardening_env();
@@ -3322,8 +3311,6 @@ mod tests {
             "ATOM_CACHE_TTL_ENTITY_STATUS_SECS",
             "ATOM_CACHE_TTL_TENANT_STATUS_SECS",
             "ATOM_CACHE_TTL_CREDENTIAL_SECS",
-            "ATOM_CACHE_TTL_CREDENTIAL_CEILING_SECS",
-            "ATOM_CACHE_TTL_GRANTS_SECS",
         ] {
             std::env::remove_var(name);
         }

@@ -8,13 +8,12 @@ use atom_callout as callout;
 use atom_core::{config, crypto, db, error, metrics, models, schema};
 use atom_platform::{audit, cache, keys, mail, state};
 
+pub mod admin;
 pub mod auth;
 pub mod authz;
-pub mod guardrails;
 pub mod identity;
 pub mod managed_by;
 pub mod platform_roles;
-pub mod protected_objects;
 pub mod purge;
 pub mod tenants;
 

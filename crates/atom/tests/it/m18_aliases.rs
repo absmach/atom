@@ -12,13 +12,9 @@ use crate::common;
 
 use common::pool;
 
-use atom::authz::repo as authz_repo;
-use atom::authz::resources as resource_repo;
 use atom::identity::repo as identity_repo;
-use atom::models::alias::AliasObjectClass;
 use atom::models::entity::{CreateEntity, UpdateEntity};
 use atom::models::enums::EntityKind;
-use atom::models::resource::{CreateResource, UpdateResource};
 use atom::models::tenant::{CreateTenant, UpdateTenant};
 use atom::tenants::repo as tenant_repo;
 use serde_json::json;
@@ -47,16 +43,16 @@ async fn make_tenant(pool: &atom::db::Database, alias: &str) -> Uuid {
     .id
 }
 
-fn resource_req(tenant_id: Uuid, alias: &str) -> CreateResource {
-    CreateResource {
+fn device_req(tenant_id: Option<Uuid>, alias: &str) -> CreateEntity {
+    CreateEntity {
         id: None,
-        kind: "resource:channel".to_string(),
+        kind: Some(EntityKind::Device),
         profile_id: None,
         profile_version_id: None,
-        name: Some("chan".to_string()),
+        name: slug("device"),
         alias: Some(alias.to_string()),
-        tenant_id: Some(tenant_id),
-        owner_id: None,
+        external_id: None,
+        tenant_id,
         attributes: json!({}),
     }
 }
@@ -69,17 +65,17 @@ async fn alias_unique_within_tenant_but_reusable_across_tenants() {
     let tenant_b = make_tenant(&p, &slug("b")).await;
     let alias = slug("chan");
 
-    resource_repo::create_resource(&p, resource_req(tenant_a, &alias))
+    identity_repo::create_entity(&p, device_req(Some(tenant_a), &alias))
         .await
-        .expect("first resource in tenant A");
+        .expect("first device in tenant A");
 
     // Same alias in a different tenant is allowed.
-    resource_repo::create_resource(&p, resource_req(tenant_b, &alias))
+    identity_repo::create_entity(&p, device_req(Some(tenant_b), &alias))
         .await
         .expect("same alias reusable across tenants");
 
     // Same alias again within tenant A is rejected (scoped uniqueness).
-    let dup = resource_repo::create_resource(&p, resource_req(tenant_a, &alias)).await;
+    let dup = identity_repo::create_entity(&p, device_req(Some(tenant_a), &alias)).await;
     assert!(
         dup.is_err(),
         "duplicate alias within a tenant must be rejected"
@@ -93,34 +89,22 @@ async fn resolve_alias_resolves_tenant_and_object() {
     let tenant_alias = slug("dom");
     let tenant_id = make_tenant(&p, &tenant_alias).await;
     let object_alias = slug("meter");
-    let resource = resource_repo::create_resource(&p, resource_req(tenant_id, &object_alias))
+    let device = identity_repo::create_entity(&p, device_req(Some(tenant_id), &object_alias))
         .await
-        .expect("create resource");
+        .expect("create device");
     let tenant_lookup = format!("  {}  ", tenant_alias.to_uppercase());
 
-    let resolved = authz_repo::resolve_alias(
-        &p,
-        None,
-        Some(&tenant_lookup),
-        false,
-        AliasObjectClass::Resource,
-        &object_alias,
-    )
-    .await
-    .expect("resolve by tenant alias + object alias");
+    let resolved =
+        atom::identity::alias::resolve_alias(&p, None, Some(&tenant_lookup), false, &object_alias)
+            .await
+            .expect("resolve by tenant alias + object alias");
     assert_eq!(resolved.tenant_id, Some(tenant_id));
-    assert_eq!(resolved.object_id, resource.id);
+    assert_eq!(resolved.object_id, device.id);
 
     // Unknown object alias → NotFound.
-    let miss = authz_repo::resolve_alias(
-        &p,
-        Some(tenant_id),
-        None,
-        false,
-        AliasObjectClass::Resource,
-        "does-not-exist",
-    )
-    .await;
+    let miss =
+        atom::identity::alias::resolve_alias(&p, Some(tenant_id), None, false, "does-not-exist")
+            .await;
     assert!(miss.is_err(), "unknown alias must not resolve");
 }
 
@@ -131,21 +115,15 @@ async fn resolve_alias_is_case_insensitive() {
     let tenant_alias = slug("dom");
     let tenant_id = make_tenant(&p, &tenant_alias).await;
     // Stored lowercased on write; resolve with mixed case must still match.
-    let resource = resource_repo::create_resource(&p, resource_req(tenant_id, "watermeters"))
+    let device = identity_repo::create_entity(&p, device_req(Some(tenant_id), "watermeters"))
         .await
-        .expect("create resource");
+        .expect("create device");
 
-    let resolved = authz_repo::resolve_alias(
-        &p,
-        Some(tenant_id),
-        None,
-        false,
-        AliasObjectClass::Resource,
-        "WaterMeters",
-    )
-    .await
-    .expect("case-insensitive resolve");
-    assert_eq!(resolved.object_id, resource.id);
+    let resolved =
+        atom::identity::alias::resolve_alias(&p, Some(tenant_id), None, false, "WaterMeters")
+            .await
+            .expect("case-insensitive resolve");
+    assert_eq!(resolved.object_id, device.id);
 }
 
 #[tokio::test]
@@ -154,26 +132,20 @@ async fn resolve_alias_ignores_deleted_object_after_alias_reuse() {
     let p = pool().await;
     let tenant_id = make_tenant(&p, &slug("dom")).await;
     let object_alias = slug("reused");
-    let old = resource_repo::create_resource(&p, resource_req(tenant_id, &object_alias))
+    let old = identity_repo::create_entity(&p, device_req(Some(tenant_id), &object_alias))
         .await
-        .expect("create old resource");
-    resource_repo::delete_resource(&p, old.id, None)
+        .expect("create old device");
+    identity_repo::delete_entity(&p, old.id, None)
         .await
-        .expect("delete old resource");
-    let replacement = resource_repo::create_resource(&p, resource_req(tenant_id, &object_alias))
+        .expect("delete old device");
+    let replacement = identity_repo::create_entity(&p, device_req(Some(tenant_id), &object_alias))
         .await
         .expect("reuse alias");
 
-    let resolved = authz_repo::resolve_alias(
-        &p,
-        Some(tenant_id),
-        None,
-        false,
-        AliasObjectClass::Resource,
-        &object_alias,
-    )
-    .await
-    .expect("resolve replacement");
+    let resolved =
+        atom::identity::alias::resolve_alias(&p, Some(tenant_id), None, false, &object_alias)
+            .await
+            .expect("resolve replacement");
     assert_eq!(resolved.object_id, replacement.id);
 }
 
@@ -189,23 +161,17 @@ async fn resolve_alias_ignores_deleted_tenant_after_alias_reuse() {
 
     let replacement_tenant = make_tenant(&p, &tenant_alias).await;
     let object_alias = slug("meter");
-    let resource =
-        resource_repo::create_resource(&p, resource_req(replacement_tenant, &object_alias))
+    let device =
+        identity_repo::create_entity(&p, device_req(Some(replacement_tenant), &object_alias))
             .await
-            .expect("create replacement resource");
+            .expect("create replacement device");
 
-    let resolved = authz_repo::resolve_alias(
-        &p,
-        None,
-        Some(&tenant_alias),
-        false,
-        AliasObjectClass::Resource,
-        &object_alias,
-    )
-    .await
-    .expect("resolve through replacement tenant");
+    let resolved =
+        atom::identity::alias::resolve_alias(&p, None, Some(&tenant_alias), false, &object_alias)
+            .await
+            .expect("resolve through replacement tenant");
     assert_eq!(resolved.tenant_id, Some(replacement_tenant));
-    assert_eq!(resolved.object_id, resource.id);
+    assert_eq!(resolved.object_id, device.id);
 }
 
 #[tokio::test]
@@ -213,36 +179,16 @@ async fn resolve_alias_ignores_deleted_tenant_after_alias_reuse() {
 async fn resolve_alias_supports_explicit_global_scope() {
     let p = pool().await;
     let object_alias = slug("global");
-    let resource = resource_repo::create_resource(
-        &p,
-        CreateResource {
-            id: None,
-            kind: "resource:global".to_string(),
-            profile_id: None,
-            profile_version_id: None,
-            name: Some("global".to_string()),
-            alias: Some(object_alias.clone()),
-            tenant_id: None,
-            owner_id: None,
-            attributes: json!({}),
-        },
-    )
-    .await
-    .expect("create global resource");
+    let device = identity_repo::create_entity(&p, device_req(None, &object_alias))
+        .await
+        .expect("create global device");
 
-    let resolved = authz_repo::resolve_alias(
-        &p,
-        None,
-        None,
-        true,
-        AliasObjectClass::Resource,
-        &object_alias,
-    )
-    .await
-    .expect("resolve global resource");
+    let resolved = atom::identity::alias::resolve_alias(&p, None, None, true, &object_alias)
+        .await
+        .expect("resolve global device");
 
     assert_eq!(resolved.tenant_id, None);
-    assert_eq!(resolved.object_id, resource.id);
+    assert_eq!(resolved.object_id, device.id);
 }
 
 #[tokio::test]
@@ -266,9 +212,6 @@ async fn alias_updates_can_clear_existing_values() {
     )
     .await
     .expect("create entity");
-    let resource = resource_repo::create_resource(&p, resource_req(tenant_id, &slug("resource")))
-        .await
-        .expect("create resource");
 
     let entity = identity_repo::update_entity(
         &p,
@@ -287,19 +230,6 @@ async fn alias_updates_can_clear_existing_values() {
     )
     .await
     .expect("clear entity alias");
-    let resource = resource_repo::update_resource(
-        &p,
-        resource.id,
-        UpdateResource {
-            name: None,
-            alias: Some(None),
-            profile_id: None,
-            profile_version_id: None,
-            attributes: None,
-        },
-    )
-    .await
-    .expect("clear resource alias");
     let tenant = tenant_repo::update_tenant(
         &p,
         tenant_id,
@@ -315,7 +245,6 @@ async fn alias_updates_can_clear_existing_values() {
     .expect("clear tenant alias");
 
     assert_eq!(entity.alias, None);
-    assert_eq!(resource.alias, None);
     assert_eq!(tenant.alias, None);
 }
 
@@ -327,21 +256,20 @@ async fn database_rejects_uuid_shaped_aliases() {
     let uuid_alias = "465358f9-07f4-4ea0-8cbb-2abc654442bd";
 
     for result in [
-        crate::common::db::query("INSERT INTO tenants (name, alias) VALUES ($1, $2)", r#"INSERT INTO tenants (name, alias) VALUES ($1, $2)"#)
-            .bind(slug("bad-tenant"))
-            .bind(uuid_alias)
-            .execute(&p)
-            .await,
-        crate::common::db::query("INSERT INTO entities (kind, name, alias, tenant_id) \
-             VALUES ('device', $1, $2, $3)", r#"INSERT INTO entities (kind, name, alias, tenant_id) VALUES ('device', $1, $2, $3)"#)
-        .bind(slug("bad-entity"))
+        crate::common::db::query(
+            "INSERT INTO tenants (name, alias) VALUES ($1, $2)",
+            r#"INSERT INTO tenants (name, alias) VALUES ($1, $2)"#,
+        )
+        .bind(slug("bad-tenant"))
         .bind(uuid_alias)
-        .bind(tenant_id)
         .execute(&p)
         .await,
-        crate::common::db::query("INSERT INTO resources (kind, name, alias, tenant_id) \
-             VALUES ('resource:channel', $1, $2, $3)", r#"INSERT INTO resources (kind, name, alias, tenant_id) VALUES ('resource:channel', $1, $2, $3)"#)
-        .bind("bad resource")
+        crate::common::db::query(
+            "INSERT INTO entities (kind, name, alias, tenant_id) \
+             VALUES ('device', $1, $2, $3)",
+            r#"INSERT INTO entities (kind, name, alias, tenant_id) VALUES ('device', $1, $2, $3)"#,
+        )
+        .bind(slug("bad-entity"))
         .bind(uuid_alias)
         .bind(tenant_id)
         .execute(&p)
@@ -357,20 +285,20 @@ async fn database_rejects_uuid_shaped_aliases() {
 
 #[tokio::test]
 #[ignore]
-async fn create_resource_rejects_invalid_aliases() {
+async fn create_entity_rejects_invalid_aliases() {
     let p = pool().await;
     let tenant_id = make_tenant(&p, &slug("dom")).await;
 
     assert!(
-        resource_repo::create_resource(&p, resource_req(tenant_id, "has space"))
+        identity_repo::create_entity(&p, device_req(Some(tenant_id), "has space"))
             .await
             .is_err(),
         "non-slug alias must be rejected"
     );
     assert!(
-        resource_repo::create_resource(
+        identity_repo::create_entity(
             &p,
-            resource_req(tenant_id, "465358f9-07f4-4ea0-8cbb-2abc654442bd"),
+            device_req(Some(tenant_id), "465358f9-07f4-4ea0-8cbb-2abc654442bd"),
         )
         .await
         .is_err(),
@@ -380,11 +308,11 @@ async fn create_resource_rejects_invalid_aliases() {
 
 #[tokio::test]
 #[ignore]
-async fn resource_alias_is_stored_case_folded() {
+async fn entity_alias_is_stored_case_folded() {
     let p = pool().await;
     let tenant_id = make_tenant(&p, &slug("dom")).await;
-    let created = resource_repo::create_resource(&p, resource_req(tenant_id, "Sensor-01"))
+    let created = identity_repo::create_entity(&p, device_req(Some(tenant_id), "Sensor-01"))
         .await
-        .expect("create resource with mixed-case alias");
+        .expect("create device with mixed-case alias");
     assert_eq!(created.alias.as_deref(), Some("sensor-01"));
 }

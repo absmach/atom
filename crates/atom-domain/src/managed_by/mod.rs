@@ -90,14 +90,7 @@ fn singular(table: &str) -> &'static str {
         "entities" => "entity",
         "credentials" => "credential",
         "tenants" => "tenant",
-        "resources" => "resource",
         "principal_groups" | "object_groups" | "groups" => "group",
-        "actions" => "capability",
-        "action_assignment_rules" => "action assignment rule",
-        "roles" => "role",
-        "permission_blocks" => "permission block",
-        "role_assignments" => "role assignment",
-        "direct_policies" => "direct policy",
         _ => "row",
     }
 }

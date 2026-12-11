@@ -12,7 +12,6 @@ use atom::db::Database;
 use atom::{
     api_endpoints::repo as api_endpoint_repo,
     auth::{encode_jwt, has_capability_in_scope, has_global_manage, AuthContext, Scope},
-    authz::repo as authz_repo,
     config::Config,
     graphql::build_schema,
     identity::repo as identity_repo,
@@ -370,24 +369,6 @@ async fn graphql_management_api_creates_lists_updates_enables_and_disables_endpo
         .to_string();
     assert_eq!(create_json["createApiEndpoint"]["operationKind"], "query");
     assert_eq!(create_json["createApiEndpoint"]["graphql"], "{ health }");
-
-    let direct_list = authz_repo::list_api_endpoints_authorized(
-        &pool,
-        &AuthContext {
-            entity_id: common::admin_id(),
-            tenant_id: None,
-            session_id: None,
-            ..Default::default()
-        },
-        ListApiEndpoints {
-            tenant_id: None,
-            status: Some("draft".into()),
-            limit: 20,
-            offset: 0,
-        },
-    )
-    .await;
-    assert!(direct_list.is_ok(), "{direct_list:?}");
 
     let list = schema
         .execute(authed(

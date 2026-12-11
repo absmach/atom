@@ -437,14 +437,10 @@ pub fn unique_violation_constraint(e: &sqlx::Error) -> Option<&str> {
         Some("23505") => db.constraint(),
         Some("2067") | Some("1555") => {
             let message = db.message();
-            if let Some(rest) = message.split("index '").nth(1) {
-                return rest.split('\'').next();
-            }
-            // Column-list violations name `table.column`; the registry's primary
-            // key is the one whose PostgreSQL constraint name callers match on.
             message
-                .contains("protected_object_ids.id")
-                .then_some("protected_object_ids_pkey")
+                .split("index '")
+                .nth(1)
+                .and_then(|rest| rest.split('\'').next())
         }
         _ => None,
     }

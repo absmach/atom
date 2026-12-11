@@ -294,26 +294,21 @@ impl TenantMutation {
             // above has just warmed that exact `grants` entry, so without this
             // barrier a creator who isn't already a platform admin cannot
             // manage the tenant they just created until the grants TTL lapses.
-            crate::cache::invalidate::guarded_mutation(
-                state.cache.as_deref(),
-                crate::cache::CacheCategory::Grants,
-                std::slice::from_ref(&crate::cache::keys::grants(auth.entity_id)),
-                || {
-                    tenant_repo::create_tenant_with_audit(
-                        state.pool(),
-                        state.config.events.enabled(),
-                        Some(auth.entity_id),
-                        tenant_model::CreateTenant {
-                            id,
-                            name: input.name,
-                            alias: input.alias,
-                            tags: input.tags.unwrap_or_default(),
-                            attributes: input.attributes.unwrap_or(serde_json::Value::Null),
-                        },
-                        Some(auth.entity_id),
-                    )
-                },
-            )
+            ({
+                tenant_repo::create_tenant_with_audit(
+                    state.pool(),
+                    state.config.events.enabled(),
+                    Some(auth.entity_id),
+                    tenant_model::CreateTenant {
+                        id,
+                        name: input.name,
+                        alias: input.alias,
+                        tags: input.tags.unwrap_or_default(),
+                        attributes: input.attributes.unwrap_or(serde_json::Value::Null),
+                    },
+                    Some(auth.entity_id),
+                )
+            })
             .await
         }
         .await;
@@ -713,14 +708,9 @@ impl TenantMutation {
         // role) to `auth.entity_id` — easy to miss since it doesn't go
         // through the "obvious" policy/role-assignment mutation entry
         // points.
-        crate::cache::invalidate::guarded_mutation(
-            state.cache.as_deref(),
-            crate::cache::CacheCategory::Grants,
-            std::slice::from_ref(&crate::cache::keys::grants(auth.entity_id)),
-            || tenant_repo::accept_invitation(state.pool(), tenant_id, auth.entity_id),
-        )
-        .await
-        .map_err(gql_error)?;
+        (tenant_repo::accept_invitation(state.pool(), tenant_id, auth.entity_id))
+            .await
+            .map_err(gql_error)?;
         Ok(true)
     }
 
@@ -731,14 +721,10 @@ impl TenantMutation {
     ) -> Result<ID> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let tenant_id = crate::cache::invalidate::guarded_mutation(
-            state.cache.as_deref(),
-            crate::cache::CacheCategory::Grants,
-            std::slice::from_ref(&crate::cache::keys::grants(auth.entity_id)),
-            || tenant_repo::accept_invitation_token(state.pool(), &input.token, auth.entity_id),
-        )
-        .await
-        .map_err(gql_error)?;
+        let tenant_id =
+            (tenant_repo::accept_invitation_token(state.pool(), &input.token, auth.entity_id))
+                .await
+                .map_err(gql_error)?;
         Ok(ID::from(tenant_id.to_string()))
     }
 
@@ -798,20 +784,15 @@ impl TenantMutation {
                 proton::Check::members(&auth, tenant_id),
             )
             .await?;
-            crate::cache::invalidate::guarded_mutation(
-                state.cache.as_deref(),
-                crate::cache::CacheCategory::Grants,
-                std::slice::from_ref(&crate::cache::keys::grants(entity_id)),
-                || {
-                    tenant_repo::remove_tenant_member_with_audit(
-                        state.pool(),
-                        state.config.events.enabled(),
-                        Some(auth.entity_id),
-                        tenant_id,
-                        entity_id,
-                    )
-                },
-            )
+            ({
+                tenant_repo::remove_tenant_member_with_audit(
+                    state.pool(),
+                    state.config.events.enabled(),
+                    Some(auth.entity_id),
+                    tenant_id,
+                    entity_id,
+                )
+            })
             .await
         }
         .await;
@@ -854,21 +835,16 @@ impl TenantMutation {
                 proton::Check::members(&auth, tenant_id),
             )
             .await?;
-            crate::cache::invalidate::guarded_mutation(
-                state.cache.as_deref(),
-                crate::cache::CacheCategory::Grants,
-                std::slice::from_ref(&crate::cache::keys::grants(entity_id)),
-                || {
-                    tenant_repo::add_tenant_member_with_audit(
-                        state.pool(),
-                        state.config.events.enabled(),
-                        Some(auth.entity_id),
-                        tenant_id,
-                        entity_id,
-                        roles.clone(),
-                    )
-                },
-            )
+            ({
+                tenant_repo::add_tenant_member_with_audit(
+                    state.pool(),
+                    state.config.events.enabled(),
+                    Some(auth.entity_id),
+                    tenant_id,
+                    entity_id,
+                    roles.clone(),
+                )
+            })
             .await
         }
         .await;

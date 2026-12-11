@@ -12,10 +12,7 @@
 use crate::common;
 
 use atom::db::Database;
-use atom::{
-    authz::repo as authz_repo, error::AppError, identity::repo as identity_repo,
-    tenants::repo as tenant_repo,
-};
+use atom::{error::AppError, identity::repo as identity_repo, tenants::repo as tenant_repo};
 use common::pool;
 use uuid::Uuid;
 
@@ -56,21 +53,6 @@ async fn entity(pool: &Database, tenant_id: Uuid) -> Uuid {
     id
 }
 
-async fn resource(pool: &Database, tenant_id: Uuid) -> Uuid {
-    let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO resources (id, kind, name, tenant_id) VALUES ($1, 'device', $2, $3)",
-        r#"INSERT INTO resources (id, kind, name, tenant_id) VALUES ($1, 'device', $2, $3)"#,
-    )
-    .bind(id)
-    .bind(format!("m47-resource-{id}"))
-    .bind(tenant_id)
-    .execute(pool)
-    .await
-    .expect("insert resource");
-    id
-}
-
 async fn principal_group(pool: &Database, tenant_id: Uuid, managed: bool) -> Uuid {
     let id = Uuid::new_v4();
     crate::common::db::query(
@@ -107,58 +89,12 @@ async fn object_group(pool: &Database, tenant_id: Uuid, managed: bool) -> Uuid {
     id
 }
 
-async fn role(pool: &Database, managed: bool) -> Uuid {
-    let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name, managed_by) VALUES ($1, $2, $3)",
-        r#"INSERT INTO roles (id, name, managed_by) VALUES ($1, $2, $3)"#,
-    )
-    .bind(id)
-    .bind(format!("m47-role-{id}"))
-    .bind(managed.then_some("config"))
-    .execute(pool)
-    .await
-    .expect("insert role");
-    id
-}
-
-async fn permission_block(pool: &Database, managed: bool) -> Uuid {
-    let id = Uuid::new_v4();
-    crate::common::db::query(
-        r#"INSERT INTO permission_blocks (id, scope_mode, effect, managed_by)
-           VALUES ($1, 'platform', 'allow', $2)"#,
-        r#"INSERT INTO permission_blocks (id, scope_mode, effect, managed_by)
-           VALUES ($1, 'platform', 'allow', $2)"#,
-    )
-    .bind(id)
-    .bind(managed.then_some("config"))
-    .execute(pool)
-    .await
-    .expect("insert permission block");
-    id
-}
-
-async fn action(pool: &Database) -> Uuid {
-    let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO actions (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO actions (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(id)
-    .bind(format!("m47.action.{id}"))
-    .execute(pool)
-    .await
-    .expect("insert action");
-    id
-}
-
 #[tokio::test]
 #[ignore]
 async fn config_owned_memberships_reject_api_drift_and_clear_is_atomic() {
     let p = pool().await;
     let tenant_id = tenant(&p).await;
     let entity_id = entity(&p, tenant_id).await;
-    let resource_id = resource(&p, tenant_id).await;
     let config_principal = principal_group(&p, tenant_id, true).await;
     let api_principal = principal_group(&p, tenant_id, false).await;
 
@@ -216,60 +152,6 @@ async fn config_owned_memberships_reject_api_drift_and_clear_is_atomic() {
         "bulk clear must not partially delete API-owned memberships"
     );
 
-    // The same tenant-member operation clears direct role assignments. A
-    // config-stamped assignment is an independently protected link even after
-    // no config-owned group membership remains.
-    crate::common::db::query(
-        "DELETE FROM principal_group_members WHERE group_id = $1 AND entity_id = $2",
-        r#"DELETE FROM principal_group_members WHERE group_id = $1 AND entity_id = $2"#,
-    )
-    .bind(config_principal)
-    .bind(entity_id)
-    .execute(&p)
-    .await
-    .expect("remove test-only config group edge directly");
-    let managed_role = Uuid::new_v4();
-    let managed_assignment = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)",
-        r#"INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-    )
-    .bind(managed_role)
-    .bind(format!("m47-tenant-role-{managed_role}"))
-    .bind(tenant_id)
-    .execute(&p)
-    .await
-    .expect("insert tenant role");
-    crate::common::db::query(
-        r#"INSERT INTO role_assignments
-             (id, tenant_id, subject_kind, subject_id, role_id, managed_by)
-           VALUES ($1, $2, 'entity', $3, $4, 'config')"#,
-        r#"INSERT INTO role_assignments
-             (id, tenant_id, subject_kind, subject_id, role_id, managed_by)
-           VALUES ($1, $2, 'entity', $3, $4, 'config')"#,
-    )
-    .bind(managed_assignment)
-    .bind(tenant_id)
-    .bind(entity_id)
-    .bind(managed_role)
-    .execute(&p)
-    .await
-    .expect("insert config role assignment");
-    assert_config_conflict(
-        tenant_repo::remove_tenant_member(&p, tenant_id, entity_id)
-            .await
-            .expect_err("tenant-member bulk clear must honor config role assignment ownership"),
-    );
-    let assignment_still_exists: bool = crate::common::db::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM role_assignments WHERE id = $1)",
-        r#"SELECT EXISTS (SELECT 1 FROM role_assignments WHERE id = $1)"#,
-    )
-    .bind(managed_assignment)
-    .fetch_one(&p)
-    .await
-    .expect("read role assignment after rejected bulk clear");
-    assert!(assignment_still_exists);
-
     let config_object = object_group(&p, tenant_id, true).await;
     let api_object = object_group(&p, tenant_id, false).await;
     assert_config_conflict(
@@ -309,42 +191,11 @@ async fn config_owned_memberships_reject_api_drift_and_clear_is_atomic() {
     identity_repo::remove_entity_from_object_group(&p, entity_id, api_object)
         .await
         .expect("one API-owned edge can be removed without touching config ownership");
-
-    assert_config_conflict(
-        authz_repo::add_resource_to_object_group(&p, resource_id, config_object)
-            .await
-            .expect_err("API must not add a resource to a config-owned member set"),
-    );
-    authz_repo::add_resource_to_object_group(&p, resource_id, api_object)
-        .await
-        .expect("API-owned resource membership remains mutable");
-    crate::common::db::query(
-        r#"INSERT INTO object_group_resources (group_id, resource_id, tenant_id)
-           VALUES ($1, $2, $3)"#,
-        r#"INSERT INTO object_group_resources (group_id, resource_id, tenant_id)
-           VALUES ($1, $2, $3)"#,
-    )
-    .bind(config_object)
-    .bind(resource_id)
-    .bind(tenant_id)
-    .execute(&p)
-    .await
-    .expect("seed declarative resource membership");
-    assert_config_conflict(
-        authz_repo::clear_resource_object_groups(&p, resource_id)
-            .await
-            .expect_err("resource clear-all must fail atomically"),
-    );
-    let resource_groups = authz_repo::get_resource_object_groups(&p, resource_id)
-        .await
-        .expect("list resource groups");
-    assert!(resource_groups.contains(&config_object));
-    assert!(resource_groups.contains(&api_object));
 }
 
 #[tokio::test]
 #[ignore]
-async fn hierarchy_role_and_action_links_honor_their_config_owner() {
+async fn hierarchy_links_honor_their_config_owner() {
     let p = pool().await;
     let tenant_id = tenant(&p).await;
     let config_child = object_group(&p, tenant_id, true).await;
@@ -381,74 +232,6 @@ async fn hierarchy_role_and_action_links_honor_their_config_owner() {
     identity_repo::remove_group_parent(&p, api_child)
         .await
         .expect("API-owned child edge remains mutable");
-
-    let config_role = role(&p, true).await;
-    let api_role = role(&p, false).await;
-    let old_block = permission_block(&p, false).await;
-    let new_block = permission_block(&p, false).await;
-    crate::common::db::query(
-        "INSERT INTO role_permission_blocks (role_id, permission_block_id) VALUES ($1, $2)",
-        r#"INSERT INTO role_permission_blocks (role_id, permission_block_id) VALUES ($1, $2)"#,
-    )
-    .bind(config_role)
-    .bind(old_block)
-    .execute(&p)
-    .await
-    .expect("seed declarative role link");
-    assert_config_conflict(
-        authz_repo::replace_role_permission_block_links(&p, config_role, &[new_block])
-            .await
-            .expect_err("a config-owned role link set is read-only"),
-    );
-    let retained: Vec<Uuid> = crate::common::db::query_scalar(
-        "SELECT permission_block_id FROM role_permission_blocks WHERE role_id = $1",
-        r#"SELECT permission_block_id FROM role_permission_blocks WHERE role_id = $1"#,
-    )
-    .bind(config_role)
-    .fetch_all(&p)
-    .await
-    .expect("read config role links");
-    assert_eq!(retained, vec![old_block]);
-    authz_repo::replace_role_permission_block_links(&p, api_role, &[new_block])
-        .await
-        .expect("API-owned role links remain mutable");
-
-    let config_block = permission_block(&p, true).await;
-    let config_action = action(&p).await;
-    crate::common::db::query(
-        "INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)",
-        r#"INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)"#,
-    )
-    .bind(config_block)
-    .bind(config_action)
-    .execute(&p)
-    .await
-    .expect("seed declarative block action link");
-    assert_config_conflict(
-        authz_repo::delete_capability(&p, config_action)
-            .await
-            .expect_err("action deletion must not cascade a config-owned block link"),
-    );
-    assert_config_conflict(
-        authz_repo::delete_permission_block(&p, config_block)
-            .await
-            .expect_err("config-owned permission block deletion must be transactional"),
-    );
-
-    let api_block = permission_block(&p, false).await;
-    let api_action = action(&p).await;
-    crate::common::db::query(
-        "INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)",
-        r#"INSERT INTO permission_block_actions (permission_block_id, action_id) VALUES ($1, $2)"#,
-    )
-    .bind(api_block)
-    .bind(api_action)
-    .execute(&p)
-    .await
-    .expect("seed API block action link");
-    authz_repo::delete_capability(&p, api_action)
-        .await
-        .expect("API-owned action link remains mutable");
 }
 
 #[tokio::test]

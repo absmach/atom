@@ -1,161 +1,9 @@
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::enums::{
-    AuditOutcome, CredentialKind, CredentialStatus, Effect, EntityKind, EntityOrderField,
-    EntityStatus, GrantKind, GroupOrderField, ResourceOrderField, ScopeKind, SortDir, SubjectKind,
-};
-use super::{policy::PolicyBinding, role::Role};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExplainSubject {
-    pub id: Uuid,
-    pub name: String,
-    pub kind: EntityKind,
-    pub status: EntityStatus,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ResourceSummary {
-    pub id: Uuid,
-    pub kind: String,
-    pub name: Option<String>,
-    pub tenant_id: Option<Uuid>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ExplainCapability {
-    pub id: Uuid,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct EvaluatedBinding {
-    /// The assignment that confers this grant (`direct_policies.id` /
-    /// `role_assignments.id`) — identifies *which* assignment granted access.
-    pub id: Uuid,
-    /// The permission block backing the grant. Distinct from `id` because one
-    /// shared block can back many assignments.
-    pub block_id: Uuid,
-    pub effect: Effect,
-    pub grant_kind: GrantKind,
-    pub grant_id: Uuid,
-    pub role_name: Option<String>,
-    pub role_path: Option<String>,
-    pub scope_kind: ScopeKind,
-    pub scope_ref: Option<String>,
-    pub conditions: Value,
-    pub via: String,
-    pub result: String,
-    pub skip_reason: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct AuthzExplainResponse {
-    pub allowed: bool,
-    pub reason: String,
-    pub subject: Option<ExplainSubject>,
-    pub resource: Option<ResourceSummary>,
-    pub capability: Option<ExplainCapability>,
-    pub matched_binding: Option<EvaluatedBinding>,
-    pub evaluated_bindings: Vec<EvaluatedBinding>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct BulkAuthzRequest {
-    pub subject_id: Uuid,
-    pub resource_id: Uuid,
-    pub actions: Vec<String>,
-    #[serde(default)]
-    pub context: Value,
-}
-
-#[derive(Debug, Serialize)]
-pub struct BulkAuthzResponse {
-    pub subject_id: Uuid,
-    pub resource_id: Uuid,
-    pub results: BTreeMap<String, BulkAuthzResult>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct BulkAuthzResult {
-    pub allowed: bool,
-    pub reason: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct AuthorizedObjectIdsQuery {
-    pub subject_id: Uuid,
-    pub action: String,
-    pub object_kind: String,
-    pub object_type: Option<String>,
-    pub tenant_id: Option<Uuid>,
-    pub id: Option<String>,
-    pub q: Option<String>,
-    pub attributes_contains: Option<Value>,
-    /// Only used when `object_kind == "entity"`: exact-match filter on
-    /// `entities.external_id` (case-sensitive, trimmed).
-    pub external_id: Option<String>,
-    pub profile_id: Option<Uuid>,
-    pub entity_status: Option<EntityStatus>,
-    /// Only used when `object_kind == "group"`: restricts candidates to a
-    /// single group type (`"object"` or `"principal"`). `None` lists both.
-    #[serde(default)]
-    pub group_type: Option<String>,
-    pub parent_group_id: Option<Uuid>,
-    pub include_descendants: bool,
-    #[serde(default = "default_limit")]
-    pub limit: i64,
-    #[serde(default)]
-    pub offset: i64,
-    #[serde(default)]
-    pub entity_order: EntityOrderField,
-    #[serde(default)]
-    pub resource_order: ResourceOrderField,
-    #[serde(default)]
-    pub group_order: GroupOrderField,
-    #[serde(default)]
-    pub dir: SortDir,
-    /// Only used when `object_kind == "resource"`: ordering by, and any-of
-    /// filtering on, values inside `attributes`.
-    #[serde(skip)]
-    pub resource_attrs: super::resource::ResourceAttributeQuery,
-}
-
-#[derive(Debug, Serialize)]
-pub struct AuthorizedObjectIdsResponse {
-    pub ids: Vec<Uuid>,
-    pub total: i64,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SubjectRoleAssignmentsQuery {
-    pub tenant_id: Option<Uuid>,
-    pub subject_kind: SubjectKind,
-    pub subject_id: Uuid,
-    pub derived_kind: Option<String>,
-    pub q: Option<String>,
-    #[serde(default = "default_limit")]
-    pub limit: i64,
-    #[serde(default)]
-    pub offset: i64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SubjectRoleAssignment {
-    pub policy: PolicyBinding,
-    pub role: Role,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SubjectRoleAssignmentList {
-    pub items: Vec<SubjectRoleAssignment>,
-    pub total: i64,
-}
+use super::enums::{AuditOutcome, CredentialKind, CredentialStatus, EntityKind};
 
 #[derive(Debug, Deserialize)]
 pub struct AuditQuery {
@@ -193,14 +41,6 @@ pub struct AuditLogResponse {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct AdminPageQuery {
-    #[serde(default = "default_admin_limit")]
-    pub limit: i64,
-    #[serde(default)]
-    pub offset: i64,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct ExpiringCredentialsQuery {
     #[serde(default = "default_days")]
     pub days: i64,
@@ -210,25 +50,6 @@ pub struct ExpiringCredentialsQuery {
     pub limit: i64,
     #[serde(default)]
     pub offset: i64,
-}
-
-#[derive(Debug, Serialize)]
-pub struct OrphanPolicyItem {
-    pub id: Uuid,
-    pub tenant_id: Option<Uuid>,
-    pub source_kind: String,
-    pub subject_kind: SubjectKind,
-    pub subject_id: Uuid,
-    pub role_id: Option<Uuid>,
-    pub permission_block_id: Option<Uuid>,
-    pub created_at: DateTime<Utc>,
-    pub orphan_reason: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct OrphanPoliciesResponse {
-    pub items: Vec<OrphanPolicyItem>,
-    pub total: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -248,10 +69,6 @@ pub struct ExpiringCredentialItem {
 pub struct ExpiringCredentialsResponse {
     pub items: Vec<ExpiringCredentialItem>,
     pub total: i64,
-}
-
-fn default_limit() -> i64 {
-    20
 }
 
 fn default_audit_limit() -> i64 {

@@ -253,24 +253,14 @@ pub(super) async fn insert_tenant(
     .map(|result| result.rows_affected())
 }
 
-pub(super) async fn entity_ids(conn: &mut sqlx::PgConnection) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>("SELECT id FROM entities")
-        .fetch_all(&mut *conn)
-        .await
-}
-
 pub(super) async fn lock_configuration_tables(
     conn: &mut sqlx::PgConnection,
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
         r#"LOCK TABLE
-               tenants, entities, entity_emails, credentials, resources,
+               tenants, entities, entity_emails, credentials,
                principal_groups, principal_group_hierarchy, principal_group_members,
-               object_groups, object_group_hierarchy, object_group_entities,
-               object_group_resources, actions, action_applicability,
-               action_assignment_rules, permission_blocks, permission_block_actions,
-               roles, role_permission_blocks, role_assignments, direct_policies,
-               protected_object_ids, tenant_admin_default_actions
+               object_groups, object_group_hierarchy, object_group_entities
            IN EXCLUSIVE MODE"#,
     )
     .execute(&mut *conn)

@@ -9,11 +9,9 @@ use crate::common;
 
 use common::pool;
 
-use atom::authz::repo as authz_repo;
 use atom::db::Database;
 use atom::error::AppError;
 use atom::identity::repo as identity_repo;
-use atom::models::access::AuthorizedObjectIdsQuery;
 use atom::models::entity::{CreateEntity, Entity, ListEntities, UpdateEntity};
 use atom::models::enums::{DeletedFilter, EntityKind};
 use atom::models::external_id::MAX_EXTERNAL_ID_LEN;
@@ -585,36 +583,41 @@ async fn restore_succeeds_when_the_external_id_was_not_reused() {
 /// The live `entities(externalId:)` path: the authorized listing the resolver
 /// calls, run as the seeded platform admin.
 async fn list_by_external_id(pool: &Database, external_id: &str) -> Vec<Uuid> {
-    authz_repo::authorized_object_ids_with_ceiling(
+    list_by_external_id_in(pool, external_id, None).await
+}
+
+/// The live entities with `external_id`, in `tenant_id` when given.
+async fn list_by_external_id_in(
+    pool: &Database,
+    external_id: &str,
+    tenant_id: Option<Uuid>,
+) -> Vec<Uuid> {
+    identity_repo::list_entities(
         pool,
-        AuthorizedObjectIdsQuery {
-            subject_id: common::admin_id(),
-            action: "read".to_string(),
-            object_kind: "entity".to_string(),
-            object_type: None,
-            tenant_id: None,
+        ListEntities {
             id: None,
             q: None,
-            attributes_contains: None,
+            kind: None,
             external_id: Some(external_id.to_string()),
             profile_id: None,
-            entity_status: None,
-            group_type: None,
+            tenant_id,
+            attributes_contains: None,
+            status: None,
+            deleted: DeletedFilter::Live,
             parent_group_id: None,
             include_descendants: false,
             limit: 100,
             offset: 0,
-            entity_order: Default::default(),
-            resource_order: Default::default(),
-            group_order: Default::default(),
+            order: Default::default(),
             dir: Default::default(),
-            resource_attrs: Default::default(),
         },
-        None,
     )
     .await
-    .expect("authorized entity listing")
-    .ids
+    .expect("entity listing")
+    .items
+    .into_iter()
+    .map(|entity| entity.id)
+    .collect()
 }
 
 #[tokio::test]
@@ -638,36 +641,7 @@ async fn the_external_id_filter_matches_exactly_and_scopes_to_tenant() {
     );
     assert!(unscoped.contains(&in_a.id) && unscoped.contains(&in_b.id));
 
-    let scoped = authz_repo::authorized_object_ids_with_ceiling(
-        &p,
-        AuthorizedObjectIdsQuery {
-            subject_id: common::admin_id(),
-            action: "read".to_string(),
-            object_kind: "entity".to_string(),
-            object_type: None,
-            tenant_id: Some(tenant_a),
-            id: None,
-            q: None,
-            attributes_contains: None,
-            external_id: Some(serial.clone()),
-            profile_id: None,
-            entity_status: None,
-            group_type: None,
-            parent_group_id: None,
-            include_descendants: false,
-            limit: 100,
-            offset: 0,
-            entity_order: Default::default(),
-            resource_order: Default::default(),
-            group_order: Default::default(),
-            dir: Default::default(),
-            resource_attrs: Default::default(),
-        },
-        None,
-    )
-    .await
-    .expect("tenant-scoped listing")
-    .ids;
+    let scoped = list_by_external_id_in(&p, &serial, Some(tenant_a)).await;
     assert_eq!(scoped, vec![in_a.id], "the filter must scope to the tenant");
 
     // An unknown identifier matches nothing rather than everything.
