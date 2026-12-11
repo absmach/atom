@@ -178,33 +178,29 @@ pub async fn get_tenant(pool: &Database, id: Uuid) -> Result<Tenant, AppError> {
 }
 
 pub async fn list_tenants(pool: &Database, params: ListTenants) -> Result<TenantList, AppError> {
-    storage::list_tenants(pool, params).await
+    storage::list_tenants(pool, params, None).await
 }
 
-/// Ceiling-aware tenant visibility listing for request-path callers. The
-/// scoped-token ceiling is derived from the caller's `AuthContext`
-/// (`ceiling_credential_for`), never passed by hand — same rule as
-/// `engine::evaluate` and `authz::repo::authorized_object_ids`.
+/// The tenants the caller may see: those it is an active member of whose
+/// `read` the app's rules allow it (a scoped token's scopes, an inactive
+/// tenant and the caller's own lifecycle included), filtered and paged by
+/// `params`.
 pub async fn list_tenants_for_entity(
     pool: &Database,
     auth: &crate::auth::AuthContext,
-    entity_id: Uuid,
     params: ListTenants,
 ) -> Result<TenantList, AppError> {
-    let ceiling_credential_id = auth.ceiling_credential_for(entity_id);
-    list_tenants_for_entity_with_ceiling(pool, entity_id, ceiling_credential_id, params).await
-}
-
-/// Low-level visibility listing taking an explicit ceiling credential. For
-/// tests; production code must call [`list_tenants_for_entity`].
-pub async fn list_tenants_for_entity_with_ceiling(
-    pool: &Database,
-    entity_id: Uuid,
-    ceiling_credential_id: Option<Uuid>,
-    params: ListTenants,
-) -> Result<TenantList, AppError> {
-    storage::list_tenants_for_entity_with_ceiling(pool, entity_id, ceiling_credential_id, params)
+    let mut visible = Vec::new();
+    for tenant in storage::member_tenant_ids(pool, auth.entity_id)
         .await
+        .map_err(db_err)?
+    {
+        let check = crate::authz::proton::Check::tenant(auth, tenant, "read");
+        if crate::authz::proton::allowed(pool, auth, check).await? {
+            visible.push(tenant);
+        }
+    }
+    storage::list_tenants(pool, params, Some(&visible)).await
 }
 
 pub async fn update_tenant_with_audit(

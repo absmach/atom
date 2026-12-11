@@ -969,6 +969,7 @@ pub(super) async fn lock_active(
 pub(super) async fn list_tenants(
     pool: &sqlx::PgPool,
     params: ListTenants,
+    within: Option<&[Uuid]>,
 ) -> Result<TenantList, AppError> {
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
@@ -993,6 +994,7 @@ pub(super) async fn list_tenants(
                   OR ($9::text = 'live' AND deleted_at IS NULL)
                   OR ($9::text = 'deleted' AND deleted_at IS NOT NULL))
              AND ($1::uuid IS NULL OR id = $1)
+             AND ($11::uuid[] IS NULL OR id = ANY($11))
              AND ($10::text IS NULL OR id::text ILIKE $10)
              ORDER BY {order_by}
            LIMIT $7 OFFSET $8"#,
@@ -1007,6 +1009,7 @@ pub(super) async fn list_tenants(
     .bind(offset)
     .bind(deleted)
     .bind(id_contains.clone())
+    .bind(within)
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
@@ -1022,6 +1025,7 @@ pub(super) async fn list_tenants(
                   OR ($7::text = 'live' AND deleted_at IS NULL)
                   OR ($7::text = 'deleted' AND deleted_at IS NOT NULL))
              AND ($1::uuid IS NULL OR id = $1)
+             AND ($9::uuid[] IS NULL OR id = ANY($9))
              AND ($8::text IS NULL OR id::text ILIKE $8)"#,
     )
     .bind(id)
@@ -1032,146 +1036,7 @@ pub(super) async fn list_tenants(
     .bind(tags)
     .bind(deleted)
     .bind(id_contains)
-    .fetch_one(pool)
-    .await
-    .map_err(db_err)?;
-
-    Ok(TenantList { items, total })
-}
-
-pub(super) async fn list_tenants_for_entity_with_ceiling(
-    pool: &sqlx::PgPool,
-    entity_id: Uuid,
-    ceiling_credential_id: Option<Uuid>,
-    params: ListTenants,
-) -> Result<TenantList, AppError> {
-    let limit = params.limit.clamp(1, 100);
-    let offset = params.offset.max(0);
-    let id = params.id;
-    let id_contains = search_pattern(params.id_contains);
-    let name = search_pattern(params.name);
-    let alias = search_pattern(params.alias);
-    let tags = search_pattern(params.tags);
-    let status = params.status;
-    let deleted = params.deleted.as_str();
-    let q = search_pattern(params.q);
-    let access_actions = ["read", "manage"];
-    let order_by = tenant_order_by_alias(params.order, params.dir);
-
-    // Visibility filter over the one canonical grant expansion
-    // (`subject_effective_grants`), consistent with the PDP and the
-    // entity/resource/group authorized listers. A tenant is visible when, for
-    // SOME requested action (read or manage), the caller holds an unconditional
-    // allow whose scope matches the tenant object — at platform, tenant=t,
-    // object_kind='tenant', object_type='tenant:tenant', or object=t — that is
-    // not overridden by a deny for that same action. Scope matching uses the
-    // shared `grant_scope_matches` predicate; recursive group membership and
-    // role-linked blocks (carrying their real effect/conditions) are resolved
-    // inside the canonical expansion. Deny-override is per-action (a manage deny
-    // must not hide a read-visible tenant) and the assignment tenant boundary is
-    // honoured.
-    // The scoped-token ceiling joins the same shape as the object listings
-    // (shared `ceiling_cte`, unconditional entries only — no request context
-    // here, matching the coarse gates), applied per action inside the
-    // visibility filter so the caller sees `owner visibility ∩ ceiling`.
-    let ctes: String = r#"WITH grants AS (
-            SELECT * FROM subject_effective_grants($1)
-        ),
-        access_caps AS (
-            SELECT id FROM actions WHERE name = ANY($6::text[])
-        ),
-        __CEILING_CTE__"#
-        .replace(
-            "__CEILING_CTE__",
-            &crate::authz::sql::postgres::ceiling_cte("$10"),
-        );
-    // A grant covers tenant object `t` when it grants the action `c.id`, its
-    // assignment boundary admits `t`, and its scope matches the tenant under the
-    // shared predicate. A tenant has no parent/ancestor groups and is its own
-    // tenant boundary, so the group-scope arms never match (as before).
-    let scope_match = r#"g.capability_id = c.id
-              AND (g.tenant_boundary IS NULL OR g.tenant_boundary = t.id)
-              AND grant_scope_matches(g.scope_kind, g.scope_ref, 'tenant', 'tenant',
-                                      t.id, t.id, '{}'::uuid[], '{}'::uuid[])"#;
-    let auth_filter = format!(
-        r#"AND EXISTS (
-            SELECT 1 FROM access_caps c
-            WHERE EXISTS (
-                SELECT 1 FROM grants g
-                WHERE g.effect = 'allow' AND g.conditions = '{{}}'::jsonb
-                  AND {scope_match}
-            )
-            AND NOT EXISTS (
-                SELECT 1 FROM grants g
-                WHERE g.effect = 'deny'
-                  AND {scope_match}
-            )
-            AND ($10::uuid IS NULL OR EXISTS (
-                SELECT 1 FROM ceiling cl
-                WHERE cl.action_id = c.id
-                  AND (cl.tenant_id IS NULL OR cl.tenant_id = t.id)
-                  AND grant_scope_matches(cl.scope_kind, cl.scope_ref, 'tenant', 'tenant',
-                                          t.id, t.id, '{{}}'::uuid[], '{{}}'::uuid[])
-            ))
-        )"#
-    );
-    // Lifecycle predicate mirrors the PDP, which denies any read on a tenant that
-    // is not active (`engine::load_tenant`: inactive/frozen/deleted → deny). A
-    // scoped (non-platform) subject must therefore never see a non-active tenant
-    // in a listing, regardless of the `status`/`deleted` filter params — that is
-    // the platform-admin `list_tenants` path's job, not this one. Keyed on
-    // `status` (a soft delete also sets `status = 'deleted'`) plus an explicit
-    // tombstone guard so it does not depend on that coupling.
-    let base_filter = r#"t.status = 'active'
-             AND t.deleted_at IS NULL
-             AND ($2::text IS NULL OR t.name ILIKE $2)
-             AND ($3::text IS NULL OR t.alias ILIKE $3)
-             AND ($4::text IS NULL OR t.status = $4)
-             AND ($5::text IS NULL OR t.name ILIKE $5 OR t.alias ILIKE $5)
-             AND ($11::text IS NULL)
-             AND ($9::text = 'all'
-                  OR ($9::text = 'live' AND t.deleted_at IS NULL)
-                  OR ($9::text = 'deleted' AND t.deleted_at IS NOT NULL))
-             AND ($12::uuid IS NULL OR t.id = $12)
-             AND ($13::text IS NULL OR t.id::text ILIKE $13)"#;
-
-    let items = sqlx::query_as::<_, Tenant>(&format!(
-        "{ctes} SELECT {TENANT_COLS} FROM tenants t \
-         WHERE {base_filter} {auth_filter} ORDER BY {order_by} LIMIT $7 OFFSET $8"
-    ))
-    .bind(entity_id)
-    .bind(name.clone())
-    .bind(alias.clone())
-    .bind(status.clone())
-    .bind(q.clone())
-    .bind(access_actions.as_slice())
-    .bind(limit)
-    .bind(offset)
-    .bind(deleted)
-    .bind(ceiling_credential_id)
-    .bind(tags.clone())
-    .bind(id)
-    .bind(id_contains.clone())
-    .fetch_all(pool)
-    .await
-    .map_err(db_err)?;
-
-    let total: i64 = sqlx::query_scalar(&format!(
-        "{ctes} SELECT COUNT(*) FROM tenants t WHERE {base_filter} {auth_filter}"
-    ))
-    .bind(entity_id)
-    .bind(name)
-    .bind(alias)
-    .bind(status)
-    .bind(q)
-    .bind(access_actions.as_slice())
-    .bind(0_i64)
-    .bind(0_i64)
-    .bind(deleted)
-    .bind(ceiling_credential_id)
-    .bind(tags)
-    .bind(id)
-    .bind(id_contains)
+    .bind(within)
     .fetch_one(pool)
     .await
     .map_err(db_err)?;
@@ -1191,20 +1056,5 @@ fn tenant_order_by(order: TenantOrderField, dir: SortDir) -> &'static str {
         (TenantOrderField::Alias, SortDir::Desc) => "lower(alias) DESC NULLS LAST, id ASC",
         (TenantOrderField::Status, SortDir::Asc) => "status ASC, id ASC",
         (TenantOrderField::Status, SortDir::Desc) => "status DESC, id ASC",
-    }
-}
-
-fn tenant_order_by_alias(order: TenantOrderField, dir: SortDir) -> &'static str {
-    match (order, dir) {
-        (TenantOrderField::CreatedAt, SortDir::Asc) => "t.created_at ASC, t.id ASC",
-        (TenantOrderField::CreatedAt, SortDir::Desc) => "t.created_at DESC, t.id ASC",
-        (TenantOrderField::UpdatedAt, SortDir::Asc) => "t.updated_at ASC NULLS LAST, t.id ASC",
-        (TenantOrderField::UpdatedAt, SortDir::Desc) => "t.updated_at DESC NULLS LAST, t.id ASC",
-        (TenantOrderField::Name, SortDir::Asc) => "lower(t.name) ASC, t.id ASC",
-        (TenantOrderField::Name, SortDir::Desc) => "lower(t.name) DESC, t.id ASC",
-        (TenantOrderField::Alias, SortDir::Asc) => "lower(t.alias) ASC NULLS LAST, t.id ASC",
-        (TenantOrderField::Alias, SortDir::Desc) => "lower(t.alias) DESC NULLS LAST, t.id ASC",
-        (TenantOrderField::Status, SortDir::Asc) => "t.status ASC, t.id ASC",
-        (TenantOrderField::Status, SortDir::Desc) => "t.status DESC, t.id ASC",
     }
 }

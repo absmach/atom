@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::{
     audit,
     auth::{AuthContext, Scope},
-    authz::{engine, repo as authz_repo},
+    authz::{proton, repo as authz_repo},
     error::AppError,
     identity::{repo, service as identity_service},
     models::{
@@ -53,21 +53,19 @@ impl EntityQuery {
         let entity = repo::get_entity(state.pool(), id)
             .await
             .map_err(gql_error)?;
-        // Object read decision via the PDP. `manage` implies `read`, so the caller
-        // may read the entity if they can read or manage it. The self-read
-        // convenience is owner authority, so a scoped token still routes through
-        // the ceiling-aware PDP rather than reading its own identity unconditionally.
+        // The app's rules decide reading a caller. Reading itself is owner
+        // authority, so a scoped token still asks the rules, with its scopes,
+        // rather than reading its own identity unconditionally.
         let allowed = (auth.entity_id == id && !auth.scoped)
-            || engine::allows_any(
-                state.pool(),
-                &auth,
-                auth.entity_id,
-                "entity",
-                id,
-                &["read", "manage"],
-            )
-            .await
-            .map_err(gql_error)?;
+            || match proton::Check::caller(state.pool(), &auth, id, "read")
+                .await
+                .map_err(gql_error)?
+            {
+                Some(check) => proton::allowed(state.pool(), &auth, check)
+                    .await
+                    .map_err(gql_error)?,
+                None => false,
+            };
         if !allowed {
             return Err(gql_error(AppError::Forbidden));
         }

@@ -81,7 +81,7 @@ impl TenantQuery {
                 .await
                 .map_err(gql_error)?
         } else {
-            tenant_repo::list_tenants_for_entity(state.pool(), &auth, auth.entity_id, params)
+            tenant_repo::list_tenants_for_entity(state.pool(), &auth, params)
                 .await
                 .map_err(gql_error)?
         };

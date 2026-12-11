@@ -655,37 +655,34 @@ pub(super) async fn lock_active(
 pub(super) async fn list_tenants(
     pool: &Database,
     params: ListTenants,
+    within: Option<&[Uuid]>,
 ) -> Result<TenantList, AppError> {
     match pool {
-        Database::Postgres(pool) => postgres::list_tenants(pool, params).await,
-        Database::Sqlite(db) => sqlite::list_tenants(&db.pool, params).await,
+        Database::Postgres(pool) => postgres::list_tenants(pool, params, within).await,
+        Database::Sqlite(db) => sqlite::list_tenants(&db.pool, params, within).await,
     }
 }
 
-pub(super) async fn list_tenants_for_entity_with_ceiling(
+/// The tenants `entity_id` is an active member of.
+pub(super) async fn member_tenant_ids(
     pool: &Database,
     entity_id: Uuid,
-    ceiling_credential_id: Option<Uuid>,
-    params: ListTenants,
-) -> Result<TenantList, AppError> {
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let sql = "SELECT tenant_id FROM tenant_memberships
+               WHERE principal_id = $1 AND status = 'active'
+               ORDER BY tenant_id";
     match pool {
         Database::Postgres(pool) => {
-            postgres::list_tenants_for_entity_with_ceiling(
-                pool,
-                entity_id,
-                ceiling_credential_id,
-                params,
-            )
-            .await
+            sqlx::query_scalar(sql)
+                .bind(entity_id)
+                .fetch_all(pool)
+                .await
         }
         Database::Sqlite(db) => {
-            sqlite::list_tenants_for_entity_with_ceiling(
-                &db.pool,
-                entity_id,
-                ceiling_credential_id,
-                params,
-            )
-            .await
+            sqlx::query_scalar(sql)
+                .bind(entity_id)
+                .fetch_all(&db.pool)
+                .await
         }
     }
 }
