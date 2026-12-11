@@ -100,6 +100,9 @@ pub struct ListSql {
     /// How many records the caller may read in all (filters applied, no
     /// page): the same rows as `sql`, counted.
     pub count_sql: String,
+    /// The ids of the same rows as `count_sql`, unordered and unpaged: to
+    /// filter another query by what the caller may read.
+    pub ids_sql: String,
     /// The query's own parameters (`:f0`, `:after_id`, …); the caller's
     /// (`:caller`, `:caller_kind`, `:tenant`, `:now`, `:role_*`) come on top.
     pub params: Vec<(String, Value)>,
@@ -335,14 +338,16 @@ pub fn list_as(
             q.after.as_ref().map(|_| "t.id > :after_id".to_string()),
         ),
     };
-    let count_sql = format!(
-        "SELECT count(*)\nFROM {} t{joins}\nWHERE {}",
+    let from_where = format!(
+        "FROM {} t{joins}\nWHERE {}",
         ident(&m.table),
         wh.iter()
             .map(|w| format!("({w})"))
             .collect::<Vec<_>>()
             .join("\n  AND "),
     );
+    let count_sql = format!("SELECT count(*)\n{from_where}");
+    let ids_sql = format!("SELECT t.id\n{from_where}");
     if let Some(c) = cursor {
         params.push((
             "after_id".into(),
@@ -366,6 +371,7 @@ pub fn list_as(
     Ok(ListSql {
         sql,
         count_sql,
+        ids_sql,
         params,
         columns: cols.into_iter().map(|c| c.1).collect(),
     })

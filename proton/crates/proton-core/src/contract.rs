@@ -257,7 +257,7 @@ pub fn list_plan(
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
-    list_or_count(schema, q, ctx, d, false)
+    list_or_count(schema, q, ctx, d, Shape::Rows)
 }
 
 /// How many records of `q.model` the caller may read in all, filters
@@ -268,7 +268,55 @@ pub fn count_plan(
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
-    list_or_count(schema, q, ctx, d, true)
+    list_or_count(schema, q, ctx, d, Shape::Count)
+}
+
+/// The ids of every record of `q.model` the caller may read, filters
+/// applied, unordered and unpaged: one column, `id`, to use as a subquery
+/// (see [`shift`]) that puts what the caller may read into another query.
+pub fn ids_plan(
+    schema: &Schema,
+    q: &ListQuery,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
+    list_or_count(schema, q, ctx, d, Shape::Ids)
+}
+
+/// What a list plan returns: the page of rows, their count, or their ids.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Rows,
+    Count,
+    Ids,
+}
+
+/// `sql` with each placeholder (`$n` or `?n`, outside quoted strings) moved
+/// up by `by`, so a plan's binds can follow `by` binds of a query it goes in.
+pub fn shift(sql: &str, d: Dialect, by: usize) -> String {
+    let mark = match d {
+        Dialect::Sqlite => '?',
+        Dialect::Postgres => '$',
+    };
+    let mut out = String::with_capacity(sql.len());
+    let mut chars = sql.chars().peekable();
+    let mut quoted = false;
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c == '\'' {
+            quoted = !quoted;
+        }
+        if c != mark || quoted || !chars.peek().is_some_and(char::is_ascii_digit) {
+            continue;
+        }
+        let mut n = 0usize;
+        while let Some(digit) = chars.peek().and_then(|c| c.to_digit(10)) {
+            n = n * 10 + digit as usize;
+            chars.next();
+        }
+        out.push_str(&(n + by).to_string());
+    }
+    out
 }
 
 fn list_or_count(
@@ -276,7 +324,7 @@ fn list_or_count(
     q: &ListQuery,
     ctx: &AccessContext,
     d: Dialect,
-    count: bool,
+    shape: Shape,
 ) -> Result<Plan, String> {
     // A role holds the roles it includes (`@includes`).
     let roles = ctx.plan_roles(schema);
@@ -309,14 +357,16 @@ fn list_or_count(
         return Err(format!("the token does not allow reading `{}`", c.model));
     }
     let scoped_out = reach == Reach::Nothing;
-    let text = match (count, scoped_out) {
-        (false, false) => l.sql.clone(),
-        (true, false) => l.count_sql.clone(),
-        (false, true) => format!("SELECT * FROM ({}) scoped WHERE 1 = 0", l.sql),
-        (true, true) => format!(
+    let text = match (shape, scoped_out) {
+        (Shape::Rows, false) => l.sql.clone(),
+        (Shape::Count, false) => l.count_sql.clone(),
+        (Shape::Ids, false) => l.ids_sql.clone(),
+        (Shape::Rows, true) => format!("SELECT * FROM ({}) scoped WHERE 1 = 0", l.sql),
+        (Shape::Count, true) => format!(
             "SELECT count(*) AS count FROM ({}) scoped WHERE 1 = 0",
             l.count_sql
         ),
+        (Shape::Ids, true) => format!("SELECT id FROM ({}) scoped WHERE 1 = 0", l.ids_sql),
     };
     let text = &text;
     let (sql, binds) = bind(text, d, |name| {
@@ -350,14 +400,20 @@ fn list_or_count(
         };
         Ok(Bind { source, value, ty })
     })?;
-    if count {
-        let ty = ColumnType::Scalar {
-            scalar: Scalar::BigInt,
+    if shape != Shape::Rows {
+        let (name, ty) = match shape {
+            Shape::Ids => ("id", ColumnType::Id),
+            _ => (
+                "count",
+                ColumnType::Scalar {
+                    scalar: Scalar::BigInt,
+                },
+            ),
         };
         let columns = vec![PlanColumn {
-            name: "count".into(),
+            name: name.into(),
             model: q.model.clone(),
-            field: "count".into(),
+            field: name.into(),
             ty,
             masked: false,
         }];
@@ -1593,6 +1649,10 @@ SELECT"#,
             .unwrap()
             .sql
             .ends_with("scoped WHERE 1 = 0"));
+        assert!(ids_plan(&s, &list, &writer, d)
+            .unwrap()
+            .sql
+            .ends_with("scoped WHERE 1 = 0"));
         let guard = &explain_plans(&s, "Project", &id, &read, &writer, d).unwrap()[0];
         assert!(
             guard.2.sql.contains("1 = 0") && guard.1.contains("token"),
@@ -1601,5 +1661,37 @@ SELECT"#,
         // An app's own action is one no token names.
         assert!(!reader.scope_allows("Project", &Target::Custom("publish".into())));
         assert!(open.scope_allows("Project", &Target::Custom("publish".into())));
+    }
+
+    /// The ids plan reads the rows the count does, with no order or page, and
+    /// its placeholders shift past a query's own, outside quoted strings.
+    #[test]
+    fn ids_plans_filter_other_queries() {
+        let s = schema();
+        let list = q(r#"{"model":"Project","limit":5,"sort":{"field":"name"}}"#);
+        let c = ctx(true);
+        for d in [Dialect::Postgres, Dialect::Sqlite] {
+            let count = count_plan(&s, &list, &c, d).unwrap();
+            let ids = ids_plan(&s, &list, &c, d).unwrap();
+            assert_eq!(
+                ids.sql.replacen("SELECT t.id", "SELECT count(*)", 1),
+                count.sql
+            );
+            assert_eq!(ids.binds, count.binds);
+            assert_eq!(ids.columns[0].ty, ColumnType::Id);
+            assert!(!ids.sql.contains("LIMIT") && !ids.sql.contains("ORDER"));
+        }
+        assert_eq!(
+            shift(
+                "a = $1 AND b IN ($2, $10) AND c = '$1' AND d = $x",
+                Dialect::Postgres,
+                11
+            ),
+            "a = $12 AND b IN ($13, $21) AND c = '$1' AND d = $x"
+        );
+        assert_eq!(
+            shift("a = ?1 AND b = 'it''s ?2' AND c = ?2", Dialect::Sqlite, 3),
+            "a = ?4 AND b = 'it''s ?2' AND c = ?5"
+        );
     }
 }
