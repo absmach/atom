@@ -65,7 +65,6 @@ pub async fn create_entity_with_audit(
 ) -> Result<Entity, AppError> {
     let id = req.id.unwrap_or_else(Uuid::new_v4);
     let attrs = normalize_attributes(req.attributes);
-    reject_parent_group_attribute(&attrs)?;
     let (kind, profile_id, profile_version_id) = resolve_entity_profile(
         pool,
         req.kind,
@@ -338,19 +337,8 @@ async fn update_entity_with_audit_inner(
     // guard. Self-profile patches are merged only after locking the current
     // row, but validate the incoming patch rather than inherited legacy keys.
     let replacement_attributes = match attribute_mode {
-        EntityAttributeUpdateMode::Replace => {
-            let attributes = req.attributes.clone().map(normalize_attributes);
-            if let Some(attributes) = attributes.as_ref() {
-                reject_parent_group_attribute(attributes)?;
-            }
-            attributes
-        }
-        EntityAttributeUpdateMode::MergeSelfProfile => {
-            if let Some(attributes) = req.attributes.as_ref() {
-                reject_parent_group_attribute(attributes)?;
-            }
-            None
-        }
+        EntityAttributeUpdateMode::Replace => req.attributes.clone().map(normalize_attributes),
+        EntityAttributeUpdateMode::MergeSelfProfile => None,
     };
 
     let mut tx = pool.begin().await.map_err(db_err)?;
@@ -523,220 +511,6 @@ pub async fn update_entity(
         serde_json::json!({}),
     )
     .await
-}
-
-pub async fn get_entity_object_groups(
-    pool: &Database,
-    entity_id: Uuid,
-) -> Result<Vec<Uuid>, AppError> {
-    storage::get_entity_object_groups(pool, entity_id).await
-}
-
-pub async fn add_entity_to_object_group(
-    pool: &Database,
-    entity_id: Uuid,
-    group_id: Uuid,
-) -> Result<Entity, AppError> {
-    add_entity_to_object_group_with_audit(pool, false, None, entity_id, group_id).await
-}
-
-pub async fn add_entity_to_object_group_with_audit(
-    pool: &Database,
-    events_enabled: bool,
-    actor_id: Option<Uuid>,
-    entity_id: Uuid,
-    group_id: Uuid,
-) -> Result<Entity, AppError> {
-    let mut tx = pool.begin().await.map_err(db_err)?;
-    let inserted = add_entity_to_object_group_in_tx(&mut tx, entity_id, group_id).await?;
-    let entity = fetch_entity(&mut tx, entity_id).await?;
-    if !inserted {
-        tx.commit().await.map_err(db_err)?;
-        return Ok(entity);
-    }
-    let meta = crate::audit::AuditMeta {
-        actor_entity_id: actor_id,
-        tenant_id: entity.tenant_id,
-        target_kind: "entity",
-        target_id: Some(entity_id),
-        event: "entity.object_group.add",
-    };
-    let details = serde_json::json!({ "group_id": group_id });
-    crate::audit::commit_with_observation(tx, events_enabled, &meta, &details).await?;
-    Ok(entity)
-}
-
-/// Remove the entity from **one** group, leaving its other memberships (and the
-/// grants that flow through them) intact.
-pub async fn remove_entity_from_object_group(
-    pool: &Database,
-    entity_id: Uuid,
-    group_id: Uuid,
-) -> Result<Entity, AppError> {
-    remove_entity_from_object_group_with_audit(pool, false, None, entity_id, group_id).await
-}
-
-pub async fn remove_entity_from_object_group_with_audit(
-    pool: &Database,
-    events_enabled: bool,
-    actor_id: Option<Uuid>,
-    entity_id: Uuid,
-    group_id: Uuid,
-) -> Result<Entity, AppError> {
-    let mut tx = pool.begin().await.map_err(db_err)?;
-    let deleted = delete_entity_object_groups_in_tx(&mut tx, entity_id, Some(group_id)).await?;
-    let entity = fetch_entity(&mut tx, entity_id).await?;
-    if deleted == 0 {
-        tx.commit().await.map_err(db_err)?;
-        return Ok(entity);
-    }
-    let meta = crate::audit::AuditMeta {
-        actor_entity_id: actor_id,
-        tenant_id: entity.tenant_id,
-        target_kind: "entity",
-        target_id: Some(entity_id),
-        event: "entity.object_group.remove",
-    };
-    let details = serde_json::json!({ "group_id": group_id });
-    crate::audit::commit_with_observation(tx, events_enabled, &meta, &details).await?;
-    Ok(entity)
-}
-
-/// Remove the entity from **every** group it belongs to. Distinct from
-/// [`remove_entity_from_object_group`] on purpose: with many-to-many membership
-/// "clear the group" is ambiguous, so each caller states which it means.
-pub async fn clear_entity_object_groups(
-    pool: &Database,
-    entity_id: Uuid,
-) -> Result<Entity, AppError> {
-    clear_entity_object_groups_with_audit(pool, false, None, entity_id).await
-}
-
-pub async fn clear_entity_object_groups_with_audit(
-    pool: &Database,
-    events_enabled: bool,
-    actor_id: Option<Uuid>,
-    entity_id: Uuid,
-) -> Result<Entity, AppError> {
-    let mut tx = pool.begin().await.map_err(db_err)?;
-    let deleted = delete_entity_object_groups_in_tx(&mut tx, entity_id, None).await?;
-    let entity = fetch_entity(&mut tx, entity_id).await?;
-    if deleted == 0 {
-        tx.commit().await.map_err(db_err)?;
-        return Ok(entity);
-    }
-    let meta = crate::audit::AuditMeta {
-        actor_entity_id: actor_id,
-        tenant_id: entity.tenant_id,
-        target_kind: "entity",
-        target_id: Some(entity_id),
-        event: "entity.object_groups.clear",
-    };
-    let details = serde_json::json!({});
-    crate::audit::commit_with_observation(tx, events_enabled, &meta, &details).await?;
-    Ok(entity)
-}
-
-pub(crate) async fn add_entity_to_object_group_in_tx(
-    tx: &mut DbTransaction<'_>,
-    entity_id: Uuid,
-    group_id: Uuid,
-) -> Result<bool, AppError> {
-    add_entity_to_object_group_in_tx_impl(tx, entity_id, group_id, true).await
-}
-
-/// Bootstrap-only counterpart to [`add_entity_to_object_group_in_tx`]. The
-/// bootstrap transaction owns semantic reconciliation and stamps the group
-/// only after its exact declared membership has been validated, so it must be
-/// able to replay an already config-managed link idempotently.
-pub async fn add_config_entity_to_object_group_in_tx(
-    tx: &mut DbTransaction<'_>,
-    entity_id: Uuid,
-    group_id: Uuid,
-) -> Result<bool, AppError> {
-    add_entity_to_object_group_in_tx_impl(tx, entity_id, group_id, false).await
-}
-
-async fn add_entity_to_object_group_in_tx_impl(
-    tx: &mut DbTransaction<'_>,
-    entity_id: Uuid,
-    group_id: Uuid,
-    enforce_api_ownership: bool,
-) -> Result<bool, AppError> {
-    let entity_tenant_id: Option<Option<Uuid>> = storage::entity_tenant(tx, entity_id).await?;
-    let Some(entity_tenant_id) = entity_tenant_id else {
-        return Err(AppError::bad_request(
-            "entity parent group reference is invalid",
-        ));
-    };
-    crate::tenants::repo::lock_optional_active_tenant(tx, entity_tenant_id).await?;
-
-    let (entity_tenant_id, group_tenant_id) =
-        storage::lock_entity_group(tx, entity_id, group_id, entity_tenant_id)
-            .await?
-            .ok_or_else(|| AppError::bad_request("entity parent group reference is invalid"))?;
-    let Some(tenant_id) = entity_tenant_id else {
-        return Err(AppError::bad_request(
-            "platform entity cannot be placed in a group",
-        ));
-    };
-    if group_tenant_id != Some(tenant_id) {
-        return Err(AppError::bad_request(
-            "entity and parent group must belong to the same tenant",
-        ));
-    }
-    if enforce_api_ownership {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "object_groups", group_id).await?;
-    }
-    // Additive: membership is a set, so re-adding an existing membership is an
-    // idempotent no-op rather than a silent move between groups.
-    storage::insert_entity_group(tx, group_id, entity_id, tenant_id).await
-}
-
-/// `group_id = Some(..)` removes one membership; `None` removes them all. The
-/// two callers name which they mean, so neither can inherit the other's
-/// behaviour by accident.
-async fn delete_entity_object_groups_in_tx(
-    tx: &mut DbTransaction<'_>,
-    entity_id: Uuid,
-    group_id: Option<Uuid>,
-) -> Result<u64, AppError> {
-    let tenant_id: Option<Option<Uuid>> = storage::entity_tenant(tx, entity_id).await?;
-    let Some(tenant_id) = tenant_id else {
-        return Err(AppError::not_found(format!("entity {entity_id} not found")));
-    };
-    crate::tenants::repo::lock_optional_active_tenant(tx, tenant_id).await?;
-    let locked: Option<Uuid> = storage::lock_entity(tx, entity_id, tenant_id).await?;
-    if locked.is_none() {
-        return Err(AppError::not_found(format!("entity {entity_id} not found")));
-    }
-    let mut affected_group_ids: Vec<Uuid> =
-        storage::entity_membership_owners(tx, entity_id, group_id).await?;
-    affected_group_ids.dedup();
-    // The group owns the membership edge. Lock every affected owner before a
-    // clear-all, then reject the whole operation if even one is declarative;
-    // no API-managed edge is partially removed on conflict.
-    for affected_group_id in affected_group_ids {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "object_groups", affected_group_id)
-            .await?;
-    }
-    storage::remove_entity_memberships(tx, entity_id, group_id).await
-}
-
-/// Object group membership is a set, and a scalar attribute cannot express one.
-/// The attribute write path is gone: membership is mutated only through the
-/// explicit `addEntityToObjectGroup` / `removeEntityFromObjectGroup` /
-/// `clearEntityObjectGroups` mutations. Rejecting the attribute rather than
-/// ignoring it keeps the break loud — a caller that still sends it would
-/// otherwise believe it had placed the entity in a group.
-fn reject_parent_group_attribute(attrs: &Value) -> Result<(), AppError> {
-    if attrs.get("parent_group_id").is_some() {
-        return Err(AppError::bad_request(
-            "the parent_group_id attribute is no longer supported; \
-             use addEntityToObjectGroup / removeEntityFromObjectGroup",
-        ));
-    }
-    Ok(())
 }
 
 async fn resolve_entity_profile(
@@ -1414,13 +1188,11 @@ pub async fn create_group_with_audit(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| AppError::bad_request("groupType is required: use object or principal"))?;
+        .ok_or_else(|| AppError::bad_request("groupType is required: use principal"))?;
     let mut tx = pool.begin().await.map_err(db_err)?;
     crate::tenants::repo::lock_optional_active_tenant(&mut tx, tenant_id).await?;
-    if !matches!(group_type, "principal" | "object") {
-        return Err(AppError::bad_request(
-            "groupType must be either 'object' or 'principal'",
-        ));
+    if group_type != "principal" {
+        return Err(AppError::bad_request("groupType must be 'principal'"));
     }
     let group = storage::insert_group(
         &mut tx,
@@ -1494,7 +1266,6 @@ async fn ensure_group_not_config_managed_in_tx(
     }
     for group_type in group_types {
         let table = match group_type.as_str() {
-            "object" => "object_groups",
             "principal" => "principal_groups",
             _ => {
                 return Err(AppError::Internal(anyhow::anyhow!(
@@ -1706,45 +1477,19 @@ pub async fn set_group_parent_in_tx(
             "parent and child groups must belong to the same tenant",
         ));
     }
-    if child_group_type != parent_group_type {
+    if child_group_type != "principal" || parent_group_type != "principal" {
         return Err(AppError::bad_request(
-            "parent and child groups must have the same group type",
+            "only principal groups form a hierarchy",
         ));
     }
-    let hierarchy_table = if child_group_type == "principal" {
-        "principal_group_hierarchy"
-    } else {
-        "object_group_hierarchy"
-    };
-    let group_table = if child_group_type == "principal" {
-        "principal_groups"
-    } else {
-        "object_groups"
-    };
+    let hierarchy_table = "principal_group_hierarchy";
+    let group_table = "principal_groups";
     crate::tenants::repo::lock_optional_active_tenant(tx, child_tenant_id).await?;
     let locked_ids = storage::lock_hierarchy_groups(tx, group_table, child_id, parent_id).await?;
     if locked_ids.len() != 2 {
         return Err(AppError::bad_request("parent or child group was deleted"));
     }
     crate::managed_by::ensure_not_config_managed_in_tx(tx, group_table, child_id).await?;
-
-    // A legacy deployment may contain the same UUID in both physical group
-    // tables. The compatibility path below mirrors an object hierarchy write
-    // into the principal hierarchy when both endpoints exist there, so that
-    // second child is also an owner whose config marker must be honored.
-    let mirrored_principal = if child_group_type == "object" {
-        let principal_ids =
-            storage::lock_hierarchy_groups(tx, "principal_groups", child_id, parent_id).await?;
-        if principal_ids.len() == 2 {
-            crate::managed_by::ensure_not_config_managed_in_tx(tx, "principal_groups", child_id)
-                .await?;
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    };
 
     let creates_cycle =
         storage::hierarchy_creates_cycle(tx, hierarchy_table, parent_id, child_id).await?;
@@ -1754,16 +1499,6 @@ pub async fn set_group_parent_in_tx(
 
     storage::set_hierarchy_parent(tx, hierarchy_table, parent_id, child_id, child_tenant_id)
         .await?;
-    if mirrored_principal {
-        storage::set_hierarchy_parent(
-            tx,
-            "principal_group_hierarchy",
-            parent_id,
-            child_id,
-            child_tenant_id,
-        )
-        .await?;
-    }
     let meta = crate::audit::AuditMeta {
         actor_entity_id: actor_id,
         tenant_id: child_tenant_id,
@@ -1818,18 +1553,10 @@ pub async fn remove_group_parent_in_tx(
         return Err(AppError::not_found(format!("group {child_id} not found")));
     };
     crate::tenants::repo::lock_optional_active_tenant(tx, tenant_id).await?;
-    let object_locked: Option<Uuid> = storage::lock_object_group(tx, child_id).await?;
-    let principal_locked: Option<Uuid> = storage::lock_principal_group(tx, child_id).await?;
-    if object_locked.is_none() && principal_locked.is_none() {
+    if storage::lock_principal_group(tx, child_id).await?.is_none() {
         return Err(AppError::not_found(format!("group {child_id} not found")));
     }
-    if object_locked.is_some() {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "object_groups", child_id).await?;
-    }
-    if principal_locked.is_some() {
-        crate::managed_by::ensure_not_config_managed_in_tx(tx, "principal_groups", child_id)
-            .await?;
-    }
+    crate::managed_by::ensure_not_config_managed_in_tx(tx, "principal_groups", child_id).await?;
     storage::remove_parent(tx, child_id).await?;
     let meta = crate::audit::AuditMeta {
         actor_entity_id: actor_id,

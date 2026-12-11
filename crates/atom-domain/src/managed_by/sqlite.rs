@@ -12,10 +12,6 @@ pub(super) async fn marker(
         "credentials" => "SELECT managed_by FROM credentials WHERE id = $1",
         "tenants" => "SELECT managed_by FROM tenants WHERE id = $1",
         "principal_groups" => "SELECT managed_by FROM principal_groups WHERE id = $1",
-        "object_groups" => "SELECT managed_by FROM object_groups WHERE id = $1",
-        // The `groups` view unions principal_groups + object_groups. Group
-        // mutations don't know upfront which underlying table an id belongs
-        // to, so lookups go through the view.
         "groups" => "SELECT managed_by FROM groups WHERE id = $1",
         _ => {
             return Err(AppError::Internal(anyhow::anyhow!(
@@ -41,7 +37,6 @@ pub(super) async fn locked_marker(
         "credentials" => "SELECT managed_by FROM credentials WHERE id = $1",
         "tenants" => "SELECT managed_by FROM tenants WHERE id = $1",
         "principal_groups" => "SELECT managed_by FROM principal_groups WHERE id = $1",
-        "object_groups" => "SELECT managed_by FROM object_groups WHERE id = $1",
         _ => {
             return Err(AppError::Internal(anyhow::anyhow!(
                 "ensure_not_config_managed_in_tx called with unknown or non-lockable table {table}"

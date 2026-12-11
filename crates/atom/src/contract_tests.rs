@@ -243,10 +243,7 @@ fn database_string_domains_match_the_v1_contract() {
         contract_strings(&persisted["tenantMembershipStatus"]),
         ["active", "invited", "suspended", "left"]
     );
-    assert_eq!(
-        contract_strings(&persisted["groupType"]),
-        ["object", "principal"]
-    );
+    assert_eq!(contract_strings(&persisted["groupType"]), ["principal"]);
     assert_eq!(
         contract_strings(&persisted["signingKeyAlgorithm"]),
         ["ES256"]
@@ -289,8 +286,10 @@ fn database_string_domains_match_the_v1_contract() {
     }
     assert!(initial.contains("kind         TEXT        NOT NULL,"));
     assert!(initial.contains("algorithm                  TEXT        NOT NULL DEFAULT 'ES256'"));
-    assert!(initial.contains("'object'::text AS group_type"));
-    assert!(initial.contains("'principal'::text AS group_type"));
+    assert!(
+        include_str!("../../../migrations/016_retire_object_groups.sql")
+            .contains("'principal'::text AS group_type")
+    );
 
     let profile_resolver = include_str!("../../atom-api/src/graphql/profiles.rs");
     assert!(profile_resolver.contains("Some(\"active\" | \"deprecated\" | \"disabled\") | None"));

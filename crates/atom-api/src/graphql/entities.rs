@@ -82,8 +82,6 @@ impl EntityQuery {
         profile_id: Option<ID>,
         tenant_id: Option<ID>,
         attributes_contains: Option<Value>,
-        parent_group_id: Option<ID>,
-        include_descendants: Option<bool>,
         status: Option<GqlEntityStatus>,
         deleted: Option<GqlDeletedFilter>,
         order: Option<GqlEntityOrderField>,
@@ -95,7 +93,6 @@ impl EntityQuery {
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_optional_id(tenant_id, "tenantId")?;
         let profile_id = parse_optional_id(profile_id, "profileId")?;
-        let parent_group_id = parse_optional_id(parent_group_id, "parentGroupId")?;
         let parsed_kind = parse_optional_entity_kind(kind);
         let parsed_status = parse_optional_entity_status(status);
         let deleted = parse_deleted_filter(deleted);
@@ -124,8 +121,6 @@ impl EntityQuery {
                     attributes_contains,
                     status: parsed_status,
                     deleted,
-                    parent_group_id,
-                    include_descendants: include_descendants.unwrap_or(false),
                     limit,
                     offset,
                     order,
@@ -153,8 +148,6 @@ impl EntityQuery {
                 attributes_contains,
                 status: parsed_status,
                 deleted,
-                parent_group_id,
-                include_descendants: include_descendants.unwrap_or(false),
                 limit,
                 offset,
                 order,

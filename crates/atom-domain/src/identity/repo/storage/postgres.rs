@@ -280,8 +280,6 @@ pub(super) async fn list_entities(
     let profile_id = params.profile_id;
     let tenant_id = params.tenant_id;
     let status = params.status;
-    let parent_group_id = params.parent_group_id;
-    let include_descendants = params.include_descendants;
     let deleted = params.deleted.as_str();
     let id = search_pattern(params.id);
     let q = search_pattern(params.q);
@@ -290,15 +288,7 @@ pub(super) async fn list_entities(
     let order_by = entity_order_by(params.order, params.dir);
 
     let items_sql = format!(
-        r#"WITH RECURSIVE target_groups(id) AS (
-               SELECT $6::uuid WHERE $6::uuid IS NOT NULL
-               UNION ALL
-               SELECT gh.child_id
-               FROM group_hierarchy gh
-               JOIN target_groups tg ON tg.id = gh.parent_id
-               WHERE $7::boolean
-           )
-           SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.profile_id,
+        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.profile_id,
                   e.profile_version_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
                   e.created_at, e.updated_at, e.managed_by, e.revision
            FROM entities e
@@ -307,19 +297,15 @@ pub(super) async fn list_entities(
              AND ($3::uuid IS NULL OR e.tenant_id = $3)
              AND ($4::text IS NULL OR e.status = $4)
              AND ($5::text IS NULL OR e.name ILIKE $5 OR e.alias ILIKE $5 OR e.attributes::text ILIKE $5)
-             AND ($6::uuid IS NULL OR EXISTS (
-                     SELECT 1 FROM group_entity_parents gep
-                     WHERE gep.entity_id = e.id
-                       AND gep.group_id IN (SELECT id FROM target_groups)))
-             AND ($11::jsonb IS NULL OR e.attributes @> $11::jsonb)
-             AND ($10::text = 'all'
-                  OR ($10::text = 'live' AND e.deleted_at IS NULL)
-                  OR ($10::text = 'deleted' AND e.deleted_at IS NOT NULL))
-             AND ($12::text IS NULL OR e.external_id = $12)
-             AND ($13::text IS NULL OR e.id::text ILIKE $13)
-             AND ($14::uuid[] IS NULL OR e.id = ANY($14))
+             AND ($9::jsonb IS NULL OR e.attributes @> $9::jsonb)
+             AND ($8::text = 'all'
+                  OR ($8::text = 'live' AND e.deleted_at IS NULL)
+                  OR ($8::text = 'deleted' AND e.deleted_at IS NOT NULL))
+             AND ($10::text IS NULL OR e.external_id = $10)
+             AND ($11::text IS NULL OR e.id::text ILIKE $11)
+             AND ($12::uuid[] IS NULL OR e.id = ANY($12))
            ORDER BY {order_by}
-           LIMIT $8 OFFSET $9"#,
+           LIMIT $6 OFFSET $7"#,
     );
     let items = sqlx::query_as::<_, Entity>(&items_sql)
         .bind(kind.clone())
@@ -327,8 +313,6 @@ pub(super) async fn list_entities(
         .bind(tenant_id)
         .bind(status.clone())
         .bind(q.clone())
-        .bind(parent_group_id)
-        .bind(include_descendants)
         .bind(limit)
         .bind(offset)
         .bind(deleted)
@@ -341,40 +325,26 @@ pub(super) async fn list_entities(
         .map_err(db_err)?;
 
     let total: i64 = sqlx::query_scalar(
-        r#"WITH RECURSIVE target_groups(id) AS (
-               SELECT $6::uuid WHERE $6::uuid IS NOT NULL
-               UNION ALL
-               SELECT gh.child_id
-               FROM group_hierarchy gh
-               JOIN target_groups tg ON tg.id = gh.parent_id
-               WHERE $7::boolean
-           )
-           SELECT COUNT(*)
+        r#"SELECT COUNT(*)
            FROM entities e
            WHERE ($1::text IS NULL OR e.kind = $1)
              AND ($2::uuid IS NULL OR e.profile_id = $2)
              AND ($3::uuid IS NULL OR e.tenant_id = $3)
              AND ($4::text IS NULL OR e.status = $4)
              AND ($5::text IS NULL OR e.name ILIKE $5 OR e.alias ILIKE $5 OR e.attributes::text ILIKE $5)
-             AND ($6::uuid IS NULL OR EXISTS (
-                     SELECT 1 FROM group_entity_parents gep
-                     WHERE gep.entity_id = e.id
-                       AND gep.group_id IN (SELECT id FROM target_groups)))
-             AND ($9::jsonb IS NULL OR e.attributes @> $9::jsonb)
-             AND ($8::text = 'all'
-                  OR ($8::text = 'live' AND e.deleted_at IS NULL)
-                  OR ($8::text = 'deleted' AND e.deleted_at IS NOT NULL))
-             AND ($10::text IS NULL OR e.external_id = $10)
-             AND ($11::text IS NULL OR e.id::text ILIKE $11)
-             AND ($12::uuid[] IS NULL OR e.id = ANY($12))"#,
+             AND ($7::jsonb IS NULL OR e.attributes @> $7::jsonb)
+             AND ($6::text = 'all'
+                  OR ($6::text = 'live' AND e.deleted_at IS NULL)
+                  OR ($6::text = 'deleted' AND e.deleted_at IS NOT NULL))
+             AND ($8::text IS NULL OR e.external_id = $8)
+             AND ($9::text IS NULL OR e.id::text ILIKE $9)
+             AND ($10::uuid[] IS NULL OR e.id = ANY($10))"#,
     )
     .bind(kind)
     .bind(profile_id)
     .bind(tenant_id)
     .bind(status)
     .bind(q)
-    .bind(parent_group_id)
-    .bind(include_descendants)
     .bind(deleted)
     .bind(attributes_contains)
     .bind(external_id)
@@ -493,50 +463,6 @@ pub(super) async fn update_entity(
     })
 }
 
-pub(super) async fn lock_entity_group(
-    conn: &mut sqlx::PgConnection,
-    entity_id: Uuid,
-    group_id: Uuid,
-    entity_tenant_id: Option<Uuid>,
-) -> Result<Option<(Option<Uuid>, Option<Uuid>)>, AppError> {
-    sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
-        r#"SELECT e.tenant_id AS entity_tenant_id, g.tenant_id AS group_tenant_id
-           FROM entities e
-           CROSS JOIN object_groups g
-           WHERE e.id = $1 AND g.id = $2
-             AND e.tenant_id IS NOT DISTINCT FROM $3
-             AND e.deleted_at IS NULL
-             AND g.deleted_at IS NULL
-           FOR UPDATE OF e, g"#,
-    )
-    .bind(entity_id)
-    .bind(group_id)
-    .bind(entity_tenant_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn insert_entity_group(
-    conn: &mut sqlx::PgConnection,
-    group_id: Uuid,
-    entity_id: Uuid,
-    tenant_id: Uuid,
-) -> Result<bool, AppError> {
-    let result = sqlx::query(
-        r#"INSERT INTO object_group_entities (group_id, entity_id, tenant_id)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (group_id, entity_id) DO NOTHING"#,
-    )
-    .bind(group_id)
-    .bind(entity_id)
-    .bind(tenant_id)
-    .execute(&mut *conn)
-    .await
-    .map_err(db_err)?;
-    Ok(result.rows_affected() > 0)
-}
-
 pub(super) async fn lock_entity(
     conn: &mut sqlx::PgConnection,
     entity_id: Uuid,
@@ -554,41 +480,6 @@ pub(super) async fn lock_entity(
     .fetch_optional(&mut *conn)
     .await
     .map_err(db_err)
-}
-
-pub(super) async fn entity_membership_owners(
-    conn: &mut sqlx::PgConnection,
-    entity_id: Uuid,
-    group_id: Option<Uuid>,
-) -> Result<Vec<Uuid>, AppError> {
-    sqlx::query_scalar(
-        r#"SELECT group_id FROM object_group_entities
-           WHERE entity_id = $1 AND ($2::uuid IS NULL OR group_id = $2)
-           ORDER BY group_id"#,
-    )
-    .bind(entity_id)
-    .bind(group_id)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn remove_entity_memberships(
-    conn: &mut sqlx::PgConnection,
-    entity_id: Uuid,
-    group_id: Option<Uuid>,
-) -> Result<u64, AppError> {
-    let deleted = sqlx::query(
-        r#"DELETE FROM object_group_entities
-           WHERE entity_id = $1 AND ($2::uuid IS NULL OR group_id = $2)"#,
-    )
-    .bind(entity_id)
-    .bind(group_id)
-    .execute(&mut *conn)
-    .await
-    .map_err(db_err)?
-    .rows_affected();
-    Ok(deleted)
 }
 
 pub(super) async fn lock_profile(
@@ -743,23 +634,6 @@ pub(super) async fn insert_email(
         .await
         .map_err(entity_write_conflict)?;
     Ok(())
-}
-
-pub(super) async fn get_entity_object_groups(
-    pool: &sqlx::PgPool,
-    entity_id: Uuid,
-) -> Result<Vec<Uuid>, AppError> {
-    sqlx::query_scalar(
-        r#"SELECT gep.group_id
-           FROM group_entity_parents gep
-           JOIN object_groups g ON g.id = gep.group_id AND g.deleted_at IS NULL
-           WHERE gep.entity_id = $1
-           ORDER BY gep.created_at, gep.group_id"#,
-    )
-    .bind(entity_id)
-    .fetch_all(pool)
-    .await
-    .map_err(db_err)
 }
 
 pub(super) async fn fetch_group<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
@@ -1230,19 +1104,6 @@ pub(super) async fn live_group_tenant(
         .map_err(db_err)
 }
 
-pub(super) async fn lock_object_group(
-    conn: &mut sqlx::PgConnection,
-    child_id: Uuid,
-) -> Result<Option<Uuid>, AppError> {
-    sqlx::query_scalar(
-        "SELECT id FROM object_groups WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-    )
-    .bind(child_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db_err)
-}
-
 pub(super) async fn lock_principal_group(
     conn: &mut sqlx::PgConnection,
     child_id: Uuid,
@@ -1425,26 +1286,7 @@ pub(super) async fn insert_group(
         .fetch_one(&mut *conn)
         .await
         .map_err(db_err)?,
-        "object" => sqlx::query_as::<_, Group>(
-            r#"INSERT INTO object_groups (id, name, tenant_id, description, attributes)
-                   VALUES ($1, $2, $3, $4, $5)
-                   RETURNING id, name, tenant_id, 'object'::text AS group_type, description,
-                             NULL::uuid AS parent_id,
-                             status, attributes, deleted_at, deleted_by, created_at, updated_at"#,
-        )
-        .bind(id)
-        .bind(name)
-        .bind(tenant_id)
-        .bind(description)
-        .bind(attrs)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(db_err)?,
-        _ => {
-            return Err(AppError::bad_request(
-                "groupType must be either 'object' or 'principal'",
-            ))
-        }
+        _ => return Err(AppError::bad_request("groupType must be 'principal'")),
     };
 
     Ok(group)
@@ -1460,8 +1302,7 @@ pub(super) async fn update_group(
         attributes,
     } = changes;
     sqlx::query_as::<_, Group>(
-        r#"WITH p AS (
-             UPDATE principal_groups
+        r#"UPDATE principal_groups
              SET name        = COALESCE($2, name),
                  description = COALESCE($3, description),
                  status      = COALESCE($4, status),
@@ -1470,23 +1311,7 @@ pub(super) async fn update_group(
              WHERE id = $1 AND deleted_at IS NULL
              RETURNING id, name, tenant_id, 'principal'::text AS group_type, description,
                        (SELECT parent_id FROM principal_group_hierarchy WHERE child_id = principal_groups.id) AS parent_id,
-                       status, attributes, deleted_at, deleted_by, created_at, updated_at
-           ),
-           o AS (
-             UPDATE object_groups
-             SET name        = COALESCE($2, name),
-                 description = COALESCE($3, description),
-                 status      = COALESCE($4, status),
-                 attributes  = COALESCE($5, attributes),
-                 updated_at  = now()
-             WHERE id = $1 AND deleted_at IS NULL
-             RETURNING id, name, tenant_id, 'object'::text AS group_type, description,
-                       (SELECT parent_id FROM object_group_hierarchy WHERE child_id = object_groups.id) AS parent_id,
-                       status, attributes, deleted_at, deleted_by, created_at, updated_at
-           )
-           SELECT * FROM p
-           UNION ALL
-           SELECT * FROM o"#,
+                       status, attributes, deleted_at, deleted_by, created_at, updated_at"#,
     )
 
     .bind(id)
@@ -1506,16 +1331,11 @@ pub(super) async fn remove_parent(
     conn: &mut sqlx::PgConnection,
     child_id: Uuid,
 ) -> Result<(), AppError> {
-    let _ = sqlx::query(
-        r#"WITH p AS (
-             DELETE FROM principal_group_hierarchy WHERE child_id = $1
-           )
-           DELETE FROM object_group_hierarchy WHERE child_id = $1"#,
-    )
-    .bind(child_id)
-    .execute(&mut *conn)
-    .await
-    .map_err(db_err)?;
+    let _ = sqlx::query(r#"DELETE FROM principal_group_hierarchy WHERE child_id = $1"#)
+        .bind(child_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(db_err)?;
     Ok(())
 }
 
@@ -1525,17 +1345,8 @@ pub(super) async fn delete_group(
     deleted_by: Option<Uuid>,
 ) -> Result<Option<Uuid>, AppError> {
     sqlx::query_scalar(
-        r#"WITH p AS (
-             UPDATE principal_groups SET deleted_at = now(), deleted_by = $2
-             WHERE id = $1 AND deleted_at IS NULL RETURNING id
-           ),
-           o AS (
-             UPDATE object_groups SET deleted_at = now(), deleted_by = $2
-             WHERE id = $1 AND deleted_at IS NULL RETURNING id
-           )
-           SELECT id FROM p
-           UNION ALL
-           SELECT id FROM o"#,
+        r#"UPDATE principal_groups SET deleted_at = now(), deleted_by = $2
+             WHERE id = $1 AND deleted_at IS NULL RETURNING id"#,
     )
     .bind(id)
     .bind(deleted_by)
@@ -1546,17 +1357,8 @@ pub(super) async fn delete_group(
 
 pub(super) async fn restore_group(conn: &mut sqlx::PgConnection, id: Uuid) -> Result<(), AppError> {
     let _ = sqlx::query(
-        r#"WITH p AS (
-             UPDATE principal_groups SET deleted_at = NULL, deleted_by = NULL
-             WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id
-           ),
-           o AS (
-             UPDATE object_groups SET deleted_at = NULL, deleted_by = NULL
-             WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id
-           )
-           SELECT id FROM p
-           UNION ALL
-           SELECT id FROM o"#,
+        r#"UPDATE principal_groups SET deleted_at = NULL, deleted_by = NULL
+             WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id"#,
     )
     .bind(id)
     .execute(&mut *conn)
@@ -1570,17 +1372,8 @@ pub(super) async fn purge_group(
     id: Uuid,
 ) -> Result<Option<Option<Uuid>>, AppError> {
     sqlx::query_scalar(
-        r#"WITH p AS (
-             DELETE FROM principal_groups
-             WHERE id = $1 AND deleted_at IS NOT NULL RETURNING tenant_id
-           ),
-           o AS (
-             DELETE FROM object_groups
-             WHERE id = $1 AND deleted_at IS NOT NULL RETURNING tenant_id
-           )
-           SELECT tenant_id FROM p
-           UNION ALL
-           SELECT tenant_id FROM o"#,
+        r#"DELETE FROM principal_groups
+             WHERE id = $1 AND deleted_at IS NOT NULL RETURNING tenant_id"#,
     )
     .bind(id)
     .fetch_optional(&mut *conn)

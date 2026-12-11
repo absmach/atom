@@ -430,12 +430,11 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "get_entity",
         title: "Get entity",
-        description: "Fetch one identity by id, including its attributes and the object \
-                      groups it belongs to.",
+        description: "Fetch one identity by id, including its attributes.",
         input_schema: id_input_schema,
         access: Access::Read,
         query: "query McpGetEntity($id: ID!) { entity(id: $id) { id kind name alias \
-                externalId tenantId profileId objectGroupIds status attributes \
+                externalId tenantId profileId status attributes \
                 createdAt updatedAt managedBy } }",
         field: "entity",
         wrap_input: false,

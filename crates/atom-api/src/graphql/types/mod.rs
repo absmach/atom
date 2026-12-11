@@ -1,10 +1,10 @@
-use async_graphql::{Context, Enum, InputObject, MaybeUndefined, Object, Result, SimpleObject, ID};
+use async_graphql::{Enum, InputObject, MaybeUndefined, Object, SimpleObject, ID};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    identity::{repo as identity_repo, service as identity_service},
+    identity::service as identity_service,
     models::{
         access as access_model, api_endpoint as api_endpoint_model, entity as entity_model,
         enums::{
@@ -15,7 +15,6 @@ use crate::{
         profile as profile_model, refresh_token as refresh_token_model, session as session_model,
         tenant as tenant_model, token as token_model,
     },
-    state::AppState,
 };
 
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
@@ -242,16 +241,6 @@ impl Entity {
 
     async fn tenant_id(&self) -> Option<ID> {
         self.0.tenant_id.map(id)
-    }
-
-    /// Every object group the entity belongs to. Membership is many-to-many, so
-    /// this is a set — there is no single "parent" group.
-    async fn object_group_ids(&self, ctx: &Context<'_>) -> Result<Vec<ID>> {
-        let state = ctx.data::<AppState>()?;
-        identity_repo::get_entity_object_groups(state.pool(), self.0.id)
-            .await
-            .map(|group_ids| group_ids.into_iter().map(id).collect())
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
     }
 
     async fn status(&self) -> GqlEntityStatus {

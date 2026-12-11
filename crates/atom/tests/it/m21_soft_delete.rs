@@ -498,16 +498,7 @@ async fn create_group_requires_explicit_group_type() {
     .fetch_one(&pool)
     .await
     .expect("principal group count");
-    let object_count: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM object_groups WHERE id = $1",
-        r#"SELECT COUNT(*) FROM object_groups WHERE id = $1"#,
-    )
-    .bind(id)
-    .fetch_one(&pool)
-    .await
-    .expect("object group count");
     assert_eq!(principal_count, 0);
-    assert_eq!(object_count, 0);
 }
 
 #[tokio::test]
@@ -584,8 +575,6 @@ async fn deleted_filter_lists_soft_deleted_objects() {
             attributes_contains: None,
             status: None,
             deleted: DeletedFilter::Live,
-            parent_group_id: None,
-            include_descendants: false,
             limit: 50,
             offset: 0,
             order: Default::default(),
@@ -610,8 +599,6 @@ async fn deleted_filter_lists_soft_deleted_objects() {
             attributes_contains: None,
             status: None,
             deleted: DeletedFilter::Deleted,
-            parent_group_id: None,
-            include_descendants: false,
             limit: 50,
             offset: 0,
             order: Default::default(),
@@ -628,8 +615,8 @@ async fn deleted_filter_lists_soft_deleted_objects() {
     let group_name = format!("sd-filter-group-{}", Uuid::new_v4());
     let group_id = Uuid::new_v4();
     crate::common::db::query(
-        "INSERT INTO object_groups (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO object_groups (id, name) VALUES ($1, $2)"#,
+        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
+        r#"INSERT INTO principal_groups (id, name) VALUES ($1, $2)"#,
     )
     .bind(group_id)
     .bind(&group_name)
@@ -645,7 +632,7 @@ async fn deleted_filter_lists_soft_deleted_objects() {
             q: Some(group_name.clone()),
             tenant_id: None,
             attributes_contains: None,
-            group_type: Some("object".to_string()),
+            group_type: Some("principal".to_string()),
             parent_id: None,
             status: None,
             deleted: DeletedFilter::Live,
@@ -664,7 +651,7 @@ async fn deleted_filter_lists_soft_deleted_objects() {
             q: Some(group_name),
             tenant_id: None,
             attributes_contains: None,
-            group_type: Some("object".to_string()),
+            group_type: Some("principal".to_string()),
             parent_id: None,
             status: None,
             deleted: DeletedFilter::Deleted,
@@ -833,9 +820,9 @@ async fn set_group_parent_rejects_deleted_parent_or_child() {
     let live_child = Uuid::new_v4();
     let deleted_child = Uuid::new_v4();
     crate::common::db::query(
-        "INSERT INTO object_groups (id, name, tenant_id)
+        "INSERT INTO principal_groups (id, name, tenant_id)
          VALUES ($1, $2, $5), ($3, $4, $5), ($6, $7, $5), ($8, $9, $5)",
-        r#"INSERT INTO object_groups (id, name, tenant_id)
+        r#"INSERT INTO principal_groups (id, name, tenant_id)
          VALUES ($1, $2, $5), ($3, $4, $5), ($6, $7, $5), ($8, $9, $5)"#,
     )
     .bind(live_parent)
@@ -870,9 +857,9 @@ async fn set_group_parent_rejects_deleted_parent_or_child() {
         "deleted group must not be moved under a live parent"
     );
     let hierarchy_rows: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM object_group_hierarchy
+        "SELECT COUNT(*) FROM principal_group_hierarchy
          WHERE child_id = $1 OR child_id = $2 OR parent_id = $3",
-        r#"SELECT COUNT(*) FROM object_group_hierarchy
+        r#"SELECT COUNT(*) FROM principal_group_hierarchy
          WHERE child_id = $1 OR child_id = $2 OR parent_id = $3"#,
     )
     .bind(live_child)
@@ -1112,8 +1099,6 @@ async fn tombstoned_tenant_cannot_be_reactivated_or_authorized() {
                 attributes_contains: None,
                 status: None,
                 deleted: DeletedFilter::Live,
-                parent_group_id: None,
-                include_descendants: false,
                 limit: 100,
                 offset: 0,
                 order: Default::default(),
@@ -1201,8 +1186,8 @@ async fn purge_tenant_removes_owned_objects_instead_of_orphaning_them() {
     .expect("enrollment rate windows");
     let group_id = Uuid::new_v4();
     crate::common::db::query(
-        "INSERT INTO object_groups (id, name, tenant_id) VALUES ($1, $2, $3)",
-        r#"INSERT INTO object_groups (id, name, tenant_id) VALUES ($1, $2, $3)"#,
+        "INSERT INTO principal_groups (id, name, tenant_id) VALUES ($1, $2, $3)",
+        r#"INSERT INTO principal_groups (id, name, tenant_id) VALUES ($1, $2, $3)"#,
     )
     .bind(group_id)
     .bind(format!("sd-purge-grp-{group_id}"))
@@ -1219,7 +1204,7 @@ async fn purge_tenant_removes_owned_objects_instead_of_orphaning_them() {
         .expect("purge tenant");
 
     // Tenant-owned rows must be gone, not relinked to NULL (global).
-    for (table, id) in [("object_groups", group_id)] {
+    for (table, id) in [("principal_groups", group_id)] {
         let exists: bool = crate::common::db::query_scalar(
             &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = $1)"),
             &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = $1)"),

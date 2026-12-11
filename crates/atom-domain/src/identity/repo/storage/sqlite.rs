@@ -286,8 +286,6 @@ pub(super) async fn list_entities(
     let profile_id = params.profile_id;
     let tenant_id = params.tenant_id;
     let status = params.status;
-    let parent_group_id = params.parent_group_id;
-    let include_descendants = params.include_descendants;
     let deleted = params.deleted.as_str();
     let id = search_pattern(params.id);
     let q = search_pattern(params.q);
@@ -298,32 +296,24 @@ pub(super) async fn list_entities(
     // predicate to SQLite's planner, so the partial external-id index is
     // usable. Keep every bind slot present in both query variants.
     let (external_id_predicate, external_id_count_predicate) = if external_id.is_some() {
-        ("e.external_id = $12", "e.external_id = $10")
+        ("e.external_id = $10", "e.external_id = $8")
     } else {
-        ("$12 IS NULL", "$10 IS NULL")
+        ("$10 IS NULL", "$8 IS NULL")
     };
     let (deleted_predicate, deleted_count_predicate) = match params.deleted {
         crate::models::enums::DeletedFilter::Live => (
-            "e.deleted_at IS NULL AND $10 = 'live'",
             "e.deleted_at IS NULL AND $8 = 'live'",
+            "e.deleted_at IS NULL AND $6 = 'live'",
         ),
         crate::models::enums::DeletedFilter::Deleted => (
-            "e.deleted_at IS NOT NULL AND $10 = 'deleted'",
             "e.deleted_at IS NOT NULL AND $8 = 'deleted'",
+            "e.deleted_at IS NOT NULL AND $6 = 'deleted'",
         ),
-        crate::models::enums::DeletedFilter::All => ("$10 = 'all'", "$8 = 'all'"),
+        crate::models::enums::DeletedFilter::All => ("$8 = 'all'", "$6 = 'all'"),
     };
 
     let items_sql = format!(
-        r#"WITH RECURSIVE target_groups(id) AS (
-               SELECT $6 WHERE $6 IS NOT NULL
-               UNION ALL
-               SELECT gh.child_id
-               FROM group_hierarchy gh
-               JOIN target_groups tg ON tg.id = gh.parent_id
-               WHERE $7
-           )
-           SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.profile_id,
+        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.profile_id,
                   e.profile_version_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
                   e.created_at, e.updated_at, e.managed_by, e.revision
            FROM entities e
@@ -332,17 +322,13 @@ pub(super) async fn list_entities(
              AND ($3 IS NULL OR e.tenant_id = $3)
              AND ($4 IS NULL OR e.status = $4)
              AND ($5 IS NULL OR e.name LIKE $5 OR e.alias LIKE $5 OR atom_text(e.attributes) LIKE $5)
-             AND ($6 IS NULL OR EXISTS (
-                     SELECT 1 FROM group_entity_parents gep
-                     WHERE gep.entity_id = e.id
-                       AND gep.group_id IN (SELECT id FROM target_groups)))
-             AND ($11 IS NULL OR atom_json_contains(e.attributes, $11))
+             AND ($9 IS NULL OR atom_json_contains(e.attributes, $9))
              AND ({deleted_predicate})
              AND ({external_id_predicate})
-             AND ($13 IS NULL OR atom_text(e.id) LIKE $13)
-             AND ($14 IS NULL OR atom_text(e.id) IN (SELECT value FROM json_each($14)))
+             AND ($11 IS NULL OR atom_text(e.id) LIKE $11)
+             AND ($12 IS NULL OR atom_text(e.id) IN (SELECT value FROM json_each($12)))
            ORDER BY {order_by}
-           LIMIT $8 OFFSET $9"#,
+           LIMIT $6 OFFSET $7"#,
     );
     let items = sqlx::query_as::<_, Entity>(&items_sql)
         .bind(kind.clone())
@@ -350,8 +336,6 @@ pub(super) async fn list_entities(
         .bind(tenant_id)
         .bind(status.clone())
         .bind(q.clone())
-        .bind(parent_group_id)
-        .bind(include_descendants)
         .bind(limit)
         .bind(offset)
         .bind(deleted)
@@ -364,30 +348,18 @@ pub(super) async fn list_entities(
         .map_err(db_err)?;
 
     let total_sql = format!(
-        r#"WITH RECURSIVE target_groups(id) AS (
-               SELECT $6 WHERE $6 IS NOT NULL
-               UNION ALL
-               SELECT gh.child_id
-               FROM group_hierarchy gh
-               JOIN target_groups tg ON tg.id = gh.parent_id
-               WHERE $7
-           )
-           SELECT COUNT(*)
+        r#"SELECT COUNT(*)
            FROM entities e
            WHERE ($1 IS NULL OR e.kind = $1)
              AND ($2 IS NULL OR e.profile_id = $2)
              AND ($3 IS NULL OR e.tenant_id = $3)
              AND ($4 IS NULL OR e.status = $4)
              AND ($5 IS NULL OR e.name LIKE $5 OR e.alias LIKE $5 OR atom_text(e.attributes) LIKE $5)
-             AND ($6 IS NULL OR EXISTS (
-                     SELECT 1 FROM group_entity_parents gep
-                     WHERE gep.entity_id = e.id
-                       AND gep.group_id IN (SELECT id FROM target_groups)))
-             AND ($9 IS NULL OR atom_json_contains(e.attributes, $9))
+             AND ($7 IS NULL OR atom_json_contains(e.attributes, $7))
              AND ({deleted_count_predicate})
              AND ({external_id_count_predicate})
-             AND ($11 IS NULL OR atom_text(e.id) LIKE $11)
-             AND ($12 IS NULL OR atom_text(e.id) IN (SELECT value FROM json_each($12)))"#,
+             AND ($9 IS NULL OR atom_text(e.id) LIKE $9)
+             AND ($10 IS NULL OR atom_text(e.id) IN (SELECT value FROM json_each($10)))"#,
     );
     let total: i64 = sqlx::query_scalar(&total_sql)
         .bind(kind)
@@ -395,8 +367,6 @@ pub(super) async fn list_entities(
         .bind(tenant_id)
         .bind(status)
         .bind(q)
-        .bind(parent_group_id)
-        .bind(include_descendants)
         .bind(deleted)
         .bind(attributes_contains.map(|v| v.to_string()))
         .bind(external_id)
@@ -512,49 +482,6 @@ pub(super) async fn update_entity(
     })
 }
 
-pub(super) async fn lock_entity_group(
-    conn: &mut sqlx::SqliteConnection,
-    entity_id: Uuid,
-    group_id: Uuid,
-    entity_tenant_id: Option<Uuid>,
-) -> Result<Option<(Option<Uuid>, Option<Uuid>)>, AppError> {
-    sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
-        r#"SELECT e.tenant_id AS entity_tenant_id, g.tenant_id AS group_tenant_id
-           FROM entities e
-           CROSS JOIN object_groups g
-           WHERE e.id = $1 AND g.id = $2
-             AND e.tenant_id IS NOT DISTINCT FROM $3
-             AND e.deleted_at IS NULL
-             AND g.deleted_at IS NULL"#,
-    )
-    .bind(entity_id)
-    .bind(group_id)
-    .bind(entity_tenant_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn insert_entity_group(
-    conn: &mut sqlx::SqliteConnection,
-    group_id: Uuid,
-    entity_id: Uuid,
-    tenant_id: Uuid,
-) -> Result<bool, AppError> {
-    let result = sqlx::query(
-        r#"INSERT INTO object_group_entities (group_id, entity_id, tenant_id)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (group_id, entity_id) DO NOTHING"#,
-    )
-    .bind(group_id)
-    .bind(entity_id)
-    .bind(tenant_id)
-    .execute(&mut *conn)
-    .await
-    .map_err(db_err)?;
-    Ok(result.rows_affected() > 0)
-}
-
 pub(super) async fn lock_entity(
     conn: &mut sqlx::SqliteConnection,
     entity_id: Uuid,
@@ -571,41 +498,6 @@ pub(super) async fn lock_entity(
     .fetch_optional(&mut *conn)
     .await
     .map_err(db_err)
-}
-
-pub(super) async fn entity_membership_owners(
-    conn: &mut sqlx::SqliteConnection,
-    entity_id: Uuid,
-    group_id: Option<Uuid>,
-) -> Result<Vec<Uuid>, AppError> {
-    sqlx::query_scalar(
-        r#"SELECT group_id FROM object_group_entities
-           WHERE entity_id = $1 AND ($2 IS NULL OR group_id = $2)
-           ORDER BY group_id"#,
-    )
-    .bind(entity_id)
-    .bind(group_id)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn remove_entity_memberships(
-    conn: &mut sqlx::SqliteConnection,
-    entity_id: Uuid,
-    group_id: Option<Uuid>,
-) -> Result<u64, AppError> {
-    let deleted = sqlx::query(
-        r#"DELETE FROM object_group_entities
-           WHERE entity_id = $1 AND ($2 IS NULL OR group_id = $2)"#,
-    )
-    .bind(entity_id)
-    .bind(group_id)
-    .execute(&mut *conn)
-    .await
-    .map_err(db_err)?
-    .rows_affected();
-    Ok(deleted)
 }
 
 pub(super) async fn lock_profile(
@@ -757,23 +649,6 @@ pub(super) async fn insert_email(
         .await
         .map_err(entity_write_conflict)?;
     Ok(())
-}
-
-pub(super) async fn get_entity_object_groups(
-    pool: &sqlx::SqlitePool,
-    entity_id: Uuid,
-) -> Result<Vec<Uuid>, AppError> {
-    sqlx::query_scalar(
-        r#"SELECT gep.group_id
-           FROM group_entity_parents gep
-           JOIN object_groups g ON g.id = gep.group_id AND g.deleted_at IS NULL
-           WHERE gep.entity_id = $1
-           ORDER BY gep.created_at, gep.group_id"#,
-    )
-    .bind(entity_id)
-    .fetch_all(pool)
-    .await
-    .map_err(db_err)
 }
 
 pub(super) async fn fetch_group<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
@@ -1246,17 +1121,6 @@ pub(super) async fn live_group_tenant(
         .map_err(db_err)
 }
 
-pub(super) async fn lock_object_group(
-    conn: &mut sqlx::SqliteConnection,
-    child_id: Uuid,
-) -> Result<Option<Uuid>, AppError> {
-    sqlx::query_scalar(r#"SELECT id FROM object_groups WHERE id = $1 AND deleted_at IS NULL"#)
-        .bind(child_id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db_err)
-}
-
 pub(super) async fn lock_principal_group(
     conn: &mut sqlx::SqliteConnection,
     child_id: Uuid,
@@ -1434,26 +1298,7 @@ pub(super) async fn insert_group(
         .fetch_one(&mut *conn)
         .await
         .map_err(db_err)?,
-        "object" => sqlx::query_as::<_, Group>(
-            r#"INSERT INTO object_groups (id, name, tenant_id, description, attributes)
-                   VALUES ($1, $2, $3, $4, $5)
-                   RETURNING id, name, tenant_id, 'object' AS group_type, description,
-                             NULL AS parent_id,
-                             status, attributes, deleted_at, deleted_by, created_at, updated_at"#,
-        )
-        .bind(id)
-        .bind(name)
-        .bind(tenant_id)
-        .bind(description)
-        .bind(attrs.to_string())
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(db_err)?,
-        _ => {
-            return Err(AppError::bad_request(
-                "groupType must be either 'object' or 'principal'",
-            ))
-        }
+        _ => return Err(AppError::bad_request("groupType must be 'principal'")),
     };
 
     Ok(group)
@@ -1484,24 +1329,7 @@ pub(super) async fn update_group(
     .bind(&req.status)
     .bind(attributes.as_ref().map(Value::to_string))
     .fetch_optional(&mut *conn).await.map_err(db_err)?;
-    let row1 = sqlx::query_as::<_, Group>(r#"UPDATE object_groups
-             SET name        = COALESCE($2, name),
-                 description = COALESCE($3, description),
-                 status      = COALESCE($4, status),
-                 attributes  = COALESCE($5, attributes),
-                 updated_at  = now()
-             WHERE id = $1 AND deleted_at IS NULL
-             RETURNING id, name, tenant_id, 'object' AS group_type, description,
-                       (SELECT parent_id FROM object_group_hierarchy WHERE child_id = object_groups.id) AS parent_id,
-                       status, attributes, deleted_at, deleted_by, created_at, updated_at"#)
-    .bind(id)
-    .bind(&req.name)
-    .bind(&req.description)
-    .bind(&req.status)
-    .bind(attributes.as_ref().map(Value::to_string))
-    .fetch_optional(&mut *conn).await.map_err(db_err)?;
-    row0.or(row1)
-        .ok_or_else(|| AppError::not_found(format!("group {id} not found")))
+    row0.ok_or_else(|| AppError::not_found(format!("group {id} not found")))
 }
 
 pub(super) async fn remove_parent(
@@ -1509,11 +1337,6 @@ pub(super) async fn remove_parent(
     child_id: Uuid,
 ) -> Result<(), AppError> {
     sqlx::query(r#"DELETE FROM principal_group_hierarchy WHERE child_id = $1"#)
-        .bind(child_id)
-        .execute(&mut *conn)
-        .await
-        .map_err(db_err)?;
-    sqlx::query(r#"DELETE FROM object_group_hierarchy WHERE child_id = $1"#)
         .bind(child_id)
         .execute(&mut *conn)
         .await
@@ -1535,16 +1358,7 @@ pub(super) async fn delete_group(
     .fetch_optional(&mut *conn)
     .await
     .map_err(db_err)?;
-    let row1 = sqlx::query_scalar(
-        r#"UPDATE object_groups SET deleted_at = now(), deleted_by = $2
-             WHERE id = $1 AND deleted_at IS NULL RETURNING id"#,
-    )
-    .bind(id)
-    .bind(deleted_by)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db_err)?;
-    Ok(row0.or(row1))
+    Ok(row0)
 }
 
 pub(super) async fn restore_group(
@@ -1553,14 +1367,6 @@ pub(super) async fn restore_group(
 ) -> Result<(), AppError> {
     sqlx::query(
         r#"UPDATE principal_groups SET deleted_at = NULL, deleted_by = NULL
-             WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id"#,
-    )
-    .bind(id)
-    .execute(&mut *conn)
-    .await
-    .map_err(restore_conflict)?;
-    sqlx::query(
-        r#"UPDATE object_groups SET deleted_at = NULL, deleted_by = NULL
              WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id"#,
     )
     .bind(id)
@@ -1582,15 +1388,7 @@ pub(super) async fn purge_group(
     .fetch_optional(&mut *conn)
     .await
     .map_err(db_err)?;
-    let row1 = sqlx::query_scalar(
-        r#"DELETE FROM object_groups
-             WHERE id = $1 AND deleted_at IS NOT NULL RETURNING tenant_id"#,
-    )
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db_err)?;
-    Ok(row0.or(row1))
+    Ok(row0)
 }
 
 pub(super) async fn ownership_entities(

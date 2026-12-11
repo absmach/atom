@@ -114,8 +114,6 @@ pub struct ListEntities {
     pub status: Option<EntityStatus>,
     #[serde(default)]
     pub deleted: DeletedFilter,
-    pub parent_group_id: Option<Uuid>,
-    pub include_descendants: bool,
     #[serde(default = "default_limit")]
     pub limit: i64,
     #[serde(default)]

@@ -472,11 +472,6 @@ type Entity {
 	"""
 	externalId: String
 	tenantId: ID
-	"""
-	Every object group the entity belongs to. Membership is many-to-many, so
-	this is a set — there is no single "parent" group.
-	"""
-	objectGroupIds: [ID!]!
 	status: EntityStatus!
 	attributes: JSON!
 	deletedAt: String
@@ -779,7 +774,7 @@ type QueryRoot {
 	profileVersions(profileId: ID!): [ProfileVersion!]!
 	ownedEntities(ownerId: ID!): [Entity!]!
 	entity(id: ID!): Entity!
-	entities(id: String, q: String, kind: EntityKind, externalId: String, profileId: ID, tenantId: ID, attributesContains: JSON, parentGroupId: ID, includeDescendants: Boolean, status: EntityStatus, deleted: DeletedFilter, order: EntityOrderField, dir: SortDir, limit: Int, offset: Int): EntityList!
+	entities(id: String, q: String, kind: EntityKind, externalId: String, profileId: ID, tenantId: ID, attributesContains: JSON, status: EntityStatus, deleted: DeletedFilter, order: EntityOrderField, dir: SortDir, limit: Int, offset: Int): EntityList!
 	apiEndpoints(tenantId: ID, status: String, limit: Int, offset: Int): ApiEndpointList!
 	apiEndpoint(id: ID!): ApiEndpoint!
 	apiEndpointExecutions(endpointId: ID!, limit: Int, offset: Int): ApiEndpointExecutionList!

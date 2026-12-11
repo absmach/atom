@@ -90,7 +90,7 @@ fn singular(table: &str) -> &'static str {
         "entities" => "entity",
         "credentials" => "credential",
         "tenants" => "tenant",
-        "principal_groups" | "object_groups" | "groups" => "group",
+        "principal_groups" | "groups" => "group",
         _ => "row",
     }
 }

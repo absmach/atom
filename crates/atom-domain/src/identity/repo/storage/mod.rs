@@ -221,38 +221,6 @@ pub(super) async fn update_entity(
     }
 }
 
-pub(super) async fn lock_entity_group(
-    conn: &mut DbTransaction<'_>,
-    entity_id: Uuid,
-    group_id: Uuid,
-    entity_tenant_id: Option<Uuid>,
-) -> Result<Option<(Option<Uuid>, Option<Uuid>)>, AppError> {
-    match conn {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_entity_group(conn, entity_id, group_id, entity_tenant_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::lock_entity_group(conn, entity_id, group_id, entity_tenant_id).await
-        }
-    }
-}
-
-pub(super) async fn insert_entity_group(
-    conn: &mut DbTransaction<'_>,
-    group_id: Uuid,
-    entity_id: Uuid,
-    tenant_id: Uuid,
-) -> Result<bool, AppError> {
-    match conn {
-        DbTransaction::Postgres(conn) => {
-            postgres::insert_entity_group(conn, group_id, entity_id, tenant_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::insert_entity_group(conn, group_id, entity_id, tenant_id).await
-        }
-    }
-}
-
 pub(super) async fn lock_entity(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
@@ -261,36 +229,6 @@ pub(super) async fn lock_entity(
     match conn {
         DbTransaction::Postgres(conn) => postgres::lock_entity(conn, entity_id, tenant_id).await,
         DbTransaction::Sqlite(conn) => sqlite::lock_entity(conn, entity_id, tenant_id).await,
-    }
-}
-
-pub(super) async fn entity_membership_owners(
-    conn: &mut DbTransaction<'_>,
-    entity_id: Uuid,
-    group_id: Option<Uuid>,
-) -> Result<Vec<Uuid>, AppError> {
-    match conn {
-        DbTransaction::Postgres(conn) => {
-            postgres::entity_membership_owners(conn, entity_id, group_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::entity_membership_owners(conn, entity_id, group_id).await
-        }
-    }
-}
-
-pub(super) async fn remove_entity_memberships(
-    conn: &mut DbTransaction<'_>,
-    entity_id: Uuid,
-    group_id: Option<Uuid>,
-) -> Result<u64, AppError> {
-    match conn {
-        DbTransaction::Postgres(conn) => {
-            postgres::remove_entity_memberships(conn, entity_id, group_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::remove_entity_memberships(conn, entity_id, group_id).await
-        }
     }
 }
 
@@ -381,16 +319,6 @@ pub(super) async fn sync_entity_email(
             DbTransaction::Postgres(c) => postgres::insert_email(c, entity_id, &email).await,
             DbTransaction::Sqlite(c) => sqlite::insert_email(c, entity_id, &email).await,
         },
-    }
-}
-
-pub(super) async fn get_entity_object_groups(
-    pool: &Database,
-    entity_id: Uuid,
-) -> Result<Vec<Uuid>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::get_entity_object_groups(pool, entity_id).await,
-        Database::Sqlite(db) => sqlite::get_entity_object_groups(&db.pool, entity_id).await,
     }
 }
 
@@ -601,16 +529,6 @@ pub(super) async fn live_group_tenant(
     match conn {
         DbTransaction::Postgres(conn) => postgres::live_group_tenant(conn, child_id).await,
         DbTransaction::Sqlite(conn) => sqlite::live_group_tenant(conn, child_id).await,
-    }
-}
-
-pub(super) async fn lock_object_group(
-    conn: &mut DbTransaction<'_>,
-    child_id: Uuid,
-) -> Result<Option<Uuid>, AppError> {
-    match conn {
-        DbTransaction::Postgres(conn) => postgres::lock_object_group(conn, child_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_object_group(conn, child_id).await,
     }
 }
 

@@ -259,8 +259,7 @@ pub(super) async fn lock_configuration_tables(
     sqlx::query(
         r#"LOCK TABLE
                tenants, entities, entity_emails, credentials,
-               principal_groups, principal_group_hierarchy, principal_group_members,
-               object_groups, object_group_hierarchy, object_group_entities
+               principal_groups, principal_group_hierarchy, principal_group_members
            IN EXCLUSIVE MODE"#,
     )
     .execute(&mut *conn)

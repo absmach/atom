@@ -71,24 +71,6 @@ async fn principal_group(pool: &Database, tenant_id: Uuid, managed: bool) -> Uui
     id
 }
 
-async fn object_group(pool: &Database, tenant_id: Uuid, managed: bool) -> Uuid {
-    let id = Uuid::new_v4();
-    crate::common::db::query(
-        r#"INSERT INTO object_groups (id, name, tenant_id, managed_by)
-           VALUES ($1, $2, $3, $4)"#,
-        r#"INSERT INTO object_groups (id, name, tenant_id, managed_by)
-           VALUES ($1, $2, $3, $4)"#,
-    )
-    .bind(id)
-    .bind(format!("m47-object-{id}"))
-    .bind(tenant_id)
-    .bind(managed.then_some("config"))
-    .execute(pool)
-    .await
-    .expect("insert object group");
-    id
-}
-
 #[tokio::test]
 #[ignore]
 async fn config_owned_memberships_reject_api_drift_and_clear_is_atomic() {
@@ -151,46 +133,6 @@ async fn config_owned_memberships_reject_api_drift_and_clear_is_atomic() {
         principal_links.contains(&api_principal),
         "bulk clear must not partially delete API-owned memberships"
     );
-
-    let config_object = object_group(&p, tenant_id, true).await;
-    let api_object = object_group(&p, tenant_id, false).await;
-    assert_config_conflict(
-        identity_repo::add_entity_to_object_group(&p, entity_id, config_object)
-            .await
-            .expect_err("API must not add an entity to a config-owned object member set"),
-    );
-    identity_repo::add_entity_to_object_group(&p, entity_id, api_object)
-        .await
-        .expect("API-owned object membership remains mutable");
-    crate::common::db::query(
-        r#"INSERT INTO object_group_entities (group_id, entity_id, tenant_id)
-           VALUES ($1, $2, $3)"#,
-        r#"INSERT INTO object_group_entities (group_id, entity_id, tenant_id)
-           VALUES ($1, $2, $3)"#,
-    )
-    .bind(config_object)
-    .bind(entity_id)
-    .bind(tenant_id)
-    .execute(&p)
-    .await
-    .expect("seed declarative entity membership");
-
-    assert_config_conflict(
-        identity_repo::clear_entity_object_groups(&p, entity_id)
-            .await
-            .expect_err("clear-all must fail when any owner is config-managed"),
-    );
-    let entity_groups = identity_repo::get_entity_object_groups(&p, entity_id)
-        .await
-        .expect("list entity groups");
-    assert!(entity_groups.contains(&config_object));
-    assert!(
-        entity_groups.contains(&api_object),
-        "the API-owned edge must not be partially deleted before the conflict"
-    );
-    identity_repo::remove_entity_from_object_group(&p, entity_id, api_object)
-        .await
-        .expect("one API-owned edge can be removed without touching config ownership");
 }
 
 #[tokio::test]
@@ -198,8 +140,8 @@ async fn config_owned_memberships_reject_api_drift_and_clear_is_atomic() {
 async fn hierarchy_links_honor_their_config_owner() {
     let p = pool().await;
     let tenant_id = tenant(&p).await;
-    let config_child = object_group(&p, tenant_id, true).await;
-    let api_parent = object_group(&p, tenant_id, false).await;
+    let config_child = principal_group(&p, tenant_id, true).await;
+    let api_parent = principal_group(&p, tenant_id, false).await;
 
     assert_config_conflict(
         identity_repo::set_group_parent(&p, config_child, api_parent)
@@ -207,9 +149,9 @@ async fn hierarchy_links_honor_their_config_owner() {
             .expect_err("a config-owned child parent edge is read-only"),
     );
     crate::common::db::query(
-        r#"INSERT INTO object_group_hierarchy (parent_id, child_id, tenant_id)
+        r#"INSERT INTO principal_group_hierarchy (parent_id, child_id, tenant_id)
            VALUES ($1, $2, $3)"#,
-        r#"INSERT INTO object_group_hierarchy (parent_id, child_id, tenant_id)
+        r#"INSERT INTO principal_group_hierarchy (parent_id, child_id, tenant_id)
            VALUES ($1, $2, $3)"#,
     )
     .bind(api_parent)
@@ -224,8 +166,8 @@ async fn hierarchy_links_honor_their_config_owner() {
             .expect_err("a declarative child parent edge cannot be removed"),
     );
 
-    let api_child = object_group(&p, tenant_id, false).await;
-    let config_parent = object_group(&p, tenant_id, true).await;
+    let api_child = principal_group(&p, tenant_id, false).await;
+    let config_parent = principal_group(&p, tenant_id, true).await;
     identity_repo::set_group_parent(&p, api_child, config_parent)
         .await
         .expect("the child owns the edge, so an API child may use a config parent");

@@ -152,7 +152,7 @@ export const crudResources: CrudResource[] = [
     icon: Fingerprint,
     queryName: "entities",
     tenantFilter: true,
-    listQuery: `query Entities($q: String, $tenantId: ID, $kind: EntityKind, $status: EntityStatus, $deleted: DeletedFilter, $order: EntityOrderField, $dir: SortDir, $limit: Int = 50, $offset: Int = 0) { entities(q: $q, tenantId: $tenantId, kind: $kind, status: $status, deleted: $deleted, order: $order, dir: $dir, limit: $limit, offset: $offset) { total items { id kind profileId profileVersionId name alias externalId tenantId parentGroupId objectGroupIds attributes status deletedAt deletedBy createdAt updatedAt managedBy } } }`,
+    listQuery: `query Entities($q: String, $tenantId: ID, $kind: EntityKind, $status: EntityStatus, $deleted: DeletedFilter, $order: EntityOrderField, $dir: SortDir, $limit: Int = 50, $offset: Int = 0) { entities(q: $q, tenantId: $tenantId, kind: $kind, status: $status, deleted: $deleted, order: $order, dir: $dir, limit: $limit, offset: $offset) { total items { id kind profileId profileVersionId name alias externalId tenantId attributes status deletedAt deletedBy createdAt updatedAt managedBy } } }`,
     createMutation: `mutation CreateEntity($input: CreateEntityInput!) { createEntity(input: $input) { id kind profileId profileVersionId name alias externalId tenantId status createdAt updatedAt } }`,
     deleteMutation: `mutation DeleteEntity($id: ID!) { deleteEntity(id: $id) }`,
     restoreMutation: `mutation RestoreEntity($id: ID!) { restoreEntity(id: $id) }`,

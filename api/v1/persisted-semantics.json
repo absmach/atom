@@ -45,7 +45,7 @@
     "profileStatus": ["active", "deprecated", "disabled"],
     "profileVersionStatus": ["draft", "active", "deprecated", "disabled"],
     "tenantMembershipStatus": ["active", "invited", "suspended", "left"],
-    "groupType": ["object", "principal"],
+    "groupType": ["principal"],
     "signingKeyAlgorithm": ["ES256"],
     "signingKeyStatus": ["primary", "standby", "retired"],
     "credentialRevocationProvenance": ["tenant_deleted", "entity_deleted", "manual"]
