@@ -169,20 +169,7 @@ The resource regressions cover ascending/descending name and timestamp order,
 NULL placement, stable pagination, and rollback of the real resource mutation
 when its transactional outbox insert fails.
 
-## Object coordination
-
-`crates/atom-domain/src/object_changes/` (batch commits, revisions, fenced leases) uses the same
-repository pattern. Its additional backend-specific conventions are:
-
-| Construct | PostgreSQL | SQLite |
-| --- | --- | --- |
-| Whole-row capture (`to_jsonb(o)`) for entity/resource rows | typed columns (`ObjectRow`) — the batch only reads six fields, so neither backend needs row JSON | same typed columns |
-| Lease rows returned to clients | `to_jsonb(l)`, unchanged | typed `LeaseRow` converted to the same keys in Rust |
-| Per-key advisory lock (`pg_advisory_xact_lock(hashtextextended(..))`) | native | none — `BEGIN IMMEDIATE` already serializes every writer |
-| `FOR UPDATE` on the object row | native | dropped, for the same reason |
-| `clock_timestamp() + make_interval(secs => $n)` | native | `atom_ts_add(now(), $n)`; timestamps are fixed-width UTC text, so expiry comparisons stay text comparisons |
-| Conditional takeover upsert (`ON CONFLICT ... DO UPDATE ... WHERE`, `RETURNING`) | native | same statement — SQLite supports the target alias, the conditional `DO UPDATE`, and `RETURNING` (a skipped conflict returns no row on both) |
-| Receipt JSON (`jsonb`) | bound/decoded as `serde_json::Value` | `TEXT`, serialized and parsed in the adapter |
+## Revisions
 
 **Revisions on SQLite.** PostgreSQL bumps `revision` in a BEFORE UPDATE
 trigger by assigning to `NEW`. SQLite triggers cannot assign to `NEW`, so its
@@ -193,7 +180,3 @@ trigger computes the same value); the SQLite trigger's
 `WHEN NEW.revision = OLD.revision` guard then skips its own bump. Updates that
 do not return `revision` keep relying on the trigger. Any
 entity or resource write that returns `revision` must keep this.
-
-Three of its nine integration tests stay PostgreSQL-only because they
-observe lock waits directly (`pg_stat_activity`, `FOR UPDATE NOWAIT`); SQLite
-has no per-row wait to observe. The other six run on both backends.

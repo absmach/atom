@@ -14,8 +14,8 @@ pub use atom_core::{
     shutdown,
 };
 pub use atom_domain::{
-    auth, authz, guardrails, identity, managed_by, object_changes, platform_roles,
-    protected_objects, purge, tenants,
+    auth, authz, guardrails, identity, managed_by, platform_roles, protected_objects, purge,
+    tenants,
 };
 pub use atom_files as files;
 pub use atom_pki as certs;

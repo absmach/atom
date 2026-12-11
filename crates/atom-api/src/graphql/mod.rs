@@ -8,7 +8,6 @@ pub mod credentials;
 pub mod deprecation_ext;
 pub mod entities;
 pub mod mutation;
-pub mod object_changes;
 pub mod operations;
 pub mod pki_authorities;
 pub mod platform;

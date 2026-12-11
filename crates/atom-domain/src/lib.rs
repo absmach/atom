@@ -6,14 +6,13 @@
 // modules lived in the `atom` crate.
 use atom_callout as callout;
 use atom_core::{config, crypto, db, error, metrics, models, schema};
-use atom_platform::{audit, cache, events, keys, mail, state};
+use atom_platform::{audit, cache, keys, mail, state};
 
 pub mod auth;
 pub mod authz;
 pub mod guardrails;
 pub mod identity;
 pub mod managed_by;
-pub mod object_changes;
 pub mod platform_roles;
 pub mod protected_objects;
 pub mod purge;

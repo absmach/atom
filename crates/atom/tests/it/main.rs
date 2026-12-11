@@ -64,6 +64,5 @@ mod m65_platform_roles;
 mod m66_check_api;
 mod m7_audit;
 mod m9_profiles;
-mod object_coordination;
 mod sqlite_operations;
 mod stateless_runtime;

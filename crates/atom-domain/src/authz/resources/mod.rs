@@ -130,8 +130,8 @@ async fn resolve_and_validate_version_in_tx(
 }
 
 /// Resolves a new resource's `(kind, profile_id, profile_version_id)` and
-/// validates `attributes` inside `tx`. Shared by single resource creates,
-/// domain helpers (`insert_resource_in_tx`), and `commitObjectChanges`.
+/// validates `attributes` inside `tx`. Shared by single resource creates and
+/// domain helpers (`insert_resource_in_tx`).
 ///
 /// Lock order: any enforced-profile advisory lock (`lock_enforced_profile_in_tx`,
 /// global key then tenant key) MUST be acquired before locking `profiles` rows
@@ -240,7 +240,7 @@ pub(crate) async fn resolve_resource_create_profile_in_tx(
 }
 
 /// Validates a resource update against its bound or enforced profile inside
-/// `tx`. Shared by `update_resource_with_audit` and `commitObjectChanges`.
+/// `tx`. Used by `update_resource_with_audit`.
 ///
 /// Lock order: `lock_enforced_profile_in_tx` acquires its advisory locks before
 /// `lock_profile_in_tx` takes any `profiles` row lock (`FOR SHARE`).

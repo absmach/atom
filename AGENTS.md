@@ -49,7 +49,7 @@ crates/
   │  authz/            PDP (engine.rs: batch-loads role capabilities, RBAC/ABAC,
   │                     deny-overrides-allow) and repo.rs (effective_grants_for_subject()
   │                     over the canonical subject_effective_grants() SQL function)
-  │  tenants/, guardrails/, managed_by/, protected_objects/, object_changes/, purge/
+  │  tenants/, guardrails/, managed_by/, protected_objects/, purge/
   atom-pki/          — certificate authorities, profiles, issuance, renewal, CRL/OCSP,
   │                     lifecycle, EST enrollment
   atom-files/        — files as resources of kind `file`: upload/replace/delete/download,
