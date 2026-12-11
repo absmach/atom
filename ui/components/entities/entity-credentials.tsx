@@ -66,13 +66,11 @@ const ENTITY_ACCESS_TOKENS_QUERY = `
         name
         scoped
         managedBy
-        permissions {
-          actions
-          scopeMode
+        scopes {
+          model
+          action
           tenantId
-          objectKind
-          objectType
-          objectId
+          recordId
         }
         lastUsedAt
       }
@@ -189,13 +187,11 @@ type Credential = {
 
 type CredentialKind = "password" | "api_key" | "shared_key" | "certificate";
 
-type TokenPermission = {
-  actions: string[];
-  scopeMode: string;
+type TokenScope = {
+  model: string;
+  action: string;
   tenantId: string | null;
-  objectKind: string | null;
-  objectType: string | null;
-  objectId: string | null;
+  recordId: string | null;
 };
 
 type EntityAccessToken = {
@@ -203,7 +199,7 @@ type EntityAccessToken = {
   name: string;
   scoped: boolean;
   managedBy: string | null;
-  permissions: TokenPermission[];
+  scopes: TokenScope[];
   lastUsedAt: string | null;
 };
 
@@ -339,7 +335,6 @@ export function EntityCredentials({
             ...input,
             subjectId: entityId,
             scoped: false,
-            permissions: [],
           },
         },
       }),
@@ -996,14 +991,14 @@ function CredentialRow({
               {cred.identifier}
             </div>
           ) : null}
-          {token && token.permissions.length > 0 ? (
+          {token && token.scopes.length > 0 ? (
             <ul className="space-y-0.5 text-xs text-muted-foreground">
-              {token.permissions.map((permission, index) => (
+              {token.scopes.map((scope, index) => (
                 <li
-                  key={`${tokenPermissionSummary(permission)}-${index}`}
+                  key={`${tokenScopeSummary(scope)}-${index}`}
                   className="font-mono"
                 >
-                  {tokenPermissionSummary(permission)}
+                  {tokenScopeSummary(scope)}
                 </li>
               ))}
             </ul>
@@ -1307,18 +1302,12 @@ function CertificateRevealBanner({
   );
 }
 
-function tokenPermissionSummary(permission: TokenPermission) {
-  const scope =
-    permission.scopeMode === "platform"
-      ? "platform"
-      : permission.scopeMode === "tenant"
-        ? `tenant ${permission.tenantId ?? ""}`
-        : permission.scopeMode === "object"
-          ? `object ${permission.objectId ?? ""}`
-          : permission.scopeMode === "object_type"
-            ? (permission.objectType ?? "")
-            : (permission.objectKind ?? "");
-  return `${permission.actions.join(", ")} · ${scope}`;
+function tokenScopeSummary(scope: TokenScope) {
+  const where = [
+    scope.recordId ? `record ${scope.recordId}` : null,
+    scope.tenantId ? `tenant ${scope.tenantId}` : null,
+  ].filter(Boolean);
+  return [`${scope.action} ${scope.model}`, ...where].join(" · ");
 }
 
 function downloadText(filename: string, contents: string) {
