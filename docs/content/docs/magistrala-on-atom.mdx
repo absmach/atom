@@ -14,13 +14,13 @@ Magistrala still handles IoT application behavior: protocols, message routing, s
 | Domain | Tenant |
 | User | Entity with `kind = human` |
 | Client | Entity with `kind = device` or `service` |
-| Channel | Resource with `kind = channel` |
-| Rule, report, alarm | Resource with matching kind |
+| Channel | A `Channel` model of the Magistrala app |
+| Rule, report, alarm | Models of the app |
 | Client key | Password credential or API key credential |
 | Client certificate | Certificate credential |
-| Group boundary | Object group |
-| Role member set | Principal group or role assignment |
-| Client-channel connection | Role assignment or direct policy |
+| Group boundary | A model of the app that its rules read |
+| Role member set | Roles on a domain membership |
+| Client-channel connection | A rule, or a grant on the channel |
 
 ## Routes And Aliases
 
@@ -61,7 +61,7 @@ When a device publishes a message:
 1. The device connects to FluxMQ with a client ID and secret, API key, or certificate.
 2. FluxMQ asks Atom to authenticate the identity.
 3. FluxMQ asks Atom whether that entity can `publish` to the channel.
-4. Atom evaluates current roles, direct policies, groups, and conditions.
+4. Atom asks the app's rules, from the client's memberships, roles and grants.
 5. If allowed, FluxMQ accepts the message.
 6. The writer persists the message.
 

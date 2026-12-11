@@ -413,7 +413,7 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   audited (`app.record.update`, `.delete`, `.members`, allowed and refused)
   or observed (`app.record.create`), and go out as events when events are
   on, as grants and roles do (`app.grant`, `app.revoke`, `app.role.*`). A scoped access token
-  reaches only the models and actions its ceiling names (`app:<Model>`). Atom's
+  reaches only the models and actions its scopes name (`Model:action`). Atom's
   own GraphQL and REST APIs still serve callers and tenants.
 - **Both databases.** On SQLite too the app's migrations come first and
   `entities` is a writable view over the callers' tables; a write through it

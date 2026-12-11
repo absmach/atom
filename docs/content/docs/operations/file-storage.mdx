@@ -47,8 +47,8 @@ type in the details.
 | Issue a signed URL | `read` on the file |
 
 Atom's platform administrators (`atom-admin`) reach every file. An app of
-your own writes its own rules for `File`, and a scoped access token is capped
-by its ceiling.
+your own writes its own rules for `File`, and a scoped access token is narrowed
+to its scopes.
 
 A file whose tenant is deleted or not active is not served by any route,
 public files and signed URLs included.

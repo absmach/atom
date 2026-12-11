@@ -9,65 +9,50 @@ Atom stores security state in Postgres. All primary keys are UUIDs. Most objects
 
 <Mermaid chart={`flowchart TB
   tenant[Tenant]
-  entity[Entity]
+  membership[Membership<br/>roles]
+  entity[Entity<br/>a caller of the app]
   credential[Credential]
-  resource[Resource]
+  scopes[Access token scopes]
   principalGroup[Principal Group]
-  objectGroup[Object Group]
-  role[Role]
-  block[Permission Block]
-  action[Action]
-  guardrail[Assignment Guardrail]
-  assignment[Role Assignment]
-  direct[Direct Policy]
+  platformRole[Platform role]
+  appRecord[App records<br/>tables Proton generates]
+  grant[Grant]
   audit[Audit Log]
   certState[CRL State]
 
+  tenant --> membership
+  entity --> membership
   tenant --> entity
-  tenant --> resource
   tenant --> principalGroup
-  tenant --> objectGroup
-  tenant --> role
+  tenant --> appRecord
   entity --> credential
-  entity --> assignment
-  principalGroup --> assignment
-  role --> assignment
-  role --> block
-  direct --> block
-  entity --> direct
-  principalGroup --> direct
-  block --> action
-  guardrail --> action
-  guardrail --> assignment
-  guardrail --> direct
-  objectGroup --> block
-  resource --> block
+  credential --> scopes
+  entity --> platformRole
+  grant --> appRecord
+  entity --> grant
   credential --> certState
   entity --> audit
 `} />
 
-**What this means:** entities prove identity with credentials. Roles and direct policies connect subjects to permission blocks. Permission blocks say where actions apply. Assignment guardrails prevent unsafe access state from being created. Audit logs record what happened.
+**What this means:** entities prove identity with credentials. A membership
+puts an entity in a tenant with the roles it holds there. The app's own models
+are tables Proton generates, and its Cedar rules decide over them from those
+memberships, platform roles and grants. Audit logs record what happened.
 
 ## Core Tables
 
 | Table | Simple purpose |
 |---|---|
 | `tenants` | Top boundary for a domain, customer, or workspace. |
-| `entities` | Principals such as humans, devices, services, workloads, and applications. |
-| `credentials` | Password hashes, access-token hashes, scoped-token ceilings, and issued certificate records for entities. |
+| `principals`, `human`, `device`, ... | The app's callers: one row in `principals` and one in the table of its kind. `entities` is a view over them. |
+| `tenant_memberships` | An entity's membership of a tenant, with the role names it holds there. |
+| `platform_roles` | Roles held outside any tenant, such as `atom-admin`. |
+| `credentials` | Password hashes, access-token hashes, shared keys and issued certificate records for entities. |
+| `access_token_scopes` | A scoped access token's `Model:action` scopes. |
 | `sessions` | Revocable login sessions referenced by JWTs. |
-| `resources` | Protected objects such as channels, rules, reports, alarms, or application resources. |
-| `principal_groups` | Who-containers for entities that receive the same roles. |
-| `object_groups` | Where-containers for entities, resources, and child object groups. |
-| `roles` | Friendly names for sets of permission blocks. |
-| `actions` | Operation names such as `read`, `publish`, `manage`, and `authz.check`. |
-| `action_applicability` | Defines which actions are valid for which protected object kinds/types. |
-| `action_assignment_rules` | Defines which entity kinds may be assigned which actions on protected object kinds/types. |
-| `permission_blocks` | The access rule: scope, effect, optional conditions, and object boundary. |
-| `permission_block_actions` | Links actions to a permission block. |
-| `role_permission_blocks` | Links permission blocks to roles. |
-| `role_assignments` | Gives a role to an entity or principal group. |
-| `direct_policies` | Gives one permission block directly to an entity or principal group. |
+| `principal_groups` | Groups of entities. |
+| `grants`, `grant_roles` | Access to one record given at runtime, from the templates the app's rules declare. |
+| app tables | One per model of the app, with typed columns, keys and indexes. |
 | `audit_logs` | Immutable history of security-relevant events. |
 | `pki_authorities` | Managed roots, platform intermediates, platform leaf issuers, and tenant intermediates. |
 | `certificate_profiles` | Reusable leaf issuance and renewal policy. |
@@ -76,13 +61,13 @@ Atom stores security state in Postgres. All primary keys are UUIDs. Most objects
 
 ## Aliases
 
-Every `tenants`, `entities`, and `resources` row may carry an optional `alias`: a short, human-friendly handle used in place of the UUID. The UUID stays the canonical identity — aliases are a convenience layer for addressing and never appear as foreign keys, audit subjects, or authorization scope.
+Every tenant and entity may carry an optional `alias`: a short, human-friendly handle used in place of the UUID. The UUID stays the canonical identity — aliases are a convenience layer for addressing and never appear as foreign keys, audit subjects, or in a rule.
 
 - **Slug shape.** An alias is a lowercase slug of 1–63 characters using `a–z`, `0–9`, and `-`, with no leading or trailing dash. It is case-folded on write, may not be UUID-shaped, and is validated both in the service and by a database `CHECK`.
-- **Uniqueness.** Tenant aliases are unique across the platform. Entity and resource aliases are unique **within their tenant**, so the same alias (for example `watermeters`) may be reused in different tenants.
-- **Resolution.** `AliasService.ResolveAlias` (gRPC) resolves a tenant alias plus an object alias to the underlying UUIDs in one call. Global entities and resources use the request's explicit `global` selector. Resolution is capability-neutral; the authorization gate is the subsequent `authz` check by UUID.
+- **Uniqueness.** Tenant aliases are unique across the platform. Entity aliases are unique **within their tenant**, so the same alias (for example `watermeters`) may be reused in different tenants.
+- **Resolution.** `AliasService.ResolveAlias` (gRPC) resolves a tenant alias plus an entity alias to the underlying UUIDs in one call. Global entities use the request's explicit `global` selector. Resolution reveals only the UUIDs; the decision is the subsequent check by UUID.
 
-Aliases stay an alias, not a replacement: rename one and every UUID-keyed grant, session, and audit row is unaffected.
+Aliases stay an alias, not a replacement: rename one and every UUID-keyed membership, grant, session, and audit row is unaffected.
 
 ## Entity And Credential State
 
@@ -91,7 +76,7 @@ Entities are the universal subject type. A user, device, service, workload, and 
 Credentials belong to entities:
 
 - password credentials store an argon2 hash;
-- access-token credentials store an argon2 hash and a lookup identifier; unscoped rows are product API keys, while scoped rows carry a permission ceiling;
+- access-token credentials store a keyed digest and a lookup identifier; unscoped rows are product API keys, while scoped rows carry `Model:action` scopes;
 - certificate credentials store issued certificate metadata and no private key.
 
 Plaintext passwords, API key/access-token secrets, and generated leaf private keys are never stored.
@@ -126,33 +111,17 @@ bypasses the retention window and is deliberately irreversible and admin-only.
 
 ## Authorization State
 
-The authorization model is split deliberately:
+Who may do what is code, not rows: the app's Cedar rules, compiled and proved
+by Proton. The rules read what the database holds about the caller and the
+record:
 
-- `actions` name the operation;
-- `action_applicability` says where the operation is valid, but does not grant access;
-- `action_assignment_rules` say whether access may be assigned to an entity kind;
-- `permission_blocks` define the actual rule;
-- `roles` bundle permission blocks;
-- `role_assignments` give roles to subjects;
-- `direct_policies` give one permission block directly to a subject.
+- the caller's membership of the record's tenant, and the role names on it;
+- the caller's platform roles;
+- grants on the record, made from the templates the rules declare;
+- a scoped token's scopes, which narrow every plan Proton runs for it;
+- the record's own fields.
 
-This keeps scope and actions in one place: the permission block.
-
-The canonical protected object kinds are `entity`, `resource`, `group`,
-`tenant`, `role`, `policy`, `credential`, `api_endpoint`, `audit_log`, and
-`signing_key`.
-Sub-kinds are stored with a kind prefix, such as `entity:device` and
-`resource:channel`, so authorization checks, audit logs, and explain output use
-the same values.
-
-Exact-object scopes store a UUID, so every UUID-addressable protected object
-shares one database-enforced namespace. The registry covers tenants, entities,
-resources, principal and object groups, roles, credentials, direct policies,
-role assignments, and custom API endpoints. Soft-deleted objects retain their
-reservation until physical purge. This prevents an exact grant for one kind
-from matching a different kind that happened to reuse the same UUID. Profiles
-and individual audit-log rows are not exact-object targets; signing keys use a
-textual `kid` and stay platform-scoped.
+Nothing is cached: every decision reads them at that moment.
 
 ## Certificate State
 

@@ -46,8 +46,8 @@ Atom makes those decisions consistent, visible, and reusable.
 |---|---|
 | **Identity** | CRUD for any principal type — humans, devices, services, workloads, applications, and AI agents represented through those entity kinds. All are first-class _entities_. |
 | **Authentication** | Password login returning a JWT, long-lived API keys, scoped access tokens for CLI/API use, and session management with revocation. |
-| **Authorization** | Actions, Action Applicability, Assignment Guardrails, Permission Blocks, Roles, Role Assignments, Direct Policies, and ABAC conditions. |
-| **Grouping** | Principal Groups define who receives roles; Object Groups define where access applies. |
+| **Authorization** | Cedar rules written with the app's models, compiled by Proton: one decision, every list filtered in SQL, and proofs checked before the app runs. Roles live on tenant memberships; grants share single records at runtime. |
+| **Apps** | Your models, as tables Proton generates, with their rules, tests and migrations kept together. |
 | **Ownership** | Parent–child relationships between entities. |
 | **Multi-tenancy** | First-class tenants. Magistrala domains map directly to Atom tenants. |
 
@@ -95,7 +95,7 @@ This site is the documentation source of truth:
 
 ## GraphQL
 
-Atom exposes GraphQL at `POST /graphql`. GraphQL uses the same Bearer token authentication as Auth/OIDC REST endpoints. The schema covers health, login/logout/session lookup, tenants, profiles, profile versions, entities, resources, groups, credentials, ownerships, roles, actions, Action Applicability, Assignment Guardrails, permission blocks, role assignments, Direct Policies, authz checks, audit logs, and profile-driven entity creation. Non-GraphQL public endpoints are intentionally limited to Auth/OIDC, health, JWKS, public PKI artifacts, and custom endpoint execution.
+Atom exposes GraphQL at `POST /graphql`. GraphQL uses the same Bearer token authentication as Auth/OIDC REST endpoints. The schema covers health, login/logout/session lookup, tenants and their members, platform roles, profiles, profile versions, entities, credentials and access tokens, ownerships, PKI, the check API (`authzCheck`, `authzExplain`, `authzBulkCheck`, `authorizedObjectIds`), audit logs, and profile-driven entity creation. The app's records are served under `/app` (`list`, `check`, `create`, `update`, `delete`, grants). Non-GraphQL public endpoints are intentionally limited to Auth/OIDC, health, JWKS, public PKI artifacts, and custom endpoint execution.
 
 The Atom Next UI is a separate optional frontend. In Docker Compose it is enabled with the `atom-ui` profile and uses Atom GraphQL through `ATOM_GRAPHQL_URL`.
 
@@ -108,9 +108,9 @@ proxy that overwrites client IP headers.
 
 Atom GraphQL is generic. No Magistrala-specific GraphQL aliases exist; use the generic application mappings below.
 
-GraphQL uses typed enums for Atom's fixed vocabularies, including `EntityKind`, `EntityStatus`, `TenantStatus`, `Effect`, `CredentialKind`, and `AuditOutcome`. Inline GraphQL uses enum values without quotes, such as `kind: device`. When using variables, send the same value as a JSON string, such as `"device"`.
+GraphQL uses typed enums for Atom's fixed vocabularies, including `EntityKind`, `EntityStatus`, `TenantStatus`, `CredentialKind`, and `AuditOutcome`. Inline GraphQL uses enum values without quotes, such as `kind: device`. When using variables, send the same value as a JSON string, such as `"device"`.
 
-For entity creation, frontends should send `profileId` when a profile is selected. Atom derives the internal `kind` from `profile.kind`; if `profileVersionId` is omitted, Atom uses the active/latest profile version. Authorization still uses `entities.kind`, not `profileId` or `profileVersionId`.
+For entity creation, frontends should send `profileId` when a profile is selected. Atom derives the internal `kind` from `profile.kind`; if `profileVersionId` is omitted, Atom uses the active/latest profile version. Authorization still uses the entity's kind (its model in the app), not `profileId` or `profileVersionId`.
 
 ```graphql
 mutation {
@@ -157,27 +157,12 @@ mutation {
 }
 
 mutation {
-  createResource(input: {
-    kind: "channel",
-    name: "telemetry",
-    alias: "telemetry",
-    attributes: {
-      topic: "telemetry"
-    }
-  }) {
-    id
-    kind
-    name
-    alias
-    attributes
-  }
-}
-
-mutation {
   authzCheck(input: {
     subjectId: "client-entity-id",
-    action: "publish",
-    resourceId: "channel-resource-id"
+    model: "Device",
+    id: "device-entity-id",
+    action: "read",
+    tenantId: "tenant-id"
   }) {
     allowed
     reason
@@ -185,15 +170,15 @@ mutation {
 }
 ```
 
-Generic application mapping uses Atom operations directly: a domain-like app calls `createTenant`, a client-like app calls `createEntity` with a device/client profile, a channel-like app calls `createResource` with `kind="channel"`, a role-based app creates Permission Blocks and assigns Roles, and a strict runtime link creates a Direct Policy that references a Permission Block.
+Generic application mapping: a domain-like app calls `createTenant`, a client-like app calls `createEntity` with a device/client profile, and everything else (channels, rules, alarms) is a model of the app with Cedar rules over it. Roles are names on a tenant membership; sharing one record at runtime is a grant.
 
 ## Core design principles
 
-**Entity-first** — everything is an entity. There is no special "user" class. Humans, devices, and services are all modeled identically and treated symmetrically by the authorization engine.
+**Entity-first** — everything is an entity. There is no special "user" class. Humans, devices, and services are all modeled identically and are all callers of the app's rules.
 
-**Online authorization** — tokens carry no embedded permissions. Every authorization decision calls the PDP at runtime. This means policy changes take effect immediately, without token reissuance.
+**Online authorization** — tokens carry no embedded permissions. Every decision asks the app's rules against the database at that moment, so a role or grant change takes effect on the next request, without token reissuance.
 
-**Deny by default** — a matching deny Permission Block overrides matching allows. No matching allow means denied.
+**Deny by default** — no rule that allows means denied, and a Cedar `forbid` overrides every `permit`.
 
 **Single binary** — one Rust binary, one Postgres database. No sidecars, no service mesh required.
 
@@ -204,7 +189,7 @@ Generic application mapping uses Atom operations directly: a domain-like app cal
   <Card title="Architecture" href="/architecture" description="System diagram, modules, storage, and deployment shape." />
   <Card title="Certificates" href="/authentication/certificates" description="Managed authorities, certificate credentials, trust distribution, per-issuer CRL/OCSP, and runtime lookup." />
   <Card title="Magistrala On Atom" href="/magistrala-on-atom" description="How domains, clients, channels, FluxMQ, and Atom fit together." />
-  <Card title="Access Control" href="/access-control" description="Actions, applicability, assignment guardrails, permission blocks, roles, assignments, direct policies, and evaluation." />
-  <Card title="Quickstart" href="/quickstart" description="Get Atom running and make your first authorization check." />
+  <Card title="Access Control" href="/access-control" description="Cedar rules, memberships and roles, grants, scoped tokens, and how a decision is made." />
+  <Card title="Quickstart" href="/quickstart" description="Get Atom running and ask the app's rules your first question." />
   <Card title="User Guide" href="/user-guide" description="Operate Atom Next — every page, dialog, and button in the web UI." />
 </Cards>
