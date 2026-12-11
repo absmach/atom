@@ -207,20 +207,27 @@ pub(crate) async fn entities(pool: &PgPool, kinds: &[KindTable<'_>]) -> Result<(
 }
 
 /// The caller's kind; in `tenant` whether they are an active member and the
-/// roles they hold there; and which of `platform`, the platform roles the
-/// app's rules name, they hold. One round trip.
+/// roles they hold there; which of `platform`, the platform roles the app's
+/// rules name, they hold; and whether the caller (with its own tenant) and
+/// `tenant` are active. One round trip.
 pub(crate) async fn caller(
     pool: &PgPool,
     caller: uuid::Uuid,
     tenant: Option<uuid::Uuid>,
     platform: &[String],
-) -> Result<Option<(String, bool, Vec<String>, Vec<String>)>, sqlx::Error> {
-    sqlx::query_as(
+) -> Result<Option<(Caller, bool)>, sqlx::Error> {
+    let row: Option<Row> = sqlx::query_as(
         r#"SELECT p.kind,
                   COALESCE(m.status = 'active', false),
                   COALESCE(m.roles, '{}'),
-                  ARRAY(SELECT pr.role FROM platform_roles pr WHERE pr.principal_id = p.id AND pr.role = ANY($3))
+                  ARRAY(SELECT pr.role FROM platform_roles pr WHERE pr.principal_id = p.id AND pr.role = ANY($3)),
+                  COALESCE(e.status = 'active' AND e.deleted_at IS NULL
+                      AND (e.tenant_id IS NULL OR EXISTS (SELECT 1 FROM tenants h
+                           WHERE h.id = e.tenant_id AND h.status = 'active' AND h.deleted_at IS NULL))
+                      AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM tenants t
+                           WHERE t.id = $2 AND t.status = 'active' AND t.deleted_at IS NULL)), false)
            FROM principals p
+           LEFT JOIN entities e ON e.id = p.id
            LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = $2
            WHERE p.id = $1"#,
     )
@@ -228,7 +235,30 @@ pub(crate) async fn caller(
     .bind(tenant)
     .bind(platform)
     .fetch_optional(pool)
-    .await
+    .await?;
+    Ok(
+        row.map(|(kind, member, roles, platform, active)| {
+            ((kind, member, roles, platform), active)
+        }),
+    )
+}
+
+/// The caller's kind, membership, roles and platform roles.
+pub(crate) type Caller = (String, bool, Vec<String>, Vec<String>);
+
+/// [`Caller`], then whether the caller, its own tenant, and the tenant asked
+/// about are active.
+type Row = (String, bool, Vec<String>, Vec<String>, bool);
+
+/// The caller's row, or why the caller is allowed nothing: not registered,
+/// or (it, its own tenant, or `tenant`) not active. Lifecycle is Atom's, so
+/// every decision of the app, whatever its model, starts here.
+pub(crate) fn live(row: Option<(Caller, bool)>) -> Result<Caller, crate::ListError> {
+    match row {
+        None => Err(crate::ListError::UnknownCaller),
+        Some((_, false)) => Err(crate::ListError::Inactive),
+        Some((caller, true)) => Ok(caller),
+    }
 }
 
 /// A scoped token's scopes. A token whose scopes are gone has none, and is
@@ -255,9 +285,7 @@ pub(crate) async fn context(
 ) -> Result<proton_core::contract::AccessContext, crate::ListError> {
     // Only the platform roles the rules name matter.
     let named: Vec<String> = schema.platform_roles().into_iter().collect();
-    let row = self::caller(pool, who.caller, tenant, &named)
-        .await?
-        .ok_or(crate::ListError::UnknownCaller)?;
+    let row = live(self::caller(pool, who.caller, tenant, &named).await?)?;
     let scopes = match who.token {
         Some(token) => Some(scopes(pool, token).await?),
         None => None,
@@ -270,7 +298,7 @@ pub(crate) async fn context(
 pub(crate) fn access_context(
     who: crate::Who,
     tenant: Option<uuid::Uuid>,
-    (kind, member, roles, platform_roles): (String, bool, Vec<String>, Vec<String>),
+    (kind, member, roles, platform_roles): Caller,
     scopes: Option<Vec<crate::scopes::ScopeRow>>,
 ) -> proton_core::contract::AccessContext {
     let caller = who.caller;

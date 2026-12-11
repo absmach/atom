@@ -291,7 +291,7 @@ impl BrokerAuth {
             .await
         {
             Ok(allowed) => allowed,
-            Err(atom_app::ListError::UnknownCaller) => false,
+            Err(atom_app::ListError::UnknownCaller | atom_app::ListError::Inactive) => false,
             Err(e) => return Err(failed(e.to_string())),
         };
         audit::write_hot_path(

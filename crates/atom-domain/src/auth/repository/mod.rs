@@ -65,18 +65,6 @@ pub(super) async fn load_credential_row(
         tenant_status: row.tenant_status,
     })
 }
-pub(super) async fn actor_is_active(pool: &Database, entity_id: Uuid) -> Result<bool, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::actor_is_active(pool, entity_id).await,
-        Database::Sqlite(db) => sqlite::actor_is_active(&db.pool, entity_id).await,
-    }
-}
-pub(super) async fn tenant_is_active(pool: &Database, tenant_id: Uuid) -> Result<bool, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::tenant_is_active(pool, tenant_id).await,
-        Database::Sqlite(db) => sqlite::tenant_is_active(&db.pool, tenant_id).await,
-    }
-}
 pub(super) async fn upgrade_verifier(
     pool: &Database,
     cred_id: Uuid,

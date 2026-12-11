@@ -120,6 +120,10 @@ pub const APP_DIR: &str = "ATOM_APP_DIR";
 pub enum ListError {
     #[error("the caller is not registered")]
     UnknownCaller,
+    /// The caller, its own tenant, or the tenant asked about is not active:
+    /// allowed nothing, whatever the app's rules say.
+    #[error("the caller or the tenant is not active")]
+    Inactive,
     #[error("{0}")]
     Plan(String),
     #[error("`{0}` is not an id")]

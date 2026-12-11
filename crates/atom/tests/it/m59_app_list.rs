@@ -178,4 +178,30 @@ async fn the_directory_role_lists_the_people_of_a_tenant() {
 
     let (status, _) = send(&state, "/app/list", None, list(acme)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Nothing in a tenant that is not active, whatever the app's rules: Ada's
+    // own sign-in is fine, it is Acme that stops.
+    let read_acme = json!({ "model": "Tenant", "id": acme, "tenant_id": acme, "action": "read" });
+    let (status, body) = send(&state, "/app/check", Some(&token), read_acme.clone()).await;
+    assert_eq!(
+        (status, &body["allowed"]),
+        (StatusCode::OK, &json!(true)),
+        "{body}"
+    );
+    query(
+        "UPDATE tenants SET status = 'inactive' WHERE id = $1",
+        "UPDATE tenants SET status = 'inactive' WHERE id = $1",
+    )
+    .bind(acme)
+    .execute(&db)
+    .await
+    .expect("Acme is suspended");
+    let (status, body) = send(&state, "/app/list", Some(&token), list(acme)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = send(&state, "/app/check", Some(&token), read_acme).await;
+    assert_eq!(
+        (status, &body["allowed"]),
+        (StatusCode::OK, &json!(false)),
+        "{body}"
+    );
 }

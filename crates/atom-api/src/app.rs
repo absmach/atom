@@ -97,6 +97,7 @@ fn list_error(e: ListError) -> AppError {
     match e {
         ListError::Plan(_) | ListError::NotAnId(_) => AppError::bad_request(e.to_string()),
         ListError::UnknownCaller => AppError::unauthorized(e.to_string()),
+        ListError::Inactive => AppError::Forbidden,
         ListError::Database(e) => AppError::Database(e),
     }
 }
@@ -335,14 +336,15 @@ pub struct CheckRequest {
     action: String,
 }
 
-/// `POST /app/check`: whether the caller may do an action on a record.
+/// `POST /app/check`: whether the caller may do an action on a record. In a
+/// tenant that is not active, nothing.
 pub async fn check(
     State(state): State<AppState>,
     auth: AuthContext,
     Json(req): Json<CheckRequest>,
 ) -> Result<Json<Value>, AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
-    let allowed = app()?
+    let allowed = match app()?
         .check(
             state.pool(),
             who(&auth)?,
@@ -352,7 +354,10 @@ pub async fn check(
             &req.action,
         )
         .await
-        .map_err(list_error)?;
+    {
+        Err(ListError::Inactive) => false,
+        answer => answer.map_err(list_error)?,
+    };
     Ok(Json(json!({ "allowed": allowed })))
 }
 

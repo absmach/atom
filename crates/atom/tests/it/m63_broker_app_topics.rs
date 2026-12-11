@@ -271,6 +271,36 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
     let not_unique = app.check_topic_model("Line", Some("tenant")).unwrap_err();
     assert!(not_unique.to_string().contains("@unique"), "{not_unique}");
 
+    // Lifecycle is checked on every publish, not only when the client
+    // connects: a suspended person, or a suspended tenant, is allowed nothing.
+    let status = |table: &'static str, status: &'static str, id: Uuid| {
+        let sql = format!("UPDATE {table} SET status = '{status}' WHERE id = $1");
+        let pool = pool.clone();
+        async move {
+            query(&sql, &sql)
+                .bind(id)
+                .execute(&pool)
+                .await
+                .expect("status");
+        }
+    };
+    status("entities", "suspended", bob).await;
+    assert!(
+        !may(&by_id, bob, Action::Publish, &t).await,
+        "suspended person"
+    );
+    status("entities", "active", bob).await;
+    assert!(may(&by_id, bob, Action::Publish, &t).await);
+    status("tenants", "inactive", acme).await;
+    assert!(
+        !may(&by_id, bob, Action::Publish, &t).await,
+        "suspended tenant"
+    );
+    assert!(
+        !may(&by_id, ada, Action::Subscribe, &t).await,
+        "suspended tenant"
+    );
+
     query("DROP TABLE line", "DROP TABLE line")
         .execute(&pool)
         .await

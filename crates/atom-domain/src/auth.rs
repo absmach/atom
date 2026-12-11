@@ -956,14 +956,6 @@ pub async fn has_capability_in_scope(
     crate::authz::proton::allows_any(pool, auth, &[(capability_name, scope)]).await
 }
 
-pub(crate) async fn actor_is_active(pool: &Database, entity_id: Uuid) -> Result<bool, AppError> {
-    repository::actor_is_active(pool, entity_id).await
-}
-
-pub(crate) async fn tenant_is_active(pool: &Database, tenant_id: Uuid) -> Result<bool, AppError> {
-    repository::tenant_is_active(pool, tenant_id).await
-}
-
 /// Forbidden unless the app allows the caller any of `checks`.
 pub async fn require_any_capability(
     pool: &Database,

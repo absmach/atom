@@ -152,21 +152,28 @@ pub(crate) async fn entities(
 }
 
 /// The caller's kind; in `tenant` whether they are an active member and the
-/// roles they hold there; and which of `platform` they hold. As on PostgreSQL
-/// (`postgres::caller`), one round trip.
+/// roles they hold there; which of `platform` they hold; and whether the
+/// caller and `tenant` are active. As on PostgreSQL (`postgres::caller`), one
+/// round trip.
 async fn caller(
     pool: &SqlitePool,
     caller: uuid::Uuid,
     tenant: Option<uuid::Uuid>,
     platform: &[String],
-) -> Result<Option<(String, bool, Vec<String>, Vec<String>)>, sqlx::Error> {
-    let row: Option<(String, bool, String, String)> = sqlx::query_as(
+) -> Result<Option<(crate::postgres::Caller, bool)>, sqlx::Error> {
+    let row: Option<(String, bool, String, String, bool)> = sqlx::query_as(
         r#"SELECT p.kind,
                   COALESCE(m.status = 'active', 0),
                   COALESCE(m.roles, '[]'),
                   (SELECT json_group_array(pr.role) FROM platform_roles pr
-                   WHERE pr.principal_id = p.id AND pr.role IN (SELECT value FROM json_each(?3)))
+                   WHERE pr.principal_id = p.id AND pr.role IN (SELECT value FROM json_each(?3))),
+                  COALESCE(e.status = 'active' AND e.deleted_at IS NULL
+                      AND (e.tenant_id IS NULL OR EXISTS (SELECT 1 FROM tenants h
+                           WHERE h.id = e.tenant_id AND h.status = 'active' AND h.deleted_at IS NULL))
+                      AND (?2 IS NULL OR EXISTS (SELECT 1 FROM tenants t
+                           WHERE t.id = ?2 AND t.status = 'active' AND t.deleted_at IS NULL)), 0)
            FROM principals p
+           LEFT JOIN entities e ON e.id = p.id
            LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = ?2
            WHERE p.id = ?1"#,
     )
@@ -176,8 +183,9 @@ async fn caller(
     .fetch_optional(pool)
     .await?;
     let strings = |s: &str| serde_json::from_str::<Vec<String>>(s).unwrap_or_default();
-    Ok(row
-        .map(|(kind, member, roles, platform)| (kind, member, strings(&roles), strings(&platform))))
+    Ok(row.map(|(kind, member, roles, platform, active)| {
+        ((kind, member, strings(&roles), strings(&platform)), active)
+    }))
 }
 
 /// A scoped token's scopes. A token whose scopes are gone has none, and is
@@ -203,9 +211,7 @@ pub(crate) async fn context(
     tenant: Option<uuid::Uuid>,
 ) -> Result<proton_core::contract::AccessContext, crate::ListError> {
     let named: Vec<String> = schema.platform_roles().into_iter().collect();
-    let row = caller(pool, who.caller, tenant, &named)
-        .await?
-        .ok_or(crate::ListError::UnknownCaller)?;
+    let row = crate::postgres::live(caller(pool, who.caller, tenant, &named).await?)?;
     let scopes = match who.token {
         Some(token) => Some(scopes(pool, token).await?),
         None => None,

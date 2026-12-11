@@ -4,8 +4,9 @@
 //! the platform's one record (`create_tenant`, `manage_platform`, ...), on a
 //! tenant (`read`, `update`, `manage_members`, ...), on a caller (`read`,
 //! `update`, `delete`, `manage_credentials`). Lifecycle stays Atom's: an
-//! inactive caller or tenant is allowed nothing. What the app has no model of,
-//! or no rule for, is refused.
+//! inactive caller or tenant is allowed nothing, which Atom's app enforces in
+//! the access context of every decision (`atom_app::ListError::Inactive`).
+//! What the app has no model of, or no rule for, is refused.
 
 use uuid::Uuid;
 
@@ -245,19 +246,6 @@ pub fn known(model: &str, action: &str) -> Result<(), AppError> {
         .map_err(|e| AppError::bad_request(e.to_string()))
 }
 
-/// Lifecycle stays Atom's: whether the subject of `check`, and the tenant it
-/// is about, are active.
-/// Whether the subject is active and, when the check names a tenant, the
-/// tenant is too (active and not deleted): nothing in an inactive or deleted
-/// tenant is allowed, whatever its model.
-async fn active(pool: &Database, check: &Check<'_>) -> Result<bool, AppError> {
-    Ok(crate::auth::actor_is_active(pool, check.subject).await?
-        && match check.tenant {
-            Some(t) => crate::auth::tenant_is_active(pool, t).await?,
-            None => true,
-        })
-}
-
 /// Who the app is asked about: the caller with its token's scopes, another
 /// subject as itself. `None` for a scoped caller whose credential is unknown,
 /// which is allowed nothing.
@@ -274,8 +262,8 @@ fn who(auth: &AuthContext, subject: Uuid) -> Option<atom_app::Who> {
 }
 
 /// Proton's answer to `check`: `None` where the app has no rule for it, as an
-/// app of the deployment's own may not. Lifecycle stays Atom's: an inactive
-/// caller, or tenant, is allowed nothing.
+/// app of the deployment's own may not. An inactive subject or tenant, or an
+/// unknown caller, is allowed nothing.
 async fn answer(
     pool: &Database,
     auth: &AuthContext,
@@ -285,9 +273,6 @@ async fn answer(
     let app = atom_app::atom_project().map_err(|e| e.to_string())?;
     if app.target(check.model, check.action).is_err() {
         return Ok(None);
-    }
-    if !active(pool, check).await.map_err(|e| e.to_string())? {
-        return Ok(Some(false));
     }
     let Some(who) = who(auth, check.subject) else {
         return Ok(Some(false));
@@ -305,7 +290,7 @@ async fn answer(
         .await
     {
         Ok(allowed) => Ok(Some(allowed)),
-        Err(atom_app::ListError::UnknownCaller) => Ok(Some(false)),
+        Err(atom_app::ListError::UnknownCaller | atom_app::ListError::Inactive) => Ok(Some(false)),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -325,9 +310,6 @@ pub async fn explain(
             "steps": [{ "kind": kind, "rule": rule, "holds": false }],
         })
     };
-    if !active(pool, &check).await? {
-        return Ok(refused("active", "the subject and the tenant are active"));
-    }
     let Some(who) = who(auth, check.subject) else {
         return Ok(refused("token", "the token's credential is known"));
     };
@@ -338,6 +320,9 @@ pub async fn explain(
         Ok(explained) => Ok(explained),
         Err(atom_app::ListError::UnknownCaller) => {
             Ok(refused("caller", "the subject is a registered caller"))
+        }
+        Err(atom_app::ListError::Inactive) => {
+            Ok(refused("active", "the subject and the tenant are active"))
         }
         Err(e) => Err(AppError::Internal(anyhow::anyhow!("Proton: {e}"))),
     }
@@ -358,17 +343,6 @@ pub async fn authorized_ids(
     mut after: Option<Uuid>,
 ) -> Result<Vec<Uuid>, AppError> {
     known(model, action)?;
-    let probe = Check {
-        kind: "list",
-        subject,
-        model,
-        id: Uuid::nil(),
-        tenant,
-        action,
-    };
-    if !active(pool, &probe).await? {
-        return Ok(Vec::new());
-    }
     let Some(who) = who(auth, subject) else {
         return Ok(Vec::new());
     };
@@ -385,7 +359,9 @@ pub async fn authorized_ids(
         .map_err(|e| AppError::Internal(e.into()))?;
         let rows = match app.list(pool, who, tenant, &query).await {
             Ok(rows) => rows,
-            Err(atom_app::ListError::UnknownCaller) => return Ok(Vec::new()),
+            Err(atom_app::ListError::UnknownCaller | atom_app::ListError::Inactive) => {
+                return Ok(Vec::new())
+            }
             Err(e) => return Err(AppError::Internal(anyhow::anyhow!("Proton: {e}"))),
         };
         let found = rows.len();
