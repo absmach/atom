@@ -39,7 +39,6 @@ device, and service identity systems.
 - human-readable aliases and application-owned attributes;
 - entity and tenant lifecycle states, including disable, freeze, soft-delete,
   restore, and eventual purge workflows;
-- profiles and profile versions for schema-driven entity creation.
 
 See [Architecture](/architecture) and the
 [product requirements](/reference/product-requirements) for the complete data
@@ -200,7 +199,7 @@ Redis is optional; deployments can run Atom directly against PostgreSQL.
 
 Atom includes an optional web administration UI built on the public GraphQL
 surface. Operators can manage and inspect tenants, entities, credentials,
-profiles, audit records, and
+audit records, and
 other Atom objects without making the UI part of the runtime dependency chain.
 
 Headless deployments are fully supported.

@@ -10,7 +10,7 @@ table: humans are entities with `kind: human`, exactly like a device is `kind: d
 
 ## Entities table
 
-Columns: **Name**, **Alias**, **Kind**, **Profile**, **Status**, **Tenant**, **Created**,
+Columns: **Name**, **Alias**, **Kind**, **Status**, **Tenant**, **Created**,
 **Updated**. Filter by the search box, **Status** (`Live` plus disabled), **Kind**, and
 **Tenant**.
 
@@ -28,13 +28,7 @@ Fields:
 - **Alias** — optional short identifier.
 - **Kind** (required) — one of `human`, `device`, `service`, `workload`, `application`.
 - **Tenant** — defaults to **Global**; pick a tenant to scope the entity to it.
-- **Profile** / **Profile version** — optionally attach a [profile](/user-guide/profiles). If
-  a profile is selected, Atom derives the internal entity `kind` from `profile.kind`, and the
-  **Profile version** field becomes available to pin a specific schema version (otherwise the
-  active/latest version is used).
-- **Attributes JSON** — free-form metadata, defaults to `{}`. If the chosen profile defines
-  schema fields, this form can render dedicated inputs for them instead of raw JSON — see
-  [Profiles](/user-guide/profiles).
+- **Attributes JSON** — free-form metadata, defaults to `{}`.
 
 ![Create entity dialog](/img/user-guide/entities/entities-create-dialog.png)
 

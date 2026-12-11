@@ -95,7 +95,7 @@ This site is the documentation source of truth:
 
 ## GraphQL
 
-Atom exposes GraphQL at `POST /graphql`. GraphQL uses the same Bearer token authentication as Auth/OIDC REST endpoints. The schema covers health, login/logout/session lookup, tenants and their members, platform roles, profiles, profile versions, entities, credentials and access tokens, ownerships, PKI, the check API (`authzCheck`, `authzExplain`, `authzBulkCheck`, `authorizedObjectIds`), audit logs, and profile-driven entity creation. The app's records are served under `/app` (`list`, `check`, `create`, `update`, `delete`, grants). Non-GraphQL public endpoints are intentionally limited to Auth/OIDC, health, JWKS, public PKI artifacts, and custom endpoint execution.
+Atom exposes GraphQL at `POST /graphql`. GraphQL uses the same Bearer token authentication as Auth/OIDC REST endpoints. The schema covers health, login/logout/session lookup, tenants and their members, platform roles, entities, credentials and access tokens, ownerships, PKI, the check API (`authzCheck`, `authzExplain`, `authzBulkCheck`, `authorizedObjectIds`), and audit logs. The app's records are served under `/app` (`list`, `check`, `create`, `update`, `delete`, grants). Non-GraphQL public endpoints are intentionally limited to Auth/OIDC, health, JWKS, public PKI artifacts, and custom endpoint execution.
 
 The Atom Next UI is a separate optional frontend. In Docker Compose it is enabled with the `atom-ui` profile and uses Atom GraphQL through `ATOM_GRAPHQL_URL`.
 
@@ -110,7 +110,7 @@ Atom GraphQL is generic. No Magistrala-specific GraphQL aliases exist; use the g
 
 GraphQL uses typed enums for Atom's fixed vocabularies, including `EntityKind`, `EntityStatus`, `TenantStatus`, `CredentialKind`, and `AuditOutcome`. Inline GraphQL uses enum values without quotes, such as `kind: device`. When using variables, send the same value as a JSON string, such as `"device"`.
 
-For entity creation, frontends should send `profileId` when a profile is selected. Atom derives the internal `kind` from `profile.kind`; if `profileVersionId` is omitted, Atom uses the active/latest profile version. Authorization still uses the entity's kind (its model in the app), not `profileId` or `profileVersionId`.
+Entity creation takes the entity's `kind` explicitly; it is the entity's model in the app's rules.
 
 ```graphql
 mutation {
@@ -140,7 +140,7 @@ mutation {
 
 mutation {
   createEntity(input: {
-    profileId: "client-profile-id",
+    kind: device,
     name: "meter-001",
     alias: "meter-001",
     attributes: {
@@ -150,8 +150,6 @@ mutation {
     id
     kind
     alias
-    profileId
-    profileVersionId
     attributes
   }
 }
@@ -170,7 +168,7 @@ mutation {
 }
 ```
 
-Generic application mapping: a domain-like app calls `createTenant`, a client-like app calls `createEntity` with a device/client profile, and everything else (channels, rules, alarms) is a model of the app with Cedar rules over it. Roles are names on a tenant membership; sharing one record at runtime is a grant.
+Generic application mapping: a domain-like app calls `createTenant`, a client-like app calls `createEntity` with kind `device`, and everything else (channels, rules, alarms) is a model of the app with Cedar rules over it. Roles are names on a tenant membership; sharing one record at runtime is a grant.
 
 ## Core design principles
 
