@@ -23,14 +23,13 @@ use async_graphql::Request;
 use atom::db::Database;
 use atom::{
     auth::{self, AuthContext},
-    authz::{engine, repo as authz_repo},
+    authz::repo as authz_repo,
     cache::CacheClient,
     config::Config,
     graphql::build_schema,
     identity::{access_tokens, repo as identity_repo},
     models::{
         group::CreateGroup,
-        policy::AuthzRequest,
         role::CreateRole,
         token::{AccessTokenPermission, CreateAccessToken},
     },
@@ -1835,72 +1834,4 @@ async fn seed_hit<T: serde::Serialize>(key: &str, value: &T) {
         .query_async(&mut conn)
         .await
         .expect("seed cache entry");
-}
-
-// ─── Negative control ───────────────────────────────────────────────────────
-
-/// Proves the "tenant status short-circuits before grants" design decision is
-/// actually followed, not just accidentally correct: a tenant status change
-/// must invalidate `tenant_status`, but must NOT touch the `grants` key.
-#[tokio::test]
-#[ignore]
-async fn tenant_status_change_does_not_touch_the_grants_cache_key() {
-    let p = pool().await;
-    let (state, cache) = state_with_cache(p.clone()).await;
-    let member = active_entity(&p, "service").await;
-
-    let tenant_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-        r#"INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')"#,
-    )
-    .bind(tenant_id)
-    .bind(format!("cache-test-tenant-{tenant_id}"))
-    .execute(&p)
-    .await
-    .expect("insert tenant");
-
-    // Warm the member's grants cache (an empty grant set is still a cached
-    // entry — what matters is whether the key gets touched, not its value).
-    let req = AuthzRequest {
-        subject_id: member,
-        action: "read".into(),
-        resource_id: None,
-        object_kind: Some("tenant".into()),
-        object_id: Some(tenant_id),
-        context: json!({}),
-    };
-    let auth = auth_context(member, cache.clone());
-    let _ = engine::evaluate(&p, &req, &auth).await.expect("evaluate");
-
-    let grants_key = cache.redis_key(&atom::cache::keys::grants(member));
-    let mut conn = raw_redis_conn().await;
-    let before_exists: bool = redis::cmd("EXISTS")
-        .arg(&grants_key)
-        .query_async(&mut conn)
-        .await
-        .expect("exists check");
-
-    let schema = build_schema(state);
-    let resp = schema
-        .execute(authed(
-            common::admin_id(),
-            cache.clone(),
-            format!(r#"mutation {{ disableTenant(id: "{tenant_id}") {{ id }} }}"#),
-        ))
-        .await;
-    assert!(resp.errors.is_empty(), "disable failed: {:?}", resp.errors);
-
-    let after_exists: bool = redis::cmd("EXISTS")
-        .arg(&grants_key)
-        .query_async(&mut conn)
-        .await
-        .expect("exists check");
-
-    assert_eq!(
-        before_exists, after_exists,
-        "tenant status change must not invalidate the grants cache key — the PDP's \
-         tenant-lifecycle deny check runs before grant matching, so grants invalidation \
-         is unnecessary here by design (see authz::engine::load_decision_context)"
-    );
 }

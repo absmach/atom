@@ -34,7 +34,7 @@ pub struct AuthorityMetricRow {
     pub seconds: f64,
 }
 
-/// Histogram (seconds) of PDP decision latency, labelled by `result`.
+/// Histogram (seconds) of the app's decision latency, labelled by `result`.
 pub const DECISION_DURATION: &str = "atom_authz_decision_duration_seconds";
 /// Counter of calls to deprecated API fields, labelled by `api`
 /// (`Query.resources`): what still uses them before they are removed.

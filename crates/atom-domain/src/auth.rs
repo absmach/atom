@@ -61,13 +61,10 @@ pub struct AuthContext {
     /// The loaded permission ceiling for a scoped access token; `None` for
     /// unscoped tokens and JWT/session auth (no cap).
     pub ceiling: Option<std::sync::Arc<crate::authz::repo::CredentialCeiling>>,
-    /// The cache backing this request's grant-expansion lookups (see
-    /// `src/cache/mod.rs`). Carried here — rather than threaded as an extra
-    /// parameter through every capability gate (`has_capability_in_scope`,
-    /// `require_any_capability`, ...) and through `authz::engine::evaluate`/
-    /// `explain` — because those have dozens of call sites across the
-    /// codebase, while `AuthContext` is constructed in exactly a few places.
-    /// `None` reproduces pre-caching behavior exactly.
+    /// The cache backing this request's lookups (see `src/cache/mod.rs`).
+    /// Carried here rather than threaded through every call site, since
+    /// `AuthContext` is constructed in exactly a few places. `None` reproduces
+    /// pre-caching behavior exactly.
     pub cache: Option<std::sync::Arc<crate::cache::CacheClient>>,
 }
 
@@ -848,28 +845,6 @@ async fn auth_from_api_key(state: &AppState, key: &str) -> Result<AuthContext, A
 }
 
 impl AuthContext {
-    /// Load the authenticated entity's canonical grant expansion for one
-    /// authorization decision. This deliberately hits the DB (or, when
-    /// caching is enabled, the cache-aside path backed by `self.cache`) on
-    /// each gate/PDP entry so policy writes take effect for the next check,
-    /// even inside a multi-field GraphQL request. This is the single
-    /// canonical cache-aware grants loader; `authz::engine`'s delegated
-    /// (non-self-check) path shares the same cache category via
-    /// `load_decision_context`, keyed the same way.
-    pub async fn effective_grants(
-        &self,
-        pool: &Database,
-    ) -> Result<std::sync::Arc<Vec<crate::authz::repo::EffectiveGrant>>, AppError> {
-        crate::cache::cached_or_load(
-            self.cache.as_deref(),
-            CacheCategory::Grants,
-            &cache_keys::grants(self.entity_id),
-            || crate::authz::repo::effective_grants_for_subject(pool, self.entity_id),
-        )
-        .await
-        .map(std::sync::Arc::new)
-    }
-
     /// The permission ceiling to apply when `subject_id` is the token owner
     /// acting on its own behalf. Returns `None` for unscoped/JWT auth and for
     /// decisions about a *different* subject (delegated `authz.check`), where the

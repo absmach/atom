@@ -9,12 +9,7 @@
 
 use uuid::Uuid;
 
-use crate::{
-    auth::AuthContext,
-    db::Database,
-    error::AppError,
-    models::policy::{AuthzRequest, AuthzResponse},
-};
+use crate::{auth::AuthContext, db::Database, error::AppError};
 
 /// One check in Atom's app.
 pub struct Check<'a> {
@@ -193,8 +188,13 @@ pub async fn allowed_in_context(
     check: Check<'_>,
     context: std::collections::BTreeMap<String, String>,
 ) -> Result<bool, AppError> {
+    let start = std::time::Instant::now();
     match answer(pool, auth, &check, context).await {
-        Ok(allowed) => Ok(allowed == Some(true)),
+        Ok(allowed) => {
+            let allowed = allowed == Some(true);
+            crate::metrics::record_decision(start.elapsed(), allowed);
+            Ok(allowed)
+        }
         Err(e) => Err(AppError::Internal(anyhow::anyhow!(
             "Proton on {}: {e}",
             check.kind
@@ -414,15 +414,6 @@ pub async fn authorized_ids(
     Ok(ids)
 }
 
-/// The action in Atom's app that an Atom action on a tenant or a caller is.
-fn record_action(action: &str) -> Option<&'static str> {
-    match action {
-        "read" => Some("read"),
-        "manage" => Some("update"),
-        _ => None,
-    }
-}
-
 /// The model of Atom's app whose records callers of `kind` are.
 pub fn caller_model(kind: &str) -> Option<&'static str> {
     let app = atom_app::atom_project().ok()?;
@@ -430,52 +421,4 @@ pub fn caller_model(kind: &str) -> Option<&'static str> {
         .principal_models()
         .find(|m| m.principal.as_ref().is_some_and(|k| k.as_str() == kind))
         .map(|m| m.name.as_str())
-}
-
-/// Atom's decision `atom` on `req`, replaced by the app's when `req` is on a
-/// tenant or a caller.
-pub(crate) async fn decide(
-    pool: &Database,
-    req: &AuthzRequest,
-    auth: &AuthContext,
-    atom: AuthzResponse,
-) -> Result<AuthzResponse, AppError> {
-    let (Some(id), Some(action)) = (
-        req.object_id.or(req.resource_id),
-        record_action(&req.action),
-    ) else {
-        return Ok(atom);
-    };
-    if atom.details.is_some() {
-        return Ok(atom);
-    }
-    let (kind, model, tenant) = match req.object_kind.as_deref() {
-        Some("tenant") => ("tenant", "Tenant", Some(id)),
-        Some("entity") => {
-            let sql = "SELECT kind, tenant_id FROM entities WHERE id = $1";
-            let found: Option<(String, Option<Uuid>)> = match pool {
-                Database::Postgres(p) => sqlx::query_as(sql).bind(id).fetch_optional(p).await,
-                Database::Sqlite(l) => sqlx::query_as(sql).bind(id).fetch_optional(&l.pool).await,
-            }
-            .map_err(|e| AppError::Internal(e.into()))?;
-            let Some((model, tenant)) = found.and_then(|(k, t)| Some((caller_model(&k)?, t)))
-            else {
-                return Ok(atom);
-            };
-            ("entity", model, tenant)
-        }
-        _ => return Ok(atom),
-    };
-    let check = Check {
-        kind,
-        subject: req.subject_id,
-        model,
-        id,
-        tenant,
-        action,
-    };
-    Ok(match allowed(pool, auth, check).await? {
-        true => AuthzResponse::allow(),
-        false => AuthzResponse::deny("the app's rules allow no such action"),
-    })
 }

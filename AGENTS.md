@@ -46,9 +46,9 @@ crates/
   │                     require_read_access); RequireManage + has_global_manage()
   │  identity/         handlers, service (writes auth.login audit events), access
   │                     tokens, refresh tokens, repositories
-  │  authz/            PDP (engine.rs: batch-loads role capabilities, RBAC/ABAC,
-  │                     deny-overrides-allow) and repo.rs (effective_grants_for_subject()
-  │                     over the canonical subject_effective_grants() SQL function)
+  │  authz/            proton.rs: every decision asks Atom's app (Cedar rules,
+  │                     compiled by proton-core); repo.rs: the old engine's tables,
+  │                     still read by token ceilings until they become scopes
   │  tenants/, guardrails/, managed_by/, protected_objects/, purge/
   atom-pki/          — certificate authorities, profiles, issuance, renewal, CRL/OCSP,
   │                     lifecycle, EST enrollment
@@ -98,33 +98,27 @@ migrations/          — Postgres; migrations/sqlite/ for SQLite
 - **Never block the runtime on file I/O.** Startup paths are wrapped in timeouts (`AmqpPublisher::connect`, the gRPC TLS load), and `tokio::time::timeout` can only cancel at an await point — a `std::fs` read on a wedged mount pins a worker thread and hangs straight through the timeout meant to prevent it. Use `tokio::fs` for anything read during startup or request handling.
 - **Never borrow a second pool connection while holding a transaction.** A repo function that has an open `Transaction` must run every follow-up query on that transaction, not on `&PgPool` — a second `pool.acquire()` deadlocks a saturated pool and hangs outright at `max_connections = 1` (pinned by `deleting_role_assignment_works_with_a_single_connection_pool`). The guardrail validators that run mid-transaction (`guardrails::validate_group_member`, `validate_role_permission_block_links`) take `&mut PgConnection` for exactly this reason.
 
-## Authorization Model (PDP)
+## Authorization Model
 
-Atom's current product model is:
+Proton decides alone. Every decision is a `Check` in Atom's app
+(`crates/atom-domain/src/authz/proton.rs`): a subject, one of the app's
+models, a record id, the record's tenant and one of the model's actions. The
+app's Cedar rules answer through proton-core, from the caller's membership and
+role names; a model or action the app does not have is refused, never left to
+another engine.
 
-```text
-Action = atomic operation
-Action Applicability = where an action is valid
-Permission Block = scope + actions + effect + conditions
-Role = named collection of Permission Blocks
-Role Assignment = subject gets a Role
-Direct Policy = subject gets one Permission Block directly
-```
+- `allowed` / `require`: one record, one action. `Check::platform`,
+  `Check::tenant`, `Check::members` and `Check::caller` build the common ones.
+- `allows_any`: Atom's capability checks (`Check::of` maps a capability and
+  scope to the app's action); a capability on an object the app has no model
+  of (credentials, certificates, API endpoints) is not held.
+- `explain` and `authorized_ids` back `authzExplain` and
+  `authorizedObjectIds`.
 
-Action naming is hybrid:
-- real stored objects use generic actions, for example `read` on `audit_log`, `manage` or `revoke` on `credential`, `create` or `manage` on `tenant`, and `rotate` on `signing_key`;
-- scoped access administration keeps explicit actions: `role.manage` manages roles for a Permission Block scope, and `policy.manage` adds/removes assignments for that scope;
-- operation checks keep operation names such as `authz.check`.
-
-Evaluation order in `authz/engine.rs` (`evaluate` and `explain` share one context loader, `load_decision_context`):
-1. Load entity (must be active) and protected object; deny if the object's tenant is not active.
-2. Resolve action by name and validate it through action applicability.
-3. Build the canonical grant expansion (`effective_grants_for_subject`) — direct policies + role-linked blocks, group inheritance resolved recursively, each grant carrying its own scope/effect/conditions. One batched query, no per-binding round-trips.
-4. For each grant: check assignment tenant boundary, block scope, action coverage, then ABAC conditions.
-5. **First DENY match → return denied immediately.**
-6. Any ALLOW match → allowed; otherwise → default deny.
-
-ABAC conditions: flat JSON object, keys are dot-paths (`entity.*`, `resource.*`, `object.*`, `tenant.*`, `context.*`), all entries ANDed. Operators: literal equality plus `eq`/`neq`/`in`/`contains`/`gt`/`gte`/`lt`/`lte` (numbers and RFC-3339 timestamps). Empty `{}` always matches; **missing paths, unknown operators, and a non-object `conditions` value all fail closed.**
+Each decision records `atom_authz_decision_duration_seconds`. Roles,
+permission blocks, direct policies and ABAC conditions no longer decide
+anything; their tables go with the token ceiling, which becomes `Model:action`
+scopes.
 
 ## Self-Authorization
 

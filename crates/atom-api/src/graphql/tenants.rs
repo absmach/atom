@@ -959,11 +959,8 @@ async fn change_tenant_status(ctx: &Context<'_>, id: ID, status: TenantStatus) -
             crate::authz::proton::Check::platform(&auth, "manage_platform"),
         )
         .await?;
-        // Only `tenant_status`, not `grants`: the PDP's tenant-lifecycle deny
-        // check runs before grant matching (see `authz::engine::
-        // load_decision_context`), so a stale tenant-membership-implicit
-        // grant inside a cached `grants` entry is harmless as long as this
-        // key itself invalidates.
+        // Only `tenant_status`: decisions read the tenant's lifecycle from
+        // the database through the app's rules, never from cached grants.
         let Some(cache) = state.cache.as_deref() else {
             return tenant_repo::change_tenant_status_with_audit(
                 state.pool(),

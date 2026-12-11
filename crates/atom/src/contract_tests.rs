@@ -1112,7 +1112,6 @@ fn deployment_environment_surface_matches_v1_contract() {
             "\n",
             include_str!("../../atom-domain/src/tenants/repo/storage/postgres.rs")
         ),
-        include_str!("../../atom-domain/src/authz/engine.rs"),
         include_str!("../../atom-storage/src/object_store_adapter.rs"),
     ];
     let runtime_names = sources

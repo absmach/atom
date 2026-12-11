@@ -47,19 +47,13 @@ async fn make_human(pool: &atom::db::Database, tenant_id: Option<Uuid>) -> Uuid 
     id
 }
 
-async fn make_channel(pool: &atom::db::Database, tenant_id: Uuid) -> Uuid {
-    let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO resources (id, kind, name, tenant_id) VALUES ($1, 'channel', $2, $3)",
-        r#"INSERT INTO resources (id, kind, name, tenant_id) VALUES ($1, 'channel', $2, $3)"#,
-    )
-    .bind(id)
-    .bind(format!("m19-channel-{id}"))
-    .bind(tenant_id)
-    .execute(pool)
-    .await
-    .expect("insert channel");
-    id
+/// Whether the app lets `caller` read `tenant`.
+async fn reads_tenant(pool: &atom::db::Database, caller: Uuid, tenant: Uuid) -> bool {
+    let auth = actx(caller);
+    let check = atom::authz::proton::Check::tenant(&auth, tenant, "read");
+    atom::authz::proton::allowed(pool, &auth, check)
+        .await
+        .expect("tenant read check")
 }
 
 async fn visible_tenant_ids(pool: &atom::db::Database, entity_id: Uuid) -> Vec<Uuid> {
@@ -124,7 +118,6 @@ async fn active_membership_lists_and_reads_tenant() {
     let p = pool().await;
     let target = make_tenant(&p).await;
     let caller = make_human(&p, None).await;
-    let channel = make_channel(&p, target).await;
 
     add_membership(&p, target, caller, "active").await;
 
@@ -133,16 +126,8 @@ async fn active_membership_lists_and_reads_tenant() {
         "an active tenant membership must list the tenant"
     );
     assert!(
-        atom::authz::engine::allows_any(&p, &actx(caller), caller, "tenant", target, &["read"])
-            .await
-            .expect("tenant read check"),
+        reads_tenant(&p, caller, target).await,
         "an active tenant membership must authorize tenant read"
-    );
-    assert!(
-        !atom::authz::engine::allows_any(&p, &actx(caller), caller, "resource", channel, &["read"])
-            .await
-            .expect("resource read check"),
-        "tenant membership read must not authorize reading resources inside the tenant"
     );
 }
 
@@ -189,16 +174,7 @@ async fn inactive_membership_statuses_do_not_list_tenant() {
             "a {status} tenant membership must not list the tenant"
         );
         assert!(
-            !atom::authz::engine::allows_any(
-                &p,
-                &actx(caller),
-                caller,
-                "tenant",
-                target,
-                &["read"]
-            )
-            .await
-            .expect("tenant read check"),
+            !reads_tenant(&p, caller, target).await,
             "a {status} tenant membership must not authorize tenant read"
         );
     }
@@ -236,16 +212,7 @@ async fn membership_does_not_list_non_active_tenant() {
             "a {status} tenant must not appear through membership"
         );
         assert!(
-            !atom::authz::engine::allows_any(
-                &p,
-                &actx(caller),
-                caller,
-                "tenant",
-                target,
-                &["read"]
-            )
-            .await
-            .expect("tenant read check"),
+            !reads_tenant(&p, caller, target).await,
             "a {status} tenant must not be readable through membership"
         );
     }

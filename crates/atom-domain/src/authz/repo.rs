@@ -37,8 +37,8 @@ use crate::{
         },
         enums::{
             ActionAssignmentDecision, CredentialKind, Effect, EntityKind, EntityOrderField,
-            EntityStatus, GrantKind, GroupOrderField, ObjectKind, ResourceOrderField, ScopeKind,
-            SortDir, SubjectKind, TenantStatus,
+            GrantKind, GroupOrderField, ObjectKind, ResourceOrderField, ScopeKind, SortDir,
+            SubjectKind,
         },
         policy::{
             CreateDirectPolicy, CreatePermissionBlock, CreatePolicyBinding, CreateRoleAssignment,
@@ -4047,93 +4047,6 @@ pub async fn expiring_credentials(
 
 // ─── Engine helpers ───────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub(crate) struct AuthzSubjectRecord {
-    pub(crate) id: Uuid,
-    pub(crate) name: String,
-    pub(crate) kind: EntityKind,
-    pub(crate) tenant_id: Option<Uuid>,
-    pub(crate) status: EntityStatus,
-    pub(crate) attributes: Value,
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub(crate) struct AuthzTenantRecord {
-    pub(crate) id: Uuid,
-    pub(crate) name: String,
-    pub(crate) status: TenantStatus,
-    pub(crate) deleted_at: Option<chrono::DateTime<Utc>>,
-    pub(crate) attributes: Value,
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub(crate) struct AuthzObjectRecord {
-    pub(crate) id: Uuid,
-    pub(crate) kind: String,
-    pub(crate) name: Option<String>,
-    pub(crate) tenant_id: Option<Uuid>,
-    pub(crate) attributes: Value,
-    /// Every object group the object belongs to. Object group membership is
-    /// many-to-many, so this is loaded as an aggregate on the object's own row —
-    /// a join projecting the group would multiply rows and `fetch_optional`
-    /// would then keep one arbitrary group, silently dropping the grants held
-    /// through the rest.
-    #[sqlx(try_from = "crate::db::UuidList")]
-    pub(crate) parent_group_ids: Vec<Uuid>,
-}
-
-pub(crate) async fn load_authz_subject(
-    pool: &Database,
-    entity_id: Uuid,
-) -> Result<Option<AuthzSubjectRecord>, AppError> {
-    storage::visibility::load_authz_subject(pool, entity_id).await
-}
-
-pub(crate) async fn load_authz_tenant(
-    pool: &Database,
-    tenant_id: Uuid,
-) -> Result<Option<AuthzTenantRecord>, AppError> {
-    storage::visibility::load_authz_tenant(pool, tenant_id).await
-}
-
-pub(crate) async fn load_authz_resource(
-    pool: &Database,
-    resource_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    storage::visibility::load_authz_resource(pool, resource_id).await
-}
-
-pub(crate) async fn load_authz_entity_object(
-    pool: &Database,
-    entity_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    storage::visibility::load_authz_entity_object(pool, entity_id).await
-}
-
-pub(crate) async fn load_authz_group_object(
-    pool: &Database,
-    group_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    storage::visibility::load_authz_group_object(pool, group_id).await
-}
-
-pub(crate) async fn load_authz_credential_object(
-    pool: &Database,
-    credential_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    storage::visibility::load_authz_credential_object(pool, credential_id).await
-}
-
-/// Recursive ancestors of every supplied group, de-duplicated. An object can be
-/// in several groups in different subtrees, so the tree scopes must be evaluated
-/// against the union of their ancestors, not one branch's.
-pub(crate) async fn group_ancestor_ids(
-    pool: &Database,
-    group_ids: &[Uuid],
-) -> Result<Vec<Uuid>, AppError> {
-    storage::visibility::group_ancestor_ids(pool, group_ids).await
-}
-
 /// Canonical grant expansion for a subject: the single flat list of effective
 /// grants (direct policies and role-linked blocks), with the subject's group
 /// membership resolved recursively. Each grant carries the permission block's
@@ -4267,27 +4180,6 @@ async fn lock_group_closures_after_tenant_rows(
     storage::objects::group_member_ids(tx, &closure)
         .await
         .map_err(db_err)
-}
-
-pub(crate) async fn load_authz_role_object(
-    pool: &Database,
-    role_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    storage::visibility::load_authz_role_object(pool, role_id).await
-}
-
-pub(crate) async fn load_authz_policy_object(
-    pool: &Database,
-    policy_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    storage::visibility::load_authz_policy_object(pool, policy_id).await
-}
-
-pub(crate) async fn load_authz_api_endpoint_object(
-    pool: &Database,
-    endpoint_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    storage::visibility::load_authz_api_endpoint_object(pool, endpoint_id).await
 }
 
 /// Serializes recursive group-closure reads with hierarchy mutations. A

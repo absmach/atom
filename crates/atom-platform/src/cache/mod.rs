@@ -1,5 +1,5 @@
 //! Redis-backed cache for AuthN/AuthZ decision *inputs* (never decisions
-//! themselves — see `src/authz/engine.rs` and `src/auth.rs` for what actually
+//! themselves — see `atom-domain/src/authz/proton.rs` for what actually
 //! decides allow/deny). Postgres remains the sole source of truth.
 //!
 //! # Consistency model

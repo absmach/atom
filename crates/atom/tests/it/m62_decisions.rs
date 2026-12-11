@@ -2,10 +2,8 @@
 //! Cedar rules. On PostgreSQL and SQLite.
 
 use atom::db::Database;
-use atom::models::policy::AuthzRequest;
 use atom::models::tenant::CreateTenant;
 use atom::tenants::repo::create_tenant;
-use serde_json::json;
 use uuid::Uuid;
 
 use crate::common::db::query;
@@ -24,24 +22,25 @@ async fn person(pool: &Database) -> Uuid {
     id
 }
 
+/// The app's action for Atom's `read` or `manage` on a record.
+fn app_action(action: &str) -> &'static str {
+    match action {
+        "read" => "read",
+        "manage" => "update",
+        other => panic!("no app action for {other}"),
+    }
+}
+
 /// May `who` do `action` on `tenant`, as the request path asks.
 async fn may(pool: &Database, who: Uuid, action: &str, tenant: Uuid) -> bool {
-    let req = AuthzRequest {
-        subject_id: who,
-        action: action.into(),
-        resource_id: None,
-        object_kind: Some("tenant".into()),
-        object_id: Some(tenant),
-        context: json!({}),
-    };
     let auth = atom::auth::AuthContext {
         entity_id: who,
         ..Default::default()
     };
-    atom::authz::engine::evaluate(pool, &req, &auth)
+    let check = atom::authz::proton::Check::tenant(&auth, tenant, app_action(action));
+    atom::authz::proton::allowed(pool, &auth, check)
         .await
-        .expect("evaluate")
-        .allowed
+        .expect("decide")
 }
 
 #[tokio::test]
@@ -154,19 +153,12 @@ async fn answers(
                 if who == id && action == "read" {
                     continue;
                 }
-                let req = AuthzRequest {
-                    subject_id: *who,
-                    action: action.into(),
-                    resource_id: None,
-                    object_kind: Some("entity".into()),
-                    object_id: Some(*id),
-                    context: json!({}),
-                };
-                let allowed = atom::authz::engine::evaluate(pool, &req, &auth)
+                let check = Check::caller(pool, &auth, *id, app_action(action))
                     .await
-                    .expect("evaluate")
-                    .allowed;
-                out.push((*name, format!("{action} {target}"), allowed));
+                    .expect("look up caller")
+                    .expect("caller");
+                let ok = allowed(pool, &auth, check).await.expect("decide");
+                out.push((*name, format!("{action} {target}"), ok));
             }
             // As credential management asks, for another caller's credentials.
             if who != id {
@@ -314,22 +306,17 @@ async fn proton_decides_on_callers_members_and_credentials() {
     let reads_ada = || {
         let pool = pool.clone();
         async move {
-            let req = AuthzRequest {
-                subject_id: bob,
-                action: "read".into(),
-                resource_id: None,
-                object_kind: Some("entity".into()),
-                object_id: Some(ada),
-                context: json!({}),
-            };
             let auth = atom::auth::AuthContext {
                 entity_id: bob,
                 ..Default::default()
             };
-            atom::authz::engine::evaluate(&pool, &req, &auth)
+            let check = atom::authz::proton::Check::caller(&pool, &auth, ada, "read")
                 .await
-                .expect("evaluate")
-                .allowed
+                .expect("look up caller")
+                .expect("caller");
+            atom::authz::proton::allowed(&pool, &auth, check)
+                .await
+                .expect("decide")
         }
     };
     assert!(reads_ada().await);

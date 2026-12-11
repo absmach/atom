@@ -78,78 +78,6 @@ pub(in crate::authz::repo) async fn expiring_credentials(
     }
 }
 
-pub(in crate::authz::repo) async fn load_authz_subject(
-    pool: &Database,
-    entity_id: Uuid,
-) -> Result<Option<AuthzSubjectRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::load_authz_subject(pool, entity_id).await,
-        Database::Sqlite(db) => sqlite::load_authz_subject(&db.pool, entity_id).await,
-    }
-}
-
-pub(in crate::authz::repo) async fn load_authz_tenant(
-    pool: &Database,
-    tenant_id: Uuid,
-) -> Result<Option<AuthzTenantRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::load_authz_tenant(pool, tenant_id).await,
-        Database::Sqlite(db) => sqlite::load_authz_tenant(&db.pool, tenant_id).await,
-    }
-}
-
-pub(in crate::authz::repo) async fn load_authz_resource(
-    pool: &Database,
-    resource_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::load_authz_resource(pool, resource_id).await,
-        Database::Sqlite(db) => sqlite::load_authz_resource(&db.pool, resource_id).await,
-    }
-}
-
-pub(in crate::authz::repo) async fn load_authz_entity_object(
-    pool: &Database,
-    entity_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::load_authz_entity_object(pool, entity_id).await,
-        Database::Sqlite(db) => sqlite::load_authz_entity_object(&db.pool, entity_id).await,
-    }
-}
-
-pub(in crate::authz::repo) async fn load_authz_group_object(
-    pool: &Database,
-    group_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::load_authz_group_object(pool, group_id).await,
-        Database::Sqlite(db) => sqlite::load_authz_group_object(&db.pool, group_id).await,
-    }
-}
-
-pub(in crate::authz::repo) async fn load_authz_credential_object(
-    pool: &Database,
-    credential_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::load_authz_credential_object(pool, credential_id).await
-        }
-        Database::Sqlite(db) => sqlite::load_authz_credential_object(&db.pool, credential_id).await,
-    }
-}
-
-pub(in crate::authz::repo) async fn group_ancestor_ids(
-    pool: &Database,
-    group_ids: &[Uuid],
-) -> Result<Vec<Uuid>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::group_ancestor_ids(pool, group_ids).await,
-        Database::Sqlite(db) => sqlite::group_ancestor_ids(&db.pool, group_ids).await,
-    }
-}
-
 pub(in crate::authz::repo) async fn effective_grants_for_subject(
     pool: &Database,
     entity_id: Uuid,
@@ -157,38 +85,6 @@ pub(in crate::authz::repo) async fn effective_grants_for_subject(
     match pool {
         Database::Postgres(pool) => postgres::effective_grants_for_subject(pool, entity_id).await,
         Database::Sqlite(db) => sqlite::effective_grants_for_subject(&db.pool, entity_id).await,
-    }
-}
-
-pub(in crate::authz::repo) async fn load_authz_role_object(
-    pool: &Database,
-    role_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::load_authz_role_object(pool, role_id).await,
-        Database::Sqlite(db) => sqlite::load_authz_role_object(&db.pool, role_id).await,
-    }
-}
-
-pub(in crate::authz::repo) async fn load_authz_policy_object(
-    pool: &Database,
-    policy_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::load_authz_policy_object(pool, policy_id).await,
-        Database::Sqlite(db) => sqlite::load_authz_policy_object(&db.pool, policy_id).await,
-    }
-}
-
-pub(in crate::authz::repo) async fn load_authz_api_endpoint_object(
-    pool: &Database,
-    endpoint_id: Uuid,
-) -> Result<Option<AuthzObjectRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::load_authz_api_endpoint_object(pool, endpoint_id).await
-        }
-        Database::Sqlite(db) => sqlite::load_authz_api_endpoint_object(&db.pool, endpoint_id).await,
     }
 }
 
