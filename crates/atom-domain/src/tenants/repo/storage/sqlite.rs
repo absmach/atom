@@ -324,8 +324,7 @@ pub(super) async fn assignable_entities(
     offset: i64,
 ) -> Result<Vec<Entity>, sqlx::Error> {
     sqlx::query_as::<_, Entity>(
-        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.profile_id,
-                  e.profile_version_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
+        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
                   e.created_at, e.updated_at, e.managed_by, e.revision
            FROM entities e
            WHERE e.kind = 'human'
@@ -387,8 +386,7 @@ pub(super) async fn members(
     status: Option<EntityStatus>,
 ) -> Result<Vec<Entity>, sqlx::Error> {
     sqlx::query_as::<_, Entity>(
-        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.profile_id,
-                  e.profile_version_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
+        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
                   e.created_at, e.updated_at, e.managed_by, e.revision
            FROM tenant_memberships tm
            JOIN entities e ON e.id = tm.principal_id

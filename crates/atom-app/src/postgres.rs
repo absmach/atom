@@ -37,7 +37,8 @@ use sqlx::PgPool;
 /// What Atom reads callers through until every reader moves to the kind
 /// tables: `entities`, as a view over `principals`. Each column is the
 /// caller's own, from its kind's table; what Proton does not hold
-/// (attributes, profiles) has its default. It selects from `principals` alone,
+/// (attributes) has its default. The view is dropped and created again, in
+/// the same batch as its triggers, so its columns can change. It selects from `principals` alone,
 /// so `FOR UPDATE` on it locks the caller's registry row.
 fn entities_view(kinds: &[KindTable<'_>]) -> String {
     // The caller's own value, from whichever kind table holds it.
@@ -63,8 +64,6 @@ fn entities_view(kinds: &[KindTable<'_>]) -> String {
         format!("{} AS tenant_id", own("tenant_id")),
         format!("{} AS status", own("status")),
         "'{}'::jsonb AS attributes".to_string(),
-        "NULL::uuid AS profile_id".to_string(),
-        "NULL::uuid AS profile_version_id".to_string(),
         format!("{} AS created_at", own("created_at")),
         "NULL::timestamptz AS updated_at".to_string(),
         format!("{} AS deleted_at", own("deleted_at")),
@@ -75,7 +74,7 @@ fn entities_view(kinds: &[KindTable<'_>]) -> String {
         format!("{} AS revision", own("revision")),
     ];
     format!(
-        "CREATE OR REPLACE VIEW entities AS\nSELECT {}\nFROM principals p;\n",
+        "DROP VIEW IF EXISTS entities;\nCREATE VIEW entities AS\nSELECT {}\nFROM principals p;\n",
         columns.join(",\n       ")
     )
 }
@@ -91,7 +90,7 @@ pub(crate) struct KindTable<'a> {
 /// `entities` keeps working: an insert registers the caller in `principals`
 /// and adds it to its kind's table; an update changes its kind's table; a
 /// delete removes it from `principals`, which deletes it everywhere. What
-/// Proton does not hold (attributes, profiles) is not kept.
+/// Proton does not hold (attributes) is not kept.
 fn entities_writes(kinds: &[KindTable<'_>]) -> String {
     let mut insert = String::new();
     let mut update = String::new();

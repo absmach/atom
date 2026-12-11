@@ -36,7 +36,7 @@ pub(crate) async fn migrate(
 /// What Atom reads callers through on SQLite, as on PostgreSQL (see
 /// `postgres::entities_view`): `entities`, a view over `principals`, each
 /// column the caller's own from its kind's table; what Proton does not hold
-/// (attributes, profiles) has its default.
+/// (attributes) has its default.
 fn entities_view(kinds: &[crate::postgres::KindTable<'_>]) -> String {
     let own = |col: &str| {
         let parts: Vec<String> = kinds
@@ -63,8 +63,6 @@ fn entities_view(kinds: &[crate::postgres::KindTable<'_>]) -> String {
         format!("{} AS tenant_id", own("tenant_id")),
         format!("{} AS status", own("status")),
         "'{}' AS attributes".to_string(),
-        "NULL AS profile_id".to_string(),
-        "NULL AS profile_version_id".to_string(),
         format!("{} AS created_at", own("created_at")),
         "NULL AS updated_at".to_string(),
         format!("{} AS deleted_at", own("deleted_at")),
