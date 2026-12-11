@@ -3,7 +3,6 @@ use serde_json::json;
 
 use crate::{
     api_endpoints::repo as api_endpoint_repo,
-    authz::repo as authz_repo,
     models::api_endpoint::{
         CreateApiEndpoint, ListApiEndpointExecutions, ListApiEndpoints, UpdateApiEndpoint,
     },
@@ -33,15 +32,33 @@ impl ApiEndpointQuery {
     ) -> Result<ApiEndpointList> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let list = authz_repo::list_api_endpoints_authorized(
+        // Reading an endpoint is reading its tenant, or the platform for a
+        // platform-wide one (see `proton::require_endpoint`).
+        let everything = crate::authz::proton::allowed(
             state.pool(),
             &auth,
+            crate::authz::proton::Check::platform(&auth, "read_platform"),
+        )
+        .await
+        .map_err(gql_error)?;
+        let tenants = if everything {
+            None
+        } else {
+            Some(
+                crate::authz::proton::member_tenants_allowing(state.pool(), &auth, "read")
+                    .await
+                    .map_err(gql_error)?,
+            )
+        };
+        let list = api_endpoint_repo::list_api_endpoints(
+            state.pool(),
             ListApiEndpoints {
                 tenant_id: parse_optional_id(tenant_id, "tenantId")?,
                 status,
                 limit: limit.map(i64::from).unwrap_or(20),
                 offset: offset.map(i64::from).unwrap_or(0),
             },
+            tenants.as_deref(),
         )
         .await
         .map_err(gql_error)?;

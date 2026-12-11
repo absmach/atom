@@ -83,16 +83,19 @@ pub async fn get_api_endpoint(pool: &Database, id: Uuid) -> Result<ApiEndpoint, 
     }
 }
 
+/// The endpoints matching `params`; with `in_tenants`, only those of these
+/// tenants (no platform-wide one).
 pub async fn list_api_endpoints(
     pool: &Database,
     params: ListApiEndpoints,
+    in_tenants: Option<&[Uuid]>,
 ) -> Result<ApiEndpointList, AppError> {
     if let Some(status) = params.status.as_deref() {
         validate_status(status)?;
     }
     match pool {
-        Database::Postgres(pool) => postgres::list_api_endpoints(pool, params).await,
-        Database::Sqlite(db) => sqlite::list_api_endpoints(&db.pool, params).await,
+        Database::Postgres(pool) => postgres::list_api_endpoints(pool, params, in_tenants).await,
+        Database::Sqlite(db) => sqlite::list_api_endpoints(&db.pool, params, in_tenants).await,
     }
 }
 

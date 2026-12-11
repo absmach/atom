@@ -155,16 +155,8 @@ async fn audit_tenant_filter(
         return Ok(None);
     }
 
-    let mut tenant_ids = authz_repo::tenant_ids_for_action_on_object_kind(
-        pool,
-        auth.entity_id,
-        "read",
-        "audit_log",
-        auth.ceiling_for(auth.entity_id),
-    )
-    .await?;
-    tenant_ids.sort_unstable();
-    tenant_ids.dedup();
+    // A tenant's audit is for whoever may update the tenant: its admins.
+    let tenant_ids = crate::authz::proton::member_tenants_allowing(pool, auth, "update").await?;
 
     if let Some(requested_tenant_id) = requested_tenant_id {
         if tenant_ids.contains(&requested_tenant_id) {

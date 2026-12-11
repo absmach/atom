@@ -428,3 +428,60 @@ async fn audit_tenant_filter_honours_role_deny() {
         "a role with an allow read block must grant audit access"
     );
 }
+
+/// A tenant's audit is for whoever may update the tenant (its admins), asked
+/// of the app's rules: a member holding no role is refused, and an admin
+/// reads only the tenants it administers.
+#[tokio::test]
+#[ignore]
+async fn tenant_admins_read_their_tenants_audit() {
+    use async_graphql::Request;
+    use atom::{auth::AuthContext, graphql::build_schema};
+
+    let pool = pool().await;
+    let schema = build_schema(common::pki::graphql_state(
+        pool.clone(),
+        atom::config::Config::for_tests(),
+    ));
+    let mine = tenant(&pool).await;
+    let theirs = tenant(&pool).await;
+    let person = |name: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let id = Uuid::new_v4();
+            common::db::query_shared(
+                "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
+            )
+            .bind(id)
+            .bind(format!("m7-{name}-{id}"))
+            .execute(&pool)
+            .await
+            .expect("insert person");
+            id
+        }
+    };
+    let admin = person("admin").await;
+    common::make_tenant_admin(&pool, admin, mine).await;
+    let member = person("member").await;
+    common::make_tenant_member(&pool, member, mine).await;
+
+    let audit = |caller: Uuid, tenant: Uuid| {
+        let schema = schema.clone();
+        async move {
+            schema
+                .execute(
+                    Request::new(format!(
+                        "{{ auditLogs(tenantId: \"{tenant}\") {{ total }} }}"
+                    ))
+                    .data(AuthContext {
+                        entity_id: caller,
+                        ..Default::default()
+                    }),
+                )
+                .await
+        }
+    };
+    assert!(audit(admin, mine).await.errors.is_empty());
+    assert!(!audit(admin, theirs).await.errors.is_empty());
+    assert!(!audit(member, mine).await.errors.is_empty());
+}

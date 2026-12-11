@@ -149,6 +149,7 @@ async fn repo_create_list_update_enable_and_disable_api_endpoint() {
             limit: 50,
             offset: 0,
         },
+        None,
     )
     .await
     .expect("list endpoints");

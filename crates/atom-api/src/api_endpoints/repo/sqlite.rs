@@ -31,7 +31,12 @@ pub(super) async fn get_api_endpoint(pool: &Database, id: Uuid) -> Result<ApiEnd
 pub(super) async fn list_api_endpoints(
     pool: &Database,
     params: ListApiEndpoints,
+    in_tenants: Option<&[Uuid]>,
 ) -> Result<ApiEndpointList, AppError> {
+    let in_tenants = in_tenants.map(|ids| {
+        serde_json::to_string(&ids.iter().map(Uuid::to_string).collect::<Vec<_>>())
+            .expect("ids serialize")
+    });
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
     let tenant_id = params.tenant_id;
@@ -41,6 +46,7 @@ pub(super) async fn list_api_endpoints(
         r#"SELECT {API_ENDPOINT_COLS} FROM api_endpoints
            WHERE ($1 IS NULL OR tenant_id = $1)
              AND ($2 IS NULL OR status = $2)
+             AND ($5 IS NULL OR atom_text(tenant_id) IN (SELECT value FROM json_each($5)))
            ORDER BY tenant_id NULLS FIRST, key
            LIMIT $3 OFFSET $4"#,
     ))
@@ -48,6 +54,7 @@ pub(super) async fn list_api_endpoints(
     .bind(status.clone())
     .bind(limit)
     .bind(offset)
+    .bind(in_tenants.clone())
     .fetch_all(pool)
     .await
     .map_err(endpoint_db_err)?;
@@ -55,10 +62,12 @@ pub(super) async fn list_api_endpoints(
     let total: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM api_endpoints
            WHERE ($1 IS NULL OR tenant_id = $1)
-             AND ($2 IS NULL OR status = $2)"#,
+             AND ($2 IS NULL OR status = $2)
+             AND ($3 IS NULL OR atom_text(tenant_id) IN (SELECT value FROM json_each($3)))"#,
     )
     .bind(tenant_id)
     .bind(status)
+    .bind(in_tenants)
     .fetch_one(pool)
     .await
     .map_err(db_err)?;

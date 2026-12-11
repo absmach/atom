@@ -444,6 +444,22 @@ pub async fn readable_ids(
     }
 }
 
+/// The tenants the caller is an active member of whose `action` the app
+/// allows it.
+pub async fn member_tenants_allowing(
+    pool: &Database,
+    auth: &AuthContext,
+    action: &'static str,
+) -> Result<Vec<Uuid>, AppError> {
+    let mut tenants = Vec::new();
+    for tenant in crate::tenants::repo::active_member_tenant_ids(pool, auth.entity_id).await? {
+        if allowed(pool, auth, Check::tenant(auth, tenant, action)).await? {
+            tenants.push(tenant);
+        }
+    }
+    Ok(tenants)
+}
+
 /// The models of Atom's app whose records are callers.
 pub fn caller_models() -> Vec<&'static str> {
     atom_app::atom_project()
