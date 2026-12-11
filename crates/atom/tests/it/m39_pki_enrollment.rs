@@ -86,7 +86,7 @@ async fn native_enrollment_enforces_the_pr014_contract() {
             name: "enrollment bootstrap".into(),
             description: None,
             expires_at: None,
-            permissions: vec![],
+            scopes: vec![],
         },
         false,
     )

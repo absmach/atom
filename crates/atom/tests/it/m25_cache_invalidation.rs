@@ -31,7 +31,7 @@ use atom::{
     models::{
         group::CreateGroup,
         role::CreateRole,
-        token::{AccessTokenPermission, CreateAccessToken},
+        token::{AccessTokenScope, CreateAccessToken},
     },
     state::AppState,
     tenants::repo as tenant_repo,
@@ -85,16 +85,6 @@ async fn active_entity(pool: &Database, kind: &str) -> Uuid {
     .await
     .expect("insert entity");
     id
-}
-
-async fn read_action_id(pool: &Database) -> Uuid {
-    crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = 'read' LIMIT 1",
-        r#"SELECT id FROM actions WHERE name = 'read' LIMIT 1"#,
-    )
-    .fetch_one(pool)
-    .await
-    .expect("read action")
 }
 
 async fn new_group(pool: &Database, label: &str) -> Uuid {
@@ -410,7 +400,7 @@ async fn credential_revoke_immediately_rejects_the_next_authentication() {
             name: "cache-test-token".into(),
             description: None,
             expires_at: None,
-            permissions: vec![],
+            scopes: vec![],
         },
         false,
     )
@@ -442,37 +432,31 @@ async fn credential_revoke_immediately_rejects_the_next_authentication() {
     );
 }
 
+/// A token's scopes are read on every decision, never cached: replacing
+/// them changes what the very next request may do.
 #[tokio::test]
 #[ignore]
-async fn replacing_access_token_permissions_invalidates_the_cached_ceiling() {
+async fn replacing_access_token_scopes_applies_to_the_next_decision() {
+    use atom::authz::proton::{allowed, Check};
+
     let p = pool().await;
     let (state, cache) = state_with_cache(p.clone()).await;
     let entity_id = active_entity(&p, "service").await;
-    let read_action_id = read_action_id(&p).await;
-    let manage_action_id: Uuid = crate::common::db::query_scalar(
-        "SELECT id FROM actions WHERE name = 'manage' LIMIT 1",
-        r#"SELECT id FROM actions WHERE name = 'manage' LIMIT 1"#,
-    )
-    .fetch_one(&p)
-    .await
-    .expect("manage action");
+    let model = atom::authz::proton::caller_model("service").expect("service model");
 
     let minted = access_tokens::create_access_token(
         &p,
         &state.config.signing_keys,
         entity_id,
         CreateAccessToken {
-            name: "cache-test-ceiling".into(),
+            name: "cache-test-scopes".into(),
             description: None,
             expires_at: None,
-            permissions: vec![AccessTokenPermission {
-                actions: vec!["read".into()],
-                scope_mode: "object_kind".into(),
+            scopes: vec![AccessTokenScope {
+                model: model.into(),
+                action: "read".into(),
                 tenant_id: None,
-                object_kind: Some("entity".into()),
-                object_type: None,
-                object_id: None,
-                conditions: None,
+                record_id: None,
             }],
         },
         true,
@@ -480,18 +464,21 @@ async fn replacing_access_token_permissions_invalidates_the_cached_ceiling() {
     .await
     .expect("create scoped access token");
 
-    let before = auth::authenticate_token(&state, &minted.token)
-        .await
-        .expect("warm credential and ceiling caches");
-    let before = before.ceiling.expect("scoped token ceiling");
-    assert!(before
-        .entries
-        .iter()
-        .any(|entry| entry.capability_id == read_action_id));
-    assert!(!before
-        .entries
-        .iter()
-        .any(|entry| entry.capability_id == manage_action_id));
+    let reads_itself = || {
+        let state = state.clone();
+        let token = minted.token.clone();
+        async move {
+            let auth = auth::authenticate_token(&state, &token)
+                .await
+                .expect("authenticate");
+            let check = Check::caller(state.pool(), &auth, entity_id, "read")
+                .await
+                .expect("look up caller")
+                .expect("caller");
+            allowed(state.pool(), &auth, check).await.expect("decide")
+        }
+    };
+    assert!(reads_itself().await, "a token scoped to read reads");
 
     let schema = build_schema(state.clone());
     let replaced = schema
@@ -499,7 +486,7 @@ async fn replacing_access_token_permissions_invalidates_the_cached_ceiling() {
             common::admin_id(),
             cache,
             format!(
-                r#"mutation {{ replaceAccessTokenPermissions(credentialId: "{}", permissions: [{{ actions: ["manage"], scopeMode: "object_kind", objectKind: "entity" }}]) }}"#,
+                r#"mutation {{ replaceAccessTokenScopes(credentialId: "{}", scopes: [{{ model: "{model}", action: "update" }}]) }}"#,
                 minted.credential_id
             ),
         ))
@@ -509,24 +496,9 @@ async fn replacing_access_token_permissions_invalidates_the_cached_ceiling() {
         "replace failed: {:?}",
         replaced.errors
     );
-
-    let after = auth::authenticate_token(&state, &minted.token)
-        .await
-        .expect("authenticate after ceiling replacement");
-    let after = after.ceiling.expect("scoped token ceiling");
     assert!(
-        after
-            .entries
-            .iter()
-            .any(|entry| entry.capability_id == manage_action_id),
-        "the next authentication must load the replacement ceiling"
-    );
-    assert!(
-        !after
-            .entries
-            .iter()
-            .any(|entry| entry.capability_id == read_action_id),
-        "the cached read-only ceiling must not survive replacement"
+        !reads_itself().await,
+        "the replaced scopes hold on the very next decision"
     );
 }
 
@@ -753,7 +725,7 @@ async fn tenant_restore_clears_reactivated_credential_cache_entries() {
             name: "cache-test-tenant-restore-token".into(),
             description: None,
             expires_at: None,
-            permissions: vec![],
+            scopes: vec![],
         },
         false,
     )
@@ -1002,7 +974,7 @@ async fn entity_delete_then_restore_immediately_rejects_a_pre_existing_access_to
             name: "cache-test-entity-restore-token".into(),
             description: None,
             expires_at: None,
-            permissions: vec![],
+            scopes: vec![],
         },
         false,
     )
@@ -1226,7 +1198,7 @@ async fn api_key_auth_reflects_the_current_tenant_after_an_entity_moves_tenants(
             name: "cache-test-tenant-move-token".into(),
             description: None,
             expires_at: None,
-            permissions: vec![],
+            scopes: vec![],
         },
         false,
     )

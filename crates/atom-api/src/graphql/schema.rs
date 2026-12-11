@@ -248,7 +248,7 @@ mod tests {
             "disableApiEndpoint",
             "createPassword",
             "createAccessToken",
-            "replaceAccessTokenPermissions",
+            "replaceAccessTokenScopes",
             "revokeAccessToken",
             "createSharedKey",
             "revealSharedKey",

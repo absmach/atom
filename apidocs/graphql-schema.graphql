@@ -5,7 +5,7 @@ type AccessToken {
 	identifier: String
 	status: String!
 	scoped: Boolean!
-	permissions: [AccessTokenPermission!]!
+	scopes: [AccessTokenScope!]!
 	expiresAt: String
 	lastUsedAt: String
 	createdAt: String!
@@ -21,32 +21,31 @@ type AccessTokenList {
 	total: Int!
 }
 
-type AccessTokenPermission {
-	actions: [String!]!
-	scopeMode: String!
-	tenantId: ID
-	objectKind: String
-	objectType: String
-	objectId: ID
-	conditions: JSON!
-}
-
-input AccessTokenPermissionInput {
-	actions: [String!]!
-	scopeMode: String!
-	tenantId: ID
-	objectKind: String
-	objectType: String
-	objectId: ID
-	conditions: JSON
-}
-
 type AccessTokenResponse {
 	credentialId: ID!
 	token: String!
 	name: String!
 	description: String
 	expiresAt: String
+}
+
+type AccessTokenScope {
+	model: String!
+	action: String!
+	tenantId: ID
+	recordId: ID
+}
+
+"""
+One scope of an access token: `action` (`read`, `create`, `update` or
+`delete`) on the records of the app's `model`, only in `tenantId` and only
+on the record `recordId` when given.
+"""
+input AccessTokenScopeInput {
+	model: String!
+	action: String!
+	tenantId: ID
+	recordId: ID
 }
 
 type ApiEndpoint {
@@ -318,19 +317,22 @@ input CreateAccessTokenInput {
 	name: String!
 	description: String
 	expiresAt: String
-	permissions: [AccessTokenPermissionInput!]!
+	"""
+	What a scoped token allows: `Model:action` on the app's records.
+	"""
+	scopes: [AccessTokenScopeInput!]! = []
 	"""
 	Mint the token for another subject (delegated). Omitted or equal to the
 	caller = self-service. A different subject requires an unscoped caller with
-	`manage` on the target; the ceiling is still capped by the *target's* live
-	authority at evaluation time.
+	credential management over the target; the token still allows only what
+	the target may do.
 	"""
 	subjectId: ID
 	"""
-	Whether the token is capped by a permission ceiling. Defaults to `true`.
-	`false` mints an *unscoped* token that carries the owner's full live grants
-	(no ceiling) and must be sent with an empty `permissions` list. Minting an
-	unscoped token requires credential-management authority over the owner.
+	Whether the token allows only its `scopes`. Defaults to `true`. `false`
+	mints an *unscoped* token that acts with the owner's full authority and
+	must be sent with no scopes. Minting an unscoped token requires
+	credential-management authority over the owner.
 	"""
 	scoped: Boolean
 }
@@ -659,7 +661,7 @@ type MutationRoot {
 	changeOwnPassword(currentPassword: String!, newPassword: String!): Boolean!
 	createPassword(entityId: ID!, password: String!): Boolean!
 	createAccessToken(input: CreateAccessTokenInput!): AccessTokenResponse!
-	replaceAccessTokenPermissions(credentialId: ID!, permissions: [AccessTokenPermissionInput!]!): Boolean!
+	replaceAccessTokenScopes(credentialId: ID!, scopes: [AccessTokenScopeInput!]!): Boolean!
 	revokeAccessToken(credentialId: ID!): Boolean!
 	createSharedKey(entityId: ID!, input: CreateSharedKeyInput!): SharedKeyResponse!
 	revealSharedKey(entityId: ID!, credentialId: ID!): SharedKeyResponse!

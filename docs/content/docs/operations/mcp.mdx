@@ -19,12 +19,12 @@ token can do through GraphQL and nothing more.
 ## 1. Mint a token for the agent
 
 MCP requests authenticate with `Authorization: Bearer <token>`. Cookies are
-refused. Give the agent a **scoped access token** whose ceiling allows only the
-actions it needs, not your session JWT or an unscoped API key: the agent's
-effective access is the owner's live authority intersected with the ceiling
-(see [Scoped access tokens](/reference/access-tokens)).
+refused. Give the agent a **scoped access token** whose scopes allow only what
+it needs, not your session JWT or an unscoped API key: the agent's effective
+access is what the app allows the owner, narrowed to the token's scopes (see
+[Scoped access tokens](/reference/access-tokens)).
 
-A read-only token for one tenant:
+A token that reads the people and devices of one tenant:
 
 ```bash
 curl -s http://localhost:8080/graphql \
@@ -35,8 +35,9 @@ curl -s http://localhost:8080/graphql \
     "variables": { "input": {
       "name": "claude-agent",
       "description": "MCP agent, read only",
-      "permissions": [
-        { "actions": ["read", "authz.check"], "scopeMode": "tenant", "tenantId": "<tenant-id>" }
+      "scopes": [
+        { "model": "Human", "action": "read", "tenantId": "<tenant-id>" },
+        { "model": "Device", "action": "read", "tenantId": "<tenant-id>" }
       ]
     } }
   }' | jq -r .data.createAccessToken.token
@@ -45,15 +46,16 @@ curl -s http://localhost:8080/graphql \
 The token (`atom_<id>_<secret>`) is shown once. Store it in a secret manager or
 an environment variable such as `ATOM_TOKEN`, not in a committed file.
 
-Add actions to the ceiling only for the tools you want the agent to use:
+Scopes narrow `read`, `create`, `update` and `delete` on the app's models; a
+scoped token never holds any other action. What each tool needs:
 
-| Tools | Action the owner and the ceiling must allow |
+| Tools | What the owner (and, for records, the token's scopes) must allow |
 | --- | --- |
-| `list_*`, `get_*` | `read` on the objects |
+| `list_*`, `get_*` | `read` on the records |
 | `authz_check`, `authz_bulk_check`, `authorized_object_ids` | Nothing for the caller itself; on behalf of another, `check_access` on the tenant (or the platform) |
 | `authz_explain` | `manage_platform` on the platform |
-| `list_audit_logs` | `read` or `manage` at platform scope, or `read` on `audit_log` in the tenant |
-| `expiring_credentials` | `manage` at **platform** scope |
+| `list_audit_logs` | `read_platform` on the platform, or `update` on the tenant (its admins) |
+| `expiring_credentials` | `manage_platform` on the platform |
 
 With a tenant-scoped token, `authorized_object_ids` and `list_audit_logs` must
 be given `tenantId`; without
@@ -176,7 +178,7 @@ curl -s https://atom.example.com/mcp \
 
 A 401 means the token is missing, malformed, revoked, or expired. A tool result
 with `"isError": true` carries the GraphQL error, most often a denial because
-the token's ceiling or the owner's grants do not cover that tool.
+the token's scopes or the app's rules for the owner do not cover that tool.
 
 ## Tools
 
@@ -216,12 +218,12 @@ the agent's token.
 ## Security
 
 - **Authorization is the GraphQL authorization.** Tools add no permissions and
-  skip no checks: control-plane gates, PDP decisions, the token ceiling, and
-  audit and domain events all behave as for the same GraphQL call.
+  skip no checks: the app's decisions, the token's scopes, and audit and
+  domain events all behave as for the same GraphQL call.
 - **Arguments are validated before execution.** Every call must match its
   advertised input schema, including required fields, types, formats, and
   bounds. Unknown arguments such as `dryRun` are rejected; no mutation runs.
-- **Use least privilege.** Prefer a read-only ceiling. Grant write actions only
+- **Use least privilege.** Prefer read-only scopes. Grant write actions only
   to tokens for agents you expect to change access, and give those tokens an
   expiry.
 - **Browser protection.** Cookie auth is refused, and a request with an

@@ -6,8 +6,8 @@
 //! refused here rather than letting a browser drive tool calls.
 //!
 //! Each tool is a fixed GraphQL document executed against the live schema with
-//! the caller's `AuthContext`, so control-plane gates, PDP decisions, the
-//! access-token ceiling, and the audit/event paths are the resolvers' own. This
+//! the caller's `AuthContext`, so the app's decisions, the access token's
+//! scopes, and the audit/event paths are the resolvers' own. This
 //! module adds no authorization of its own — do not add a tool that bypasses
 //! the schema without bringing those along.
 

@@ -1,21 +1,18 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use uuid::Uuid;
 
 use super::enums::CredentialStatus;
 
-/// One allow-list entry of an access token's permission ceiling. Mirrors a
-/// permission block's scope shape; v1 supports the directly-matchable scope modes.
-#[derive(Debug, Clone, Deserialize)]
-pub struct AccessTokenPermission {
-    pub actions: Vec<String>,
-    pub scope_mode: String,
+/// What a scoped access token allows: one action (`read`, `create`,
+/// `update` or `delete`) on the records of one of the app's models, in any
+/// tenant or only `tenant_id`, on every record or only `record_id`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AccessTokenScope {
+    pub model: String,
+    pub action: String,
     pub tenant_id: Option<Uuid>,
-    pub object_kind: Option<String>,
-    pub object_type: Option<String>,
-    pub object_id: Option<Uuid>,
-    pub conditions: Option<Value>,
+    pub record_id: Option<Uuid>,
 }
 
 /// Response after creating an access token — token shown once, never again.
@@ -35,10 +32,10 @@ pub struct AccessTokenSummary {
     pub description: Option<String>,
     pub identifier: Option<String>,
     pub status: CredentialStatus,
-    /// True when the token is capped by a permission ceiling (self-service tokens);
-    /// false for provisioned, full-authority API keys.
+    /// True when the token allows only its scopes (self-service tokens); false
+    /// for provisioned, full-authority API keys.
     pub scoped: bool,
-    pub permissions: Vec<AccessTokenPermissionSummary>,
+    pub scopes: Vec<AccessTokenScope>,
     pub expires_at: Option<DateTime<Utc>>,
     /// Last successful authentication with this token, stamped at a five-minute
     /// granularity. `None` = never used.
@@ -50,24 +47,12 @@ pub struct AccessTokenSummary {
     pub managed_by: Option<String>,
 }
 
-/// A ceiling entry rendered for display in the token list.
-#[derive(Debug, Serialize)]
-pub struct AccessTokenPermissionSummary {
-    pub actions: Vec<String>,
-    pub scope_mode: String,
-    pub tenant_id: Option<Uuid>,
-    pub object_kind: Option<String>,
-    pub object_type: Option<String>,
-    pub object_id: Option<Uuid>,
-    pub conditions: Value,
-}
-
 #[derive(Debug, Deserialize)]
 pub struct CreateAccessToken {
     pub name: String,
     pub description: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
-    pub permissions: Vec<AccessTokenPermission>,
+    pub scopes: Vec<AccessTokenScope>,
 }
 
 #[derive(Debug, Serialize)]

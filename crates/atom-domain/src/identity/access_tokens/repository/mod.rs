@@ -1,15 +1,18 @@
-//! Access-token storage operations. Secret generation, ceiling validation and ownership guards stay shared.
+//! Access-token storage operations. Secret generation, scope validation and ownership guards stay shared.
 mod postgres;
 mod sqlite;
 use super::ListAccessTokens;
 use crate::{
     db::{Database, DbTransaction},
     error::AppError,
-    models::token::{AccessTokenPermission, AccessTokenSummary},
+    models::token::{AccessTokenScope, AccessTokenSummary},
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
+
+/// One stored scope: its token, model, action, tenant and record.
+type ScopeRow = (Uuid, String, String, Option<Uuid>, Option<Uuid>);
 
 pub(super) struct NewToken {
     pub id: Uuid,
@@ -45,39 +48,24 @@ pub(super) async fn lock_active_token(
     }
 }
 
-pub(super) async fn clear_ceiling(
+pub(super) async fn clear_scopes(
     tx: &mut DbTransaction<'_>,
     cred_id: Uuid,
 ) -> Result<(), AppError> {
     match tx {
-        DbTransaction::Postgres(conn) => postgres::clear_ceiling(conn, cred_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::clear_ceiling(conn, cred_id).await,
+        DbTransaction::Postgres(conn) => postgres::clear_scopes(conn, cred_id).await,
+        DbTransaction::Sqlite(conn) => sqlite::clear_scopes(conn, cred_id).await,
     }
 }
 
-pub(super) async fn action_ids(
-    tx: &mut DbTransaction<'_>,
-    names: &[String],
-) -> Result<std::collections::HashMap<String, Uuid>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::action_ids(conn, names).await,
-        DbTransaction::Sqlite(conn) => sqlite::action_ids(conn, names).await,
-    }
-}
-
-pub(super) async fn insert_ceiling(
+pub(super) async fn insert_scope(
     tx: &mut DbTransaction<'_>,
     cred_id: Uuid,
-    permission: &AccessTokenPermission,
-    action_ids: &[Uuid],
+    scope: &AccessTokenScope,
 ) -> Result<(), AppError> {
     match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::insert_ceiling(conn, cred_id, permission, action_ids).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::insert_ceiling(conn, cred_id, permission, action_ids).await
-        }
+        DbTransaction::Postgres(conn) => postgres::insert_scope(conn, cred_id, scope).await,
+        DbTransaction::Sqlite(conn) => sqlite::insert_scope(conn, cred_id, scope).await,
     }
 }
 

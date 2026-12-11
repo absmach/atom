@@ -232,45 +232,19 @@ pub(crate) async fn caller(
     .await
 }
 
-/// A limit's scope mode, tenant, kind, type, object and action name.
-pub(crate) type LimitRow = (
-    String,
-    Option<uuid::Uuid>,
-    Option<String>,
-    Option<String>,
-    Option<uuid::Uuid>,
-    String,
-);
-
-/// The limits of a scoped token's ceiling, one row per action. A token whose
-/// limits are gone has none, and is allowed nothing.
-async fn limits(
+/// A scoped token's scopes. A token whose scopes are gone has none, and is
+/// allowed nothing.
+async fn scopes(
     pool: &PgPool,
     token: uuid::Uuid,
-) -> Result<Vec<crate::scopes::Limit>, crate::ListError> {
-    let rows: Vec<LimitRow> = sqlx::query_as(
-        r#"SELECT l.scope_mode, l.tenant_id, l.object_kind, l.object_type, l.object_id, a.name
-           FROM credential_permission_limits l
-           JOIN credential_permission_limit_actions la ON la.limit_id = l.id
-           JOIN actions a ON a.id = la.action_id
-           WHERE l.credential_id = $1"#,
+) -> Result<Vec<crate::scopes::ScopeRow>, crate::ListError> {
+    let rows: Vec<crate::scopes::Row> = sqlx::query_as(
+        "SELECT model, action, tenant_id, record_id FROM access_token_scopes WHERE credential_id = $1",
     )
     .bind(token)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(mode, tenant, kind, object_type, object, action)| crate::scopes::Limit {
-                mode,
-                tenant,
-                kind,
-                object_type,
-                object,
-                action,
-            },
-        )
-        .collect())
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 /// The caller's access context in `tenant`: kind, membership, roles, now.
@@ -285,27 +259,26 @@ pub(crate) async fn context(
     let row = self::caller(pool, who.caller, tenant, &named)
         .await?
         .ok_or(crate::ListError::UnknownCaller)?;
-    let limits = match who.token {
-        Some(token) => Some(limits(pool, token).await?),
+    let scopes = match who.token {
+        Some(token) => Some(scopes(pool, token).await?),
         None => None,
     };
-    Ok(access_context(schema, who, tenant, row, limits))
+    Ok(access_context(who, tenant, row, scopes))
 }
 
 /// The caller's access context from what the database said: their kind,
-/// membership, roles and platform roles, and their token's limits if scoped.
+/// membership, roles and platform roles, and their token's scopes if scoped.
 pub(crate) fn access_context(
-    schema: &proton_core::schema::Schema,
     who: crate::Who,
     tenant: Option<uuid::Uuid>,
     (kind, member, roles, platform_roles): (String, bool, Vec<String>, Vec<String>),
-    limits: Option<Vec<crate::scopes::Limit>>,
+    scopes: Option<Vec<crate::scopes::ScopeRow>>,
 ) -> proton_core::contract::AccessContext {
     let caller = who.caller;
-    let (scopes, scoped_records) = match limits {
-        Some(limits) => (
-            Some(crate::scopes::scopes(schema, &limits, tenant)),
-            crate::scopes::records(&limits),
+    let (scopes, scoped_records) = match scopes {
+        Some(rows) => (
+            Some(crate::scopes::scopes(&rows, tenant)),
+            crate::scopes::records(&rows, tenant),
         ),
         None => (None, Vec::new()),
     };

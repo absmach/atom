@@ -13,9 +13,9 @@ use crate::{
 use super::{
     auth::{gql_error, require_auth, require_credential_management},
     types::{
-        parse_id, parse_optional_timestamp, AccessToken, AccessTokenList,
-        AccessTokenPermissionInput, AccessTokenResponse, CreateAccessTokenInput,
-        CreateSharedKeyInput, Credential, CredentialList, SharedKeyResponse,
+        parse_id, parse_optional_timestamp, AccessToken, AccessTokenList, AccessTokenResponse,
+        AccessTokenScopeInput, CreateAccessTokenInput, CreateSharedKeyInput, Credential,
+        CredentialList, SharedKeyResponse,
     },
 };
 
@@ -217,10 +217,10 @@ impl CredentialMutation {
             crate::graphql::auth::deny_scoped_token(&auth)?;
             auth.tenant_id
         };
-        let permissions = input
-            .permissions
+        let scopes = input
+            .scopes
             .into_iter()
-            .map(permission_input_into_model)
+            .map(scope_input_into_model)
             .collect::<Result<Vec<_>>>()?;
         let mut tx = state.begin().await.map_err(|e| gql_error(db_err(e)))?;
         let response = service::create_access_token_in_tx(
@@ -231,7 +231,7 @@ impl CredentialMutation {
                 name: input.name,
                 description: input.description,
                 expires_at: parse_optional_timestamp(input.expires_at, "expiresAt")?,
-                permissions,
+                scopes,
             },
             scoped,
         )
@@ -263,22 +263,22 @@ impl CredentialMutation {
         Ok(response.into())
     }
 
-    async fn replace_access_token_permissions(
+    async fn replace_access_token_scopes(
         &self,
         ctx: &Context<'_>,
         credential_id: ID,
-        permissions: Vec<AccessTokenPermissionInput>,
+        scopes: Vec<AccessTokenScopeInput>,
     ) -> Result<bool> {
         let auth = require_auth(ctx)?;
-        // A scoped token cannot widen its own (or any) ceiling.
+        // A scoped token cannot widen its own (or any) scopes.
         crate::graphql::auth::deny_scoped_token(&auth)?;
         let state = ctx.data::<AppState>()?;
         let credential_id = parse_id(credential_id, "credentialId")?;
         let (owner_id, delegated, audit_tenant_id) =
             resolve_token_lifecycle_target(state, &auth, credential_id).await?;
-        let permissions = permissions
+        let scopes = scopes
             .into_iter()
-            .map(permission_input_into_model)
+            .map(scope_input_into_model)
             .collect::<Result<Vec<_>>>()?;
         crate::cache::invalidate::guarded_mutation(
             state.cache.as_deref(),
@@ -286,11 +286,11 @@ impl CredentialMutation {
             std::slice::from_ref(&crate::cache::keys::cred_ceiling(credential_id)),
             || async {
                 let mut tx = state.begin().await.map_err(db_err)?;
-                service::replace_access_token_permissions_in_tx(
+                service::replace_access_token_scopes_in_tx(
                     &mut tx,
                     owner_id,
                     credential_id,
-                    permissions,
+                    scopes,
                 )
                 .await?;
                 audit::commit_with_audit(
@@ -545,24 +545,17 @@ async fn credential_tenant_id(
         .map_err(gql_error)
 }
 
-fn permission_input_into_model(
-    input: AccessTokenPermissionInput,
-) -> Result<token_model::AccessTokenPermission> {
-    let tenant_id = input
-        .tenant_id
-        .map(|id| parse_id(id, "tenantId"))
-        .transpose()?;
-    let object_id = input
-        .object_id
-        .map(|id| parse_id(id, "objectId"))
-        .transpose()?;
-    Ok(token_model::AccessTokenPermission {
-        actions: input.actions,
-        scope_mode: input.scope_mode,
-        tenant_id,
-        object_kind: input.object_kind,
-        object_type: input.object_type,
-        object_id,
-        conditions: input.conditions,
+fn scope_input_into_model(input: AccessTokenScopeInput) -> Result<token_model::AccessTokenScope> {
+    Ok(token_model::AccessTokenScope {
+        model: input.model,
+        action: input.action,
+        tenant_id: input
+            .tenant_id
+            .map(|id| parse_id(id, "tenantId"))
+            .transpose()?,
+        record_id: input
+            .record_id
+            .map(|id| parse_id(id, "recordId"))
+            .transpose()?,
     })
 }

@@ -1,7 +1,7 @@
-//! Access-token lifecycle: minting (scoped and unscoped), ceiling replacement,
+//! Access-token lifecycle: minting (scoped and unscoped), scope replacement,
 //! owner listing, and revocation. Verification lives in `crate::auth`
-//! (`auth_from_api_key`); ceiling evaluation lives in the PDP and the
-//! ceiling-aware listing readers.
+//! (`auth_from_api_key`); Proton applies a scoped token's scopes inside every
+//! plan (`atom_app::Who::token`).
 
 mod repository;
 
@@ -19,19 +19,16 @@ use crate::{
     error::{db_err, AppError},
     models::{
         enums::CredentialStatus,
-        token::{
-            AccessTokenPermission, AccessTokenResponse, AccessTokenSummary, CreateAccessToken,
-        },
+        token::{AccessTokenResponse, AccessTokenScope, AccessTokenSummary, CreateAccessToken},
     },
 };
 
 use super::service::hash_secret;
 
-/// Ceiling entries are loaded in full on every authenticated request and matched
-/// linearly per authorization check, so an unbounded ceiling is a per-request
-/// cost. Least-privilege tokens should be narrow anyway; this cap keeps the
-/// worst case flat.
-pub const MAX_ACCESS_TOKEN_PERMISSIONS: usize = 100;
+/// A token's scopes are loaded on every decision it is used for, so an
+/// unbounded list is a per-request cost. Least-privilege tokens should be
+/// narrow anyway; this cap keeps the worst case flat.
+pub const MAX_ACCESS_TOKEN_SCOPES: usize = 100;
 
 pub async fn create_access_token(
     pool: &Database,
@@ -60,24 +57,18 @@ pub async fn create_access_token_in_tx(
     if name.is_empty() {
         return Err(AppError::bad_request("access token name is required"));
     }
-    if req.permissions.len() > MAX_ACCESS_TOKEN_PERMISSIONS {
-        return Err(AppError::bad_request(format!(
-            "access token supports at most {MAX_ACCESS_TOKEN_PERMISSIONS} permissions"
-        )));
-    }
-    // A scoped token needs a non-empty ceiling (an empty ceiling is closed and
-    // permits nothing). An unscoped token carries the owner's full live grants and
-    // must not carry a ceiling, so its permission list must be empty.
-    if scoped && req.permissions.is_empty() {
+    // A scoped token needs at least one scope (with none it allows nothing).
+    // An unscoped token acts with the owner's full authority and carries none.
+    if !scoped && !req.scopes.is_empty() {
         return Err(AppError::bad_request(
-            "access token requires at least one permission",
+            "unscoped access token must not carry scopes",
         ));
     }
-    if !scoped && !req.permissions.is_empty() {
-        return Err(AppError::bad_request(
-            "unscoped access token must not carry permissions",
-        ));
-    }
+    let scopes = if scoped {
+        valid_scopes(req.scopes)?
+    } else {
+        Vec::new()
+    };
     if let Some(expires_at) = req.expires_at {
         if expires_at <= Utc::now() {
             return Err(AppError::bad_request(
@@ -114,8 +105,8 @@ pub async fn create_access_token_in_tx(
             "active entity {entity_id} not found"
         )));
     }
-    // A scoped token's authority is capped by its ceiling; an unscoped token
-    // (`scoped = false`) authenticates with the owner's full live grants.
+    // A scoped token allows only its scopes; an unscoped token
+    // (`scoped = false`) acts with the owner's full authority.
     repository::insert_token(
         tx,
         repository::NewToken {
@@ -131,9 +122,8 @@ pub async fn create_access_token_in_tx(
     )
     .await?;
 
-    let action_ids = resolve_ceiling_action_ids(tx, &req.permissions).await?;
-    for permission in &req.permissions {
-        write_ceiling_limit(tx, cred_id, permission, &action_ids).await?;
+    for scope in &scopes {
+        repository::insert_scope(tx, cred_id, scope).await?;
     }
 
     Ok(AccessTokenResponse {
@@ -145,42 +135,33 @@ pub async fn create_access_token_in_tx(
     })
 }
 
-/// Replace a scoped access token's permission ceiling. `entity_id` must be the
-/// token's owner (the row filter enforces it); the GraphQL layer authorizes the
+/// Replace a scoped access token's scopes. `entity_id` must be the token's
+/// owner (the row filter enforces it); the GraphQL layer authorizes the
 /// caller — owner self-service or a delegated admin via the
 /// credential-management gate — before resolving the owner id passed here.
-pub async fn replace_access_token_permissions(
+pub async fn replace_access_token_scopes(
     pool: &Database,
     entity_id: Uuid,
     cred_id: Uuid,
-    permissions: Vec<AccessTokenPermission>,
+    scopes: Vec<AccessTokenScope>,
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
-    replace_access_token_permissions_in_tx(&mut tx, entity_id, cred_id, permissions).await?;
+    replace_access_token_scopes_in_tx(&mut tx, entity_id, cred_id, scopes).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(())
 }
 
 /// See [`create_access_token_in_tx`] — the caller owns the commit so the
-/// ceiling rewrite and its `credential.update` event land atomically.
-pub async fn replace_access_token_permissions_in_tx(
+/// scope rewrite and its `credential.update` event land atomically.
+pub async fn replace_access_token_scopes_in_tx(
     tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
     cred_id: Uuid,
-    permissions: Vec<AccessTokenPermission>,
+    scopes: Vec<AccessTokenScope>,
 ) -> Result<(), AppError> {
-    if permissions.is_empty() {
-        return Err(AppError::bad_request(
-            "access token requires at least one permission",
-        ));
-    }
-    if permissions.len() > MAX_ACCESS_TOKEN_PERMISSIONS {
-        return Err(AppError::bad_request(format!(
-            "access token supports at most {MAX_ACCESS_TOKEN_PERMISSIONS} permissions"
-        )));
-    }
+    let scopes = valid_scopes(scopes)?;
     // Look the token up once and reject config-managed rows with a 409
-    // conflict — the same shape as the entity/capability guards.
+    // conflict — the same shape as the entity guards.
     let row = repository::lock_active_token(tx, entity_id, cred_id).await?;
     match row {
         None => return Err(AppError::not_found("access token not found")),
@@ -191,92 +172,49 @@ pub async fn replace_access_token_permissions_in_tx(
         }
         Some((false, _)) => {
             return Err(AppError::bad_request(
-                "cannot set permissions on an unscoped access token",
+                "cannot set scopes on an unscoped access token",
             ))
         }
         Some((true, _)) => {}
     }
-
-    repository::clear_ceiling(tx, cred_id).await?;
-    let action_ids = resolve_ceiling_action_ids(tx, &permissions).await?;
-    for permission in &permissions {
-        write_ceiling_limit(tx, cred_id, permission, &action_ids).await?;
+    repository::clear_scopes(tx, cred_id).await?;
+    for scope in &scopes {
+        repository::insert_scope(tx, cred_id, scope).await?;
     }
     Ok(())
 }
 
-/// Resolve every action name used by a permission list in one query, for
-/// `write_ceiling_limit`. Unknown names are a bad request. Resolved inside the
-/// open tx so the ids stay consistent with the FK inserts that follow.
-async fn resolve_ceiling_action_ids(
-    tx: &mut DbTransaction<'_>,
-    permissions: &[AccessTokenPermission],
-) -> Result<std::collections::HashMap<String, Uuid>, AppError> {
-    let names: Vec<String> = permissions
-        .iter()
-        .flat_map(|permission| permission.actions.iter().cloned())
-        .collect::<std::collections::HashSet<_>>()
-        .into_iter()
-        .collect();
-    let action_ids = repository::action_ids(tx, &names).await?;
-    if let Some(unknown) = names.iter().find(|name| !action_ids.contains_key(*name)) {
-        return Err(AppError::bad_request(format!("unknown action: {unknown}")));
-    }
-    Ok(action_ids)
-}
-
-/// Insert one ceiling allow-list entry and its actions inside an open tx. Invalid
-/// scope/field combinations are rejected by the table CHECK; `action_ids` comes
-/// from `resolve_ceiling_action_ids` and covers every name in the permission.
-async fn write_ceiling_limit(
-    tx: &mut DbTransaction<'_>,
-    cred_id: Uuid,
-    permission: &AccessTokenPermission,
-    action_ids: &std::collections::HashMap<String, Uuid>,
-) -> Result<(), AppError> {
-    if permission.actions.is_empty() {
+/// A scoped token's scopes, checked and without repeats: at least one, at
+/// most [`MAX_ACCESS_TOKEN_SCOPES`], each naming one of the app's models and
+/// one of `read`, `create`, `update` and `delete` on it (what Proton narrows;
+/// any other action a scoped token never has).
+fn valid_scopes(scopes: Vec<AccessTokenScope>) -> Result<Vec<AccessTokenScope>, AppError> {
+    if scopes.is_empty() {
         return Err(AppError::bad_request(
-            "each permission requires at least one action",
+            "access token requires at least one scope",
         ));
     }
-    // `object_type` must be the full namespaced value (`entity:device`), matching
-    // permission_block_scopes. A bare sub-kind (`device`) or a mismatched prefix
-    // silently matches nothing at eval, so reject it up front.
-    if permission.scope_mode == "object_type" {
-        let kind = permission.object_kind.as_deref().unwrap_or_default();
-        let valid = permission.object_type.as_deref().is_some_and(|ty| {
-            ty.strip_prefix(kind)
-                .and_then(|rest| rest.strip_prefix(':'))
-                .is_some_and(|sub| !sub.is_empty())
-        });
-        if !valid {
-            return Err(AppError::bad_request(
-                "object_type must be the full namespaced value matching object_kind, e.g. 'entity:device'",
-            ));
+    if scopes.len() > MAX_ACCESS_TOKEN_SCOPES {
+        return Err(AppError::bad_request(format!(
+            "access token supports at most {MAX_ACCESS_TOKEN_SCOPES} scopes"
+        )));
+    }
+    for scope in &scopes {
+        if !matches!(
+            scope.action.as_str(),
+            "read" | "create" | "update" | "delete"
+        ) {
+            return Err(AppError::bad_request(format!(
+                "a scope's action is read, create, update or delete, not {}",
+                scope.action
+            )));
         }
+        crate::authz::proton::known(&scope.model, &scope.action)?;
     }
-    // `platform` and `object` modes take no tenant restriction (the object mode
-    // pins one UUID already); a stray tenant_id would silently narrow the entry.
-    if matches!(permission.scope_mode.as_str(), "platform" | "object")
-        && permission.tenant_id.is_some()
-    {
-        return Err(AppError::bad_request(
-            "tenant_id is not supported for platform or object scope modes",
-        ));
-    }
-    let ids = permission
-        .actions
-        .iter()
-        .map(|action| {
-            action_ids
-                .get(action)
-                .copied()
-                .ok_or_else(|| AppError::bad_request(format!("unknown action: {action}")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    repository::insert_ceiling(tx, cred_id, permission, &ids).await?;
-
-    Ok(())
+    let mut scopes = scopes;
+    scopes.sort();
+    scopes.dedup();
+    Ok(scopes)
 }
 
 /// Filters and paging for the token listing. `status = None` lists all tokens.

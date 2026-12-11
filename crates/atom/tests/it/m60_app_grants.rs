@@ -8,7 +8,7 @@ use atom::{
     db::Database,
     identity::service::create_access_token,
     keys,
-    models::token::{AccessTokenPermission, CreateAccessToken},
+    models::token::{AccessTokenScope, CreateAccessToken},
     routes::create_router,
     state::AppState,
 };
@@ -561,10 +561,10 @@ async fn admins_grant_access_at_runtime() {
     assert_eq!(rest["items"].as_array().unwrap(), &all[1..]);
     assert!(rest["next"].is_null());
 
-    // A scoped token does only what its ceiling names: Ada's token that reads
+    // A scoped token does only what its scopes name: Ada's token that reads
     // devices lists what she does, and changes nothing; a token for another
     // tenant reads nothing of Acme's.
-    let token = |permissions: Vec<AccessTokenPermission>| {
+    let token = |scopes: Vec<AccessTokenScope>| {
         let db = db.clone();
         async move {
             create_access_token(
@@ -575,7 +575,7 @@ async fn admins_grant_access_at_runtime() {
                     name: format!("m60-scoped-{}", Uuid::new_v4()),
                     description: None,
                     expires_at: None,
-                    permissions,
+                    scopes,
                 },
                 true,
             )
@@ -584,26 +584,13 @@ async fn admins_grant_access_at_runtime() {
             .token
         }
     };
-    let limit =
-        |mode: &str, tenant: Option<Uuid>, ty: Option<&str>, id: Option<Uuid>, actions: &[&str]| {
-            AccessTokenPermission {
-                actions: actions.iter().map(|a| a.to_string()).collect(),
-                scope_mode: mode.into(),
-                tenant_id: tenant,
-                object_kind: ty.map(|_| "app".to_string()),
-                object_type: ty.map(String::from),
-                object_id: id,
-                conditions: None,
-            }
-        };
-    let reads = token(vec![limit(
-        "object_type",
-        None,
-        Some("app:Device"),
-        None,
-        &["read"],
-    )])
-    .await;
+    let scope = |action: &str, tenant: Option<Uuid>, record: Option<Uuid>| AccessTokenScope {
+        model: "Device".into(),
+        action: action.into(),
+        tenant_id: tenant,
+        record_id: record,
+    };
+    let reads = token(vec![scope("read", None, None)]).await;
     assert_eq!(w.devices(&reads, acme).await, w.devices(&ada_t, acme).await);
     assert!(may(reads.clone(), "read").await && !may(reads.clone(), "update").await);
     assert_eq!(
@@ -617,17 +604,14 @@ async fn admins_grant_access_at_runtime() {
         StatusCode::FORBIDDEN,
         "managing access takes update"
     );
-    let elsewhere = token(vec![limit(
-        "tenant",
-        Some(other),
-        None,
-        None,
-        &["read", "write"],
-    )])
+    let elsewhere = token(vec![
+        scope("read", Some(other), None),
+        scope("update", Some(other), None),
+    ])
     .await;
     assert!(w.devices(&elsewhere, acme).await.is_empty());
     // A token for one device reads that device, and only reads it.
-    let one = token(vec![limit("object", None, None, Some(d1), &["read"])]).await;
+    let one = token(vec![scope("read", None, Some(d1))]).await;
     assert_eq!(w.devices(&one, acme).await.len(), 1);
     assert!(may(one.clone(), "read").await && !may(one.clone(), "update").await);
     let (status, body) = w
@@ -653,13 +637,10 @@ async fn admins_grant_access_at_runtime() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let all = w.devices(&ada_t, acme).await.len() as i64;
     assert_eq!(body["total"].as_i64(), Some(all));
-    let writes = token(vec![limit(
-        "tenant",
-        Some(acme),
-        None,
-        None,
-        &["read", "write"],
-    )])
+    let writes = token(vec![
+        scope("read", Some(acme), None),
+        scope("update", Some(acme), None),
+    ])
     .await;
     assert_eq!(
         w.send(
@@ -752,7 +733,7 @@ async fn platform_admins_reach_every_tenant_where_rules_name_them() {
             name: format!("m60-platform-{}", Uuid::new_v4()),
             description: None,
             expires_at: None,
-            permissions: vec![],
+            scopes: vec![],
         },
         false,
     )
@@ -834,7 +815,7 @@ async fn an_agent_is_a_caller_of_its_own() {
                     name: format!("m60-agent-{}", Uuid::new_v4()),
                     description: None,
                     expires_at: None,
-                    permissions: vec![],
+                    scopes: vec![],
                 },
                 false,
             )

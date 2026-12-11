@@ -182,34 +182,19 @@ async fn caller(
         .map(|(kind, member, roles, platform)| (kind, member, strings(&roles), strings(&platform))))
 }
 
-/// The limits of a scoped token's ceiling, one row per action.
-async fn limits(
+/// A scoped token's scopes. A token whose scopes are gone has none, and is
+/// allowed nothing.
+async fn scopes(
     pool: &SqlitePool,
     token: uuid::Uuid,
-) -> Result<Vec<crate::scopes::Limit>, sqlx::Error> {
-    let rows: Vec<crate::postgres::LimitRow> = sqlx::query_as(
-        r#"SELECT l.scope_mode, l.tenant_id, l.object_kind, l.object_type, l.object_id, a.name
-           FROM credential_permission_limits l
-           JOIN credential_permission_limit_actions la ON la.limit_id = l.id
-           JOIN actions a ON a.id = la.action_id
-           WHERE l.credential_id = ?1"#,
+) -> Result<Vec<crate::scopes::ScopeRow>, sqlx::Error> {
+    let rows: Vec<crate::scopes::Row> = sqlx::query_as(
+        "SELECT model, action, tenant_id, record_id FROM access_token_scopes WHERE credential_id = ?1",
     )
     .bind(token)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(mode, tenant, kind, object_type, object, action)| crate::scopes::Limit {
-                mode,
-                tenant,
-                kind,
-                object_type,
-                object,
-                action,
-            },
-        )
-        .collect())
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 /// The caller's access context in `tenant`, as on PostgreSQL.
@@ -223,13 +208,11 @@ pub(crate) async fn context(
     let row = caller(pool, who.caller, tenant, &named)
         .await?
         .ok_or(crate::ListError::UnknownCaller)?;
-    let limits = match who.token {
-        Some(token) => Some(limits(pool, token).await?),
+    let scopes = match who.token {
+        Some(token) => Some(scopes(pool, token).await?),
         None => None,
     };
-    Ok(crate::postgres::access_context(
-        schema, who, tenant, row, limits,
-    ))
+    Ok(crate::postgres::access_context(who, tenant, row, scopes))
 }
 
 /// A plan's SQL with its values bound by their types: ids as SQLite keeps

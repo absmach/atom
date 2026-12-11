@@ -41,8 +41,8 @@ use crate::{
 // callers keep the one `service::` entry point for identity operations.
 pub use super::access_tokens::{
     access_token_owner, create_access_token, create_access_token_in_tx, list_access_tokens,
-    replace_access_token_permissions, replace_access_token_permissions_in_tx, revoke_access_token,
-    revoke_access_token_in_tx, ListAccessTokens, MAX_ACCESS_TOKEN_PERMISSIONS,
+    replace_access_token_scopes, replace_access_token_scopes_in_tx, revoke_access_token,
+    revoke_access_token_in_tx, ListAccessTokens, MAX_ACCESS_TOKEN_SCOPES,
 };
 
 pub fn hash_secret(secret: &[u8]) -> Result<String, AppError> {

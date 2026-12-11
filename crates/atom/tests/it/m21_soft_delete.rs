@@ -19,7 +19,7 @@ use atom::{
         role::{ListRoles, UpdateRole},
         session::{PasswordResetConfirmRequest, PasswordResetRequest},
         tenant::{CreateTenantInvitation, ListTenants},
-        token::{AccessTokenPermission, CreateAccessToken},
+        token::{AccessTokenScope, CreateAccessToken},
     },
 };
 use uuid::Uuid;
@@ -129,14 +129,11 @@ async fn soft_delete_entity_hides_it_and_revokes_access() {
                 name: "replacement".into(),
                 description: None,
                 expires_at: None,
-                permissions: vec![AccessTokenPermission {
-                    actions: vec!["read".into()],
-                    scope_mode: "platform".into(),
+                scopes: vec![AccessTokenScope {
+                    model: "Device".into(),
+                    action: "read".into(),
                     tenant_id: None,
-                    object_kind: None,
-                    object_type: None,
-                    object_id: None,
-                    conditions: None,
+                    record_id: None,
                 }],
             },
             true,

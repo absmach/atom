@@ -938,36 +938,26 @@ impl SharedKeyResponse {
     }
 }
 
-pub struct AccessTokenPermission(pub token_model::AccessTokenPermissionSummary);
+/// One action on the records of one of the app's models that a scoped
+/// access token allows: in every tenant or one, on every record or one.
+pub struct AccessTokenScope(pub token_model::AccessTokenScope);
 
 #[Object]
-impl AccessTokenPermission {
-    async fn actions(&self) -> &[String] {
-        &self.0.actions
+impl AccessTokenScope {
+    async fn model(&self) -> &str {
+        &self.0.model
     }
 
-    async fn scope_mode(&self) -> &str {
-        &self.0.scope_mode
+    async fn action(&self) -> &str {
+        &self.0.action
     }
 
     async fn tenant_id(&self) -> Option<ID> {
         self.0.tenant_id.map(id)
     }
 
-    async fn object_kind(&self) -> Option<&str> {
-        self.0.object_kind.as_deref()
-    }
-
-    async fn object_type(&self) -> Option<&str> {
-        self.0.object_type.as_deref()
-    }
-
-    async fn object_id(&self) -> Option<ID> {
-        self.0.object_id.map(id)
-    }
-
-    async fn conditions(&self) -> &serde_json::Value {
-        &self.0.conditions
+    async fn record_id(&self) -> Option<ID> {
+        self.0.record_id.map(id)
     }
 }
 
@@ -999,11 +989,12 @@ impl AccessToken {
         self.0.scoped
     }
 
-    async fn permissions(&self) -> Vec<AccessTokenPermission> {
+    async fn scopes(&self) -> Vec<AccessTokenScope> {
         self.0
-            .permissions
+            .scopes
             .iter()
-            .map(|p| AccessTokenPermission(clone_permission_summary(p)))
+            .cloned()
+            .map(AccessTokenScope)
             .collect()
     }
 
@@ -1023,20 +1014,6 @@ impl AccessToken {
     /// The UI uses this to render the row read-only.
     async fn managed_by(&self) -> Option<&str> {
         self.0.managed_by.as_deref()
-    }
-}
-
-fn clone_permission_summary(
-    p: &token_model::AccessTokenPermissionSummary,
-) -> token_model::AccessTokenPermissionSummary {
-    token_model::AccessTokenPermissionSummary {
-        actions: p.actions.clone(),
-        scope_mode: p.scope_mode.clone(),
-        tenant_id: p.tenant_id,
-        object_kind: p.object_kind.clone(),
-        object_type: p.object_type.clone(),
-        object_id: p.object_id,
-        conditions: p.conditions.clone(),
     }
 }
 
@@ -2043,28 +2020,30 @@ pub struct CreateAccessTokenInput {
     pub name: String,
     pub description: Option<String>,
     pub expires_at: Option<String>,
-    pub permissions: Vec<AccessTokenPermissionInput>,
+    /// What a scoped token allows: `Model:action` on the app's records.
+    #[graphql(default)]
+    pub scopes: Vec<AccessTokenScopeInput>,
     /// Mint the token for another subject (delegated). Omitted or equal to the
     /// caller = self-service. A different subject requires an unscoped caller with
-    /// `manage` on the target; the ceiling is still capped by the *target's* live
-    /// authority at evaluation time.
+    /// credential management over the target; the token still allows only what
+    /// the target may do.
     pub subject_id: Option<ID>,
-    /// Whether the token is capped by a permission ceiling. Defaults to `true`.
-    /// `false` mints an *unscoped* token that carries the owner's full live grants
-    /// (no ceiling) and must be sent with an empty `permissions` list. Minting an
-    /// unscoped token requires credential-management authority over the owner.
+    /// Whether the token allows only its `scopes`. Defaults to `true`. `false`
+    /// mints an *unscoped* token that acts with the owner's full authority and
+    /// must be sent with no scopes. Minting an unscoped token requires
+    /// credential-management authority over the owner.
     pub scoped: Option<bool>,
 }
 
+/// One scope of an access token: `action` (`read`, `create`, `update` or
+/// `delete`) on the records of the app's `model`, only in `tenantId` and only
+/// on the record `recordId` when given.
 #[derive(InputObject)]
-pub struct AccessTokenPermissionInput {
-    pub actions: Vec<String>,
-    pub scope_mode: String,
+pub struct AccessTokenScopeInput {
+    pub model: String,
+    pub action: String,
     pub tenant_id: Option<ID>,
-    pub object_kind: Option<String>,
-    pub object_type: Option<String>,
-    pub object_id: Option<ID>,
-    pub conditions: Option<serde_json::Value>,
+    pub record_id: Option<ID>,
 }
 
 #[derive(InputObject)]

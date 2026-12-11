@@ -117,7 +117,7 @@ async fn create_access_token_returns_secret_once_and_credentials_list_contains_i
               createAccessToken(input: {{
                 name: "GraphQL provisioning token"
                 subjectId: "{entity_id}"
-                permissions: [{{ actions: ["read"], scopeMode: "platform" }}]
+                scopes: [{{ model: "Human", action: "read" }}]
               }}) {{
                 credentialId
                 token
@@ -168,7 +168,7 @@ async fn create_access_token_returns_secret_once_and_credentials_list_contains_i
 
 #[tokio::test]
 #[ignore]
-async fn access_tokens_are_self_scoped_with_permission_ceiling() {
+async fn access_tokens_are_self_scoped_with_scopes() {
     let pool = common::pool().await;
     let owner_id = entity(&pool, "human").await;
     let other_id = entity(&pool, "human").await;
@@ -176,17 +176,17 @@ async fn access_tokens_are_self_scoped_with_permission_ceiling() {
     let schema = build_schema(state(pool.clone()));
     let name = format!("graphql-token-{}", Uuid::new_v4());
 
-    // Self-service creation requires a permission ceiling.
+    // Self-service creation requires at least one scope.
     let empty = schema
         .execute(authed_as(
             owner_id,
             format!(
-                r#"mutation {{ createAccessToken(input: {{ name: "{name}-empty", permissions: [] }}) {{ credentialId }} }}"#
+                r#"mutation {{ createAccessToken(input: {{ name: "{name}-empty", scopes: [] }}) {{ credentialId }} }}"#
             ),
         ))
         .await;
     assert!(!empty.errors.is_empty());
-    assert!(empty.errors[0].message.contains("at least one permission"));
+    assert!(empty.errors[0].message.contains("at least one scope"));
 
     let created = schema
         .execute(authed_as(
@@ -198,8 +198,8 @@ async fn access_tokens_are_self_scoped_with_permission_ceiling() {
                     name: "{name}",
                     description: "CLI access",
                     expiresAt: "2999-01-01T00:00:00Z",
-                    permissions: [
-                      {{ actions: ["read"], scopeMode: "object_kind", objectKind: "entity" }}
+                    scopes: [
+                      {{ model: "Human", action: "read" }}
                     ]
                   }}) {{
                     credentialId
@@ -237,27 +237,21 @@ async fn access_tokens_are_self_scoped_with_permission_ceiling() {
     assert!(scoped);
     assert_eq!(status, CredentialStatus::Active);
 
-    let limit_actions: i64 = crate::common::db::query_scalar(
-        r#"SELECT COUNT(*)
-           FROM credential_permission_limits l
-           JOIN credential_permission_limit_actions la ON la.limit_id = l.id
-           WHERE l.credential_id = $1"#,
-        r#"SELECT COUNT(*)
-           FROM credential_permission_limits l
-           JOIN credential_permission_limit_actions la ON la.limit_id = l.id
-           WHERE l.credential_id = $1"#,
+    let scopes: i64 = crate::common::db::query_scalar(
+        "SELECT COUNT(*) FROM access_token_scopes WHERE credential_id = $1",
+        "SELECT COUNT(*) FROM access_token_scopes WHERE credential_id = $1",
     )
     .bind(credential_id)
     .fetch_one(&pool)
     .await
-    .expect("limit count");
-    assert_eq!(limit_actions, 1);
+    .expect("scope count");
+    assert_eq!(scopes, 1);
 
-    // Owner sees the token with its permission summary; the secret is not listed.
+    // Owner sees the token with its scopes; the secret is not listed.
     let owner_listed = schema
         .execute(authed_as(
             owner_id,
-            r#"{ accessTokens { items { credentialId name status scoped permissions { actions scopeMode objectKind } } total } }"#,
+            r#"{ accessTokens { items { credentialId name status scoped scopes { model action tenantId recordId } } total } }"#,
         ))
         .await;
     assert!(owner_listed.errors.is_empty(), "{:?}", owner_listed.errors);
@@ -270,8 +264,8 @@ async fn access_tokens_are_self_scoped_with_permission_ceiling() {
         .expect("listed token")
         .clone();
     assert_eq!(listed["scoped"], true);
-    assert_eq!(listed["permissions"][0]["actions"][0], "read");
-    assert_eq!(listed["permissions"][0]["objectKind"], "entity");
+    assert_eq!(listed["scopes"][0]["action"], "read");
+    assert_eq!(listed["scopes"][0]["model"], "Human");
     assert!(!listed.as_object().unwrap().contains_key("token"));
 
     // Self-scoped: a different entity sees none of the owner's tokens.
@@ -314,7 +308,7 @@ async fn access_tokens_are_self_scoped_with_permission_ceiling() {
 
 #[tokio::test]
 #[ignore]
-async fn replace_access_token_permissions_is_owner_only_and_non_empty() {
+async fn replace_access_token_scopes_is_owner_only_and_non_empty() {
     let pool = common::pool().await;
     let owner_id = entity(&pool, "human").await;
     let other_id = entity(&pool, "human").await;
@@ -327,7 +321,7 @@ async fn replace_access_token_permissions_is_owner_only_and_non_empty() {
             mutation {
               createAccessToken(input: {
                 name: "editable",
-                permissions: [{ actions: ["read"], scopeMode: "object_kind", objectKind: "entity" }]
+                scopes: [{ model: "Human", action: "read" }]
               }) { credentialId }
             }
             "#,
@@ -348,9 +342,9 @@ async fn replace_access_token_permissions_is_owner_only_and_non_empty() {
             format!(
                 r#"
                 mutation {{
-                  replaceAccessTokenPermissions(
+                  replaceAccessTokenScopes(
                     credentialId: "{credential_id}",
-                    permissions: [{{ actions: ["manage"], scopeMode: "object_kind", objectKind: "entity" }}]
+                    scopes: [{{ model: "Human", action: "update" }}]
                   )
                 }}
                 "#
@@ -359,28 +353,44 @@ async fn replace_access_token_permissions_is_owner_only_and_non_empty() {
         .await;
     assert!(!other.errors.is_empty());
 
-    // Empty permissions are rejected.
+    // Empty scopes are rejected.
     let empty = schema
         .execute(authed_as(
             owner_id,
             format!(
-                r#"mutation {{ replaceAccessTokenPermissions(credentialId: "{credential_id}", permissions: []) }}"#
+                r#"mutation {{ replaceAccessTokenScopes(credentialId: "{credential_id}", scopes: []) }}"#
             ),
         ))
         .await;
     assert!(!empty.errors.is_empty());
-    assert!(empty.errors[0].message.contains("at least one permission"));
+    assert!(empty.errors[0].message.contains("at least one scope"));
 
-    // Owner replaces read → manage; the stored ceiling reflects the new action.
+    // A scope names one of the app's models and an action Proton narrows.
+    for scope in [
+        r#"{ model: "Nothing", action: "read" }"#,
+        r#"{ model: "Human", action: "manage_credentials" }"#,
+    ] {
+        let refused = schema
+            .execute(authed_as(
+                owner_id,
+                format!(
+                    r#"mutation {{ replaceAccessTokenScopes(credentialId: "{credential_id}", scopes: [{scope}]) }}"#
+                ),
+            ))
+            .await;
+        assert!(!refused.errors.is_empty(), "{scope} must be refused");
+    }
+
+    // Owner replaces read → update; the stored scopes reflect the new action.
     let replaced = schema
         .execute(authed_as(
             owner_id,
             format!(
                 r#"
                 mutation {{
-                  replaceAccessTokenPermissions(
+                  replaceAccessTokenScopes(
                     credentialId: "{credential_id}",
-                    permissions: [{{ actions: ["manage"], scopeMode: "object_kind", objectKind: "entity" }}]
+                    scopes: [{{ model: "Human", action: "update" }}]
                   )
                 }}
                 "#
@@ -390,22 +400,14 @@ async fn replace_access_token_permissions_is_owner_only_and_non_empty() {
     assert!(replaced.errors.is_empty(), "{:?}", replaced.errors);
 
     let actions: Vec<String> = crate::common::db::query_scalar(
-        r#"SELECT a.name
-           FROM credential_permission_limits l
-           JOIN credential_permission_limit_actions la ON la.limit_id = l.id
-           JOIN actions a ON a.id = la.action_id
-           WHERE l.credential_id = $1"#,
-        r#"SELECT a.name
-           FROM credential_permission_limits l
-           JOIN credential_permission_limit_actions la ON la.limit_id = l.id
-           JOIN actions a ON a.id = la.action_id
-           WHERE l.credential_id = $1"#,
+        "SELECT action FROM access_token_scopes WHERE credential_id = $1",
+        "SELECT action FROM access_token_scopes WHERE credential_id = $1",
     )
     .bind(credential_id.parse::<Uuid>().expect("uuid"))
     .fetch_all(&pool)
     .await
-    .expect("limit actions");
-    assert_eq!(actions, vec!["manage".to_string()]);
+    .expect("scope actions");
+    assert_eq!(actions, vec!["update".to_string()]);
 }
 
 #[tokio::test]
@@ -820,11 +822,11 @@ async fn add_and_remove_ownership() {
     );
 }
 
-/// The unscoped contract (`scoped: false`, empty `permissions`): the token carries
+/// The unscoped contract (`scoped: false`, no `scopes`): the token carries
 /// the owner's full live grants with no ceiling — the provisioning path used by
 /// Magistrala service tokens. Admin (seeded platform `manage`) delegated-mints for
 /// a service entity; a ceiling is never written and the auth layer imposes no cap.
-/// Unscoped tokens may not carry permissions, and a scoped caller may not mint one.
+/// Unscoped tokens may not carry scopes, and a scoped caller may not mint one.
 #[tokio::test]
 #[ignore]
 async fn unscoped_access_token_carries_owner_authority() {
@@ -837,7 +839,7 @@ async fn unscoped_access_token_carries_owner_authority() {
 
     let created = schema
         .execute(authed(format!(
-            r#"mutation {{ createAccessToken(input: {{ name: "svc", subjectId: "{owner}", scoped: false, permissions: [] }}) {{ credentialId token }} }}"#
+            r#"mutation {{ createAccessToken(input: {{ name: "svc", subjectId: "{owner}", scoped: false, scopes: [] }}) {{ credentialId token }} }}"#
         )))
         .await;
     assert!(created.errors.is_empty(), "{:?}", created.errors);
@@ -862,15 +864,15 @@ async fn unscoped_access_token_carries_owner_authority() {
     .await
     .expect("scoped");
     assert!(!scoped, "token must persist as unscoped");
-    let ceiling_rows: i64 = crate::common::db::query_scalar(
-        "SELECT count(*) FROM credential_permission_limits WHERE credential_id = $1",
-        r#"SELECT count(*) FROM credential_permission_limits WHERE credential_id = $1"#,
+    let scope_rows: i64 = crate::common::db::query_scalar(
+        "SELECT count(*) FROM access_token_scopes WHERE credential_id = $1",
+        "SELECT count(*) FROM access_token_scopes WHERE credential_id = $1",
     )
     .bind(cred_id)
     .fetch_one(&pool)
     .await
     .expect("count");
-    assert_eq!(ceiling_rows, 0, "unscoped token must have no ceiling rows");
+    assert_eq!(scope_rows, 0, "unscoped token must have no scopes");
 
     // Auth layer imposes no ceiling — evaluation uses the owner's full live grants.
     let ctx = authenticate_token(&app_state, &token).await.expect("auth");
@@ -881,12 +883,12 @@ async fn unscoped_access_token_carries_owner_authority() {
     // An unscoped request may not carry a ceiling.
     let bad = schema
         .execute(authed(format!(
-            r#"mutation {{ createAccessToken(input: {{ name: "bad", subjectId: "{owner}", scoped: false, permissions: [{{ actions: ["read"], scopeMode: "platform" }}] }}) {{ credentialId }} }}"#
+            r#"mutation {{ createAccessToken(input: {{ name: "bad", subjectId: "{owner}", scoped: false, scopes: [{{ model: "Human", action: "read" }}] }}) {{ credentialId }} }}"#
         )))
         .await;
     assert!(
         !bad.errors.is_empty(),
-        "unscoped token must not carry permissions"
+        "unscoped token must not carry scopes"
     );
 
     // A scoped caller may not mint an unscoped token (credential-management gate
@@ -895,7 +897,7 @@ async fn unscoped_access_token_carries_owner_authority() {
         .execute(authed_scoped(
             owner,
             CredentialCeiling { entries: vec![] },
-            r#"mutation { createAccessToken(input: { name: "esc", scoped: false, permissions: [] }) { credentialId } }"#,
+            r#"mutation { createAccessToken(input: { name: "esc", scoped: false, scopes: [] }) { credentialId } }"#,
         ))
         .await;
     assert!(
@@ -918,7 +920,7 @@ async fn access_token_verifier_hmac_and_argon2_fallback() {
         name: "verifier".into(),
         description: None,
         expires_at: None,
-        permissions: vec![],
+        scopes: vec![],
     };
 
     // No KEK at mint time → argon2 fallback row; still authenticates.
@@ -996,7 +998,7 @@ async fn create_access_token_rejects_past_expiry() {
 
     let resp = schema
         .execute(authed(
-            r#"mutation { createAccessToken(input: { name: "dead", expiresAt: "2020-01-01T00:00:00Z", permissions: [{ actions: ["read"], scopeMode: "platform" }] }) { credentialId } }"#,
+            r#"mutation { createAccessToken(input: { name: "dead", expiresAt: "2020-01-01T00:00:00Z", scopes: [{ model: "Human", action: "read" }] }) { credentialId } }"#,
         ))
         .await;
     assert!(!resp.errors.is_empty(), "past expiry must be rejected");
@@ -1036,7 +1038,7 @@ async fn delegated_mint_audit_row_carries_owner_tenant() {
 
     let resp = schema
         .execute(authed(format!(
-            r#"mutation {{ createAccessToken(input: {{ name: "svc", subjectId: "{owner}", permissions: [{{ actions: ["read"], scopeMode: "tenant", tenantId: "{tenant_id}" }}] }}) {{ credentialId }} }}"#
+            r#"mutation {{ createAccessToken(input: {{ name: "svc", subjectId: "{owner}", scopes: [{{ model: "Human", action: "read", tenantId: "{tenant_id}" }}] }}) {{ credentialId }} }}"#
         )))
         .await;
     assert!(resp.errors.is_empty(), "{:?}", resp.errors);
@@ -1084,7 +1086,7 @@ async fn argon2_access_token_upgrades_to_hmac_on_use() {
             name: "upgrade".into(),
             description: None,
             expires_at: None,
-            permissions: vec![],
+            scopes: vec![],
         },
         false,
     )
@@ -1137,7 +1139,7 @@ async fn access_token_authentication_stamps_last_used_at() {
             name: "usage".into(),
             description: None,
             expires_at: None,
-            permissions: vec![],
+            scopes: vec![],
         },
         false,
     )
@@ -1219,7 +1221,7 @@ async fn admin_lists_and_manages_delegated_tokens() {
     // Admin (seeded platform manage) delegated-mints a scoped token.
     let created = schema
         .execute(authed(format!(
-            r#"mutation {{ createAccessToken(input: {{ name: "svc", subjectId: "{owner}", permissions: [{{ actions: ["read"], scopeMode: "object_kind", objectKind: "resource" }}] }}) {{ credentialId }} }}"#
+            r#"mutation {{ createAccessToken(input: {{ name: "svc", subjectId: "{owner}", scopes: [{{ model: "Device", action: "read" }}] }}) {{ credentialId }} }}"#
         )))
         .await;
     assert!(created.errors.is_empty(), "{:?}", created.errors);
@@ -1230,7 +1232,7 @@ async fn admin_lists_and_manages_delegated_tokens() {
 
     // Delegated listing returns the token with its ceiling.
     let list_query = format!(
-        r#"query {{ accessTokens(subjectId: "{owner}") {{ items {{ credentialId name scoped permissions {{ actions scopeMode objectKind }} }} total }} }}"#
+        r#"query {{ accessTokens(subjectId: "{owner}") {{ items {{ credentialId name scoped scopes {{ model action tenantId recordId }} }} total }} }}"#
     );
     let listed = schema.execute(authed(list_query.clone())).await;
     assert!(listed.errors.is_empty(), "{:?}", listed.errors);
@@ -1243,7 +1245,7 @@ async fn admin_lists_and_manages_delegated_tokens() {
         .cloned()
         .expect("delegated token listed for the admin");
     assert_eq!(item["scoped"], true);
-    assert_eq!(item["permissions"][0]["objectKind"], "resource");
+    assert_eq!(item["scopes"][0]["model"], "Device");
 
     // An unrelated caller and a scoped caller are refused.
     let denied = schema
@@ -1267,19 +1269,19 @@ async fn admin_lists_and_manages_delegated_tokens() {
 
     // Admin replaces the delegated token's ceiling.
     let replace_mutation = format!(
-        r#"mutation {{ replaceAccessTokenPermissions(credentialId: "{cred_id}", permissions: [{{ actions: ["read"], scopeMode: "platform" }}]) }}"#,
+        r#"mutation {{ replaceAccessTokenScopes(credentialId: "{cred_id}", scopes: [{{ model: "Human", action: "read" }}]) }}"#,
     );
     let replaced = schema.execute(authed(replace_mutation.clone())).await;
     assert!(replaced.errors.is_empty(), "{:?}", replaced.errors);
-    let scope_modes: Vec<String> = crate::common::db::query_scalar(
-        "SELECT scope_mode FROM credential_permission_limits WHERE credential_id = $1",
-        r#"SELECT scope_mode FROM credential_permission_limits WHERE credential_id = $1"#,
+    let models: Vec<String> = crate::common::db::query_scalar(
+        "SELECT model FROM access_token_scopes WHERE credential_id = $1",
+        "SELECT model FROM access_token_scopes WHERE credential_id = $1",
     )
     .bind(cred_id.parse::<Uuid>().expect("uuid"))
     .fetch_all(&pool)
     .await
-    .expect("limits");
-    assert_eq!(scope_modes, vec!["platform".to_string()]);
+    .expect("scopes");
+    assert_eq!(models, vec!["Human".to_string()]);
 
     // An unrelated caller cannot replace or revoke it.
     let outsider_replace = schema.execute(authed_as(outsider, replace_mutation)).await;
@@ -1349,7 +1351,7 @@ async fn access_tokens_listing_filters_and_paginates() {
                 name: name.into(),
                 description: None,
                 expires_at: None,
-                permissions: vec![],
+                scopes: vec![],
             },
             false,
         )
