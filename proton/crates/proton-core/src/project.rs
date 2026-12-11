@@ -1,0 +1,223 @@
+//! A Proton project on disk:
+//!
+//! ```text
+//! schema/*.cedarschema  models, tenant and roles (Cedar schema)
+//! schema/*.cedar        access policies (Cedar)
+//! access.props.cedar    properties to prove, as tagged Cedar policies (optional)
+//! access.tests.toml     fixtures and expected decisions (optional)
+//! proton.toml          settings: `runtime = "atom"` compiles for Atom (optional)
+//! ```
+
+use crate::cases::{self, Suite};
+use crate::diag::Diagnostic;
+use crate::schema::{compile_for, Runtime, Schema, Source};
+use crate::verify::{parse_props, Props};
+use std::path::{Path, PathBuf};
+
+pub struct Project {
+    pub root: PathBuf,
+    /// What the project is compiled for (`proton.toml`).
+    pub runtime: Runtime,
+    pub sources: Vec<Source>,
+    pub schema: Option<Schema>,
+    pub props: Props,
+    pub suite: Option<Suite>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Read every `.cedarschema` and `.cedar` file under `dir/schema` (or `dir` itself when it has
+/// no `schema` folder), sorted by name.
+pub fn read_sources(dir: &Path) -> std::io::Result<Vec<Source>> {
+    let schema_dir = if dir.join("schema").is_dir() {
+        dir.join("schema")
+    } else {
+        dir.to_path_buf()
+    };
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&schema_dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| e == "cedarschema" || e == "cedar")
+        })
+        .filter(|p| {
+            let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            !n.starts_with("access.props.") && !n.starts_with("access.tests.")
+        })
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|p| {
+            Ok(Source {
+                name: p
+                    .strip_prefix(dir)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .into_owned(),
+                text: std::fs::read_to_string(&p)?,
+            })
+        })
+        .collect()
+}
+
+/// The runtime `proton.toml` names (`runtime = "atom"`); Proton's own when
+/// there is no such file or it names none.
+pub fn runtime(dir: &Path) -> Result<Runtime, Diagnostic> {
+    let Ok(text) = std::fs::read_to_string(dir.join("proton.toml")) else {
+        return Ok(Runtime::Proton);
+    };
+    let bad = |msg: String| Diagnostic::new("P0004", msg).in_file("proton.toml");
+    let settings: toml::Table = text.parse().map_err(|e| bad(format!("proton.toml: {e}")))?;
+    match settings.get("runtime").map(|v| v.as_str()) {
+        None | Some(Some("proton")) => Ok(Runtime::Proton),
+        Some(Some("atom")) => Ok(Runtime::Atom),
+        _ => Err(bad("runtime is \"proton\" or \"atom\"".into()).at("runtime")),
+    }
+}
+
+pub fn load(dir: &Path) -> std::io::Result<Project> {
+    let sources = read_sources(dir)?;
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    let runtime = match runtime(dir) {
+        Ok(r) => r,
+        Err(d) => {
+            return Ok(Project {
+                root: dir.to_path_buf(),
+                runtime: Runtime::Proton,
+                sources,
+                schema: None,
+                props: Props::default(),
+                suite: None,
+                diagnostics: vec![d],
+            })
+        }
+    };
+    Ok(load_for(
+        dir.to_path_buf(),
+        sources,
+        read("access.props.cedar"),
+        read("access.tests.toml"),
+        runtime,
+    ))
+}
+
+pub fn load_from(
+    root: PathBuf,
+    sources: Vec<Source>,
+    props: Option<String>,
+    tests: Option<String>,
+) -> Project {
+    load_for(root, sources, props, tests, Runtime::Proton)
+}
+
+/// [`load_from`] for a given runtime.
+pub fn load_for(
+    root: PathBuf,
+    sources: Vec<Source>,
+    props: Option<String>,
+    tests: Option<String>,
+    runtime: Runtime,
+) -> Project {
+    if !sources.iter().any(|s| s.name.ends_with(".cedarschema")) {
+        let d = Diagnostic::new("P0003", "no Cedar schema in this folder")
+            .in_file(root.join("schema").display().to_string())
+            .help("models go in schema/*.cedarschema and policies in schema/*.cedar");
+        return Project {
+            root,
+            runtime,
+            sources,
+            schema: None,
+            props: Props::default(),
+            suite: None,
+            diagnostics: vec![d],
+        };
+    }
+    let compiled = compile_for(&sources, runtime);
+    let mut diagnostics = compiled.diagnostics;
+    let mut p = Project {
+        root,
+        runtime,
+        sources,
+        schema: None,
+        props: Props::default(),
+        suite: None,
+        diagnostics: Vec::new(),
+    };
+    if let Some(schema) = compiled.schema {
+        if let Some(text) = props {
+            match parse_props(&schema, "access.props.cedar", &text) {
+                Ok(pr) => p.props = pr,
+                Err(d) => diagnostics.extend(d),
+            }
+        }
+        if let Some(text) = tests {
+            match cases::parse(&schema, "access.tests.toml", &text) {
+                Ok(s) => p.suite = Some(s),
+                Err(d) => diagnostics.extend(d),
+            }
+        }
+        p.schema = Some(schema);
+    }
+    p.diagnostics = diagnostics;
+    p
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    use super::*;
+
+    /// Loads a throwaway project made of the given files.
+    fn project(files: &[(&str, &str)]) -> Project {
+        let dir = std::env::temp_dir().join(format!(
+            "proton-runtime-{}-{}",
+            std::process::id(),
+            files.len()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let p = load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        p
+    }
+
+    #[test]
+    fn proton_toml_picks_the_runtime() {
+        let schema = (
+            "schema/app.cedarschema",
+            "@tenant entity Shop { name: String, admin: Role, member: Role };",
+        );
+        let atom = project(&[schema, ("proton.toml", "runtime = \"atom\"\n")]);
+        assert_eq!(atom.runtime, Runtime::Atom);
+        let kinds: Vec<String> = atom
+            .schema
+            .unwrap()
+            .principal_kinds()
+            .iter()
+            .map(|k| k.as_str().to_string())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "agent",
+                "application",
+                "device",
+                "human",
+                "service",
+                "workload"
+            ],
+            "Atom's callers"
+        );
+
+        let plain = project(&[schema]);
+        assert_eq!(plain.runtime, Runtime::Proton);
+
+        let bad = project(&[schema, ("proton.toml", "runtime = \"mars\"\n"), ("x", "")]);
+        assert_eq!(
+            bad.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+            ["P0004"]
+        );
+    }
+}

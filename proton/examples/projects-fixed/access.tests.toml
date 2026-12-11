@@ -1,0 +1,74 @@
+# Concrete cases. Each runs through the evaluator and, with --sql, through
+# the generated SQL on SQLite; both must agree with `expect`.
+
+now = 1700000000
+
+[fixtures]
+Workspace = [{ id = 1, name = "Acme", plan = "team" }, { id = 2, name = "Other", plan = "free" }]
+User = [
+  { id = 10, email = "ada@acme.test" },
+  { id = 11, email = "bob@acme.test" },
+  { id = 12, email = "cy@acme.test" },
+  { id = 13, email = "eve@other.test" },
+]
+Membership = [
+  { id = 1, workspace = 1, principal = "user:10", roles = ["admin"] },
+  { id = 2, workspace = 1, principal = "user:11", roles = ["editor"] },
+  { id = 3, workspace = 1, principal = "user:12", roles = [] },
+  { id = 4, workspace = 2, principal = "user:13", roles = ["admin"] },
+]
+Project = [
+  { id = 100, workspace = 1, name = "Launch", owner = 10, members = [12], status = "active", budget = 5000 },
+  { id = 101, workspace = 1, name = "Old", owner = 11, members = [], status = "archived" },
+]
+Task = [{ id = 1000, workspace = 1, project = 100, title = "Ship it", assignee = 12 }]
+
+[[case]]
+caller = "user:12"
+tenant = 1
+model = "Project"
+id = 100
+action = "read"
+expect = true
+
+[[case]]
+caller = "user:12"
+tenant = 1
+model = "Project"
+id = 100
+action = "update"
+expect = false
+
+[[case]]
+caller = "user:11"
+tenant = 1
+model = "Project"
+id = 101
+action = "update"
+expect = false
+why = "archived projects are frozen for everyone but admins, owners included"
+
+[[case]]
+caller = "user:13"
+tenant = 2
+model = "Project"
+id = 100
+action = "read"
+expect = false
+
+[[case]]
+caller = "user:12"
+tenant = 1
+model = "Task"
+id = 1000
+action = "update"
+expect = true
+
+[[case]]
+caller = "user:12"
+tenant = 1
+model = "Project"
+id = 100
+action = "read"
+field = "budget"
+expect = false

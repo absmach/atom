@@ -1,63 +1,24 @@
 ---
-title: Bulk Authorization Check
-description: Check multiple actions on one protected object in one call.
+title: Bulk Check
+description: Several checks in one call.
 ---
 
-## POST /authz/check/bulk
+`authzBulkCheck` takes up to 20 `authzCheck` inputs and answers each, in
+order. Use it when a UI needs to know several actions at once, for example to
+show the buttons a user may press.
 
-Check whether an entity can perform **multiple actions** on one protected object
-in a single request. Avoids N round-trips when a UI needs to render
-permission-dependent buttons.
-
-## Request
-
-```json
-{
-  "subjectId": "uuid",
-  "objectKind": "resource",
-  "objectId": "uuid",
-  "actions": ["read", "write", "delete", "publish", "manage"],
-  "context": {}
-}
-```
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `subjectId` | UUID | Yes | The entity attempting the actions |
-| `objectKind` | string | Yes | Protected object kind, such as `resource`, `entity`, or `tenant` |
-| `objectId` | UUID | Yes | Protected object ID |
-| `actions` | string[] | Yes | Action names to check (max 20) |
-| `context` | object | No | Additional ABAC context (default `{}`) |
-
-## Response
-
-```json
-{
-  "subjectId": "aaa-...",
-  "objectKind": "resource",
-  "objectId": "r1-...",
-  "results": {
-    "read":    { "allowed": true,  "reason": "allowed" },
-    "write":   { "allowed": true,  "reason": "allowed" },
-    "delete":  { "allowed": false, "reason": "no matching allow policy" },
-    "publish": { "allowed": false, "reason": "explicitly denied by policy p1-..." },
-    "manage":  { "allowed": false, "reason": "no matching allow policy" }
+```graphql
+mutation {
+  authzBulkCheck(input: [
+    { subjectId: "subject-id", model: "Tenant", id: "tenant-id", action: "read", tenantId: "tenant-id" }
+    { subjectId: "subject-id", model: "Tenant", id: "tenant-id", action: "update", tenantId: "tenant-id" }
+  ]) {
+    allowed
+    reason
   }
 }
 ```
 
-Each key in `results` maps to the same `{allowed, reason}` shape as `POST /authz/check`.
-
-## Validation
-
-- `actions` must contain 1 to 20 entries.
-- Duplicates are deduplicated — each action appears once in the response.
-- Unknown actions return `{ "allowed": false, "reason": "unknown action '<name>'" }`.
-- Known but inapplicable actions return denied for that action.
-
-## Performance
-
-Entity, target object, role assignments, direct policies, and permission blocks
-are loaded **once**. Each action is resolved, checked through Action
-Applicability, and evaluated against the same effective permission set. This
-turns N database round-trips into a small fixed set of queries.
+Each input is checked, and audited, as `authzCheck` checks it. One refused
+input (asking on behalf of another without `check_access`, or an unknown
+model or action) fails the whole call.

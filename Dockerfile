@@ -10,21 +10,46 @@ RUN --mount=type=cache,target=/etc/apk/cache,sharing=locked \
 ARG CARGO_BUILD_JOBS=2
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} CARGO_INCREMENTAL=0
 WORKDIR /app
+# Build the dependencies alone first: the manifests, an empty main, and the
+# generated gRPC bindings (atom-proto and its protos, which rarely change), so
+# this layer stays cached until one of them does.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo "fn main() {}" > src/main.rs
+COPY proto proto
+COPY crates/atom-proto crates/atom-proto
+COPY crates/atom-core/Cargo.toml crates/atom-core/
+COPY crates/atom-storage/Cargo.toml crates/atom-storage/
+COPY crates/atom-callout/Cargo.toml crates/atom-callout/
+COPY crates/atom-platform/Cargo.toml crates/atom-platform/
+COPY crates/atom-domain/Cargo.toml crates/atom-domain/
+COPY crates/atom-pki/Cargo.toml crates/atom-pki/
+COPY crates/atom-files/Cargo.toml crates/atom-files/
+COPY crates/atom-broker/Cargo.toml crates/atom-broker/
+COPY crates/atom-api/Cargo.toml crates/atom-api/
+COPY crates/atom-app/Cargo.toml crates/atom-app/
+# proton-core is Proton's, in its own workspace under proton/: its manifest
+# inherits from Proton's Cargo.toml, the only other file cargo reads there.
+COPY proton/Cargo.toml proton/
+COPY proton/crates/proton-core/Cargo.toml proton/crates/proton-core/
+COPY crates/atom/Cargo.toml crates/atom/
+RUN for lib in atom-core atom-storage atom-callout atom-platform atom-domain \
+        atom-pki atom-files atom-broker atom-api atom-app; do \
+        mkdir crates/$lib/src && touch crates/$lib/src/lib.rs; \
+    done \
+    && mkdir proton/crates/proton-core/src && touch proton/crates/proton-core/src/lib.rs \
+    && mkdir crates/atom/src && echo "fn main() {}" > crates/atom/src/main.rs
 
 FROM base AS deps-release
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build --release \
-    && rm -rf src
+    && rm -rf crates/atom/src && find crates proton/crates/proton-core -path '*/src/lib.rs' -empty -delete
 
 FROM base AS deps-dev
 ENV CARGO_INCREMENTAL=1
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build \
-    && rm -rf src
+    && rm -rf crates/atom/src && find crates proton/crates/proton-core -path '*/src/lib.rs' -empty -delete
 
 FROM deps-release AS builder-release
 ARG ATOM_VERSION
@@ -39,7 +64,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch src/main.rs \
+    touch crates/atom/src/main.rs crates/*/src/lib.rs proton/crates/proton-core/src/lib.rs \
     && cargo build --release \
     && cp target/release/atom /usr/local/bin/atom
 
@@ -52,7 +77,7 @@ COPY . .
 RUN --mount=type=cache,target=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch src/main.rs \
+    touch crates/atom/src/main.rs crates/*/src/lib.rs proton/crates/proton-core/src/lib.rs \
     && cargo build \
     && cp target/debug/atom /usr/local/bin/atom
 

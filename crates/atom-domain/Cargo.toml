@@ -1,0 +1,32 @@
+[package]
+name = "atom-domain"
+description = "Atom identity and tenancy: authentication, identities, tenants, groups and access"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+argon2 = { workspace = true }
+async-graphql = { workspace = true }
+atom-app = { workspace = true }
+atom-callout = { workspace = true }
+atom-core = { workspace = true }
+atom-platform = { workspace = true }
+axum = { workspace = true }
+chrono = { workspace = true }
+hex = { workspace = true }
+jsonwebtoken = { workspace = true }
+openidconnect = { workspace = true }
+rand = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]

@@ -34,7 +34,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
-      # Cache-gated tests (src/cache/mod.rs's unit tests, tests/m25_cache_invalidation.rs)
+      # Cache-gated tests (crates/atom-platform/src/cache/mod.rs's unit tests, crates/atom/tests/it/m25_cache_invalidation.rs)
       # are #[ignore]d specifically so they're skippable without Redis, but
       # `--include-ignored` below runs them anyway — they need a reachable
       # Redis. One instance serves the whole job, but it is flushed between
@@ -158,8 +158,9 @@ jobs:
               cargo test "$@" -- --include-ignored --test-threads=1
           }
           run_one --lib
-          for f in tests/*.rs; do
+          for f in crates/atom/tests/it/*.rs; do
             name="$(basename "$f" .rs)"
+            [ "$name" = main ] && continue
             # These two require a real AMQP broker reachable at test time (and,
             # for the mTLS one, a FluxMQ instance with pre-provisioned
             # local-principal certs) — infra this job doesn't provision, unlike
@@ -170,11 +171,11 @@ jobs:
             case "$name" in
               m27_live_amqp_delivery|m28_amqp_mtls_local_principal|m42_pki_pkcs11) continue ;;
             esac
-            run_one --test "$name"
+            run_one --test it "$name::"
           done
           # Leave the PKCS#11 integration database and populated token in place
           # for the recovery proof in the following step.
-          run_one --test m42_pki_pkcs11
+          run_one --test it m42_pki_pkcs11::
 
       # The same DB-gated suites, unchanged, against the SQLite backend. SQLite
       # needs no service: each binary gets its own fresh database file, so every
@@ -196,13 +197,13 @@ jobs:
           }
           export ATOM_TEST_SQLITE_PATH="${RUNNER_TEMP}/atom-test-lib.db"
           run_one_sqlite --lib
-          for f in tests/*.rs; do
+          for f in crates/atom/tests/it/*.rs; do
             name="$(basename "$f" .rs)"
             case "$name" in
-              m27_live_amqp_delivery|m28_amqp_mtls_local_principal) continue ;;
+              main|m27_live_amqp_delivery|m28_amqp_mtls_local_principal) continue ;;
             esac
             export ATOM_TEST_SQLITE_PATH="${RUNNER_TEMP}/atom-test-${name}.db"
-            run_one_sqlite --test "$name"
+            run_one_sqlite --test it "$name::"
           done
 
       - name: Exercise PKCS#11 backup recovery runbook
@@ -216,8 +217,8 @@ jobs:
           softhsm2-util --show-slots | grep -F 'atom-pki-ci'
           DATABASE_URL="postgres://atom:atom@localhost:5432/atom_test" \
             ATOM_PKI_PKCS11_RECOVERY_CHECK=1 \
-            cargo test --test m42_pki_pkcs11 \
-              softhsm_restored_backup_can_sign_with_existing_authority -- \
+            cargo test --test it \
+              m42_pki_pkcs11::softhsm_restored_backup_can_sign_with_existing_authority -- \
               --include-ignored --exact --test-threads=1
 
       - name: Run real PKI smoke test

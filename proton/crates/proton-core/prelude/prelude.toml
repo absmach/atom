@@ -1,0 +1,35 @@
+# Built-in models. A model below becomes part of a schema only when the schema
+# uses it: the tenant names it, a field references it, an [extend.X] block
+# extends it, or it is listed in `use = [...]`.
+
+[model.User]
+principal = "user"
+[model.User.fields]
+email  = { type = "text", unique = true }
+name   = "text?"
+status = { enum = ["active", "disabled"], default = "active" }
+
+[model.Device]
+principal = "device"
+scoped = true
+[model.Device.fields]
+name    = "text"
+serial  = { type = "text", unique = true }
+status  = { enum = ["active", "disabled"], default = "active" }
+product = "Product?"
+
+[model.Product]
+scoped = true
+[model.Product.fields]
+name = "text"
+sku  = { type = "text", unique = true }
+
+# The tenant membership: who belongs to which tenant, with which roles.
+# Included automatically when the schema declares a tenant and roles.
+[model.Membership]
+membership = true
+scoped = true
+[model.Membership.fields]
+principal = "principal"
+roles     = "roles"
+status    = { enum = ["active", "suspended"], default = "active" }

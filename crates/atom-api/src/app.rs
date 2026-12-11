@@ -1,0 +1,585 @@
+//! Apps on Atom: the models of the Proton app Atom runs,
+//! read as the caller may read them.
+//!
+//! `POST /app/list` takes Proton's list query (`model`, `filters`, `sort`,
+//! `joins`, `limit`, `after`) and an optional `tenant_id` (the token's tenant
+//! when left out), and returns the records the caller may read, with the
+//! fields they may not read as null.
+//!
+//! `/app/grants` and `/app/roles` manage the access the app's admins give at
+//! runtime: grants of its `@grant` templates, and custom roles that bundle
+//! them. Whoever may update a record manages access to it; custom roles are
+//! managed on the tenant record.
+//!
+//! A scoped access token does here only what its ceiling names: an
+//! `object_type` limit of `app:<Model>` (object kind `app`) for one model, a
+//! `platform` or `tenant` limit for every model, in its tenant if it names
+//! one, and an `object` limit the one record of that id. Its `write` is an
+//! update. A limit on Atom's own objects allows nothing here.
+
+use atom_app::{GrantError, ListError, ListQuery, NewGrant, RecordRef};
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::{
+    audit, auth::AuthContext, error::AppError, models::enums::AuditOutcome, state::AppState,
+};
+
+/// Record a change to who may do what, made or refused.
+async fn record<T>(
+    state: &AppState,
+    auth: &AuthContext,
+    tenant: Option<Uuid>,
+    event: &str,
+    target_id: Option<Uuid>,
+    details: Value,
+    result: &Result<T, GrantError>,
+) {
+    let outcome = match result {
+        Ok(_) => AuditOutcome::Allow,
+        Err(GrantError::Forbidden) => AuditOutcome::Deny,
+        Err(_) => return,
+    };
+    audit::write(
+        state.pool(),
+        state.config.events.enabled(),
+        audit::AuditEvent {
+            actor_entity_id: Some(auth.entity_id),
+            tenant_id: tenant,
+            target_kind: Some("app_access"),
+            target_id,
+            event,
+            outcome,
+            details,
+        },
+    )
+    .await;
+}
+
+#[derive(Deserialize)]
+pub struct ListRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    /// Also count every record the caller may read, filters applied.
+    #[serde(default)]
+    total: bool,
+    #[serde(flatten)]
+    query: ListQuery,
+}
+
+/// Who asks: the caller, and its token when the token is scoped, so plans
+/// apply the token's scopes. A scoped token whose credential is unknown is
+/// refused.
+fn who(auth: &AuthContext) -> Result<atom_app::Who, AppError> {
+    let token = match (auth.scoped, auth.credential_id) {
+        (false, _) => None,
+        (true, Some(c)) => Some(c),
+        (true, None) => return Err(AppError::Forbidden),
+    };
+    Ok(atom_app::Who {
+        caller: auth.entity_id,
+        token,
+    })
+}
+
+fn app() -> Result<&'static atom_app::App, AppError> {
+    atom_app::atom_project()
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Proton project: {e}")))
+}
+
+fn list_error(e: ListError) -> AppError {
+    match e {
+        ListError::Plan(_) | ListError::NotAnId(_) => AppError::bad_request(e.to_string()),
+        ListError::UnknownCaller => AppError::unauthorized(e.to_string()),
+        ListError::Inactive => AppError::Forbidden,
+        ListError::Database(e) => AppError::Database(e),
+    }
+}
+
+fn grant_error(e: GrantError) -> AppError {
+    match e {
+        GrantError::Forbidden => AppError::Forbidden,
+        GrantError::NotFound => AppError::not_found(e.to_string()),
+        GrantError::List(e) => list_error(e),
+        GrantError::Database(e) => AppError::Database(e),
+        GrantError::NoGrants | GrantError::Invalid(_) | GrantError::NoTenant => {
+            AppError::bad_request(e.to_string())
+        }
+    }
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<ListRequest>,
+) -> Result<Json<Value>, AppError> {
+    let app = app()?;
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let items = app
+        .list(state.pool(), who(&auth)?, tenant, &req.query)
+        .await
+        .map_err(list_error)?;
+    if !req.total {
+        return Ok(Json(json!({ "items": items })));
+    }
+    let total = app
+        .count(state.pool(), who(&auth)?, tenant, &req.query)
+        .await
+        .map_err(list_error)?;
+    Ok(Json(json!({ "items": items, "total": total })))
+}
+
+#[derive(Deserialize)]
+pub struct GrantRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    #[serde(flatten)]
+    grant: NewGrant,
+}
+
+/// `POST /app/grants`: make a grant.
+pub async fn create_grant(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<GrantRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let result = app()?
+        .grant(state.pool(), who(&auth)?, tenant, &req.grant)
+        .await;
+    let g = &req.grant;
+    let details = json!({
+        "template": g.template,
+        "role_id": g.role_id,
+        "principal": g.principal.as_ref().map(|p| json!({ "type": p.model, "id": p.id })),
+        "group": g.group.as_ref().map(|p| json!({ "type": p.model, "id": p.id })),
+        "resource": { "type": g.resource.model, "id": g.resource.id },
+        "expires_at": g.expires_at,
+    });
+    let target = result.as_ref().ok().copied();
+    record(&state, &auth, tenant, "app.grant", target, details, &result).await;
+    let id = result.map_err(grant_error)?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+#[derive(Deserialize)]
+pub struct GrantsQuery {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    resource_type: String,
+    resource_id: Uuid,
+}
+
+/// `GET /app/grants?resource_type=…&resource_id=…`: the grants on a record.
+pub async fn list_grants(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Query(q): Query<GrantsQuery>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = q.tenant_id.or(auth.tenant_id);
+    let r = RecordRef {
+        model: q.resource_type,
+        id: q.resource_id,
+    };
+    let items = app()?
+        .grants_on(state.pool(), who(&auth)?, tenant, &r)
+        .await
+        .map_err(grant_error)?;
+    Ok(Json(json!({ "items": items })))
+}
+
+#[derive(Deserialize)]
+pub struct HoldersQuery {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
+    action: String,
+    #[serde(default)]
+    after: Option<Uuid>,
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
+/// `GET /app/holders?model=…&id=…&action=…`: who may do the action on the
+/// record, a page at a time; `next` is the `after` of the next page.
+pub async fn holders(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Query(q): Query<HoldersQuery>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = q.tenant_id.or(auth.tenant_id);
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let r = RecordRef {
+        model: q.model,
+        id: q.id,
+    };
+    let items = app()?
+        .holders(
+            state.pool(),
+            who(&auth)?,
+            tenant,
+            &r,
+            &q.action,
+            q.after,
+            limit,
+        )
+        .await
+        .map_err(grant_error)?;
+    let next = (items.len() == limit as usize)
+        .then(|| items.last().map(|i| i["id"].clone()))
+        .flatten();
+    Ok(Json(json!({ "items": items, "next": next })))
+}
+
+#[derive(Deserialize)]
+pub struct TenantQuery {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+}
+
+/// `DELETE /app/grants/{id}`: take a grant back.
+pub async fn delete_grant(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TenantQuery>,
+) -> Result<StatusCode, AppError> {
+    let tenant = q.tenant_id.or(auth.tenant_id);
+    let result = app()?.revoke(state.pool(), who(&auth)?, tenant, id).await;
+    record(
+        &state,
+        &auth,
+        tenant,
+        "app.revoke",
+        Some(id),
+        json!({}),
+        &result,
+    )
+    .await;
+    result.map_err(grant_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct RoleRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    name: String,
+    templates: Vec<String>,
+}
+
+/// `POST /app/roles`: make a custom role of templates.
+pub async fn create_role(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<RoleRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let result = app()?
+        .create_role(state.pool(), who(&auth)?, tenant, &req.name, &req.templates)
+        .await;
+    let details = json!({ "name": req.name, "templates": req.templates });
+    let target = result.as_ref().ok().copied();
+    record(
+        &state,
+        &auth,
+        tenant,
+        "app.role.create",
+        target,
+        details,
+        &result,
+    )
+    .await;
+    let id = result.map_err(grant_error)?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+/// `DELETE /app/roles/{id}`: remove a custom role and its grants.
+pub async fn delete_role(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TenantQuery>,
+) -> Result<StatusCode, AppError> {
+    let tenant = q.tenant_id.or(auth.tenant_id);
+    let result = app()?
+        .delete_role(state.pool(), who(&auth)?, tenant, id)
+        .await;
+    record(
+        &state,
+        &auth,
+        tenant,
+        "app.role.delete",
+        Some(id),
+        json!({}),
+        &result,
+    )
+    .await;
+    result.map_err(grant_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct CheckRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
+    /// `read`, `update.name`, or one of the app's own actions (`publish`).
+    action: String,
+}
+
+/// `POST /app/check`: whether the caller may do an action on a record. In a
+/// tenant that is not active, nothing.
+pub async fn check(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<CheckRequest>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let allowed = match app()?
+        .check(
+            state.pool(),
+            who(&auth)?,
+            tenant,
+            &req.model,
+            req.id,
+            &req.action,
+        )
+        .await
+    {
+        Err(ListError::Inactive) => false,
+        answer => answer.map_err(list_error)?,
+    };
+    Ok(Json(json!({ "allowed": allowed })))
+}
+
+#[derive(Deserialize)]
+pub struct WriteRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    /// The record to update or delete; none to create one.
+    #[serde(default)]
+    id: Option<Uuid>,
+    #[serde(default)]
+    values: serde_json::Map<String, Value>,
+}
+
+/// `POST /app/create`: create a record where the caller's rules allow it.
+pub async fn create(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<WriteRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let values = atom_app::write_values(&req.values).map_err(list_error)?;
+    let id = app()?
+        .create(state.pool(), who(&auth)?, tenant, &req.model, &values)
+        .await
+        .map_err(list_error)?;
+    let event = "app.record.create";
+    wrote(&state, &auth, tenant, event, id, fields(&req), id.is_some()).await;
+    let id = id.ok_or(AppError::Forbidden)?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+/// A write of an app record, made or refused. Updates, deletes and changes
+/// to a set are audited, creates only observed, as Atom's own objects are;
+/// each goes out as an event when events are on. Like Atom's other audit
+/// writes, it follows the write rather than sharing its transaction.
+async fn wrote(
+    state: &AppState,
+    auth: &AuthContext,
+    tenant: Option<Uuid>,
+    event: &str,
+    target_id: Option<Uuid>,
+    details: Value,
+    allowed: bool,
+) {
+    let enabled = state.config.events.enabled();
+    if allowed && event == "app.record.create" {
+        let meta = audit::AuditMeta {
+            actor_entity_id: Some(auth.entity_id),
+            tenant_id: tenant,
+            target_kind: "app_record",
+            target_id,
+            event,
+        };
+        let observed = match state.pool().begin().await {
+            Ok(tx) => audit::commit_with_observation(tx, enabled, &meta, &details).await,
+            Err(e) => Err(AppError::Database(e)),
+        };
+        if let Err(e) = observed {
+            tracing::error!("observing {event} failed: {e}");
+        }
+        return;
+    }
+    audit::write(
+        state.pool(),
+        enabled,
+        audit::AuditEvent {
+            actor_entity_id: Some(auth.entity_id),
+            tenant_id: tenant,
+            target_kind: Some("app_record"),
+            target_id,
+            event,
+            outcome: if allowed {
+                AuditOutcome::Allow
+            } else {
+                AuditOutcome::Deny
+            },
+            details,
+        },
+    )
+    .await;
+}
+
+fn fields(req: &WriteRequest) -> Value {
+    json!({ "model": req.model, "fields": req.values.keys().collect::<Vec<_>>() })
+}
+
+fn target_id(req: &WriteRequest) -> Result<Uuid, AppError> {
+    req.id
+        .ok_or_else(|| AppError::bad_request("name the record: id"))
+}
+
+/// `POST /app/update`: update a record where the caller's rules allow it.
+pub async fn update(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<WriteRequest>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let id = target_id(&req)?;
+    let values = atom_app::write_values(&req.values).map_err(list_error)?;
+    let written = app()?
+        .update(state.pool(), who(&auth)?, tenant, &req.model, id, &values)
+        .await
+        .map_err(list_error)?;
+    let event = "app.record.update";
+    wrote(
+        &state,
+        &auth,
+        tenant,
+        event,
+        Some(id),
+        fields(&req),
+        written,
+    )
+    .await;
+    if !written {
+        return Err(AppError::Forbidden);
+    }
+    Ok(Json(json!({ "id": id })))
+}
+
+/// `POST /app/delete`: delete a record where the caller's rules allow it.
+pub async fn delete(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<WriteRequest>,
+) -> Result<StatusCode, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let id = target_id(&req)?;
+    let written = app()?
+        .delete(state.pool(), who(&auth)?, tenant, &req.model, id)
+        .await
+        .map_err(list_error)?;
+    let details = json!({ "model": req.model });
+    wrote(
+        &state,
+        &auth,
+        tenant,
+        "app.record.delete",
+        Some(id),
+        details,
+        written,
+    )
+    .await;
+    if !written {
+        return Err(AppError::Forbidden);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct MemberRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
+    /// A set field of the model: `publishers`.
+    field: String,
+    member: Uuid,
+    /// Remove the member, in place of adding it.
+    #[serde(default)]
+    remove: bool,
+}
+
+/// `POST /app/members`: add a member to a set field of a record (connect a
+/// device to a channel), or remove it, where the caller's rules allow it.
+pub async fn members(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<MemberRequest>,
+) -> Result<StatusCode, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let written = app()?
+        .member(
+            state.pool(),
+            who(&auth)?,
+            tenant,
+            &req.model,
+            req.id,
+            &req.field,
+            req.member,
+            !req.remove,
+        )
+        .await
+        .map_err(list_error)?;
+    let details = json!({ "model": req.model, "field": req.field, "member": req.member, "removed": req.remove });
+    wrote(
+        &state,
+        &auth,
+        tenant,
+        "app.record.members",
+        Some(req.id),
+        details,
+        written,
+    )
+    .await;
+    if !written {
+        return Err(AppError::Forbidden);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /app/explain`: why the caller may or may not do an action on a
+/// record: the tenant guard and each allow and deny, with whether it holds.
+pub async fn explain(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<CheckRequest>,
+) -> Result<Json<Value>, AppError> {
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    let why = app()?
+        .explain(
+            state.pool(),
+            who(&auth)?,
+            tenant,
+            &req.model,
+            req.id,
+            &req.action,
+        )
+        .await
+        .map_err(list_error)?;
+    Ok(Json(why))
+}

@@ -1,0 +1,1401 @@
+//! GraphQL generic identity operation tests.
+//!
+//! Run with:
+//! ```bash
+//! DATABASE_URL=postgres://... cargo test --test m12_graphql_identity -- --ignored
+//! ```
+
+use crate::common;
+
+use async_graphql::Request;
+use atom::db::Database;
+use atom::{
+    auth::{authenticate_token, AuthContext},
+    config::Config,
+    graphql::build_schema,
+    identity::service as identity_service,
+    keys::{ActiveKeys, LoadedKey},
+    models::enums::{CredentialKind, CredentialStatus},
+    state::AppState,
+};
+use uuid::Uuid;
+
+fn state(pool: Database) -> AppState {
+    let config = Config::for_tests();
+    let primary = LoadedKey {
+        kid: "test".into(),
+        public_key_pem: String::new(),
+        private_key_pem: String::new(),
+        x_b64: String::new(),
+        y_b64: String::new(),
+    };
+    AppState::new(
+        pool,
+        config,
+        ActiveKeys {
+            primary,
+            standby: None,
+        },
+        None,
+    )
+}
+
+fn authed(query: impl Into<String>) -> Request {
+    Request::new(query).data(AuthContext {
+        entity_id: common::admin_id(),
+        tenant_id: None,
+        session_id: None,
+        ..Default::default()
+    })
+}
+
+fn authed_as(entity_id: Uuid, query: impl Into<String>) -> Request {
+    Request::new(query).data(AuthContext {
+        entity_id,
+        tenant_id: None,
+        session_id: None,
+        ..Default::default()
+    })
+}
+
+/// A request as a scoped access token of `entity_id` holding no scope.
+fn authed_scoped(entity_id: Uuid, query: impl Into<String>) -> Request {
+    Request::new(query).data(AuthContext {
+        entity_id,
+        tenant_id: None,
+        session_id: None,
+        credential_id: Some(Uuid::new_v4()),
+        scoped: true,
+        cache: None,
+    })
+}
+
+async fn entity(pool: &Database, kind: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    crate::common::db::query(
+        "INSERT INTO entities (id, kind, name, status) VALUES ($1, $2, $3, 'active')",
+        r#"INSERT INTO entities (id, kind, name, status) VALUES ($1, $2, $3, 'active')"#,
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(format!("graphql-identity-{kind}-{id}"))
+    .execute(pool)
+    .await
+    .expect("insert entity");
+    id
+}
+
+#[tokio::test]
+#[ignore]
+async fn create_access_token_returns_secret_once_and_credentials_list_contains_it() {
+    let pool = common::pool().await;
+    let entity_id = entity(&pool, "service").await;
+    let schema = build_schema(state(pool));
+
+    // Admin mints a token for the service entity (delegated) — admin holds global
+    // manage, so this is the sole credential-provisioning path now that the
+    // dedicated API-key surface is gone.
+    let created = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              createAccessToken(input: {{
+                name: "GraphQL provisioning token"
+                subjectId: "{entity_id}"
+                scopes: [{{ model: "Human", action: "read" }}]
+              }}) {{
+                credentialId
+                token
+                expiresAt
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let api_key = &created.data.into_json().expect("json data")["createAccessToken"];
+    let credential_id = api_key["credentialId"]
+        .as_str()
+        .expect("credential id")
+        .to_owned();
+    assert!(api_key["token"]
+        .as_str()
+        .is_some_and(|token| token.starts_with("atom_")));
+
+    let listed = schema
+        .execute(authed(format!(
+            r#"
+            {{
+              credentials(entityId: "{entity_id}") {{
+                items {{
+                  id
+                  kind
+                  status
+                  identifier
+                }}
+                total
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(listed.errors.is_empty(), "{:?}", listed.errors);
+    let credentials = listed.data.into_json().expect("json data")["credentials"]["items"]
+        .as_array()
+        .expect("credentials")
+        .clone();
+    assert!(credentials.iter().any(|credential| {
+        credential["id"] == credential_id
+            && credential["kind"] == "access_token"
+            && credential["status"] == "active"
+    }));
+}
+
+#[tokio::test]
+#[ignore]
+async fn access_tokens_are_self_scoped_with_scopes() {
+    let pool = common::pool().await;
+    let owner_id = entity(&pool, "human").await;
+    let other_id = entity(&pool, "human").await;
+    let auth_state = state(pool.clone());
+    let schema = build_schema(state(pool.clone()));
+    let name = format!("graphql-token-{}", Uuid::new_v4());
+
+    // Self-service creation requires at least one scope.
+    let empty = schema
+        .execute(authed_as(
+            owner_id,
+            format!(
+                r#"mutation {{ createAccessToken(input: {{ name: "{name}-empty", scopes: [] }}) {{ credentialId }} }}"#
+            ),
+        ))
+        .await;
+    assert!(!empty.errors.is_empty());
+    assert!(empty.errors[0].message.contains("at least one scope"));
+
+    let created = schema
+        .execute(authed_as(
+            owner_id,
+            format!(
+                r#"
+                mutation {{
+                  createAccessToken(input: {{
+                    name: "{name}",
+                    description: "CLI access",
+                    expiresAt: "2999-01-01T00:00:00Z",
+                    scopes: [
+                      {{ model: "Human", action: "read" }}
+                    ]
+                  }}) {{
+                    credentialId
+                    token
+                    name
+                    description
+                  }}
+                }}
+                "#
+            ),
+        ))
+        .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let created_json = created.data.into_json().expect("json data");
+    let pat = &created_json["createAccessToken"];
+    let credential_id = pat["credentialId"]
+        .as_str()
+        .expect("credential id")
+        .parse::<Uuid>()
+        .expect("credential uuid");
+    let token = pat["token"].as_str().expect("token").to_owned();
+    assert!(token.starts_with("atom_"));
+    assert_eq!(pat["name"], name);
+
+    let (kind, scoped, status): (CredentialKind, bool, CredentialStatus) =
+        crate::common::db::query_as(
+            "SELECT kind, scoped, status FROM credentials WHERE id = $1",
+            r#"SELECT kind, scoped, status FROM credentials WHERE id = $1"#,
+        )
+        .bind(credential_id)
+        .fetch_one(&pool)
+        .await
+        .expect("credential row");
+    assert_eq!(kind, CredentialKind::AccessToken);
+    assert!(scoped);
+    assert_eq!(status, CredentialStatus::Active);
+
+    let scopes: i64 = crate::common::db::query_scalar(
+        "SELECT COUNT(*) FROM access_token_scopes WHERE credential_id = $1",
+        "SELECT COUNT(*) FROM access_token_scopes WHERE credential_id = $1",
+    )
+    .bind(credential_id)
+    .fetch_one(&pool)
+    .await
+    .expect("scope count");
+    assert_eq!(scopes, 1);
+
+    // Owner sees the token with its scopes; the secret is not listed.
+    let owner_listed = schema
+        .execute(authed_as(
+            owner_id,
+            r#"{ accessTokens { items { credentialId name status scoped scopes { model action tenantId recordId } } total } }"#,
+        ))
+        .await;
+    assert!(owner_listed.errors.is_empty(), "{:?}", owner_listed.errors);
+    let owner_json = owner_listed.data.into_json().expect("json data");
+    let listed = owner_json["accessTokens"]["items"]
+        .as_array()
+        .expect("token list")
+        .iter()
+        .find(|item| item["credentialId"] == credential_id.to_string())
+        .expect("listed token")
+        .clone();
+    assert_eq!(listed["scoped"], true);
+    assert_eq!(listed["scopes"][0]["action"], "read");
+    assert_eq!(listed["scopes"][0]["model"], "Human");
+    assert!(!listed.as_object().unwrap().contains_key("token"));
+
+    // Self-scoped: a different entity sees none of the owner's tokens.
+    let other_listed = schema
+        .execute(authed_as(
+            other_id,
+            r#"{ accessTokens { items { credentialId } total } }"#,
+        ))
+        .await;
+    assert_eq!(
+        other_listed.data.into_json().expect("json data")["accessTokens"]["total"],
+        0
+    );
+
+    let authenticated = authenticate_token(&auth_state, &token)
+        .await
+        .expect("token authenticates");
+    assert_eq!(authenticated.entity_id, owner_id);
+    assert!(authenticated.session_id.is_none());
+
+    // A caller without credential-management authority over the owner cannot
+    // revoke (delegated revoke requires `manage` on the owner or its tenant).
+    let other_revoke = schema
+        .execute(authed_as(
+            other_id,
+            format!(r#"mutation {{ revokeAccessToken(credentialId: "{credential_id}") }}"#),
+        ))
+        .await;
+    assert!(!other_revoke.errors.is_empty());
+
+    let owner_revoke = schema
+        .execute(authed_as(
+            owner_id,
+            format!(r#"mutation {{ revokeAccessToken(credentialId: "{credential_id}") }}"#),
+        ))
+        .await;
+    assert!(owner_revoke.errors.is_empty(), "{:?}", owner_revoke.errors);
+    assert!(authenticate_token(&auth_state, &token).await.is_err());
+}
+
+#[tokio::test]
+#[ignore]
+async fn replace_access_token_scopes_is_owner_only_and_non_empty() {
+    let pool = common::pool().await;
+    let owner_id = entity(&pool, "human").await;
+    let other_id = entity(&pool, "human").await;
+    let schema = build_schema(state(pool.clone()));
+
+    let created = schema
+        .execute(authed_as(
+            owner_id,
+            r#"
+            mutation {
+              createAccessToken(input: {
+                name: "editable",
+                scopes: [{ model: "Human", action: "read" }]
+              }) { credentialId }
+            }
+            "#,
+        ))
+        .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let credential_id = created.data.into_json().expect("json")["createAccessToken"]
+        ["credentialId"]
+        .as_str()
+        .expect("credential id")
+        .to_owned();
+
+    // A different entity without credential-management authority over the
+    // owner cannot edit it (delegated replace requires `manage` on the owner).
+    let other = schema
+        .execute(authed_as(
+            other_id,
+            format!(
+                r#"
+                mutation {{
+                  replaceAccessTokenScopes(
+                    credentialId: "{credential_id}",
+                    scopes: [{{ model: "Human", action: "update" }}]
+                  )
+                }}
+                "#
+            ),
+        ))
+        .await;
+    assert!(!other.errors.is_empty());
+
+    // Empty scopes are rejected.
+    let empty = schema
+        .execute(authed_as(
+            owner_id,
+            format!(
+                r#"mutation {{ replaceAccessTokenScopes(credentialId: "{credential_id}", scopes: []) }}"#
+            ),
+        ))
+        .await;
+    assert!(!empty.errors.is_empty());
+    assert!(empty.errors[0].message.contains("at least one scope"));
+
+    // A scope names one of the app's models and an action Proton narrows.
+    for scope in [
+        r#"{ model: "Nothing", action: "read" }"#,
+        r#"{ model: "Human", action: "manage_credentials" }"#,
+    ] {
+        let refused = schema
+            .execute(authed_as(
+                owner_id,
+                format!(
+                    r#"mutation {{ replaceAccessTokenScopes(credentialId: "{credential_id}", scopes: [{scope}]) }}"#
+                ),
+            ))
+            .await;
+        assert!(!refused.errors.is_empty(), "{scope} must be refused");
+    }
+
+    // Owner replaces read → update; the stored scopes reflect the new action.
+    let replaced = schema
+        .execute(authed_as(
+            owner_id,
+            format!(
+                r#"
+                mutation {{
+                  replaceAccessTokenScopes(
+                    credentialId: "{credential_id}",
+                    scopes: [{{ model: "Human", action: "update" }}]
+                  )
+                }}
+                "#
+            ),
+        ))
+        .await;
+    assert!(replaced.errors.is_empty(), "{:?}", replaced.errors);
+
+    let actions: Vec<String> = crate::common::db::query_scalar(
+        "SELECT action FROM access_token_scopes WHERE credential_id = $1",
+        "SELECT action FROM access_token_scopes WHERE credential_id = $1",
+    )
+    .bind(credential_id.parse::<Uuid>().expect("uuid"))
+    .fetch_all(&pool)
+    .await
+    .expect("scope actions");
+    assert_eq!(actions, vec!["update".to_string()]);
+}
+
+#[tokio::test]
+#[ignore]
+async fn shared_key_can_be_created_revealed_and_used_for_authentication() {
+    let pool = common::pool().await;
+    let device_id = entity(&pool, "device").await;
+    let human_id = entity(&pool, "human").await;
+    let schema = build_schema(state(pool.clone()));
+
+    let rejected = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              createSharedKey(entityId: "{human_id}", input: {{}}) {{
+                credentialId
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(!rejected.errors.is_empty());
+    assert!(rejected.errors[0]
+        .message
+        .contains("cannot be created for human entities"));
+
+    let direct_human_insert = crate::common::db::query("INSERT INTO credentials (entity_id, kind, secret_hash) VALUES ($1, 'shared_key', 'hash')", r#"INSERT INTO credentials (entity_id, kind, secret_hash) VALUES ($1, 'shared_key', 'hash')"#)
+    .bind(human_id)
+    .execute(&pool)
+    .await;
+    let db_err = direct_human_insert
+        .expect_err("DB constraint should reject shared_key credentials for human entities");
+    assert!(atom::error::is_check_violation(&db_err));
+
+    let created = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              createSharedKey(entityId: "{device_id}", input: {{
+                description: "Provisioning key"
+              }}) {{
+                credentialId
+                key
+                expiresAt
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let created_json = created.data.into_json().expect("json data");
+    let shared_key = &created_json["createSharedKey"];
+    let credential_id = shared_key["credentialId"]
+        .as_str()
+        .expect("credential id")
+        .to_owned();
+    let key = shared_key["key"].as_str().expect("shared key").to_owned();
+    assert!(key.starts_with("atom_shared_"));
+
+    let (hash, metadata, ciphertext, lookup_hash): (
+        String,
+        serde_json::Value,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+    ) = crate::common::db::query_as("SELECT secret_hash, metadata, secret_ciphertext, secret_lookup_hash FROM credentials WHERE id = $1", r#"SELECT secret_hash, metadata, secret_ciphertext, secret_lookup_hash FROM credentials WHERE id = $1"#)
+    .bind(credential_id.parse::<Uuid>().expect("credential uuid"))
+    .fetch_one(&pool)
+    .await
+    .expect("credential row");
+    assert_ne!(hash, key);
+    // The plaintext key is never persisted; only the envelope-encrypted copy is.
+    assert!(metadata.get("shared_key").is_none());
+    let ciphertext = ciphertext.expect("secret ciphertext stored");
+    assert!(!ciphertext.windows(key.len()).any(|w| w == key.as_bytes()));
+    assert_eq!(lookup_hash.expect("lookup hash stored").len(), 32);
+
+    let device_kind_change = crate::common::db::query(
+        "UPDATE entities SET kind = 'human' WHERE id = $1",
+        r#"UPDATE entities SET kind = 'human' WHERE id = $1"#,
+    )
+    .bind(device_id)
+    .execute(&pool)
+    .await;
+    let db_err = device_kind_change
+        .expect_err("DB constraint should reject changing a shared-key device to non-device");
+    // Refused as a check violation, or by the callers' write trigger: a
+    // caller's kind never changes.
+    let code = db_err
+        .as_database_error()
+        .and_then(|e| e.code())
+        .map(|c| c.to_string());
+    assert!(
+        atom::error::is_check_violation(&db_err) || code.as_deref() == Some("AT001"),
+        "{db_err}"
+    );
+
+    let listed = schema
+        .execute(authed(format!(
+            r#"
+            {{
+              credentials(entityId: "{device_id}") {{
+                items {{
+                  id
+                  kind
+                  status
+                  identifier
+                }}
+                total
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(listed.errors.is_empty(), "{:?}", listed.errors);
+    let credentials = listed.data.into_json().expect("json data")["credentials"]["items"]
+        .as_array()
+        .expect("credentials")
+        .clone();
+    assert!(credentials.iter().any(|credential| {
+        credential["id"] == credential_id
+            && credential["kind"] == "shared_key"
+            && credential["status"] == "active"
+            && credential["identifier"].is_null()
+    }));
+
+    let revealed = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              revealSharedKey(entityId: "{device_id}", credentialId: "{credential_id}") {{
+                credentialId
+                key
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(revealed.errors.is_empty(), "{:?}", revealed.errors);
+    assert_eq!(
+        revealed.data.into_json().expect("json data")["revealSharedKey"]["key"],
+        key
+    );
+
+    // Revealing secret material must leave a durable compliance record.
+    let reveal_audit: serde_json::Value = crate::common::db::query_scalar("SELECT details FROM audit_logs WHERE event = 'credential.reveal' \
+         AND target_id = $1 AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1", r#"SELECT details FROM audit_logs WHERE event = 'credential.reveal' AND target_id = $1 AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1"#)
+    .bind(device_id)
+    .fetch_one(&pool)
+    .await
+    .expect("credential.reveal audit row");
+    assert_eq!(reveal_audit["kind"], serde_json::json!("shared_key"));
+    assert_eq!(
+        reveal_audit["credential_id"],
+        serde_json::json!(credential_id)
+    );
+
+    let password_kind_rejected = identity_service::authenticate_credential_in_tenant(
+        &pool,
+        &Config::for_tests(),
+        &device_id.to_string(),
+        &key,
+        None,
+        CredentialKind::Password,
+    )
+    .await
+    .expect_err("shared key must not authenticate as password");
+    assert!(password_kind_rejected
+        .to_string()
+        .contains("invalid credentials"));
+
+    let authenticated = identity_service::authenticate_credential_in_tenant(
+        &pool,
+        &Config::for_tests(),
+        &device_id.to_string(),
+        &key,
+        None,
+        CredentialKind::SharedKey,
+    )
+    .await
+    .expect("authenticate shared key");
+    assert_eq!(authenticated.entity_id, device_id);
+    assert_eq!(authenticated.credential_id.to_string(), credential_id);
+    assert_eq!(
+        authenticated.kind,
+        atom::models::enums::CredentialKind::SharedKey
+    );
+
+    // Tampering with the stored ciphertext must surface as an unrecoverable key
+    // rather than returning a wrong secret.
+    crate::common::db::query(
+        r#"UPDATE credentials
+           SET secret_ciphertext = decode(md5(random()::text), 'hex')
+           WHERE id = $1"#,
+        r#"UPDATE credentials
+           SET secret_ciphertext = unhex(md5(random()))
+           WHERE id = $1"#,
+    )
+    .bind(credential_id.parse::<Uuid>().expect("credential uuid"))
+    .execute(&pool)
+    .await
+    .expect("corrupt shared key ciphertext");
+
+    let lost_key = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              revealSharedKey(entityId: "{device_id}", credentialId: "{credential_id}") {{
+                key
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(!lost_key.errors.is_empty());
+    assert!(lost_key.errors[0]
+        .message
+        .contains("could not retrieve the shared key"));
+}
+
+#[tokio::test]
+#[ignore]
+async fn arbitrary_shared_key_uses_indexed_lookup_and_explicit_kind() {
+    let pool = common::pool().await;
+    let device_id = entity(&pool, "device").await;
+    let schema = build_schema(state(pool.clone()));
+    let manual_key = format!("manual-device-key-{}", Uuid::new_v4());
+
+    let created = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              createSharedKey(entityId: "{device_id}", input: {{
+                key: "{manual_key}",
+                description: "Imported provisioning key"
+              }}) {{
+                credentialId
+                key
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let created_json = created.data.into_json().expect("json data");
+    let credential_id = created_json["createSharedKey"]["credentialId"]
+        .as_str()
+        .expect("credential id")
+        .to_owned();
+    assert_eq!(created_json["createSharedKey"]["key"], manual_key);
+
+    let (stored_hash, lookup_hash, metadata): (String, Option<Vec<u8>>, serde_json::Value) =
+        crate::common::db::query_as(
+            "SELECT secret_hash, secret_lookup_hash, metadata FROM credentials WHERE id = $1",
+            r#"SELECT secret_hash, secret_lookup_hash, metadata FROM credentials WHERE id = $1"#,
+        )
+        .bind(credential_id.parse::<Uuid>().expect("credential uuid"))
+        .fetch_one(&pool)
+        .await
+        .expect("credential row");
+    assert_ne!(stored_hash, manual_key);
+    assert_eq!(lookup_hash.expect("lookup hash stored").len(), 32);
+    assert!(metadata.get("shared_key").is_none());
+
+    let authenticated = identity_service::authenticate_credential_in_tenant(
+        &pool,
+        &Config::for_tests(),
+        &device_id.to_string(),
+        &manual_key,
+        None,
+        CredentialKind::SharedKey,
+    )
+    .await
+    .expect("authenticate arbitrary shared key");
+    assert_eq!(authenticated.entity_id, device_id);
+    assert_eq!(authenticated.credential_id.to_string(), credential_id);
+
+    let wrong_kind = identity_service::authenticate_credential_in_tenant(
+        &pool,
+        &Config::for_tests(),
+        &device_id.to_string(),
+        &manual_key,
+        None,
+        CredentialKind::Password,
+    )
+    .await
+    .expect_err("shared key must not authenticate as password");
+    assert!(wrong_kind.to_string().contains("invalid credentials"));
+}
+
+#[tokio::test]
+#[ignore]
+async fn shared_key_works_for_non_device_machine_entities() {
+    let pool = common::pool().await;
+    let service_id = entity(&pool, "service").await;
+    let schema = build_schema(state(pool.clone()));
+
+    let created = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              createSharedKey(entityId: "{service_id}", input: {{}}) {{
+                credentialId
+                key
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let created_json = created.data.into_json().expect("json data");
+    let credential_id = created_json["createSharedKey"]["credentialId"]
+        .as_str()
+        .expect("credential id")
+        .to_owned();
+    let key = created_json["createSharedKey"]["key"]
+        .as_str()
+        .expect("shared key")
+        .to_owned();
+
+    let revealed = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              revealSharedKey(entityId: "{service_id}", credentialId: "{credential_id}") {{
+                key
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(revealed.errors.is_empty(), "{:?}", revealed.errors);
+    assert_eq!(
+        revealed.data.into_json().expect("json data")["revealSharedKey"]["key"],
+        key
+    );
+
+    let authenticated = identity_service::authenticate_credential_in_tenant(
+        &pool,
+        &Config::for_tests(),
+        &service_id.to_string(),
+        &key,
+        None,
+        CredentialKind::SharedKey,
+    )
+    .await
+    .expect("authenticate shared key for service entity");
+    assert_eq!(authenticated.entity_id, service_id);
+    assert_eq!(
+        authenticated.kind,
+        atom::models::enums::CredentialKind::SharedKey
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn add_and_remove_ownership() {
+    let pool = common::pool().await;
+    let owner_id = entity(&pool, "human").await;
+    let owned_id = entity(&pool, "device").await;
+    let schema = build_schema(state(pool));
+
+    let added = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              addOwnership(ownerId: "{owner_id}", ownedId: "{owned_id}", relation: "manages") {{
+                ownerId
+                ownedId
+                relation
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(added.errors.is_empty(), "{:?}", added.errors);
+    let ownership = &added.data.into_json().expect("json data")["addOwnership"];
+    assert_eq!(ownership["ownerId"], owner_id.to_string());
+    assert_eq!(ownership["ownedId"], owned_id.to_string());
+    assert_eq!(ownership["relation"], "manages");
+
+    let listed = schema
+        .execute(authed(format!(
+            r#"
+            {{
+              ownedEntities(ownerId: "{owner_id}") {{
+                id
+              }}
+            }}
+            "#
+        )))
+        .await;
+    assert!(listed.errors.is_empty(), "{:?}", listed.errors);
+    assert!(listed.data.into_json().expect("json data")["ownedEntities"]
+        .as_array()
+        .expect("owned entities")
+        .iter()
+        .any(|entity| entity["id"] == owned_id.to_string()));
+
+    let removed = schema
+        .execute(authed(format!(
+            r#"
+            mutation {{
+              removeOwnership(ownerId: "{owner_id}", ownedId: "{owned_id}")
+            }}
+            "#
+        )))
+        .await;
+    assert!(removed.errors.is_empty(), "{:?}", removed.errors);
+    assert_eq!(
+        removed.data.into_json().expect("json data")["removeOwnership"],
+        true
+    );
+}
+
+/// The unscoped contract (`scoped: false`, no `scopes`): the token carries
+/// the owner's full live grants with no ceiling — the provisioning path used by
+/// Magistrala service tokens. Admin (seeded platform `manage`) delegated-mints for
+/// a service entity; a ceiling is never written and the auth layer imposes no cap.
+/// Unscoped tokens may not carry scopes, and a scoped caller may not mint one.
+#[tokio::test]
+#[ignore]
+async fn unscoped_access_token_carries_owner_authority() {
+    let pool = common::pool().await;
+    let owner = entity(&pool, "service").await;
+    let app_state = state(pool.clone());
+    let schema = build_schema(state(pool.clone()));
+
+    let created = schema
+        .execute(authed(format!(
+            r#"mutation {{ createAccessToken(input: {{ name: "svc", subjectId: "{owner}", scoped: false, scopes: [] }}) {{ credentialId token }} }}"#
+        )))
+        .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let json = created.data.into_json().expect("json");
+    let cred_id = json["createAccessToken"]["credentialId"]
+        .as_str()
+        .expect("id")
+        .parse::<Uuid>()
+        .expect("uuid");
+    let token = json["createAccessToken"]["token"]
+        .as_str()
+        .expect("token")
+        .to_string();
+
+    // Persisted unscoped, with zero ceiling rows.
+    let scoped: bool = crate::common::db::query_scalar(
+        "SELECT scoped FROM credentials WHERE id = $1",
+        r#"SELECT scoped FROM credentials WHERE id = $1"#,
+    )
+    .bind(cred_id)
+    .fetch_one(&pool)
+    .await
+    .expect("scoped");
+    assert!(!scoped, "token must persist as unscoped");
+    let scope_rows: i64 = crate::common::db::query_scalar(
+        "SELECT count(*) FROM access_token_scopes WHERE credential_id = $1",
+        "SELECT count(*) FROM access_token_scopes WHERE credential_id = $1",
+    )
+    .bind(cred_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count");
+    assert_eq!(scope_rows, 0, "unscoped token must have no scopes");
+
+    // Auth layer imposes no ceiling — evaluation uses the owner's full live grants.
+    let ctx = authenticate_token(&app_state, &token).await.expect("auth");
+    assert_eq!(ctx.entity_id, owner);
+    assert!(!ctx.scoped);
+
+    // An unscoped request may not carry a ceiling.
+    let bad = schema
+        .execute(authed(format!(
+            r#"mutation {{ createAccessToken(input: {{ name: "bad", subjectId: "{owner}", scoped: false, scopes: [{{ model: "Human", action: "read" }}] }}) {{ credentialId }} }}"#
+        )))
+        .await;
+    assert!(
+        !bad.errors.is_empty(),
+        "unscoped token must not carry scopes"
+    );
+
+    // A scoped caller may not mint an unscoped token (credential-management gate
+    // rejects scoped callers).
+    let scoped_caller = schema
+        .execute(authed_scoped(
+            owner,
+            r#"mutation { createAccessToken(input: { name: "esc", scoped: false, scopes: [] }) { credentialId } }"#,
+        ))
+        .await;
+    assert!(
+        !scoped_caller.errors.is_empty(),
+        "scoped caller must not mint an unscoped token"
+    );
+}
+
+/// Access tokens minted without a deployment KEK fall back to the argon2
+/// verifier (no `secret_lookup_hash`); authentication must still work — and a
+/// KEK-minted token must carry the keyed HMAC digest instead of an argon2 hash.
+#[tokio::test]
+#[ignore]
+async fn access_token_verifier_hmac_and_argon2_fallback() {
+    let pool = common::pool().await;
+    let owner = entity(&pool, "service").await;
+    let app_state = state(pool.clone());
+
+    let request = || atom::models::token::CreateAccessToken {
+        name: "verifier".into(),
+        description: None,
+        expires_at: None,
+        scopes: vec![],
+    };
+
+    // No KEK at mint time → argon2 fallback row; still authenticates.
+    let fallback = identity_service::create_access_token(
+        &pool,
+        &atom::config::SigningKeyConfig::default(),
+        owner,
+        request(),
+        false,
+    )
+    .await
+    .expect("mint without KEK");
+    let (hash, lookup): (Option<String>, Option<Vec<u8>>) = crate::common::db::query_as(
+        "SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1",
+        r#"SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1"#,
+    )
+    .bind(fallback.credential_id)
+    .fetch_one(&pool)
+    .await
+    .expect("row");
+    assert!(hash.is_some(), "no-KEK mint must store an argon2 hash");
+    assert!(
+        lookup.is_none(),
+        "no-KEK mint must not store a keyed digest"
+    );
+    let ctx = authenticate_token(&app_state, &fallback.token)
+        .await
+        .expect("argon2 fallback token authenticates");
+    assert_eq!(ctx.entity_id, owner);
+
+    // KEK present at mint time → keyed HMAC digest, no argon2 hash.
+    let hmac_minted = identity_service::create_access_token(
+        &pool,
+        &app_state.config.signing_keys,
+        owner,
+        request(),
+        false,
+    )
+    .await
+    .expect("mint with KEK");
+    let (hash, lookup): (Option<String>, Option<Vec<u8>>) = crate::common::db::query_as(
+        "SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1",
+        r#"SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1"#,
+    )
+    .bind(hmac_minted.credential_id)
+    .fetch_one(&pool)
+    .await
+    .expect("row");
+    assert!(hash.is_none(), "KEK mint must not store an argon2 hash");
+    assert!(lookup.is_some(), "KEK mint must store the keyed digest");
+    let ctx = authenticate_token(&app_state, &hmac_minted.token)
+        .await
+        .expect("hmac token authenticates");
+    assert_eq!(ctx.entity_id, owner);
+
+    // Wrong secret with a valid credential id is rejected without leaking state.
+    let mut forged = hmac_minted.token.clone();
+    let flipped = if forged.ends_with('0') { "1" } else { "0" };
+    forged.truncate(forged.len() - 1);
+    forged.push_str(flipped);
+    let err = authenticate_token(&app_state, &forged)
+        .await
+        .expect_err("forged secret must fail");
+    assert!(format!("{err:?}").contains("invalid api key"));
+}
+
+/// A token whose `expiresAt` is already in the past would be born dead; creation
+/// must reject it up front instead of minting a credential that can never
+/// authenticate.
+#[tokio::test]
+#[ignore]
+async fn create_access_token_rejects_past_expiry() {
+    let pool = common::pool().await;
+    let schema = build_schema(state(pool.clone()));
+
+    let resp = schema
+        .execute(authed(
+            r#"mutation { createAccessToken(input: { name: "dead", expiresAt: "2020-01-01T00:00:00Z", scopes: [{ model: "Human", action: "read" }] }) { credentialId } }"#,
+        ))
+        .await;
+    assert!(!resp.errors.is_empty(), "past expiry must be rejected");
+    assert!(
+        resp.errors[0].message.contains("future"),
+        "unexpected error: {}",
+        resp.errors[0].message
+    );
+}
+
+/// A delegated mint is audited under the token owner's tenant, so the event is
+/// visible in that tenant's audit trail even when the minting admin is
+/// platform-scoped (NULL tenant).
+#[tokio::test]
+#[ignore]
+async fn delegated_mint_audit_row_carries_owner_tenant() {
+    let pool = common::pool().await;
+    let tenant_id = Uuid::new_v4();
+    crate::common::db::query(
+        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
+        r#"INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')"#,
+    )
+    .bind(tenant_id)
+    .bind(format!("audit-tenant-{tenant_id}"))
+    .execute(&pool)
+    .await
+    .expect("tenant");
+    let owner = Uuid::new_v4();
+    crate::common::db::query("INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, 'service', $2, 'active', $3)", r#"INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, 'service', $2, 'active', $3)"#)
+    .bind(owner)
+    .bind(format!("audit-owner-{owner}"))
+    .bind(tenant_id)
+    .execute(&pool)
+    .await
+    .expect("entity");
+    let schema = build_schema(state(pool.clone()));
+
+    let resp = schema
+        .execute(authed(format!(
+            r#"mutation {{ createAccessToken(input: {{ name: "svc", subjectId: "{owner}", scopes: [{{ model: "Human", action: "read", tenantId: "{tenant_id}" }}] }}) {{ credentialId }} }}"#
+        )))
+        .await;
+    assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+    let cred_id = resp.data.into_json().expect("json")["createAccessToken"]["credentialId"]
+        .as_str()
+        .expect("id")
+        .parse::<Uuid>()
+        .expect("uuid");
+
+    let audit_tenant: Option<Uuid> = crate::common::db::query_scalar(
+        r#"SELECT tenant_id FROM audit_logs
+           WHERE target_id = $1 AND event = 'credential.create'
+           ORDER BY created_at DESC LIMIT 1"#,
+        r#"SELECT tenant_id FROM audit_logs
+           WHERE target_id = $1 AND event = 'credential.create'
+           ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .bind(cred_id)
+    .fetch_one(&pool)
+    .await
+    .expect("audit row");
+    assert_eq!(
+        audit_tenant,
+        Some(tenant_id),
+        "delegated mint must be audited under the owner's tenant"
+    );
+}
+
+/// A token minted without a KEK (argon2 verifier) upgrades to the keyed HMAC
+/// digest on its first successful authentication once a KEK is configured, and
+/// the upgraded row keeps authenticating.
+#[tokio::test]
+#[ignore]
+async fn argon2_access_token_upgrades_to_hmac_on_use() {
+    let pool = common::pool().await;
+    let owner = entity(&pool, "service").await;
+    // `Config::for_tests()` carries a deterministic KEK.
+    let app_state = state(pool.clone());
+
+    let minted = identity_service::create_access_token(
+        &pool,
+        &atom::config::SigningKeyConfig::default(),
+        owner,
+        atom::models::token::CreateAccessToken {
+            name: "upgrade".into(),
+            description: None,
+            expires_at: None,
+            scopes: vec![],
+        },
+        false,
+    )
+    .await
+    .expect("mint without KEK");
+
+    let ctx = authenticate_token(&app_state, &minted.token)
+        .await
+        .expect("argon2 token authenticates");
+    assert_eq!(ctx.entity_id, owner);
+
+    let (hash, lookup): (Option<String>, Option<Vec<u8>>) = crate::common::db::query_as(
+        "SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1",
+        r#"SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1"#,
+    )
+    .bind(minted.credential_id)
+    .fetch_one(&pool)
+    .await
+    .expect("row");
+    assert!(
+        lookup.is_some(),
+        "first use with a KEK must store the keyed digest"
+    );
+    assert!(
+        hash.is_none(),
+        "the argon2 hash must be dropped after the upgrade"
+    );
+
+    let ctx = authenticate_token(&app_state, &minted.token)
+        .await
+        .expect("upgraded token authenticates");
+    assert_eq!(ctx.entity_id, owner);
+}
+
+/// Successful bearer authentication stamps `last_used_at` (surfaced as
+/// `lastUsedAt` in the owner's token listing); a repeat inside the five-minute
+/// throttle window must not advance the stamp.
+#[tokio::test]
+#[ignore]
+async fn access_token_authentication_stamps_last_used_at() {
+    let pool = common::pool().await;
+    let owner = entity(&pool, "service").await;
+    let app_state = state(pool.clone());
+
+    let minted = identity_service::create_access_token(
+        &pool,
+        &app_state.config.signing_keys,
+        owner,
+        atom::models::token::CreateAccessToken {
+            name: "usage".into(),
+            description: None,
+            expires_at: None,
+            scopes: vec![],
+        },
+        false,
+    )
+    .await
+    .expect("mint");
+
+    let last_used = |pool: Database, id: Uuid| async move {
+        crate::common::db::query_scalar::<Option<chrono::DateTime<chrono::Utc>>>(
+            "SELECT last_used_at FROM credentials WHERE id = $1",
+            r#"SELECT last_used_at FROM credentials WHERE id = $1"#,
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .expect("credential row")
+    };
+
+    assert!(
+        last_used(pool.clone(), minted.credential_id)
+            .await
+            .is_none(),
+        "an unused token has no usage stamp"
+    );
+
+    authenticate_token(&app_state, &minted.token)
+        .await
+        .expect("authenticate");
+    let stamped = last_used(pool.clone(), minted.credential_id)
+        .await
+        .expect("first use must stamp last_used_at");
+
+    authenticate_token(&app_state, &minted.token)
+        .await
+        .expect("authenticate again");
+    let second = last_used(pool.clone(), minted.credential_id).await;
+    assert_eq!(
+        second,
+        Some(stamped),
+        "a repeat within the throttle window must not advance the stamp"
+    );
+
+    // The owner-facing listing surfaces the stamp.
+    let schema = build_schema(state(pool.clone()));
+    let listed = schema
+        .execute(authed_as(
+            owner,
+            "query { accessTokens { items { credentialId lastUsedAt } } }",
+        ))
+        .await;
+    assert!(listed.errors.is_empty(), "{:?}", listed.errors);
+    let json = listed.data.into_json().expect("json");
+    let item = json["accessTokens"]["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|t| t["credentialId"] == minted.credential_id.to_string().as_str())
+        .cloned()
+        .expect("token listed");
+    assert!(
+        item["lastUsedAt"].is_string(),
+        "lastUsedAt must be surfaced in the listing"
+    );
+}
+
+/// Admin lifecycle parity for delegated tokens: the unscoped admin who holds
+/// `manage` on the owner can list the owner's tokens (ceiling included),
+/// replace the ceiling, and revoke — while an unrelated caller and a scoped
+/// caller are refused. Audit rows carry `delegated: true`.
+#[tokio::test]
+#[ignore]
+async fn admin_lists_and_manages_delegated_tokens() {
+    let pool = common::pool().await;
+    let owner = entity(&pool, "service").await;
+    let outsider = entity(&pool, "human").await;
+    let schema = build_schema(state(pool.clone()));
+
+    // Admin (seeded platform manage) delegated-mints a scoped token.
+    let created = schema
+        .execute(authed(format!(
+            r#"mutation {{ createAccessToken(input: {{ name: "svc", subjectId: "{owner}", scopes: [{{ model: "Device", action: "read" }}] }}) {{ credentialId }} }}"#
+        )))
+        .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let cred_id = created.data.into_json().expect("json")["createAccessToken"]["credentialId"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+
+    // Delegated listing returns the token with its ceiling.
+    let list_query = format!(
+        r#"query {{ accessTokens(subjectId: "{owner}") {{ items {{ credentialId name scoped scopes {{ model action tenantId recordId }} }} total }} }}"#
+    );
+    let listed = schema.execute(authed(list_query.clone())).await;
+    assert!(listed.errors.is_empty(), "{:?}", listed.errors);
+    let json = listed.data.into_json().expect("json");
+    let item = json["accessTokens"]["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|t| t["credentialId"] == cred_id.as_str())
+        .cloned()
+        .expect("delegated token listed for the admin");
+    assert_eq!(item["scoped"], true);
+    assert_eq!(item["scopes"][0]["model"], "Device");
+
+    // An unrelated caller and a scoped caller are refused.
+    let denied = schema
+        .execute(authed_as(outsider, list_query.clone()))
+        .await;
+    assert!(
+        !denied.errors.is_empty(),
+        "caller without manage must not list another subject's tokens"
+    );
+    let scoped_denied = schema
+        .execute(authed_scoped(common::admin_id(), list_query))
+        .await;
+    assert!(
+        !scoped_denied.errors.is_empty(),
+        "a scoped caller must not list another subject's tokens"
+    );
+
+    // Admin replaces the delegated token's ceiling.
+    let replace_mutation = format!(
+        r#"mutation {{ replaceAccessTokenScopes(credentialId: "{cred_id}", scopes: [{{ model: "Human", action: "read" }}]) }}"#,
+    );
+    let replaced = schema.execute(authed(replace_mutation.clone())).await;
+    assert!(replaced.errors.is_empty(), "{:?}", replaced.errors);
+    let models: Vec<String> = crate::common::db::query_scalar(
+        "SELECT model FROM access_token_scopes WHERE credential_id = $1",
+        "SELECT model FROM access_token_scopes WHERE credential_id = $1",
+    )
+    .bind(cred_id.parse::<Uuid>().expect("uuid"))
+    .fetch_all(&pool)
+    .await
+    .expect("scopes");
+    assert_eq!(models, vec!["Human".to_string()]);
+
+    // An unrelated caller cannot replace or revoke it.
+    let outsider_replace = schema.execute(authed_as(outsider, replace_mutation)).await;
+    assert!(
+        !outsider_replace.errors.is_empty(),
+        "caller without manage must not replace another subject's ceiling"
+    );
+    let outsider_revoke = schema
+        .execute(authed_as(
+            outsider,
+            format!(r#"mutation {{ revokeAccessToken(credentialId: "{cred_id}") }}"#),
+        ))
+        .await;
+    assert!(
+        !outsider_revoke.errors.is_empty(),
+        "caller without manage must not revoke another subject's token"
+    );
+
+    // Admin revokes it; the audit row is delegated and stamped for the owner.
+    let revoked = schema
+        .execute(authed(format!(
+            r#"mutation {{ revokeAccessToken(credentialId: "{cred_id}") }}"#
+        )))
+        .await;
+    assert!(revoked.errors.is_empty(), "{:?}", revoked.errors);
+    let status: String = crate::common::db::query_scalar(
+        "SELECT status FROM credentials WHERE id = $1",
+        r#"SELECT status FROM credentials WHERE id = $1"#,
+    )
+    .bind(cred_id.parse::<Uuid>().expect("uuid"))
+    .fetch_one(&pool)
+    .await
+    .expect("credential");
+    assert_eq!(status, "revoked");
+    let delegated: serde_json::Value = crate::common::db::query_scalar(
+        r#"SELECT details FROM audit_logs
+           WHERE target_id = $1 AND event = 'credential.revoke'
+           ORDER BY created_at DESC LIMIT 1"#,
+        r#"SELECT details FROM audit_logs
+           WHERE target_id = $1 AND event = 'credential.revoke'
+           ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .bind(cred_id.parse::<Uuid>().expect("uuid"))
+    .fetch_one(&pool)
+    .await
+    .expect("audit row");
+    assert_eq!(delegated["delegated"], true);
+}
+
+/// The token listing filters by status and paginates with a full filtered
+/// `total`, so revoked tokens do not pile into the default view forever.
+#[tokio::test]
+#[ignore]
+async fn access_tokens_listing_filters_and_paginates() {
+    let pool = common::pool().await;
+    let owner = entity(&pool, "service").await;
+    let app_state = state(pool.clone());
+    let schema = build_schema(state(pool.clone()));
+
+    let mut cred_ids = Vec::new();
+    for name in ["one", "two", "three"] {
+        let minted = identity_service::create_access_token(
+            &pool,
+            &app_state.config.signing_keys,
+            owner,
+            atom::models::token::CreateAccessToken {
+                name: name.into(),
+                description: None,
+                expires_at: None,
+                scopes: vec![],
+            },
+            false,
+        )
+        .await
+        .expect("mint");
+        cred_ids.push(minted.credential_id);
+    }
+    identity_service::revoke_access_token(&pool, owner, cred_ids[0])
+        .await
+        .expect("revoke");
+
+    let list = |args: &str| {
+        let query =
+            format!(r#"query {{ accessTokens{args} {{ items {{ credentialId }} total }} }}"#);
+        schema.execute(authed_as(owner, query))
+    };
+
+    let active = list(r#"(status: "active")"#).await;
+    assert!(active.errors.is_empty(), "{:?}", active.errors);
+    let json = active.data.into_json().expect("json");
+    assert_eq!(json["accessTokens"]["total"], 2);
+    assert_eq!(
+        json["accessTokens"]["items"]
+            .as_array()
+            .expect("items")
+            .len(),
+        2
+    );
+
+    let revoked = list(r#"(status: "revoked")"#).await;
+    let json = revoked.data.into_json().expect("json");
+    assert_eq!(json["accessTokens"]["total"], 1);
+    assert_eq!(
+        json["accessTokens"]["items"][0]["credentialId"],
+        cred_ids[0].to_string().as_str()
+    );
+
+    let all = list("").await;
+    let json = all.data.into_json().expect("json");
+    assert_eq!(json["accessTokens"]["total"], 3);
+
+    let page = list("(limit: 1, offset: 1)").await;
+    let json = page.data.into_json().expect("json");
+    assert_eq!(json["accessTokens"]["total"], 3, "total spans all pages");
+    assert_eq!(
+        json["accessTokens"]["items"]
+            .as_array()
+            .expect("items")
+            .len(),
+        1
+    );
+
+    let empty_page = list("(limit: 1, offset: 10)").await;
+    let json = empty_page.data.into_json().expect("json");
+    assert_eq!(
+        json["accessTokens"]["total"], 3,
+        "total still spans all pages when this page is empty"
+    );
+    assert_eq!(
+        json["accessTokens"]["items"]
+            .as_array()
+            .expect("items")
+            .len(),
+        0
+    );
+
+    let invalid = list(r#"(status: "nonsense")"#).await;
+    assert!(
+        !invalid.errors.is_empty(),
+        "an unknown status filter must be rejected"
+    );
+}

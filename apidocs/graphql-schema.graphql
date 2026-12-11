@@ -5,7 +5,7 @@ type AccessToken {
 	identifier: String
 	status: String!
 	scoped: Boolean!
-	permissions: [AccessTokenPermission!]!
+	scopes: [AccessTokenScope!]!
 	expiresAt: String
 	lastUsedAt: String
 	createdAt: String!
@@ -21,26 +21,6 @@ type AccessTokenList {
 	total: Int!
 }
 
-type AccessTokenPermission {
-	actions: [String!]!
-	scopeMode: String!
-	tenantId: ID
-	objectKind: String
-	objectType: String
-	objectId: ID
-	conditions: JSON!
-}
-
-input AccessTokenPermissionInput {
-	actions: [String!]!
-	scopeMode: String!
-	tenantId: ID
-	objectKind: String
-	objectType: String
-	objectId: ID
-	conditions: JSON
-}
-
 type AccessTokenResponse {
 	credentialId: ID!
 	token: String!
@@ -49,88 +29,23 @@ type AccessTokenResponse {
 	expiresAt: String
 }
 
-type Action {
-	id: ID!
-	name: String!
-	applicability: [ActionApplicability!]!
-	description: String
-	createdAt: String!
-	updatedAt: String
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type ActionApplicability {
-	objectKind: String!
-	objectType: String
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type ActionApplicabilityEntry {
-	id: String!
-	actionId: ID!
-	actionName: String!
-	description: String
-	objectKind: String!
-	objectType: String
-	createdAt: String!
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-input ActionApplicabilityInput {
-	objectKind: String!
-	objectType: String
-}
-
-type ActionApplicabilityList {
-	items: [ActionApplicabilityEntry!]!
-	total: Int!
-}
-
-type ActionAssignmentRule {
-	id: ID!
+type AccessTokenScope {
+	model: String!
+	action: String!
 	tenantId: ID
-	entityKind: EntityKind!
-	actionName: String!
-	objectKind: String!
-	objectType: String
-	decision: ActionAssignmentRuleDecision!
-	isAbsolute: Boolean!
-	createdAt: String!
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
+	recordId: ID
 }
 
-enum ActionAssignmentRuleDecision {
-	allow
-	deny
-	require_override
-}
-
-type ActionAssignmentRuleList {
-	items: [ActionAssignmentRule!]!
-	total: Int!
-}
-
-type ActionList {
-	items: [Action!]!
-	total: Int!
-}
-
-input AddActionApplicabilityInput {
-	actionId: ID!
-	objectKind: String!
-	objectType: String
+"""
+One scope of an access token: `action` (`read`, `create`, `update` or
+`delete`) on the records of the app's `model`, only in `tenantId` and only
+on the record `recordId` when given.
+"""
+input AccessTokenScopeInput {
+	model: String!
+	action: String!
+	tenantId: ID
+	recordId: ID
 }
 
 type ApiEndpoint {
@@ -174,20 +89,6 @@ type ApiEndpointExecutionList {
 type ApiEndpointList {
 	items: [ApiEndpoint!]!
 	total: Int!
-}
-
-"""
-How `orderAttribute` values are compared.
-"""
-enum AttributeValueType {
-	"""
-	Compare the attribute as text.
-	"""
-	TEXT
-	"""
-	Compare numerically; non-numeric and missing values sort last.
-	"""
-	NUMBER
 }
 
 type AuditLog {
@@ -261,49 +162,81 @@ type AuthorityImportResult {
 
 type AuthorizedObjectIdList {
 	ids: [ID!]!
-	total: Int!
+	"""
+	Pass as `after` for the next page; none when this page is the last.
+	"""
+	nextAfter: ID
 }
 
+"""
+Which records of the app's `model` may `subjectId` do `action` on, in
+`tenantId`?
+"""
 input AuthorizedObjectIdsInput {
 	subjectId: ID!
+	model: String!
 	action: String!
-	objectKind: String!
-	objectType: String
 	tenantId: ID
-	q: String
-	attributesContains: JSON
-	externalId: String
-	profileId: ID
-	entityStatus: EntityStatus
-	parentGroupId: ID
-	includeDescendants: Boolean
+	"""
+	At most this many ids (default 100, at most 1000).
+	"""
 	limit: Int
-	offset: Int
+	"""
+	The `nextAfter` of the previous page.
+	"""
+	after: ID
 }
 
+"""
+One check: may `subjectId` do `action` on record `id` of the app's
+`model`, in `tenantId`?
+"""
 input AuthzCheckInput {
 	subjectId: ID!
+	model: String!
+	id: ID!
 	action: String!
-	resourceId: ID
-	objectKind: String
-	objectId: ID
+	"""
+	The tenant the request is in; without one, only records outside any
+	tenant are reached.
+	"""
+	tenantId: ID
+	"""
+	The request attributes the app declares on the action, as an object
+	of strings.
+	"""
 	context: JSON
 }
 
+"""
+Why the app allows a check or not: its tenant guard, and each allow and
+deny of the rule with whether it holds. Allowed is the guard, some allow,
+and no deny.
+"""
 type AuthzExplainResponse {
 	allowed: Boolean!
-	reason: String!
-	subject: JSON
-	resource: JSON
-	capability: JSON
-	matchedBinding: JSON
-	evaluatedBindings: JSON!
+	steps: [AuthzExplainStep!]!
+}
+
+"""
+One step of an explanation.
+"""
+type AuthzExplainStep {
+	"""
+	`guard`, `allow` or `deny`; or `active`, `token`, `caller` when Atom
+	refuses before asking the rule.
+	"""
+	kind: String!
+	rule: String!
+	holds: Boolean!
 }
 
 type AuthzResponse {
 	allowed: Boolean!
+	"""
+	Why, in words.
+	"""
 	reason: String!
-	details: JSON
 }
 
 type BulkRevokeCertificateItem {
@@ -368,13 +301,6 @@ type CertificateRevocation {
 	idempotentReplay: Boolean!
 }
 
-enum ChangeOperation {
-	create
-	update
-	delete
-	check
-}
-
 type ComponentCheck {
 	status: ComponentStatus!
 	message: String!
@@ -391,42 +317,24 @@ input CreateAccessTokenInput {
 	name: String!
 	description: String
 	expiresAt: String
-	permissions: [AccessTokenPermissionInput!]!
+	"""
+	What a scoped token allows: `Model:action` on the app's records.
+	"""
+	scopes: [AccessTokenScopeInput!]! = []
 	"""
 	Mint the token for another subject (delegated). Omitted or equal to the
 	caller = self-service. A different subject requires an unscoped caller with
-	`manage` on the target; the ceiling is still capped by the *target's* live
-	authority at evaluation time.
+	credential management over the target; the token still allows only what
+	the target may do.
 	"""
 	subjectId: ID
 	"""
-	Whether the token is capped by a permission ceiling. Defaults to `true`.
-	`false` mints an *unscoped* token that carries the owner's full live grants
-	(no ceiling) and must be sent with an empty `permissions` list. Minting an
-	unscoped token requires credential-management authority over the owner.
+	Whether the token allows only its `scopes`. Defaults to `true`. `false`
+	mints an *unscoped* token that acts with the owner's full authority and
+	must be sent with no scopes. Minting an unscoped token requires
+	credential-management authority over the owner.
 	"""
 	scoped: Boolean
-}
-
-enum CreateActionAssignmentRuleDecision {
-	allow
-	deny
-}
-
-input CreateActionAssignmentRuleInput {
-	tenantId: ID
-	entityKind: EntityKind!
-	actionName: String!
-	objectKind: String!
-	objectType: String
-	decision: CreateActionAssignmentRuleDecision!
-	isAbsolute: Boolean
-}
-
-input CreateActionInput {
-	name: String!
-	description: String
-	applicability: [ActionApplicabilityInput!]
 }
 
 input CreateApiEndpointInput {
@@ -446,17 +354,8 @@ input CreateApiEndpointInput {
 	status: String
 }
 
-input CreateDirectPolicyInput {
-	tenantId: ID
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	permissionBlockId: ID!
-}
-
 input CreateEntityInput {
 	id: ID
-	profileId: ID
-	profileVersionId: ID
 	kind: EntityKind
 	name: String!
 	alias: String
@@ -468,70 +367,6 @@ input CreateEntityInput {
 	externalId: String
 	tenantId: ID
 	attributes: JSON
-}
-
-input CreateGroupInput {
-	id: ID
-	name: String!
-	tenantId: ID
-	groupType: String
-	description: String
-	attributes: JSON
-}
-
-input CreatePermissionBlockInput {
-	tenantId: ID
-	scopeMode: String!
-	objectKind: String
-	objectType: String
-	objectId: ID
-	groupId: ID
-	effect: Effect
-	conditions: JSON
-	actionIds: [ID!]!
-}
-
-input CreateProfileInput {
-	tenantId: ID
-	objectKind: String!
-	kind: String!
-	key: String!
-	displayName: String!
-	description: String
-	status: String
-	enforced: Boolean
-}
-
-input CreateProfileVersionInput {
-	version: Int!
-	jsonSchema: JSON
-	uiSchema: JSON
-	status: String
-}
-
-input CreateResourceInput {
-	id: ID
-	kind: String
-	profileId: ID
-	profileVersionId: ID
-	name: String
-	alias: String
-	tenantId: ID
-	ownerId: ID
-	attributes: JSON
-}
-
-input CreateRoleAssignmentInput {
-	tenantId: ID
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	roleId: ID!
-}
-
-input CreateRoleInput {
-	name: String!
-	tenantId: ID
-	description: String
 }
 
 input CreateSharedKeyInput {
@@ -551,7 +386,10 @@ input CreateTenantInput {
 input CreateTenantInvitationInput {
 	inviteeUserId: ID
 	inviteeEmail: String
-	roleId: ID
+	"""
+	The roles the invitee will hold in the tenant: the app's tenant roles.
+	"""
+	roles: [String!]
 	resend: Boolean
 	redirectUrl: String
 }
@@ -600,36 +438,10 @@ enum DeletedFilter {
 	all
 }
 
-type DirectPolicy {
-	id: ID!
-	tenantId: ID
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	permissionBlockId: ID!
-	permissionBlock: PermissionBlock!
-	createdAt: String!
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type DirectPolicyList {
-	items: [DirectPolicy!]!
-	total: Int!
-}
-
-enum Effect {
-	allow
-	deny
-}
-
 type Entity {
 	revision: Int!
 	id: ID!
 	kind: EntityKind!
-	profileId: ID
-	profileVersionId: ID
 	name: String!
 	alias: String
 	"""
@@ -638,11 +450,6 @@ type Entity {
 	"""
 	externalId: String
 	tenantId: ID
-	"""
-	Every object group the entity belongs to. Membership is many-to-many, so
-	this is a set — there is no single "parent" group.
-	"""
-	objectGroupIds: [ID!]!
 	status: EntityStatus!
 	attributes: JSON!
 	deletedAt: String
@@ -662,6 +469,7 @@ enum EntityKind {
 	service
 	workload
 	application
+	agent
 }
 
 type EntityList {
@@ -685,55 +493,6 @@ enum EntityStatus {
 	active
 	inactive
 	suspended
-}
-
-type FileInfo {
-	sizeBytes: Int!
-	"""
-	Taken from the bytes where they carry a known signature.
-	"""
-	contentType: String!
-	"""
-	Hex SHA-256 of the bytes, also the download's ETag.
-	"""
-	sha256: String!
-	"""
-	Readable by anyone with the URL.
-	"""
-	public: Boolean!
-	url: String!
-	updatedAt: String!
-}
-
-type Group {
-	id: ID!
-	name: String!
-	tenantId: ID
-	groupType: String!
-	description: String
-	parentId: ID
-	status: EntityStatus!
-	attributes: JSON!
-	deletedAt: String
-	deletedBy: ID
-	createdAt: String!
-	updatedAt: String
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type GroupList {
-	items: [Group!]!
-	total: Int!
-}
-
-enum GroupOrderField {
-	created_at
-	updated_at
-	name
-	status
 }
 
 enum InvitationState {
@@ -814,10 +573,6 @@ type MutationRoot {
 	"""
 	refreshToken(input: RefreshTokenInput!): TokenPairResponse!
 	refreshSession: LoginResponse! @deprecated(reason: "Use refreshToken instead. This mutation still requires a valid (non-expired) access JWT and will be removed in a future breaking release.")
-	commitObjectChanges(requestId: ID!, changes: [ObjectChangeInput!]!, guards: [ObjectLeaseGuardInput!]): JSON!
-	acquireObjectLease(input: ObjectLeaseInput!): JSON!
-	renewObjectLease(guard: ObjectLeaseGuardInput!, ttlSeconds: Int!): JSON!
-	releaseObjectLease(guard: ObjectLeaseGuardInput!): JSON!
 	createTenant(input: CreateTenantInput!): Tenant!
 	updateTenant(id: ID!, input: UpdateTenantInput!): Tenant!
 	deleteTenant(id: ID!): Boolean!
@@ -842,11 +597,12 @@ type MutationRoot {
 	rejectTenantInvitation(tenantId: ID!): Boolean!
 	revokeTenantInvitation(tenantId: ID!, invitationId: ID!): Boolean!
 	removeTenantMember(tenantId: ID!, entityId: ID!): Boolean!
-	addTenantMember(tenantId: ID!, entityId: ID!, roleId: ID): Boolean!
-	createProfile(input: CreateProfileInput!): Profile!
-	createProfileVersion(profileId: ID!, input: CreateProfileVersionInput!): ProfileVersion!
-	updateProfile(id: ID!, input: UpdateProfileInput!): Profile!
-	updateProfileVersion(id: ID!, input: UpdateProfileVersionInput!): ProfileVersion!
+	addTenantMember(tenantId: ID!, entityId: ID!, roles: [String!]): Boolean!
+	"""
+	Set the roles an active member holds in the tenant: the app's tenant
+	roles, by name.
+	"""
+	setTenantMemberRoles(tenantId: ID!, entityId: ID!, roles: [String!]!): Boolean!
 	createEntity(input: CreateEntityInput!): Entity!
 	updateEntity(id: ID!, input: UpdateEntityInput!): Entity!
 	deleteEntity(id: ID!): Boolean!
@@ -863,90 +619,18 @@ type MutationRoot {
 	window. Deliberate, irreversible, platform-admin only, and audit-logged.
 	"""
 	purgeEntity(id: ID!): Boolean!
-	"""
-	Add the entity to an object group. Membership is many-to-many, so this
-	adds to the set rather than replacing it, and re-adding an existing
-	membership is an idempotent no-op.
-	"""
-	addEntityToObjectGroup(entityId: ID!, objectGroupId: ID!): Entity!
-	"""
-	Remove the entity from **one** object group; its other memberships, and
-	the grants that flow through them, are untouched.
-	"""
-	removeEntityFromObjectGroup(entityId: ID!, objectGroupId: ID!): Entity!
-	"""
-	Remove the entity from **every** object group it belongs to. Kept
-	distinct from `removeEntityFromObjectGroup` so "clear the group" can
-	never be read as either one by accident.
-	"""
-	clearEntityObjectGroups(entityId: ID!): Entity!
 	enableEntity(id: ID!): Entity!
 	disableEntity(id: ID!): Entity!
 	addOwnership(ownerId: ID!, ownedId: ID!, relation: String): Ownership!
 	removeOwnership(ownerId: ID!, ownedId: ID!): Boolean!
-	createResource(input: CreateResourceInput!): Resource!
-	updateResource(id: ID!, input: UpdateResourceInput!): Resource!
-	deleteResource(id: ID!): Boolean!
-	"""
-	Restore a soft-deleted resource within the retention window. Platform-admin
-	only and audit-logged.
-	"""
-	restoreResource(id: ID!): Boolean!
-	"""
-	Physically purge an already-soft-deleted resource, bypassing the retention
-	window. Deliberate, irreversible, platform-admin only, and audit-logged.
-	"""
-	purgeResource(id: ID!): Boolean!
-	"""
-	Add the resource to an object group. Membership is many-to-many, so this
-	adds to the set rather than replacing it, and re-adding an existing
-	membership is an idempotent no-op.
-	"""
-	addResourceToObjectGroup(resourceId: ID!, objectGroupId: ID!): Resource!
-	"""
-	Remove the resource from **one** object group; its other memberships,
-	and the grants that flow through them, are untouched.
-	"""
-	removeResourceFromObjectGroup(resourceId: ID!, objectGroupId: ID!): Resource!
-	"""
-	Remove the resource from **every** object group it belongs to. Kept
-	distinct from `removeResourceFromObjectGroup` so "clear the group" can
-	never be read as either one by accident.
-	"""
-	clearResourceObjectGroups(resourceId: ID!): Resource!
 	createApiEndpoint(input: CreateApiEndpointInput!): ApiEndpoint!
 	updateApiEndpoint(id: ID!, input: UpdateApiEndpointInput!): ApiEndpoint!
 	enableApiEndpoint(id: ID!): ApiEndpoint!
 	disableApiEndpoint(id: ID!): ApiEndpoint!
-	createGroup(input: CreateGroupInput!): Group!
-	createObjectGroup(input: CreateGroupInput!): Group!
-	createPrincipalGroup(input: CreateGroupInput!): Group!
-	updateGroup(id: ID!, input: UpdateGroupInput!): Group!
-	enableGroup(id: ID!): Group!
-	disableGroup(id: ID!): Group!
-	suspendGroup(id: ID!): Group!
-	setGroupParent(id: ID!, parentId: ID!): Group!
-	setObjectGroupParent(objectGroupId: ID!, parentGroupId: ID!): Group!
-	removeGroupParent(id: ID!): Boolean!
-	removeObjectGroupParent(objectGroupId: ID!): Boolean!
-	deleteGroup(id: ID!): Boolean!
-	"""
-	Restore a soft-deleted group within the retention window. Platform-admin
-	only and audit-logged, since restoring a group reinstates the membership
-	paths and grants that flowed through it.
-	"""
-	restoreGroup(id: ID!): Boolean!
-	"""
-	Physically purge an already-soft-deleted group, bypassing the retention
-	window. Deliberate, irreversible, platform-admin only, and audit-logged.
-	"""
-	purgeGroup(id: ID!): Boolean!
-	addGroupMember(groupId: ID!, entityId: ID!): Boolean!
-	removeGroupMember(groupId: ID!, entityId: ID!): Boolean!
 	changeOwnPassword(currentPassword: String!, newPassword: String!): Boolean!
 	createPassword(entityId: ID!, password: String!): Boolean!
 	createAccessToken(input: CreateAccessTokenInput!): AccessTokenResponse!
-	replaceAccessTokenPermissions(credentialId: ID!, permissions: [AccessTokenPermissionInput!]!): Boolean!
+	replaceAccessTokenScopes(credentialId: ID!, scopes: [AccessTokenScopeInput!]!): Boolean!
 	revokeAccessToken(credentialId: ID!): Boolean!
 	createSharedKey(entityId: ID!, input: CreateSharedKeyInput!): SharedKeyResponse!
 	revealSharedKey(entityId: ID!, credentialId: ID!): SharedKeyResponse!
@@ -981,86 +665,20 @@ type MutationRoot {
 	provisionTenantAuthorityAutomatically(tenantId: ID!): AuthorityImportResult!
 	beginAuthorityRetirement(authorityId: ID!): Authority!
 	completeAuthorityRetirement(authorityId: ID!): Authority!
-	createRole(input: CreateRoleInput!): Role!
-	updateRole(id: ID!, input: UpdateRoleInput!): Role!
-	replaceRolePermissionBlocks(roleId: ID!, permissionBlockIds: [ID!]!): Boolean!
-	deleteRole(id: ID!): Boolean!
-	"""
-	Restore a soft-deleted role within the retention window. The role's
-	permission blocks survived the soft delete, so its grants resume flowing
-	through the PDP the moment it is restored — hence platform-admin only and
-	audit-logged.
-	"""
-	restoreRole(id: ID!): Boolean!
-	"""
-	Physically purge an already-soft-deleted role, bypassing the retention
-	window. GCs permission blocks left orphaned by the removal. Deliberate,
-	irreversible, platform-admin only, and audit-logged.
-	"""
-	purgeRole(id: ID!): Boolean!
-	createAction(input: CreateActionInput!): Action!
-	addActionApplicability(input: AddActionApplicabilityInput!): ActionApplicabilityEntry!
-	removeActionApplicability(input: RemoveActionApplicabilityInput!): Boolean!
-	createActionAssignmentRule(input: CreateActionAssignmentRuleInput!): ActionAssignmentRule!
-	deleteActionAssignmentRule(id: ID!): Boolean!
-	updateAction(id: ID!, input: UpdateActionInput!): Action!
-	deleteAction(id: ID!): Boolean!
-	createPermissionBlock(input: CreatePermissionBlockInput!): PermissionBlock!
-	deletePermissionBlock(id: ID!): Boolean!
-	createRoleAssignment(input: CreateRoleAssignmentInput!): RoleAssignment!
-	deleteRoleAssignment(id: ID!): Boolean!
-	createDirectPolicy(input: CreateDirectPolicyInput!): DirectPolicy!
-	deleteDirectPolicy(id: ID!): Boolean!
 	authzCheck(input: AuthzCheckInput!): AuthzResponse!
 	authzExplain(input: AuthzCheckInput!): AuthzExplainResponse!
 	authzBulkCheck(input: [AuthzCheckInput!]!): [AuthzResponse!]!
+	"""
+	Give `principalId` the platform role `role`. True when it did not
+	hold it already.
+	"""
+	grantPlatformRole(principalId: ID!, role: String!): Boolean!
+	"""
+	Take the platform role `role` from `principalId`. True when it held
+	it. One the bootstrap file provisions changes only there.
+	"""
+	revokePlatformRole(principalId: ID!, role: String!): Boolean!
 	rotateSigningKeys: Boolean!
-}
-
-input ObjectChangeInput {
-	objectKind: ObjectKind!
-	operation: ChangeOperation!
-	id: ID!
-	tenantId: ID
-	kind: String
-	profileId: ID
-	profileVersionId: ID
-	name: String
-	alias: String
-	attributes: JSON
-	expectedRevision: Int
-}
-
-enum ObjectKind {
-	entity
-	resource
-}
-
-input ObjectLeaseGuardInput {
-	objectKind: ObjectKind!
-	objectId: ID!
-	holderId: ID!
-	fence: Int!
-}
-
-input ObjectLeaseInput {
-	objectKind: ObjectKind!
-	objectId: ID!
-	holderId: ID!
-	operation: String!
-	ttlSeconds: Int!
-}
-
-type OrphanPolicy {
-	id: ID!
-	tenantId: ID
-	sourceKind: String!
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	roleId: ID
-	permissionBlockId: ID
-	orphanReason: String!
-	createdAt: String!
 }
 
 type Ownership {
@@ -1070,67 +688,20 @@ type Ownership {
 	createdAt: String!
 }
 
-type PermissionBlock {
-	id: ID!
-	tenantId: ID
-	scopeMode: String!
-	objectKind: String
-	objectType: String
-	objectId: ID
-	groupId: ID
-	effect: Effect!
-	conditions: JSON!
-	actions: [Action!]!
-	createdAt: String!
-	updatedAt: String!
+"""
+A caller holding a platform role.
+"""
+type PlatformRole {
+	principalId: ID!
+	role: String!
 	"""
-	`"config"` for bootstrap-owned blocks; `"system:tenant-admin"` for the
-	block attached to Atom-created tenant administration roles. Only
-	`"config"` makes the row immutable through the API.
+	`"config"` when the bootstrap file provisions it: it changes there.
 	"""
 	managedBy: String
-}
-
-type PermissionBlockList {
-	items: [PermissionBlock!]!
-	total: Int!
-}
-
-type Profile {
-	id: ID!
-	tenantId: ID
-	objectKind: String!
-	kind: String!
-	key: String!
-	displayName: String!
-	description: String
-	status: String!
-	enforced: Boolean!
-	createdAt: String!
-	updatedAt: String
-}
-
-type ProfileList {
-	items: [Profile!]!
-	total: Int!
-}
-
-type ProfileVersion {
-	id: ID!
-	profileId: ID!
-	version: Int!
-	jsonSchema: JSON!
-	uiSchema: JSON!
-	status: String!
 	createdAt: String!
 }
 
 type QueryRoot {
-	validateObjectLease(guard: ObjectLeaseGuardInput!): Boolean!
-	"""
-	Capability probe for clients that require transactional object metadata.
-	"""
-	objectCoordinationVersion: Int!
 	health: String!
 	session(id: ID!): Session!
 	tenants(id: ID, idContains: String, q: String, name: String, alias: String, tags: String, status: TenantStatus, deleted: DeletedFilter, order: TenantOrderField, dir: SortDir, limit: Int, offset: Int): TenantList!
@@ -1138,38 +709,17 @@ type QueryRoot {
 	tenantMembers(tenantId: ID!, q: String, id: String, status: EntityStatus, limit: Int, offset: Int): EntityList!
 	tenantAssignableEntities(tenantId: ID!, q: String!, limit: Int, offset: Int): EntityList!
 	tenantInvitations(tenantId: ID!, limit: Int, offset: Int, state: InvitationState): TenantInvitationList!
-	myTenantRoles(tenantId: ID!): [TenantRoleAssignment!]!
+	"""
+	The roles the caller holds in the tenant, by name.
+	"""
+	myTenantRoles(tenantId: ID!): [String!]!
 	myTenantInvitations(limit: Int, offset: Int, state: InvitationState): TenantInvitationList!
-	profiles(objectKind: String, kind: String, tenantId: ID, status: String, limit: Int, offset: Int): ProfileList!
-	profile(id: ID!): Profile!
-	profileVersions(profileId: ID!): [ProfileVersion!]!
 	ownedEntities(ownerId: ID!): [Entity!]!
 	entity(id: ID!): Entity!
-	entities(id: String, q: String, kind: EntityKind, externalId: String, profileId: ID, tenantId: ID, attributesContains: JSON, parentGroupId: ID, includeDescendants: Boolean, status: EntityStatus, deleted: DeletedFilter, order: EntityOrderField, dir: SortDir, limit: Int, offset: Int): EntityList!
-	resourceKinds(tenantId: ID): [String!]!
-	"""
-	List resources the caller can read.
-	`attributesIn` matches resources whose top-level attribute equals any of
-	the listed values: an object mapping a key to a non-empty array of
-	scalars (any of within a key, all keys must match), ANDed with the other
-	filters. `orderAttribute` sorts by one top-level attribute instead of
-	`order`, compared as `orderAttributeType` (TEXT by default); resources
-	without a usable value sort last in both directions and ties break by
-	creation time, newest first. TEXT ordering is defined for string
-	attributes; other JSON types compare by backend-specific rendering.
-	"""
-	resources(q: String, kind: String, tenantId: ID, attributesContains: JSON, attributesIn: JSON, parentGroupId: ID, includeDescendants: Boolean, deleted: DeletedFilter, order: ResourceOrderField, orderAttribute: String, orderAttributeType: AttributeValueType, dir: SortDir, limit: Int, offset: Int): ResourceList!
-	resource(id: ID!): Resource!
+	entities(id: String, q: String, kind: EntityKind, externalId: String, tenantId: ID, attributesContains: JSON, status: EntityStatus, deleted: DeletedFilter, order: EntityOrderField, dir: SortDir, limit: Int, offset: Int): EntityList!
 	apiEndpoints(tenantId: ID, status: String, limit: Int, offset: Int): ApiEndpointList!
 	apiEndpoint(id: ID!): ApiEndpoint!
 	apiEndpointExecutions(endpointId: ID!, limit: Int, offset: Int): ApiEndpointExecutionList!
-	groups(q: String, tenantId: ID, attributesContains: JSON, parentId: ID, status: EntityStatus, deleted: DeletedFilter, order: GroupOrderField, dir: SortDir, limit: Int, offset: Int): GroupList!
-	group(id: ID!): Group!
-	groupMembers(groupId: ID!): [Entity!]!
-	entityGroups(entityId: ID!): [ID!]!
-	childGroups(parentId: ID!, limit: Int, offset: Int): GroupList!
-	objectGroups(q: String, tenantId: ID, parentId: ID, status: EntityStatus, deleted: DeletedFilter, order: GroupOrderField, dir: SortDir, limit: Int, offset: Int): GroupList!
-	principalGroups(q: String, tenantId: ID, status: EntityStatus, deleted: DeletedFilter, order: GroupOrderField, dir: SortDir, limit: Int, offset: Int): GroupList!
 	credentials(entityId: ID!): CredentialList!
 	"""
 	The caller's own tokens by default. `subjectId` names another owner —
@@ -1183,39 +733,13 @@ type QueryRoot {
 	pkiAuthority(id: ID!): Authority!
 	pkiAuthorities(tenantId: ID): [Authority!]!
 	authorizedObjectIds(input: AuthorizedObjectIdsInput!): AuthorizedObjectIdList!
-	roles(tenantId: ID, derivedKind: String, q: String, deleted: DeletedFilter, limit: Int, offset: Int): RoleList!
-	role(id: ID!): Role!
-	actions(objectKind: String, objectType: String, tenantId: ID, limit: Int! = 50, offset: Int! = 0): ActionList!
-	actionApplicability(tenantId: ID, actionName: String, objectKind: String, objectType: String, limit: Int! = 50, offset: Int! = 0): ActionApplicabilityList!
-	actionAssignmentRules(tenantId: ID, entityKind: EntityKind, actionName: String, objectKind: String, objectType: String, decision: ActionAssignmentRuleDecision, limit: Int! = 50, offset: Int! = 0): ActionAssignmentRuleList!
-	action(id: ID!): Action!
-	permissionBlocks(tenantId: ID, scopeMode: String, limit: Int, offset: Int): PermissionBlockList!
-	permissionBlock(id: ID!): PermissionBlock!
-	roleAssignments(tenantId: ID, subjectKind: SubjectKind, subjectId: ID, roleId: ID, limit: Int, offset: Int): RoleAssignmentList!
-	"""
-	Direct policies, filtered forward by subject and/or backward by object.
-	
-	`objectId` returns every direct policy whose permission block **names**
-	the object: `object` (direct), `group` (the object *is* the named
-	group), `group_direct_objects`/`group_descendant_objects` (object is a
-	member/descendant-member of the block's group), or
-	`group_child_groups`/`group_descendant_groups` (object is a group
-	covered by the block's hierarchy scope).
-	
-	This is a policy lookup, not effective access. Blocks that reach the
-	object without naming it (`platform`, `tenant`, `object_kind`,
-	`object_type`) are excluded — this answers "who is this object shared
-	with", not "who can see it".
-	
-	`objectKind`/`objectType` are co-filters that disambiguate an id across
-	kinds; they require `objectId`. Omitting `objectId` is unchanged from
-	today's subject-only listing.
-	"""
-	directPolicies(tenantId: ID, subjectKind: SubjectKind, subjectId: ID, permissionBlockId: ID, objectId: ID, objectKind: String, objectType: String, limit: Int, offset: Int): DirectPolicyList!
 	auditLogs(actorEntityId: ID, tenantId: ID, targetKind: String, targetId: ID, event: String, outcome: AuditOutcome, from: String, to: String, limit: Int, offset: Int): AuditLogList!
 	entityAuditLogs(entityId: ID!): AuditLogList!
-	orphanPolicies(limit: Int, offset: Int): [OrphanPolicy!]!
 	expiringCredentials(days: Int, entityId: ID, kind: CredentialKind, limit: Int, offset: Int): [Credential!]!
+	"""
+	The platform roles held, by one caller when `principalId` is given.
+	"""
+	platformRoles(principalId: ID): [PlatformRole!]!
 	systemStatus: SystemStatus!
 	signingKeys: [SigningKey!]!
 }
@@ -1239,12 +763,6 @@ input RefreshTokenInput {
 	refreshToken: String!
 }
 
-input RemoveActionApplicabilityInput {
-	actionId: ID!
-	objectKind: String!
-	objectType: String
-}
-
 input RenewCertificateFromCsrV2Input {
 	credentialId: ID!
 	ttlSecs: Int
@@ -1260,98 +778,12 @@ input RenewGeneratedCertificateV2Input {
 	idempotencyKey: String!
 }
 
-type Resource {
-	revision: Int!
-	id: ID!
-	kind: String!
-	profileId: ID
-	profileVersionId: ID
-	name: String
-	alias: String
-	tenantId: ID
-	ownerId: ID
-	"""
-	Every object group the resource belongs to. Membership is many-to-many,
-	so this is a set — there is no single "parent" group.
-	"""
-	objectGroupIds: [ID!]!
-	attributes: JSON!
-	deletedAt: String
-	deletedBy: ID
-	createdAt: String!
-	updatedAt: String
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-	"""
-	What is stored for a resource of kind `file`: null for other kinds,
-	and while the file is deleted. Read-only; bytes go through `/files`.
-	"""
-	file: FileInfo
-}
-
-type ResourceList {
-	items: [Resource!]!
-	total: Int!
-}
-
-enum ResourceOrderField {
-	created_at
-	updated_at
-	name
-	kind
-}
-
 input RevokeCertificateV2Input {
 	credentialId: ID
 	fingerprintSha256: String
 	issuerId: ID
 	serialNumber: String
 	reason: String
-}
-
-type Role {
-	id: ID!
-	name: String!
-	tenantId: ID
-	description: String
-	derivedKind: String!
-	permissionBlocks: [PermissionBlock!]!
-	deletedAt: String
-	deletedBy: ID
-	createdAt: String!
-	updatedAt: String
-	"""
-	`"config"` for bootstrap-owned roles; `"system:tenant-admin"` for the
-	Atom-created tenant administration role. Only `"config"` makes the row
-	immutable through the API.
-	"""
-	managedBy: String
-}
-
-type RoleAssignment {
-	id: ID!
-	tenantId: ID
-	subjectKind: SubjectKind!
-	subjectId: ID!
-	roleId: ID!
-	role: Role!
-	createdAt: String!
-	"""
-	`"config"` when provisioned from the bootstrap YAML.
-	"""
-	managedBy: String
-}
-
-type RoleAssignmentList {
-	items: [RoleAssignment!]!
-	total: Int!
-}
-
-type RoleList {
-	items: [Role!]!
-	total: Int!
 }
 
 type Session {
@@ -1408,11 +840,6 @@ enum SortDir {
 	desc
 }
 
-enum SubjectKind {
-	entity
-	group
-}
-
 type SystemStatus {
 	version: String!
 	revision: String!
@@ -1456,8 +883,10 @@ type TenantInvitation {
 	inviteeName: String
 	inviteeEmail: String
 	invitedBy: ID!
-	roleId: ID
-	roleName: String
+	"""
+	The roles the invitee holds in the tenant once it accepts.
+	"""
+	roles: [String!]!
 	acceptedAt: String
 	rejectedAt: String
 	revokedAt: String
@@ -1483,17 +912,6 @@ enum TenantOrderField {
 	status
 }
 
-type TenantRoleAssignment {
-	roleId: ID!
-	roleName: String!
-	"""
-	Actions defined by the role's permission blocks. This is role metadata,
-	not a claim that every action is currently authorized.
-	"""
-	actions: [String!]!
-	assignmentPaths: [String!]!
-}
-
 enum TenantStatus {
 	active
 	inactive
@@ -1512,12 +930,6 @@ type TokenPairResponse {
 	refreshTokenExpiresAt: String!
 	entityId: ID!
 	sessionId: ID!
-}
-
-input UpdateActionInput {
-	name: String
-	description: String
-	applicability: [ActionApplicabilityInput!]
 }
 
 input UpdateApiEndpointInput {
@@ -1545,41 +957,8 @@ input UpdateEntityInput {
 	"""
 	externalId: String
 	tenantId: ID
-	profileId: ID
-	profileVersionId: ID
 	status: EntityStatus
 	attributes: JSON
-}
-
-input UpdateGroupInput {
-	name: String
-	description: String
-	status: EntityStatus
-	attributes: JSON
-}
-
-input UpdateProfileInput {
-	displayName: String
-	description: String
-	status: String
-	enforced: Boolean
-}
-
-input UpdateProfileVersionInput {
-	status: String
-}
-
-input UpdateResourceInput {
-	name: String
-	alias: String
-	profileId: ID
-	profileVersionId: ID
-	attributes: JSON
-}
-
-input UpdateRoleInput {
-	name: String
-	description: String
 }
 
 input UpdateTenantInput {

@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Get Atom running and make your first authorization check.
+description: Get Atom running and ask the app's rules your first question.
 ---
 
 ## Prerequisites
@@ -74,9 +74,10 @@ TOKEN=$(curl -s -X POST http://localhost:8080/auth/login \
 </Step>
 <Step>
 
-### Create A Tenant, Device, And Channel
+### Create A Tenant And A Device
 
-Use GraphQL at `POST http://localhost:8080/graphql`.
+Use GraphQL at `POST http://localhost:8080/graphql`. Creating a tenant makes
+you its `admin` member:
 
 ```bash
 curl -s http://localhost:8080/graphql \
@@ -87,7 +88,7 @@ curl -s http://localhost:8080/graphql \
   }'
 ```
 
-Create an entity for a device:
+Create a device in the tenant:
 
 ```graphql
 mutation {
@@ -95,6 +96,7 @@ mutation {
     kind: device
     name: "meter-001"
     alias: "meter-001"
+    tenantId: "tenant-id"
   }) {
     id
     name
@@ -103,107 +105,43 @@ mutation {
 }
 ```
 
-Create a channel resource:
+</Step>
+<Step>
+
+### Add A Member
+
+Create a person and make them a member of the tenant, holding no other role:
 
 ```graphql
 mutation {
-  createResource(input: {
-    kind: "channel"
-    name: "telemetry"
-    alias: "telemetry"
-  }) {
+  createEntity(input: { kind: human, name: "alice" }) {
     id
-    kind
-    name
   }
+}
+```
+
+```graphql
+mutation {
+  addTenantMember(tenantId: "tenant-id", entityId: "alice-id", roles: ["member"])
 }
 ```
 
 </Step>
 <Step>
 
-### Give Publish Access
+### Check Access
 
-Find the seeded `publish` action:
-
-```graphql
-{
-  actions(objectKind: "resource", objectType: "resource:channel") {
-    items {
-      id
-      name
-    }
-  }
-}
-```
-
-Create a permission block for the channel:
-
-```graphql
-mutation {
-  createPermissionBlock(input: {
-    scopeMode: "object"
-    objectId: "channel-resource-id"
-    effect: allow
-    actionIds: ["publish-action-id"]
-  }) {
-    id
-    effect
-    actions { name }
-  }
-}
-```
-
-Create a role and attach the permission block:
-
-```graphql
-mutation {
-  createRole(input: {
-    name: "channel-publisher"
-    description: "Can publish telemetry"
-  }) {
-    id
-    name
-  }
-}
-```
-
-```graphql
-mutation {
-  replaceRolePermissionBlocks(
-    roleId: "role-id"
-    permissionBlockIds: ["permission-block-id"]
-  )
-}
-```
-
-Assign the role to the device:
-
-```graphql
-mutation {
-  createRoleAssignment(input: {
-    subjectKind: entity
-    subjectId: "device-entity-id"
-    roleId: "role-id"
-  }) {
-    id
-    subjectId
-    roleId
-  }
-}
-```
-
-</Step>
-<Step>
-
-### Check Authorization
+Ask whether Alice may read the device. Atom's default rules show a tenant's
+devices to its admins only:
 
 ```graphql
 mutation {
   authzCheck(input: {
-    subjectId: "device-entity-id"
-    action: "publish"
-    resourceId: "channel-resource-id"
+    subjectId: "alice-id"
+    model: "Device"
+    id: "device-id"
+    action: "read"
+    tenantId: "tenant-id"
   }) {
     allowed
     reason
@@ -211,14 +149,16 @@ mutation {
 }
 ```
 
-Expected result:
+The answer is `allowed: false`. Make Alice an admin and ask again:
 
-```json
-{
-  "allowed": true,
-  "reason": "allowed"
+```graphql
+mutation {
+  setTenantMemberRoles(tenantId: "tenant-id", entityId: "alice-id", roles: ["admin"])
 }
 ```
+
+This time the answer is `allowed: true`. `authzExplain` with the same input
+shows each step of the rule and whether it holds.
 
 </Step>
 </Steps>
@@ -325,11 +265,11 @@ The dev UI reads the backend GraphQL endpoint from `ATOM_GRAPHQL_URL`
 
 ## What Just Happened
 
-1. You created an entity for a device.
-2. You created a resource for a channel.
-3. You created a permission block that allows `publish` on that channel.
-4. You put the permission block inside a role.
-5. You assigned the role to the device.
-6. Atom returned allow when asked whether the device can publish.
+1. You created a tenant and became its admin.
+2. You created a device in it and added Alice as a member.
+3. Atom asked the app's Cedar rules whether Alice may read the device: a
+   member may not, an admin may.
+4. Changing Alice's roles on her membership changed the answer at once.
 
-See [Atom In Simple Words](/simple-words) for the layman explanation, and [Access Control](/access-control) for the full model.
+See [Atom In Simple Words](/simple-words) for the layman explanation, and
+[Access Control](/access-control) for the full model.

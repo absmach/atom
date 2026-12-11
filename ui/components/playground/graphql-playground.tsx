@@ -96,17 +96,19 @@ const STARTER_OPERATIONS = [
     query: `mutation Explain($input: AuthzCheckInput!) {
   authzExplain(input: $input) {
     allowed
-    reason
-    matchedBinding
-    evaluatedBindings
+    steps {
+      kind
+      rule
+      holds
+    }
   }
 }`,
     variables: `{
   "input": {
     "subjectId": "",
-    "action": "manage",
-    "objectKind": "platform",
-    "context": {}
+    "model": "Platform",
+    "id": "00000000-0000-0000-0000-000000000000",
+    "action": "manage_platform"
   }
 }`,
   },

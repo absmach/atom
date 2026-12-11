@@ -27,15 +27,15 @@ Atom has two product labels for bearer credentials backed by `credentials.kind =
 | Product label | Creator | Scope | Intended use |
 |---|---|---|---|
 | API key | Credential administrator | Unscoped | Provisioned machine or service access with the owner's live grants |
-| Scoped access token | Token owner, or an administrator via delegation | Scoped by a permission ceiling | Personal, CLI, integration, service, and automation access that is narrower than the owner |
+| Scoped access token | Token owner, or an administrator via delegation | Scoped to `Model:action` scopes | Personal, CLI, integration, service, and automation access that is narrower than the owner |
 
 > **Status:** the dedicated `createApiKey` surface has been removed. Both labels are
 > now minted through the one `createAccessToken` mutation: the default produces a
-> scoped token; `scoped: false` (with an empty `permissions` list) produces an
-> **unscoped** API key that authenticates with the owner's full live grants. Minting
-> an unscoped token requires credential-management authority over the owner, so it is
-> typically a delegated admin operation. Unscoped is for consumers that genuinely
-> need the owner's full authority; every listing surface is ceiling-aware, so
+> scoped token; `scoped: false` (with no `scopes`) produces an **unscoped** API
+> key that acts with the owner's full authority. Minting an unscoped token
+> requires credential-management authority over the owner, so it is typically a
+> delegated admin operation. Unscoped is for consumers that genuinely need the
+> owner's full authority; every list and decision applies a token's scopes, so
 > least-privilege scoped tokens are the default choice.
 
 Both use the same one-time-reveal token format:
@@ -50,38 +50,46 @@ Tokens minted before a KEK was configured upgrade automatically: on the first su
 
 ---
 
-## Permission Ceiling
+## Scopes
 
-A scoped access token carries a permission ceiling. Each ceiling row is an allow-list entry with:
+A scoped access token carries a set of scopes. Each scope is one action on the
+records of one of the app's models:
 
-- one or more action names;
-- one scope mode: `platform`, `tenant`, `object_kind`, `object_type`, or `object`;
-- the matching scope reference, such as a tenant ID, object kind, full object type (`entity:device`), or object ID;
-- optional ABAC conditions.
+- `model`: a model of the app, such as `Device` or `Human`;
+- `action`: `read`, `create`, `update` or `delete`;
+- `tenantId` (optional): the scope holds only in that tenant;
+- `recordId` (optional): the scope reaches only that record.
 
 Effective access is always:
 
 ```text
-owner live authority intersect access-token ceiling
+what the app's rules allow the owner, narrowed to the token's scopes
 ```
 
-The ceiling cannot grant anything the owner does not already hold. If the owner's role or Direct Policy is removed, the token loses that access immediately. If the token is revoked, expired, or its ceiling rows are removed, the token is denied on the next request.
-
-An empty ceiling is not interpreted as "full access". It is a closed ceiling and permits nothing.
+Scopes cannot grant anything the app's rules do not already allow the owner.
+If the owner's membership or roles change, the token follows on the next
+request. If the token is revoked or expires, it is denied on the next request.
+Actions other than the four above (`manage_members`, `manage_credentials`,
+`check_access`, ...) are never allowed to a scoped token. A scoped token that
+holds no scope allows nothing.
 
 ---
 
 ## Authorization Semantics
 
-Scoped tokens are evaluated in the same PDP path as normal requests.
+Proton applies a token's scopes inside every plan it runs for the token's
+owner: lists, single-record decisions and writes, on the app's models and on
+Atom's own (tenants and callers).
 
-- `authzCheck`, `authzBulkCheck`, gRPC `AuthzService.Check`, and object reads apply the ceiling when the checked subject is the token owner.
-- `authzExplain` also applies the ceiling. If the owner would be allowed but the token ceiling omits the requested action or scope, the reason is `denied by access token permission ceiling`.
-- Delegated checks about another subject are not altered by the caller's token ceiling. The caller still needs permission to invoke the check, and that caller permission is capped by the caller's scoped token.
-- Owner-policy `deny` still overrides allow.
-- Conditional ceiling entries are evaluated where a full object decision exists. Coarse control-plane gates that do not have enough object context must fail closed unless the ceiling contains an unconditional matching allow.
-
-Authorized listing (`authorizedObjectIds`, the entity/resource/group list surfaces, and tenant visibility) is ceiling-aware: a scoped token listing its own set receives `owner live grants ∩ ceiling` with correct pagination and totals, computed in the same SQL that filters the owner's grants. Conditional ceiling entries fail closed in listings (no per-request context there, matching the coarse gates); per-object `authzCheck` remains the surface that evaluates them.
+- `authzCheck`, `authzBulkCheck`, gRPC `AuthzService.Check`, `authzExplain` and
+  `authorizedObjectIds` apply the scopes when the checked subject is the token
+  owner.
+- Delegated checks about another subject are not narrowed by the caller's
+  token. The caller still needs `check_access` to invoke them, which a scoped
+  token never has.
+- Lists (`entities`, `tenants`, `/app/list`) return what the owner may read,
+  narrowed to the scopes, with correct paging and totals: the scopes are part
+  of the plan's SQL.
 
 ---
 
@@ -92,7 +100,7 @@ A scoped token must not be able to widen itself or create a broader sibling.
 The following operations require an unscoped session or unscoped credential:
 
 - create a scoped access token;
-- replace a scoped access token's permissions;
+- replace a scoped access token's scopes;
 - revoke an access token;
 - create, rotate, reveal, or revoke credentials through credential-management APIs.
 
@@ -102,13 +110,15 @@ This is stricter than checking whether the owner has `manage` on `credential`; t
 
 `createAccessToken` accepts an optional `subjectId`. Omitted or equal to the
 caller, it is self-service (the caller mints for itself). A different `subjectId`
-is a *delegated* mint and requires an unscoped caller with `manage` on the target
-subject (or its tenant) — the same gate as any other credential-management
-operation, so a scoped token can never mint delegated tokens.
+is a *delegated* mint and requires an unscoped caller the app lets manage the
+target's credentials (`manage_credentials`) — the same gate as any other
+credential-management operation, so a scoped token can never mint delegated
+tokens.
 
-The ceiling is never validated against the target's grants at mint time. Effective
-access stays `target live authority intersect ceiling`, evaluated on every request,
-so a delegated token can never exceed the target even if the ceiling names more.
+Scopes are never validated against the target's access at mint time. Effective
+access stays what the app allows the target, narrowed to the scopes, on every
+request, so a delegated token can never exceed the target even if its scopes
+name more.
 
 ---
 
@@ -118,9 +128,8 @@ Access tokens are managed through the authenticated profile surface. The
 listing defaults to the caller's own tokens; every argument is optional:
 
 - `subjectId` — list another subject's tokens (*delegated* listing). Gated
-  exactly like delegated minting: an unscoped caller with `manage` on the
-  target subject or its tenant. This is how the administrator who provisions a
-  service token inspects its ceiling and usage afterwards.
+  exactly like delegated minting. This is how the administrator who
+  provisions a service token inspects its scopes and usage afterwards.
 - `status` — `active` or `revoked`; omitted lists both.
 - `limit` / `offset` — pagination (limit 1–100, default 100); `total` is the
   full filtered count.
@@ -135,14 +144,11 @@ query AccessTokens {
       identifier
       status
       scoped
-      permissions {
-        actions
-        scopeMode
+      scopes {
+        model
+        action
         tenantId
-        objectKind
-        objectType
-        objectId
-        conditions
+        recordId
       }
       expiresAt
       lastUsedAt
@@ -153,7 +159,7 @@ query AccessTokens {
 }
 ```
 
-Create a read-only token for all resources:
+Create a token that reads devices:
 
 ```graphql
 mutation CreateAccessToken($input: CreateAccessTokenInput!) {
@@ -173,55 +179,36 @@ Example variables:
   "input": {
     "name": "laptop CLI",
     "description": "Local automation token",
-    "permissions": [
-      {
-        "actions": ["read"],
-        "scopeMode": "object_kind",
-        "objectKind": "resource"
-      }
-    ]
+    "scopes": [{ "model": "Device", "action": "read" }]
   }
 }
 ```
 
-Mint a token for a service (delegated — requires an unscoped caller with `manage`
-on the target subject). `subjectId` sets the token owner; omit it for self-service:
+Mint a token for a service (delegated — requires an unscoped caller who may
+manage the target's credentials). `subjectId` sets the token owner; omit it for
+self-service:
 
 ```json
 {
   "input": {
     "name": "ingest-svc token",
     "subjectId": "<service-entity-id>",
-    "permissions": [
-      { "actions": ["read"], "scopeMode": "object", "objectId": "<channel-id>" }
+    "scopes": [
+      { "model": "Device", "action": "read", "recordId": "<device-id>" },
+      { "model": "Device", "action": "update", "recordId": "<device-id>" }
     ]
   }
 }
 ```
 
-Conditional (ABAC) ceiling entry — evaluated where a full object decision exists;
-coarse control-plane gates fail closed on conditional entries:
-
-```json
-{
-  "actions": ["read"],
-  "scopeMode": "object_kind",
-  "objectKind": "resource",
-  "conditions": { "context.region": "eu" }
-}
-```
-
-Replace the ceiling:
+Replace the scopes:
 
 ```graphql
-mutation ReplaceAccessTokenPermissions(
+mutation ReplaceAccessTokenScopes(
   $credentialId: ID!
-  $permissions: [AccessTokenPermissionInput!]!
+  $scopes: [AccessTokenScopeInput!]!
 ) {
-  replaceAccessTokenPermissions(
-    credentialId: $credentialId
-    permissions: $permissions
-  )
+  replaceAccessTokenScopes(credentialId: $credentialId, scopes: $scopes)
 }
 ```
 
@@ -233,9 +220,9 @@ mutation RevokeAccessToken($credentialId: ID!) {
 }
 ```
 
-`replaceAccessTokenPermissions` and `revokeAccessToken` operate on the caller's
-own tokens, or — for an unscoped caller holding `manage` on the token's owner
-(or its tenant) — on tokens the caller administers (*delegated* lifecycle,
+`replaceAccessTokenScopes` and `revokeAccessToken` operate on the caller's
+own tokens, or — for an unscoped caller who may manage the owner's credentials
+— on tokens the caller administers (*delegated* lifecycle,
 same gate as delegated minting). A scoped token is always refused; the audit
 row is stamped with the owner's tenant and carries `delegated: true`.
 
@@ -243,17 +230,18 @@ row is stamped with the owner's tenant and carries `delegated: true`.
 
 ## Scope Input Rules
 
-| `scopeMode` | Required field | Optional | Example |
-|---|---|---|---|
-| `platform` | none | — | all platform-scoped objects |
-| `tenant` | `tenantId` | — | one tenant UUID |
-| `object_kind` | `objectKind` | `tenantId` | `resource` |
-| `object_type` | `objectKind`, `objectType` | `tenantId` | `entity:device` |
-| `object` | `objectId` | — | one protected object UUID |
+| Field | Required | Values |
+|---|---|---|
+| `model` | yes | a model of the app |
+| `action` | yes | `read`, `create`, `update` or `delete` |
+| `tenantId` | no | the scope holds only in this tenant |
+| `recordId` | no | the scope reaches only this record |
 
-`objectType` must be the full namespaced value (`entity:device`, `resource:channel`), not the bare sub-kind; a mismatched or bare value is rejected at creation.
-
-When `tenantId` is set on an `object_kind` / `object_type` entry, matches are confined to that tenant; omit it for a tenant-agnostic ceiling. `tenantId` is rejected on `platform` and `object` entries (the object mode already pins one UUID). At least one permission is required — an empty ceiling is closed and permits nothing — and a token carries at most **100** permission entries: the ceiling is loaded on every authenticated request and matched linearly per check, so the cap keeps that per-request cost flat (least-privilege tokens should be far narrower anyway).
+A model the app does not have, or another action, is rejected. Repeated scopes
+are stored once. At least one scope is required, and a token carries at most
+**100**: its scopes are read on every decision it is used for, so the cap keeps
+that per-request cost flat (least-privilege tokens should be far narrower
+anyway).
 
 ---
 
@@ -262,7 +250,7 @@ When `tenantId` is set on an `object_kind` / `object_type` entry, matches are co
 Access-token lifecycle changes are credential lifecycle events:
 
 - create: `credential.create`
-- permission replacement: `credential.update`
+- scope replacement: `credential.update`
 - revoke: `credential.revoke`
 
 Audit rows are stamped with the **token owner's tenant** (not the caller's), so
@@ -271,7 +259,7 @@ tenant's audit trail; delegated operations carry `delegated: true` in the
 event details. `expiresAt` must be in the future — a token that would be born
 expired is rejected at creation.
 
-**Freshness:** revocation, expiry, ceiling replacement, and owner policy changes take effect on the *next request* — that is the documented granularity. Within one in-flight request, decisions use the ceiling loaded at authentication and the owner grants loaded at the first authorization check (one canonical expansion per request). Any future caching layer must be budgeted against this stance explicitly; today the answer is "no cross-request caching, freshness = one request".
+**Freshness:** revocation, expiry, scope replacement, and changes to the owner's memberships and roles take effect on the *next decision*: scopes and memberships are read from the database each time, never cached.
 
 Operators should treat scoped tokens as live credentials:
 
@@ -279,8 +267,8 @@ Operators should treat scoped tokens as live credentials:
 - revoke unused tokens — `lastUsedAt` in the token listing shows the last
   successful authentication, stamped at a five-minute granularity (`null` =
   never used);
-- inspect token permissions before debugging an authorization failure;
-- prefer exact-object or object-type scopes over platform scopes for CLI tokens.
+- inspect a token's scopes before debugging an authorization failure;
+- prefer scopes on one record or one tenant over broad ones for CLI tokens.
 
 ---
 
@@ -288,5 +276,5 @@ Operators should treat scoped tokens as live credentials:
 
 - OAuth authorization-code or device-code grants.
 - Refresh tokens for scoped access tokens.
-- Token introspection that returns embedded permission claims.
+- Token introspection that returns embedded scope claims.
 - Token rotation (`rotateAccessToken`) — revoke + re-mint today.

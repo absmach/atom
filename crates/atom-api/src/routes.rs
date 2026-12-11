@@ -1,0 +1,528 @@
+use axum::{
+    extract::{DefaultBodyLimit, State},
+    http::{header, HeaderValue, Method},
+    middleware,
+    response::IntoResponse,
+    routing::{delete, get, post},
+    Extension, Router,
+};
+use std::time::Duration;
+use tower_http::{
+    cors::{AllowOrigin, CorsLayer},
+    timeout::TimeoutLayer,
+    trace::TraceLayer,
+};
+
+use crate::{
+    api_endpoints::handlers as api_endpoints, certs, graphql, health,
+    identity::handlers as identity, rate_limit, request_id, state::AppState,
+};
+
+pub fn create_router(state: AppState) -> Router {
+    let graphql_schema = graphql::build_schema(state.clone());
+    let cors_origins = state
+        .config
+        .cors_allowed_origins
+        .iter()
+        .filter_map(|origin| {
+            HeaderValue::from_str(origin).map_or_else(
+                |err| {
+                    tracing::warn!(origin, error = %err, "skipping invalid CORS origin");
+                    None
+                },
+                Some,
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut cors = CorsLayer::new()
+        .allow_credentials(true)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            axum::http::HeaderName::from_static(crate::mcp::PROTOCOL_VERSION_HEADER),
+            axum::http::HeaderName::from_static(request_id::HEADER_NAME),
+        ])
+        .expose_headers([axum::http::HeaderName::from_static(request_id::HEADER_NAME)]);
+    if !cors_origins.is_empty() {
+        cors = cors.allow_origin(AllowOrigin::list(cors_origins));
+    }
+
+    let auth_body_limit = state.config.body_limits.auth_bytes;
+    let graphql_body_limit = state.config.body_limits.graphql_bytes;
+    let custom_body_limit = state.config.body_limits.custom_endpoint_bytes;
+    let request_timeout = Duration::from_secs(state.config.http_server.request_timeout_secs);
+    let rate_limit_state = state.clone();
+
+    let app = Router::new()
+        // JWKS — unauthenticated, consumed by external verifiers
+        .route("/.well-known/jwks.json", get(identity::jwks))
+        // Health
+        .route("/health", get(health::legacy_health))
+        .route("/health/live", get(health::live))
+        .route("/health/ready", get(health::ready))
+        // Public PKI artifacts (v2 managed only — per-issuer)
+        .route(
+            "/certs/trust-bundle.pem",
+            get(certs::authority::http::trust_bundle),
+        )
+        .route(
+            "/certs/issuers/:issuer_id/crl",
+            get(certs::http::issuer_crl),
+        )
+        .route(
+            "/certs/issuers/:issuer_id/ocsp",
+            post(certs::http::issuer_ocsp).layer(DefaultBodyLimit::max(
+                certs::service::OCSP_REQUEST_MAX_BYTES,
+            )),
+        )
+        // GraphQL
+        .route(
+            "/graphql",
+            post(graphql::graphql_handler).layer(DefaultBodyLimit::max(graphql_body_limit)),
+        )
+        // MCP (Streamable HTTP, stateless) — tools run through the GraphQL schema
+        .route(
+            "/mcp",
+            post(crate::mcp::mcp_handler).layer(DefaultBodyLimit::max(graphql_body_limit)),
+        )
+        // Custom API endpoint executor
+        .route(
+            "/api/custom/*path",
+            get(api_endpoints::custom_endpoint)
+                .post(api_endpoints::custom_endpoint)
+                .put(api_endpoints::custom_endpoint)
+                .patch(api_endpoints::custom_endpoint)
+                .delete(api_endpoints::custom_endpoint)
+                .layer(DefaultBodyLimit::max(custom_body_limit)),
+        )
+        // Apps on Atom: the models of Atom's Proton project
+        .route("/app/list", post(crate::app::list))
+        .route("/app/check", post(crate::app::check))
+        .route("/app/explain", post(crate::app::explain))
+        .route("/app/create", post(crate::app::create))
+        .route("/app/update", post(crate::app::update))
+        .route("/app/delete", post(crate::app::delete))
+        .route("/app/members", post(crate::app::members))
+        .route(
+            "/app/grants",
+            get(crate::app::list_grants).post(crate::app::create_grant),
+        )
+        .route("/app/grants/:id", delete(crate::app::delete_grant))
+        .route("/app/holders", get(crate::app::holders))
+        .route("/app/roles", post(crate::app::create_role))
+        .route("/app/roles/:id", delete(crate::app::delete_role))
+        // Auth
+        .route("/auth/public-config", get(identity::public_auth_config))
+        .route(
+            "/auth/signup",
+            post(identity::signup).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/login",
+            post(identity::login).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route("/auth/email/verify", get(identity::verify_email))
+        .route(
+            "/auth/email/resend",
+            post(identity::resend_verification).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/password/reset/request",
+            post(identity::request_password_reset).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/password/reset",
+            post(identity::reset_password).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/email/change/request",
+            post(identity::request_email_change).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/email/change/confirm",
+            post(identity::confirm_email_change).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route("/auth/oauth/:provider/start", get(identity::oauth_start))
+        .route(
+            "/auth/oauth/:provider/callback",
+            get(identity::oauth_callback)
+                .post(identity::oauth_callback_post)
+                .layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/oauth/exchange",
+            post(identity::oauth_exchange).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/oauth/verification",
+            post(identity::oauth_verification).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/logout",
+            post(identity::logout).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route("/auth/introspect", get(identity::introspect))
+        .route("/auth/session", get(identity::current_session))
+        .route("/auth/sessions/:id", get(identity::get_session))
+        .route(
+            "/auth/keys/rotate",
+            post(identity::rotate_keys).layer(DefaultBodyLimit::max(auth_body_limit)),
+        );
+
+    // Prometheus scrape endpoint. Mounted only when the operator enabled metrics
+    // (`config.metrics.enabled`) AND the recorder is actually installed
+    // (`metrics::enabled()`) — so it is never present under `--no-default-features`
+    // or when recorder installation failed, where it would otherwise return an
+    // empty 200. It exposes internal operational data and is unauthenticated by
+    // design — it must be network-restricted to the scraper (firewall / mesh /
+    // private network), see AGENTS.md.
+    // File storage. Mounted only when a storage backend is configured; the
+    // bodies stream, so the routes carry no buffered body limit of their own
+    // (`ATOM_FILE_MAX_BYTES` is enforced while streaming).
+    let app = if state.storage.enabled() {
+        app.merge(crate::files::handlers::router())
+    } else {
+        app
+    };
+
+    let app = if state.config.metrics.enabled && crate::metrics::enabled() {
+        app.route("/metrics", get(metrics_handler))
+    } else {
+        app
+    };
+
+    app.with_state(state)
+        .layer(Extension(graphql_schema))
+        .layer(middleware::from_fn_with_state(
+            rate_limit_state,
+            rate_limit::middleware,
+        ))
+        .layer(TraceLayer::new_for_http())
+        .layer(TimeoutLayer::new(request_timeout))
+        .layer(cors)
+        // Outermost: every response — including ones CORS, rate limiting, or
+        // the timeout reject — carries X-Request-ID. See `request_id.rs`.
+        .layer(middleware::from_fn(request_id::middleware))
+}
+
+async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
+        crate::metrics::render(state.pool()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
+    use sqlx::postgres::PgPoolOptions;
+    use tower::ServiceExt;
+
+    use crate::{
+        config::{Config, OidcProviderConfig},
+        keys::{ActiveKeys, LoadedKey},
+        state::AppState,
+    };
+
+    use super::create_router;
+
+    #[tokio::test]
+    async fn catalog_authz_audit_admin_rest_routes_are_not_registered() {
+        let app = create_router(test_state());
+
+        for (method, uri) in [
+            ("GET", "/tenants"),
+            ("GET", "/entities"),
+            ("GET", "/groups"),
+            ("GET", "/resources"),
+            ("GET", "/roles"),
+            ("GET", "/capabilities"),
+            ("GET", "/policies"),
+            ("GET", "/profiles"),
+            ("POST", "/authz/check"),
+            ("POST", "/authz/check/bulk"),
+            ("POST", "/authz/explain"),
+            ("GET", "/audit"),
+            ("GET", "/admin/orphan-policies"),
+            ("GET", "/admin/unprotected-resources"),
+            ("GET", "/admin/expiring-credentials"),
+            ("GET", "/graphql/console"),
+            ("GET", "/graphql/console/groups"),
+            ("GET", "/graphql/playground"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .body(Body::empty())
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_graphql_playground_route_is_not_registered() {
+        let app = create_router(test_state());
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/graphql/playground")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn custom_endpoints_reject_methods_outside_the_v1_contract() {
+        let app = create_router(test_state());
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("TRACE")
+                    .uri("/api/custom/example")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn password_reset_request_rejects_a_caller_controlled_redirect() {
+        let app = create_router(test_state());
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/auth/password/reset/request")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"email":"alice@example.test","redirect_url":"https://attacker.example/reset"}"#,
+                    ))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn apple_form_callback_redirects_with_get_and_other_post_callbacks_are_refused() {
+        for (provider, expected) in [
+            ("apple", StatusCode::SEE_OTHER),
+            ("github", StatusCode::NOT_FOUND),
+        ] {
+            let response = create_router(test_state())
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/auth/oauth/{provider}/callback"))
+                        .header("content-type", "application/x-www-form-urlencoded")
+                        .body(Body::from("error=access_denied&state=unused"))
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+            assert_eq!(response.status(), expected);
+            if provider == "apple" {
+                assert!(response
+                    .headers()
+                    .get("location")
+                    .expect("location")
+                    .to_str()
+                    .expect("UTF-8")
+                    .contains("error="));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn signup_route_respects_disabled_self_registration() {
+        let app = create_router(test_state());
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/auth/signup")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"name":"alice","email":"alice@example.test","password":"test-password-123"}"#,
+                    ))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn public_auth_config_reports_enabled_signup_and_providers() {
+        let mut state = test_state();
+        state.config.self_registration_enabled = true;
+        state.config.dev_allow_unverified_email_login = true;
+        state.config.oidc_providers = vec![OidcProviderConfig {
+            name: "google".into(),
+            issuer: "https://accounts.google.com".into(),
+            client_id: "client".into(),
+            client_secret: "secret".into(),
+            scopes: vec!["openid".into(), "email".into()],
+        }];
+        let app = create_router(state);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/auth/public-config")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let body: serde_json::Value = serde_json::from_slice(&body).expect("json body");
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "signup_enabled": true,
+                "self_registration_enabled": true,
+                "oauth_providers": ["google"],
+                "email_verification_required": true,
+                "dev_allow_unverified_email_login": true
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn metrics_route_absent_when_disabled() {
+        let mut state = test_state();
+        state.config.metrics.enabled = false;
+        let app = create_router(state);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[cfg(not(feature = "metrics"))]
+    #[tokio::test]
+    async fn metrics_route_absent_without_feature_even_when_configured() {
+        // Operator enabled metrics in config, but the crate was built without the
+        // `metrics` feature: the recorder cannot exist, so the route must not
+        // mount (otherwise it would serve an empty 200).
+        let mut state = test_state();
+        state.config.metrics.enabled = true;
+        let app = create_router(state);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[cfg(feature = "metrics")]
+    #[tokio::test]
+    async fn metrics_route_renders_series_when_enabled() {
+        // Process-global recorder install; idempotent across the test binary.
+        crate::metrics::init(true);
+        crate::metrics::record_decision(std::time::Duration::from_millis(1), true);
+
+        let state = test_state(); // for_tests() has metrics enabled
+        let app = create_router(state);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+        assert!(
+            body.contains("atom_authz_decision_duration_seconds"),
+            "decision histogram missing from /metrics: {body}"
+        );
+        assert!(
+            body.contains("atom_db_pool_connections"),
+            "db pool gauge missing from /metrics: {body}"
+        );
+    }
+
+    fn test_state() -> AppState {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://atom:atom@localhost/atom_test")
+            .expect("create lazy test pool");
+        let config = Config::for_tests();
+        let primary = LoadedKey {
+            kid: "test".into(),
+            public_key_pem: String::new(),
+            private_key_pem: String::new(),
+            x_b64: String::new(),
+            y_b64: String::new(),
+        };
+        AppState::new(
+            pool,
+            config,
+            ActiveKeys {
+                primary,
+                standby: None,
+            },
+            None,
+        )
+    }
+}

@@ -1,0 +1,21 @@
+#![recursion_limit = "256"]
+//! Atom's APIs: the HTTP router, GraphQL schema, gRPC services, MCP endpoint
+//! and health checks, over the domain and feature crates below.
+
+// Paths such as `crate::config` and `crate::state` read as they did when these
+// modules lived in the `atom` crate.
+use atom_broker as broker_auth;
+use atom_callout as callout;
+use atom_core::{build_info, config, db, error, metrics, models, request_id, shutdown};
+use atom_domain::{admin, auth, authz, identity, platform_roles, tenants};
+use atom_files as files;
+use atom_pki as certs;
+use atom_platform::{audit, cache, keys, rate_limit, state};
+
+pub mod api_endpoints;
+pub mod app;
+pub mod graphql;
+pub mod grpc;
+pub mod health;
+pub mod mcp;
+pub mod routes;

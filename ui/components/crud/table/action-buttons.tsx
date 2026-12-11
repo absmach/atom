@@ -129,48 +129,6 @@ export function EntityActionButtons({
   );
 }
 
-export function ProfileActionButtons({
-  isPending,
-  onEdit,
-  onStatusChange,
-  row,
-}: {
-  isPending: boolean;
-  onEdit: () => void;
-  onStatusChange: (status: "active" | "disabled") => void;
-  row: Row;
-}) {
-  const status = String(row.status ?? "");
-  return (
-    <>
-      <Button onClick={onEdit} size="sm" variant="outline">
-        Edit
-      </Button>
-      {status === "active" ? (
-        <Button
-          disabled={isPending}
-          onClick={() => onStatusChange("disabled")}
-          size="sm"
-          variant="outline"
-          className="border-amber-500/50 text-amber-600 hover:bg-amber-500/10 hover:text-amber-600 dark:border-amber-500/40 dark:text-amber-400"
-        >
-          Disable
-        </Button>
-      ) : status === "disabled" || status === "deprecated" ? (
-        <Button
-          disabled={isPending}
-          onClick={() => onStatusChange("active")}
-          size="sm"
-          variant="outline"
-          className="border-green-500/50 text-green-600 hover:bg-green-500/10 hover:text-green-600 dark:border-green-500/40 dark:text-green-400"
-        >
-          Enable
-        </Button>
-      ) : null}
-    </>
-  );
-}
-
 export function DeleteActionButtons({
   isDestroyPending,
   onEdit,

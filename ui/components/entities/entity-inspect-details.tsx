@@ -1,15 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import * as React from "react";
 import { StatusBadge } from "@/components/crud/status-badge";
 import { DisplayTimeCell } from "@/components/display-time";
-import { ObjectGroupMembershipField } from "@/components/groups/object-group-membership-field";
 import { Button } from "@/components/ui/button";
 import { JsonEditor } from "@/components/ui/json-editor";
 import { graphqlClient } from "@/lib/graphql/client";
-import { objectGroupIdsFromRow } from "@/lib/object-groups/membership";
 import { Action } from "@/lib/utils";
 
 const TENANT_QUERY = `
@@ -18,32 +16,13 @@ const TENANT_QUERY = `
   }
 `;
 
-const PROFILE_QUERY = `
-  query EntityInspectProfile($id: ID!) {
-    profile(id: $id) { id displayName key objectKind kind description }
-  }
-`;
-
 type Row = Record<string, unknown>;
 type TenantData = { tenant: { id: string; name: string } };
-type ProfileData = {
-  profile: {
-    id: string;
-    displayName: string;
-    key: string;
-    objectKind: string;
-    kind: string;
-    description: string | null;
-  };
-};
-
 export function EntityInspectDetails({ row }: { row: Row | null }) {
   const [copied, setCopied] = React.useState(false);
-  const [profileExpanded, setProfileExpanded] = React.useState(false);
 
   const id = row?.id ? String(row.id) : "";
   const tenantId = row?.tenantId ? String(row.tenantId) : "";
-  const profileId = row?.profileId ? String(row.profileId) : "";
 
   const tenantQuery = useQuery({
     enabled: Boolean(tenantId),
@@ -52,18 +31,6 @@ export function EntityInspectDetails({ row }: { row: Row | null }) {
       graphqlClient<TenantData>({
         query: TENANT_QUERY,
         variables: { id: tenantId },
-        signal,
-      }),
-    staleTime: 60_000,
-  });
-
-  const profileQuery = useQuery({
-    enabled: Boolean(profileId),
-    queryKey: ["entity-inspect-profile", profileId],
-    queryFn: ({ signal }) =>
-      graphqlClient<ProfileData>({
-        query: PROFILE_QUERY,
-        variables: { id: profileId },
         signal,
       }),
     staleTime: 60_000,
@@ -79,7 +46,6 @@ export function EntityInspectDetails({ row }: { row: Row | null }) {
   if (!row) return null;
 
   const tenantName = tenantQuery.data?.tenant.name ?? tenantId;
-  const profile = profileQuery.data?.profile;
   const attributes =
     row.attributes &&
     typeof row.attributes === "object" &&
@@ -140,60 +106,6 @@ export function EntityInspectDetails({ row }: { row: Row | null }) {
         </Field>
       ) : null}
 
-      {id ? (
-        <ObjectGroupMembershipField
-          initialObjectGroupIds={objectGroupIdsFromRow(row)}
-          kind="entity"
-          memberId={id}
-          tenantId={tenantId}
-        />
-      ) : null}
-
-      {profileId ? (
-        <div className="grid gap-1 rounded-lg border bg-background p-3">
-          <div className="text-xs font-medium uppercase text-muted-foreground">
-            Profile
-          </div>
-          <button
-            className="flex items-center gap-1 text-left text-sm hover:underline focus-visible:outline-none"
-            onClick={() => setProfileExpanded((v) => !v)}
-            type="button"
-          >
-            {profileExpanded ? (
-              <ChevronDown className="size-3.5 shrink-0" />
-            ) : (
-              <ChevronRight className="size-3.5 shrink-0" />
-            )}
-            <span>
-              {profile?.displayName ??
-                (profileQuery.isFetching ? profileId : profileId)}
-            </span>
-          </button>
-          {profileExpanded ? (
-            <div className="mt-2 grid gap-2 pl-5">
-              {profileQuery.isFetching && !profile ? (
-                <span className="text-xs text-muted-foreground">Loading…</span>
-              ) : profile ? (
-                <>
-                  <ProfileDetailRow label="Key" value={profile.key} />
-                  <ProfileDetailRow
-                    label="Object kind"
-                    value={profile.objectKind}
-                  />
-                  <ProfileDetailRow label="Kind" value={profile.kind} />
-                  {profile.description ? (
-                    <ProfileDetailRow
-                      label="Description"
-                      value={profile.description}
-                    />
-                  ) : null}
-                </>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
       <div className="grid gap-3 sm:grid-cols-2">
         {row.createdAt ? (
           <Field label="Created">
@@ -221,17 +133,6 @@ export function EntityInspectDetails({ row }: { row: Row | null }) {
           <JsonEditor value={attributesCode} />
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function ProfileDetailRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="grid grid-cols-[7rem_1fr] gap-2 text-xs">
-      <span className="font-medium uppercase text-muted-foreground">
-        {label}
-      </span>
-      <span className="font-mono">{value}</span>
     </div>
   );
 }

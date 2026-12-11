@@ -58,24 +58,20 @@ service AliasService {
 }
 
 message CheckRequest {
-  string subject_id  = 1;
-  string action      = 2;  // capability name, e.g. "publish"
-  // Legacy form: identifies a row in the `resources` table. Resolved with
-  // kind = `resources.kind`. Mutually exclusive with object_kind/object_id;
-  // if both are supplied, object_kind/object_id win.
-  string resource_id = 3;
-  // Optional ABAC context — flat string key/value pairs injected into the
-  // evaluation context under the "context" key.
-  // Note: only string values are supported over gRPC; use the GraphQL
-  // authzCheck input when nested JSON context is required.
+  // Fields 3, 5 and 6 (resource_id, object_kind, object_id) addressed Atom's
+  // old protected objects; checks now name a record of the app's model.
+  reserved 3, 5, 6;
+  reserved "resource_id", "object_kind", "object_id";
+  string subject_id = 1;
+  string action     = 2;  // the app's action, e.g. "read", "publish"
+  // The request attributes the app declares on the action (for example a
+  // broker topic's `subtopic` on `publish`).
   map<string, string> context = 4;
-  // Explicit form: identifies any first-class protected object.
-  // resource, tenant, entity, group, role, policy, credential, and
-  // api_endpoint require object_id.
-  // platform requires object_id to be empty. Supplying the explicit form
-  // takes precedence over the legacy resource_id field.
-  string object_kind = 5;
-  string object_id   = 6;
+  string model      = 7;  // the app's model, e.g. "Channel"
+  string id         = 8;  // the record's id (UUID)
+  // The tenant the request is in (UUID); empty for none, which reaches only
+  // records outside any tenant.
+  string tenant_id  = 9;
 }
 
 message CheckResponse {

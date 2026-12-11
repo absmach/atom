@@ -74,14 +74,12 @@ const accessTokensResponse = {
         credentialId: "token-1",
         name: "ingest-svc token",
         scoped: true,
-        permissions: [
+        scopes: [
           {
-            actions: ["read"],
-            scopeMode: "object_kind",
-            tenantId: null,
-            objectKind: "resource",
-            objectType: null,
-            objectId: null,
+            model: "Device",
+            action: "read",
+            tenantId: "tenant-1",
+            recordId: null,
           },
         ],
         lastUsedAt: null,
@@ -133,7 +131,9 @@ describe("EntityCredentials", () => {
 
     expect(await screen.findByText("ingest-svc token")).toBeInTheDocument();
     expect(screen.getByText("scoped")).toBeInTheDocument();
-    expect(screen.getByText("read · resource")).toBeInTheDocument();
+    expect(
+      screen.getByText("read Device · tenant tenant-1"),
+    ).toBeInTheDocument();
     expect(screen.getByText("Never used")).toBeInTheDocument();
   });
 

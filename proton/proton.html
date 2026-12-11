@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proton</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:wght@500&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE work: a technical write-up for colleagues, conclusion first
+   IDEA a journal article with one wide figure of the pipeline
+   PICTURE Cedar sources flowing through the compiler to proofs, SQL, the database and Studio, each output checked against the evaluator
+   COLOUR white ground, ink #14110f, ultramarine #1d2bd8 leading, cool grey rules; night #0d0e18
+   TYPE Spectral 500 for titles, Inter for text
+   LAYOUT laptop: title and conclusion over the full-width figure, then one reading column with wide tables; phone: stacked, figure turns vertical */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#e9e9f2);--mute:light-dark(#5b5f6b,#a3a7b8);--rule:light-dark(#dfe1e7,#2a2d3d);--blue:light-dark(#1d2bd8,#8d97ff);--tint:light-dark(#eef0ff,#171a33);--panel:light-dark(#f6f7f9,#151726);--amber:light-dark(#b45309,#f0b45a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.col{max-width:720px}
+h1,h2{font-family:Spectral,Georgia,serif;font-weight:500;letter-spacing:-.02em;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(36px,5vw,52px)}
+h2{font-size:clamp(26px,3vw,34px);margin-bottom:14px}
+h3{font-size:17px;margin:22px 0 6px}
+p{margin:0 0 12px}
+.lede{font-size:clamp(18px,2vw,21px);max-width:760px;margin-top:14px}
+.meta{color:var(--mute);font-size:14px;margin-top:10px}
+nav{display:flex;gap:18px;overflow-x:auto;padding-block:12px;border-block:1px solid var(--rule);font-size:14px}
+nav a{flex:none;color:var(--ink);text-decoration:none}
+nav a:hover{color:var(--blue)}
+@media(min-width:900px){nav{position:sticky;top:0;background:var(--bg);z-index:2}}
+.fig{position:relative;min-height:380px;margin-top:26px;border-radius:10px;background:var(--panel)}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{paint-order:stroke;stroke:var(--panel);stroke-width:4px;font:14px Inter,system-ui,sans-serif;fill:var(--ink)}
+.cap{color:var(--mute);font-size:14px;margin-top:8px}
+section{border-top:1px solid var(--rule)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:12px 36px}
+.card{padding:14px 16px;border:1px solid var(--rule);border-radius:8px;background:var(--bg)}
+.card b{display:block;margin-bottom:4px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;font-size:14px;color:var(--mute)}
+td code,p code,li code{font-size:14px;background:var(--tint);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.ok{color:light-dark(#0b7a3b,#5fd38d);white-space:nowrap}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:14px 16px;font-size:14px;line-height:1.5;margin:0}
+.code{position:relative}
+.copy{position:absolute;top:8px;right:8px;min-height:36px;padding:0 12px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer}
+.copy:focus-visible,nav a:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+ul{padding-left:20px;margin:0 0 12px}li{margin-bottom:6px}
+.tabs{display:flex;gap:4px;padding:10px max(5vw,16px) 0;border-bottom:1px solid var(--rule);font-size:14px}
+.tabs a{padding:9px 14px;border-radius:8px 8px 0 0;color:var(--mute);text-decoration:none;border:1px solid transparent;border-bottom:0;margin-bottom:-1px}
+.tabs a[aria-current=page]{color:var(--ink);background:var(--bg);border-color:var(--rule);font-weight:600}
+.tabs a:hover{color:var(--blue)}.tabs a:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.layers{display:grid;gap:8px;margin-top:18px}
+.layer{display:grid;grid-template-columns:200px 1fr;gap:12px;align-items:start;padding:10px 12px;border-radius:10px;background:var(--panel)}
+.layer>b{font-size:14px;padding-top:5px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:13.5px;line-height:1.35;padding:5px 10px;border-radius:6px;border:1px solid var(--rule);background:var(--bg)}
+.chip.c{border-color:var(--amber);box-shadow:inset 3px 0 0 var(--amber)}
+.chip.x{color:var(--mute);text-decoration:line-through;border-style:dashed;background:transparent}
+.chip.n{background:var(--blue);border-color:var(--blue);color:#fff}
+.chip.o{border:1.5px dashed var(--blue)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:12px;font-size:13px;color:var(--mute);align-items:center}
+.legend .chip{font-size:12px;padding:2px 8px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;margin-top:14px;counter-reset:s;padding:0;list-style:none}
+.steps li{margin:0;padding:12px 14px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);font-size:14.5px;counter-increment:s}
+.steps li::before{content:counter(s);display:inline-grid;place-items:center;width:22px;height:22px;margin-right:8px;border-radius:50%;background:var(--blue);color:#fff;font-size:12px;font-weight:600}
+.steps li b{display:inline}
+.phase{padding:16px 18px;border:1px solid var(--rule);border-radius:10px;background:var(--bg)}
+.phase h3{margin:0 0 4px}
+.phase .where{color:var(--mute);font-size:13.5px;margin-bottom:8px}
+.phase ol{padding-left:20px;margin:0 0 10px;font-size:15px}
+.phase .exit{font-size:14px;padding:8px 10px;border-radius:6px;background:var(--tint)}
+.phase.ms{border-color:var(--blue);box-shadow:inset 4px 0 0 var(--blue)}
+.phases{display:grid;gap:12px;margin-top:16px}
+.note{padding:12px 14px;border-left:3px solid var(--amber);background:var(--panel);border-radius:0 8px 8px 0;font-size:15px;margin:14px 0}
+@media(max-width:700px){.layer{grid-template-columns:1fr;gap:6px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:grid;grid-template-columns:7.5em 1fr;gap:8px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--mute)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<div class="tabs" role="navigation" aria-label="Pages"><a href="#top" data-page="proton">Proton</a><a href="#atom" data-page="atom">Atom on Proton: the plan</a></div>
+<div id="page-proton">
+<header class="band" id="top"><div class="wrap">
+<h1>Proton: Cedar in, a proved app model out</h1>
+<p class="lede">Proton reads an application's data model and access rules, both written in Cedar, and proves what the rules allow. From the same sources it generates the SQL tables, row filters and list queries, and can have Postgres enforce the rules itself. Every output is checked against one evaluator, so the proofs, the database and the runtime agree.</p>
+<p class="meta">State of the repository as of December 2026: the compiler, prover, SQL, row-level security and the native Studio are built; open decisions are at the end.</p>
+<div class="fig" id="fig"><svg id="pipe" role="img" aria-label="Pipeline: Cedar schema and policies go into the Proton compiler, which produces proofs, SQL, database enforcement and Studio; each is checked against the evaluator"></svg></div>
+<p class="cap">One source, four outputs. Each output is compared with Proton's evaluator: counterexamples are replayed, SQL and row-level security run the test cases and sweeps, and lists are matched record by record.</p>
+</div></header>
+
+<div class="band" style="padding-block:0"><div class="wrap"><nav aria-label="Sections">
+<a href="#proofs">Proofs</a><a href="#sql">SQL and lists</a><a href="#database">The database</a><a href="#checks">Checks</a><a href="#studio">Studio</a><a href="#agents">Agents</a><a href="#atom">Inside Atom</a><a href="#start">Getting started</a><a href="#next">Open decisions</a>
+</nav></div></div>
+
+<section class="band" id="proofs"><div class="wrap">
+<h2>Every check is proved, refuted or unknown</h2>
+<div class="col">
+<p>Properties hold for every possible record, caller and role, not only for test fixtures. A refuted check comes with a counterexample: the caller, their roles, the records and, for writes, the record after the write. It is replayed through Cedar's authorizer and through the evaluator before it is shown. Unknown never counts as passing.</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Built-in property</th><th>Holds when</th></tr></thead>
+<tbody id="props"></tbody>
+</table></div>
+<p class="meta">Declared properties live in <code>access.props.cedar</code> as tagged Cedar policies: <code>@never</code>, <code>@always</code>, with <code>@as("role")</code> to fix the caller's role.</p>
+</div></section>
+
+<section class="band" id="sql"><div class="wrap">
+<h2>Lists that reveal nothing hidden</h2>
+<div class="col">
+<p>A row filter decides one record. An API lists, filters, sorts and joins, and each of those can leak what the rules hide. Proton generates all of them from the rules.</p>
+</div>
+<div class="grid" id="sqlcards"></div>
+</div></section>
+
+<section class="band" id="database"><div class="wrap">
+<h2>The database can enforce the rules itself</h2>
+<div class="grid">
+<div class="col">
+<h3>Row-level security (Postgres)</h3>
+<p>A <code>SECURITY DEFINER</code> check function per model and action, written from the same filter, and a policy per table and action: read as <code>SELECT USING</code>, create as <code>INSERT WITH CHECK</code>, update as <code>USING</code> and <code>WITH CHECK</code>, delete as <code>USING</code>. Field update rules become a trigger, field read rules a view that shows NULL where the caller may not read.</p>
+<p>The application sets only who is asking: <code>proton.caller</code>, <code>proton.caller_kind</code>, <code>proton.tenant</code>. Membership and roles, with inheritance, are read from the membership table by the database, so a client cannot claim a role.</p>
+</div>
+<div class="col">
+<h3>Materialized access (<code>@materialize</code>)</h3>
+<p>For a model whose read rule takes deep paths, who may read each record is kept in <code>&lt;table&gt;_access</code>: filled by the read filter for every principal, refreshed by triggers on every table the rule reads. Its list query becomes one indexed lookup.</p>
+<p>The refresh is a full one, so its cost grows with records times principals; use it where the paths or Explain lists show the need. Rules that read <code>context.now</code> cannot be stored and are refused at compile time.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="checks"><div class="wrap">
+<h2>Everything is checked against one evaluator</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Output</th><th>How it is checked</th><th>Where</th></tr></thead>
+<tbody id="checks-rows"></tbody>
+</table></div>
+<p class="meta">On the example project, row-level security agrees with the evaluator on all 6 test cases and all 117 requests of the sweep, and every list (15) matches; with Project and Task marked @materialize, every access table matches too.</p>
+</div></section>
+
+<section class="band" id="studio"><div class="wrap">
+<h2>Studio: a native app beside your agent</h2>
+<div class="grid">
+<div class="col">
+<p>Proton Studio is a native desktop app built with GPUI and GPUI Kit. It reads the project with Proton's own crates, in process, and reloads whenever a file in the folder changes, whoever changed it.</p>
+<ul id="views"></ul>
+</div>
+<div class="col">
+<h3>The agent pane</h3>
+<p>Your own Claude Code or Codex runs in a terminal in the project folder, with Proton's tools for that run only. While it runs, the source editor is read-only. Every request Studio hands it starts with a brief on the project: its files, data model, rules and the database in use.</p>
+<h3>The database panel</h3>
+<p>Open or create a SQLite file or connect to Postgres, apply the migrations, have the agent write seed data and load it, explain the list queries, apply row-level security and build the access tables. Panels resize and swap from the lines between them; the outer ones fold from the window's corners.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="agents"><div class="wrap">
+<h2>Built for agents to write, and people to check</h2>
+<div class="col">
+<p><code>proton mcp</code> serves the project over the Model Context Protocol; each call reads the files again, so the agent sees its own edits. The Claude Code plugin adds the <code>proton-cedar</code> skill, which teaches the format, the annotations and the check, prove, fix loop.</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Tool</th><th>What it gives the agent</th></tr></thead>
+<tbody id="tools"></tbody>
+</table></div>
+</div></section>
+
+<section class="band" id="atom"><div class="wrap">
+<h2>The kernel of Atom</h2>
+<div class="col">
+<p>Proton turns models and policies into a checked app model: the data model, the access layer and the proofs. Atom binds that model to storage, GraphQL and agent-written WASM functions. Inside Atom it becomes one crate whose kernel has no I/O and builds to WebAssembly; the solver backend, the CLI and Studio stay separate.</p>
+<p><a href="#atom" style="color:var(--blue)">The plan for Atom on Proton</a>: Atom today, what it becomes, and the steps between.</p>
+</div>
+</div></section>
+
+<section class="band" id="start"><div class="wrap">
+<h2>Getting started</h2>
+<div class="col">
+<p>You need Rust (the repository pins the version), a C compiler and Z3 (<code>pacman -S z3</code>, <code>apt install libz3-dev</code>, <code>dnf install z3-devel</code> or <code>brew install z3</code>). Docker is only needed for the Postgres checks.</p>
+<div class="code"><button class="copy" type="button" data-copy="setup">Copy</button><pre id="setup">git clone https://github.com/absmach/proton.git
+cd proton
+make install
+proton-studio examples/projects</pre></div>
+<p class="meta" style="margin-top:12px">Then <code>proton prove examples/projects</code>, <code>proton test examples/projects --sql</code>, or <code>proton list examples/projects --model Project --sort=-budget</code>.</p>
+</div>
+</div></section>
+
+<section class="band" id="next"><div class="wrap">
+<h2>Open decisions</h2>
+<div class="col"><ul id="open"></ul></div>
+</div></section>
+</div>
+
+<div id="page-atom" hidden>
+<header class="band" id="atom"><div class="wrap">
+<h1>Atom on Proton: one kernel, apps written in Cedar</h1>
+<p class="lede">Atom keeps what nearly every app needs: identities, credentials, sessions, tokens, tenants, memberships and groups, plus PKI, enrollment, broker auth and callouts as features you can leave out. Its own authorization engine and its generic resource store go. Proton becomes the only place where an app's data and access rules are defined. Atom runs exactly what Proton compiled and checked.</p>
+<p class="meta">Proposal, December 2026. Nothing here is decided yet: the decisions are listed below, and backward compatibility with today's Atom is not a goal. Magistrala is rebuilt as an app on top (Magistrala v2), not kept as it is.</p>
+</div></header>
+
+<div class="band" style="padding-block:0"><div class="wrap"><nav aria-label="Plan sections">
+<a href="#ap-today">Atom today</a><a href="#ap-after">Atom after</a><a href="#ap-modules">Module by module</a><a href="#ap-path">Request path</a><a href="#ap-seams">Contracts</a><a href="#ap-access">Access at runtime</a><a href="#ap-compare">Compared</a><a href="#ap-load">Load test</a><a href="#ap-magistrala">Magistrala</a><a href="#ap-suite">Atom suite</a><a href="#ap-next">After this round</a><a href="#ap-ready">Ready?</a><a href="#ap-unify">Unify</a><a href="#ap-decisions">Decisions</a><a href="#ap-risks">Risks</a><a href="#ap-plan">Plan</a><a href="#ap-later">Not now</a><a href="#ap-prior">Prior art</a>
+</nav></div></div>
+
+<section class="band" id="ap-thesis"><div class="wrap">
+<h2>The idea in one paragraph</h2>
+<div class="col">
+<p>The SQL that Proton checks must be the SQL the running app executes. So Atom stops deciding access to app data on its own and runs the plans Proton generates instead: list queries, single-record decisions and writes, all with the caller supplied by Atom. Proton's built-in models (<code>User</code>, <code>Device</code>, the tenant, <code>Membership</code>) stop being tables Proton generates and become views of Atom's identity tables. Then a rule like "staff of this business may confirm a booking" is written once in Cedar, proved in Studio, tested against SQLite and Postgres, and enforced by the same query in production.</p>
+</div>
+<div class="note"><b>Checked in the code, not assumed.</b> Atom is about 117k lines of Rust. Its authorization engine (<code>src/authz</code>) is about 18.9k lines, called from 14 GraphQL resolver files and from tenants, identity, certificates, files, broker auth and gRPC. Proton's list SQL does not check tenant membership: the sandbox checks it before running the query (<code>sql.rs:7</code>, <code>sandbox.rs:215</code>). On Booking, <code>proton prove</code> runs 114 checks: 104 proved, 10 refuted, and 3 of the refuted ones disagree on replay through the evaluator and through Cedar. proton-core does not depend on SQLite, so it links into Atom next to sqlx without a library conflict.</div>
+</div></section>
+
+<section class="band" id="ap-today"><div class="wrap">
+<h2>Atom today</h2>
+<div class="col"><p>An identity and authorization service with one configurable authorization engine (PDP) at its centre. App data lives in a generic <code>resources</code> table, with fields as JSONB attributes validated against JSON Schema profiles. Every module that decides access goes through the engine's grant expansion. Each box below shows what happens to it in the plan.</p></div>
+<div class="layers" id="atom-now"></div>
+<div class="legend"><span class="chip">stays</span><span class="chip c">changes</span><span class="chip x">replaced by Proton</span></div>
+</div></section>
+
+<section class="band" id="ap-after"><div class="wrap">
+<h2>Atom after</h2>
+<div class="col"><p>A kernel of identity and tenancy, an access layer that is proton-core, and a repository that runs Proton's plans. Apps are Proton projects in Git. PKI, enrollment, broker auth, callouts and files are generic features of a tool like Atom: compiled in by default and left out with a Cargo feature, and they decide access through the same <code>decide</code> call as everything else.</p></div>
+<div class="layers" id="atom-next"></div>
+<div class="legend"><span class="chip">stays</span><span class="chip c">changes</span><span class="chip n">new</span><span class="chip o">optional module</span></div>
+</div></section>
+
+<section class="band" id="ap-modules"><div class="wrap">
+<h2>Module by module</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Module</th><th>Today</th><th>After</th></tr></thead>
+<tbody id="mods"></tbody>
+</table></div>
+</div></section>
+
+<section class="band" id="ap-path"><div class="wrap">
+<h2>How a change reaches production, and how a request is served</h2>
+<h3>Build time: one revision of the app</h3>
+<ol class="steps" id="build-steps"></ol>
+<h3 style="margin-top:28px">Run time: one request</h3>
+<ol class="steps" id="run-steps"></ol>
+<p class="meta" style="margin-top:12px">If the SQL needs a different cast, predicate or cursor rule, the fix goes into Proton's generator, so Studio, the tests and Atom all pick up the same behaviour. Atom never edits a plan.</p>
+</div></section>
+
+<section class="band" id="ap-seams"><div class="wrap">
+<h2>The contracts between Proton and Atom</h2>
+<div class="col"><p>These are the only things the two sides agree on. Each one is a type in proton-core or a table in Atom, with a test that checks it.</p></div>
+<div class="grid" id="seams"></div>
+</div></section>
+
+<section class="band" id="ap-access"><div class="wrap">
+<h2>Changing access at runtime: options A and B</h2>
+<div class="col">
+<p>Every access system answers two questions. <b>Can Bob open device #4012?</b> is a yes or no. <b>Show Bob his devices, page 1, sorted by name, with the total</b> is a list, and lists are where most systems struggle. The example below is tenant Acme: 5,000 devices in 50 groups, one per building. Alice is a tenant admin and sees everything; Bob is a technician who should see Buildings A and B and three devices he was asked to fix.</p>
+
+<h3>Option A: rules are code, nothing is granted at runtime</h3>
+<p>The app's Cedar files hold every rule, and a rule can only look at the caller's roles and at fields of the record itself.</p>
+<pre>// any member of the tenant reads every device
+permit (principal, action == Action::"read", resource is Device)
+when { principal in resource.tenant.member };
+
+// a technician reads the devices assigned to them
+permit (principal, action == Action::"read", resource is Device)
+when { principal in resource.tenant.technician &amp;&amp; resource.assignee == principal };</pre>
+<p style="margin-top:12px">Proton turns that into a plain filter. For Bob:</p>
+<pre>SELECT ... FROM device WHERE tenant_id = :acme AND assignee_id = :bob ORDER BY name LIMIT 50</pre>
+<p style="margin-top:12px">At runtime an admin can give a caller one of the roles the app declares and edit records (set <code>assignee</code>). An admin cannot say "Bob reads Building A": no rule mentions buildings, so a developer adds one and the app is redeployed. A is the simplest and fastest, and everything is provable from the code, but every access pattern has to be foreseen.</p>
+
+<h3>Option B: rules are code, grants and roles are data</h3>
+<p>Same as A, plus Atom ships tables that admins edit, and built-in rules that read them:</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Table</th><th>One row says</th></tr></thead>
+<tbody>
+<tr><td><code>grants</code></td><td>in tenant T, <i>who</i> (a caller, or a group of callers) may do <i>action</i> (or every action of a role) on <i>what</i> (one record, or a group of records), until <code>expires_at</code></td></tr>
+<tr><td><code>roles</code>, <code>role_actions</code></td><td>tenant T defines role "technician", which allows read and update on devices: custom roles, made by the tenant's admins</td></tr>
+<tr><td><code>tenant_memberships.roles</code></td><td>Bob holds "technician" in tenant T, as today</td></tr>
+</tbody></table></div>
+<pre style="margin-top:12px">// built into Atom, for every model marked grantable
+permit (principal, action, resource)
+when { a live grant gives this action (or a role holding it) to principal (or a group principal is in)
+       on resource (or a group resource is in) };</pre>
+<p style="margin-top:12px">Alice adds three rows at runtime (Bob reads "Building A", Bob reads "Building B", Bob reads #4012) or gives Bob a custom role. Nothing is redeployed. Proton folds the rule into one query, with subqueries on the grants table that use its indexes:</p>
+<pre>SELECT ... FROM device d
+WHERE d.tenant_id = :acme
+  AND ( d.group_id IN (SELECT group_id  FROM grants WHERE who = :bob AND action = 'read')
+     OR d.id       IN (SELECT device_id FROM grants WHERE who = :bob AND action = 'read') )
+ORDER BY d.name LIMIT 50</pre>
+<p style="margin-top:12px">B stays provable: the proofs quantify over any content of the grant and role tables, so "no grant can expose another tenant's records" is proved, not tested. Conditions become data with a fixed vocabulary, each a column the built-in rule checks: an expiry, a time window, an address range bound from the request. What B does not allow is admins writing new rule logic, an arbitrary expression, at runtime: that is code, reviewed and proved. Deny rules stay in code too.</p>
+<div class="note">Recommendation: B, with role definitions as data. It is what tenant admins need (sharing, custom roles, expiring access) and keeps lists as one indexed query. It replaces Atom's permission blocks, direct policies and the per-row scope matcher; token ceilings map onto the plan contract's <code>scopes</code>.</div>
+
+<h3>Performance, measured</h3>
+<p>On the test Postgres: 200 tenants of 5,000 devices plus one tenant of 200,000 (1.2M devices), 200k unrelated grants, indexes in place. Median database execution time of 5 to 7 runs.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Case</th><th>A or B, one query: page of 50</th><th>Total count</th><th>Atom today's pattern: page and total</th></tr></thead>
+<tbody>
+<tr><td>A: member sees the whole tenant (5k)</td><td>0.15 ms</td><td>2.5 ms</td><td>–</td></tr>
+<tr><td>A: technician's own devices</td><td>0.27 ms</td><td>0.25 ms</td><td>–</td></tr>
+<tr><td>B: 5 groups and 20 devices, 5k tenant</td><td>0.73 ms</td><td>2.9 ms</td><td>41 ms</td></tr>
+<tr><td>B: all 50 groups, 5k tenant</td><td>0.58 ms</td><td>3.8 ms</td><td>47 ms</td></tr>
+<tr><td>B: 5 groups, 200k tenant</td><td>3.3 ms</td><td>33 ms</td><td>450 ms</td></tr>
+<tr><td>tenant-wide grant, 200k tenant</td><td>0.13 ms</td><td>46 ms</td><td>157 ms</td></tr>
+</tbody></table></div>
+<p class="meta">Atom's engine already filters lists in SQL, but generically: it calls <code>grant_scope_matches()</code> for every candidate row against every grant the caller holds, and counts with <code>COUNT(*) OVER()</code>. A function per row cannot use an index, so the cost follows the tenant's size, not what the caller sees. The last column is a simplified copy of that pattern; the real query does more per row (deny grants, capabilities, group ancestors, token ceilings).</p>
+<p>The pattern of external authorization services, collecting the ids a caller may see and then querying them, breaks down with size:</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Ids visible</th><th>Collect the ids</th><th>Page of them</th><th>Ids shipped to the app</th><th>One query instead</th></tr></thead>
+<tbody>
+<tr><td>20k</td><td>5.9 ms</td><td>0.8 ms</td><td>106 KB</td><td>0.15 ms</td></tr>
+<tr><td>100k</td><td>29 ms</td><td>3.0 ms</td><td>575 KB</td><td>0.14 ms</td></tr>
+<tr><td>1M</td><td>195 ms</td><td>24 ms</td><td>6.7 MB</td><td>0.12 ms</td></tr>
+</tbody></table></div>
+<p class="meta">A specific rule compiled into the query (A or B) stays at a few milliseconds per page at any size. A generic interpreter costs tens to hundreds of milliseconds and grows with the tenant; id lists stop working past tens of thousands. Counting what a caller sees in a large tenant costs tens of milliseconds whatever the approach, so totals should be optional or estimated on big lists.</p>
+</div>
+</div></section>
+
+<section class="band" id="ap-compare"><div class="wrap">
+<h2>How Atom with Proton compares</h2>
+<div class="col">
+<p>The same questions for each: where the rules live, what an admin can change at runtime, how a list is filtered, what checks the rules, and whether identity comes with it.</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>System</th><th>Rules live in</th><th>Changed at runtime</th><th>Lists</th><th>Checking the rules</th><th>Identity included</th></tr></thead>
+<tbody>
+<tr><td><b>Atom + Proton (B)</b></td><td>Cedar in the repository; grants and custom roles in tables</td><td>grants, group membership, custom roles, expiry and other data conditions</td><td>one SQL query, rule folded per caller, runs in the app's database</td><td>Cedar validation; tests through Cedar, an evaluator and the SQL; Z3 proofs over all data</td><td>yes: Atom</td></tr>
+<tr><td><b>Supabase</b></td><td>Postgres row-level security policies, written in SQL</td><td>rows of membership tables the policies read</td><td>Postgres applies the policy to every query</td><td>none built in; advisors flag slow policies</td><td>yes: Supabase Auth</td></tr>
+<tr><td><b>Hasura</b></td><td>per-role permission rules in its metadata</td><td>rows the rules read through relationships</td><td>rules compiled into the WHERE of one SQL query</td><td>none built in</td><td>no: takes a JWT or webhook</td></tr>
+<tr><td><b>Firebase / Firestore</b></td><td>security rules files</td><td>documents the rules read</td><td>rules are not filters: a query fails unless its own constraints guarantee the rule</td><td>emulator tests</td><td>yes: Firebase Auth</td></tr>
+<tr><td><b>Keycloak</b></td><td>resources, scopes, policies and permissions in the Keycloak server</td><td>everything, in its console or API</td><td>weak: records registered as Keycloak resources, or checked one by one</td><td>an evaluation tool in the console</td><td>yes: it is an identity server</td></tr>
+<tr><td><b>SpiceDB</b> (AuthZed)</td><td>a schema in code; relationships stored in SpiceDB</td><td>relationships (grants)</td><td>LookupResources returns ids; its docs advise it under about 10,000 accessible resources, else post-filtering or Materialize</td><td>schema validation, assertions</td><td>no</td></tr>
+<tr><td><b>OpenFGA</b> / Auth0 FGA</td><td>a model in code; tuples stored in OpenFGA</td><td>tuples (grants), conditions</td><td>ListObjects returns ids, bounded by a deadline; an adopter reported about 8 s worst case and moved to over-fetch and batch checks</td><td>model tests</td><td>no (Auth0 separately)</td></tr>
+<tr><td><b>Ory Keto</b></td><td>namespaces in code; relation tuples stored in Keto</td><td>tuples</td><td>list API over tuples, without expanding subject sets</td><td>none built in</td><td>no (Ory Kratos separately)</td></tr>
+<tr><td><b>Oso</b></td><td>Polar policies</td><td>facts in Oso Cloud, or your own tables</td><td><code>list</code> returns ids (hundreds to thousands); <code>list_local</code> returns a SQL WHERE for your database</td><td>policy tests</td><td>no</td></tr>
+<tr><td><b>Cerbos</b></td><td>YAML policies</td><td>policies, redeployed to the service</td><td>PlanResources returns a condition tree; adapters turn it into ORM filters</td><td>policy tests</td><td>no</td></tr>
+<tr><td><b>OPA</b>, Permit.io</td><td>Rego policies; Permit adds a UI and data sync</td><td>data pushed to OPA</td><td>partial evaluation turns the policy into SQL for a restricted subset; Permit documents SQL filtering for RBAC only so far</td><td><code>opa test</code></td><td>no</td></tr>
+<tr><td><b>Cedar</b> / Amazon Verified Permissions</td><td>Cedar policies in a policy store</td><td>policies and templates, via the API</td><td>single decisions only; which resources a caller may see needs partial evaluation, still experimental</td><td>Cedar validation; symbolic analysis</td><td>no (Cognito separately)</td></tr>
+</tbody></table></div>
+<div class="col" style="margin-top:16px">
+<h3>What the comparison says</h3>
+<ul>
+<li><b>Lists decide the architecture.</b> Systems that put the rule into the database query (Supabase, Hasura, Oso's local mode, Proton) filter, sort and page large lists cheaply. Systems that decide outside the database (Keycloak, SpiceDB, OpenFGA, Keto, Verified Permissions) answer lists with id sets or per-record checks, and their own documentation sets limits.</li>
+<li><b>Runtime changes are data everywhere that scales.</b> Zanzibar-style systems keep the model in code and grants as tuples; Supabase and Hasura read membership tables. B is the same split, with the grants in the app's own database, next to the records, so they join in one query.</li>
+<li><b>Few prove the rules, and none checks the SQL that runs.</b> Cedar has symbolic analysis of policies and SpiceDB validates schemas; the rest rely on tests. Proton proves properties over all data, and runs every test case through Cedar, its evaluator and the generated SQL, the SQL the runtime executes.</li>
+<li><b>Few bring identity.</b> Supabase, Firebase and Keycloak do; the authorization services need a separate identity system. Atom brings both, in one database.</li>
+<li><b>The cost of B over a service:</b> grants live in each app's database, so access that spans databases needs a shared one; and the rule vocabulary is fixed by Proton, where OPA or Polar can express more (with weaker list support).</li>
+</ul>
+<p class="meta">Sources: <a href="https://supabase.com/docs/guides/database/postgres/row-level-security-performance">Supabase RLS performance</a>, <a href="https://hasura.io/docs/2.0/auth/authorization/permissions/row-level-permissions/">Hasura row permissions</a>, <a href="https://firebase.google.com/docs/firestore/security/rules-query">Firestore: securely query data</a>, <a href="https://www.keycloak.org/docs/latest/authorization_services/index.html">Keycloak authorization services</a>, <a href="https://authzed.com/docs/spicedb/modeling/protecting-a-list-endpoint">SpiceDB: protecting a list endpoint</a>, <a href="https://openfga.dev/docs/getting-started/perform-list-objects">OpenFGA ListObjects</a>, <a href="https://openfga.dev/docs/adopters/openlane">OpenFGA adopter: OpenLane</a>, <a href="https://www.ory.sh/docs/keto/guides/list-api-display-objects">Ory Keto list API</a>, <a href="https://www.osohq.com/docs/develop/enforce/list-filtering">Oso list filtering</a>, <a href="https://docs.cerbos.dev/cerbos/latest/recipes/filtering-resources">Cerbos: filtering resources</a>, <a href="https://openpolicyagent.org/docs/filtering/tutorial-sql-filtering">OPA SQL data filtering</a>, <a href="https://docs.permit.io/how-to/enforce-permissions/data-filtering">Permit.io data filtering</a>, <a href="https://hackmd.io/@oidf-wg-authzen/Sk7F3DBRkl">AuthZEN notes on Cedar partial evaluation</a>.</p>
+</div>
+</div></section>
+
+<section class="band" id="ap-load"><div class="wrap">
+<h2>Load test: Atom today against Atom with Proton</h2>
+<div class="col">
+<p>The same data, the same callers and the same grants in both, on one machine (16 cores, Postgres 18 in a container), release builds of Atom <code>main</code> (its own engine over generic entities) and Atom <code>proton</code> (Proton's plans over the tables Proton generates). Ten tenants: one of 100,000 devices in 1,000 groups, nine of 10,000 in 100. Three callers of the big tenant: an admin who sees every device, a member granted read on 5 groups and 20 single devices (516 devices), and a member with a tenant-wide grant. A Go load generator with keep-alive connections, 15 seconds per measurement, rate limiting off on both.</p>
+<p>Before measuring, both must give the same answers: they do, for every caller (100,000, 516 and 100,000 devices, and the same allowed and denied single decisions). The first run did not: my seeding of Atom's group grants lacked an object type, and Atom ignored them. Fixed, then measured.</p>
+<div class="note">A page with its total, the request Atom's admin UI makes: <b>29 to 350 times faster</b>, and the gap grows with concurrency: at 64 clients Atom today answers the member with grants in 25 s, Atom with Proton in 78 ms. One decision (may bm1 read this device): <b>2 to 5 times faster</b>, and twice the throughput.</div>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Request, caller</th><th>Clients</th><th>Today: req/s</th><th>Today: p50 / p99 ms</th><th>Proton: req/s</th><th>Proton: p50 / p99 ms</th><th>Proton, page alone: req/s</th><th>p50 / p99 ms</th><th>p50 faster</th></tr></thead>
+<tbody>
+<tr><td>admin (every device: 100,000)</td><td>1</td><td>2.1</td><td>501.7 / 520.1</td><td>58</td><td>17.2 / 19.8</td><td>528</td><td>1.9 / 2.2</td><td>29×</td></tr>
+<tr><td>member with grants (516 devices)</td><td>1</td><td>0.5</td><td>2161.5 / 2175.6</td><td>144</td><td>6.8 / 10.2</td><td>167</td><td>5.9 / 7.2</td><td>319×</td></tr>
+<tr><td>member, tenant-wide grant (100,000)</td><td>1</td><td>2.1</td><td>481.1 / 489.1</td><td>54</td><td>18.4 / 20.3</td><td>517</td><td>1.9 / 2.2</td><td>26×</td></tr>
+<tr><td>admin (every device: 100,000)</td><td>16</td><td>12</td><td>1467.8 / 1524.1</td><td>363</td><td>43.7 / 59.6</td><td>2731</td><td>5.7 / 8.3</td><td>34×</td></tr>
+<tr><td>member with grants (516 devices)</td><td>16</td><td>3.2</td><td>6846.0 / 6998.9</td><td>803</td><td>19.5 / 27.2</td><td>931</td><td>16.9 / 22.9</td><td>350×</td></tr>
+<tr><td>member, tenant-wide grant (100,000)</td><td>16</td><td>12</td><td>1469.6 / 1534.6</td><td>345</td><td>46.2 / 56.4</td><td>2720</td><td>5.8 / 8.1</td><td>32×</td></tr>
+<tr><td>admin (every device: 100,000)</td><td>64</td><td>13</td><td>5719.9 / 8404.4</td><td>368</td><td>174.5 / 191.5</td><td>2768</td><td>23.0 / 26.6</td><td>33×</td></tr>
+<tr><td>member with grants (516 devices)</td><td>64</td><td>4.5</td><td>25454.9 / 29157.2</td><td>811</td><td>78.4 / 90.8</td><td>944</td><td>67.8 / 77.2</td><td>325×</td></tr>
+<tr><td>member, tenant-wide grant (100,000)</td><td>64</td><td>13</td><td>5467.3 / 8807.3</td><td>349</td><td>184.4 / 202.9</td><td>2734</td><td>23.3 / 26.8</td><td>30×</td></tr>
+<tr><td>one decision: allowed (device in a granted fleet)</td><td>1</td><td>457</td><td>2.2 / 2.6</td><td>712</td><td>1.4 / 1.6</td><td>–</td><td>–</td><td>2×</td></tr>
+<tr><td>one decision: denied (device outside)</td><td>1</td><td>158</td><td>6.3 / 7.3</td><td>713</td><td>1.4 / 1.6</td><td>–</td><td>–</td><td>5×</td></tr>
+<tr><td>one decision: allowed (device in a granted fleet)</td><td>16</td><td>1746</td><td>9.0 / 11.8</td><td>3412</td><td>4.6 / 6.6</td><td>–</td><td>–</td><td>2×</td></tr>
+<tr><td>one decision: denied (device outside)</td><td>16</td><td>1323</td><td>12.4 / 14.9</td><td>3257</td><td>4.8 / 6.8</td><td>–</td><td>–</td><td>3×</td></tr>
+<tr><td>one decision: allowed (device in a granted fleet)</td><td>64</td><td>1759</td><td>36.3 / 39.9</td><td>3286</td><td>19.4 / 22.2</td><td>–</td><td>–</td><td>2×</td></tr>
+<tr><td>one decision: denied (device outside)</td><td>64</td><td>1448</td><td>44.1 / 49.1</td><td>3269</td><td>19.5 / 22.4</td><td>–</td><td>–</td><td>2×</td></tr>
+
+</tbody></table></div>
+<div class="col" style="margin-top:16px">
+<h3>Why the difference</h3>
+<ul>
+<li><b>Atom today</b> filters a list with one generic query: for every device of the tenant it calls <code>grant_scope_matches()</code> against every grant the caller holds, and counts with <code>COUNT(*) OVER()</code>. The cost follows the tenant (100,000 rows), not what the caller sees, and a function per row uses no index.</li>
+<li><b>Proton</b> compiles the rule into the query. The member's grants are looked up once per kind of target (devices, groups, the tenant) and each way to a device is an index lookup. A role-only rule is a plain filter on an index.</li>
+<li><b>One decision</b> is a one-row query in Proton. Atom today expands the grants the caller holds and may write an audit row for the check, depending on its audit policy; a denial costs it three times an allowed one, plausibly because no early match ends the search.</li>
+</ul>
+<h3>Round 1 to round 2: what the load test changed in Proton</h3>
+<p>Round 1 found the member with grants slow: a page 25 ms, with its total 157 ms, because the grant check ran per row. Proton now looks the caller's grants up once (<code>ANY(ARRAY(...))</code> on Postgres) and generates the indexes those lookups and lists walk (a parent reference, an optional tenant, the member side of a set). The page went to 5.9 ms and the page with its total to 6.8 ms; the admin's total from 29.6 to 17.2 ms. Round 1, one client:</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Request, caller</th><th>Clients</th><th>Today: req/s</th><th>Today: p50 / p99 ms</th><th>Proton: req/s</th><th>Proton: p50 / p99 ms</th><th>Proton, page alone: req/s</th><th>p50 / p99 ms</th><th>p50 faster</th></tr></thead>
+<tbody>
+<tr><td>admin (every device: 100,000)</td><td>1</td><td>2.1</td><td>486.5 / 517.5</td><td>34</td><td>29.6 / 32.2</td><td>715</td><td>1.4 / 1.6</td><td>16×</td></tr>
+<tr><td>member with grants (516 devices)</td><td>1</td><td>0.5</td><td>2136.1 / 2146.3</td><td>6.4</td><td>157.5 / 160.1</td><td>39</td><td>25.2 / 29.8</td><td>14×</td></tr>
+<tr><td>member, tenant-wide grant (100,000)</td><td>1</td><td>2.1</td><td>484.7 / 525.7</td><td>31</td><td>32.1 / 32.9</td><td>843</td><td>1.2 / 1.6</td><td>15×</td></tr>
+</tbody></table></div>
+<div class="col" style="margin-top:16px">
+<h3>Round 3, after this round's fixes</h3>
+<p>The same run again, after locking a caller's registry row before reading its state, the external-id lookups through each kind's index, the new alias and name checks, and scoped tokens: every Proton row within 1 to 5% of round 2 (a check at 64 clients: 3,163 req/s and 20.1 ms p50, against 3,292 and 19.3), no wrong answers, no errors. The fixes cost nothing measurable.</p>
+<h3>What the numbers do not say yet</h3>
+<ul>
+<li>Throughput levels off near 3,300 requests per second for checks and 2,750 for pages whatever the concurrency: every request looks the caller's membership and roles up first. Caching that context (as Atom today caches grant expansions) is the next step.</li>
+<li>A count over 100,000 visible devices costs 17 ms in any design; for big lists the total should stay optional, as it is (<code>"total": true</code>).</li>
+<li>Postgres cannot know before running how many devices a caller's grants reach, so for sparse grants it walks the tenant's devices in id order (5.9 ms here) rather than looking them up and sorting (about 1 ms). Fine at this size; worth a planner hint at a million devices per tenant.</li>
+<li>Writes were not load tested: they are one statement each, checked and written at once.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band" id="ap-magistrala"><div class="wrap">
+<h2>The final test: Magistrala and its EE rules engine on Atom with Proton</h2>
+<div class="col">
+<p>Magistrala's model (workspaces, users, devices, nested groups, channels with publishers and subscribers) and Magistrala EE's rules engine and alarms, written as a Proton app in Atom (<code>examples/magistrala</code>): two Cedar schema files, two rule files, two migrations (the core, then what adding the EE models changes). 70 checks: 67 proved, 3 skipped with a stated reason (operators assign alarms to themselves). 25 test cases through Cedar, the evaluator and SQL (groups six levels deep among them), 45 lists.</p>
+<p>Then the whole thing over HTTP on a real Postgres (<code>run-scenario.sh</code>, 59 steps, all as expected, on the stack as of this round): a workspace and its people; devices and the rules engine made through Atom's own API, each with a token; operators shape nested groups and channels, connect devices; the broker's question asked as the devices themselves (<code>/app/check</code>, <code>publish</code>); a grant of the plant group showing its line's channels; a rule and the alarms the rules engine raises; an alarm assigned, acknowledged and resolved, its cause never rewritten; who may publish on a channel and who may read it (<code>/app/holders</code>, equal to each person's own check); personal access tokens that read the workspace's channels and nothing else (an Atom scoped token naming <code>app:Channel</code>), or one channel only (an <code>object</code> limit); every change to an alarm audited, refusals too; deletions; another workspace seeing nothing; every grant audited. The 25 cases also run on Postgres now (<code>proton test --pg</code>, UUID ids), agreeing with the evaluator on every one.</p>
+<h3>What it found, and what was fixed</h3>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Finding</th><th>Now</th></tr></thead>
+<tbody>
+<tr><td>Magistrala needs actions beyond read, create, update and delete: <code>publish</code>, <code>subscribe</code>.</td><td>An app declares its own actions in Cedar (<code>action "publish" appliesTo ...</code>); rules, grants, proofs, checks and tests take them.</td></tr>
+<tr><td>Rules and alarms are written, not only read: Proton had no writes.</td><td>Create, update, delete and connect (add to a set) as plans: one statement that writes only where the rules allow.</td></tr>
+<tr><td>Adding the EE templates changed the allowed values of the grant columns; the migration left that to a person, so new grants failed.</td><td>A list of allowed values that only grows is altered in the migration (Postgres) or the table rebuilt (SQLite).</td></tr>
+<tr><td><code>proton migrate</code> refused while the tests named models still to come.</td><td>Writing a migration needs only the models.</td></tr>
+<tr><td>The prover treated a field locked by a lone <code>forbid</code> as open, and called the lock a dead rule.</td><td>Fixed: the marketplace went from 14 refutations to none, all of them false.</td></tr>
+<tr><td>Deleting a channel or device that is connected failed on the join table.</td><td>A join row goes with either record it joins.</td></tr>
+<tr><td>Atom today has <code>authz/explain</code>; Proton could only say yes or no.</td><td><code>/app/explain</code>: the tenant guard and every allow and deny, with whether it holds.</td></tr>
+<tr><td>Skipping a built-in property was per model, so allowing operators to assign alarms to themselves also skipped the check on <code>acknowledgedBy</code>.</td><td>A skip goes on the attribute: only <code>assignee</code> is skipped, the rest proved.</td></tr>
+<tr><td>Group nesting was followed four levels deep; Magistrala's groups are unbounded. A test six levels deep failed.</td><td>A model nested in itself is followed by a recursive lookup, to any depth.</td></tr>
+<tr><td>Magistrala lists a channel's connections and a client's members; Proton could answer only for one caller at a time.</td><td><code>/app/holders</code>: the members whose rules allow an action on a record, one query per distinct role set, paged.</td></tr>
+<tr><td>Magistrala's personal access tokens scope an entity type and an operation to a domain; scoped tokens were refused on <code>/app</code>.</td><td>A token's ceiling names <code>app:&lt;Model&gt;</code>, or single records; every plan lets through only what it names. Lists can also filter by id.</td></tr>
+<tr><td><code>proton test --pg</code> failed on Atom apps: integer fixture ids against UUID columns, roles as JSON.</td><td>The fixtures take UUIDs and arrays on Postgres; all 25 cases agree there too.</td></tr>
+</tbody></table></div>
+<div class="col" style="margin-top:16px">
+<h3>Against Magistrala today</h3>
+<ul>
+<li><b>No projection.</b> Magistrala EE writes a rule to its own database, then projects it into Atom's resource store so Atom can authorize it, and rolls the rule back when the projection fails. Here a rule is a row of the app's table in Atom's database, written through a plan.</li>
+<li><b>No id lists.</b> Listing alarms, Magistrala EE asks Atom for every rule id the caller may read, 100 per round trip, then filters alarms by that list in its own database. Here it is one query.</li>
+<li><b>One place for the rules</b>, proved and tested, where Magistrala spreads them over Atom's permission blocks, its own middleware and capability mappings.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band" id="ap-suite"><div class="wrap">
+<h2>Atom's own test suite</h2>
+<div class="col">
+<p>77 test binaries on Postgres. After the rebaseline 21 failed; now <b>76 pass</b>, and the last one (<code>m40_pki_lifecycle_automation</code>) fails now and then on its own: it needs one of 32 random UUIDs to sort after a cursor, and passes alone. The fixes made on the way were real regressions, not test edits:</p>
+<ul>
+<li><b>A session could be made for a caller being deactivated</b>: the view locked the registry row while the status lives in the kind's table. Atom now locks, then reads in a second statement.</li>
+<li><b>The protected-object registry looked callers up under <code>entities</code></b> while they are registered under <code>principals</code>: every such lookup found nothing, and authorized deletes were refused.</li>
+<li><b>A caller holding certificates of its tenant's authority could move to another tenant</b>: the guard is back, on every caller table.</li>
+<li><b>A UUID-shaped alias was accepted</b> on tenants and callers, where Atom reads a UUID as an id: Proton now refuses it (a field's <code>reject</code> pattern).</li>
+<li><b>Tenant names were no longer unique</b>: Atom's project declares <code>@unique name</code>; an app's own tenant model chooses for itself.</li>
+<li><b>Finding a caller by external id scanned every caller</b>: it now seeks each kind's index through <code>principal_info</code>.</li>
+<li><b>Config bootstrap</b> compared attributes callers no longer keep, and lost the login email of an admin-made person; it now compares the email Atom keeps, and refuses tenant tags and attributes instead of dropping them.</li>
+</ul>
+<p>Retired: 11 test functions of what callers no longer keep (attributes and the conditions over them, profiles, <code>updated_at</code>). Where a retired filter sat in a security test (the scoped-token ceiling), the test stays with the filter taken out. Gap recorded: callers keep no revision, so a batch's <code>expectedRevision</code> for a caller is always 1 and does not catch a concurrent edit.</p>
+</div>
+</div></section>
+
+<section class="band" id="ap-next"><div class="wrap">
+<h2>Against the competition, after this round</h2>
+<div class="col">
+<p>What the comparison above showed missing, and where it stands:</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Others have</th><th>Atom with Proton</th></tr></thead>
+<tbody>
+<tr><td>Runtime sharing (Zanzibar tuples, Keycloak permissions)</td><td>Done: grants of Cedar templates, to callers or groups, on records or groups, with expiry; custom roles</td></tr>
+<tr><td>Totals and aggregates (Hasura)</td><td>Done: counts with the same filter as the list</td></tr>
+<tr><td>Decision API (SpiceDB Check, Cerbos, OPA)</td><td>Done: <code>/app/check</code>, any action including an app's own</td></tr>
+<tr><td>Explanations (OPA decision logs, Keycloak evaluation, Atom today)</td><td>Done: <code>/app/explain</code></td></tr>
+<tr><td>Audit of access changes (Permit.io, Keycloak)</td><td>Done: every grant and role made, revoked or refused</td></tr>
+<tr><td>Writes enforced with the rules (Hasura, Supabase RLS)</td><td>Done: write plans</td></tr>
+<tr><td>Who can access this record (SpiceDB LookupSubjects, OpenFGA ListUsers)</td><td>Done: <code>GET /app/holders</code>, the members whose rules allow the action, paged; one query per distinct role set, proved equal to each member's own check</td></tr>
+<tr><td>The database enforcing the rules too (Supabase RLS)</td><td>Open on Atom: Proton generates row-level security for its own runtime</td></tr>
+<tr><td>Scoped tokens on app data (OAuth scopes, Cerbos)</td><td>Done: a token's ceiling names <code>app:&lt;Model&gt;</code> and actions (or a tenant, or everything); plans let through only what it names, on every <code>/app</code> route; a limit on one record reaches that record</td></tr>
+<tr><td>Unbounded group trees (Atom today, Zanzibar)</td><td>Done: any depth</td></tr>
+<tr><td>A UI for grants (Keycloak, Permit.io)</td><td>Open: Studio shows the model, not the grants</td></tr>
+<tr><td>Change events for other services (Hasura event triggers, Supabase realtime, SpiceDB Watch)</td><td>Done: writes of records are audited (updates, deletes, set changes, allowed and refused) or observed (creates), and go to Atom's event outbox, as grants and roles do. Like Atom's other audit writes they follow the write, not inside its transaction</td></tr>
+<tr><td>Optimistic concurrency on callers (Atom's <code>expectedRevision</code>)</td><td>Restored: callers keep a revision again, counted by a trigger on every write, through Atom's API or the app's plans</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="ap-ready"><div class="wrap">
+<h2>Ready for real-world tests?</h2>
+<div class="col">
+<p>Yes, for a pilot app on Postgres. Where it stands at the end of this round:</p>
+<ul>
+<li><b>Proven and tested together.</b> Proton's proofs (Magistrala with rules, alarms and dashboards: 83 checks, 80 proved, 3 skipped with a reason), the test cases through Cedar, the evaluator, SQLite and Postgres, and the same plans running in Atom: Atom's 77 test binaries pass, and the Magistrala scenario passes 71 of 71 steps over HTTP. Magistrala's own stack and UI run on a locally built Atom, which switched to the app on a live database and imported its data.</li>
+<li><b>Everything an app needs from access control is there:</b> lists with totals, checks of any action including the app's own, explanations, writes that only happen where the rules allow, grants and custom roles at runtime, who may do what on a record, scoped tokens down to single records, audit and change events.</li>
+<li><b>Fast where Atom today is slow:</b> a page with its total 29 to 350 times faster, a decision 2 to 5 times; this round's fixes cost nothing measurable.</li>
+</ul>
+<p>What a real-world test should watch:</p>
+<ul>
+<li><b>Throughput tops out near 3,300 requests per second</b> on one machine: each request reads the caller's membership. A cache is the next step if a pilot gets near it.</li>
+<li><b>Apps are Postgres only</b> on Atom; SQLite runs Atom's own tables.</li>
+<li><b>Row-level security</b> is generated for Proton's own runtime, not on Atom: a service reading the app's tables directly, around Atom, bypasses the rules.</li>
+<li><b>Audit and events follow the write</b> rather than sharing its transaction, as everywhere in Atom: a crash between the two loses the event.</li>
+<li><b>Grants and roles have an API, no UI</b>: Studio shows the model, not who holds what.</li>
+<li><b>Atom's own API still serves callers and tenants</b> through the transitional <code>entities</code> view; moving that code onto the kind tables is still to do.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band" id="ap-unify"><div class="wrap">
+<h2>Next: one model, agent-ready</h2>
+<div class="col">
+<p><b>Why Atom has two models.</b> Atom grew up as an IAM service configured at runtime: generic entities and resources with JSON attributes, permission blocks, direct policies, roles and role assignments, and capabilities declared in a bootstrap YAML. Products such as Magistrala could define "channel" or "rule" with no code. The price: no typed tables, lists filtered by id lists, row-by-row checks, nothing provable. Proton came later from the other side: typed models, Cedar compiled to SQL, proofs, generated migrations. It sits beside the generic layer instead of under it, because Magistrala and its UI use the generic APIs. Magistrala's data import had to translate roles, groups and connections between the two; the transitional <code>entities</code> view is the same split inside Atom's own code.</p>
+</div>
+<h3>How others do it</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Product</th><th>How data and permissions meet</th><th>What we take</th><th>Where it stops short</th></tr></thead>
+<tbody>
+<tr><td>Supabase</td><td>One store: every surface (REST, Realtime, Storage, Auth) is Postgres rows under row-level security</td><td>One engine; everything is a row; an MCP server made it an agents' default</td><td>Hand-written SQL policies, no proofs or explanations; agents often get the service key or the user's token, no delegation</td></tr>
+<tr><td>Firebase, PocketBase</td><td>One rules language over all collections</td><td>One place to read the rules</td><td>Shallow relations, no runtime sharing model</td></tr>
+<tr><td>Hasura, PostgREST</td><td>Per table and role permissions in the engine</td><td>A typed API from the schema</td><td>Static roles; sharing becomes app tables and conditions</td></tr>
+<tr><td>SpiceDB, OpenFGA</td><td>A separate relationship store and one schema</td><td>Groups, inheritance, who can access a record</td><td>Every write twice; lists filtered by id lists, Magistrala's pain today</td></tr>
+<tr><td>Cerbos, Permit.io</td><td>A decision service; the data stays in the app</td><td>Policy as code</td><td>Lists still need ids or a translated query</td></tr>
+<tr><td>Auth0/Okta for AI, Stytch, WorkOS, Descope</td><td>Agent identity: OAuth for MCP clients, token vaults, asynchronous user approval</td><td>Agents as OAuth clients, a human approving</td><td>Identity only; data and rules live elsewhere</td></tr>
+</tbody></table></div>
+<div class="col">
+<p><b>The opening:</b> Supabase's single store, plus Zanzibar-style sharing (grants, nested groups, who holds an action), plus Cedar rules with proofs and explanations, plus agent-native identity. No one ships all four.</p>
+</div>
+<h3>One engine: the generic layer becomes a Proton model</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Atom today</th><th>Unified</th></tr></thead>
+<tbody>
+<tr><td>Resources with a kind and JSON attributes</td><td>A built-in Proton model <code>Resource</code> for kinds not yet typed; typed tables are the default, the generic one the escape hatch</td></tr>
+<tr><td>Permission blocks, direct policies</td><td>Grants from Cedar templates</td></tr>
+<tr><td>Roles, role assignments, tenant-admin</td><td>Membership roles plus Proton's custom roles (<code>grant_roles</code>)</td></tr>
+<tr><td>Bootstrap capabilities and applicability</td><td>Generated from the actions each model declares</td></tr>
+<tr><td>Object and entity groups</td><td>Proton group models, nesting included</td></tr>
+<tr><td>The <code>entities</code> view</td><td>Atom's code on repositories generated per kind</td></tr>
+<tr><td>Legacy REST and GraphQL for resources, policies, roles</td><td>Thin adapters that write Proton rows, until Magistrala's services move</td></tr>
+</tbody></table></div>
+<div class="col">
+<p>One decision path then serves Atom's own API, apps, the broker, row-level security and MCP: one audit and event pipeline, one migration chain, and the prover covers all of it.</p>
+</div>
+<h3>Agent-friendly and MCP-first</h3>
+<div class="col">
+<ul>
+<li><b>Agents are callers of their own</b>, acting for someone: Cedar sees the agent as <code>principal</code> and the person in <code>context.on_behalf_of</code>; what an agent may do is its own grants, intersected with the person's rights and the token's ceiling (scoped tokens already intersect).</li>
+<li><b>Atom is the OAuth server for MCP</b>: OAuth 2.1 with dynamic client registration, PKCE, resource metadata, token exchange for delegation; consent lists scopes generated from the models and actions.</li>
+<li><b>An MCP server generated per app</b>: list, get, create, update, check, explain and holders for each model, described from the Cedar comments, with the schema and rules as resources; an agent asks what it may do, and why, before it acts.</li>
+<li><b>Guardrails you can prove</b>: "no agent deletes" or "agents update only alarms assigned to their person" are properties the prover checks.</li>
+<li><b>A person approves what matters</b>: a forbid unless the change was approved, on Atom's change requests, audited with the chain of actors.</li>
+</ul>
+</div>
+<h3>Plan</h3>
+<div class="col">
+<ol>
+<li><b>Roles</b> onto membership roles and custom roles; role assignments retired (Magistrala's import already maps them).</li>
+<li><b>Generic resources as a Proton model</b>; permission blocks as grants; Atom's legacy APIs as adapters; a migration that moves existing data, generalized from Magistrala's import.</li>
+<li><b>Capabilities generated from Cedar</b>, none declared in the bootstrap file.</li>
+<li><b>The <code>entities</code> view retired</b>: Atom's core on repositories per kind.</li>
+<li><b>Agents and delegation</b>: the Agent kind, <code>on_behalf_of</code>, the intersection, approvals.</li>
+<li><b>MCP</b>: Atom as the OAuth server, a generated MCP server per app.</li>
+<li><b>Magistrala's services on typed APIs</b>; the adapters retired.</li>
+</ol>
+<p>Steps 1 to 4 unify; 5 and 6 are the pitch, cheap with one engine and costly with two. Decided: Atom's legacy APIs stay, as adapters, until Magistrala's services have moved; Agent is a caller kind of its own.</p>
+</div>
+</div></section>
+
+<section class="band" id="ap-decisions"><div class="wrap">
+<h2>Decisions to make before code</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Decision</th><th>Options</th><th>Recommendation</th></tr></thead>
+<tbody id="decisions"></tbody>
+</table></div>
+</div></section>
+
+<section class="band" id="ap-risks"><div class="wrap">
+<h2>Risks, and how we find out early</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Risk</th><th>Why it matters</th><th>How we find out, or what limits it</th></tr></thead>
+<tbody id="risks"></tbody>
+</table></div>
+</div></section>
+
+<section class="band" id="ap-plan"><div class="wrap">
+<h2>Plan</h2>
+<div class="col"><p>Each numbered step is one commit under 300 lines, tests excluded, unless it says otherwise. Phases 1 and 2 run in this repository and change nothing in Atom. The bet only becomes hard to reverse in phase 5, so the first milestone has to hold before then.</p></div>
+<div class="phases" id="phases"></div>
+</div></section>
+
+<section class="band" id="ap-later"><div class="wrap">
+<h2>Not now</h2>
+<div class="col"><ul id="later"></ul></div>
+</div></section>
+
+<section class="band" id="ap-prior"><div class="wrap">
+<h2>Prior art</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Tool</th><th>Overlap</th></tr></thead>
+<tbody id="prior"></tbody>
+</table></div>
+<p class="meta">What none of them combine: one compiled model that is proved, whose generated SQL is run against the evaluator on every test case, and which the runtime executes unchanged.</p>
+</div></section>
+</div>
+
+<script>
+{
+const props=[
+['tenant_isolation','no action reaches a record outside the caller\'s tenant, or reaches it as a non-member'],
+['writes_imply_reads','whoever can update or delete a record can read it'],
+['no_self_grant','writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles'],
+['no_dead_rules','every allow rule can grant something, and every deny rule takes something away'],
+['no_hidden_read','a field the caller may not read never decides whether they can read its record, so a list reveals nothing about it']];
+const sqlcards=[
+['Tables and migrations','Postgres and SQLite tables from the schema, composite tenant keys, numbered migration files you may edit; losses are left as review comments.'],
+['Row filters','One filter per model and action, from the Cedar rule as proved; never written into a migration.'],
+['List queries','Readable records only; a field with its own read rule comes back NULL where hidden, and filters and sorts see only readable values. Joins carry the joined model\'s rule; pages follow a keyset cursor.'],
+['Index advice','The indexes the rules lean on, read off them: compared fields after the tenant column, both columns of a membership join table. Studio writes them as @indexes; the next migration creates them.']];
+const checks=[
+['Counterexamples','replayed through the evaluator and Cedar\'s authorizer','every refuted proof'],
+['SQL row filters','every test case, on SQLite and Postgres with typed parameters','proton test --sql / --pg'],
+['List queries','every model listed for each caller and tenant: same records, hidden fields NULL','proton test --sql'],
+['Row-level security','the test cases and a sweep of every caller over every record, as an application role','proton test --pg'],
+['Access tables','each caller\'s table against the evaluator, and a trigger following a write','proton test --sql / --pg']];
+const views=[
+'Source and model: Cedar sources beside a model graph that also edits fields and models',
+'Cedar: the effective schema and policies Proton generated',
+'SQL: migrations, index advice, row filters and list queries, a sandbox and a database panel',
+'Proofs: refuted first, each counterexample replayed, one click to hand it to the agent',
+'Matrix: what each role may do, always, never or on a condition',
+'Tests: Cedar, the evaluator and SQLite on every case, and every list',
+'Inspect: pick a caller, see every record and action it may touch, and why'];
+const tools=[
+['check','problems with codes, places and hints, or a summary of the model'],
+['prove','what did not prove, each with its counterexample'],
+['diff, matrix, explain, test','gains and losses between versions, who can do what, one decision, the test run'],
+['list','the list query for a model with filters, sort, joins and paging'],
+['advise','the indexes the rules lean on, ready for @indexes'],
+['migrate','pending table changes, or the next migration file'],
+['rls, materialize','the row-level security script and the access tables'],
+['cedar','the effective Cedar schema and policy set']];
+const open=[
+'A second solver (cvc5) and failing on disagreement',
+'Attributes of the caller in rules, and agents as callers',
+'Opening another folder in the native Studio (still on the tauri branch)',
+'A dialect-neutral migration format for SQLite and Postgres together',
+'Incremental refresh of materialized access instead of a full one'];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+document.getElementById('props').innerHTML=props.map(([p,h])=>`<tr><td><code>${esc(p)}</code></td><td>${esc(h)}</td></tr>`).join('');
+document.getElementById('sqlcards').innerHTML=sqlcards.map(([t,d])=>`<div class="card"><b>${esc(t)}</b>${esc(d)}</div>`).join('');
+document.getElementById('checks-rows').innerHTML=checks.map(([o,h,w])=>`<tr><td><b>${esc(o)}</b></td><td>${esc(h)}</td><td><code>${esc(w)}</code></td></tr>`).join('');
+document.getElementById('views').innerHTML=views.map(v=>`<li>${esc(v)}</li>`).join('');
+document.getElementById('tools').innerHTML=tools.map(([t,d])=>`<tr><td><code>${esc(t)}</code></td><td>${esc(d)}</td></tr>`).join('');
+document.getElementById('open').innerHTML=open.map(v=>`<li>${esc(v)}</li>`).join('');
+
+const s=document.getElementById('pipe');
+const outs=[['Proofs','Z3, counterexamples'],['SQL','tables, filters, lists'],['Database','row-level security, access tables'],['Studio and agents','views, MCP, plugin']];
+const draw=()=>{
+  const W=s.clientWidth,H=s.clientHeight,narrow=W<620;
+  const box=(x,y,w,h,title,sub,strong)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${strong?'var(--blue)':'var(--bg)'}" stroke="${strong?'none':'var(--rule)'}"/>
+    <text x="${x+w/2}" y="${y+h/2-(sub?6:-5)}" text-anchor="middle" style="font-weight:600;${strong?'fill:#fff;stroke:var(--blue)':''}">${esc(title)}</text>
+    ${sub?`<text x="${x+w/2}" y="${y+h/2+15}" text-anchor="middle" style="font-size:13px;fill:${strong?'#e7e9ff':'var(--mute)'};${strong?'stroke:var(--blue)':''}">${esc(sub)}</text>`:''}`;
+  const arrow=(x1,y1,x2,y2)=>`<path d="M${x1} ${y1} C ${narrow?x1:(x1+x2)/2} ${narrow?(y1+y2)/2:y1}, ${narrow?x2:(x1+x2)/2} ${narrow?(y1+y2)/2:y2}, ${x2} ${y2}" fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#a)"/>`;
+  let g=`<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--blue)"/></marker></defs>`;
+  if(!narrow){
+    const m=24,bw=Math.min(190,(W-2*m)/4.4),bh=62,cx=m+bw+Math.max(40,(W-2*m-3*bw)/2-bw/2);
+    const yIn=[H*0.3-bh/2,H*0.62-bh/2];
+    g+=box(m,yIn[0],bw,bh,'Cedar schema','models, annotations')+box(m,yIn[1],bw,bh,'Cedar policies','and properties');
+    const cy=H*0.46-40;g+=box(cx,cy,bw,80,'Proton','compile, prove, generate',true);
+    yIn.forEach(y=>g+=arrow(m+bw,y+bh/2,cx-4,cy+40));
+    const ox=W-m-bw,step=(H-40)/outs.length;
+    outs.forEach(([t,d],i)=>{const y=20+i*step+(step-bh)/2;g+=box(ox,y,bw,bh,t,d);g+=arrow(cx+bw,cy+40,ox-4,y+bh/2)});
+    const ey=H-34;g+=`<line x1="${cx}" y1="${ey}" x2="${ox-12}" y2="${ey}" stroke="var(--rule)" stroke-dasharray="4 4"/><text x="${cx}" y="${ey-8}" style="font-size:13px;fill:var(--mute)">each output checked against the evaluator</text>`;
+  }else{
+    const m=16,bw=W-2*m,bh=52,gap=14;let y=14;
+    g+=box(m,y,bw/2-6,bh,'Cedar schema','')+box(m+bw/2+6,y,bw/2-6,bh,'Cedar policies','');y+=bh+gap+10;
+    g+=arrow(W/2,y-gap-10,W/2,y-4);g+=box(m,y,bw,bh,'Proton','compile, prove, generate',true);y+=bh+gap+10;
+    const half=(bw-12)/2;outs.forEach(([t,d],i)=>{const x=m+(i%2)*(half+12),yy=y+Math.floor(i/2)*(bh+gap);g+=box(x,yy,half,bh,t,'')});
+    g+=arrow(W/2,y-gap-10+0,W/2,y-4);
+  }
+  s.innerHTML=g;
+};
+const fig=document.getElementById('fig');
+const ro=new ResizeObserver(()=>{fig.style.minHeight=s.clientWidth<620?'330px':'380px';draw()});ro.observe(s);
+document.querySelectorAll('.copy').forEach(b=>b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent);b.textContent='Copied'}catch(e){b.textContent='Select and copy'}setTimeout(()=>b.textContent='Copy',1600)}));
+}
+</script>
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const md=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>');
+const layers=(id,rows)=>document.getElementById(id).innerHTML=rows.map(([name,chips])=>`<div class="layer"><b>${esc(name)}</b><div class="chips">${chips.map(([t,k])=>`<span class="chip ${k}">${md(t)}</span>`).join('')}</div></div>`).join('');
+
+layers('atom-now',[
+['Surfaces',[['GraphQL admin API','c'],['gRPC: AuthService, AuthzService.Check, CertificateService','c'],['REST: auth, sessions, JWKS, files',''],['MCP server',''],['Custom API endpoints','x']]],
+['Domain services',[['Identity: entities, credentials, sessions, access tokens, OAuth, email flows',''],['Tenants, memberships, invitations','c'],['Principal groups',''],['Object groups and their hierarchy','x'],['Resources with JSON Schema profiles','x'],['Files','c'],['PKI, certificates, EST enrollment','c'],['Broker auth with a topic grammar','c'],['Callouts to external policy services','c']]],
+['Authorization engine (PDP)',[['Actions and where they apply','x'],['Permission blocks: scope, actions, effect, conditions','x'],['Roles, role assignments, direct policies','x'],['ABAC conditions','x'],['Grant expansion: `subject_effective_grants()`','x'],['Assignment guardrails','x'],['Explain','x'],['Scoped-token ceilings','c']]],
+['Platform',[['Transactional event outbox',''],['Audit log',''],['Signing keys and JWKS',''],['Redis cache of grant lookups','c'],['Soft delete, restore, purge','c'],['Rate limits, health, metrics',''],['YAML bootstrap','c']]],
+['Storage',[['Postgres or SQLite through sqlx',''],['Identity and tenancy tables','c'],['`resources` table: app fields in JSONB','x']]]]);
+
+layers('atom-next',[
+['Apps: Proton projects in Git',[['Booking','n'],['Magistrala v2','n'],['Any other app','n']]],
+['Surfaces',[['GraphQL: identity admin and a generic app data API','c'],['gRPC: AuthService, Check over Cedar','c'],['REST: auth, sessions, JWKS',''],['MCP server','']]],
+['Access layer: proton-core',[['Compiled app model','n'],['`decide`: one record, one action','n'],['List, decision and write plans with typed binds','n'],['Proofs, tests and access diff gate each revision','n'],['Platform rules: `atom.cedar`','n']]],
+['App repository',[['Runs plans, check and write in one transaction','n'],['Outbox and audit inside that transaction','n'],['App migrations with their own ledger','n']]],
+['Kernel services: always on',[['Identity: entities, credentials, sessions, access tokens, OAuth, email flows',''],['Tenants, memberships holding role names, invitations','c'],['Principal groups',''],['Scoped tokens with `Model:action` scopes','c']]],
+['Generic modules: Cargo features',[['PKI, certificates, EST enrollment','o'],['Broker auth: topic to model and action','o'],['Callouts, consulted after Cedar allows','o'],['Files, readable with their record','o']]],
+['Platform',[['Event outbox',''],['Audit log',''],['Signing keys and JWKS',''],['Cache, never of decisions',''],['Soft delete, restore, purge','c'],['Rate limits, health, metrics',''],['YAML bootstrap: tenants, entities, memberships','c']]],
+['Storage',[['Postgres or SQLite through sqlx',''],['Identity tables back Proton\'s built-in models','c'],['Generated app tables: typed columns, foreign keys, indexes','n']]]]);
+
+const mods=[
+['Identity','Entities, credentials, sessions, access tokens, OAuth, email change and recovery','Unchanged as services. Who may administer an identity is decided by `atom.cedar`, not by the engine.'],
+['Tenants and memberships','Memberships; roles come from role assignments and permission blocks','Membership rows hold role names declared by the app\'s tenant model (`@includes` gives inheritance). The role, block and assignment tables go.'],
+['Principal groups','Recursive membership, used in grants','Kept. Exposed to rules as a built-in model; how deep membership is followed is decision R2.'],
+['Object groups','A scope in the engine, organized as a tree','Gone from the kernel. An app that needs them models them in Cedar.'],
+['Resources and profiles','Generic store: JSONB attributes, JSON Schema profiles (#112)','Gone. Each model gets a generated table with typed columns, keys and indexes.'],
+['Authorization engine','Actions, permission blocks, roles, direct policies, conditions, explain, grant expansion: about 18.9k lines','Gone. Cedar policies, proton-core\'s evaluator and plans, and Proton\'s explain.'],
+['Guardrails','About 1.2k lines of hand-written checks when roles and groups are assigned','Gone where Proton\'s proofs cover the same case (`no_self_grant`, `tenant_isolation`). Checked rule by rule, not assumed.'],
+['Scoped access tokens','A ceiling made of permission blocks','A set of `Model:action` scopes, applied inside the plans. A scope can only narrow access, so every proof still holds.'],
+['PKI, certificates, EST','Always compiled; issuance gated by the engine','Cargo feature `pki`, on by default. Issuance is a Cedar action on the built-in entity models.'],
+['Broker auth','Topic grammar to tenant and object; decided by the engine','Cargo feature. The grammar maps a topic to a tenant, a model and a record; publish and subscribe are actions the app declares, decided by `decide`.'],
+['Callouts','External ALLOW or DENY before configured operations','Cargo feature, otherwise unchanged. Consulted after Cedar allows, so a callout can only narrow.'],
+['Files','Resources of kind `file`','Cargo feature. A built-in file model attached to an app record; reading the file follows the record\'s read rule.'],
+['Custom API endpoints','Configured endpoints','Removed for now. Later replaced by app functions that call the repository.'],
+['Event outbox and audit','Written inside each mutation\'s transaction','Unchanged. The app repository writes them inside the same transaction as the data.'],
+['GraphQL','Admin API; 14 resolver files call the engine','Identity admin gated by `decide`. A generic JSON API for app data first; types generated from the model later.'],
+['gRPC AuthzService.Check','Decided by the engine','`decide` over Cedar, for any model, built-in or app.'],
+['Bootstrap','Tenants, entities, resources, groups, permission blocks, roles, assignments','Tenants, entities, credentials and memberships with role names.']];
+document.getElementById('mods').innerHTML=mods.map(([m,a,b])=>`<tr><td><b>${esc(m)}</b></td><td>${md(a)}</td><td>${md(b)}</td></tr>`).join('');
+
+const step=([t,d])=>`<li><b>${esc(t)}</b><br>${md(d)}</li>`;
+document.getElementById('build-steps').innerHTML=[
+['Edit','An agent or a person changes the Cedar models, rules, properties or tests.'],
+['Check','Proton compiles, proves, runs the tests on SQLite and Postgres, and diffs access against the running revision.'],
+['Review','Refuted or inconclusive checks block. Access that widened waits for a person, in Studio.'],
+['Revision','A hash of the sources, the migrations and the verification report, kept together.'],
+['Install','Atom checks for drift, applies the app migrations, loads the model and restarts.']].map(step).join('');
+document.getElementById('run-steps').innerHTML=[
+['Request','A GraphQL query, a gRPC Check, or a broker publish or subscribe.'],
+['Caller','From the session or token: entity, kind, tenant, token scopes.'],
+['Access context','Membership and role names read from the kernel tables. Never taken from the client.'],
+['Plan','proton-core returns the list, decision or write plan for the model and dialect.'],
+['Execute','The repository binds the slots with sqlx and runs the plan in one transaction, with the outbox and audit.'],
+['Response','Built from the authorized columns only; hidden fields come back null.']].map(step).join('');
+
+const seams=[
+['Built-in models on kernel tables','`User` and `Device` map to `entities`, the tenant model to `tenants`, `Membership` to `tenant_memberships` (with a `roles` column), groups to principal groups. Keys are UUIDs. Proton generates no tables for them, and app tables reference them with real foreign keys, so purging a tenant cascades into its app data. The sandbox gets a copy of these tables; a test in Atom compares that copy with Atom\'s catalog.'],
+['Access context','Caller id and kind, tenant, whether the caller is a member, role names, token scopes, and `now`. Atom builds it from the session or token and the kernel tables. It is the only input about the caller that a plan accepts.'],
+['Plans','`ListPlan`, `DecisionPlan` and `WritePlan`: SQL for the dialect, bind slots that each name their source and type (caller, tenant, member, role, scope, filter, cursor, limit), and typed result columns. Membership and scopes are inside the SQL, so running the plan on its own cannot leak data.'],
+['App revision','The sources\' hash, the migrations and the verification report. Atom refuses to start on drift, on a failed migration, or on a refuted or inconclusive check.'],
+['Platform rules','`atom.cedar`, shipped with Atom, decides actions on built-in models: invite, change a membership\'s roles, revoke a credential, issue a token or a certificate, create a tenant. An app adds rules for its own models; how it may change Atom\'s rules is decision R6.'],
+['Module hooks','Broker auth maps a topic to a tenant, a model, a record and an action, then calls `decide`. A callout runs after Cedar allows. Certificate issuance and file reads are `decide` calls on built-in models.']];
+document.getElementById('seams').innerHTML=seams.map(([t,d])=>`<div class="card"><b>${esc(t)}</b>${md(d)}</div>`).join('');
+
+const decisions=[
+['R1 Roles','Declared in the app\'s Cedar schema; or defined as data at runtime (a role model holding allowed actions, read by the rules)','Declared in the schema, for v1. Today\'s Atom lets a tenant admin build roles at runtime; that stops. Phase 2 shows whether Magistrala v2 needs it.'],
+['R2 Hierarchies','Bounded depth; or an ancestor table kept up to date and read as a plain relation','Bounded depth until phase 2 shows a real need. Recursive inheritance cannot be expressed in Proton\'s decidable fragment.'],
+['R3 Platform admin','Principal attribute set only by bootstrap; or a role in a platform tenant','Principal attribute. A field rule makes it unwritable, and `no_self_grant` proves it.'],
+['R4 IDs','UUIDs everywhere; or UUIDs for built-in models and integers for app rows','UUIDs everywhere (v7, for index locality). One id type in plans, cursors and the API, and no counts leaked through ids.'],
+['R5 Where proton-core lives','Git dependency first; then a crate in Atom\'s workspace','Git dependency until milestone 1 fixes the interface; then move it. Studio, the CLI and Z3 stay separate.'],
+['R6 Platform rules','Apps may only add rules; or apps may replace `atom.cedar`','Add only, plus `forbid` rules. Platform properties are proved together with the app\'s.'],
+['R7 New revisions','Restart after migrating; or swap the model live','Restart. A live swap has to answer for requests still running against the old schema.'],
+['R8 Atom\'s Wave 1 roadmap','Keep #112 profiles, per-collection policies and AppSpec permission blocks; or replace them','Replace them. The AppSpec becomes the Proton project. Otherwise two ways to store and protect app data get built.']];
+document.getElementById('decisions').innerHTML=decisions.map(([a,b,c])=>`<tr><td><b>${esc(a)}</b></td><td>${md(b)}</td><td>${md(c)}</td></tr>`).join('');
+
+const risks=[
+['Custom roles at runtime','If Magistrala v2 or other apps need tenant-defined roles, rules have to read roles as data, and proofs about them get weaker.','Phase 2 models Magistrala v2 before any Atom code. R1 is settled with that evidence.'],
+['Hierarchies','Group and channel trees need a transitive closure, which Proton cannot prove over and plain SQL cannot follow.','Phase 2 again. Bounded depth or an ancestor table, decided on the real model.'],
+['Trust in the prover','Once checks gate a release, a wrong result blocks a correct change or lets a wrong one through. Booking already shows 3 replay disagreements.','Step 1: a disagreement makes the check inconclusive and blocks. Fix the encoding bugs it surfaces before phase 3.'],
+['Broker latency','Every connect, publish and subscribe needs a decision, and Atom deliberately does not cache decisions.','Measured in milestone 2 against today\'s engine on the same data.'],
+['Identity schema in two places','The sandbox\'s copy of the identity tables can drift from Atom\'s, and the proofs then describe a different database.','A contract test in Atom compares the two catalogs, using Proton\'s drift tooling.'],
+['Control-plane behaviour changes silently','`atom.cedar` may allow or deny what today\'s gates do not.','Shadow mode in phase 5: both engines run, disagreements are logged, and each one is fixed or accepted before switching over.'],
+['Writes are new work','proton-core generates no INSERT or UPDATE for SQLite today; write rules exist only as Postgres row-level security.','Phase 4 builds the write plan: read through the filter, field rules, the check after the write, all in one transaction.'],
+['A big deletion','Removing the engine and its tables touches every module and is hard to undo.','Only after milestone 1 and shadow mode, subsystem by subsystem, each with its own approval.']];
+document.getElementById('risks').innerHTML=risks.map(([a,b,c])=>`<tr><td><b>${esc(a)}</b></td><td>${md(b)}</td><td>${md(c)}</td></tr>`).join('');
+
+const phases=[
+['Phase 0: decide','No code',['Settle R1–R8 above, at least provisionally: R1 and R2 are confirmed in phase 2.','Commit `examples/booking`, which every later phase uses as its fixture.'],'The decisions are written down here, with the reason for each.'],
+['Phase 1: Proton\'s contract','This repository',['Replay disagreement makes a check inconclusive; Studio shows it and the CLI exits non-zero.','`ListPlan`: typed bind slots, placeholders per dialect, typed result columns.','Membership and token scopes inside the SQL; remove the sandbox\'s check before running the query.','`DecisionPlan` for one record and one action, from the same row filter.','Built-in models on host tables: fixed table and column mapping, UUID keys, no generated tables, a sandbox copy of the identity tables. Likely two or three commits.'],'The sandbox runs only plans, with nothing checked outside them; every list and decision still matches the evaluator; Booking compiles on UUIDs.'],
+['Phase 2: Magistrala v2 on paper','This repository, alongside phase 1',['Model domains, clients, channels, connections and groups in Cedar as a Proton project.','Prove it, write test cases, run the lists on SQLite and Postgres.','Write down where roles or hierarchies do not fit.'],'R1 and R2 are settled with evidence; if runtime roles are required, the plan is revised before phase 3.'],
+['Phase 3: Atom runs an app','Atom, on a branch',['Add proton-core; with `ATOM_APP_DIR` set, compile the project, check drift, apply app migrations with their own ledger, refuse to start on failure.','Add `roles` to `tenant_memberships`; build the access context from the session or token.','`app::repo::list` and one generic list endpoint (GraphQL `appList`, JSON).','Parity test: Booking fixtures loaded with real entities, tenants and sessions.'],'Milestone 1: every caller gets the same rows, hidden fields and page boundaries from Atom as from Proton\'s sandbox, a non-member included.',true],
+['Phase 4: decisions and writes','Both repositories',['`WritePlan` for update, then create and delete: read through the filter, field rules, the check after the write.','`decide` in the repository and behind gRPC `Check`.','Update and create through the repository, in one transaction with the outbox and audit.'],'An allowed write changes the row, a denied one leaves it unchanged, and both emit the right event.'],
+['Phase 5: the control plane on Cedar','Atom',['Write `atom.cedar` for actions on built-in models, with properties of its own.','Shadow mode: the old engine and `decide` run side by side; disagreements are logged.','Switch identity, tenancy and the GraphQL gates to `decide`, one service per commit.'],'Shadow mode shows no disagreement that has not been fixed or accepted as intended.'],
+['Phase 6: generic modules','Atom; the Cargo features can start at any time',['Put PKI and EST, broker auth, callouts and files behind Cargo features, on by default; the build is tested with each one off.','Broker auth: topic to tenant, model, record and action, decided by `decide`.','Certificate issuance and file reads through `decide`; callouts after Cedar.'],'Every module decides through `decide`; none still calls the old engine.'],
+['Phase 7: delete','Atom',['Remove the engine, the guardrails, resources and profiles, object groups and their tables; slim the bootstrap. Far over 300 lines: asked for separately, split by subsystem.'],'Nothing references the old engine; the full test suite passes on SQLite and Postgres.'],
+['Phase 8: Magistrala v2 on Atom','Atom and the Magistrala v2 project',['Run the phase 2 project on Atom with broker auth.','Benchmark connect, publish and subscribe decisions against today\'s engine.'],'Milestone 2: broker latency is within budget and the hierarchy choice holds on real data.',true]];
+document.getElementById('phases').innerHTML=phases.map(([t,w,items,exit,ms])=>`<div class="phase${ms?' ms':''}"><h3>${esc(t)}</h3><div class="where">${esc(w)}</div><ol>${items.map(i=>`<li>${md(i)}</li>`).join('')}</ol><div class="exit"><b>Done when</b> ${md(exit)}</div></div>`).join('');
+
+document.getElementById('later').innerHTML=[
+'Types generated per model for GraphQL and the SDK; a generic JSON API comes first',
+'App functions (WASM or Deno): what they are written in does not change the plan',
+'Postgres row-level security inside Atom, as a second line of defence behind the repository',
+'`@materialize` access tables in Atom',
+'Swapping a revision live, without a restart',
+'A second solver',
+'Merging the two repositories: proton-core moves only after milestone 1'].map(v=>`<li>${md(v)}</li>`).join('');
+
+document.getElementById('prior').innerHTML=[
+['Supabase','Closest to the whole: auth, Postgres row-level security and a generated API. Rules are SQL policies, without proofs or a model above them.'],
+['ZenStack','Access rules written next to relational models and compiled into query filters.'],
+['Oso','A policy language with list filtering compiled to SQL.'],
+['cedar-sql','Experimental: Cedar policies to SQL, for single decisions and authorized lists.'],
+['Cedar SymCC','Symbolic comparison of Cedar policies, with counterexamples.'],
+['Cedar Designer, Gluu Policy Designer','Visual Cedar schema and policy editing with request testing.']].map(([t,d])=>`<tr><td><b>${esc(t)}</b></td><td>${esc(d)}</td></tr>`).join('');
+
+const pN=document.getElementById('page-proton'),pA=document.getElementById('page-atom'),tabs=document.querySelectorAll('.tabs a');
+const route=()=>{
+  const h=location.hash.slice(1),atom=h==='atom'||h.startsWith('ap-');
+  const cur=atom?'atom':'proton';
+  pN.hidden=atom;pA.hidden=!atom;
+  tabs.forEach(a=>a.dataset.page===cur?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+  document.title=atom?'Atom on Proton: the plan':'Proton';
+  const el=h&&document.getElementById(h);if(el)el.scrollIntoView();else scrollTo(0,0);
+};
+addEventListener('hashchange',route);route();
+}
+</script>
+</body>
+</html>

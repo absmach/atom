@@ -1,0 +1,38 @@
+[package]
+name = "atom-core"
+description = "Atom's foundation: configuration, database access, errors and shared models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true }
+hex = { workspace = true }
+ipnet = { workspace = true }
+libsqlite3-sys = { workspace = true }
+md-5 = { workspace = true }
+metrics = { workspace = true, optional = true }
+metrics-exporter-prometheus = { workspace = true, optional = true }
+rand = { workspace = true }
+regex = { workspace = true }
+ring = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true }
+tonic = { workspace = true }
+tower = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }
+
+[features]
+# The Prometheus recorder behind the `metrics` façade; see `src/metrics.rs`.
+metrics = ["dep:metrics", "dep:metrics-exporter-prometheus"]

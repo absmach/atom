@@ -1,6 +1,9 @@
 -- Atom SQLite baseline schema.
 --
 -- Semantic mirror of migrations/001_initial.sql (the PostgreSQL baseline).
+-- Callers, tenants and memberships are tables of the app's Proton project
+-- (`principals`, `tenants`, `tenant_memberships`, one table per kind of
+-- caller), applied before these; `entities` is a view over the callers.
 -- Encodings: UUID = 16-byte BLOB, timestamps = fixed-width RFC 3339 text with
 -- microseconds and a Z suffix, JSON = TEXT guarded by json_valid, arrays = JSON
 -- text, booleans = INTEGER 0/1. Table definitions, CHECK constraints, views and
@@ -37,7 +40,7 @@ CREATE TABLE action_assignment_rules (
     managed_by TEXT,
     CONSTRAINT action_assignment_rules_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
     CONSTRAINT action_assignment_rules_decision_check CHECK ((decision IN ('allow', 'deny', 'require_override'))),
-    CONSTRAINT action_assignment_rules_entity_kind_check CHECK ((entity_kind IN ('human', 'device', 'service', 'workload', 'application'))),
+    CONSTRAINT action_assignment_rules_entity_kind_check CHECK ((entity_kind IN ('human', 'device', 'service', 'workload', 'application', 'agent'))),
     CONSTRAINT action_assignment_rules_managed_by_check CHECK (((managed_by IS NULL) OR (managed_by = 'config'))),
     CONSTRAINT action_assignment_rules_object_kind_check CHECK ((object_kind IN ('entity', 'resource', 'group', 'tenant', 'role', 'policy', 'credential', 'audit_log', 'signing_key', 'api_endpoint')))
 );
@@ -62,7 +65,7 @@ CREATE TABLE api_endpoint_executions (
     response_summary TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(response_summary)),
     error TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
-    CONSTRAINT api_endpoint_executions_caller_entity_id_fkey FOREIGN KEY (caller_entity_id) REFERENCES entities(id) ON DELETE SET NULL,
+    CONSTRAINT api_endpoint_executions_caller_entity_id_fkey FOREIGN KEY (caller_entity_id) REFERENCES principals(id) ON DELETE SET NULL,
     CONSTRAINT api_endpoint_executions_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES api_endpoints(id) ON DELETE SET NULL,
     CONSTRAINT api_endpoint_executions_status_check CHECK ((status IN ('success', 'error', 'denied')))
 );
@@ -87,10 +90,10 @@ CREATE TABLE api_endpoints (
     updated_by BLOB,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     updated_at TEXT,
-    CONSTRAINT api_endpoints_created_by_fkey FOREIGN KEY (created_by) REFERENCES entities(id) ON DELETE SET NULL,
-    CONSTRAINT api_endpoints_service_entity_id_fkey FOREIGN KEY (service_entity_id) REFERENCES entities(id) ON DELETE SET NULL,
+    CONSTRAINT api_endpoints_created_by_fkey FOREIGN KEY (created_by) REFERENCES principals(id) ON DELETE SET NULL,
+    CONSTRAINT api_endpoints_service_entity_id_fkey FOREIGN KEY (service_entity_id) REFERENCES principals(id) ON DELETE SET NULL,
     CONSTRAINT api_endpoints_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
-    CONSTRAINT api_endpoints_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES entities(id) ON DELETE SET NULL,
+    CONSTRAINT api_endpoints_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES principals(id) ON DELETE SET NULL,
     CONSTRAINT api_endpoints_auth_mode_check CHECK ((auth_mode IN ('caller_context', 'service_context'))),
     CONSTRAINT api_endpoints_method_check CHECK ((method IN ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'))),
     CONSTRAINT api_endpoints_operation_kind_check CHECK ((operation_kind IN ('query', 'mutation'))),
@@ -107,7 +110,7 @@ CREATE TABLE audit_logs (
     outcome TEXT NOT NULL,
     details TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(details)),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
-    CONSTRAINT audit_logs_actor_entity_id_fkey FOREIGN KEY (actor_entity_id) REFERENCES entities(id) ON DELETE SET NULL,
+    CONSTRAINT audit_logs_actor_entity_id_fkey FOREIGN KEY (actor_entity_id) REFERENCES principals(id) ON DELETE SET NULL,
     CONSTRAINT audit_logs_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE SET NULL,
     CONSTRAINT audit_logs_outcome_check CHECK ((outcome IN ('allow', 'deny', 'error')))
 );
@@ -119,7 +122,7 @@ CREATE TABLE auth_exchange_codes (
     expires_at TEXT NOT NULL,
     consumed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
-    CONSTRAINT auth_exchange_codes_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+    CONSTRAINT auth_exchange_codes_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE
 );
 
 CREATE TABLE auth_login_attempts (
@@ -156,7 +159,7 @@ CREATE TABLE certificate_issuance_requests (
     CONSTRAINT certificate_issuance_requests_credential_id_key UNIQUE (credential_id),
     CONSTRAINT uq_certificate_issuance_request_key UNIQUE (entity_id, request_key_hash),
     CONSTRAINT certificate_issuance_requests_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES credentials(id) ON DELETE CASCADE,
-    CONSTRAINT certificate_issuance_requests_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+    CONSTRAINT certificate_issuance_requests_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE,
     CONSTRAINT certificate_issuance_requests_request_fingerprint_sha256_check CHECK ((length(request_fingerprint_sha256) = 64 AND request_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*')),
     CONSTRAINT certificate_issuance_requests_request_key_hash_check CHECK ((length(request_key_hash) = 64 AND request_key_hash NOT GLOB '*[^0-9a-f]*')),
     CONSTRAINT chk_certificate_issuance_request_state CHECK ((((credential_id IS NULL) AND (completed_at IS NULL)) OR ((credential_id IS NOT NULL) AND (completed_at IS NOT NULL))))
@@ -276,7 +279,7 @@ CREATE TABLE credentials (
     last_used_at TEXT,
     managed_by TEXT,
     issuer_id BLOB,
-    CONSTRAINT credentials_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+    CONSTRAINT credentials_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE,
     CONSTRAINT credentials_issuer_id_fkey FOREIGN KEY (issuer_id) REFERENCES pki_authorities(id) ON DELETE RESTRICT,
     CONSTRAINT chk_credentials_issuer_certificate_only CHECK ((((kind = 'certificate') AND (issuer_id IS NOT NULL)) OR ((kind = 'certificate') AND (issuer_id IS NULL) AND (NOT ((metadata ->> 'issuer_migration') IS DISTINCT FROM 'legacy_unmanaged'))) OR ((kind <> 'certificate') AND (issuer_id IS NULL)))),
     CONSTRAINT credentials_kind_check CHECK ((kind IN ('password', 'access_token', 'certificate', 'shared_key'))),
@@ -307,36 +310,7 @@ CREATE TABLE email_verification_tokens (
     consumed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     CONSTRAINT email_verification_tokens_email_id_fkey FOREIGN KEY (email_id) REFERENCES entity_emails(id) ON DELETE CASCADE,
-    CONSTRAINT email_verification_tokens_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
-);
-
-CREATE TABLE entities (
-    id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))),
-    kind TEXT NOT NULL,
-    name TEXT NOT NULL,
-    tenant_id BLOB,
-    status TEXT NOT NULL DEFAULT 'active',
-    attributes TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attributes)),
-    profile_id BLOB,
-    profile_version_id BLOB,
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
-    updated_at TEXT,
-    deleted_at TEXT,
-    deleted_by BLOB,
-    alias TEXT,
-    managed_by TEXT,
-    external_id TEXT,
-    CONSTRAINT entities_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES entities(id) ON DELETE SET NULL,
-    CONSTRAINT entities_profile_id_fkey FOREIGN KEY (profile_id) REFERENCES profiles(id),
-    CONSTRAINT entities_profile_version_id_fkey FOREIGN KEY (profile_version_id) REFERENCES profile_versions(id),
-    CONSTRAINT entities_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
-    CONSTRAINT chk_entities_alias_not_uuid CHECK (((alias IS NULL) OR (NOT ((length(alias) = 32 AND alias NOT GLOB '*[^0-9a-f]*') OR alias GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]')))),
-    CONSTRAINT chk_entities_alias_slug CHECK (((alias IS NULL) OR (length(alias) BETWEEN 1 AND 63 AND alias NOT GLOB '*[^a-z0-9-]*' AND alias NOT GLOB '-*' AND alias NOT GLOB '*-'))),
-    CONSTRAINT chk_entities_external_id_length CHECK (((external_id IS NULL) OR ((length(external_id) >= 1) AND (length(external_id) <= 255)))),
-    CONSTRAINT chk_entities_external_id_trimmed CHECK (((external_id IS NULL) OR (substr(external_id, 1, 1) NOT IN (' ', char(9), char(10), char(11), char(12), char(13)) AND substr(external_id, -1, 1) NOT IN (' ', char(9), char(10), char(11), char(12), char(13))))),
-    CONSTRAINT entities_kind_check CHECK ((kind IN ('human', 'device', 'service', 'workload', 'application'))),
-    CONSTRAINT entities_managed_by_check CHECK (((managed_by IS NULL) OR (managed_by = 'config'))),
-    CONSTRAINT entities_status_check CHECK ((status IN ('active', 'inactive', 'suspended')))
+    CONSTRAINT email_verification_tokens_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE
 );
 
 CREATE TABLE entity_emails (
@@ -348,7 +322,7 @@ CREATE TABLE entity_emails (
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     deleted_at TEXT,
     CONSTRAINT entity_emails_entity_id_key UNIQUE (entity_id),
-    CONSTRAINT entity_emails_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+    CONSTRAINT entity_emails_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE
 );
 
 CREATE TABLE event_outbox (
@@ -371,7 +345,7 @@ CREATE TABLE object_group_entities (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     PRIMARY KEY (group_id, entity_id),
-    CONSTRAINT object_group_entities_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+    CONSTRAINT object_group_entities_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE,
     CONSTRAINT object_group_entities_group_id_fkey FOREIGN KEY (group_id) REFERENCES object_groups(id) ON DELETE CASCADE,
     CONSTRAINT object_group_entities_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 );
@@ -405,7 +379,7 @@ CREATE TABLE principal_group_members (
     entity_id BLOB NOT NULL,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     PRIMARY KEY (group_id, entity_id),
-    CONSTRAINT principal_group_members_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+    CONSTRAINT principal_group_members_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE,
     CONSTRAINT principal_group_members_group_id_fkey FOREIGN KEY (group_id) REFERENCES principal_groups(id) ON DELETE CASCADE
 );
 
@@ -433,7 +407,7 @@ CREATE TABLE object_groups (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     managed_by TEXT,
-    CONSTRAINT object_groups_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES entities(id) ON DELETE SET NULL,
+    CONSTRAINT object_groups_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES principals(id) ON DELETE SET NULL,
     CONSTRAINT object_groups_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
     CONSTRAINT object_groups_managed_by_check CHECK (((managed_by IS NULL) OR (managed_by = 'config'))),
     CONSTRAINT object_groups_status_check CHECK ((status IN ('active', 'inactive', 'suspended')))
@@ -451,7 +425,7 @@ CREATE TABLE principal_groups (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     updated_at TEXT,
     managed_by TEXT,
-    CONSTRAINT principal_groups_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES entities(id) ON DELETE SET NULL,
+    CONSTRAINT principal_groups_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES principals(id) ON DELETE SET NULL,
     CONSTRAINT principal_groups_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
     CONSTRAINT principal_groups_managed_by_check CHECK (((managed_by IS NULL) OR (managed_by = 'config'))),
     CONSTRAINT principal_groups_status_check CHECK ((status IN ('active', 'inactive', 'suspended')))
@@ -468,7 +442,7 @@ CREATE TABLE oauth_identities (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     CONSTRAINT oauth_identities_provider_subject_key UNIQUE (provider, subject),
-    CONSTRAINT oauth_identities_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+    CONSTRAINT oauth_identities_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE
 );
 
 CREATE TABLE oauth_login_states (
@@ -489,8 +463,8 @@ CREATE TABLE ownerships (
     relation TEXT NOT NULL DEFAULT 'owner',
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     PRIMARY KEY (owner_id, owned_id),
-    CONSTRAINT ownerships_owned_id_fkey FOREIGN KEY (owned_id) REFERENCES entities(id) ON DELETE CASCADE,
-    CONSTRAINT ownerships_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES entities(id) ON DELETE CASCADE
+    CONSTRAINT ownerships_owned_id_fkey FOREIGN KEY (owned_id) REFERENCES principals(id) ON DELETE CASCADE,
+    CONSTRAINT ownerships_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES principals(id) ON DELETE CASCADE
 );
 
 CREATE TABLE password_reset_tokens (
@@ -502,7 +476,7 @@ CREATE TABLE password_reset_tokens (
     consumed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     CONSTRAINT password_reset_tokens_email_id_fkey FOREIGN KEY (email_id) REFERENCES entity_emails(id) ON DELETE CASCADE,
-    CONSTRAINT password_reset_tokens_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+    CONSTRAINT password_reset_tokens_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE
 );
 
 CREATE TABLE permission_block_actions (
@@ -640,7 +614,7 @@ CREATE TABLE profiles (
     status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     updated_at TEXT,
-    CONSTRAINT profiles_check CHECK (((object_kind <> 'entity') OR (kind IN ('human', 'device', 'service', 'workload', 'application')))),
+    CONSTRAINT profiles_check CHECK (((object_kind <> 'entity') OR (kind IN ('human', 'device', 'service', 'workload', 'application', 'agent')))),
     CONSTRAINT profiles_object_kind_check CHECK ((object_kind IN ('entity', 'resource', 'group', 'tenant', 'credential'))),
     CONSTRAINT profiles_status_check CHECK ((status IN ('active', 'deprecated', 'disabled')))
 );
@@ -650,7 +624,7 @@ CREATE TABLE protected_object_ids (
     object_kind TEXT NOT NULL,
     source_table TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
-    CONSTRAINT protected_object_ids_source_kind_check CHECK ((((source_table = 'tenants') AND (object_kind = 'tenant')) OR ((source_table = 'entities') AND (object_kind = 'entity')) OR ((source_table = 'resources') AND (object_kind = 'resource')) OR ((source_table = 'principal_groups') AND (object_kind = 'group')) OR ((source_table = 'object_groups') AND (object_kind = 'group')) OR ((source_table = 'roles') AND (object_kind = 'role')) OR ((source_table = 'credentials') AND (object_kind = 'credential')) OR ((source_table = 'direct_policies') AND (object_kind = 'policy')) OR ((source_table = 'role_assignments') AND (object_kind = 'policy')) OR ((source_table = 'api_endpoints') AND (object_kind = 'api_endpoint'))))
+    CONSTRAINT protected_object_ids_source_kind_check CHECK ((((source_table = 'tenants') AND (object_kind = 'tenant')) OR ((source_table = 'principals') AND (object_kind = 'entity')) OR ((source_table = 'resources') AND (object_kind = 'resource')) OR ((source_table = 'principal_groups') AND (object_kind = 'group')) OR ((source_table = 'object_groups') AND (object_kind = 'group')) OR ((source_table = 'roles') AND (object_kind = 'role')) OR ((source_table = 'credentials') AND (object_kind = 'credential')) OR ((source_table = 'direct_policies') AND (object_kind = 'policy')) OR ((source_table = 'role_assignments') AND (object_kind = 'policy')) OR ((source_table = 'api_endpoints') AND (object_kind = 'api_endpoint'))))
 );
 
 CREATE TABLE resources (
@@ -666,8 +640,8 @@ CREATE TABLE resources (
     updated_at TEXT,
     alias TEXT,
     managed_by TEXT,
-    CONSTRAINT resources_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES entities(id) ON DELETE SET NULL,
-    CONSTRAINT resources_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES entities(id) ON DELETE SET NULL,
+    CONSTRAINT resources_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES principals(id) ON DELETE SET NULL,
+    CONSTRAINT resources_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES principals(id) ON DELETE SET NULL,
     CONSTRAINT resources_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
     CONSTRAINT chk_resources_alias_not_uuid CHECK (((alias IS NULL) OR (NOT ((length(alias) = 32 AND alias NOT GLOB '*[^0-9a-f]*') OR alias GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]')))),
     CONSTRAINT chk_resources_alias_slug CHECK (((alias IS NULL) OR (length(alias) BETWEEN 1 AND 63 AND alias NOT GLOB '*[^a-z0-9-]*' AND alias NOT GLOB '-*' AND alias NOT GLOB '*-'))),
@@ -708,7 +682,7 @@ CREATE TABLE roles (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     updated_at TEXT,
     managed_by TEXT,
-    CONSTRAINT roles_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES entities(id) ON DELETE SET NULL,
+    CONSTRAINT roles_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES principals(id) ON DELETE SET NULL,
     CONSTRAINT roles_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
     CONSTRAINT roles_managed_by_check CHECK (((managed_by IS NULL) OR (managed_by IN ('config', 'system:tenant-admin'))))
 );
@@ -719,7 +693,7 @@ CREATE TABLE sessions (
     expires_at TEXT NOT NULL,
     revoked_at TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
-    CONSTRAINT sessions_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+    CONSTRAINT sessions_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES principals(id) ON DELETE CASCADE
 );
 
 CREATE TABLE signing_keys (
@@ -756,47 +730,11 @@ CREATE TABLE tenant_invitations (
     revoked_at TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
     updated_at TEXT,
-    CONSTRAINT tenant_invitations_accepted_by_fkey FOREIGN KEY (accepted_by) REFERENCES entities(id) ON DELETE SET NULL,
-    CONSTRAINT tenant_invitations_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES entities(id) ON DELETE CASCADE,
-    CONSTRAINT tenant_invitations_invitee_user_id_fkey FOREIGN KEY (invitee_user_id) REFERENCES entities(id) ON DELETE CASCADE,
+    CONSTRAINT tenant_invitations_accepted_by_fkey FOREIGN KEY (accepted_by) REFERENCES principals(id) ON DELETE SET NULL,
+    CONSTRAINT tenant_invitations_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES principals(id) ON DELETE CASCADE,
+    CONSTRAINT tenant_invitations_invitee_user_id_fkey FOREIGN KEY (invitee_user_id) REFERENCES principals(id) ON DELETE CASCADE,
     CONSTRAINT tenant_invitations_role_id_fkey FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE SET NULL,
     CONSTRAINT tenant_invitations_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
-);
-
-CREATE TABLE tenant_memberships (
-    tenant_id BLOB NOT NULL,
-    entity_id BLOB NOT NULL,
-    status TEXT NOT NULL DEFAULT 'active',
-    local_name TEXT,
-    attributes TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attributes)),
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
-    PRIMARY KEY (tenant_id, entity_id),
-    CONSTRAINT tenant_memberships_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE,
-    CONSTRAINT tenant_memberships_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
-    CONSTRAINT tenant_memberships_status_check CHECK ((status IN ('active', 'invited', 'suspended', 'left')))
-);
-
-CREATE TABLE tenants (
-    id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))),
-    name TEXT NOT NULL,
-    alias TEXT,
-    status TEXT NOT NULL DEFAULT 'active',
-    tags TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tags) AND json_type(tags) = 'array'),
-    attributes TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attributes)),
-    created_by BLOB,
-    updated_by BLOB,
-    deleted_by BLOB,
-    deleted_at TEXT,
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'),
-    updated_at TEXT,
-    managed_by TEXT,
-    CONSTRAINT tenants_created_by_fkey FOREIGN KEY (created_by) REFERENCES entities(id) ON DELETE SET NULL,
-    CONSTRAINT tenants_deleted_by_fkey FOREIGN KEY (deleted_by) REFERENCES entities(id) ON DELETE SET NULL,
-    CONSTRAINT tenants_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES entities(id) ON DELETE SET NULL,
-    CONSTRAINT chk_tenants_alias_not_uuid CHECK (((alias IS NULL) OR (NOT ((length(alias) = 32 AND alias NOT GLOB '*[^0-9a-f]*') OR alias GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]')))),
-    CONSTRAINT chk_tenants_alias_slug CHECK (((alias IS NULL) OR (length(alias) BETWEEN 1 AND 63 AND alias NOT GLOB '*[^a-z0-9-]*' AND alias NOT GLOB '-*' AND alias NOT GLOB '*-'))),
-    CONSTRAINT tenants_managed_by_check CHECK (((managed_by IS NULL) OR (managed_by = 'config'))),
-    CONSTRAINT tenants_status_check CHECK ((status IN ('active', 'inactive', 'frozen', 'deleted')))
 );
 
 -- Views
@@ -965,15 +903,6 @@ CREATE INDEX idx_direct_policies_subject ON direct_policies (subject_kind, subje
 CREATE INDEX idx_direct_policies_tenant ON direct_policies (tenant_id);
 CREATE INDEX idx_email_verification_tokens_active ON email_verification_tokens (id) WHERE (consumed_at IS NULL);
 CREATE INDEX idx_email_verification_tokens_entity ON email_verification_tokens (entity_id);
-CREATE UNIQUE INDEX idx_entities_alias ON entities (COALESCE(tenant_id, x'00000000000000000000000000000000'), lower(alias)) WHERE ((alias IS NOT NULL) AND (deleted_at IS NULL));
-CREATE INDEX idx_entities_deleted_at ON entities (deleted_at) WHERE (deleted_at IS NOT NULL);
-CREATE UNIQUE INDEX idx_entities_external_id ON entities (external_id, COALESCE(tenant_id, x'00000000000000000000000000000000')) WHERE ((external_id IS NOT NULL) AND (deleted_at IS NULL));
-CREATE INDEX idx_entities_kind ON entities (kind);
-CREATE INDEX idx_entities_name ON entities (name);
-CREATE UNIQUE INDEX idx_entities_name_tenant ON entities (name, COALESCE(tenant_id, x'00000000000000000000000000000000')) WHERE (deleted_at IS NULL);
-CREATE INDEX idx_entities_profile ON entities (profile_id);
-CREATE INDEX idx_entities_profile_version ON entities (profile_version_id);
-CREATE INDEX idx_entities_tenant ON entities (tenant_id);
 CREATE UNIQUE INDEX idx_entity_emails_email ON entity_emails (lower(email)) WHERE (deleted_at IS NULL);
 CREATE INDEX idx_entity_emails_entity ON entity_emails (entity_id);
 CREATE INDEX idx_entity_emails_verified ON entity_emails (verified_at);
@@ -1043,12 +972,6 @@ CREATE INDEX idx_tenant_invitations_tenant ON tenant_invitations (tenant_id, cre
 CREATE UNIQUE INDEX idx_tenant_invitations_tenant_invitee_email ON tenant_invitations (tenant_id, lower(invitee_email)) WHERE (invitee_email IS NOT NULL);
 CREATE UNIQUE INDEX idx_tenant_invitations_tenant_invitee_user ON tenant_invitations (tenant_id, invitee_user_id) WHERE (invitee_user_id IS NOT NULL);
 CREATE INDEX idx_tenant_invitations_token_active ON tenant_invitations (id) WHERE ((secret_hash IS NOT NULL) AND (accepted_at IS NULL) AND (revoked_at IS NULL));
-CREATE INDEX idx_tenant_memberships_entity ON tenant_memberships (entity_id);
-CREATE INDEX idx_tenant_memberships_status ON tenant_memberships (status);
-CREATE UNIQUE INDEX idx_tenants_alias ON tenants (lower(alias)) WHERE ((alias IS NOT NULL) AND (deleted_at IS NULL));
-CREATE INDEX idx_tenants_deleted_at ON tenants (deleted_at) WHERE (deleted_at IS NOT NULL);
-CREATE UNIQUE INDEX idx_tenants_name ON tenants (name) WHERE (deleted_at IS NULL);
-CREATE INDEX idx_tenants_status ON tenants (status);
 
 -- Seed data
 
@@ -1154,9 +1077,12 @@ INSERT INTO profile_versions (id, profile_id, version, json_schema, ui_schema, s
     (x'1ed0268969d040a99479e3c1e13875c3', x'c977555b92434f84b85cb1bb1c0e81cf', 1, '{}', '{}', 'active', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')),
     (x'18452b95351e4d1eaa0c87ebee423c4e', x'a1b7df39ac8f42d69fdc2a2339f50364', 1, '{}', '{}', 'active', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'));
 
-INSERT INTO entities (id, kind, name, tenant_id, status, attributes, profile_id, profile_version_id, created_at, updated_at, deleted_at, deleted_by, alias, managed_by, external_id) VALUES
-    (x'00000000000000000000000000000001', 'human', 'admin', NULL, 'active', '{"role":"admin","system":true}', NULL, NULL, (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'), NULL, NULL, NULL, NULL, NULL, NULL),
-    (x'00000000000000000000000000000003', 'service', 'example-service', NULL, 'active', '{"purpose":"example-service-integration","system":true}', NULL, NULL, (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'), NULL, NULL, NULL, NULL, NULL, NULL);
+INSERT INTO principals (id, kind) VALUES
+    (x'00000000000000000000000000000001', 'human'),
+    (x'00000000000000000000000000000003', 'service');
+
+INSERT INTO human (id, name) VALUES (x'00000000000000000000000000000001', 'admin');
+INSERT INTO service_account (id, name) VALUES (x'00000000000000000000000000000003', 'example-service');
 
 INSERT INTO certificate_profiles (id, tenant_id, base_profile_id, name, permitted_key_algorithms, default_ttl_seconds, maximum_ttl_seconds, renewal_threshold_seconds, key_usages, extended_key_usages, san_policy, identity_uri_template, basic_constraints, created_at, updated_at) VALUES
     (x'00000000000000000000000000000401', NULL, NULL, 'client', '[{"algorithm":"ecdsa","sizes":[256]}]', 86400, 604800, 86400, '["digital_signature"]', '["client_auth"]', '{"dns":{"mode":"deny","values":[]},"email":{"mode":"deny","values":[]},"ip":{"mode":"deny","values":[]},"uri":{"mode":"identity","values":[]}}', 'urn:atom:{scope}entity:{entity_id}', '{"ca":false,"path_len":null}', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'), (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')),
@@ -1217,8 +1143,8 @@ INSERT INTO role_assignments (id, tenant_id, subject_kind, subject_id, role_id, 
     (x'0000000000000000000000000000000a', NULL, 'entity', x'00000000000000000000000000000001', x'00000000000000000000000000000002', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'), NULL);
 
 INSERT INTO protected_object_ids (id, object_kind, source_table, created_at) VALUES
-    (x'00000000000000000000000000000001', 'entity', 'entities', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')),
-    (x'00000000000000000000000000000003', 'entity', 'entities', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')),
+    (x'00000000000000000000000000000001', 'entity', 'principals', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')),
+    (x'00000000000000000000000000000003', 'entity', 'principals', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')),
     (x'00000000000000000000000000000005', 'group', 'principal_groups', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')),
     (x'00000000000000000000000000000002', 'role', 'roles', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')),
     (x'00000000000000000000000000000004', 'role', 'roles', (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')),
@@ -1282,24 +1208,6 @@ CREATE TRIGGER unregister_protected_object_id_direct_policies AFTER DELETE ON di
 BEGIN
     DELETE FROM protected_object_ids
     WHERE id = OLD.id AND source_table = 'direct_policies';
-END;
-
-CREATE TRIGGER register_protected_object_id_entities AFTER INSERT ON entities FOR EACH ROW
-BEGIN
-    INSERT INTO protected_object_ids (id, object_kind, source_table)
-    VALUES (NEW.id, 'entity', 'entities');
-END;
-
-CREATE TRIGGER reject_protected_object_id_update_entities BEFORE UPDATE OF id ON entities FOR EACH ROW
-WHEN OLD.id IS NOT NEW.id
-BEGIN
-    SELECT RAISE(ABORT, 'entities.id is immutable once registered');
-END;
-
-CREATE TRIGGER unregister_protected_object_id_entities AFTER DELETE ON entities FOR EACH ROW
-BEGIN
-    DELETE FROM protected_object_ids
-    WHERE id = OLD.id AND source_table = 'entities';
 END;
 
 CREATE TRIGGER register_protected_object_id_object_groups AFTER INSERT ON object_groups FOR EACH ROW
@@ -1675,20 +1583,6 @@ BEGIN
     WHERE EXISTS (SELECT 1 FROM entities e WHERE e.id = NEW.entity_id AND e.kind = 'human');
 END;
 
-CREATE TRIGGER trg_entities_shared_key_non_human_only BEFORE UPDATE OF kind ON entities FOR EACH ROW
-WHEN OLD.kind IS NOT NEW.kind
-BEGIN
-    SELECT RAISE(ABORT, 'entities with shared_key credentials cannot become human entities')
-    WHERE NEW.kind = 'human' AND EXISTS (SELECT 1 FROM credentials c WHERE c.entity_id = NEW.id AND c.kind = 'shared_key');
-END;
-
-CREATE TRIGGER trg_entities_prevent_issuer_bound_tenant_change BEFORE UPDATE OF tenant_id ON entities FOR EACH ROW
-WHEN NEW.tenant_id IS NOT OLD.tenant_id
-BEGIN
-    SELECT RAISE(ABORT, 'entity tenant cannot change while issuer-bound certificates exist')
-    WHERE EXISTS (SELECT 1 FROM credentials WHERE entity_id = OLD.id AND kind = 'certificate' AND issuer_id IS NOT NULL);
-END;
-
 CREATE TRIGGER trg_direct_policies_purge_object_blocks AFTER DELETE ON direct_policies FOR EACH ROW
 BEGIN
     DELETE FROM permission_blocks WHERE object_id = OLD.id;
@@ -1721,3 +1615,23 @@ BEGIN
         AND (NEW.not_before < p.not_before OR NEW.not_after > p.not_after));
 END;
 
+
+-- Callers are registered in the app's `principals`; the registry follows it,
+-- as on PostgreSQL.
+CREATE TRIGGER register_protected_object_id_principals AFTER INSERT ON principals FOR EACH ROW
+BEGIN
+    INSERT INTO protected_object_ids (id, object_kind, source_table)
+    VALUES (NEW.id, 'entity', 'principals');
+END;
+
+CREATE TRIGGER reject_protected_object_id_update_principals BEFORE UPDATE OF id ON principals FOR EACH ROW
+WHEN OLD.id IS NOT NEW.id
+BEGIN
+    SELECT RAISE(ABORT, 'principals.id is immutable once registered');
+END;
+
+CREATE TRIGGER unregister_protected_object_id_principals AFTER DELETE ON principals FOR EACH ROW
+BEGIN
+    DELETE FROM protected_object_ids
+    WHERE id = OLD.id AND source_table = 'principals';
+END;

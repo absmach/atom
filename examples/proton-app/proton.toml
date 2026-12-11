@@ -1,0 +1,2 @@
+# Compile for Atom: Atom's callers (Human, Device) and tenants.
+runtime = "atom"

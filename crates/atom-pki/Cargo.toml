@@ -1,0 +1,47 @@
+[package]
+name = "atom-pki"
+description = "Atom PKI: certificate authorities, profiles, issuance, lifecycle and EST enrollment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+atom-core = { workspace = true }
+atom-domain = { workspace = true }
+atom-platform = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true }
+cms = { workspace = true }
+const-oid = { workspace = true }
+cryptoki = { workspace = true }
+der = { workspace = true }
+hex = { workspace = true }
+hyper-util = { workspace = true }
+p256 = { workspace = true }
+rand = { workspace = true }
+rcgen = { workspace = true }
+ring = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+spki = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+x509-cert = { workspace = true }
+x509-ocsp = { workspace = true }
+x509-parser = { workspace = true }
+yasna = { workspace = true }
+zeroize = { workspace = true }

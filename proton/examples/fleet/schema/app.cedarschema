@@ -1,0 +1,33 @@
+// Devices report readings into their organization. Callers are people
+// (users) and machines (devices); policies tell them apart with
+// `principal is Device`.
+
+@tenant
+entity Org {
+  name: String,
+  @includes("operator") admin: Role,
+  @includes("viewer") operator: Role,
+  viewer: Role,
+};
+
+// Built-in models are extended by declaring new attributes.
+entity Device {
+  location?: String,
+};
+
+entity Severity enum ["low", "high", "critical"];
+entity AlertState enum ["open", "acknowledged", "closed"];
+
+entity Reading {
+  device: Device,
+  value: Long,
+  @type("timestamp") at: Long,
+};
+
+entity Alert {
+  device: Device,
+  @type("timestamp") raised: Long,
+  handler?: User,
+  severity: Severity,
+  @default("open") state: AlertState,
+};

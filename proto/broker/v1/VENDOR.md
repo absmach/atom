@@ -39,7 +39,7 @@ information, not a chore — read the diff before syncing:
 - **A changed `package` line** — the gRPC path a broker dials is derived from
   it, so this is a breaking wire change. Atom, the broker, and any adapter
   service must move together; see the deployment note in `AGENTS.md`.
-- **Renamed or renumbered fields** — check `src/broker_auth/service.rs` before
+- **Renamed or renumbered fields** — check `crates/atom-broker/src/service.rs` before
   re-vendoring. `prost` will happily compile a field that now means something
   else.
 

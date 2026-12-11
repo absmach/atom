@@ -1,0 +1,29 @@
+[package]
+name = "proton-gpui"
+description = "Proton Studio as a native app (GPUI)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "proton-studio"
+path = "src/main.rs"
+
+[features]
+bundled = ["proton-cli/bundled"]
+
+[dependencies]
+proton-core = { path = "../../crates/proton-core" }
+proton-cli = { path = "../../crates/proton-cli" }
+proton-z3.workspace = true
+rusqlite.workspace = true
+postgres.workspace = true
+gpui-kit = "0.12"
+anyhow.workspace = true
+notify.workspace = true
+env_logger = "0.11"
+alacritty_terminal = "0.26.0"
+serde_json = "1"
+futures = "0.3"
+lsp-types = { version = "0.97", features = ["proposed"] }

@@ -1,0 +1,102 @@
+[package]
+name = "atom"
+description = "Identity and Authorization service for IoT and cloud-native systems"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "atom"
+path = "src/main.rs"
+
+[dependencies]
+atom-api = { workspace = true }
+atom-app = { workspace = true }
+proton-core = { workspace = true }
+atom-broker = { workspace = true }
+atom-callout = { workspace = true }
+atom-core = { workspace = true }
+atom-domain = { workspace = true }
+atom-files = { workspace = true }
+atom-pki = { workspace = true }
+atom-platform = { workspace = true }
+atom-proto = { workspace = true }
+atom-storage = { workspace = true }
+axum = { workspace = true }
+hyper = { workspace = true }
+async-graphql = { workspace = true }
+async-trait = { workspace = true }
+regex = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+sqlx = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+schemars = { workspace = true }
+jsonschema = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+cryptoki = { workspace = true }
+const-oid = { workspace = true }
+der = { workspace = true }
+argon2 = { workspace = true }
+tower = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+dotenvy = { workspace = true }
+rand = { workspace = true }
+hex = { workspace = true }
+p256 = { workspace = true }
+base64 = { workspace = true }
+tonic = { workspace = true }
+url = { workspace = true }
+rcgen = { workspace = true }
+ring = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
+spki = { workspace = true }
+time = { workspace = true }
+x509-cert = { workspace = true }
+x509-ocsp = { workspace = true }
+x509-parser = { workspace = true }
+zeroize = { workspace = true }
+tokio-rustls = { workspace = true }
+lapin = { workspace = true }
+reqwest = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+redis = { workspace = true }
+rmp-serde = { workspace = true }
+
+[features]
+# Metrics are on by default. Disable at compile time for maximum-performance
+# builds (`--no-default-features`): the `metrics` façade in atom-core then compiles to
+# inlined no-ops and the metrics crates are not linked at all. At runtime, leave
+# the feature on but set ATOM_METRICS_ENABLED=false to skip recorder install and
+# the /metrics route (façade calls fall through to the global no-op recorder).
+default = ["metrics", "storage-s3"]
+metrics = ["atom-api/metrics"]
+# File storage adapters, implemented in atom-storage. `storage-object-store` is the `object_store`-backed
+# adapter with the local filesystem and in-memory stores; each provider adds its
+# client. Domain code depends only on `storage::BlobStore`, never on these, so
+# a build without them still compiles and runs (storage then accepts only
+# `ATOM_STORAGE_BACKEND=memory`, or none).
+storage-object-store = ["atom-storage/storage-object-store"]
+storage-s3 = ["atom-storage/storage-s3"]
+storage-gcs = ["atom-storage/storage-gcs"]
+storage-azure = ["atom-storage/storage-azure"]
+
+[dev-dependencies]
+insta = { workspace = true }
+
+# The schema exporters live in the repository's `examples/`, where the docs
+# and the API-docs workflow run them from.
+[[example]]
+name = "export-graphql-schema"
+path = "../../examples/export-graphql-schema.rs"
+
+[[example]]
+name = "export-bootstrap-schema"
+path = "../../examples/export-bootstrap-schema.rs"

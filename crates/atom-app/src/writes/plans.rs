@@ -1,0 +1,195 @@
+//! Checks and writes, on the database Atom runs on.
+
+use proton_core::list::Value;
+use proton_core::write::Values;
+use uuid::Uuid;
+
+use crate::{App, ListError};
+
+impl App {
+    async fn written(
+        &self,
+        db: &atom_core::db::Database,
+        plan: Result<proton_core::contract::Plan, String>,
+    ) -> Result<bool, ListError> {
+        let plan = plan.map_err(ListError::Plan)?;
+        Ok(!crate::run(db, &plan).await?.is_empty())
+    }
+
+    /// Whether `caller` may do `action` on record `id` of `model` in `tenant`.
+    pub async fn check(
+        &self,
+        db: &atom_core::db::Database,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        action: &str,
+    ) -> Result<bool, ListError> {
+        self.check_in_context(db, caller, tenant, model, id, action, Default::default())
+            .await
+    }
+
+    /// [`App::check`], with the request attributes the app declares on its
+    /// action (a broker topic's `subtopic` on `publish`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn check_in_context(
+        &self,
+        db: &atom_core::db::Database,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        action: &str,
+        context: std::collections::BTreeMap<String, String>,
+    ) -> Result<bool, ListError> {
+        let caller: crate::Who = caller.into();
+        let target = self.target(model, action)?;
+        let mut ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        ctx.context = context;
+        let plan = proton_core::contract::check_target_plan(
+            self.schema(),
+            model,
+            &Value::Text(id.to_string()),
+            &target,
+            &ctx,
+            crate::dialect(db.kind()),
+        );
+        self.written(db, plan).await
+    }
+
+    /// Create a record of `model`; its id when the caller's rules allow it.
+    pub async fn create(
+        &self,
+        db: &atom_core::db::Database,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        model: &str,
+        values: &Values,
+    ) -> Result<Option<Uuid>, ListError> {
+        let caller: crate::Who = caller.into();
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let plan = proton_core::write::create_plan(
+            self.schema(),
+            model,
+            values,
+            &ctx,
+            crate::dialect(db.kind()),
+        )
+        .map_err(ListError::Plan)?;
+        let rows = crate::run_returning_id(db, &plan).await?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// Update record `id` of `model` with `values`, where allowed.
+    pub async fn update(
+        &self,
+        db: &atom_core::db::Database,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        values: &Values,
+    ) -> Result<bool, ListError> {
+        let caller: crate::Who = caller.into();
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let id = Value::Text(id.to_string());
+        let plan = proton_core::write::update_plan(
+            self.schema(),
+            model,
+            &id,
+            values,
+            &ctx,
+            crate::dialect(db.kind()),
+        );
+        self.written(db, plan).await
+    }
+
+    /// Delete record `id` of `model`, where allowed.
+    pub async fn delete(
+        &self,
+        db: &atom_core::db::Database,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+    ) -> Result<bool, ListError> {
+        let caller: crate::Who = caller.into();
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let id = Value::Text(id.to_string());
+        let plan = proton_core::write::delete_plan(
+            self.schema(),
+            model,
+            &id,
+            &ctx,
+            crate::dialect(db.kind()),
+        );
+        self.written(db, plan).await
+    }
+
+    /// Add `member` to set field `field` of record `id`, or remove it.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn member(
+        &self,
+        db: &atom_core::db::Database,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        field: &str,
+        member: Uuid,
+        add: bool,
+    ) -> Result<bool, ListError> {
+        let caller: crate::Who = caller.into();
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let plan = proton_core::write::member_plan(
+            self.schema(),
+            model,
+            &Value::Text(id.to_string()),
+            field,
+            &Value::Text(member.to_string()),
+            add,
+            &ctx,
+            crate::dialect(db.kind()),
+        );
+        self.written(db, plan).await
+    }
+
+    /// Why `caller` may or may not do `action` on record `id`: the tenant
+    /// guard, and every allow and deny of the rule, each with whether it
+    /// holds. Allowed is the guard, some allow, and no deny.
+    pub async fn explain(
+        &self,
+        db: &atom_core::db::Database,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        action: &str,
+    ) -> Result<serde_json::Value, ListError> {
+        let caller: crate::Who = caller.into();
+        let target = self.target(model, action)?;
+        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let plans = proton_core::contract::explain_plans(
+            self.schema(),
+            model,
+            &Value::Text(id.to_string()),
+            &target,
+            &ctx,
+            crate::dialect(db.kind()),
+        )
+        .map_err(ListError::Plan)?;
+        let (mut guard, mut allow, mut deny) = (false, false, false);
+        let mut steps = Vec::new();
+        for (kind, rule, plan) in plans {
+            let holds = !crate::run(db, &plan).await?.is_empty();
+            match kind.as_str() {
+                "guard" => guard = holds,
+                "allow" => allow |= holds,
+                _ => deny |= holds,
+            }
+            steps.push(serde_json::json!({ "kind": kind, "rule": rule, "holds": holds }));
+        }
+        Ok(serde_json::json!({ "allowed": guard && allow && !deny, "steps": steps }))
+    }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "proton-cli"
+description = "The proton command line and Studio host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "proton"
+path = "src/main.rs"
+
+[features]
+bundled = ["proton-z3/bundled"]
+
+[dependencies]
+proton-core.workspace = true
+proton-z3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+rusqlite.workspace = true
+regex.workspace = true
+postgres.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower-http.workspace = true
+notify.workspace = true
