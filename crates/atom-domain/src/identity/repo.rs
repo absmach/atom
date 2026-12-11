@@ -150,7 +150,54 @@ pub async fn list_entities_by_ids(pool: &Database, ids: &[Uuid]) -> Result<Vec<E
 }
 
 pub async fn list_entities(pool: &Database, params: ListEntities) -> Result<EntityList, AppError> {
-    storage::list_entities(pool, params).await
+    storage::list_entities(pool, params, None).await
+}
+
+/// The entities the caller may see, filtered and paged by `params`: every
+/// entity for whoever may read the platform, otherwise the callers the app's
+/// `read` rule lets it see, outside any tenant and in each tenant it is an
+/// active member of (or only in `params.tenant_id`, when given).
+pub async fn list_entities_for_caller(
+    pool: &Database,
+    auth: &crate::auth::AuthContext,
+    params: ListEntities,
+) -> Result<EntityList, AppError> {
+    use crate::auth::Scope;
+    let everything = crate::authz::proton::allows_any(
+        pool,
+        auth,
+        &[("read", Scope::Platform), ("manage", Scope::Platform)],
+    )
+    .await?;
+    if everything {
+        return storage::list_entities(pool, params, None).await;
+    }
+    let tenants: Vec<Option<Uuid>> = match params.tenant_id {
+        Some(tenant) => vec![Some(tenant)],
+        None => std::iter::once(None)
+            .chain(
+                crate::tenants::repo::active_member_tenant_ids(pool, auth.entity_id)
+                    .await?
+                    .into_iter()
+                    .map(Some),
+            )
+            .collect(),
+    };
+    let models: Vec<&str> = match &params.kind {
+        Some(kind) => crate::authz::proton::caller_model(entity_kind_as_str(kind))
+            .into_iter()
+            .collect(),
+        None => crate::authz::proton::caller_models(),
+    };
+    let mut visible = Vec::new();
+    for tenant in &tenants {
+        for model in &models {
+            visible.extend(crate::authz::proton::readable_ids(pool, auth, *tenant, model).await?);
+        }
+    }
+    visible.sort_unstable();
+    visible.dedup();
+    storage::list_entities(pool, params, Some(&visible)).await
 }
 
 pub async fn update_entity_with_audit(

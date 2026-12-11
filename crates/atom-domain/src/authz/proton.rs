@@ -414,6 +414,48 @@ pub async fn authorized_ids(
     Ok(ids)
 }
 
+/// Every record of `model` the caller may read in `tenant`.
+pub async fn readable_ids(
+    pool: &Database,
+    auth: &AuthContext,
+    tenant: Option<Uuid>,
+    model: &str,
+) -> Result<Vec<Uuid>, AppError> {
+    const PAGE: u32 = 1000;
+    let mut ids = Vec::new();
+    loop {
+        let after = ids.last().copied();
+        let page = authorized_ids(
+            pool,
+            auth,
+            auth.entity_id,
+            tenant,
+            model,
+            "read",
+            PAGE,
+            after,
+        )
+        .await?;
+        let done = page.len() < PAGE as usize;
+        ids.extend(page);
+        if done {
+            return Ok(ids);
+        }
+    }
+}
+
+/// The models of Atom's app whose records are callers.
+pub fn caller_models() -> Vec<&'static str> {
+    atom_app::atom_project()
+        .map(|app| {
+            app.schema()
+                .principal_models()
+                .map(|m| m.name.as_str())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The model of Atom's app whose records callers of `kind` are.
 pub fn caller_model(kind: &str) -> Option<&'static str> {
     let app = atom_app::atom_project().ok()?;

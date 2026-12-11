@@ -4,11 +4,10 @@ use serde_json::Value;
 use crate::{
     audit,
     auth::{AuthContext, Scope},
-    authz::{proton, repo as authz_repo},
+    authz::proton,
     error::AppError,
     identity::{repo, service as identity_service},
     models::{
-        access::AuthorizedObjectIdsQuery,
         entity as entity_model,
         enums::{DeletedFilter, EntityStatus},
     },
@@ -141,56 +140,34 @@ impl EntityQuery {
             });
         }
 
-        let authorized = authz_repo::authorized_object_ids(
+        let list = repo::list_entities_for_caller(
             state.pool(),
             &auth,
-            AuthorizedObjectIdsQuery {
-                subject_id: auth.entity_id,
-                action: "read".to_string(),
-                object_kind: "entity".to_string(),
-                object_type: parsed_kind.as_ref().map(entity_object_type),
-                tenant_id,
+            entity_model::ListEntities {
                 id,
                 q,
-                attributes_contains,
+                kind: parsed_kind,
                 external_id,
                 profile_id,
-                entity_status: parsed_status,
-                group_type: None,
+                tenant_id,
+                attributes_contains,
+                status: parsed_status,
+                deleted,
                 parent_group_id,
                 include_descendants: include_descendants.unwrap_or(false),
                 limit,
                 offset,
-                entity_order: order,
-                resource_order: Default::default(),
-                group_order: Default::default(),
+                order,
                 dir,
-                resource_attrs: Default::default(),
             },
         )
         .await
         .map_err(gql_error)?;
-        let items = repo::list_entities_by_ids(state.pool(), &authorized.ids)
-            .await
-            .map_err(gql_error)?;
-
         Ok(EntityList {
-            items: items.into_iter().map(Entity::from).collect(),
-            total: authorized.total,
+            items: list.items.into_iter().map(Entity::from).collect(),
+            total: list.total,
         })
     }
-}
-
-fn entity_object_type(kind: &crate::models::enums::EntityKind) -> String {
-    match kind {
-        crate::models::enums::EntityKind::Human => "entity:human",
-        crate::models::enums::EntityKind::Device => "entity:device",
-        crate::models::enums::EntityKind::Service => "entity:service",
-        crate::models::enums::EntityKind::Workload => "entity:workload",
-        crate::models::enums::EntityKind::Application => "entity:application",
-        crate::models::enums::EntityKind::Agent => "entity:agent",
-    }
-    .to_string()
 }
 
 fn entity_update_fields(input: &UpdateEntityInput) -> Vec<&'static str> {

@@ -62,6 +62,7 @@ mod m62_decisions;
 mod m63_broker_app_topics;
 mod m65_platform_roles;
 mod m66_check_api;
+mod m67_entity_listing;
 mod m7_audit;
 mod m9_profiles;
 mod sqlite_operations;

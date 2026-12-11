@@ -153,13 +153,15 @@ pub(super) async fn insert_entity(
     }
 }
 
+/// The entities matching `params`; with `within`, only those of these ids.
 pub(super) async fn list_entities(
     pool: &Database,
     params: ListEntities,
+    within: Option<&[Uuid]>,
 ) -> Result<EntityList, AppError> {
     match pool {
-        Database::Postgres(pool) => postgres::list_entities(pool, params).await,
-        Database::Sqlite(db) => sqlite::list_entities(&db.pool, params).await,
+        Database::Postgres(pool) => postgres::list_entities(pool, params, within).await,
+        Database::Sqlite(db) => sqlite::list_entities(&db.pool, params, within).await,
     }
 }
 

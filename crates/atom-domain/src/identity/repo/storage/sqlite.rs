@@ -274,7 +274,12 @@ fn entity_order_by(order: EntityOrderField, dir: SortDir) -> &'static str {
 pub(super) async fn list_entities(
     pool: &sqlx::SqlitePool,
     params: ListEntities,
+    within: Option<&[Uuid]>,
 ) -> Result<EntityList, AppError> {
+    let within = within.map(|ids| {
+        serde_json::to_string(&ids.iter().map(Uuid::to_string).collect::<Vec<_>>())
+            .expect("ids serialize")
+    });
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
     let kind = params.kind;
@@ -335,6 +340,7 @@ pub(super) async fn list_entities(
              AND ({deleted_predicate})
              AND ({external_id_predicate})
              AND ($13 IS NULL OR atom_text(e.id) LIKE $13)
+             AND ($14 IS NULL OR atom_text(e.id) IN (SELECT value FROM json_each($14)))
            ORDER BY {order_by}
            LIMIT $8 OFFSET $9"#,
     );
@@ -352,6 +358,7 @@ pub(super) async fn list_entities(
         .bind(attributes_contains.as_ref().map(Value::to_string))
         .bind(external_id.clone())
         .bind(id.clone())
+        .bind(within.clone())
         .fetch_all(pool)
         .await
         .map_err(db_err)?;
@@ -379,7 +386,8 @@ pub(super) async fn list_entities(
              AND ($9 IS NULL OR atom_json_contains(e.attributes, $9))
              AND ({deleted_count_predicate})
              AND ({external_id_count_predicate})
-             AND ($11 IS NULL OR atom_text(e.id) LIKE $11)"#,
+             AND ($11 IS NULL OR atom_text(e.id) LIKE $11)
+             AND ($12 IS NULL OR atom_text(e.id) IN (SELECT value FROM json_each($12)))"#,
     );
     let total: i64 = sqlx::query_scalar(&total_sql)
         .bind(kind)
@@ -393,6 +401,7 @@ pub(super) async fn list_entities(
         .bind(attributes_contains.map(|v| v.to_string()))
         .bind(external_id)
         .bind(id)
+        .bind(within)
         .fetch_one(pool)
         .await
         .map_err(db_err)?;

@@ -272,6 +272,7 @@ fn entity_order_by(order: EntityOrderField, dir: SortDir) -> &'static str {
 pub(super) async fn list_entities(
     pool: &sqlx::PgPool,
     params: ListEntities,
+    within: Option<&[Uuid]>,
 ) -> Result<EntityList, AppError> {
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
@@ -316,6 +317,7 @@ pub(super) async fn list_entities(
                   OR ($10::text = 'deleted' AND e.deleted_at IS NOT NULL))
              AND ($12::text IS NULL OR e.external_id = $12)
              AND ($13::text IS NULL OR e.id::text ILIKE $13)
+             AND ($14::uuid[] IS NULL OR e.id = ANY($14))
            ORDER BY {order_by}
            LIMIT $8 OFFSET $9"#,
     );
@@ -333,6 +335,7 @@ pub(super) async fn list_entities(
         .bind(attributes_contains.clone())
         .bind(external_id.clone())
         .bind(id.clone())
+        .bind(within)
         .fetch_all(pool)
         .await
         .map_err(db_err)?;
@@ -362,7 +365,8 @@ pub(super) async fn list_entities(
                   OR ($8::text = 'live' AND e.deleted_at IS NULL)
                   OR ($8::text = 'deleted' AND e.deleted_at IS NOT NULL))
              AND ($10::text IS NULL OR e.external_id = $10)
-             AND ($11::text IS NULL OR e.id::text ILIKE $11)"#,
+             AND ($11::text IS NULL OR e.id::text ILIKE $11)
+             AND ($12::uuid[] IS NULL OR e.id = ANY($12))"#,
     )
     .bind(kind)
     .bind(profile_id)
@@ -375,6 +379,7 @@ pub(super) async fn list_entities(
     .bind(attributes_contains)
     .bind(external_id)
     .bind(id)
+    .bind(within)
     .fetch_one(pool)
     .await
     .map_err(db_err)?;

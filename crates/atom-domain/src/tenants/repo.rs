@@ -185,6 +185,16 @@ pub async fn list_tenants(pool: &Database, params: ListTenants) -> Result<Tenant
 /// `read` the app's rules allow it (a scoped token's scopes, an inactive
 /// tenant and the caller's own lifecycle included), filtered and paged by
 /// `params`.
+/// The tenants `entity_id` is an active member of.
+pub async fn active_member_tenant_ids(
+    pool: &Database,
+    entity_id: Uuid,
+) -> Result<Vec<Uuid>, AppError> {
+    storage::member_tenant_ids(pool, entity_id)
+        .await
+        .map_err(db_err)
+}
+
 pub async fn list_tenants_for_entity(
     pool: &Database,
     auth: &crate::auth::AuthContext,
