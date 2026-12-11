@@ -3,9 +3,9 @@ title: Tenants
 description: Top-level boundaries for entities and their members.
 ---
 
-**Tenants** (`/tenants`) are Atom's top-level isolation boundary. Every entity, resource,
-group, role, and permission block can either live at the platform level (visible everywhere)
-or be scoped to exactly one tenant.
+**Tenants** (`/tenants`) are Atom's top-level isolation boundary. An entity can either live
+at the platform level or be scoped to exactly one tenant, and callers join a tenant as members
+holding its roles.
 
 ## Tenants table
 

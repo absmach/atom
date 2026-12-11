@@ -1,5 +1,4 @@
 use super::*;
-use sqlx::Row;
 
 // Tenants keep no tags, free-form attributes or `..._by` columns any more
 // (the audit log says who did what); they read as empty here until the API
@@ -9,7 +8,7 @@ const TENANT_COLS: &str = "id, name, alias, status, '[]' AS tags, '{}' AS attrib
      created_at, updated_at, managed_by";
 const INVITATION_COLS: &str =
     "ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
-     ti.role_id, r.name AS role_name, ti.accepted_at, ti.rejected_at,
+     ti.roles, ti.accepted_at, ti.rejected_at,
      ti.revoked_at, ti.created_at, ti.updated_at";
 
 pub(super) async fn verify_invitation_email(
@@ -64,7 +63,7 @@ pub(super) async fn invitation_by_id(
     invitation_id: Uuid,
 ) -> Result<Option<InvitationRecord>, sqlx::Error> {
     sqlx::query_as::<_, InvitationRecord>(
-        r#"SELECT id, tenant_id, invitee_user_id, invitee_email, role_id,
+        r#"SELECT id, tenant_id, invitee_user_id, invitee_email,
                   secret_hash, expires_at, accepted_at, rejected_at, revoked_at
            FROM tenant_invitations
            WHERE tenant_id = $1 AND id = $2"#,
@@ -82,7 +81,7 @@ pub(super) async fn invitation_for_invitee(
 ) -> Result<Option<InvitationRecord>, sqlx::Error> {
     sqlx::query_as::<_, InvitationRecord>(
         r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, ti.invitee_email,
-                  ti.role_id, ti.secret_hash, ti.expires_at, ti.accepted_at,
+                  ti.secret_hash, ti.expires_at, ti.accepted_at,
                   ti.rejected_at, ti.revoked_at
            FROM tenant_invitations ti
            WHERE ti.tenant_id = $1
@@ -170,8 +169,8 @@ pub(super) async fn accept_invitation(
     conn: &mut sqlx::SqliteConnection,
     invitation_id: Uuid,
     invitee_user_id: Uuid,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Option<Uuid>>(
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
         r#"UPDATE tenant_invitations
            SET invitee_user_id = $2,
                accepted_by = $2,
@@ -180,20 +179,21 @@ pub(super) async fn accept_invitation(
                revoked_at = NULL,
                updated_at = now()
            WHERE id = $1
-           RETURNING role_id"#,
+           RETURNING roles"#,
     )
     .bind(invitation_id)
     .bind(invitee_user_id)
     .fetch_one(&mut *conn)
     .await
+    .map(|roles| roles.0)
 }
 
 pub(super) async fn accept_token(
     conn: &mut sqlx::SqliteConnection,
     invitation_id: Uuid,
     actor_id: Uuid,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Option<Uuid>>(
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
         r#"UPDATE tenant_invitations
            SET invitee_user_id = $2,
                accepted_by = $2,
@@ -202,12 +202,13 @@ pub(super) async fn accept_token(
                revoked_at = NULL,
                updated_at = now()
            WHERE id = $1
-           RETURNING role_id"#,
+           RETURNING roles"#,
     )
     .bind(invitation_id)
     .bind(actor_id)
     .fetch_one(&mut *conn)
     .await
+    .map(|roles| roles.0)
 }
 
 pub(super) async fn lock_invitation(
@@ -215,7 +216,7 @@ pub(super) async fn lock_invitation(
     token_id: Uuid,
 ) -> Result<InvitationRecord, sqlx::Error> {
     sqlx::query_as::<_, InvitationRecord>(
-        r#"SELECT id, tenant_id, invitee_user_id, invitee_email, role_id,
+        r#"SELECT id, tenant_id, invitee_user_id, invitee_email,
                   secret_hash, expires_at, accepted_at, rejected_at, revoked_at
            FROM tenant_invitations
            WHERE id = $1"#,
@@ -479,10 +480,9 @@ pub(super) async fn user_invitations(
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
     sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
-                  ti.role_id, r.name AS role_name, ti.accepted_at, ti.rejected_at,
+                  ti.roles, ti.accepted_at, ti.rejected_at,
                   ti.revoked_at, ti.created_at, ti.updated_at
            FROM tenant_invitations ti
-           LEFT JOIN roles r ON r.id = ti.role_id
            LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
            WHERE (
                ti.invitee_user_id = $1
@@ -529,10 +529,9 @@ pub(super) async fn tenant_invitations(
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
     sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
-                  ti.role_id, r.name AS role_name, ti.accepted_at, ti.rejected_at,
+                  ti.roles, ti.accepted_at, ti.rejected_at,
                   ti.revoked_at, ti.created_at, ti.updated_at
            FROM tenant_invitations ti
-           LEFT JOIN roles r ON r.id = ti.role_id
            LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
            WHERE ti.tenant_id = $1
              AND (
@@ -556,7 +555,7 @@ pub(super) async fn upsert_invitation(
     invitee_user_id: Option<Uuid>,
     email: Option<String>,
     invited_by: Uuid,
-    req_role_id: Option<Uuid>,
+    roles: &[String],
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<TenantInvitation, sqlx::Error> {
@@ -567,7 +566,7 @@ pub(super) async fn upsert_invitation(
         invitee_user_id,
         email.clone(),
         invited_by,
-        req_role_id,
+        roles,
         token_hash.clone(),
         expires_at,
     )
@@ -581,14 +580,14 @@ pub(super) async fn upsert_invitation(
                 invitee_user_id,
                 email,
                 invited_by,
-                req_role_id,
+                roles,
                 token_hash,
                 expires_at,
             )
             .await?
         }
     };
-    let invitation = sqlx::query_as::<_, TenantInvitation>(&format!("SELECT {INVITATION_COLS} FROM tenant_invitations ti LEFT JOIN roles r ON r.id = ti.role_id LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL WHERE ti.id = $1")).bind(id).fetch_one(&mut *tx).await?;
+    let invitation = sqlx::query_as::<_, TenantInvitation>(&format!("SELECT {INVITATION_COLS} FROM tenant_invitations ti LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL WHERE ti.id = $1")).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(invitation)
 }
@@ -600,13 +599,13 @@ pub(super) async fn insert_invitation(
     invitee_user_id: Option<Uuid>,
     email: Option<String>,
     invited_by: Uuid,
-    role_id: Option<Uuid>,
+    roles: &[String],
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO tenant_invitations
-                       (tenant_id, invitee_user_id, invitee_email, invited_by, role_id,
+                       (tenant_id, invitee_user_id, invitee_email, invited_by, roles,
                         secret_hash, expires_at, rejected_at, revoked_at, updated_at)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, NULL, now())
                    RETURNING id"#,
@@ -615,7 +614,7 @@ pub(super) async fn insert_invitation(
     .bind(invitee_user_id)
     .bind(email)
     .bind(invited_by)
-    .bind(role_id)
+    .bind(sqlx::types::Json(roles))
     .bind(token_hash)
     .bind(expires_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
     .fetch_one(&mut *conn)
@@ -629,7 +628,7 @@ pub(super) async fn update_invitation(
     invitee_user_id: Option<Uuid>,
     email: Option<String>,
     invited_by: Uuid,
-    role_id: Option<Uuid>,
+    roles: &[String],
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<Option<Uuid>, sqlx::Error> {
@@ -638,7 +637,7 @@ pub(super) async fn update_invitation(
            SET invitee_user_id = COALESCE($2, invitee_user_id),
                invitee_email = COALESCE($3, invitee_email),
                invited_by = $4,
-               role_id = $5,
+               roles = $5,
                secret_hash = $6,
                expires_at = $7,
                rejected_at = NULL,
@@ -655,7 +654,7 @@ pub(super) async fn update_invitation(
     .bind(invitee_user_id)
     .bind(email)
     .bind(invited_by)
-    .bind(role_id)
+    .bind(sqlx::types::Json(roles))
     .bind(token_hash)
     .bind(expires_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
     .fetch_optional(&mut *conn)
@@ -922,146 +921,15 @@ pub(super) async fn add_creator_membership(
     plan_creator_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
-               SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
-               ON CONFLICT (tenant_id, principal_id) DO NOTHING"#,
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles, status)
+               SELECT $1, kind, $2, '["admin"]', 'active' FROM principals WHERE id = $2
+               ON CONFLICT (tenant_id, principal_id) DO UPDATE SET roles = '["admin"]', status = 'active'"#,
     )
     .bind(plan_tenant_id)
     .bind(plan_creator_id)
     .execute(&mut *conn)
     .await
     .map(|result| result.rows_affected())
-}
-
-pub(super) async fn creator_kind(
-    conn: &mut sqlx::SqliteConnection,
-    plan_creator_id: Uuid,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>(r#"SELECT kind FROM entities WHERE id = $1"#)
-        .bind(plan_creator_id)
-        .fetch_optional(&mut *conn)
-        .await
-}
-
-pub(super) async fn assign_admin(
-    conn: &mut sqlx::SqliteConnection,
-    plan_tenant_id: Uuid,
-    plan_creator_id: Uuid,
-    role_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO role_assignments
-             (tenant_id, subject_kind, subject_id, role_id)
-           VALUES ($1, 'entity', $2, $3)"#,
-    )
-    .bind(plan_tenant_id)
-    .bind(plan_creator_id)
-    .bind(role_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
-pub(super) async fn missing_admin_actions(
-    conn: &mut sqlx::SqliteConnection,
-    capabilities: &[String],
-    permission_block_id: Uuid,
-) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>(
-        r#"SELECT required.name
-           FROM (SELECT value AS name FROM json_each($1)) AS required
-           WHERE NOT EXISTS (
-               SELECT 1 FROM permission_block_actions pba
-               JOIN actions c ON c.id = pba.action_id
-               WHERE pba.permission_block_id = $2 AND c.name = required.name
-           )
-           ORDER BY required.name"#,
-    )
-    .bind(serde_json::to_string(capabilities).expect("string array serializes"))
-    .bind(permission_block_id)
-    .fetch_all(&mut *conn)
-    .await
-}
-
-pub(super) async fn link_admin_block(
-    conn: &mut sqlx::SqliteConnection,
-    role_id: Uuid,
-    permission_block_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO role_permission_blocks (role_id, permission_block_id)
-           VALUES ($1, $2)"#,
-    )
-    .bind(role_id)
-    .bind(permission_block_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
-pub(super) async fn link_admin_actions(
-    conn: &mut sqlx::SqliteConnection,
-    permission_block_id: Uuid,
-    capabilities: &[String],
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO permission_block_actions (permission_block_id, action_id)
-           SELECT $1, c.id
-           FROM actions c
-           WHERE c.name IN (SELECT value FROM json_each($2))
-           ON CONFLICT DO NOTHING"#,
-    )
-    .bind(permission_block_id)
-    .bind(serde_json::to_string(capabilities).expect("string array serializes"))
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
-pub(super) async fn insert_admin_block(
-    conn: &mut sqlx::SqliteConnection,
-    plan_tenant_id: Uuid,
-) -> Result<Uuid, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(
-        r#"INSERT INTO permission_blocks
-              (tenant_id, scope_mode, effect, conditions, managed_by)
-           VALUES ($1, 'tenant', 'allow', '{}', 'system:tenant-admin')
-           RETURNING id"#,
-    )
-    .bind(plan_tenant_id)
-    .fetch_one(&mut *conn)
-    .await
-}
-
-pub(super) async fn insert_admin_role(
-    conn: &mut sqlx::SqliteConnection,
-    role_id: Uuid,
-    plan_role_name: &str,
-    plan_tenant_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO roles (id, name, tenant_id, description, managed_by)
-           VALUES ($1, $2, $3, 'Default tenant administration role', 'system:tenant-admin')"#,
-    )
-    .bind(role_id)
-    .bind(plan_role_name)
-    .bind(plan_tenant_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
-pub(super) async fn default_actions(
-    conn: &mut sqlx::SqliteConnection,
-) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>(
-        r#"SELECT a.name
-           FROM tenant_admin_default_actions defaults
-           JOIN actions a ON a.id = defaults.action_id
-           ORDER BY a.name"#,
-    )
-    .fetch_all(&mut *conn)
-    .await
 }
 
 pub(super) async fn insert_tenant(
@@ -1323,77 +1191,6 @@ pub(super) async fn list_tenants_for_entity_with_ceiling(
     .map_err(db_err)?;
 
     Ok(TenantList { items, total })
-}
-
-pub(super) async fn list_tenant_role_assignments(
-    pool: &sqlx::SqlitePool,
-    tenant_id: Uuid,
-    entity_id: Uuid,
-) -> Result<Vec<TenantRoleAssignmentSummary>, AppError> {
-    let rows = sqlx::query(
-        r#"WITH RECURSIVE subject_groups(group_id, path) AS (
-             SELECT gm.group_id, g.name
-             FROM group_members gm
-             JOIN groups g ON g.id = gm.group_id AND g.status = 'active' AND g.deleted_at IS NULL
-             WHERE gm.entity_id = $2
-             UNION ALL
-             SELECT gh.parent_id, parent.name || ' -> ' || sg.path
-             FROM group_hierarchy gh
-             JOIN subject_groups sg ON sg.group_id = gh.child_id
-             JOIN groups parent ON parent.id = gh.parent_id AND parent.status = 'active' AND parent.deleted_at IS NULL
-           ), assignments AS (
-             SELECT ra.role_id, 'direct' AS assignment_path
-             FROM role_assignments ra
-             WHERE ra.subject_kind = 'entity'
-               AND ra.subject_id = $2
-               AND (ra.tenant_id = $1 OR ra.tenant_id IS NULL)
-             UNION ALL
-             SELECT ra.role_id, 'group:' || sg.path
-             FROM role_assignments ra
-             JOIN subject_groups sg ON sg.group_id = ra.subject_id
-             WHERE ra.subject_kind = 'group'
-               AND (ra.tenant_id = $1 OR ra.tenant_id IS NULL)
-           )
-           SELECT r.id AS role_id,
-                  r.name AS role_name,
-                  COALESCE(
-                    json_group_array(DISTINCT atom_text(a.name) ORDER BY a.name)
-                      FILTER (WHERE a.name IS NOT NULL),
-                    '[]'
-                  ) AS actions,
-                  json_group_array(DISTINCT atom_text(assignments.assignment_path) ORDER BY assignments.assignment_path
-                  ) AS assignment_paths
-           FROM assignments
-           JOIN roles r ON r.id = assignments.role_id AND r.deleted_at IS NULL
-           LEFT JOIN role_permission_blocks rpb ON rpb.role_id = r.id
-           LEFT JOIN permission_block_actions pba ON pba.permission_block_id = rpb.permission_block_id
-           LEFT JOIN actions a ON a.id = pba.action_id
-           WHERE r.tenant_id = $1 OR r.tenant_id IS NULL
-           GROUP BY r.id, r.name
-           ORDER BY r.name, r.id"#,
-    )
-    .bind(tenant_id)
-    .bind(entity_id)
-    .fetch_all(pool)
-    .await
-    .map_err(db_err)?;
-
-    rows.into_iter()
-        .map(|row| {
-            Ok(TenantRoleAssignmentSummary {
-                role_id: row.try_get("role_id").map_err(db_err)?,
-                role_name: row.try_get("role_name").map_err(db_err)?,
-                actions: row
-                    .try_get::<crate::db::TextList, _>("actions")
-                    .map_err(db_err)?
-                    .0,
-                assignment_paths: row
-                    .try_get::<crate::db::TextList, _>("assignment_paths")
-                    .map_err(db_err)?
-                    .0,
-            })
-        })
-        .collect()
 }
 
 fn tenant_order_by(order: TenantOrderField, dir: SortDir) -> &'static str {

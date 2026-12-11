@@ -212,37 +212,6 @@ pub(in crate::authz::repo) async fn insert_role_assignment(
     }
 }
 
-pub(in crate::authz::repo) async fn insert_missing_role_assignment(
-    conn: &mut impl DbExecutor,
-    tenant_id: &Option<Uuid>,
-    subject_kind: &SubjectKind,
-    subject_id: &Uuid,
-    role_id: &Uuid,
-) -> Result<u64, sqlx::Error> {
-    match conn.connection() {
-        crate::db::ConnectionRef::Postgres(conn) => {
-            postgres::insert_missing_role_assignment(
-                conn,
-                tenant_id,
-                subject_kind,
-                subject_id,
-                role_id,
-            )
-            .await
-        }
-        crate::db::ConnectionRef::Sqlite(conn) => {
-            sqlite::insert_missing_role_assignment(
-                conn,
-                tenant_id,
-                subject_kind,
-                subject_id,
-                role_id,
-            )
-            .await
-        }
-    }
-}
-
 pub(in crate::authz::repo) async fn role_assignment_tenant_optional(
     conn: &mut impl DbExecutor,
     id: &Uuid,

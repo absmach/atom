@@ -10,10 +10,7 @@ use crate::{
     identity::service::{hash_secret, verify_secret},
     models::{
         entity::{Entity, EntityList},
-        enums::{
-            EntityStatus, InvitationState, SortDir, SubjectKind, TenantOrderField, TenantStatus,
-        },
-        policy::CreateRoleAssignment,
+        enums::{EntityStatus, InvitationState, SortDir, TenantOrderField, TenantStatus},
         tenant::{
             CreateTenant, CreateTenantInvitation, ListTenantInvitations, ListTenants, Tenant,
             TenantInvitation, TenantInvitationList, TenantList, UpdateTenant,
@@ -51,49 +48,22 @@ pub struct PurgedTenant {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TenantAdminBootstrap {
-    pub tenant_id: Uuid,
-    pub creator_id: Uuid,
-    pub role_name: &'static str,
-    pub capabilities: Vec<String>,
-    pub scope_ref: String,
-}
-
-pub const TENANT_ADMIN_BASE_CAPABILITIES: [&str; 9] = [
-    "manage",
-    "read",
-    "write",
-    "delete",
-    "publish",
-    "subscribe",
-    "execute",
-    "policy.manage",
-    "role.manage",
-];
-
-#[derive(Debug, Clone)]
-pub struct TenantRoleAssignmentSummary {
-    pub role_id: Uuid,
-    pub role_name: String,
-    /// Actions present in the role definition. This is metadata, not an
-    /// authorization decision: block effects, conditions, and object scopes are
-    /// intentionally not flattened into an inaccurate effective-access claim.
-    pub actions: Vec<String>,
-    pub assignment_paths: Vec<String>,
-}
-
-pub fn tenant_admin_bootstrap(tenant_id: Uuid, creator_id: Uuid) -> TenantAdminBootstrap {
-    TenantAdminBootstrap {
-        tenant_id,
-        creator_id,
-        role_name: "tenant-admin",
-        capabilities: TENANT_ADMIN_BASE_CAPABILITIES
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-        scope_ref: tenant_id.to_string(),
+/// The roles a member may hold in a tenant: the app's tenant roles, each
+/// once, in order. Refused, as a bad request, when one is not the app's.
+pub fn valid_member_roles(roles: Vec<String>) -> Result<Vec<String>, AppError> {
+    let app = atom_app::atom_project()
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's app: {e}")))?;
+    let known = &app.schema().roles;
+    if let Some(unknown) = roles.iter().find(|r| !known.contains(r)) {
+        return Err(AppError::bad_request(format!(
+            "`{unknown}` is not a tenant role; the roles are {}",
+            known.join(", ")
+        )));
     }
+    let mut roles = roles;
+    roles.sort();
+    roles.dedup();
+    Ok(roles)
 }
 
 pub async fn lock_active_tenant(
@@ -156,7 +126,9 @@ pub async fn create_tenant_with_audit(
     let mut tx = pool.begin().await.map_err(db_err)?;
     let tenant = create_tenant_in_tx(&mut tx, req, created_by).await?;
     if let Some(creator_id) = created_by {
-        bootstrap_tenant_admin(&mut tx, tenant_admin_bootstrap(tenant.id, creator_id)).await?;
+        storage::add_creator_membership(&mut tx, tenant.id, creator_id)
+            .await
+            .map_err(db_err)?;
     }
     let meta = crate::audit::AuditMeta {
         actor_entity_id: actor_id,
@@ -196,71 +168,6 @@ async fn create_tenant_in_tx(
     storage::insert_tenant(tx, id, req.name, alias, &req.tags, attrs, created_by)
         .await
         .map_err(db_err)
-}
-
-async fn bootstrap_tenant_admin(
-    tx: &mut DbTransaction<'_>,
-    plan: TenantAdminBootstrap,
-) -> Result<(), AppError> {
-    let role_id = Uuid::new_v4();
-    let configured_capabilities: Vec<String> =
-        storage::default_actions(tx).await.map_err(db_err)?;
-    let mut capabilities = plan.capabilities;
-    capabilities.extend(configured_capabilities);
-    capabilities.sort();
-    capabilities.dedup();
-
-    storage::insert_admin_role(tx, role_id, plan.role_name, plan.tenant_id)
-        .await
-        .map_err(db_err)?;
-
-    let permission_block_id: Uuid = storage::insert_admin_block(tx, plan.tenant_id)
-        .await
-        .map_err(db_err)?;
-
-    storage::link_admin_actions(tx, permission_block_id, &capabilities)
-        .await
-        .map_err(db_err)?;
-
-    storage::link_admin_block(tx, role_id, permission_block_id)
-        .await
-        .map_err(db_err)?;
-
-    crate::guardrails::validate_role_assignment_on_connection(
-        tx,
-        Some(plan.tenant_id),
-        SubjectKind::Entity,
-        plan.creator_id,
-        role_id,
-    )
-    .await?;
-
-    let missing_names: Vec<String> =
-        storage::missing_admin_actions(tx, &capabilities, permission_block_id)
-            .await
-            .map_err(db_err)?;
-    if !missing_names.is_empty() {
-        return Err(AppError::Internal(anyhow::anyhow!(
-            "tenant-admin bootstrap missing seeded capabilities: {}",
-            missing_names.join(", ")
-        )));
-    }
-
-    storage::assign_admin(tx, plan.tenant_id, plan.creator_id, role_id)
-        .await
-        .map_err(db_err)?;
-
-    let creator = storage::creator_kind(tx, plan.creator_id)
-        .await
-        .map_err(db_err)?;
-
-    if creator.as_deref() == Some("human") {
-        storage::add_creator_membership(tx, plan.tenant_id, plan.creator_id)
-            .await
-            .map_err(db_err)?;
-    }
-
-    Ok(())
 }
 
 pub async fn get_tenant(pool: &Database, id: Uuid) -> Result<Tenant, AppError> {
@@ -844,7 +751,7 @@ pub async fn create_invitation(
         invitee_user_id,
         email.clone(),
         invited_by,
-        req.role_id,
+        &valid_member_roles(req.roles)?,
         token_hash,
         expires_at,
     )
@@ -1040,9 +947,9 @@ pub async fn add_tenant_member(
     pool: &Database,
     tenant_id: Uuid,
     entity_id: Uuid,
-    role_id: Option<Uuid>,
+    roles: Option<Vec<String>>,
 ) -> Result<(), AppError> {
-    add_tenant_member_with_audit(pool, false, None, tenant_id, entity_id, role_id).await
+    add_tenant_member_with_audit(pool, false, None, tenant_id, entity_id, roles).await
 }
 
 pub async fn add_tenant_member_with_audit(
@@ -1051,8 +958,9 @@ pub async fn add_tenant_member_with_audit(
     actor_id: Option<Uuid>,
     tenant_id: Uuid,
     entity_id: Uuid,
-    role_id: Option<Uuid>,
+    roles: Option<Vec<String>>,
 ) -> Result<(), AppError> {
+    let roles = roles.map(valid_member_roles).transpose()?;
     let mut tx = pool.begin().await.map_err(db_err)?;
     lock_active_tenant(&mut tx, tenant_id).await?;
     crate::authz::repo::lock_live_entity_subject_in_tx(&mut tx, Some(tenant_id), entity_id).await?;
@@ -1065,23 +973,19 @@ pub async fn add_tenant_member_with_audit(
         .map_err(db_err)?
         > 0;
 
-    let mut role_assigned = false;
-    if let Some(role_id) = role_id {
-        role_assigned = crate::authz::repo::create_role_assignment_if_missing_in_tx(
-            &mut tx,
-            &CreateRoleAssignment {
-                tenant_id: Some(tenant_id),
-                subject_kind: SubjectKind::Entity,
-                subject_id: entity_id,
-                role_id,
-            },
-        )
-        .await?;
-    }
+    let roles_changed = match &roles {
+        Some(roles) => {
+            storage::set_member_roles(&mut tx, tenant_id, entity_id, roles)
+                .await
+                .map_err(db_err)?
+                > 0
+        }
+        None => false,
+    };
 
-    // Re-adding an already-active member with no new role assignment changed
+    // Re-adding an already-active member with the roles it holds changed
     // nothing; publishing `tenant_member.add` for it would be a false positive.
-    if !membership_changed && !role_assigned {
+    if !membership_changed && !roles_changed {
         tx.commit().await.map_err(db_err)?;
         return Ok(());
     }
@@ -1093,17 +997,62 @@ pub async fn add_tenant_member_with_audit(
         target_id: Some(tenant_id),
         event: "tenant_member.add",
     };
-    let details = serde_json::json!({ "entity_id": entity_id, "role_id": role_id });
+    let details = serde_json::json!({ "entity_id": entity_id, "roles": roles });
     crate::audit::commit_with_observation(tx, events_enabled, &meta, &details).await?;
     Ok(())
 }
 
-pub async fn list_tenant_role_assignments(
+/// Set the roles the active member `entity_id` holds in `tenant_id`.
+pub async fn set_tenant_member_roles_with_audit(
+    pool: &Database,
+    events_enabled: bool,
+    actor_id: Option<Uuid>,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+    roles: Vec<String>,
+) -> Result<(), AppError> {
+    let roles = valid_member_roles(roles)?;
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    lock_active_tenant(&mut tx, tenant_id).await?;
+    if storage::member_roles_in_tx(&mut tx, tenant_id, entity_id)
+        .await
+        .map_err(db_err)?
+        .is_none()
+    {
+        return Err(AppError::not_found(format!(
+            "{entity_id} is not an active member of tenant {tenant_id}"
+        )));
+    }
+    let changed = storage::set_member_roles(&mut tx, tenant_id, entity_id, &roles)
+        .await
+        .map_err(db_err)?
+        > 0;
+    if !changed {
+        tx.commit().await.map_err(db_err)?;
+        return Ok(());
+    }
+    let meta = crate::audit::AuditMeta {
+        actor_entity_id: actor_id,
+        tenant_id: Some(tenant_id),
+        target_kind: "tenant",
+        target_id: Some(tenant_id),
+        event: "tenant_member.update",
+    };
+    let details = serde_json::json!({ "entity_id": entity_id, "roles": roles });
+    crate::audit::commit_with_observation(tx, events_enabled, &meta, &details).await?;
+    Ok(())
+}
+
+/// The roles `entity_id` holds in `tenant_id`; `None` unless it is an active
+/// member.
+pub async fn member_roles(
     pool: &Database,
     tenant_id: Uuid,
     entity_id: Uuid,
-) -> Result<Vec<TenantRoleAssignmentSummary>, AppError> {
-    storage::list_tenant_role_assignments(pool, tenant_id, entity_id).await
+) -> Result<Option<Vec<String>>, AppError> {
+    storage::member_roles(pool, tenant_id, entity_id)
+        .await
+        .map_err(db_err)
 }
 
 pub async fn accept_invitation(
@@ -1112,8 +1061,8 @@ pub async fn accept_invitation(
     invitee_user_id: Uuid,
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let role_id = accept_invitation_row(&mut tx, tenant_id, invitee_user_id).await?;
-    grant_invitation_role(&mut tx, tenant_id, invitee_user_id, role_id).await?;
+    let roles = accept_invitation_row(&mut tx, tenant_id, invitee_user_id).await?;
+    join_as_invited(&mut tx, tenant_id, invitee_user_id, &roles).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(())
 }
@@ -1161,11 +1110,11 @@ pub async fn accept_invitation_token(
     }
 
     let invitation_id: Uuid = row.id;
-    let role_id: Option<Uuid> = storage::accept_token(&mut tx, invitation_id, actor_id)
+    let roles = storage::accept_token(&mut tx, invitation_id, actor_id)
         .await
         .map_err(db_err)?;
 
-    grant_invitation_role(&mut tx, tenant_id, actor_id, role_id).await?;
+    join_as_invited(&mut tx, tenant_id, actor_id, &roles).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(tenant_id)
 }
@@ -1174,7 +1123,7 @@ async fn accept_invitation_row(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
     invitee_user_id: Uuid,
-) -> Result<Option<Uuid>, AppError> {
+) -> Result<Vec<String>, AppError> {
     let row = invitation_row_for_invitee(tx, tenant_id, invitee_user_id)
         .await?
         .ok_or_else(|| AppError::not_found("tenant invitation not found"))?;
@@ -1186,11 +1135,12 @@ async fn accept_invitation_row(
         .map_err(db_err)
 }
 
-async fn grant_invitation_role(
+/// Make the invitee an active member holding the invitation's `roles`.
+async fn join_as_invited(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
     invitee_user_id: Uuid,
-    role_id: Option<Uuid>,
+    roles: &[String],
 ) -> Result<(), AppError> {
     lock_active_tenant(tx, tenant_id).await?;
     crate::authz::repo::lock_live_entity_subject_in_tx(tx, Some(tenant_id), invitee_user_id)
@@ -1198,21 +1148,9 @@ async fn grant_invitation_role(
     storage::add_invited_member(tx, tenant_id, invitee_user_id)
         .await
         .map_err(db_err)?;
-
-    let Some(role_id) = role_id else {
-        return Ok(());
-    };
-
-    crate::authz::repo::create_role_assignment_if_missing_in_tx(
-        tx,
-        &CreateRoleAssignment {
-            tenant_id: Some(tenant_id),
-            subject_kind: SubjectKind::Entity,
-            subject_id: invitee_user_id,
-            role_id,
-        },
-    )
-    .await?;
+    storage::set_member_roles(tx, tenant_id, invitee_user_id, roles)
+        .await
+        .map_err(db_err)?;
     Ok(())
 }
 
@@ -1417,36 +1355,6 @@ mod tests {
 
     fn unique_name(prefix: &str) -> String {
         format!("{prefix}-{}", Uuid::new_v4())
-    }
-
-    #[test]
-    fn tenant_admin_bootstrap_plan_matches_m5_contract() {
-        let tenant_id = Uuid::new_v4();
-        let creator_id = Uuid::new_v4();
-        let plan = tenant_admin_bootstrap(tenant_id, creator_id);
-
-        assert_eq!(plan.tenant_id, tenant_id);
-        assert_eq!(plan.creator_id, creator_id);
-        assert_eq!(plan.role_name, "tenant-admin");
-        assert_eq!(plan.scope_ref, tenant_id.to_string());
-        assert_eq!(
-            plan.capabilities,
-            [
-                "manage",
-                "read",
-                "write",
-                "delete",
-                "publish",
-                "subscribe",
-                "execute",
-                "policy.manage",
-                "role.manage"
-            ]
-        );
-        assert!(!plan
-            .capabilities
-            .iter()
-            .any(|capability| capability == "tenant.manage"));
     }
 
     #[tokio::test]

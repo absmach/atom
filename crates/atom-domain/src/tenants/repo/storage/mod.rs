@@ -122,7 +122,7 @@ pub(super) async fn accept_invitation(
     tx: &mut DbTransaction<'_>,
     invitation_id: Uuid,
     invitee_user_id: Uuid,
-) -> Result<Option<Uuid>, sqlx::Error> {
+) -> Result<Vec<String>, sqlx::Error> {
     match tx {
         DbTransaction::Postgres(conn) => {
             postgres::accept_invitation(conn, invitation_id, invitee_user_id).await
@@ -137,7 +137,7 @@ pub(super) async fn accept_token(
     tx: &mut DbTransaction<'_>,
     invitation_id: Uuid,
     actor_id: Uuid,
-) -> Result<Option<Uuid>, sqlx::Error> {
+) -> Result<Vec<String>, sqlx::Error> {
     match tx {
         DbTransaction::Postgres(conn) => {
             postgres::accept_token(conn, invitation_id, actor_id).await
@@ -361,7 +361,7 @@ pub(super) async fn upsert_invitation(
     invitee_user_id: Option<Uuid>,
     email: Option<String>,
     invited_by: Uuid,
-    req_role_id: Option<Uuid>,
+    roles: &[String],
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<TenantInvitation, sqlx::Error> {
@@ -373,7 +373,7 @@ pub(super) async fn upsert_invitation(
                 invitee_user_id,
                 email,
                 invited_by,
-                req_role_id,
+                roles,
                 token_hash,
                 expires_at,
             )
@@ -386,7 +386,7 @@ pub(super) async fn upsert_invitation(
                 invitee_user_id,
                 email,
                 invited_by,
-                req_role_id,
+                roles,
                 token_hash,
                 expires_at,
             )
@@ -613,112 +613,6 @@ pub(super) async fn add_creator_membership(
     }
 }
 
-pub(super) async fn creator_kind(
-    tx: &mut DbTransaction<'_>,
-    plan_creator_id: Uuid,
-) -> Result<Option<String>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::creator_kind(conn, plan_creator_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::creator_kind(conn, plan_creator_id).await,
-    }
-}
-
-pub(super) async fn assign_admin(
-    tx: &mut DbTransaction<'_>,
-    plan_tenant_id: Uuid,
-    plan_creator_id: Uuid,
-    role_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::assign_admin(conn, plan_tenant_id, plan_creator_id, role_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::assign_admin(conn, plan_tenant_id, plan_creator_id, role_id).await
-        }
-    }
-}
-
-pub(super) async fn missing_admin_actions(
-    tx: &mut DbTransaction<'_>,
-    capabilities: &[String],
-    permission_block_id: Uuid,
-) -> Result<Vec<String>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::missing_admin_actions(conn, capabilities, permission_block_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::missing_admin_actions(conn, capabilities, permission_block_id).await
-        }
-    }
-}
-
-pub(super) async fn link_admin_block(
-    tx: &mut DbTransaction<'_>,
-    role_id: Uuid,
-    permission_block_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::link_admin_block(conn, role_id, permission_block_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::link_admin_block(conn, role_id, permission_block_id).await
-        }
-    }
-}
-
-pub(super) async fn link_admin_actions(
-    tx: &mut DbTransaction<'_>,
-    permission_block_id: Uuid,
-    capabilities: &[String],
-) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::link_admin_actions(conn, permission_block_id, capabilities).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::link_admin_actions(conn, permission_block_id, capabilities).await
-        }
-    }
-}
-
-pub(super) async fn insert_admin_block(
-    tx: &mut DbTransaction<'_>,
-    plan_tenant_id: Uuid,
-) -> Result<Uuid, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::insert_admin_block(conn, plan_tenant_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::insert_admin_block(conn, plan_tenant_id).await,
-    }
-}
-
-pub(super) async fn insert_admin_role(
-    tx: &mut DbTransaction<'_>,
-    role_id: Uuid,
-    plan_role_name: &str,
-    plan_tenant_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::insert_admin_role(conn, role_id, plan_role_name, plan_tenant_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::insert_admin_role(conn, role_id, plan_role_name, plan_tenant_id).await
-        }
-    }
-}
-
-pub(super) async fn default_actions(
-    tx: &mut DbTransaction<'_>,
-) -> Result<Vec<String>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::default_actions(conn).await,
-        DbTransaction::Sqlite(conn) => sqlite::default_actions(conn).await,
-    }
-}
-
 pub(super) async fn insert_tenant(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
@@ -796,17 +690,93 @@ pub(super) async fn list_tenants_for_entity_with_ceiling(
     }
 }
 
-pub(super) async fn list_tenant_role_assignments(
+/// Set the roles `entity` holds in `tenant`, on its membership; how many
+/// memberships changed (none when it already held exactly these).
+pub(super) async fn set_member_roles(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+    roles: &[String],
+) -> Result<u64, sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => sqlx::query(
+            "UPDATE tenant_memberships SET roles = $3
+             WHERE tenant_id = $1 AND principal_id = $2 AND roles IS DISTINCT FROM $3",
+        )
+        .bind(tenant_id)
+        .bind(entity_id)
+        .bind(roles)
+        .execute(&mut **conn)
+        .await
+        .map(|result| result.rows_affected()),
+        DbTransaction::Sqlite(conn) => {
+            let roles = serde_json::to_string(roles).expect("role names serialize");
+            sqlx::query(
+                "UPDATE tenant_memberships SET roles = $3
+                 WHERE tenant_id = $1 AND principal_id = $2 AND roles IS NOT $3",
+            )
+            .bind(tenant_id)
+            .bind(entity_id)
+            .bind(roles)
+            .execute(&mut **conn)
+            .await
+            .map(|result| result.rows_affected())
+        }
+    }
+}
+
+/// The roles `entity` holds in `tenant` through an active membership; `None`
+/// when it is not an active member.
+pub(super) async fn member_roles(
     pool: &Database,
     tenant_id: Uuid,
     entity_id: Uuid,
-) -> Result<Vec<TenantRoleAssignmentSummary>, AppError> {
+) -> Result<Option<Vec<String>>, sqlx::Error> {
+    let sql = "SELECT roles FROM tenant_memberships
+               WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'";
     match pool {
         Database::Postgres(pool) => {
-            postgres::list_tenant_role_assignments(pool, tenant_id, entity_id).await
+            sqlx::query_scalar::<_, Vec<String>>(sql)
+                .bind(tenant_id)
+                .bind(entity_id)
+                .fetch_optional(pool)
+                .await
         }
-        Database::Sqlite(db) => {
-            sqlite::list_tenant_role_assignments(&db.pool, tenant_id, entity_id).await
+        Database::Sqlite(db) => sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(sql)
+            .bind(tenant_id)
+            .bind(entity_id)
+            .fetch_optional(&db.pool)
+            .await
+            .map(|roles| roles.map(|roles| roles.0)),
+    }
+}
+
+/// [`member_roles`], inside `tx`, locking the membership.
+pub(super) async fn member_roles_in_tx(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+) -> Result<Option<Vec<String>>, sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            sqlx::query_scalar::<_, Vec<String>>(
+                "SELECT roles FROM tenant_memberships
+                 WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'
+                 FOR UPDATE",
+            )
+            .bind(tenant_id)
+            .bind(entity_id)
+            .fetch_optional(&mut **conn)
+            .await
         }
+        DbTransaction::Sqlite(conn) => sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
+            "SELECT roles FROM tenant_memberships
+             WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'",
+        )
+        .bind(tenant_id)
+        .bind(entity_id)
+        .fetch_optional(&mut **conn)
+        .await
+        .map(|roles| roles.map(|roles| roles.0)),
     }
 }

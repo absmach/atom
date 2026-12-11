@@ -89,8 +89,8 @@ pub struct TenantInvitation {
     pub invitee_name: Option<String>,
     pub invitee_email: Option<String>,
     pub invited_by: Uuid,
-    pub role_id: Option<Uuid>,
-    pub role_name: Option<String>,
+    /// The roles the invitee holds in the tenant once it accepts.
+    pub roles: sqlx::types::Json<Vec<String>>,
     pub accepted_at: Option<DateTime<Utc>>,
     pub rejected_at: Option<DateTime<Utc>>,
     pub revoked_at: Option<DateTime<Utc>>,
@@ -102,7 +102,9 @@ pub struct TenantInvitation {
 pub struct CreateTenantInvitation {
     pub invitee_user_id: Option<Uuid>,
     pub invitee_email: Option<String>,
-    pub role_id: Option<Uuid>,
+    /// The roles the invitee will hold in the tenant.
+    #[serde(default)]
+    pub roles: Vec<String>,
     #[serde(default)]
     pub resend: bool,
     pub redirect_url: Option<String>,

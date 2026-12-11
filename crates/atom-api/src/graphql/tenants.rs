@@ -1,9 +1,9 @@
-use async_graphql::{Context, Object, Result, SimpleObject, ID};
+use async_graphql::{Context, Object, Result, ID};
 
 use crate::{
     audit,
     auth::{has_capability_in_scope, AuthContext, Scope},
-    authz::{engine, proton},
+    authz::proton,
     error::AppError,
     models::{
         enums::{DeletedFilter, TenantStatus},
@@ -28,16 +28,6 @@ use super::{
 
 #[derive(Default)]
 pub struct TenantQuery;
-
-#[derive(Clone, SimpleObject)]
-pub struct TenantRoleAssignment {
-    role_id: ID,
-    role_name: String,
-    /// Actions defined by the role's permission blocks. This is role metadata,
-    /// not a claim that every action is currently authorized.
-    actions: Vec<String>,
-    assignment_paths: Vec<String>,
-}
 
 #[Object]
 impl TenantQuery {
@@ -228,28 +218,18 @@ impl TenantQuery {
         })
     }
 
-    async fn my_tenant_roles(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: ID,
-    ) -> Result<Vec<TenantRoleAssignment>> {
+    /// The roles the caller holds in the tenant, by name.
+    async fn my_tenant_roles(&self, ctx: &Context<'_>, tenant_id: ID) -> Result<Vec<String>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
         require_tenant_read_access(state, &auth, tenant_id).await?;
-        let roles =
-            tenant_repo::list_tenant_role_assignments(state.pool(), tenant_id, auth.entity_id)
+        Ok(
+            tenant_repo::member_roles(state.pool(), tenant_id, auth.entity_id)
                 .await
-                .map_err(gql_error)?;
-        Ok(roles
-            .into_iter()
-            .map(|role| TenantRoleAssignment {
-                role_id: ID::from(role.role_id.to_string()),
-                role_name: role.role_name,
-                actions: role.actions,
-                assignment_paths: role.assignment_paths,
-            })
-            .collect())
+                .map_err(gql_error)?
+                .unwrap_or_default(),
+        )
     }
 
     async fn my_tenant_invitations(
@@ -707,7 +687,7 @@ impl TenantMutation {
             tenant_model::CreateTenantInvitation {
                 invitee_user_id: parse_optional_id(input.invitee_user_id, "inviteeUserId")?,
                 invitee_email: input.invitee_email,
-                role_id: parse_optional_id(input.role_id, "roleId")?,
+                roles: input.roles.unwrap_or_default(),
                 resend: input.resend.unwrap_or(false),
                 redirect_url: input.redirect_url,
             },
@@ -861,13 +841,12 @@ impl TenantMutation {
         ctx: &Context<'_>,
         tenant_id: ID,
         entity_id: ID,
-        role_id: Option<ID>,
+        roles: Option<Vec<String>>,
     ) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
         let entity_id = parse_id(entity_id, "entityId")?;
-        let role_id = role_id.map(|id| parse_id(id, "roleId")).transpose()?;
         let result = async {
             proton::require(
                 state.pool(),
@@ -886,7 +865,7 @@ impl TenantMutation {
                         Some(auth.entity_id),
                         tenant_id,
                         entity_id,
-                        role_id,
+                        roles.clone(),
                     )
                 },
             )
@@ -901,7 +880,59 @@ impl TenantMutation {
                 target_id: Some(tenant_id),
                 event: "tenant_member.add",
             };
-            let details = serde_json::json!({ "entity_id": entity_id, "role_id": role_id });
+            let details = serde_json::json!({ "entity_id": entity_id, "roles": roles });
+            audit::observe_error(
+                state.pool(),
+                state.config.events.enabled(),
+                &meta,
+                &details,
+                err,
+            )
+            .await;
+        }
+        result.map(|_| true).map_err(gql_error)
+    }
+
+    /// Set the roles an active member holds in the tenant: the app's tenant
+    /// roles, by name.
+    async fn set_tenant_member_roles(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: ID,
+        entity_id: ID,
+        roles: Vec<String>,
+    ) -> Result<bool> {
+        let auth = require_auth(ctx)?;
+        let state = ctx.data::<AppState>()?;
+        let tenant_id = parse_id(tenant_id, "tenantId")?;
+        let entity_id = parse_id(entity_id, "entityId")?;
+        let result = async {
+            proton::require(
+                state.pool(),
+                &auth,
+                proton::Check::members(&auth, tenant_id),
+            )
+            .await?;
+            tenant_repo::set_tenant_member_roles_with_audit(
+                state.pool(),
+                state.config.events.enabled(),
+                Some(auth.entity_id),
+                tenant_id,
+                entity_id,
+                roles.clone(),
+            )
+            .await
+        }
+        .await;
+        if let Err(ref err) = result {
+            let meta = audit::AuditMeta {
+                actor_entity_id: Some(auth.entity_id),
+                tenant_id: Some(tenant_id),
+                target_kind: "tenant",
+                target_id: Some(tenant_id),
+                event: "tenant_member.update",
+            };
+            let details = serde_json::json!({ "entity_id": entity_id, "roles": roles });
             audit::observe_error(
                 state.pool(),
                 state.config.events.enabled(),
@@ -1053,47 +1084,29 @@ fn tenant_status_event(status: &TenantStatus) -> &'static str {
     }
 }
 
+/// May the caller read `tenant_id`: whoever may list every tenant, a member
+/// (even of an inactive tenant), or whom the app's rules allow.
 async fn require_tenant_read_access(
     state: &AppState,
     auth: &AuthContext,
     tenant_id: uuid::Uuid,
 ) -> Result<()> {
     if can_list_all_tenants(state.pool(), auth).await?
-        || has_inactive_tenant_read_role(state.pool(), auth.entity_id, tenant_id).await?
+        || tenant_repo::member_roles(state.pool(), tenant_id, auth.entity_id)
+            .await
+            .map_err(gql_error)?
+            .is_some()
+        || proton::allowed(
+            state.pool(),
+            auth,
+            proton::Check::tenant(auth, tenant_id, "read"),
+        )
+        .await
+        .map_err(gql_error)?
     {
         return Ok(());
     }
-
-    if engine::allows_any(
-        state.pool(),
-        auth,
-        auth.entity_id,
-        "tenant",
-        tenant_id,
-        &["read", "manage"],
-    )
-    .await
-    .map_err(gql_error)?
-    {
-        Ok(())
-    } else {
-        Err(gql_error(AppError::Forbidden))
-    }
-}
-
-async fn has_inactive_tenant_read_role(
-    pool: &crate::db::Database,
-    entity_id: uuid::Uuid,
-    tenant_id: uuid::Uuid,
-) -> Result<bool> {
-    let roles = tenant_repo::list_tenant_role_assignments(pool, tenant_id, entity_id)
-        .await
-        .map_err(gql_error)?;
-    Ok(roles.iter().any(|role| {
-        role.actions
-            .iter()
-            .any(|action| action == "read" || action == "manage")
-    }))
+    Err(gql_error(AppError::Forbidden))
 }
 
 async fn can_list_all_tenants(pool: &crate::db::Database, auth: &AuthContext) -> Result<bool> {

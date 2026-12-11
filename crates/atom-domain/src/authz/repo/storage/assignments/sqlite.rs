@@ -562,34 +562,6 @@ pub(super) async fn insert_role_assignment(
     .await
 }
 
-pub(super) async fn insert_missing_role_assignment(
-    conn: &mut sqlx::SqliteConnection,
-    tenant_id: &Option<Uuid>,
-    subject_kind: &SubjectKind,
-    subject_id: &Uuid,
-    role_id: &Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO role_assignments
-             (tenant_id, subject_kind, subject_id, role_id)
-           SELECT $1, $2, $3, $4
-           WHERE NOT EXISTS (
-               SELECT 1 FROM role_assignments
-               WHERE tenant_id IS NOT DISTINCT FROM $1
-                 AND subject_kind = $2
-                 AND subject_id = $3
-                 AND role_id = $4
-           )"#,
-    )
-    .bind(tenant_id)
-    .bind(subject_kind)
-    .bind(subject_id)
-    .bind(role_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
 pub(super) async fn role_assignment_tenant_optional(
     conn: &mut sqlx::SqliteConnection,
     id: &Uuid,

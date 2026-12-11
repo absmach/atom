@@ -107,7 +107,7 @@ async fn create_email_invitation(
         CreateTenantInvitation {
             invitee_user_id: None,
             invitee_email: Some(email.to_string()),
-            role_id: None,
+            roles: vec![],
             resend: false,
             redirect_url: None,
         },

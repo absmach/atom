@@ -457,7 +457,7 @@ async fn invitation_by_email_does_not_resolve_to_soft_deleted_user() {
         CreateTenantInvitation {
             invitee_user_id: None,
             invitee_email: Some(email),
-            role_id: None,
+            roles: vec![],
             resend: false,
             redirect_url: None,
         },
@@ -1593,7 +1593,7 @@ async fn soft_delete_tenant_marks_and_revokes_child_credentials_and_sessions() {
 
 #[tokio::test]
 #[ignore]
-async fn invitation_acceptance_rejects_deleted_tenant_subject_and_role_atomically() {
+async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
     async fn invitation_state(
         pool: &atom::db::Database,
         invitation_id: Uuid,
@@ -1709,58 +1709,6 @@ async fn invitation_acceptance_rejects_deleted_tenant_subject_and_role_atomicall
             deleted_subject_invitation,
             deleted_subject_tenant,
             deleted_subject
-        )
-        .await,
-        (None, 0, 0)
-    );
-
-    let deleted_role_tenant =
-        make_tenant(&pool, &format!("sd-inv-del-role-ten-{}", Uuid::new_v4())).await;
-    let role_invitee =
-        make_entity(&pool, &format!("sd-inv-role-user-{}", Uuid::new_v4()), None).await;
-    let deleted_role = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)",
-        r#"INSERT INTO roles (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-    )
-    .bind(deleted_role)
-    .bind(format!("sd-inv-role-{deleted_role}"))
-    .bind(deleted_role_tenant)
-    .execute(&pool)
-    .await
-    .expect("role");
-    let deleted_role_invitation = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenant_invitations
-           (id, tenant_id, invitee_user_id, invited_by, role_id, expires_at)
-         VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour')",
-        r#"INSERT INTO tenant_invitations
-           (id, tenant_id, invitee_user_id, invited_by, role_id, expires_at)
-         VALUES ($1, $2, $3, $4, $5, atom_ts_add(now(), (3600)))"#,
-    )
-    .bind(deleted_role_invitation)
-    .bind(deleted_role_tenant)
-    .bind(role_invitee)
-    .bind(inviter)
-    .bind(deleted_role)
-    .execute(&pool)
-    .await
-    .expect("deleted role invitation");
-    atom::authz::repo::delete_role(&pool, deleted_role, None)
-        .await
-        .expect("delete role");
-    assert!(
-        atom::tenants::repo::accept_invitation(&pool, deleted_role_tenant, role_invitee)
-            .await
-            .is_err(),
-        "deleted role invitation must not be accepted"
-    );
-    assert_eq!(
-        invitation_state(
-            &pool,
-            deleted_role_invitation,
-            deleted_role_tenant,
-            role_invitee
         )
         .await,
         (None, 0, 0)

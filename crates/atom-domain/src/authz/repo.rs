@@ -3197,27 +3197,6 @@ pub async fn create_role_assignment(
     create_role_assignment_with_audit(pool, false, None, req).await
 }
 
-/// Returns `true` when a new assignment row was actually inserted, so callers
-/// can tell a real state change from an idempotent no-op and decide whether the
-/// operation is worth publishing as a domain event.
-pub(crate) async fn create_role_assignment_if_missing_in_tx(
-    tx: &mut DbTransaction<'_>,
-    req: &CreateRoleAssignment,
-) -> Result<bool, AppError> {
-    prepare_role_assignment_in_tx(tx, req).await?;
-    validate_role_assignment_in_tx(tx, req).await?;
-    let inserted = storage::assignments::insert_missing_role_assignment(
-        tx,
-        &req.tenant_id,
-        &req.subject_kind.clone(),
-        &req.subject_id,
-        &req.role_id,
-    )
-    .await
-    .map_err(db_err)?;
-    Ok(inserted > 0)
-}
-
 pub(crate) async fn lock_live_entity_subject_in_tx(
     tx: &mut DbTransaction<'_>,
     assignment_tenant_id: Option<Uuid>,

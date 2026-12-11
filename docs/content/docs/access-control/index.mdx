@@ -19,7 +19,7 @@ runs. When Atom runs without an app of its own, its default app's rules apply.
 | Input | Where it comes from |
 |---|---|
 | The caller | A `Human`, `Device`, `ServiceAccount`, `Workload`, `Application` or `Agent` |
-| The caller's roles in a tenant | The membership: `tenant_memberships.roles`, for example `admin` or `member` |
+| The caller's roles in a tenant | The membership: `tenant_memberships.roles`, for example `admin` or `member`. The creator of a tenant holds `admin`; admins set roles with `addTenantMember`, `setTenantMemberRoles` and invitations |
 | The caller's platform roles | `platform_roles`, managed through `platformRoles`, `grantPlatformRole` and `revokePlatformRole`, or the bootstrap file |
 | Grants | Access to one record, given by someone allowed to share it |
 | The record | Its tenant and attributes, as the app's models declare them |

@@ -594,12 +594,9 @@ impl TenantInvitation {
         id(self.0.invited_by)
     }
 
-    async fn role_id(&self) -> Option<ID> {
-        self.0.role_id.map(id)
-    }
-
-    async fn role_name(&self) -> Option<&str> {
-        self.0.role_name.as_deref()
+    /// The roles the invitee holds in the tenant once it accepts.
+    async fn roles(&self) -> &[String] {
+        &self.0.roles.0
     }
 
     async fn accepted_at(&self) -> Option<String> {
@@ -1955,7 +1952,8 @@ pub struct UpdateTenantInput {
 pub struct CreateTenantInvitationInput {
     pub invitee_user_id: Option<ID>,
     pub invitee_email: Option<String>,
-    pub role_id: Option<ID>,
+    /// The roles the invitee will hold in the tenant: the app's tenant roles.
+    pub roles: Option<Vec<String>>,
     pub resend: Option<bool>,
     pub redirect_url: Option<String>,
 }

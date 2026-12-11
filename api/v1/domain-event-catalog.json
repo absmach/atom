@@ -135,7 +135,8 @@
     {"name":"tenant.status.update","targetKinds":["tenant"],"outcomeProfile":"allow_only","publicationProfile":"internal_observation"},
     {"name":"tenant.update","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"tenant_member.add","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
-    {"name":"tenant_member.remove","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"}
+    {"name":"tenant_member.remove","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"tenant_member.update","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"}
   ],
   "requiredDetails": {
     "audit.retention_cleanup": {"allow":["deleted_rows","cutoff","retention_days","batch_size"]},
