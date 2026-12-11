@@ -10,6 +10,7 @@
 mod broker;
 mod grants;
 mod postgres;
+mod readable;
 mod scopes;
 mod sqlite;
 mod writes;
@@ -17,6 +18,7 @@ mod writes;
 pub use writes::{values as write_values, REFUSED};
 
 pub use grants::{GrantError, NewGrant, RecordRef};
+pub use readable::{Param, Readable};
 pub use scopes::Who;
 
 use std::path::{Path, PathBuf};

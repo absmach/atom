@@ -180,14 +180,7 @@ pub async fn list_entities_for_caller(
             .collect(),
         None => crate::authz::proton::caller_models(),
     };
-    let mut visible = Vec::new();
-    for tenant in &tenants {
-        for model in &models {
-            visible.extend(crate::authz::proton::readable_ids(pool, auth, *tenant, model).await?);
-        }
-    }
-    visible.sort_unstable();
-    visible.dedup();
+    let visible = crate::authz::proton::readable(pool, auth, &tenants, &models).await?;
     storage::list_entities(pool, params, Some(&visible)).await
 }
 

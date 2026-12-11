@@ -78,6 +78,29 @@ async fn sees(pool: &Database, caller: Uuid, args: &str) -> BTreeSet<Uuid> {
     ids
 }
 
+/// One page of what `caller` sees, and the total.
+async fn page(pool: &Database, caller: Uuid, limit: usize, offset: usize) -> (Vec<Uuid>, i64) {
+    let schema = build_schema(state(pool.clone()));
+    let query = format!(
+        "{{ entities(limit: {limit}, offset: {offset}, order: name) {{ items {{ id }} total }} }}"
+    );
+    let response = schema
+        .execute(Request::new(query).data(AuthContext {
+            entity_id: caller,
+            ..Default::default()
+        }))
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().expect("json");
+    let ids = data["entities"]["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["id"].as_str().expect("id").parse().expect("uuid"))
+        .collect();
+    (ids, data["entities"]["total"].as_i64().expect("total"))
+}
+
 #[tokio::test]
 #[ignore]
 async fn callers_list_the_entities_the_app_lets_them_read() {
@@ -121,6 +144,22 @@ async fn callers_list_the_entities_the_app_lets_them_read() {
         "filters narrow what the rules allow"
     );
 
+    // The database pages what the rules allow: page after page, each record
+    // once, and every page counts them all.
+    for _ in 0..3 {
+        entity(&pool, "device", Some(tenant)).await;
+    }
+    let all = sees(&pool, admin, "").await;
+    assert!(all.len() >= 5, "{all:?}");
+    let mut paged = Vec::new();
+    for offset in 0..all.len() + 1 {
+        let (ids, total) = page(&pool, admin, 1, offset).await;
+        assert_eq!(total, all.len() as i64);
+        paged.extend(ids);
+    }
+    assert_eq!(paged.len(), all.len(), "no record twice, none past the end");
+    assert_eq!(paged.into_iter().collect::<BTreeSet<_>>(), all);
+
     // A member without the admin or directory role sees only itself.
     assert_eq!(sees(&pool, member, "").await, BTreeSet::from([member]));
     // So does a caller in no tenant, even when it names one.
@@ -128,6 +167,15 @@ async fn callers_list_the_entities_the_app_lets_them_read() {
     assert!(sees(&pool, outsider, &format!(", tenantId: \"{tenant}\""))
         .await
         .is_empty());
+
+    // Once the tenant is suspended, its admin reads nothing in it, and still
+    // sees itself.
+    common::db::query_shared("UPDATE tenants SET status = 'inactive' WHERE id = $1")
+        .bind(tenant)
+        .execute(&pool)
+        .await
+        .expect("suspend tenant");
+    assert_eq!(sees(&pool, admin, "").await, BTreeSet::from([admin]));
 
     // Whoever may read the platform sees every entity.
     let operator = entity(&pool, "human", None).await;

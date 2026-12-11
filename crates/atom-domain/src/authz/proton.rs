@@ -393,34 +393,30 @@ pub async fn authorized_ids(
     Ok(ids)
 }
 
-/// Every record of `model` the caller may read in `tenant`.
-pub async fn readable_ids(
+/// The records of each of `models` the caller may read, in each of
+/// `tenants`, as one subquery another query filters by (see
+/// [`atom_app::Readable`]): the database pages and counts what may be read.
+pub async fn readable(
     pool: &Database,
     auth: &AuthContext,
-    tenant: Option<Uuid>,
-    model: &str,
-) -> Result<Vec<Uuid>, AppError> {
-    const PAGE: u32 = 1000;
-    let mut ids = Vec::new();
-    loop {
-        let after = ids.last().copied();
-        let page = authorized_ids(
-            pool,
-            auth,
-            auth.entity_id,
-            tenant,
-            model,
-            "read",
-            PAGE,
-            after,
-        )
-        .await?;
-        let done = page.len() < PAGE as usize;
-        ids.extend(page);
-        if done {
-            return Ok(ids);
-        }
-    }
+    tenants: &[Option<Uuid>],
+    models: &[&str],
+) -> Result<atom_app::Readable, AppError> {
+    // A scoped token whose credential is unknown reads nothing.
+    let (who, tenants) = match who(auth, auth.entity_id) {
+        Some(who) => (who, tenants),
+        None => (
+            atom_app::Who {
+                caller: auth.entity_id,
+                token: None,
+            },
+            &[][..],
+        ),
+    };
+    project()?
+        .readable(pool, who, tenants, models)
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Proton: {e}")))
 }
 
 /// The tenants the caller is an active member of whose `action` the app

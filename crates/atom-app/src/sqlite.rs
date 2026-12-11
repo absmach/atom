@@ -219,49 +219,20 @@ pub(crate) async fn context(
     Ok(crate::postgres::access_context(who, tenant, row, scopes))
 }
 
-/// A plan's SQL with its values bound by their types: ids as SQLite keeps
-/// them (16-byte blobs), JSON as text, booleans as integers.
+/// A plan's SQL with its values bound by their types ([`crate::Param`]).
 fn bound(
     plan: &proton_core::contract::Plan,
 ) -> Result<sqlx::query::Query<'_, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'_>>, crate::ListError>
 {
-    use proton_core::contract::ColumnType;
-    use proton_core::list::Value;
-    use proton_core::schema::Scalar;
-
-    let uuid =
-        |s: &String| uuid::Uuid::parse_str(s).map_err(|_| crate::ListError::NotAnId(s.clone()));
+    use crate::Param;
     let mut query = sqlx::query(&plan.sql);
-    for b in &plan.binds {
-        query = match (b.ty, &b.value) {
-            (
-                ColumnType::Id
-                | ColumnType::Scalar {
-                    scalar: Scalar::Uuid,
-                },
-                None,
-            ) => query.bind(None::<uuid::Uuid>),
-            (
-                ColumnType::Scalar {
-                    scalar: Scalar::Bool,
-                },
-                None,
-            ) => query.bind(None::<bool>),
-            (ColumnType::Scalar { scalar }, None) if scalar.is_numeric() => query.bind(None::<i64>),
-            (_, None) => query.bind(None::<String>),
-            (
-                ColumnType::Id
-                | ColumnType::Scalar {
-                    scalar: Scalar::Uuid,
-                },
-                Some(Value::Text(s)),
-            ) => query.bind(uuid(s)?),
-            (ColumnType::Id, Some(other)) => {
-                return Err(crate::ListError::NotAnId(format!("{other:?}")))
-            }
-            (_, Some(Value::Text(s))) => query.bind(s.clone()),
-            (_, Some(Value::Int(i))) => query.bind(*i),
-            (_, Some(Value::Bool(v))) => query.bind(*v),
+    for p in crate::readable::params(&plan.binds, atom_core::db::DatabaseKind::Sqlite)? {
+        query = match p {
+            Param::Uuid(v) => query.bind(v),
+            Param::Bool(v) => query.bind(v),
+            Param::Int(v) => query.bind(v),
+            Param::Text(v) => query.bind(v),
+            Param::Json(v) => query.bind(v),
         };
     }
     Ok(query)

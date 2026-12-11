@@ -261,12 +261,11 @@ fn entity_order_by(order: EntityOrderField, dir: SortDir) -> &'static str {
 pub(super) async fn list_entities(
     pool: &sqlx::SqlitePool,
     params: ListEntities,
-    within: Option<&[Uuid]>,
+    within: Option<&atom_app::Readable>,
 ) -> Result<EntityList, AppError> {
-    let within = within.map(|ids| {
-        serde_json::to_string(&ids.iter().map(Uuid::to_string).collect::<Vec<_>>())
-            .expect("ids serialize")
-    });
+    // What the caller may read, after the query's own values.
+    let readable = |before| within.map_or("1".to_string(), |r| r.filter("e.id", before));
+    let (items_within, total_within) = (readable(10), readable(8));
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
     let kind = params.kind;
@@ -310,7 +309,7 @@ pub(super) async fn list_entities(
              AND ({deleted_predicate})
              AND ({external_id_predicate})
              AND ($10 IS NULL OR atom_text(e.id) LIKE $10)
-             AND ($11 IS NULL OR atom_text(e.id) IN (SELECT value FROM json_each($11)))
+             AND ({items_within})
            ORDER BY {order_by}
            LIMIT $5 OFFSET $6"#,
     );
@@ -324,8 +323,8 @@ pub(super) async fn list_entities(
         .bind(deleted)
         .bind(attributes_contains.as_ref().map(Value::to_string))
         .bind(external_id.clone())
-        .bind(id.clone())
-        .bind(within.clone())
+        .bind(id.clone());
+    let items = bind_readable!(items, within)
         .fetch_all(pool)
         .await
         .map_err(db_err)?;
@@ -341,9 +340,9 @@ pub(super) async fn list_entities(
              AND ({deleted_count_predicate})
              AND ({external_id_count_predicate})
              AND ($8 IS NULL OR atom_text(e.id) LIKE $8)
-             AND ($9 IS NULL OR atom_text(e.id) IN (SELECT value FROM json_each($9)))"#,
+             AND ({total_within})"#,
     );
-    let total: i64 = sqlx::query_scalar(&total_sql)
+    let total = sqlx::query_scalar::<_, i64>(&total_sql)
         .bind(kind)
         .bind(tenant_id)
         .bind(status)
@@ -351,8 +350,8 @@ pub(super) async fn list_entities(
         .bind(deleted)
         .bind(attributes_contains.map(|v| v.to_string()))
         .bind(external_id)
-        .bind(id)
-        .bind(within)
+        .bind(id);
+    let total: i64 = bind_readable!(total, within)
         .fetch_one(pool)
         .await
         .map_err(db_err)?;

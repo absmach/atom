@@ -1,4 +1,23 @@
 //! Domain storage operations borrowing the caller transaction.
+
+/// `$query` with the values of what the caller may read (`$within`, an
+/// `Option<&atom_app::Readable>`) bound after its own.
+macro_rules! bind_readable {
+    ($query:expr, $within:expr) => {{
+        let mut query = $query;
+        for p in $within.map(atom_app::Readable::params).unwrap_or_default() {
+            query = match p.clone() {
+                atom_app::Param::Uuid(v) => query.bind(v),
+                atom_app::Param::Bool(v) => query.bind(v),
+                atom_app::Param::Int(v) => query.bind(v),
+                atom_app::Param::Text(v) => query.bind(v),
+                atom_app::Param::Json(v) => query.bind(v),
+            };
+        }
+        query
+    }};
+}
+
 mod postgres;
 mod sqlite;
 use super::*;
@@ -151,11 +170,12 @@ pub(super) async fn insert_entity(
     }
 }
 
-/// The entities matching `params`; with `within`, only those of these ids.
+/// The entities matching `params`; with `within`, only those the caller may
+/// read, filtered, ordered, paged and counted in the same query.
 pub(super) async fn list_entities(
     pool: &Database,
     params: ListEntities,
-    within: Option<&[Uuid]>,
+    within: Option<&atom_app::Readable>,
 ) -> Result<EntityList, AppError> {
     match pool {
         Database::Postgres(pool) => postgres::list_entities(pool, params, within).await,

@@ -327,64 +327,19 @@ pub(crate) fn access_context(
     }
 }
 
-/// A plan's SQL with its values bound by their types: a NULL as its column's
-/// type, so an `INSERT ... SELECT` takes it.
+/// A plan's SQL with its values bound by their types ([`crate::Param`]).
 fn bound(
     plan: &proton_core::contract::Plan,
 ) -> Result<sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>, crate::ListError> {
-    use proton_core::contract::ColumnType;
-    use proton_core::list::Value;
-    use proton_core::schema::Scalar;
-
-    let uuid =
-        |s: &String| uuid::Uuid::parse_str(s).map_err(|_| crate::ListError::NotAnId(s.clone()));
+    use crate::Param;
     let mut query = sqlx::query(&plan.sql);
-    for b in &plan.binds {
-        query = match (b.ty, &b.value) {
-            (
-                ColumnType::Id
-                | ColumnType::Scalar {
-                    scalar: Scalar::Uuid,
-                },
-                None,
-            ) => query.bind(None::<uuid::Uuid>),
-            (
-                ColumnType::Scalar {
-                    scalar: Scalar::Bool,
-                },
-                None,
-            ) => query.bind(None::<bool>),
-            (
-                ColumnType::Scalar {
-                    scalar: Scalar::Json,
-                },
-                None,
-            ) => query.bind(None::<serde_json::Value>),
-            (ColumnType::Scalar { scalar }, None) if scalar.is_numeric() => query.bind(None::<i64>),
-            (_, None) => query.bind(None::<String>),
-            (
-                ColumnType::Id
-                | ColumnType::Scalar {
-                    scalar: Scalar::Uuid,
-                },
-                Some(Value::Text(s)),
-            ) => query.bind(uuid(s)?),
-            (ColumnType::Id, Some(other)) => {
-                return Err(crate::ListError::NotAnId(format!("{other:?}")))
-            }
-            (
-                ColumnType::Scalar {
-                    scalar: Scalar::Json,
-                },
-                Some(Value::Text(s)),
-            ) => {
-                let v: serde_json::Value = serde_json::from_str(s)
-                    .map_err(|e| crate::ListError::Plan(format!("not JSON: {e}")))?;
-                query.bind(v)
-            }
-            (_, Some(Value::Text(s))) => query.bind(s.clone()),
-            (_, Some(Value::Int(i))) => query.bind(*i),
-            (_, Some(Value::Bool(v))) => query.bind(*v),
+    for p in crate::readable::params(&plan.binds, atom_core::db::DatabaseKind::Postgres)? {
+        query = match p {
+            Param::Uuid(v) => query.bind(v),
+            Param::Bool(v) => query.bind(v),
+            Param::Int(v) => query.bind(v),
+            Param::Text(v) => query.bind(v),
+            Param::Json(v) => query.bind(v),
         };
     }
     Ok(query)

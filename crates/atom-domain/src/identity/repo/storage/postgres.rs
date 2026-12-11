@@ -266,8 +266,11 @@ fn entity_order_by(order: EntityOrderField, dir: SortDir) -> &'static str {
 pub(super) async fn list_entities(
     pool: &sqlx::PgPool,
     params: ListEntities,
-    within: Option<&[Uuid]>,
+    within: Option<&atom_app::Readable>,
 ) -> Result<EntityList, AppError> {
+    // What the caller may read, after the query's own values.
+    let readable = |before| within.map_or("TRUE".to_string(), |r| r.filter("e.id", before));
+    let (items_within, total_within) = (readable(10), readable(8));
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
     let kind = params.kind;
@@ -294,7 +297,7 @@ pub(super) async fn list_entities(
                   OR ($7::text = 'deleted' AND e.deleted_at IS NOT NULL))
              AND ($9::text IS NULL OR e.external_id = $9)
              AND ($10::text IS NULL OR e.id::text ILIKE $10)
-             AND ($11::uuid[] IS NULL OR e.id = ANY($11))
+             AND ({items_within})
            ORDER BY {order_by}
            LIMIT $5 OFFSET $6"#,
     );
@@ -308,13 +311,13 @@ pub(super) async fn list_entities(
         .bind(deleted)
         .bind(attributes_contains.clone())
         .bind(external_id.clone())
-        .bind(id.clone())
-        .bind(within)
+        .bind(id.clone());
+    let items = bind_readable!(items, within)
         .fetch_all(pool)
         .await
         .map_err(db_err)?;
 
-    let total: i64 = sqlx::query_scalar(
+    let total_sql = format!(
         r#"SELECT COUNT(*)
            FROM entities e
            WHERE ($1::text IS NULL OR e.kind = $1)
@@ -327,20 +330,21 @@ pub(super) async fn list_entities(
                   OR ($5::text = 'deleted' AND e.deleted_at IS NOT NULL))
              AND ($7::text IS NULL OR e.external_id = $7)
              AND ($8::text IS NULL OR e.id::text ILIKE $8)
-             AND ($9::uuid[] IS NULL OR e.id = ANY($9))"#,
-    )
-    .bind(kind)
-    .bind(tenant_id)
-    .bind(status)
-    .bind(q)
-    .bind(deleted)
-    .bind(attributes_contains)
-    .bind(external_id)
-    .bind(id)
-    .bind(within)
-    .fetch_one(pool)
-    .await
-    .map_err(db_err)?;
+             AND ({total_within})"#,
+    );
+    let total = sqlx::query_scalar::<_, i64>(&total_sql)
+        .bind(kind)
+        .bind(tenant_id)
+        .bind(status)
+        .bind(q)
+        .bind(deleted)
+        .bind(attributes_contains)
+        .bind(external_id)
+        .bind(id);
+    let total: i64 = bind_readable!(total, within)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err)?;
 
     Ok(EntityList { items, total })
 }
