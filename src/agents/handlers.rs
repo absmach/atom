@@ -8,7 +8,7 @@ use crate::{
 };
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{header, HeaderValue},
+    http::{header, HeaderMap, HeaderValue},
     middleware::{self, Next},
     response::Response,
     routing::{get, post, put},
@@ -68,8 +68,8 @@ async fn owner(s: &AppState, a: &AuthContext, w: Workspace) -> Result<Scope, App
 
 // No system credential, interactive token or general-purpose service grant
 // may double as a runner. Only this configured credential can lease work.
-async fn service(s: &AppState, a: &AuthContext) -> Result<Uuid, AppError> {
-    a.require_builder_bearer()?;
+async fn service(s: &AppState, headers: &HeaderMap) -> Result<Uuid, AppError> {
+    let a = crate::auth::authenticate_runner(s, headers).await?;
     let id = a.credential_id.ok_or(AppError::Forbidden)?;
     if Some(id) != s.config.agents.credential_id || a.session_id.is_some() || a.tenant_id.is_some()
     {
@@ -172,28 +172,28 @@ struct Empty {}
 
 async fn claim(
     State(s): State<AppState>,
-    a: AuthContext,
+    headers: HeaderMap,
     Json(_): Json<Empty>,
 ) -> Result<Json<Value>, AppError> {
-    let id = service(&s, &a).await?;
+    let id = service(&s, &headers).await?;
     let work: Option<Work> = workflow::claim(&s, id).await?;
     Ok(Json(json!({"work":work})))
 }
 async fn submit(
     State(s): State<AppState>,
-    a: AuthContext,
+    headers: HeaderMap,
     Json(input): Json<Submit>,
 ) -> Result<Json<Value>, AppError> {
-    let id = service(&s, &a).await?;
+    let id = service(&s, &headers).await?;
     workflow::submit(&s, id, input).await?;
     Ok(Json(json!({"ok":true})))
 }
 async fn fail(
     State(s): State<AppState>,
-    a: AuthContext,
+    headers: HeaderMap,
     Json(input): Json<Fail>,
 ) -> Result<Json<Value>, AppError> {
-    let id = service(&s, &a).await?;
+    let id = service(&s, &headers).await?;
     workflow::fail(&s, id, input).await?;
     Ok(Json(json!({"ok":true})))
 }

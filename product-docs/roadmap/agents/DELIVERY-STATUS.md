@@ -15,11 +15,11 @@
 | D1 | Real provider adapter, bounded output, price and rate limits | agent/src/provider.ts, agent/tests/worker.test.mjs | Local simulated provider passed, no paid calls | Live model S1 |
 | D2 | Strict portable runner and Worker bundle | pnpm --dir agent typecheck, lint, test, run dry-run | All passed, 14 tests including 13 workerd, 44.91 KiB / 11.61 KiB gzip | Hosted S1 |
 | E1 | Two tenants, restart at approval, correction, daily unattended run and deletion | cargo build --locked --bin atom and python3 scripts/agents-e2e.py | Passed with real Rust process, disposable SQLite, Node fixture, scheduled workerd through loopback forwarding and SMTP sink | None locally |
-| E2 | Rust formatting, Clippy, unit, DB boundary, vendored proto and v1 contracts | cargo fmt --check, cargo clippy --locked -- -D warnings, scripts/check-*.sh and scripts/test-v1-contracts.py | Formatting, boundary, proto and contracts passed including 12 contract tests, 470 non-DB unit tests and 25 API tests | Clippy and unit matrix |
-| E3 | Fresh DB per binary, upgrades, feature off, collections, AppSpec | .github/workflows/rust.yml and tests/agents_upgrade.rs | In progress | PostgreSQL and SQLite |
-| E4 | UI, SDK, docs, OpenAPI and links | frontend.yml, sdk-ts.yml, Redocly and Mermaid parse | SDK 44 tests, builds, docs Worker typecheck, 68 static pages, 11 diagrams, 17 local guide destinations and 9 relative links passed. 138 UI tests and production build passed. Three existing OAuth redirect warnings | Passed |
+| E2 | Rust formatting, Clippy, unit, DB boundary, vendored proto and v1 contracts | cargo fmt --check, cargo clippy --locked -- -D warnings, scripts/check-*.sh and scripts/test-v1-contracts.py | Formatting, boundary, proto and contracts passed including 12 contract tests, 470 non-DB unit tests and 25 API tests | Clippy passed before review, rerun in progress |
+| E3 | Fresh DB per binary, upgrades, feature off, collections, AppSpec | .github/workflows/rust.yml and tests/agents_upgrade.rs | Targeted upgrade, agents, collection and AppSpec passed on PG18.7 and SQLite before review, as did SoftHSM recovery and PKI smoke | Post-review full matrix |
+| E4 | UI, SDK, docs, OpenAPI and links | frontend.yml, sdk-ts.yml, Redocly and Mermaid parse | SDK 44 tests, builds, docs Worker typecheck, 68 static pages, 11 diagrams, 17 local guide destinations and 10 relative links passed. 138 UI tests and production build passed. Three existing OAuth redirect warnings | Passed |
 | E5 | Concurrent bounded load and recovery | scripts/agents-e2e.py | See local measurements below | Hosted capacity |
-| E6 | Regression coverage and independent review | .github/workflows/agents.yml and frontend.yml target feat/universal-backend | Workflows configured | Independent diff review, hosted CI |
+| E6 | Regression coverage and independent review | .github/workflows/agents.yml and frontend.yml target feat/universal-backend | First review found runner isolation, delayed disclosure and cleanup gaps. Corrections applied | Focused re-review, hosted CI |
 | S1 | Staging Worker, approved live model, sink, restart, source removal and rollback | [Staging procedure](../../../docs/content/docs/agents/operations.mdx#staging-smoke-test) | Unverified | No authorized deployment, secrets or sink |
 | P1 | Production canary, capacity and rollback decision | [Operations](../../../docs/content/docs/agents/operations.mdx) | No deployment | S1 and documented operating limits |
 
@@ -29,4 +29,4 @@ Linux x86-64 development host, concurrent compilation, unoptimized Rust, one per
 
 ## Resume
 
-Native work and checks recorded in tree `c25565f46c16c4e93ca93361e1b9c106e4817f91`. Runner added in tree `8eec3656433a4e48639d98c844e20a3654409ac4`. Complete the database and lint gates, independent review and branch checks before staging. Preserve the verified trees and working changes. Never replay an interrupted send.
+Native work and checks recorded in tree `c25565f46c16c4e93ca93361e1b9c106e4817f91`. Runner added in tree `8eec3656433a4e48639d98c844e20a3654409ac4`. First integrated tree `e93f7601add37558ac271070935d49ffca098272`. Complete the database and lint gates, independent review and branch checks before staging. Preserve the verified trees and working changes. Never replay an interrupted send.

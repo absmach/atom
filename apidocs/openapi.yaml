@@ -335,7 +335,7 @@ paths:
       tags: [Agents]
       operationId: claimDigest
       summary: Claim one due digest and authorized context
-      description: Requires the configured service access token with no other grants.
+      description: Requires a dedicated unscoped access token of a global service with no grants. The configured credential ID is reserved for runner routes.
       security:
         - bearerAuth: []
       requestBody:
@@ -378,7 +378,7 @@ paths:
       tags: [Agents]
       operationId: submitDigest
       summary: Submit a fenced report for validation
-      description: Requires the configured service access token with no other grants.
+      description: Requires a dedicated unscoped access token of a global service with no grants. The configured credential ID is reserved for runner routes.
       security:
         - bearerAuth: []
       requestBody:
@@ -421,7 +421,7 @@ paths:
       tags: [Agents]
       operationId: failDigest
       summary: Record a bounded failure for the current lease
-      description: Requires the configured service access token with no other grants.
+      description: Requires a dedicated unscoped access token of a global service with no grants. The configured credential ID is reserved for runner routes.
       security:
         - bearerAuth: []
       requestBody:

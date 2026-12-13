@@ -631,3 +631,107 @@ async fn durable_claims_consent_and_smtp_recovery() {
     assert_eq!(data["approved_by"], fixture.scope.owner_id.to_string());
     assert!(data["approved_at"].as_i64().is_some());
 }
+
+/// Block the actual checkpoint update after context retrieval. The file
+/// changes during this wait, so the lease holder must receive no text.
+#[tokio::test]
+#[ignore = "transaction interleaving requires a fresh PostgreSQL database"]
+async fn claim_revalidates_after_waiting_for_the_checkpoint() {
+    if std::env::var("ATOM_TEST_BACKEND").as_deref() == Ok("sqlite") {
+        // SQLite serializes writes instead of allowing this interleaving.
+        return;
+    }
+    let fixture = Fixture::new().await;
+    let atom::db::Database::Postgres(pool) = &fixture.state.db else {
+        return;
+    };
+    let definition = workflow::save(&fixture.state, &fixture.scope, None, fixture.input.clone())
+        .await
+        .unwrap();
+    let run = workflow::start(&fixture.state, &fixture.scope, definition.id, "wait")
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION stall_digest_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_advisory_xact_lock(791234); RETURN NEW; END $$;
+         CREATE TRIGGER stall_digest_checkpoint BEFORE UPDATE ON agent_runs
+         FOR EACH ROW WHEN (OLD.status='running' AND NEW.status='running')
+         EXECUTE FUNCTION stall_digest_checkpoint()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut barrier = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(791234)")
+        .execute(&mut *barrier)
+        .await
+        .unwrap();
+    let change = async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory'
+                 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+                 AND objid=791234 AND NOT granted)",
+            )
+            .fetch_one(&mut *barrier)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        sqlx::query("UPDATE resources SET revision=revision+1 WHERE id=$1")
+            .bind(fixture.input.source_ids[0])
+            .execute(&mut *barrier)
+            .await
+            .unwrap();
+        barrier.commit().await.unwrap();
+    };
+    let (result, ()) = timeout(Duration::from_secs(20), async {
+        tokio::join!(workflow::claim(&fixture.state, fixture.credential), change)
+    })
+    .await
+    .unwrap();
+    sqlx::raw_sql("DROP TRIGGER stall_digest_checkpoint ON agent_runs; DROP FUNCTION stall_digest_checkpoint()")
+        .execute(pool).await.unwrap();
+    assert!(result.unwrap().is_none());
+    assert_eq!(fixture.run(&definition, run.id).await.status, "cancelled");
+
+    // On history, delay the action read after loading the run data. A
+    // revision change must redact the answer as well as the email preview.
+    let (draft, _) = fixture.draft(&definition).await;
+    let mut barrier = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE agent_actions IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *barrier)
+        .await
+        .unwrap();
+    let change = async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='relation'
+                 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+                 AND relation='agent_actions'::regclass AND NOT granted)",
+            )
+            .fetch_one(&mut *barrier)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        sqlx::query("UPDATE resources SET revision=revision+1 WHERE id=$1")
+            .bind(fixture.input.source_ids[0])
+            .execute(&mut *barrier)
+            .await
+            .unwrap();
+        barrier.commit().await.unwrap();
+    };
+    let (hidden, ()) = timeout(Duration::from_secs(20), async {
+        tokio::join!(fixture.run(&definition, draft), change)
+    })
+    .await
+    .unwrap();
+    assert!(hidden.answer.is_none() && hidden.preview.is_none() && hidden.citations.is_empty());
+}

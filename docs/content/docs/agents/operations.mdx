@@ -17,7 +17,7 @@ Follow [file storage](/operations/file-storage) and [deployment](/operations/sta
 
 ## Configuration
 
-Generate a dedicated global service entity with no policy grants. Give it a separate Atom access token. A bootstrap credential may be generated with the following command in a private operator shell. Save its output file as a secret, keep it out of version control and merge the entity into your existing bootstrap configuration. Do not overwrite a deployment bootstrap.
+Generate a dedicated global service entity with no policy grants. Give it a dedicated unscoped Atom access token. A normal scoped token cannot authorize runner operations. Every origin must reserve the same credential ID, including while agents are disabled. This prevents the key being used for ordinary GraphQL, gRPC, MCP or file access. A bootstrap credential may be generated with the following command in a private operator shell. Save its output file as a secret, keep it out of version control and merge the entity into your existing bootstrap configuration. Do not overwrite a deployment bootstrap.
 
 ```bash
 umask 077
@@ -33,7 +33,7 @@ print("ATOM_AGENT_CREDENTIAL_ID=" + str(cid))
 PY
 ```
 
-Set `ATOM_BOOTSTRAP_FILE` on the native process to the complete protected file. Inject only the generated access token into the runner as `ATOM_AGENT_RUNNER_TOKEN`. Rotate by configuring a new ID and secret, draining leases and retiring the old bootstrap token. A global administrator credential will be rejected.
+Set `ATOM_BOOTSTRAP_FILE` on the native process to the complete protected file. Inject only the generated access token into the runner as `ATOM_AGENT_RUNNER_TOKEN`. For rotation stop polling, drain leases and retire the old credential on all nodes before removing its reservation. Configure the new ID everywhere before distributing the replacement token. Do not point the runner at an origin that lacks the reservation. A global administrator credential will be rejected.
 
 | Setting | Location and default |
 | --- | --- |
@@ -75,9 +75,9 @@ auth="Authorization: Bearer $SESSION"
 base="$ORIGIN/v1/agents"
 source=$(printf '%s' 'The grant form is due 15 January.' | curl -fsS -H "$auth" -H 'Content-Type: text/plain' --data-binary @- "$ORIGIN/files?name=canary.txt&tenant_id=$TENANT" | jq -er .id)
 body=$(jq -n --arg id "$source" '{purpose:"Which form is due in January?",source_ids:[$id],timezone:"UTC",preference:"Dates first",daily_at:null}')
-agent=$(curl -fsS -H "$auth" --json "$body" "$base/definitions?tenant_id=$TENANT" | jq -er 'select(.model=="gpt-4o-mini")|.id')
+agent=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' --data-binary "$body" "$base/definitions?tenant_id=$TENANT" | jq -er 'select(.model=="gpt-4o-mini")|.id')
 runs="$base/definitions/$agent/runs?tenant_id=$TENANT"
-run=$(curl -fsS -H "$auth" --json '{}' "$runs" | jq -er .id)
+run=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' --data-binary '{}' "$runs" | jq -er .id)
 inspect() { curl -fsS -H "$auth" "$runs" | jq -e --arg id "$run" '.[]|select(.id==$id)'; }
 inspect
 ```
@@ -88,8 +88,8 @@ Wait for the deployed Worker to claim and submit. Verify its request ID in restr
 digest=$(inspect | jq -er 'select(.status=="awaiting_approval") | .preview.digest')
 decision=$(jq -n --arg digest "$digest" '{digest:$digest}')
 approve="$base/runs/$run/approve?tenant_id=$TENANT"
-curl -fsS -H "$auth" --json "$decision" "$approve"
-test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" --json "$decision" "$approve")" = 409
+curl -fsS -H "$auth" -H 'Content-Type: application/json' --data-binary "$decision" "$approve"
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" -H 'Content-Type: application/json' --data-binary "$decision" "$approve")" = 409
 inspect
 ```
 
@@ -98,7 +98,7 @@ Verify one provider acceptance and one matching sink message. Remove only the sy
 ```bash
 curl -fsS -X DELETE -H "$auth" "$ORIGIN/files/$source"
 inspect | jq -e '.answer == null and .preview == null'
-test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" --json '{}' "$runs")" = 403
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" -H 'Content-Type: application/json' --data-binary '{}' "$runs")" = 403
 ```
 
 Stop Worker triggers, disable dispatch and agents, restart the canary, and check both rollback assertions.

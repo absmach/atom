@@ -112,6 +112,9 @@ pub async fn save(
     input: Input,
 ) -> Result<Definition, AppError> {
     enabled(state)?;
+    if input.purpose.contains('\0') || input.preference.contains('\0') {
+        return Err(AppError::bad_request("digest text must not contain NUL"));
+    }
     if input.purpose.trim().is_empty()
         || input.purpose.len() > 512
         || input.preference.len() > 256
@@ -239,46 +242,75 @@ pub async fn start(
 
 pub async fn history(state: &AppState, scope: &Scope, id: Uuid) -> Result<Vec<Run>, AppError> {
     enabled(state)?;
-    let rows = {
+    // Collect a private batch first. No policy decision survives the waits
+    // for the report rows, previews or potentially slow invalidations.
+    let (definition, mut batch) = {
         let mut conn = connection(state).await?;
         require_owner(&mut conn, scope).await?;
         let definition = owned_definition(&mut conn, scope, id).await?;
-        repo::runs(&mut conn, &definition).await?
+        let rows = repo::runs(&mut conn, &definition).await?;
+        let mut batch = Vec::with_capacity(rows.len());
+        for row in rows {
+            let data: RunData = decode(&row.data)?;
+            let preview = if data.answer.is_some() && definition.permits(&row) {
+                repo::action(&mut conn, row.id)
+                    .await?
+                    .map(|action| decode::<ActionData>(&action.data))
+                    .transpose()?
+                    .and_then(|action| action.preview)
+            } else {
+                None
+            };
+            batch.push((row, data, preview));
+        }
+        (definition, batch)
     };
-    let mut history = Vec::with_capacity(rows.len());
-    for mut row in rows {
-        let mut data: RunData = decode(&row.data)?;
-        let mut preview = None;
-        if data.answer.is_some() {
-            match recheck(state, &row, &data).await {
-                Ok(()) => {
-                    let mut conn = connection(state).await?;
-                    require_owner(&mut conn, scope).await?;
-                    if live_definition(&mut conn, &row).await?.is_some() {
-                        row = owned_run(&mut conn, scope, row.id).await?;
-                        data = decode(&row.data)?;
-                        preview = repo::action(&mut conn, row.id)
-                            .await?
-                            .map(|action| decode::<ActionData>(&action.data))
-                            .transpose()?
-                            .and_then(|action| action.preview);
-                    } else {
-                        data.redact();
-                    }
-                }
-                Err(error) if is_revocation(&error) => {
-                    invalidate(state, &row).await?;
-                    row = owned_run(&mut connection(state).await?, scope, row.id).await?;
-                    data = decode(&row.data)?;
-                }
-                Err(error) => return Err(error),
+    let settings: Settings = decode(&definition.data)?;
+    // Every version has one immutable selection. Exact ranges were checked
+    // at submission. Validate the complete selection, including uncited
+    // files, against its live revisions and hashes once for the whole batch.
+    if batch.iter().any(|(_, data, _)| data.answer.is_some()) {
+        let stamps = match knowledge::source_stamps(state, scope, &settings.source_ids).await {
+            Ok(current) => current,
+            Err(error) if is_revocation(&error) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        let mut changed = false;
+        for (row, data, preview) in &mut batch {
+            if data.answer.is_some()
+                && (!definition.permits(row)
+                    || stamps.is_empty()
+                    || data.source_ids != settings.source_ids
+                    || data.source_stamps != stamps)
+            {
+                invalidate(state, row).await?;
+                data.redact();
+                *preview = None;
+                changed = true;
             }
         }
-        history.push(row.view(data, preview));
+        // Invalidation may wait on a tenant lock while a different source
+        // changes. Never return an earlier authorization after that wait.
+        if changed && batch.iter().any(|(_, data, _)| data.answer.is_some()) {
+            let current = knowledge::source_stamps(state, scope, &settings.source_ids).await?;
+            if current != stamps {
+                return Err(delegation_changed());
+            }
+        }
     }
     let mut conn = connection(state).await?;
     require_owner(&mut conn, scope).await?;
-    Ok(history)
+    let live = owned_definition(&mut conn, scope, id).await?;
+    Ok(batch
+        .into_iter()
+        .map(|(row, mut data, mut preview)| {
+            if !live.permits(&row) {
+                data.redact();
+                preview = None;
+            }
+            row.view(data, preview)
+        })
+        .collect())
 }
 
 async fn live_definition(
@@ -475,6 +507,12 @@ async fn context_for_claim(
     current.data = encode(&data)?;
     repo::update_run(&mut tx, &current).await?;
     tx.commit().await.map_err(db_err)?;
+
+    // Waiting for the tenant lock can outlive a grant or source revision.
+    // Revalidate after releasing it, then fence cancellation and lease expiry
+    // again immediately before disclosing any text.
+    recheck(state, &current, &data).await?;
+    load_lease(state, credential_id, row.id, row.fence).await?;
     Ok(chunks)
 }
 

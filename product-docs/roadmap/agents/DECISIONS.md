@@ -21,3 +21,9 @@ Read with [strategy](AGENT-BACKEND-STRATEGY.md) §§2–5, 8, 10–18. These cho
 - Use ephemeral vectors over 16 English concept groups when enabled. This limits vocabulary and avoids a second provider or a stored embedding index. Revisit with a multilingual relevance benchmark. Private text and Markdown only.
 - Keep the job and consent ledger internal. It commits atomically without extending the frozen v1 event catalog or relying on best-effort audit. Hard purge strips previews, keeps identifying IDs, digest and decision times, and fences possible sends as unknown. Revisit receipt retention before onboarding customers.
 - Pin Mermaid's transitive DOMPurify to 3.5.0 because the existing docs high-severity audit failed on 3.4.12. Remove the override when the parent resolves a passing version.
+
+## Review corrections
+
+- Reserve the dedicated credential ID across all ordinary authentication paths even with the feature disabled. A grant-free service otherwise retains self-service operations. Use the canonical token verifier against a live row only on runner routes and reject any scoped ceiling. Revoke old tokens before changing the reservation. Revisit multi-origin trust with partitioned service identities.
+- After a claim checkpoint, recheck the live lease and all sources. For history, collect rows before validating the full selection once per batch. An earlier permission decision must not survive a lock wait. The operator still trusts a runner that already received permitted text. Recheck access at the next boundary.
+- Reject embedded NUL in user settings before PostgreSQL JSON conversion. Use fair scheduling so a persistently busy dispatch tick cannot indefinitely preempt cleanup.

@@ -34,8 +34,8 @@ Use an interactive session token. A global session must select a tenant using th
 base="$ORIGIN/v1/agents"
 auth="Authorization: Bearer $SESSION"
 payload=$(jq -n --arg id "$FILE" '{purpose:"List deadlines",source_ids:[$id],preference:"Soonest first",timezone:"UTC",daily_at:null}')
-agent=$(curl -fsS -H "$auth" --json "$payload" "$base/definitions?tenant_id=$TENANT" | jq -er .id)
-curl -fsS -H "$auth" --json '{}' "$base/definitions/$agent/runs?tenant_id=$TENANT"
+agent=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' --data-binary "$payload" "$base/definitions?tenant_id=$TENANT" | jq -er .id)
+curl -fsS -H "$auth" -H 'Content-Type: application/json' --data-binary '{}' "$base/definitions/$agent/runs?tenant_id=$TENANT"
 curl -fsS -H "$auth" "$base/definitions/$agent/runs?tenant_id=$TENANT"
 ```
 

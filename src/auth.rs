@@ -680,9 +680,39 @@ async fn finish_api_key_auth(
     })
 }
 
+/// The configured runner credential is reserved for the three agent operations.
+/// Always authenticate its live row, independently of the general token cache.
+pub(crate) async fn authenticate_runner(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AuthContext, AppError> {
+    let Some((token, AuthTokenSource::Authorization)) = token_from_headers(headers)? else {
+        return Err(AppError::unauthorized(
+            "runner requires bearer authentication",
+        ));
+    };
+    let (id, secret) = parse_api_key(token).ok_or(AppError::Forbidden)?;
+    if !state.config.agents.enabled || state.config.agents.credential_id != Some(id) {
+        return Err(AppError::Forbidden);
+    }
+    let row = load_credential_row(state.pool(), id).await?;
+    let mut auth = finish_api_key_auth(state, id, &secret, &row).await?;
+    if auth.scoped || auth.ceiling.is_some() {
+        return Err(AppError::Forbidden);
+    }
+    auth.token_source = Some(AuthTokenSource::Authorization);
+    Ok(auth)
+}
+
 async fn auth_from_api_key(state: &AppState, key: &str) -> Result<AuthContext, AppError> {
     let (cred_id, secret_bytes) =
         parse_api_key(key).ok_or_else(|| AppError::unauthorized("malformed api key"))?;
+
+    // A runner must never acquire ordinary self-service, GraphQL, MCP or
+    // gRPC authority, even when dispatch or scheduling is stopped.
+    if state.config.agents.credential_id == Some(cred_id) {
+        return Err(AppError::Forbidden);
+    }
 
     let Some(cache) = &state.cache else {
         let row = load_credential_row(state.pool(), cred_id).await?;

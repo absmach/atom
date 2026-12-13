@@ -44,7 +44,13 @@ impl AgentConfig {
         smtp: Option<&SmtpConfig>,
     ) -> anyhow::Result<Self> {
         if !env_bool_default("ATOM_AGENTS_ENABLED", false)? {
-            return Ok(Self::default());
+            // Keep the dedicated key out of general-purpose APIs during rollback.
+            return Ok(Self {
+                credential_id: std::env::var("ATOM_AGENT_CREDENTIAL_ID")
+                    .ok()
+                    .and_then(|id| id.parse().ok()),
+                ..Self::default()
+            });
         }
         ensure!(
             storage.enabled()
@@ -105,17 +111,29 @@ pub(crate) fn spawn(
     state: AppState,
     stop: CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    state.config.agents.enabled.then(||tokio::spawn(async move {
-        let mut wake=tokio::time::interval(Duration::from_secs(2));
+    if !state.config.agents.enabled {
+        return None;
+    }
+    Some(tokio::spawn(async move {
+        let mut wake = tokio::time::interval(Duration::from_secs(2));
         wake.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut clean=tokio::time::interval(Duration::from_secs(60));
+        let mut clean = tokio::time::interval(Duration::from_secs(60));
         clean.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
+        // Fair polling prevents a slow SMTP or maintenance operation from
+        // continuously winning the next tick. Check shutdown between sweeps.
+        while !stop.is_cancelled() {
             tokio::select! {
-                biased;
-                _=stop.cancelled()=>break,
-                _=wake.tick()=>if workflow::sweep(&state).await.is_err(){tracing::warn!("agent recovery sweep failed");},
-                _=clean.tick()=>if knowledge::cleanup(&state).await.is_err(){tracing::warn!("agent chunk cleanup failed");},
+                _ = stop.cancelled() => break,
+                _ = clean.tick() => {
+                    if knowledge::cleanup(&state).await.is_err() {
+                        tracing::warn!("agent chunk cleanup failed");
+                    }
+                }
+                _ = wake.tick() => {
+                    if workflow::sweep(&state).await.is_err() {
+                        tracing::warn!("agent recovery sweep failed");
+                    }
+                }
             }
         }
     }))
