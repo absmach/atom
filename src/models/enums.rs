@@ -1423,11 +1423,12 @@ callouts:
         );
         assert_eq!(
             artifact_names.len(),
-            190,
+            198,
             "review any deployment API addition"
         );
 
         let sources = [
+            include_str!("../agents/mod.rs"),
             include_str!("../config.rs"),
             include_str!("../callout/config.rs"),
             concat!(

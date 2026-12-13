@@ -382,3 +382,36 @@ pub use backend::{
     record_pki_fleet_snapshot, record_pki_key_provider_operation, record_pki_lifecycle_operation,
     record_rate_limit_rejection, render,
 };
+
+pub fn agent_request(elapsed: Duration, status: u16) {
+    #[cfg(feature = "metrics")]
+    metrics::histogram!("atom_agent_http_seconds").record(elapsed);
+    if matches!(status, 401 | 403) {
+        agent_event("denied", 0, 0, 0);
+    }
+    #[cfg(not(feature = "metrics"))]
+    let _ = elapsed;
+}
+
+pub fn agent_event(event: &'static str, input_tokens: u32, output_tokens: u32, cost_micros: i64) {
+    #[cfg(feature = "metrics")]
+    {
+        metrics::counter!("atom_agent_events_total","event"=>event).increment(1);
+        metrics::counter!("atom_agent_input_tokens_total").increment(input_tokens.into());
+        metrics::counter!("atom_agent_output_tokens_total").increment(output_tokens.into());
+        metrics::counter!("atom_agent_estimated_cost_micros_total")
+            .increment(cost_micros.max(0) as u64);
+    }
+    #[cfg(not(feature = "metrics"))]
+    let _ = (event, input_tokens, output_tokens, cost_micros);
+}
+
+pub fn agent_queue(depth: i64, oldest_age_secs: i64) {
+    #[cfg(feature = "metrics")]
+    {
+        metrics::gauge!("atom_agent_queue_depth").set(depth as f64);
+        metrics::gauge!("atom_agent_queue_age_seconds").set(oldest_age_secs as f64);
+    }
+    #[cfg(not(feature = "metrics"))]
+    let _ = (depth, oldest_age_secs);
+}

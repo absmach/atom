@@ -340,6 +340,10 @@ async fn serve_with_options(
     if opts.run_workers {
         for (name, handle) in [
             (
+                "agents",
+                crate::agents::spawn(state.clone(), jobs_stop.clone()),
+            ),
+            (
                 "audit",
                 audit::spawn_retention_cleanup_with_shutdown(state.clone(), jobs_stop.clone()),
             ),

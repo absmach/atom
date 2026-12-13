@@ -210,7 +210,9 @@ fn render(template_str: &str, vars: &[(&str, &str)]) -> Result<String, AppError>
         .map_err(|e| AppError::Internal(anyhow::anyhow!("render email template: {e}")))
 }
 
-fn build_transport(smtp: &SmtpConfig) -> Result<AsyncSmtpTransport<Tokio1Executor>, AppError> {
+pub(crate) fn build_transport(
+    smtp: &SmtpConfig,
+) -> Result<AsyncSmtpTransport<Tokio1Executor>, AppError> {
     let mut builder = match smtp.tls {
         SmtpTls::None => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&smtp.host),
         SmtpTls::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&smtp.host)

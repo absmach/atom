@@ -204,6 +204,7 @@ fn contract_primary_http_middleware_statuses_are_documented() {
                 || path.starts_with("/auth/")
                 || path.starts_with("/certs/")
                 || path.starts_with("/api/custom/")
+                || path.starts_with("/v1/agents/")
                 || path.starts_with("/files");
             assert_eq!(
                 responses.contains("429"),
@@ -1120,6 +1121,7 @@ fn mounted_operations() -> BTreeMap<String, BTreeSet<String>> {
         include_str!("../src/certs/enrollment/http.rs"),
         include_str!("../src/certs/enrollment/est.rs"),
         include_str!("../src/files/handlers.rs"),
+        include_str!("../src/agents/handlers.rs"),
     ] {
         for (path, methods) in routes_from_source(source) {
             let previous = operations.insert(path.clone(), methods);

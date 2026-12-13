@@ -6,6 +6,14 @@
     "ADMIN_ENTITY_ID",
     "ADMIN_SECRET",
     "ATOM_ACCESS_TOKEN_EXPIRY_SECS",
+    "ATOM_AGENTS_ENABLED",
+    "ATOM_AGENT_CREDENTIAL_ID",
+    "ATOM_AGENT_DISPATCH_ENABLED",
+    "ATOM_AGENT_INPUT_MICROS_PER_MILLION",
+    "ATOM_AGENT_MAX_COST_MICROS",
+    "ATOM_AGENT_MODEL",
+    "ATOM_AGENT_OUTPUT_MICROS_PER_MILLION",
+    "ATOM_AGENT_PGVECTOR",
     "ATOM_ALLOW_PLAINTEXT_SIGNING_KEYS",
     "ATOM_ALLOW_UNVERIFIED_EMAIL_LOGIN",
     "ATOM_AUDIT_CLEANUP_BATCH_SIZE",
@@ -198,6 +206,14 @@
     "ADMIN_ENTITY_ID": "00000000-0000-0000-0000-000000000001",
     "ADMIN_SECRET": null,
     "ATOM_ACCESS_TOKEN_EXPIRY_SECS": 3600,
+    "ATOM_AGENTS_ENABLED": false,
+    "ATOM_AGENT_CREDENTIAL_ID": null,
+    "ATOM_AGENT_DISPATCH_ENABLED": false,
+    "ATOM_AGENT_INPUT_MICROS_PER_MILLION": null,
+    "ATOM_AGENT_MAX_COST_MICROS": 1536,
+    "ATOM_AGENT_MODEL": "deterministic",
+    "ATOM_AGENT_OUTPUT_MICROS_PER_MILLION": null,
+    "ATOM_AGENT_PGVECTOR": false,
     "ATOM_ALLOW_PLAINTEXT_SIGNING_KEYS": false,
     "ATOM_ALLOW_UNVERIFIED_EMAIL_LOGIN": false,
     "ATOM_AUDIT_CLEANUP_BATCH_SIZE": 5000,
@@ -430,6 +446,7 @@
       "ATOM_PUBLIC_BASE_URL"
     ],
     "acceptedEnums": {
+      "ATOM_AGENT_MODEL": ["deterministic", "gpt-4o-mini"],
       "ATOM_BROKER_CREDENTIAL_KIND": ["password", "shared_key"],
       "ATOM_BROKER_TOPIC_REF": ["alias", "uuid"],
       "ATOM_CACHE_MODE": ["disabled", "prepare", "enabled"],
@@ -451,6 +468,14 @@
     }
   ],
   "activationAndFailFastConditions": [
+    {
+      "variables": ["ATOM_AGENTS_ENABLED", "ATOM_AGENT_CREDENTIAL_ID", "ATOM_AGENT_PGVECTOR", "ATOM_AGENT_DISPATCH_ENABLED"],
+      "rule": "Disabled by default. When enabled, require a nonzero service credential UUID, storage and text/plain or text/markdown on the file allowlist. Vector ranking is optional. Dispatch requires SMTP and TLS outside loopback."
+    },
+    {
+      "variables": ["ATOM_AGENT_MODEL", "ATOM_AGENT_INPUT_MICROS_PER_MILLION", "ATOM_AGENT_OUTPUT_MICROS_PER_MILLION", "ATOM_AGENT_MAX_COST_MICROS"],
+      "rule": "The deterministic adapter uses no budget configuration. For gpt-4o-mini set both tariff values in micro-USD per million tokens. Rates and per-attempt limit are integers in 1..1000000000. The limit must cover 8192 input and 512 output tokens."
+    },
     {
       "variables": ["ATOM_CALLOUTS_ENABLED", "ATOM_CALLOUTS_FILE"],
       "rule": "Callouts are disabled when ENABLED is explicitly false or FILE is unset/blank; otherwise the file is loaded."
@@ -531,7 +556,7 @@
   },
   "implementationParity": {
     "automated": [
-      "The exact 190-name static environment set is extracted from production Rust source.",
+      "The exact 198-name static environment set is extracted from production Rust source.",
       "Every static name has exactly one effectiveDefaults entry.",
       "Representative typed defaults from every public configuration family are compared with the artifact, including database, HTTP, cache, audit, purge, rate-limit, events, body, GraphQL, enrollment, lifecycle, signing-key, CA-key, logging, metrics, and broker configuration.",
       "Focused source assertions pin derived defaults, deprecated alias precedence, paired-variable fail-fast rules, dynamic callout override spelling, and the password-strength default."

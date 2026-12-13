@@ -200,7 +200,11 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
     }
     // Files are application traffic, like custom endpoints, and share their
     // bucket.
-    if path.starts_with("/api/custom/") || path == "/files" || path.starts_with("/files/") {
+    if path.starts_with("/api/custom/")
+        || path.starts_with("/v1/agents/")
+        || path == "/files"
+        || path.starts_with("/files/")
+    {
         return Some(RateLimitCategory::CustomEndpoints);
     }
     if path.starts_with("/pki/") || path.starts_with("/.well-known/est/") {

@@ -178,6 +178,12 @@ pub fn create_router(state: AppState) -> Router {
         app
     };
 
+    let app = if state.config.agents.enabled {
+        app.merge(crate::agents::router())
+    } else {
+        app
+    };
+
     let app = if state.config.metrics.enabled && crate::metrics::enabled() {
         app.route("/metrics", get(metrics_handler))
     } else {

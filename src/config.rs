@@ -38,6 +38,7 @@ pub struct Config {
     /// File storage (`src/storage/`, `src/files/`). Off unless
     /// `ATOM_STORAGE_BACKEND` names a backend.
     pub storage: StorageConfig,
+    pub agents: crate::agents::AgentConfig,
     pub rate_limits: RateLimitConfig,
     pub events: EventsConfig,
     pub body_limits: BodyLimitConfig,
@@ -1106,6 +1107,9 @@ impl Config {
         let jwt_expiry_secs = env_positive_lifetime_secs("JWT_EXPIRY_SECS", 3_600)?;
         let refresh_tokens =
             refresh_tokens_from_env(jwt_expiry_secs, signing_keys.key_encryption_key.is_some())?;
+        let storage = storage_from_env()?;
+        let smtp = smtp_from_env();
+        let agents = crate::agents::AgentConfig::from_env(&storage, smtp.as_ref())?;
         Ok(Config {
             database_url: std::env::var("DATABASE_URL").context("DATABASE_URL must be set")?,
             db_pool: db_pool_from_env()?,
@@ -1127,7 +1131,8 @@ impl Config {
             },
             audit_retention: audit_retention_from_env()?,
             purge: purge_from_env()?,
-            storage: storage_from_env()?,
+            storage,
+            agents,
             rate_limits: rate_limits_from_env()?,
             events: events_from_env()?,
             body_limits: body_limits_from_env()?,
@@ -1170,7 +1175,7 @@ impl Config {
             oauth_error_redirect: std::env::var("ATOM_OAUTH_ERROR_REDIRECT")
                 .unwrap_or_else(|_| ui_auth_callback.clone()),
             oidc_providers: parse_oidc_providers()?,
-            smtp: smtp_from_env(),
+            smtp,
             email_templates_dir: nonempty_env("ATOM_EMAIL_TEMPLATES_DIR"),
             email_verification_expiry_secs: env_positive_lifetime_secs(
                 "ATOM_EMAIL_VERIFICATION_EXPIRY_SECS",
@@ -1243,6 +1248,7 @@ impl Config {
             audit_retention: AuditRetentionConfig::default(),
             purge: PurgeConfig::default(),
             storage: StorageConfig::default(),
+            agents: crate::agents::AgentConfig::default(),
             rate_limits: RateLimitConfig {
                 enabled: false,
                 ..RateLimitConfig::default()

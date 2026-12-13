@@ -1,6 +1,6 @@
 # Document digest architecture
 
-Design for v1, strategy §§3–7 and 9–10. The [evidence table](DELIVERY-STATUS.md) tracks implementation. Existing Rust handles identity, online authorization, files and SMTP. Runtime definitions, work and consent belong to the origin. The [contract](IMPLEMENTATION-PLAN.md#shared-v1-contract) fixes the boundary.
+Implemented locally for v1, strategy §§3–7 and 9–10. The [evidence table](DELIVERY-STATUS.md) tracks implementation. Hosted topology is proposed pending staging. Existing Rust handles identity, online authorization, files and SMTP. Runtime definitions, work and consent belong to the origin. The [contract](IMPLEMENTATION-PLAN.md#shared-v1-contract) fixes the boundary.
 
 ```mermaid
 flowchart LR
@@ -51,3 +51,9 @@ flowchart TD
 ```
 
 No transaction spans human or network waits. Fence old claims, retry model work within limits and keep uncertain sends out of automatic retries. Retain redacted operational evidence for reconciliation. Limit retention of reports and backup copies per deployment policy.
+
+## Implementation and retention
+
+The session creates an owner and tenant scoped definition. Its active version is the revocable delegation. The dedicated global service token has no ordinary grants and can only request work through the runner interface. The native poller checks daily occurrences, leases and actions every two seconds. A work claim sends authorized excerpts to a trusted runner. Revocation cannot recall an excerpt already disclosed. Rust checks all selected sources, including those omitted by ranking, before accepting output or revealing it again. A private report can complete without email when verification is absent.
+
+Checks on reads do not wait for maintenance. Every minute the chunk sweep visits up to 16 source keys. Completed reports come up for revalidation in bounded batches with a five-minute interval between checks. Backlog can extend cleanup time. The origin removes invalid text and previews, preserves redacted consent metadata across hard purge and retains live reports until invalidation. No general report TTL runs. The operator reconciles an unknown outcome outside the workflow. Only a new proposal with fresh consent can authorize another send after confirmed non-acceptance.
