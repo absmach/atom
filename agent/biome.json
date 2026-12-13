@@ -1,0 +1,6 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "assist": { "enabled": true },
+  "formatter": { "enabled": true },
+  "linter": { "enabled": true, "rules": { "recommended": true } }
+}

@@ -1,0 +1,3 @@
+overrides:
+  sharp: 0.35.5
+  "undici@7": 7.30.0

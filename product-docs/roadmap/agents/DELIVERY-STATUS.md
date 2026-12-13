@@ -29,4 +29,4 @@ Linux x86-64 development host, concurrent compilation, unoptimized Rust, one per
 
 ## Resume
 
-Complete the database and lint gates, independent review and branch checks before staging. Preserve the verified trees and working changes. Never replay an interrupted send.
+Native work and checks recorded in tree `c25565f46c16c4e93ca93361e1b9c106e4817f91`. Complete the database and lint gates, independent review and branch checks before staging. Preserve the verified trees and working changes. Never replay an interrupted send.

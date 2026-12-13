@@ -1,0 +1,29 @@
+{
+  "name": "@absmach/atom-digest-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.2",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "once": "node --experimental-strip-types src/local.ts --once",
+    "start": "node --experimental-strip-types src/local.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src tests",
+    "test": "node --test tests/*.test.mjs",
+    "dry-run": "wrangler deploy --dry-run --outdir .wrangler/dry-run"
+  },
+  "dependencies": {
+    "@absmach/atom-sdk": "link:../sdk/ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.2.0",
+    "@types/node": "22.19.17",
+    "esbuild": "0.28.1",
+    "miniflare": "5.20260801.1-alpha",
+    "typescript": "5.9.3",
+    "wrangler": "4.120.0"
+  }
+}
