@@ -1,0 +1,119 @@
+---
+title: Digest operations
+description: Enable, qualify and roll back the optional Document digest workflow.
+---
+
+Start with the [local exercise](/agents). Keep agents disabled until file permissions, model disclosure, mailbox verification and retention have been reviewed. There is no scheduled work without an awake native worker. A tab or external broker is unnecessary.
+
+## Deployable parts
+
+| Mode | Native runtime | Model process |
+| --- | --- | --- |
+| Disposable exercise | Single Atom with temporary SQLite, local files and SMTP sink | Deterministic Node CLI |
+| Single app | Combined `atom serve` with [SQLite](/operations/sqlite) and persistent file storage | Same Node package or a scheduled Worker reaching HTTPS |
+| Shared service | PostgreSQL near Rust. Use combined processes or `atom api` and `atom worker` with the same configuration | Node or a Cloudflare scheduled Worker |
+
+Follow [file storage](/operations/file-storage) and [deployment](/operations/stateless). On Fly, keep the single process awake for schedules unless an external wake mechanism has passed recovery testing. Keep the SQLite maintenance lock and never run another process against that file. The database includes private derived text. Encrypt and restrict volumes, backups and logs. Use shared object storage for multiple hosts.
+
+## Configuration
+
+Generate a dedicated global service entity with no policy grants. Give it a separate Atom access token. A bootstrap credential may be generated with the following command in a private operator shell. Save its output file as a secret, keep it out of version control and merge the entity into your existing bootstrap configuration. Do not overwrite a deployment bootstrap.
+
+```bash
+umask 077
+python3 - <<'PY'
+import json, secrets, uuid
+cid = uuid.uuid4()
+token = f"atom_{cid.hex}_{secrets.token_hex(32)}"
+entity = dict(id=str(uuid.uuid4()), name="digest-runner", kind="service",
+              credentials=[dict(kind="access_token",name="runner",token=token)])
+with open("digest-bootstrap.yaml","x") as f:
+    json.dump({"entities":[entity]}, f)
+print("ATOM_AGENT_CREDENTIAL_ID=" + str(cid))
+PY
+```
+
+Set `ATOM_BOOTSTRAP_FILE` on the native process to the complete protected file. Inject only the generated access token into the runner as `ATOM_AGENT_RUNNER_TOKEN`. Rotate by configuring a new ID and secret, draining leases and retiring the old bootstrap token. A global administrator credential will be rejected.
+
+| Setting | Location and default |
+| --- | --- |
+| `ATOM_AGENTS_ENABLED` | Rust and UI, false. Set to `true` on both for the navigation link and API. |
+| `ATOM_AGENT_CREDENTIAL_ID` | Rust, required nonzero credential UUID when enabled. |
+| `ATOM_STORAGE_BACKEND`, `ATOM_FILE_ALLOWED_TYPES` | Rust. Configure storage and explicitly include `text/plain,text/markdown` alongside any previously allowed types. |
+| `ATOM_AGENT_PGVECTOR` | Rust, false. PostgreSQL uses exact cosine scores on 16 local concept axes when the vector extension is present. Otherwise keyword ranking is used. SQLite always uses keywords. |
+| `ATOM_AGENT_DISPATCH_ENABLED` | Rust, false. Enables consumption of approved actions. Requires `ATOM_SMTP_HOST`, `ATOM_SMTP_FROM`, optional `ATOM_SMTP_PORT`, `ATOM_SMTP_USERNAME`, `ATOM_SMTP_PASSWORD` and `ATOM_SMTP_TLS` (starttls default, tls supported, none restricted to loopback). |
+| `ATOM_AGENT_ORIGIN`, `ATOM_AGENT_RUNNER_TOKEN` | Runner, required. Use a bare HTTPS origin. Node accepts loopback HTTP only with `ATOM_AGENT_ALLOW_INSECURE_LOCALHOST=true`. |
+| `ATOM_AGENT_MODEL` | Both, `deterministic` by default. Use `gpt-4o-mini` on both for OpenAI Chat Completions. Set `OPENAI_API_KEY` only on the runner. Review provider retention before processing documents. |
+| `ATOM_AGENT_INPUT_MICROS_PER_MILLION`, `ATOM_AGENT_OUTPUT_MICROS_PER_MILLION` | Both, required positive micro-USD rates per million tokens for the real model. Obtain rates from the approved account. |
+| `ATOM_AGENT_MAX_COST_MICROS` | Both, 1536 per attempt. Worst-case estimate for the token caps must fit. Three attempts can cost up to three budgets at configured rates. Check actual charges with your provider. |
+| `ATOM_AGENT_POLL_INTERVAL_MS` | Node, 1000 to 60000, default 1000. The Worker cron claims at most one job per minute per configured trigger. |
+
+Persist `DATABASE_URL`, `ATOM_KEY_ENCRYPTION_KEY`, signing material and file bytes. Apply the additive paired migration 010 using the normal startup path or `atom migrate` during maintenance. No vector extension is created. Start the optional runner after building the SDK.
+
+```bash
+pnpm --dir sdk/ts install --frozen-lockfile
+pnpm --dir sdk/ts build
+pnpm --dir agent install --frozen-lockfile
+pnpm --dir agent typecheck
+pnpm --dir agent lint
+pnpm --dir agent test
+WRANGLER_SEND_METRICS=false pnpm --dir agent run dry-run
+# For an independently configured local runner
+pnpm --dir agent run once
+pnpm --dir agent run start
+```
+
+Use the Worker in `agent/` with secrets in the deployment secret store. The docs Worker has no role in this deployment. Keep the service credential, database URL and model key out of the browser. Restrict access to the runner endpoints and limit egress to the origin and the approved model. Origin calls have a five-second deadline and the model call has a 45-second deadline. The origin sweeps every two seconds, enforces one running claim per tenant, leases for 90 seconds and backs off for 5 then 10 seconds. A Worker timer may introduce additional delay.
+
+## Staging smoke test
+
+Use only an explicitly authorized disposable staging tenant and a verified synthetic mailbox on a non-relaying mail sink. Have the deployed cron be the only runner. Set the real model on the origin and Worker and enable sink-only dispatch. Confirm routing with the operator before approving. Supply `ORIGIN`, `SESSION` and `TENANT` from the staging environment. Do not echo credentials.
+
+```bash
+set -eu
+auth="Authorization: Bearer $SESSION"
+base="$ORIGIN/v1/agents"
+source=$(printf '%s' 'The grant form is due 15 January.' | curl -fsS -H "$auth" -H 'Content-Type: text/plain' --data-binary @- "$ORIGIN/files?name=canary.txt&tenant_id=$TENANT" | jq -er .id)
+body=$(jq -n --arg id "$source" '{purpose:"Which form is due in January?",source_ids:[$id],timezone:"UTC",preference:"Dates first",daily_at:null}')
+agent=$(curl -fsS -H "$auth" --json "$body" "$base/definitions?tenant_id=$TENANT" | jq -er 'select(.model=="gpt-4o-mini")|.id')
+runs="$base/definitions/$agent/runs?tenant_id=$TENANT"
+run=$(curl -fsS -H "$auth" --json '{}' "$runs" | jq -er .id)
+inspect() { curl -fsS -H "$auth" "$runs" | jq -e --arg id "$run" '.[]|select(.id==$id)'; }
+inspect
+```
+
+Wait for the deployed Worker to claim and submit. Verify its request ID in restricted logs, one citation to the uploaded source, the expected date, and nonzero provider usage. Inspect the exact preview privately. Restart the staging Rust process through the approved deployment mechanism and verify the digest remains unchanged before granting consent. The following manual step sends to the sink.
+
+```bash
+digest=$(inspect | jq -er 'select(.status=="awaiting_approval") | .preview.digest')
+decision=$(jq -n --arg digest "$digest" '{digest:$digest}')
+approve="$base/runs/$run/approve?tenant_id=$TENANT"
+curl -fsS -H "$auth" --json "$decision" "$approve"
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" --json "$decision" "$approve")" = 409
+inspect
+```
+
+Verify one provider acceptance and one matching sink message. Remove only the synthetic source and check that neither the saved answer nor a new run remains available.
+
+```bash
+curl -fsS -X DELETE -H "$auth" "$ORIGIN/files/$source"
+inspect | jq -e '.answer == null and .preview == null'
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" --json '{}' "$runs")" = 403
+```
+
+Stop Worker triggers, disable dispatch and agents, restart the canary, and check both rollback assertions.
+
+```bash
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$runs")" = 404
+curl -fsS "$ORIGIN/health/ready"
+```
+
+Record actual geography, payloads, concurrency, queue recovery time, provider cost, p95 latency, failure rate and cold starts. Qualify a measured sustainable throughput and queue-age threshold before expanding beyond the canary. No hosted capacity is implied by the local exercise.
+
+## Monitoring and recovery
+
+Use a build with the default metrics feature, enable the metrics endpoint and restrict `/metrics` to the scraper. Track `atom_agent_queue_depth`, `atom_agent_queue_age_seconds`, `atom_agent_http_seconds`, `atom_agent_events_total`, input and output token counters and `atom_agent_estimated_cost_micros_total`. Alert on unknown outcomes, stalled queues, growing retries or denials. Correlate request, run and action IDs. Never log credentials, prompts, documents or report bodies.
+
+Approval expires after one hour. On an interrupted SMTP attempt the sweep marks stale dispatches unknown after 60 seconds. Stop dispatch on all worker processes and use restricted read-only access to inspect `agent_actions` by ID. Search sink or provider records for the Message-ID formed as the action UUID at `atom.invalid`. Record confirmed acceptance or confirmed non-acceptance with the operator incident. Never requeue an unknown action. If acceptance cannot be established, keep it unresolved. Only after confirmed non-acceptance should the owner create a fresh run and approve again. There is no automatic reconciliation endpoint or exactly-once SMTP guarantee.
+
+For rollback, stop new claims, pause affected schedules and disable dispatch before stopping native workers. Let in-flight operations drain. Feature flags take effect after restart. Disable agents while retaining the schema and receipts. Use the same migration-aware binary with the feature off. An older binary may reject a newer SQLx migration. Back up the database, protected files and keys together. Use a consistent [SQLite backup](/operations/sqlite) or PostgreSQL recovery point, verify on an isolated host with dispatch off, and reconcile all effects since the snapshot before any re-enable. Restore can resurrect old approvals. Never blindly resume them. Define expiry for encrypted backups and provider copies. Live access is checked independently of periodic cleanup. The chunk sweep checks up to 16 source keys per minute. Reports are checked in batches of 16, with at least five minutes between successful background checks of the same report. Hard purge retains action IDs, ownership, digest, status and decision timestamps for reconciliation and removes previews. There is no general time-based report purge.

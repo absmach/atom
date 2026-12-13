@@ -33,6 +33,7 @@ export default async function AdminLayout({
 
   return (
     <AppShell
+      agentsEnabled={process.env.ATOM_AGENTS_ENABLED === "true"}
       entityName={profile.name}
       entityKind={profile.kind}
       sessionExpiresAt={session.expiresAt}

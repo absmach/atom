@@ -1,0 +1,44 @@
+---
+title: Document digest
+description: Create a private report from text files, check its sources and decide whether to email it to yourself.
+---
+
+Agents are disabled by default. Ask the operator to enable the [origin and runner](/agents/operations) and confirm the provider is approved for these documents. A model can make mistakes even when a citation is valid.
+
+## Try the local exercise
+
+From a checkout with the Rust build prerequisites, Node 24, pnpm 10 and Python 3.10 or later, run the following command.
+
+```bash
+bash scripts/agents-local.sh
+```
+
+The script builds the SDK and Atom, uses disposable SQLite storage and a loopback SMTP sink, and runs the deterministic model in Node and a local workerd scheduled handler. The workerd harness maps a test origin to the same Rust listener on loopback. It exercises the native scheduler, process restarts and the uncertain-send path. Allow several minutes after compilation. The temporary service exits and removes the fixture when the exercise ends.
+
+## Create a report
+
+1. Sign in as a human, select a tenant in the sidebar and open **Document digest**. An active membership is required. Access tokens cannot create delegations or approve mail.
+2. Describe your report, for example “List upcoming filing dates and cite the notes.” Add a preference such as “Show deadlines first.” Clear this field and save to remove the preference.
+3. Upload a private UTF-8 text or Markdown file, or select existing files. Each of up to four files must be nonempty, at most 64 KiB and readable by you. Uploads and deletions require the appropriate file permissions. The picker filters the first 100 file resources by type, size and privacy, and Atom validates eligibility when saving.
+4. For daily runs choose a local time and an IANA zone such as `Asia/Kolkata`. Leave time empty for manual runs. Spring gaps are skipped, the first repeated time wins and multiple missed days coalesce into one run.
+5. Choose **Save and run**. You can close the tab. Reopen the saved definition to see the latest 100 runs, attempts, usage, estimated cost and progress. Check each citation against the named revision and the half-open UTF-8 byte range. Downloaded files reflect current storage. Reports are private.
+6. If your address is verified, compare the proposed recipient, subject and body. **Approve email** authorizes this preview once. Approval expires one hour after the draft was created. **Reject** closes the proposal. **Cancel run** works before dispatch is claimed. Acceptance by SMTP does not establish inbox delivery. Without a verified address, the private report can complete without a proposal.
+
+Saving changes or pausing supersedes the prior delegation and invalidates its protected report content. A new run uses the corrected preference. Unchecking a document removes it from the next saved selection. **Delete** deletes the underlying file for everyone with access. Subsequent reads and dispatch require current permissions and current versions. Existing provider copies and already sent messages cannot be recalled.
+
+## HTTP examples
+
+Use an interactive session token. A global session must select a tenant using the query parameter. A tenant-bound session cannot select a different tenant. The following commands assume `ORIGIN`, `SESSION`, `TENANT` and `FILE` are set, and require jq.
+
+```bash
+base="$ORIGIN/v1/agents"
+auth="Authorization: Bearer $SESSION"
+payload=$(jq -n --arg id "$FILE" '{purpose:"List deadlines",source_ids:[$id],preference:"Soonest first",timezone:"UTC",daily_at:null}')
+agent=$(curl -fsS -H "$auth" --json "$payload" "$base/definitions?tenant_id=$TENANT" | jq -er .id)
+curl -fsS -H "$auth" --json '{}' "$base/definitions/$agent/runs?tenant_id=$TENANT"
+curl -fsS -H "$auth" "$base/definitions/$agent/runs?tenant_id=$TENANT"
+```
+
+PUT the full definition with its current `expected_version` to edit. POST `{"digest":"<preview digest>"}` to `/v1/agents/runs/{id}/approve` or `/reject`, or POST `{}` to `/cancel`. Treat a conflict as a reason to reload. Never automate consent based on generated text. See the Agents operations in `apidocs/openapi.yaml` and the implementation plan at `product-docs/roadmap/agents/IMPLEMENTATION-PLAN.md` in the feature checkout.
+
+The digest template has one fixed tool, email to the owner. The model can only submit text and citations. Atom limits each attempt to six passages of 800 bytes, 8,192 input tokens, 512 output tokens and a 2,048-byte answer. Usage represents submitted drafts. Failed calls may also incur charges. The deterministic adapter is an extractive fixture. Optional semantic scoring covers a small English vocabulary of digest concepts. No OCR, arbitrary tools, or automatic learning from reports is available.

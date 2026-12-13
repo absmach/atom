@@ -7,6 +7,7 @@ import {
   Building2,
   Code2,
   FileKey,
+  FileText,
   Fingerprint,
   Home,
   KeyRound,
@@ -63,6 +64,7 @@ const navSections: NavSection[] = [
     title: "Overview",
     items: [
       { title: "Dashboard", href: "/dashboard", icon: Home },
+      { title: "Document digest", href: "/agents", icon: FileText },
       { title: "Tenants", href: "/tenants", icon: Building2 },
     ],
   },
@@ -110,6 +112,7 @@ const navSections: NavSection[] = [
 ];
 
 export function AppShell({
+  agentsEnabled = false,
   children,
   entityName,
   entityKind,
@@ -117,6 +120,7 @@ export function AppShell({
 }: {
   children: React.ReactNode;
   entityName: string;
+  agentsEnabled?: boolean;
   entityKind?: string;
   sessionExpiresAt: string;
 }) {
@@ -124,7 +128,11 @@ export function AppShell({
     <TenantProvider>
       <SessionRefresh expiresAt={sessionExpiresAt} />
       <SidebarProvider>
-        <AppSidebar entityName={entityName} entityKind={entityKind} />
+        <AppSidebar
+          agentsEnabled={agentsEnabled}
+          entityName={entityName}
+          entityKind={entityKind}
+        />
         <SidebarInset>
           <header className="flex h-12 shrink-0 items-center gap-2 px-3">
             <SidebarTrigger />
@@ -141,10 +149,12 @@ export function AppShell({
 }
 
 function AppSidebar({
+  agentsEnabled = false,
   entityName,
   entityKind,
 }: {
   entityName: string;
+  agentsEnabled?: boolean;
   entityKind?: string;
 }) {
   const pathname = usePathname();
@@ -153,9 +163,10 @@ function AppSidebar({
   const visibleSections = navSections
     .map((section) => ({
       ...section,
-      items: isTenantScoped
+      items: (isTenantScoped
         ? section.items.filter((item) => item.href !== "/tenants")
-        : section.items,
+        : section.items
+      ).filter((item) => agentsEnabled || item.href !== "/agents"),
     }))
     .filter((section) => section.items.length > 0);
 
