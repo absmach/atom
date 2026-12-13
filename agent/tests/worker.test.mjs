@@ -12,6 +12,7 @@ const bundle = await build({
 });
 const origin = "https://atom.example.test";
 const providerUrl = "https://api.openai.com/v1/chat/completions";
+const routerUrl = "https://openrouter.ai/api/v1/chat/completions";
 const api = `${origin}/v1/agents/runner`;
 const runId = "00000000-0000-0000-0000-000000000012";
 const sourceId = "00000000-0000-0000-0000-000000000035";
@@ -77,11 +78,14 @@ async function scheduled(t, options = {}) {
 			});
 			switch (request.url) {
 				case `${api}/claim`:
-					return Response.json(options.claim ?? { work });
+					return Response.json(
+						options.nextClaim?.() ?? options.claim ?? { work },
+					);
 				case `${api}/submit`:
 					return options.submit?.() ?? Response.json({ ok: true });
 				case `${api}/fail`:
 					return Response.json({ ok: true });
+				case routerUrl:
 				case providerUrl:
 					return options.provider?.() ?? Response.json({}, { status: 418 });
 				default:
@@ -260,4 +264,162 @@ test("submit errors do not trigger a second mutation", async (t) => {
 	});
 	assert.equal(requests.length, 2);
 	assert.equal(requests[1].url, `${api}/submit`);
+});
+
+const routed = {
+	claim: { work: { ...work, model: "gpt-4o-mini" } },
+	bindings: {
+		ATOM_AGENT_PROVIDER: "openrouter",
+		OPENROUTER_API_KEY: "router-fixture",
+	},
+};
+
+function routerReply(model = "openai/gpt-4o-mini", cost = 0.0001164) {
+	return Response.json({
+		model,
+		choices: [
+			{
+				finish_reason: "stop",
+				message: {
+					tool_calls: [],
+					content: JSON.stringify({ answer: evidence, evidence_ids: [0] }),
+				},
+			},
+		],
+		usage: { prompt_tokens: 688, completion_tokens: 22, cost },
+	});
+}
+
+test("OpenRouter uses only its own credential and pinned private structured route", async (t) => {
+	const requests = await scheduled(t, {
+		...routed,
+		provider: () => routerReply(),
+	});
+	assert.equal(requests.length, 3);
+	const [, req, submit] = requests;
+	assert.equal(req.url, routerUrl);
+	assert.equal(req.authorization, "Bearer router-fixture");
+	assert.equal(req.body.model, "openai/gpt-4o-mini");
+	assert.equal(req.body.max_tokens, work.max_output_tokens);
+	assert.equal(req.body.response_format.json_schema.strict, true);
+	assert.deepEqual(req.body.provider, {
+		only: ["openai", "azure"],
+		allow_fallbacks: false,
+		require_parameters: true,
+		data_collection: "deny",
+		zdr: true,
+		max_price: { prompt: 0.15, completion: 0.6 },
+	});
+	assert.equal(submit.url, `${api}/submit`);
+	assert.equal(submit.authorization, `Bearer ${env.ATOM_AGENT_RUNNER_TOKEN}`);
+	assert.deepEqual(submit.body.citations, [cite]);
+});
+
+test("OpenRouter fails closed on missing key, unapproved model or excessive charges", async (t) => {
+	assert.deepEqual(
+		await scheduled(t, {
+			...routed,
+			bindings: { ATOM_AGENT_PROVIDER: "openrouter" },
+			ok: false,
+		}),
+		[],
+	);
+	for (const [reply, reason] of [
+		[() => routerReply("other/model"), "invalid_output"],
+		[() => routerReply(undefined, 0.002), "budget"],
+		[() => Response.redirect("https://wrong.example.test"), "provider"],
+	]) {
+		const calls = await scheduled(t, { ...routed, provider: reply });
+		assert.equal(calls.length, 3);
+		failed(calls[2], reason);
+	}
+});
+
+test("scheduled batch is bounded, stops on idle and never claims past a failure", async (t) => {
+	const bindings = { ATOM_AGENT_MAX_JOBS_PER_TICK: "2" };
+	let fence = 0;
+	const batch = await scheduled(t, {
+		bindings,
+		nextClaim: () => ({ work: { ...work, fence: ++fence } }),
+	});
+	assert.deepEqual(
+		batch.map((r) => r.url.split("/").pop()),
+		["claim", "submit", "claim", "submit"],
+	);
+	assert.equal(batch[3].body.fence, 2);
+	assert.equal(
+		(await scheduled(t, { bindings, claim: { work: null } })).length,
+		1,
+	);
+	assert.equal(
+		(
+			await scheduled(t, {
+				...routed,
+				bindings: { ...bindings, ...routed.bindings },
+				provider: () => new Response(null, { status: 429 }),
+			})
+		).length,
+		3,
+	);
+	assert.deepEqual(
+		await scheduled(t, {
+			bindings: { ATOM_AGENT_MAX_JOBS_PER_TICK: "5" },
+			ok: false,
+		}),
+		[],
+	);
+});
+
+test("verification permits only the first lease of the selected run within its window", async (t) => {
+	const now = Math.floor(Date.now() / 1000);
+	const bindings = {
+		...routed.bindings,
+		ATOM_AGENT_PILOT: "verify",
+		ATOM_AGENT_VERIFY_RUN_ID: runId,
+		ATOM_AGENT_VERIFY_UNTIL: String(now + 600),
+	};
+	for (const pilot of ["paused", "verify", "unexpected"]) {
+		assert.deepEqual(
+			await scheduled(t, {
+				...routed,
+				bindings: { ...routed.bindings, ATOM_AGENT_PILOT: pilot },
+				ok: pilot === "paused",
+			}),
+			[],
+		);
+	}
+	const claim = { work: { ...routed.claim.work, fence: 1 } };
+	const options = { bindings, claim, provider: () => routerReply() };
+	const urls = (calls) => calls.map((r) => r.url);
+	const selected = await scheduled(t, options);
+	assert.deepEqual(selected[0].body, { verify_run_id: runId });
+	assert.deepEqual(urls(selected), [
+		`${api}/claim`,
+		routerUrl,
+		`${api}/submit`,
+	]);
+	for (const fields of [{ run_id: sourceId }, { fence: 2 }]) {
+		const calls = await scheduled(t, {
+			...options,
+			claim: { work: { ...claim.work, ...fields } },
+		});
+		assert.deepEqual(urls(calls), [`${api}/claim`, `${api}/fail`]);
+		assert.equal(calls[1].body.reason, "budget");
+	}
+	for (const [override, ok] of [
+		[{ ATOM_AGENT_VERIFY_UNTIL: String(now - 1) }, true],
+		[{ ATOM_AGENT_VERIFY_UNTIL: String(now + 3600) }, false],
+		[{ ATOM_AGENT_VERIFY_UNTIL: "" }, false],
+		[{ ATOM_AGENT_VERIFY_RUN_ID: "invalid" }, false],
+		[{ ATOM_AGENT_VERIFY_RUN_ID: "" }, false],
+	]) {
+		assert.deepEqual(
+			await scheduled(t, {
+				...options,
+				bindings: { ...bindings, ...override },
+				ok,
+			}),
+			[],
+		);
+	}
 });

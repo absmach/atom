@@ -4,6 +4,7 @@ on:
     branches: [main, feat/universal-backend]
     paths:
       - "agent/**"
+      - "docker/agents/**"
       - "sdk/ts/**"
       - "src/**"
       - "tests/agents*.rs"
@@ -50,6 +51,8 @@ jobs:
         run: bash scripts/agents-local.sh
       - name: Worker contract and bundle
         run: |
+          bash -n scripts/agents-package.sh
+          sh -n docker/agents/startup.sh
           pnpm --dir agent typecheck
           pnpm --dir agent lint
           pnpm --dir agent test

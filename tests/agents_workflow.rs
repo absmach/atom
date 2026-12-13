@@ -352,6 +352,13 @@ async fn durable_claims_consent_and_smtp_recovery() {
         .execute(&db)
         .await
         .unwrap();
+    // Even after expiry and requeue, verification cannot obtain a second lease.
+    assert!(
+        workflow::claim_first(&fixture.state, fixture.credential, old.run_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let current = workflow::claim(&fixture.state, fixture.credential)
         .await
         .unwrap()
@@ -736,4 +743,49 @@ async fn claim_revalidates_after_waiting_for_the_checkpoint() {
     assert_eq!(hidden.status, "cancelled");
     assert_eq!(hidden.error.as_deref(), Some("delegation_revoked"));
     assert!(hidden.answer.is_none() && hidden.preview.is_none() && hidden.citations.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs an isolated database"]
+async fn verification_never_claims_a_different_run() {
+    let f = Fixture::new().await;
+    let definition = workflow::save(&f.state, &f.scope, None, f.input.clone())
+        .await
+        .unwrap();
+    let first = workflow::start(&f.state, &f.scope, definition.id, "first")
+        .await
+        .unwrap();
+    let target = workflow::start(&f.state, &f.scope, definition.id, "target")
+        .await
+        .unwrap();
+    assert!(
+        workflow::claim_first(&f.state, f.credential, Uuid::new_v4())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let (left, right) = tokio::join!(
+        workflow::claim_first(&f.state, f.credential, target.id),
+        workflow::claim_first(&f.state, f.credential, target.id),
+    );
+    let leases: Vec<_> = [left.unwrap(), right.unwrap()]
+        .into_iter()
+        .flatten()
+        .collect();
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].run_id, target.id);
+    assert_eq!(leases[0].fence, 1);
+    workflow::decide(&f.state, &f.scope, target.id, "cancel", "")
+        .await
+        .unwrap();
+    assert!(workflow::claim_first(&f.state, f.credential, target.id)
+        .await
+        .unwrap()
+        .is_none());
+    let untouched = f.run(&definition, first.id).await;
+    assert_eq!(untouched.status, "queued");
+    assert_eq!(untouched.attempts, 0);
+    workflow::decide(&f.state, &f.scope, first.id, "cancel", "")
+        .await
+        .unwrap();
 }

@@ -1,0 +1,51 @@
+app = "absmach-atom-agents-api"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = "35s"
+
+[env]
+  LISTEN_ADDR = "0.0.0.0:8080"
+  GRPC_ADDR = "127.0.0.1:8081"
+  ATOM_PUBLIC_BASE_URL = "https://absmach-atom-agents-api.fly.dev"
+  ATOM_JWT_AUDIENCE = "atom-agents"
+  ATOM_SELF_REGISTRATION_ENABLED = "false"
+  ATOM_AUTH_COOKIE_SECURE = "true"
+  ATOM_METRICS_ENABLED = "false"
+  ATOM_GRAPHQL_INTROSPECTION_ENABLED = "false"
+  ATOM_RATE_LIMIT_ENABLED = "true"
+  DATABASE_URL = "sqlite:///data/atom.db"
+  ATOM_STORAGE_BACKEND = "local"
+  ATOM_STORAGE_LOCAL_PATH = "/data/files"
+  ATOM_FILE_ALLOWED_TYPES = "text/plain,text/markdown"
+  ATOM_BOOTSTRAP_FILE = "/run/atom/bootstrap.json"
+  ATOM_AGENTS_ENABLED = "true"
+  ATOM_AGENT_MODEL = "gpt-4o-mini"
+  ATOM_AGENT_INPUT_MICROS_PER_MILLION = "150000"
+  ATOM_AGENT_OUTPUT_MICROS_PER_MILLION = "600000"
+  ATOM_AGENT_MAX_COST_MICROS = "1536"
+  ATOM_AGENT_DISPATCH_ENABLED = "false"
+  RUST_LOG = "warn"
+
+[[mounts]]
+  source = "atom_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health/ready"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory = "512mb"

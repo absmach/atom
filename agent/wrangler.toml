@@ -5,4 +5,4 @@ workers_dev = false
 preview_urls = false
 
 [triggers]
-crons = ["* * * * *"]
+crons = []

@@ -1,0 +1,11 @@
+FROM debian:bookworm-slim
+ARG ATOM_REVISION
+LABEL org.opencontainers.image.revision=$ATOM_REVISION
+WORKDIR /app
+COPY atom /usr/local/bin/atom
+COPY migrations ./migrations
+COPY email-templates ./email-templates
+COPY startup.sh /usr/local/bin/atom-start
+RUN chmod 755 /usr/local/bin/atom /usr/local/bin/atom-start && mkdir -p /data /run/atom
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/atom-start"]

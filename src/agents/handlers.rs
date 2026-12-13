@@ -167,16 +167,22 @@ async fn decide(
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Empty {}
+#[serde(untagged, deny_unknown_fields)]
+enum Claim {
+    Verify { verify_run_id: Uuid },
+    Next {},
+}
 
 async fn claim(
     State(s): State<AppState>,
     headers: HeaderMap,
-    Json(_): Json<Empty>,
+    Json(input): Json<Claim>,
 ) -> Result<Json<Value>, AppError> {
     let id = service(&s, &headers).await?;
-    let work: Option<Work> = workflow::claim(&s, id).await?;
+    let work: Option<Work> = match input {
+        Claim::Next {} => workflow::claim(&s, id).await?,
+        Claim::Verify { verify_run_id } => workflow::claim_first(&s, id, verify_run_id).await?,
+    };
     Ok(Json(json!({"work":work})))
 }
 async fn submit(
@@ -196,4 +202,29 @@ async fn fail(
     let id = service(&s, &headers).await?;
     workflow::fail(&s, id, input).await?;
     Ok(Json(json!({"ok":true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_verification_claim_never_falls_back_to_queue() {
+        assert!(matches!(
+            serde_json::from_value::<Claim>(json!({})),
+            Ok(Claim::Next {})
+        ));
+        let id = Uuid::new_v4();
+        assert!(
+            matches!(serde_json::from_value::<Claim>(json!({"verify_run_id":id})), Ok(Claim::Verify { verify_run_id }) if verify_run_id == id)
+        );
+        for value in [
+            json!({"verify_run_id":null}),
+            json!({"verify_run_id":"invalid"}),
+            json!({"run_id":id}),
+            json!({"verify_run_id":id,"extra":true}),
+        ] {
+            assert!(serde_json::from_value::<Claim>(value).is_err());
+        }
+    }
 }

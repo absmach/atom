@@ -1,6 +1,6 @@
 # Document digest architecture
 
-Implemented locally for v1, strategy §§3–7 and 9–10. The [evidence table](DELIVERY-STATUS.md) tracks implementation. Hosted topology is proposed pending staging. Existing Rust handles identity, online authorization, files and SMTP. Runtime definitions, work and consent belong to the origin. The [contract](IMPLEMENTATION-PLAN.md#shared-v1-contract) fixes the boundary.
+Implemented locally for v1, strategy §§3–7 and 9–10. The [evidence table](DELIVERY-STATUS.md) tracks implementation. The closed pilot hosts Rust and the dashboard on separate Fly Machines and the private polling adapter on Cloudflare. Customer rollout remains gated. Existing Rust handles identity, online authorization, files and SMTP. Runtime definitions, work and consent belong to the origin. The [contract](IMPLEMENTATION-PLAN.md#shared-v1-contract) fixes the boundary.
 
 ```mermaid
 flowchart LR
@@ -16,7 +16,7 @@ flowchart LR
   D -->|recheck then send| P["SMTP"]
 ```
 
-A single SQLite process on a persistent Fly volume needs an awake scheduler or reliable wake path. Hosted PostgreSQL supports multiple native processes near the primary. The Worker timer only polls. Local and hosted runners share one contract. Existing apps run with agents off. With agents on, Rust can manage definitions, queue, display and decide without a model process. Progress on drafts needs a runner. Broker, vectors and Cloudflare are optional.
+A single SQLite process on a persistent Fly volume needs an awake scheduler or reliable wake path. Hosted PostgreSQL supports multiple native processes near the primary. The Worker timer only polls. For OpenRouter the Worker passes bounded chunks and structured instructions to the fixed chat endpoint. The origin retains all tools, session credentials and dispatch authority. A pilot timer requires a specific run and expiry. Rust selects the run before retrieving context. Under the tenant lock it rechecks that the attempt count and fence are zero. Only the first lease can reach the provider. Local and hosted runners share one contract. Existing apps run with agents off. With agents on, Rust can manage definitions, queue, display and decide without a model process. Progress on drafts needs a runner. Broker, vectors and Cloudflare are optional.
 
 ```mermaid
 flowchart TD

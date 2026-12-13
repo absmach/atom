@@ -57,6 +57,21 @@ export function createRunner(
 	allowLoopback = false,
 	fetch: FetchLike = (input, init) => globalThis.fetch(input, init),
 ) {
+	const pilot = env.ATOM_AGENT_VERIFY_RUN_ID;
+	const expires = env.ATOM_AGENT_VERIFY_UNTIL;
+	const until = Number(expires) * 1000;
+	if (pilot !== undefined || expires !== undefined) {
+		if (
+			!pilot ||
+			!expires ||
+			!/^\d{10}$/u.test(expires) ||
+			until > Date.now() + 1_200_000
+		) {
+			throw new Error("Invalid verification window");
+		}
+		parseLease({ run_id: pilot, fence: 1 });
+	}
+
 	const origin = parseOrigin(env.ATOM_AGENT_ORIGIN, allowLoopback);
 	const token = requiredSecret(
 		env.ATOM_AGENT_RUNNER_TOKEN,
@@ -69,7 +84,13 @@ export function createRunner(
 		work: Work,
 	) => ReturnType<typeof deterministic> | ReturnType<typeof openAI>;
 	if (model === "gpt-4o-mini") {
-		const key = requiredSecret(env.OPENAI_API_KEY, "OPENAI_API_KEY");
+		const provider = env.ATOM_AGENT_PROVIDER ?? "openai";
+		if (provider !== "openai" && provider !== "openrouter") {
+			throw new Error("Invalid ATOM_AGENT_PROVIDER");
+		}
+		const keyName =
+			provider === "openrouter" ? "OPENROUTER_API_KEY" : "OPENAI_API_KEY";
+		const key = requiredSecret(env[keyName], keyName);
 		const tariff: Tariff = {
 			input: configuredInteger(
 				env.ATOM_AGENT_INPUT_MICROS_PER_MILLION,
@@ -87,7 +108,7 @@ export function createRunner(
 				1,
 			),
 		};
-		generate = (work) => openAI(work, key, tariff, fetch);
+		generate = (work) => openAI(work, key, tariff, fetch, provider);
 	} else if (model === "deterministic") {
 		generate = deterministic;
 	} else {
@@ -95,7 +116,8 @@ export function createRunner(
 	}
 
 	return async (): Promise<Outcome> => {
-		const value = await atom("claim", {});
+		if (pilot && Date.now() >= until) return { status: "idle" };
+		const value = await atom("claim", pilot ? { verify_run_id: pilot } : {});
 		if (value === null) {
 			return { status: "idle" };
 		}
@@ -103,6 +125,14 @@ export function createRunner(
 		let work: Work | undefined;
 		let result: Awaited<ReturnType<typeof generate>>;
 		try {
+			// Rust increments the durable fence on every claim. Only the first
+			// lease of this one approved run may reach the model during a pilot.
+			if (
+				pilot &&
+				(lease.run_id !== pilot || lease.fence !== 1 || Date.now() >= until)
+			) {
+				throw new RunError("budget");
+			}
 			work = parseWork(value, lease);
 			if (work.model !== model) {
 				throw new RunError("provider");

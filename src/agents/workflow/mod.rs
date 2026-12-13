@@ -390,6 +390,7 @@ async fn reserve(
     state: &AppState,
     candidate: &RunRow,
     credential_id: Uuid,
+    first_only: bool,
 ) -> Result<Option<(RunRow, Settings)>, AppError> {
     let mut tx = transaction(state, candidate.tenant_id).await?;
     let Some(mut row) = repo::run(&mut tx, candidate.id).await? else {
@@ -397,6 +398,7 @@ async fn reserve(
     };
     let now = now();
     if row.status != "queued"
+        || (first_only && (row.fence != 0 || row.attempts != 0))
         || row.due_at > now
         || repo::tenant_running(&mut tx, row.tenant_id).await?
     {
@@ -430,10 +432,36 @@ async fn reserve(
 }
 
 pub async fn claim(state: &AppState, credential_id: Uuid) -> Result<Option<Work>, AppError> {
+    claim_inner(state, credential_id, None).await
+}
+
+/// Verification can reserve only this run's first lease. Never fall through
+/// to a different run, including when the selected run is no longer queued.
+pub async fn claim_first(
+    state: &AppState,
+    credential_id: Uuid,
+    run_id: Uuid,
+) -> Result<Option<Work>, AppError> {
+    claim_inner(state, credential_id, Some(run_id)).await
+}
+
+async fn claim_inner(
+    state: &AppState,
+    credential_id: Uuid,
+    first_run: Option<Uuid>,
+) -> Result<Option<Work>, AppError> {
     runner(state, credential_id)?;
-    let candidates = repo::claim_candidates(&mut connection(state).await?, now()).await?;
+    let candidates = match first_run {
+        Some(id) => repo::run(&mut connection(state).await?, id)
+            .await?
+            .into_iter()
+            .collect(),
+        None => repo::claim_candidates(&mut connection(state).await?, now()).await?,
+    };
     for candidate in candidates {
-        let Some((row, settings)) = reserve(state, &candidate, credential_id).await? else {
+        let Some((row, settings)) =
+            reserve(state, &candidate, credential_id, first_run.is_some()).await?
+        else {
             continue;
         };
         match context_for_claim(state, &row, &settings, credential_id).await {

@@ -43,10 +43,12 @@ Set `ATOM_BOOTSTRAP_FILE` on the native process to the complete protected file. 
 | `ATOM_AGENT_PGVECTOR` | Rust, false. PostgreSQL uses exact cosine scores on 16 local concept axes when the vector extension is present. Otherwise keyword ranking is used. SQLite always uses keywords. |
 | `ATOM_AGENT_DISPATCH_ENABLED` | Rust, false. Enables consumption of approved actions. Requires `ATOM_SMTP_HOST`, `ATOM_SMTP_FROM`, optional `ATOM_SMTP_PORT`, `ATOM_SMTP_USERNAME`, `ATOM_SMTP_PASSWORD` and `ATOM_SMTP_TLS` (starttls default, tls supported, none restricted to loopback). |
 | `ATOM_AGENT_ORIGIN`, `ATOM_AGENT_RUNNER_TOKEN` | Runner, required. Use a bare HTTPS origin. Node accepts loopback HTTP only with `ATOM_AGENT_ALLOW_INSECURE_LOCALHOST=true`. |
-| `ATOM_AGENT_MODEL` | Both, `deterministic` by default. Use `gpt-4o-mini` on both for OpenAI Chat Completions. Set `OPENAI_API_KEY` only on the runner. Review provider retention before processing documents. |
+| `ATOM_AGENT_MODEL` | Both, `deterministic` by default. Use `gpt-4o-mini` on both for a real model. |
+| `ATOM_AGENT_PROVIDER` | Runner only. Defaults to `openai` with `OPENAI_API_KEY`. With `openrouter` set only `OPENROUTER_API_KEY`. The adapter requests `openai/gpt-4o-mini`, restricts routing to OpenAI or Azure, requests zero data retention, denies data collection and limits token prices. Check provider terms before processing documents. |
 | `ATOM_AGENT_INPUT_MICROS_PER_MILLION`, `ATOM_AGENT_OUTPUT_MICROS_PER_MILLION` | Both, required positive micro-USD rates per million tokens for the real model. Obtain rates from the approved account. |
 | `ATOM_AGENT_MAX_COST_MICROS` | Both, 1536 per attempt. Worst-case estimate for the token caps must fit. Three attempts can cost up to three budgets at configured rates. Check actual charges with your provider. |
-| `ATOM_AGENT_POLL_INTERVAL_MS` | Node, 1000 to 60000, default 1000. The Worker cron claims at most one job per minute per configured trigger. |
+| `ATOM_AGENT_POLL_INTERVAL_MS` | Node, 1000 to 60000, default 1000. |
+| `ATOM_AGENT_MAX_JOBS_PER_TICK` | Scheduled Worker only. Default 1, allowed 1 through 4. Claims are sequential. Stop on idle, failure or after a 20-second window for starting polls. Neither Worker template enables a schedule by default. |
 
 Persist `DATABASE_URL`, `ATOM_KEY_ENCRYPTION_KEY`, signing material and file bytes. Apply the additive paired migration 010 using the normal startup path or `atom migrate` during maintenance. No vector extension is created. Start the optional runner after building the SDK.
 
@@ -63,7 +65,49 @@ pnpm --dir agent run once
 pnpm --dir agent run start
 ```
 
-Use the Worker in `agent/` with secrets in the deployment secret store. The docs Worker has no role in this deployment. Keep the service credential, database URL and model key out of the browser. Restrict access to the runner endpoints and limit egress to the origin and the approved model. Origin calls have a five-second deadline and the model call has a 45-second deadline. The origin sweeps every two seconds, enforces one running claim per tenant, leases for 90 seconds and backs off for 5 then 10 seconds. A Worker timer may introduce additional delay.
+Keep secrets in the deployment secret store. Use the packaged configuration below for the closed pilot. A separate service using `agent/wrangler.toml` must choose its own Worker name, bindings and approved schedule. The docs Worker has no role in this deployment. Keep the service credential, database URL and model key out of the browser. Restrict access to the runner endpoints and limit egress to the origin and the approved model. Origin calls have a five-second deadline and the model call has a 45-second deadline. The origin sweeps every two seconds, enforces one running claim per tenant, leases for 90 seconds and backs off for 5 then 10 seconds. A Worker timer may introduce additional delay.
+
+## Closed Fly and Cloudflare pilot
+
+The templates under `docker/agents` target two existing apps in Virginia. Review names and origins before reuse. Run one API Machine with its encrypted `atom_data` volume on `/data` and one stateless dashboard. Each uses 512 MB. The API keeps SQLite and private files on the same volume. A restart preserves them. Losing the volume requires a restore. Restrict access, monitor volume space and test a snapshot restore with the matching encryption key in isolation before customer use.
+
+Use an x86-64 Linux build compatible with Debian Bookworm. Install locked UI dependencies and run the SDK and runner commands above. Start with a clean checkout, no local environment files and the intended revision. The package command prints a private temporary directory. It never deploys.
+
+```bash
+revision=$(git rev-parse HEAD)
+ATOM_BUILD_REVISION="$revision" cargo build --release --locked --bin atom
+pnpm --dir ui install --frozen-lockfile
+pnpm --dir ui build
+release=$(bash scripts/agents-package.sh)
+flyctl config validate --config "$release/api/fly.toml"
+flyctl config validate --config "$release/ui/fly.toml"
+pnpm --dir "$release/worker" install --frozen-lockfile
+(cd "$release/worker" && ATOM_AGENT_ENABLE_CRON=false cf deploy --profile absmach --dry-run)
+```
+
+The API uses Fly secrets `ADMIN_SECRET`, `ATOM_AGENT_CREDENTIAL_ID`, `ATOM_KEY_ENCRYPTION_KEY` and `ATOM_BOOTSTRAP_B64`. The last is base64 of the protected bootstrap file. Preserve all four in access-controlled recovery storage. Keep signup, metrics access and mail dispatch off. Verify the organization, current image digests, attached volume, backups and credentials before replacing either image. Schedule a maintenance window for single-Machine replacement.
+
+```bash
+for service in api ui; do
+  (cd "$release/$service" && flyctl deploy . --config fly.toml --local-only --ha=false \
+    --strategy immediate --build-arg ATOM_REVISION="$revision" --wait-timeout 300s) || break
+done
+curl -fsS https://absmach-atom-agents-api.fly.dev/health/ready
+curl -fsS -o /dev/null https://absmach-atom-agents.fly.dev/login
+```
+
+Verify `/agents` redirects before sign-in. Sign in as a tenant member, select the pilot tenant, upload one synthetic text file and cancel a run while polling is off. Check for zero attempts after restarting the API. Confirm both Fly health checks pass.
+
+The isolated Worker package was tested with Cloudflare CLI 1.1.0 and its own pinned Wrangler 4.173.1 build dependency. The Cloudflare profile must match the approved account. Supply only `ATOM_AGENT_RUNNER_TOKEN` and `OPENROUTER_API_KEY` as Worker secrets. A fresh, paused deployment can use `--secrets-file` with a protected temporary JSON file containing only the runner token. Use the following commands from the package directory after initial provisioning. Keep the timer off until the tenant, documents, key and spend are authorized. Never reuse an earlier prebuilt directory after changing the timer setting.
+
+```bash
+cd "$release/worker"
+cf workers secrets list --profile absmach --worker atom-digest-runner
+export ATOM_AGENT_ENABLE_CRON=false
+cf deploy --profile absmach --dry-run && cf deploy --profile absmach --prebuilt
+```
+
+For the isolated pilot only, verify the queue is empty, keep dispatch and other submissions off, then submit one approved synthetic run. Set `ATOM_AGENT_VERIFY_RUN_ID` to its UUID, `ATOM_AGENT_VERIFY_UNTIL` to a Unix timestamp in seconds at most 20 minutes ahead, and `ATOM_AGENT_ENABLE_CRON=true`. Export all three and repeat **both** deploy commands. Only the first lease for the selected run can invoke the provider. The Worker sends `verify_run_id` to Rust. Rust selects only that run, checks that no lease has been issued and leaves other jobs untouched. Upgrade the origin before the Worker. Use a dedicated capped key and an isolated queue. The deadline stops new polls even if the trigger remains installed. Verify the scheduled trigger in Cloudflare and confirm no public or preview URL is active. Repeat with `ATOM_AGENT_ENABLE_CRON=false` to stop polling, confirm the trigger is gone and drain leases. With email off and an unverified pilot account, expect a cited private report with no preview. This check cannot qualify delivery. Use the separate sink procedure below for that gate. For rollback, retain the API credential reservation, restore the previous compatible images by digest and check history before resuming.
 
 ## Staging smoke test
 
@@ -97,7 +141,7 @@ If interrupted, stop triggers and dispatch, inspect the printed run IDs, cancel 
 
 ### Capacity and canary limits
 
-One configured cron attempts at most one claim per minute, or 60 attempts per hour under ideal scheduling. Three attempts on every run would consume those slots with 20 runs. One tenant can hold one active model lease. SMTP makes at most one call per two-second sweep on each native worker. Timeouts, backoff, network calls and cold starts reduce throughput. These are scheduling bounds. Local accelerated results cannot establish hosted capacity.
+At the default batch size, a once-per-minute timer allows at most 60 attempts per hour under ideal scheduling. Three attempts on every run would consume those slots with 20 runs. Multiply the attempt ceiling by the configured batch size for a separately approved service. The closed pilot restricts model access to one lease. One tenant can hold one active model lease. SMTP makes at most one call per two-second sweep on each native worker. Timeouts, backoff, network calls and cold starts reduce throughput. These are scheduling bounds. Local accelerated results cannot establish hosted capacity.
 
 At the default cap, allow up to 4,608 micro-USD per run for three attempts, or 92,160 for 20 runs. Use the deployed cap and approved rates. The check reserves room in its budget calculation for every attempt. The successful draft estimate excludes failed calls, hosting, storage and mail. Reconcile actual charges against provider records.
 

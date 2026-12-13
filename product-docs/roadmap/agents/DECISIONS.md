@@ -30,4 +30,6 @@ Read with [strategy](AGENT-BACKEND-STRATEGY.md) §§2–5, 8, 10–18. These cho
 
 ## Release qualification
 
-Use local staging for this iteration. Exercise the same adapter with intercepted model responses and keep SMTP on a disposable sink. Measure recovery after a forced stop, a paced workload and a queue burst. One scheduled trigger can attempt at most one claim per minute. Real model quality, cost and sustainable hosted throughput require separate evidence before enabling hosted service. Keep the feature off by default. Revisit on the first approved deployment.
+Local staging covers forced restart, pacing and bursts with intercepted model responses and disposable SMTP. The authorized hosted pilot uses an encrypted Fly volume and separate dashboard with public signup and dispatch off. Cloudflare runs a fixed adapter. There is no user code to execute, so a separate sandbox would add cost without a corresponding isolation requirement.
+
+The pilot Worker has no public endpoint and no timer by default. An explicit verification window permits one model attempt for a selected run. The server increments the lease fence on each claim, so a retry cannot send that document again in verification mode. OpenRouter uses its own key and a fixed model with provider and price limits. Before customer enablement, measure real output, spend, recovery and sustained capacity, qualify mail with an isolated sink and define operational limits. Keep general scheduling separate from the closed pilot.

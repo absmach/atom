@@ -9,7 +9,7 @@ import {
 	RunError,
 	type Work,
 } from "./contract.ts";
-import { discard, OPENAI_URL, readJson } from "./http.ts";
+import { discard, OPENAI_URL, OPENROUTER_URL, readJson } from "./http.ts";
 
 const abstention = "No relevant information found in the available sources.";
 const system = [
@@ -139,7 +139,9 @@ export async function openAI(
 	key: string,
 	tariff: Tariff,
 	fetch: FetchLike,
+	provider: "openai" | "openrouter",
 ): Promise<Draft> {
+	const routed = provider === "openrouter";
 	const content = JSON.stringify({
 		purpose: work.purpose,
 		confirmed_preference: work.preference,
@@ -158,7 +160,7 @@ export async function openAI(
 	}
 	const signal = AbortSignal.timeout(45_000);
 	try {
-		const response = await fetch(OPENAI_URL, {
+		const response = await fetch(routed ? OPENROUTER_URL : OPENAI_URL, {
 			method: "POST",
 			redirect: "manual",
 			credentials: "omit",
@@ -168,9 +170,27 @@ export async function openAI(
 			},
 			signal,
 			body: JSON.stringify({
-				model: "gpt-4o-mini",
-				store: false,
-				max_completion_tokens: work.max_output_tokens,
+				...(routed
+					? {
+							model: "openai/gpt-4o-mini",
+							max_tokens: work.max_output_tokens,
+							provider: {
+								only: ["openai", "azure"],
+								allow_fallbacks: false,
+								require_parameters: true,
+								data_collection: "deny",
+								zdr: true,
+								max_price: {
+									prompt: tariff.input / 1_000_000,
+									completion: tariff.output / 1_000_000,
+								},
+							},
+						}
+					: {
+							model: "gpt-4o-mini",
+							store: false,
+							max_completion_tokens: work.max_output_tokens,
+						}),
 				response_format: schema,
 				messages: [
 					{ role: "system", content: system },
@@ -183,9 +203,16 @@ export async function openAI(
 			throw new RunError(response.status === 429 ? "rate_limited" : "provider");
 		}
 
-		const { choices, usage } = object(
+		const { choices, usage, model } = object(
 			await readJson(response, LIMITS.providerBytes),
 		);
+		if (
+			routed &&
+			model !== "openai/gpt-4o-mini" &&
+			model !== "openai/gpt-4o-mini-2024-07-18"
+		) {
+			throw new RunError("invalid_output");
+		}
 		if (!Array.isArray(choices) || choices.length !== 1) {
 			throw new RunError("invalid_output");
 		}
@@ -204,12 +231,23 @@ export async function openAI(
 		if (
 			typeof output !== "string" ||
 			refusal ||
-			tool_calls !== undefined ||
+			(tool_calls !== undefined &&
+				!(
+					routed &&
+					(tool_calls === null ||
+						(Array.isArray(tool_calls) && tool_calls.length === 0))
+				)) ||
 			function_call != null
 		) {
 			throw new RunError("invalid_output");
 		}
-		const { prompt_tokens, completion_tokens } = object(usage);
+		const { prompt_tokens, completion_tokens, cost } = object(usage);
+		if (routed && cost !== undefined) {
+			if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) {
+				throw new RunError("invalid_output");
+			}
+			if (cost > tariff.max / 1_000_000) throw new RunError("budget");
+		}
 		if (
 			!integer(prompt_tokens, 1, Number.MAX_SAFE_INTEGER) ||
 			!integer(completion_tokens, 1, Number.MAX_SAFE_INTEGER)
