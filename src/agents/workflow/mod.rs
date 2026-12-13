@@ -283,8 +283,14 @@ pub async fn history(state: &AppState, scope: &Scope, id: Uuid) -> Result<Vec<Ru
                     || data.source_ids != settings.source_ids
                     || data.source_stamps != stamps)
             {
-                invalidate(state, row).await?;
-                data.redact();
+                if let Some((updated, redacted)) = invalidate(state, row).await? {
+                    // Return the cancellation in this same poll, using the
+                    // authoritative values already written by the transaction.
+                    *row = updated;
+                    *data = redacted;
+                } else {
+                    data.redact();
+                }
                 *preview = None;
                 changed = true;
             }
@@ -341,13 +347,16 @@ async fn recheck(state: &AppState, row: &RunRow, data: &RunData) -> Result<(), A
     knowledge::recheck(state, &scope, &data.chunks).await
 }
 
-async fn invalidate(state: &AppState, snapshot: &RunRow) -> Result<(), AppError> {
+async fn invalidate(
+    state: &AppState,
+    snapshot: &RunRow,
+) -> Result<Option<(RunRow, RunData)>, AppError> {
     let mut tx = transaction(state, snapshot.tenant_id).await?;
     let Some(mut row) = repo::run(&mut tx, snapshot.id).await? else {
-        return Ok(());
+        return Ok(None);
     };
     if row.version != snapshot.version || row.fence != snapshot.fence {
-        return Ok(());
+        return Ok(None);
     }
     let mut data: RunData = decode(&row.data)?;
     data.redact();
@@ -374,7 +383,7 @@ async fn invalidate(state: &AppState, snapshot: &RunRow) -> Result<(), AppError>
     }
     tx.commit().await.map_err(db_err)?;
     metrics::agent_event("delegation_revoked", 0, 0, 0);
-    Ok(())
+    Ok(Some((row, data)))
 }
 
 async fn reserve(

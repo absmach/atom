@@ -733,5 +733,7 @@ async fn claim_revalidates_after_waiting_for_the_checkpoint() {
     })
     .await
     .unwrap();
+    assert_eq!(hidden.status, "cancelled");
+    assert_eq!(hidden.error.as_deref(), Some("delegation_revoked"));
     assert!(hidden.answer.is_none() && hidden.preview.is_none() && hidden.citations.is_empty());
 }

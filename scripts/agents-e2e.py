@@ -345,6 +345,9 @@ class Lab:
         revoked = draft()
         decide(revoked, "approve")
         self.http("/files/"+source, user, method="DELETE")
+        hidden = find(revoked["id"])
+        assert hidden["status"] == "cancelled" and hidden["error"] == "delegation_revoked"
+        assert not hidden["answer"] and not hidden["preview"] and not hidden["citations"]
         self.start()
         time.sleep(2.5)
         assert len(self.sink.mail) == 1
