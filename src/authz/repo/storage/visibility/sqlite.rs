@@ -387,8 +387,8 @@ pub(super) async fn group_ancestor_ids(
     .map_err(db_err)
 }
 
-pub(super) async fn effective_grants_for_subject(
-    pool: &sqlx::SqlitePool,
+pub(super) async fn effective_grants_for_subject<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
     entity_id: Uuid,
 ) -> Result<Vec<EffectiveGrant>, AppError> {
     // Canonical grant expansion lives in the `subject_effective_grants` SQL
@@ -401,7 +401,7 @@ pub(super) async fn effective_grants_for_subject(
         grants = crate::authz::sql::sqlite::subject_effective_grants("$1")
     ))
     .bind(entity_id)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await
     .map_err(db_err)?;
 
@@ -1305,7 +1305,7 @@ pub(super) async fn selected_roles(
 ) -> Result<Vec<Role>, sqlx::Error> {
     sqlx::query_as(
         r#"SELECT id, name, tenant_id, description, deleted_at, deleted_by,
-                      created_at, updated_at, managed_by
+                      created_at, updated_at, created_by, updated_by, managed_by
                FROM roles
                WHERE id IN (SELECT unhex(value) FROM json_each($1))
                ORDER BY NULLIF(instr($1, lower(hex(id))), 0)"#,

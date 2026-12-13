@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getServerToken } from "@/lib/auth/session";
+import { atomUiAccessError, getAtomUiSession } from "@/lib/auth/session";
 import { getGraphqlEndpoint } from "@/lib/graphql/client";
 import { withForwardedClientIpHeaders } from "@/lib/http/client-ip-headers";
 
@@ -10,13 +10,8 @@ async function proxyCustomEndpoint(
   request: Request,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
-  const token = await getServerToken();
-  if (!token) {
-    return NextResponse.json(
-      { errors: [{ message: "missing authentication" }] },
-      { status: 401 },
-    );
-  }
+  const access = await getAtomUiSession();
+  if (access.status !== 200) return atomUiAccessError(access.status);
 
   const { path } = await params;
   const source = new URL(request.url);
@@ -30,7 +25,7 @@ async function proxyCustomEndpoint(
       method: request.method,
       headers: withForwardedClientIpHeaders(request, {
         accept: request.headers.get("accept") ?? "application/json",
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${access.token}`,
         "content-type":
           request.headers.get("content-type") ?? "application/json",
       }),

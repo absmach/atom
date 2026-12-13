@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getServerToken } from "@/lib/auth/session";
+import { atomUiAccessError, getAtomUiSession } from "@/lib/auth/session";
 import { getGraphqlEndpoint } from "@/lib/graphql/client";
 import { withForwardedClientIpHeaders } from "@/lib/http/client-ip-headers";
 
@@ -7,13 +7,8 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const CLIENT_CLOSED_REQUEST = 499;
 
 export async function POST(request: Request) {
-  const token = await getServerToken();
-  if (!token) {
-    return NextResponse.json(
-      { errors: [{ message: "missing authentication" }] },
-      { status: 401 },
-    );
-  }
+  const access = await getAtomUiSession();
+  if (access.status !== 200) return atomUiAccessError(access.status);
 
   let response: Response;
   try {
@@ -21,7 +16,7 @@ export async function POST(request: Request) {
       method: "POST",
       headers: withForwardedClientIpHeaders(request, {
         "content-type": "application/json",
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${access.token}`,
       }),
       body: request.body,
       duplex: "half",

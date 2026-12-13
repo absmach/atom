@@ -128,6 +128,7 @@ async fn bootstrap_access_token_is_visible_read_only() {
             token: token.clone(),
             name: "journal".to_string(),
             description: Some("bootstrap".to_string()),
+            scoped: false,
         }],
     );
 
@@ -195,6 +196,7 @@ async fn bootstrap_access_token_is_idempotent() {
             token,
             name: "journal".to_string(),
             description: None,
+            scoped: false,
         }],
     );
 
@@ -229,6 +231,7 @@ async fn bootstrap_access_token_authenticates_at_runtime() {
             token: _token,
             name: "journal".to_string(),
             description: None,
+            scoped: false,
         }],
     );
 

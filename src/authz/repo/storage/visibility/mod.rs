@@ -160,6 +160,20 @@ pub(in crate::authz::repo) async fn effective_grants_for_subject(
     }
 }
 
+pub(in crate::authz::repo) async fn effective_grants_for_subject_in_tx(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+) -> Result<Vec<EffectiveGrant>, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::effective_grants_for_subject(&mut **conn, entity_id).await
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::effective_grants_for_subject(&mut **conn, entity_id).await
+        }
+    }
+}
+
 pub(in crate::authz::repo) async fn load_authz_role_object(
     pool: &Database,
     role_id: Uuid,

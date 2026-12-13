@@ -153,6 +153,27 @@ pub(super) async fn insert_entity(
     }
 }
 
+pub(super) async fn insert_device_binding_code(
+    conn: &mut DbTransaction<'_>,
+    device_id: Uuid,
+    digest: &[u8],
+) -> Result<(), AppError> {
+    let inserted = match conn {
+        DbTransaction::Postgres(conn) => {
+            postgres::insert_device_binding_code(conn, device_id, digest).await?
+        }
+        DbTransaction::Sqlite(conn) => {
+            sqlite::insert_device_binding_code(conn, device_id, digest).await?
+        }
+    };
+    if !inserted {
+        return Err(AppError::conflict(
+            "This binding code is already assigned to a device.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn list_entities(
     pool: &Database,
     params: ListEntities,
@@ -185,6 +206,33 @@ pub(super) async fn lock_entity_update(
         DbTransaction::Sqlite(conn) => {
             sqlite::lock_entity_update(conn, id, current_tenant_id).await
         }
+    }
+}
+
+pub(super) async fn lock_platform_deactivation(tx: &mut DbTransaction<'_>) -> Result<(), AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::lock_platform_deactivation(conn).await,
+        // SQLite opens write transactions with BEGIN IMMEDIATE.
+        DbTransaction::Sqlite(_) => Ok(()),
+    }
+}
+
+pub(super) async fn manage_action_id(tx: &mut DbTransaction<'_>) -> Result<Option<Uuid>, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::manage_action_id(conn).await,
+        DbTransaction::Sqlite(conn) => sqlite::manage_action_id(conn).await,
+    }
+}
+
+pub(super) async fn other_active_platform_humans(
+    tx: &mut DbTransaction<'_>,
+    excluded: Uuid,
+) -> Result<Vec<Uuid>, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => {
+            postgres::other_active_platform_humans(conn, excluded).await
+        }
+        DbTransaction::Sqlite(conn) => sqlite::other_active_platform_humans(conn, excluded).await,
     }
 }
 

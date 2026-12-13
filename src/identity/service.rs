@@ -1,4 +1,5 @@
 mod storage;
+mod terminal_signup;
 use crate::db::Database;
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
@@ -12,6 +13,9 @@ use openidconnect::{
 };
 use rand::RngCore;
 use serde_json::Value;
+pub(super) use terminal_signup::{
+    complete_terminal_signup, issue_terminal_signup_code, verify_terminal_signup_code,
+};
 use url::Url;
 use uuid::Uuid;
 
@@ -61,6 +65,7 @@ pub fn verify_secret(secret: &[u8], hash: &str) -> bool {
 }
 
 const DEFAULT_MIN_PASSWORD_CHARS: usize = 12;
+const TERMINAL_USERS_ID: Uuid = Uuid::from_u128(0x0ddc8c22fbc647329e35cc529460fd18);
 
 fn checked_expiration_from_now(setting: &str, expiry_secs: u64) -> Result<DateTime<Utc>, AppError> {
     let seconds = i64::try_from(expiry_secs).map_err(|_| {
@@ -373,17 +378,48 @@ pub async fn signup_human(
 
     // Validation, argon2 hashing and token generation all happen before any
     // transaction is open — see `PreparedSignup`.
-    let prepared = match prepare_signup_human(cfg, req) {
+    let prepared = match prepare_signup_human(req) {
         Ok(prepared) => prepared,
         Err(err) => return Err(record_signup_rejection(pool, cfg, &name, &email, err).await),
     };
 
+    let (token_id, token_secret, token) = new_secret_token("atomv");
+    let token_hash = hash_secret(token_secret.as_bytes())?;
+    let expires_at = checked_expiration_from_now(
+        "ATOM_EMAIL_VERIFICATION_EXPIRY_SECS",
+        cfg.email_verification_expiry_secs,
+    )?;
     let mut tx = pool.begin().await.map_err(db_err)?;
-    if let Err(err) = write_signup_human(&mut tx, &prepared).await {
+    if let Err(err) = write_signup_human(&mut tx, &prepared, false).await {
         drop(tx);
         return Err(record_signup_rejection(pool, cfg, &name, &email, err).await);
     }
 
+    insert_email_token_in_tx(
+        &mut tx,
+        token_id,
+        prepared.entity_id,
+        prepared.email_id,
+        token_hash,
+        expires_at,
+    )
+    .await?;
+    commit_signup(pool, cfg, tx, &prepared).await?;
+    send_verification_email(cfg, &prepared.email, &token, false).await?;
+
+    Ok(SignupResponse {
+        entity_id: prepared.entity_id,
+        email: prepared.email,
+        verification_required: true,
+    })
+}
+
+async fn commit_signup(
+    pool: &Database,
+    cfg: &Config,
+    tx: DbTransaction<'_>,
+    prepared: &PreparedSignup,
+) -> Result<(), AppError> {
     let event = audit::AuditEvent {
         actor_entity_id: Some(prepared.entity_id),
         tenant_id: None,
@@ -392,25 +428,12 @@ pub async fn signup_human(
         event: "auth.signup",
         outcome: AuditOutcome::Allow,
         details: serde_json::json!({
-            "name": name,
-            "email": normalize_email_lossy(&email),
+            "name": prepared.name,
+            "email": prepared.email,
         }),
     };
     // The signup writes and the `auth.signup` event commit together.
-    audit::commit_with_audit(pool, tx, cfg.events.enabled(), &event).await?;
-
-    // Only once the account is durable. Sending inside the transaction would
-    // hold a pooled connection across a blocking template read and a full SMTP
-    // round-trip on a public, unauthenticated endpoint, and would make an SMTP
-    // outage roll the account back — the caller can retry via
-    // `resend_verification` instead.
-    send_verification_email(cfg, &prepared.email, &prepared.token).await?;
-
-    Ok(SignupResponse {
-        entity_id: prepared.entity_id,
-        email: prepared.email,
-        verification_required: true,
-    })
+    audit::commit_with_audit(pool, tx, cfg.events.enabled(), &event).await
 }
 
 /// Records a failed signup attempt and hands the error back.
@@ -454,9 +477,7 @@ async fn record_signup_rejection(
 
 /// Everything a signup needs computed *before* its transaction opens.
 ///
-/// Password strength checks, two argon2 hashes and token generation are
-/// deliberately slow; running them while a transaction is open would hold a
-/// pooled connection for their whole duration.
+/// Validate inputs and hash the password before opening a transaction.
 struct PreparedSignup {
     entity_id: Uuid,
     email_id: Uuid,
@@ -464,13 +485,9 @@ struct PreparedSignup {
     name: String,
     attributes: Value,
     password_hash: String,
-    token_id: Uuid,
-    token: String,
-    token_hash: String,
-    expires_at: DateTime<Utc>,
 }
 
-fn prepare_signup_human(cfg: &Config, req: SignupRequest) -> Result<PreparedSignup, AppError> {
+fn prepare_signup_human(req: SignupRequest) -> Result<PreparedSignup, AppError> {
     let name = validate_entity_name(&req.name)?;
     if req.password.is_empty() {
         return Err(AppError::bad_request("password is required"));
@@ -479,12 +496,6 @@ fn prepare_signup_human(cfg: &Config, req: SignupRequest) -> Result<PreparedSign
     let email = normalize_email(&req.email)?;
     let attributes = normalize_json_object(req.attributes);
     let password_hash = hash_secret(req.password.as_bytes())?;
-    let (token_id, token_secret, token) = new_secret_token("atomv");
-    let token_hash = hash_secret(token_secret.as_bytes())?;
-    let expires_at = checked_expiration_from_now(
-        "ATOM_EMAIL_VERIFICATION_EXPIRY_SECS",
-        cfg.email_verification_expiry_secs,
-    )?;
 
     Ok(PreparedSignup {
         entity_id: Uuid::new_v4(),
@@ -493,10 +504,6 @@ fn prepare_signup_human(cfg: &Config, req: SignupRequest) -> Result<PreparedSign
         name,
         attributes,
         password_hash,
-        token_id,
-        token,
-        token_hash,
-        expires_at,
     })
 }
 
@@ -504,6 +511,7 @@ fn prepare_signup_human(cfg: &Config, req: SignupRequest) -> Result<PreparedSign
 async fn write_signup_human(
     tx: &mut DbTransaction<'_>,
     prepared: &PreparedSignup,
+    terminal: bool,
 ) -> Result<(), AppError> {
     storage::insert_signup_entity(
         tx,
@@ -515,7 +523,11 @@ async fn write_signup_human(
     .await
     .map_err(|err| signup_conflict(err, "Username already taken"))?;
 
-    super::repo::add_authenticated_user_membership_in_tx(tx, prepared.entity_id).await?;
+    if terminal {
+        super::repo::add_group_member_in_tx(tx, TERMINAL_USERS_ID, prepared.entity_id).await?;
+    } else {
+        super::repo::add_authenticated_user_membership_in_tx(tx, prepared.entity_id).await?;
+    }
 
     storage::insert_signup_email(tx, prepared.email_id, prepared.entity_id, &prepared.email)
         .await
@@ -531,16 +543,7 @@ async fn write_signup_human(
     )
     .await
     .map_err(db_err)?;
-
-    insert_email_token_in_tx(
-        tx,
-        prepared.token_id,
-        prepared.entity_id,
-        prepared.email_id,
-        prepared.token_hash.clone(),
-        prepared.expires_at,
-    )
-    .await
+    Ok(())
 }
 
 fn signup_conflict(err: sqlx::Error, message: &str) -> AppError {
@@ -598,6 +601,24 @@ pub async fn resend_verification(
     cfg: &Config,
     email: &str,
 ) -> Result<(), AppError> {
+    resend_verification_for_group(pool, cfg, email, false).await
+}
+
+pub(super) async fn resend_terminal_verification(
+    pool: &Database,
+    cfg: &Config,
+    email: &str,
+) -> Result<(), AppError> {
+    terminal_verification_redirect(cfg)?;
+    resend_verification_for_group(pool, cfg, email, true).await
+}
+
+async fn resend_verification_for_group(
+    pool: &Database,
+    cfg: &Config,
+    email: &str,
+    terminal_only: bool,
+) -> Result<(), AppError> {
     let email = normalize_email(email)?;
     let row = storage::unverified_email_owner(pool, &email)
         .await
@@ -609,6 +630,10 @@ pub async fn resend_verification(
 
     let email_id: Uuid = row.email_id;
     let entity_id: Uuid = row.entity_id;
+    let terminal = storage::is_terminal_member(pool, entity_id).await?;
+    if terminal_only && !terminal {
+        return Ok(());
+    }
     let (token_id, token_secret, token) = new_secret_token("atomv");
     let token_hash = hash_secret(token_secret.as_bytes())?;
     let expires_at = checked_expiration_from_now(
@@ -620,7 +645,7 @@ pub async fn resend_verification(
         .await
         .map_err(db_err)?;
 
-    if let Err(err) = send_verification_email(cfg, &email, &token).await {
+    if let Err(err) = send_verification_email(cfg, &email, &token, terminal).await {
         tracing::warn!("verification email resend failed: {err}");
     }
     Ok(())
@@ -2375,8 +2400,34 @@ async fn insert_email_token_in_tx(
     Ok(())
 }
 
-async fn send_verification_email(cfg: &Config, email: &str, token: &str) -> Result<(), AppError> {
-    let verification_url = url_with_params(&cfg.email_verification_redirect, &[("token", token)]);
+fn terminal_verification_redirect(cfg: &Config) -> Result<&str, AppError> {
+    cfg.terminal_email_verification_redirect
+        .as_deref()
+        .ok_or(AppError::Forbidden)
+}
+
+pub(super) async fn terminal_session(pool: &Database, auth: &AuthContext) -> Result<(), AppError> {
+    auth.require_session()?;
+    if !storage::is_terminal_member(pool, auth.entity_id).await?
+        || entity_email_verified(pool, auth.entity_id).await? != Some(true)
+    {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
+
+async fn send_verification_email(
+    cfg: &Config,
+    email: &str,
+    token: &str,
+    terminal: bool,
+) -> Result<(), AppError> {
+    let redirect = if terminal {
+        terminal_verification_redirect(cfg)?
+    } else {
+        &cfg.email_verification_redirect
+    };
+    let verification_url = url_with_params(redirect, &[("token", token)]);
     mail::send_templated_email(
         cfg,
         mail::EmailTemplate::Verification,
@@ -2538,7 +2589,9 @@ async fn upsert_oauth_identity_once(
             {
                 return Err(AppError::unauthorized("entity is not active"));
             }
-            super::repo::add_authenticated_user_membership_in_tx(&mut tx, entity_id).await?;
+            if !storage::is_terminal_member(&mut tx, entity_id).await? {
+                super::repo::add_authenticated_user_membership_in_tx(&mut tx, entity_id).await?;
+            }
             entity_id
         }
         None => {
@@ -3137,7 +3190,11 @@ pub async fn reveal_shared_key(
     }
 
     let entity_status: EntityStatus = row.entity_status;
-    if entity_status != EntityStatus::Active {
+    // Managers need to retrieve the provisioned key before device activation.
+    // Authentication checks the device's lifecycle independently.
+    if entity_status != EntityStatus::Active
+        && !(row.entity_kind == EntityKind::Device && entity_status == EntityStatus::Inactive)
+    {
         return Err(AppError::unauthorized("entity is not active"));
     }
     if let Some(tenant_status) = row.tenant_status {
@@ -3423,13 +3480,16 @@ async fn delete_entity_with_expected_tenant(
         .map(crate::cache::keys::credential)
         .collect();
     let entity_status_keys = [crate::cache::keys::entity_status(id)];
-    let groups: [(crate::cache::CacheCategory, &[String]); 3] = [
+    let grants_keys =
+        super::terminal_devices::lock_and_collect_deletion_grants(&mut tx, id).await?;
+    let groups: [(crate::cache::CacheCategory, &[String]); 4] = [
         (
             crate::cache::CacheCategory::EntityStatus,
             &entity_status_keys,
         ),
         (crate::cache::CacheCategory::Session, &session_keys),
         (crate::cache::CacheCategory::Credential, &credential_keys),
+        (crate::cache::CacheCategory::Grants, &grants_keys),
     ];
     let leases = crate::cache::invalidate::begin_all(cache, &groups).await?;
     let outcome = super::repo::deactivate_and_finish_entity_deletion_in_tx(

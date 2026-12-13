@@ -279,6 +279,8 @@ pub(super) async fn subject_role_assignments(
                     deleted_by: None,
                     created_at: row.try_get("role_created_at").map_err(db_err)?,
                     updated_at: row.try_get("role_updated_at").map_err(db_err)?,
+                    created_by: None,
+                    updated_by: None,
                     // Explain view; only surfaces role identity, not lifecycle
                     // metadata. Leave managed_by unset — the UI reads it via
                     // list_roles / get_role, not this SELECT.

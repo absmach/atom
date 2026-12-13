@@ -68,6 +68,7 @@ pub struct Config {
     pub auth_cookie_secure: bool,
     pub auth_cookie_domain: Option<String>,
     pub email_verification_redirect: String,
+    pub terminal_email_verification_redirect: Option<String>,
     pub password_reset_redirect: String,
     /// UI page the email-change confirmation link points at; the API always
     /// builds it from this setting, never from a caller-supplied field (same
@@ -1159,6 +1160,9 @@ impl Config {
                 .filter(|value| !value.is_empty()),
             email_verification_redirect: std::env::var("ATOM_EMAIL_VERIFICATION_REDIRECT")
                 .unwrap_or_else(|_| public_url(&public_base_url, "/auth/email/verify")),
+            terminal_email_verification_redirect: nonempty_env(
+                "ATOM_TERMINAL_EMAIL_VERIFICATION_REDIRECT",
+            ),
             password_reset_redirect: std::env::var("ATOM_PASSWORD_RESET_REDIRECT")
                 .unwrap_or_else(|_| public_url(&public_base_url, "/reset-password")),
             email_change_redirect: std::env::var("ATOM_EMAIL_CHANGE_REDIRECT")
@@ -1267,6 +1271,7 @@ impl Config {
             auth_cookie_secure: false,
             auth_cookie_domain: None,
             email_verification_redirect: "http://localhost:8080/auth/email/verify".into(),
+            terminal_email_verification_redirect: None,
             password_reset_redirect: "http://localhost:8080/reset-password".into(),
             email_change_redirect: "http://localhost:8080/confirm-email-change".into(),
             invitation_redirect: "http://localhost:8080/invitations/accept".into(),

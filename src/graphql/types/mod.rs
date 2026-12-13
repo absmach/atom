@@ -1198,6 +1198,14 @@ impl Role {
         self.0.updated_at.map(timestamp)
     }
 
+    async fn created_by(&self) -> Option<ID> {
+        self.0.created_by.map(id)
+    }
+
+    async fn updated_by(&self) -> Option<ID> {
+        self.0.updated_by.map(id)
+    }
+
     /// `"config"` for bootstrap-owned roles; `"system:tenant-admin"` for the
     /// Atom-created tenant administration role. Only `"config"` makes the row
     /// immutable through the API.
@@ -1970,6 +1978,8 @@ pub struct CreateEntityInput {
     pub external_id: Option<String>,
     pub tenant_id: Option<ID>,
     pub attributes: Option<Value>,
+    /// Hex-encoded SHA-256 digest of a device's primary binding code.
+    pub device_binding_code_digest: Option<String>,
 }
 
 #[derive(InputObject)]

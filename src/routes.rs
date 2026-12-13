@@ -111,6 +111,43 @@ pub fn create_router(state: AppState) -> Router {
             post(identity::signup).layer(DefaultBodyLimit::max(auth_body_limit)),
         )
         .route(
+            "/auth/terminal/signup",
+            post(identity::terminal_signup).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/terminal/signup/email",
+            post(identity::terminal_signup_send_code).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/terminal/signup/verify",
+            post(identity::terminal_signup_verify_code)
+                .layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route("/auth/terminal/session", get(identity::terminal_session))
+        .route(
+            "/auth/terminal/devices",
+            get(crate::identity::terminal_devices::dashboard),
+        )
+        .route(
+            "/auth/terminal/devices/claim",
+            post(crate::identity::terminal_devices::claim)
+                .layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/terminal/devices/:id/shares",
+            post(crate::identity::terminal_devices::invite)
+                .layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/terminal/devices/:id/release",
+            post(crate::identity::terminal_devices::release),
+        )
+        .route(
+            "/auth/terminal/shares/:id/decision",
+            post(crate::identity::terminal_devices::decide)
+                .layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
             "/auth/login",
             post(identity::login).layer(DefaultBodyLimit::max(auth_body_limit)),
         )
@@ -118,6 +155,11 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/auth/email/resend",
             post(identity::resend_verification).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/terminal/email/resend",
+            post(identity::terminal_resend_verification)
+                .layer(DefaultBodyLimit::max(auth_body_limit)),
         )
         .route(
             "/auth/password/reset/request",

@@ -193,7 +193,7 @@ pub enum BootstrapCredential {
         #[serde(default)]
         description: Option<String>,
     },
-    /// A pre-provisioned unscoped access token (`atom_<id_hex>_<secret_hex>`).
+    /// A pre-provisioned access token (`atom_<id_hex>_<secret_hex>`).
     /// The operator generates the token once (e.g. from `openssl rand`) and
     /// splices the same value into both this YAML *and* the env file consumed
     /// by downstream services — so `docker compose up` needs no round-trip
@@ -208,6 +208,9 @@ pub enum BootstrapCredential {
         name: String,
         #[serde(default)]
         description: Option<String>,
+        /// With an empty ceiling, the credential can authenticate but inherits no RBAC grants.
+        #[serde(default)]
+        scoped: bool,
     },
 }
 
@@ -1256,9 +1259,18 @@ async fn ensure_credential(
             token,
             name,
             description,
+            scoped,
         } => {
-            ensure_bootstrap_access_token(tx, signing_keys, entity, token, name, description)
-                .await?;
+            ensure_bootstrap_access_token(
+                tx,
+                signing_keys,
+                entity,
+                token,
+                name,
+                description,
+                *scoped,
+            )
+            .await?;
         }
     }
     Ok(())
@@ -1280,7 +1292,7 @@ async fn stamp_managed_credential_in_tx(
     Ok(())
 }
 
-/// Provision an unscoped access token from operator-supplied material. Parses
+/// Provision an access token from operator-supplied material. Parses
 /// the full `atom_<id>_<secret>` string (same format `make_api_key` emits),
 /// then inserts the credential row directly — no ceiling, no expiry. Idempotent
 /// on the credential id.
@@ -1291,6 +1303,7 @@ async fn ensure_bootstrap_access_token(
     token: &str,
     name: &str,
     description: &Option<String>,
+    scoped: bool,
 ) -> Result<()> {
     let name = name.trim();
     if name.is_empty() {
@@ -1340,6 +1353,7 @@ async fn ensure_bootstrap_access_token(
         &identifier,
         secret_hash,
         secret_lookup_hash,
+        scoped,
         &metadata,
         MANAGED_BY_CONFIG,
     )
@@ -1355,7 +1369,6 @@ async fn ensure_bootstrap_access_token(
     let persisted_identifier: Option<String> = row.identifier.clone();
     let persisted_secret_hash: Option<String> = row.secret_hash.clone();
     let persisted_lookup_hash: Option<Vec<u8>> = row.secret_lookup_hash.clone();
-    let scoped: bool = row.scoped;
     let no_expiry: bool = row.no_expiry;
     let persisted_metadata: Value = row.metadata.clone();
     let verifier_matches = match (
@@ -1372,7 +1385,7 @@ async fn ensure_bootstrap_access_token(
         || kind != CredentialKind::AccessToken
         || status != CredentialStatus::Active
         || persisted_identifier.as_deref() != Some(identifier.as_str())
-        || scoped
+        || row.scoped != scoped
         || !no_expiry
         || persisted_metadata != metadata
         || !verifier_matches

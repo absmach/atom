@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
+import { ATOM_UI_FORBIDDEN } from "@/lib/auth/constants";
 
 const loginSchema = z.object({
   identifier: z.string().min(1, "Email or username is required"),
@@ -34,6 +35,9 @@ export function LoginForm() {
     resolver: zodResolver(loginSchema),
     defaultValues: { identifier: "", password: "" },
   });
+  const errorMessage =
+    form.formState.errors.root?.message ??
+    (search.has("denied") ? ATOM_UI_FORBIDDEN : null);
 
   async function onSubmit(values: LoginValues) {
     const response = await fetch("/api/auth/login", {
@@ -63,12 +67,10 @@ export function LoginForm() {
         className="space-y-4 md:space-y-8"
         onSubmit={form.handleSubmit(onSubmit)}
       >
-        {form.formState.errors.root ? (
+        {errorMessage ? (
           <Alert variant="destructive">
             <AlertTitle>Sign in failed</AlertTitle>
-            <AlertDescription>
-              {form.formState.errors.root.message}
-            </AlertDescription>
+            <AlertDescription>{errorMessage}</AlertDescription>
           </Alert>
         ) : null}
         <FormField

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { setAuthCookies } from "@/lib/auth/session";
+import { checkAtomUiAccess } from "@/lib/auth/atom-ui-access";
+import { atomUiAccessError, setAuthCookies } from "@/lib/auth/session";
 import { getGraphqlEndpoint } from "@/lib/graphql/client";
 import { withForwardedClientIpHeaders } from "@/lib/http/client-ip-headers";
 
@@ -43,6 +44,9 @@ export async function POST(request: Request) {
   }
 
   const login = payload.data.login;
+  const status = await checkAtomUiAccess(login.token);
+  if (status !== 200) return atomUiAccessError(status);
+
   const res = NextResponse.json({
     entityId: login.entityId,
     sessionId: login.sessionId,

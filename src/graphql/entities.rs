@@ -254,7 +254,25 @@ impl EntityMutation {
                 ],
             )
             .await?;
-            repo::create_entity_with_audit(
+            let binding_code_digest = if let Some(digest) = input.device_binding_code_digest {
+                let tenant_id = tenant_id.ok_or_else(|| {
+                    AppError::bad_request("A binding code requires a workspace device.")
+                })?;
+                crate::auth::require_capability(
+                    state.pool(),
+                    &auth,
+                    "policy.manage",
+                    scope_for_tenant(Some(tenant_id)),
+                )
+                .await?;
+                let mut bytes = [0u8; 32];
+                hex::decode_to_slice(digest, &mut bytes)
+                    .map_err(|_| AppError::bad_request("Invalid device binding code digest."))?;
+                Some(bytes)
+            } else {
+                None
+            };
+            repo::create_entity_with_binding_code_and_audit(
                 state.pool(),
                 state.config.events.enabled(),
                 Some(auth.entity_id),
@@ -269,6 +287,7 @@ impl EntityMutation {
                     tenant_id,
                     attributes: input.attributes.unwrap_or_default(),
                 },
+                binding_code_digest,
             )
             .await
         }

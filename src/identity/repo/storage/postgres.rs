@@ -225,6 +225,23 @@ pub(super) async fn insert_entity(
     .map_err(entity_write_conflict)
 }
 
+pub(super) async fn insert_device_binding_code(
+    conn: &mut sqlx::PgConnection,
+    device_id: Uuid,
+    digest: &[u8],
+) -> Result<bool, AppError> {
+    let result = sqlx::query(
+        "INSERT INTO device_binding_codes (device_id, code_digest) VALUES ($1, $2)
+         ON CONFLICT (code_digest) DO NOTHING",
+    )
+    .bind(device_id)
+    .bind(digest)
+    .execute(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    Ok(result.rows_affected() == 1)
+}
+
 fn entity_order_by(order: EntityOrderField, dir: SortDir) -> &'static str {
     match (order, dir) {
         (EntityOrderField::CreatedAt, SortDir::Asc) => "e.created_at ASC, e.id ASC",
@@ -390,7 +407,7 @@ pub(super) async fn lock_entity_update(
     current_tenant_id: Option<Uuid>,
 ) -> Result<Option<LockedEntityUpdate>, AppError> {
     sqlx::query_as::<_, LockedEntityUpdate>(
-        r#"SELECT kind, name, profile_id, profile_version_id, attributes FROM entities
+        r#"SELECT kind, status, name, profile_id, profile_version_id, attributes FROM entities
            WHERE id = $1
              AND tenant_id IS NOT DISTINCT FROM $2
              AND deleted_at IS NULL
@@ -399,6 +416,41 @@ pub(super) async fn lock_entity_update(
     .bind(id)
     .bind(current_tenant_id)
     .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_err)
+}
+
+pub(super) async fn lock_platform_deactivation(
+    conn: &mut sqlx::PgConnection,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('atom:platform-admin-deactivation', 0))",
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+pub(super) async fn manage_action_id(
+    conn: &mut sqlx::PgConnection,
+) -> Result<Option<Uuid>, AppError> {
+    sqlx::query_scalar("SELECT id FROM actions WHERE name = 'manage'")
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db_err)
+}
+
+pub(super) async fn other_active_platform_humans(
+    conn: &mut sqlx::PgConnection,
+    excluded: Uuid,
+) -> Result<Vec<Uuid>, AppError> {
+    sqlx::query_scalar(
+        "SELECT id FROM entities WHERE id <> $1 AND tenant_id IS NULL AND kind = 'human'
+         AND status = 'active' AND deleted_at IS NULL ORDER BY created_at, id",
+    )
+    .bind(excluded)
+    .fetch_all(&mut *conn)
     .await
     .map_err(db_err)
 }

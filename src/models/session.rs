@@ -61,6 +61,22 @@ pub struct SignupRequest {
     pub attributes: Value,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifyTerminalSignupRequest {
+    pub challenge_id: Uuid,
+    pub code: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompleteTerminalSignupRequest {
+    pub challenge_id: Uuid,
+    pub proof: String,
+    pub name: String,
+    pub password: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct SignupResponse {
     pub entity_id: Uuid,

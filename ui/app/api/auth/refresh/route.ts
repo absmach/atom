@@ -3,7 +3,8 @@ import {
   AUTH_COOKIE,
   AUTH_META_COOKIE,
   type AuthCookiePayload,
-  getServerToken,
+  atomUiAccessError,
+  getAtomUiSession,
   setAuthCookies,
 } from "@/lib/auth/session";
 import { getGraphqlEndpoint } from "@/lib/graphql/client";
@@ -29,11 +30,10 @@ type GraphqlPayload = {
 };
 
 export async function POST(request: Request) {
-  const token = await getServerToken();
-  if (!token) {
-    return clearAuth(
-      NextResponse.json({ message: "missing authentication" }, { status: 401 }),
-    );
+  const access = await getAtomUiSession();
+  if (access.status !== 200) {
+    const response = atomUiAccessError(access.status);
+    return access.status === 503 ? response : clearAuth(response);
   }
 
   let response: Response;
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
       method: "POST",
       headers: withForwardedClientIpHeaders(request, {
         "content-type": "application/json",
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${access.token}`,
       }),
       body: JSON.stringify({
         query: REFRESH_MUTATION,
