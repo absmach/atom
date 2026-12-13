@@ -1,0 +1,15 @@
+# Decisions · 13 December 2026
+
+Read with [strategy](AGENT-BACKEND-STRATEGY.md) §§2–5, 8, 10–18. These choices govern the digest pilot. Record superseding evidence here.
+
+| Status and choice | Reason and cost | Revisit |
+|---|---|---|
+| Adopt one repository and native Rust authority | Existing policy, PKI, API and transaction semantics survive. Full TypeScript rewrite risks parity and rollback. | Only with funded parity, migration tests and measured net savings. |
+| Adopt portable TypeScript, optional Workers | One provider integration and two deploy targets introduce a service boundary and second build. Keep a local process if Worker CPU, latency or compatibility fails. | Compare engineering hours, cold and warm p95, retries, bundle and support. |
+| Keep SQLite/Fly and PostgreSQL | One persistent process versus scaled writes. D1 would require reworking locks and transaction behavior. Mandatory hosted state complicates replay and export. | Reassess after tested consistency, backup, restoration and cost. |
+| Adopt keyword and optional PostgreSQL vectors | Rank the authorized subset. Extra model or index complexity needs quality evidence. | Compare supported answers, leakage, latency and cost with vectors absent and present. |
+| Adopt database jobs and one-use consent | Broker may be off and audit is best effort. Durable attempts and an action ledger cost writes. SMTP cannot atomically acknowledge a database transaction. | Consider FluxMQ fan-out after measuring polling and queue age. Keep uncertain sends fenced. |
+| Defer selective WASM, Propeller and isolated sandboxes | Profile pure transforms first. Customer code requires independent identity, isolation, egress and teardown verification. | Only after measurable CPU pressure or a real execution use case. |
+| Defer ontology, graphs, richer ingestion and Magistrala | Current need is text citations. More formats and device events add parsers, provenance and access checks. | Benchmark reviewed multi-hop questions or qualify concrete device workflows. |
+
+**Economics.** Hypothetical monthly budget for 1,000 attempts and 900 useful reports, including retries. Assume $10 for model calls, $2 storage, $3 active execution, $6 idle capacity and $1 mail and monitoring. $22 / 900 gives $0.0244 per useful report. These are assumptions, independent of vendor quotes. Include origin round trips, waiting for inference, recovery and failed calls. Track acceptance separately from delivery. Reprice with invoices and check [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) and [limits](https://developers.cloudflare.com/workers/platform/limits/) before deployment (strategy snapshot dated 13 December 2026). No pilot performance or usage is assumed.
