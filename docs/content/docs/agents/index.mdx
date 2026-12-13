@@ -13,7 +13,7 @@ From a checkout with the Rust build prerequisites, Node 24, pnpm 10 and Python 3
 bash scripts/agents-local.sh
 ```
 
-The script builds the SDK and Atom, uses disposable SQLite storage and a loopback SMTP sink, and runs the deterministic model in Node and a local workerd scheduled handler. The workerd harness maps a test origin to the same Rust listener on loopback. It exercises the native scheduler, process restarts and the uncertain-send path. Allow several minutes after compilation. The temporary service exits and removes the fixture when the exercise ends.
+The script builds the SDK and Atom, uses disposable SQLite storage and a loopback SMTP sink, and runs the deterministic model in Node and a local workerd scheduled handler. The workerd harness maps a test origin to the same Rust listener on loopback. It exercises the native scheduler, process restarts and the uncertain-send path. A second isolated run tests the [staging checks](/agents/operations#staging-smoke-test) with a simulated model response and an accelerated timer. Allow several minutes after compilation. The temporary service exits and removes the fixture when the exercise ends.
 
 ## Create a report
 

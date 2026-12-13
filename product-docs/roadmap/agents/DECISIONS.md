@@ -27,3 +27,7 @@ Read with [strategy](AGENT-BACKEND-STRATEGY.md) §§2–5, 8, 10–18. These cho
 - Reserve the dedicated credential ID across all ordinary authentication paths even with the feature disabled. A grant-free service otherwise retains self-service operations. Use the canonical token verifier against a live row only on runner routes and reject any scoped ceiling. Revoke old tokens before changing the reservation. Revisit multi-origin trust with partitioned service identities.
 - After a claim checkpoint, recheck the live lease and all sources. For history, collect rows before validating the full selection once per batch. An earlier permission decision must not survive a lock wait. The operator still trusts a runner that already received permitted text. Recheck access at the next boundary.
 - Reject embedded NUL in user settings before PostgreSQL JSON conversion. Use fair scheduling so a persistently busy dispatch tick cannot indefinitely preempt cleanup.
+
+## Release qualification
+
+Use local staging for this iteration. Exercise the same adapter with intercepted model responses and keep SMTP on a disposable sink. Measure recovery after a forced stop, a paced workload and a queue burst. One scheduled trigger can attempt at most one claim per minute. Real model quality, cost and sustainable hosted throughput require separate evidence before enabling hosted service. Keep the feature off by default. Revisit on the first approved deployment.

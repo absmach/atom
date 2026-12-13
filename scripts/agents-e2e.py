@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Disposable native SQLite digest exercise. Never accepts an external database or mail host."""
+"""Disposable native digest exercise. Never accepts an external database or mail host."""
 
+import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import email
 from email import policy
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import secrets
 import socket
 import socketserver
@@ -17,9 +21,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,7 +109,7 @@ class Lab:
                 raise RuntimeError("isolated origin failed to start. " + (lines[-1][:200] if lines else ""))
             try:
                 return self.http("/health/ready", expect=(200, 503)) is not None
-            except (URLError, ConnectionError):
+            except ConnectionError:
                 return False
         until(ready, 45)
 
@@ -125,21 +127,23 @@ class Lab:
             headers["Content-Type"] = "text/markdown"
         elif data is not None:
             data = json.dumps(data).encode()
-        req = Request(self.origin + path, data=data, headers=headers, method=method)
+        # Never forward fixture credentials via environment proxies or redirect chains.
+        method = method or ("POST" if data is not None else "GET")
+        conn = HTTPConnection(self.origin.removeprefix("http://"), timeout=20)
         try:
-            res = urlopen(req, timeout=20)
-        except HTTPError as exc:
-            res = exc
-        with res:
+            conn.request(method, path, data, headers)
+            res = conn.getresponse()
             raw = res.read()
             if res.status not in expect:
                 detail = ""
                 if res.status == 400 and "json" in res.headers.get("Content-Type", ""):
                     detail = json.loads(raw).get("error", "")[:160]
-                raise AssertionError(f"{req.method if method else req.get_method()} {path.split('?')[0]} HTTP {res.status} {detail}")
+                raise AssertionError(f"{method} {path.split('?')[0]} HTTP {res.status} {detail}")
             if res.status >= 400 or not raw:
                 return None
             return json.loads(raw) if "json" in res.headers.get("Content-Type", "") else raw
+        finally:
+            conn.close()
 
     def gql(self, token, query):
         out = self.http("/graphql", token, {"query": query})
@@ -167,6 +171,82 @@ class Lab:
                    ["node", "--experimental-strip-types", "src/local.ts", "--once"])
         subprocess.run(command,
                        check=True, cwd=ROOT / "agent", timeout=30, env=env)
+
+    def canary(self, count=4, spacing=0):
+        """Exercise the staging checks with synthetic data and no external I/O."""
+        stage = runpy.run_path(str(ROOT / "scripts/agents-staging.py"))
+        self.env.update(ATOM_AGENT_MODEL="gpt-4o-mini", ATOM_RATE_LIMIT_ENABLED="true",
+                        ATOM_AGENT_INPUT_MICROS_PER_MILLION="150000",
+                        ATOM_AGENT_OUTPUT_MICROS_PER_MILLION="600000")
+        self.start()
+        session, tenant = self.signup("canary")
+        recipient = "canary@example.test"
+        folder = self.tmp / "sink"
+        folder.mkdir()
+        env = dict(ORIGIN="https://stage.example.test", TENANT=tenant, SESSION=session,
+                   ATOM_AGENT_MAX_COST_MICROS="1536", SINK_ADDRESS=recipient)
+        stage["configure"](env, count, count * 4608, spacing)
+        for overrides, budget in [
+            (dict(ORIGIN="http://example.test"), count * 4608),
+            (dict(ORIGIN="https://example.test/redirect"), count * 4608),
+            (dict(SINK_ADDRESS="canary@example.com"), count * 4608),
+            ({}, count * 4608 - 1),
+        ]:
+            try:
+                stage["configure"]({**env, **overrides}, count, budget)
+            except stage["Stop"]:
+                continue
+            raise AssertionError("unsafe staging configuration accepted")
+
+        def checkpoint(step, job):
+            if step == "queued":
+                # Crash the origin with the full burst outstanding. Use an accelerated
+                # cron timer, never a hosted Worker or a real provider key.
+                if not processes:
+                    self.stop(crash=True)
+                    self.start()
+                calls = 1 if spacing else count
+                process = subprocess.Popen(
+                    ["node", "../scripts/agents-workerd.mjs", "--model-fixture", str(calls)],
+                    cwd=ROOT / "agent", env=dict(PATH=os.environ["PATH"], HOME=str(self.tmp),
+                        ATOM_AGENT_ORIGIN=self.origin, ATOM_AGENT_RUNNER_TOKEN=self.token))
+                processes.append(process)
+            elif step == "restart":
+                for process in processes:
+                    process.wait(timeout=30)
+                    assert process.returncode == 0
+                self.start()
+            elif step == "approve":
+                assert job["cost_micros"] == 117
+                self.http("/v1/agents/runs/" + job["id"] + "/approve?tenant_id=" + tenant,
+                          session, {"digest": job["preview"]["digest"]})
+            elif step == "rollback":
+                self.start(enabled=False, dispatch=False)
+            elif step == "export":
+                for i, mail in enumerate(self.sink.mail):
+                    (folder / f"{i}.eml").write_bytes(mail.as_bytes())
+
+        processes = []
+        try:
+            http = stage["client"](self.origin, session, HTTPConnection)
+            # Long paced tests share the origin's normal per-minute request allowance.
+            result = stage["exercise"](http, tenant, recipient, count, 1536, folder, checkpoint,
+                                       interval=1 if spacing else .1,
+                                       timeout=60 + count * spacing, spacing=spacing)
+            assert result["retries"] == 0 and result["successful_draft_micros"] == 117 * count
+            (folder / "duplicate.eml").write_bytes(self.sink.mail[0].as_bytes())
+            try:
+                stage["verify_mail"](folder, {})
+            except stage["Stop"]:
+                pass
+            else:
+                raise AssertionError("duplicate sink receipt accepted")
+            print("PASS local staging rehearsal with accelerated workerd and simulated provider.")
+        finally:
+            for child in processes:
+                if child.poll() is None:
+                    child.terminate()
+                    child.wait(timeout=10)
 
     def run(self):
         for invalid, expected in [
@@ -384,14 +464,65 @@ class Lab:
         print("PASS SQLite, two tenants, private citations, correction, schedule, restart, consent, cancellation, deletion, uncertain SMTP and disable.")
 
 
-if __name__ == "__main__":
+@contextmanager
+def isolated_backend(postgres):
+    if not postgres:
+        yield None
+        return
+    # Use only the local Docker socket and an already present test image.
+    docker = ["docker", "--host", "unix:///var/run/docker.sock"]
+    secret = secrets.token_hex(32)
+    container = subprocess.check_output(
+        [*docker, "run", "--pull=never", "-d", "--rm", "--tmpfs", "/var/lib/postgresql:rw,size=650m",
+         "-e", "POSTGRES_PASSWORD", "-p", "127.0.0.1::5432", "pgvector/pgvector:pg18"],
+        env=dict(PATH=os.environ["PATH"], POSTGRES_PASSWORD=secret), text=True).strip()
+    try:
+        port = int(subprocess.check_output([*docker, "port", container, "5432/tcp"],
+                                           text=True).strip().removeprefix("127.0.0.1:"))
+        execute = [*docker, "exec", container]
+        until(lambda: subprocess.run([*execute, "pg_isready", "-q", "-h", LOOP, "-U", "postgres"],
+                                     timeout=5).returncode == 0, seconds=45)
+        subprocess.run([*execute, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c",
+                        "CREATE EXTENSION vector", "-c", "SHOW server_version"], check=True)
+        yield f"postgres://postgres:{secret}@127.0.0.1:{port}/postgres"
+    finally:
+        subprocess.run([*docker, "stop", container], stdout=subprocess.DEVNULL, check=True)
+
+
+def local_test(count=None, postgres=False, spacing=0):
     with tempfile.TemporaryDirectory(prefix="atom-digest-") as folder, socketserver.ThreadingTCPServer((LOOP, 0), Mail) as sink:
         sink.mail, sink.lose_ack, sink.release = [], False, threading.Event()
         threading.Thread(target=sink.serve_forever, daemon=True).start()
         lab = Lab(Path(folder), sink)
         try:
-            lab.run()
+            with isolated_backend(postgres) as db:
+                if db:
+                    lab.env["DATABASE_URL"] = db
+                try:
+                    if count:
+                        lab.canary(count, spacing)
+                    else:
+                        lab.run()
+                finally:
+                    sink.release.set()
+                    lab.stop()
         finally:
-            sink.release.set()
-            lab.stop()
             sink.shutdown()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--canary-runs", type=int, choices=range(1, 21),
+                        help="Run only the local accelerated staging rehearsal.")
+    parser.add_argument("--postgres", action="store_true",
+                        help="Use disposable local Docker PostgreSQL 18 with pgvector for the rehearsal.")
+    parser.add_argument("--spacing-seconds", type=int, default=0,
+                        help="Gap between local rehearsal submissions, zero for a burst.")
+    args = parser.parse_args()
+    if (args.postgres or args.spacing_seconds) and not args.canary_runs:
+        parser.error("--postgres and --spacing-seconds require --canary-runs")
+    if args.canary_runs:
+        local_test(args.canary_runs, args.postgres, args.spacing_seconds)
+    else:
+        local_test()
+        local_test(4)

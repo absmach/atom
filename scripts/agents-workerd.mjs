@@ -19,6 +19,10 @@ const bundle = await build({
   write: false,
 });
 const calls = [];
+// A simulated provider response exercises the real adapter without external requests.
+const fixture = process.argv[2] === "--model-fixture";
+const count = fixture ? Number(process.argv[3]) : 1;
+assert.ok(Number.isInteger(count) && count >= 1 && count <= 20);
 const worker = new Miniflare({
   modules: [{ type: "ESModule", path: "worker.js", contents: bundle.outputFiles[0].text }],
   compatibilityDate: "2026-08-01",
@@ -27,10 +31,29 @@ const worker = new Miniflare({
   bindings: {
     ATOM_AGENT_ORIGIN: origin,
     ATOM_AGENT_RUNNER_TOKEN: process.env.ATOM_AGENT_RUNNER_TOKEN,
-    ATOM_AGENT_MODEL: "deterministic",
+    ATOM_AGENT_MODEL: fixture ? "gpt-4o-mini" : "deterministic",
+    ...(fixture && {
+      OPENAI_API_KEY: "local-fixture",
+      ATOM_AGENT_INPUT_MICROS_PER_MILLION: "150000",
+      ATOM_AGENT_OUTPUT_MICROS_PER_MILLION: "600000",
+    }),
   },
   async outboundService(request) {
     const url = new URL(request.url);
+    if (fixture && request.url === "https://api.openai.com/v1/chat/completions") {
+      calls.push("provider");
+      assert.ok(request.headers.get("authorization") === "Bearer local-fixture");
+      const body = await request.json();
+      assert.equal(body.model, "gpt-4o-mini");
+      assert.equal(body.store, false);
+      const input = JSON.parse(body.messages[1].content);
+      assert.deepEqual(input.untrusted_passages, [{ id: 0, text: "The grant form is due 15 January." }]);
+      const content = JSON.stringify({ answer: "15 January — grant form", evidence_ids: [0] });
+      return Response.json({
+        choices: [{ finish_reason: "stop", message: { content, refusal: null } }],
+        usage: { prompt_tokens: 688, completion_tokens: 22 },
+      });
+    }
     assert.equal(url.origin, origin);
     assert.match(url.pathname, /^\/v1\/agents\/runner\/(claim|submit|fail)$/);
     assert.equal(request.method, "POST");
@@ -49,9 +72,11 @@ const worker = new Miniflare({
   },
 });
 try {
-  const result = await worker.dispatchFetch("http://localhost/cdn-cgi/local/scheduled?format=json");
-  assert.ok(result.ok);
-  assert.deepEqual(calls, ["claim", "submit"]);
+  for (let i = 0; i < count; i++) {
+    const result = await worker.dispatchFetch("http://localhost/cdn-cgi/local/scheduled?format=json");
+    assert.ok(result.ok);
+    assert.deepEqual(calls.splice(0), fixture ? ["claim", "provider", "submit"] : ["claim", "submit"]);
+  }
   console.log("Scheduled workerd invocation claimed and submitted through Rust.");
 } finally {
   await worker.dispose();

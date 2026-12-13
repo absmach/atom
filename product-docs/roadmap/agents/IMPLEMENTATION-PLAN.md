@@ -1,7 +1,7 @@
 # Document digest implementation plan
 
 13 December 2026 · absmach/atom · feat/atom-agents-v1 → feat/universal-backend
-BASE_SHA `787783d11f3f59d0706d17f325942e02211b2d31` (fetched). [Strategy](AGENT-BACKEND-STRATEGY.md) checkpoint tree `b9f152efa49a9ab3a24576c8ee8306602a8e2de3` (GPG unavailable). Planning checkpoint tree `73b741d906ecc6faf6c50ee8e134c0c05220df39`. Both are local tree objects. Read [architecture](ARCHITECTURE.md), [decisions](DECISIONS.md) and [evidence](DELIVERY-STATUS.md).
+BASE_SHA `787783d11f3f59d0706d17f325942e02211b2d31` (fetched). [Strategy](AGENT-BACKEND-STRATEGY.md) commit `9fe9343d465949127d0bbc437e141de98b25c26e`. Planning commit `717567cde58162fc7ac254bf3aef33af03947615`. Read [architecture](ARCHITECTURE.md), [decisions](DECISIONS.md) and [evidence](DELIVERY-STATUS.md).
 
 ## Outcome
 
@@ -17,7 +17,7 @@ People lose track of deadlines spread over private notes. Save an instruction, p
 | D · E05/E11 | sdk/ts/, existing native process | typescript_worker owns agent/** including runtime tests. Claim and submit through SDK transport. | Untrusted functions and hosted state |
 | E · integration | ui/, docs/, .github/workflows/ | Lead owns screen, scripts, CI, docs, cross-process tests. Independent read-only review follows integration. | More templates |
 
-A defines B–D contracts. Develop B–D together, then E. Install migrations with feature off, enable for test fixtures, exercise local and Workers runtime, review, then authorized staging with real model and sink, canary after recovery and capacity proofs. Fixture uses two tenants, active human membership, verified mailbox, service with no grants, private note “Submit the grant form by 15 January”, malicious text and a corrected preference. Require isolated provider input, durable history, exact preview, one sink receipt and fail-closed revocation.
+A defines B–D contracts. Develop B–D together, then E. Install migrations with feature off, enable for test fixtures, exercise local and Workers runtime, review and qualify locally with a sink. The approved staging environment for this run is local. Verify live model usage and hosted capacity before enabling a hosted canary. Fixture uses two tenants, active human membership, verified mailbox, service with no grants, private note “Submit the grant form by 15 January”, malicious text and a corrected preference. Require isolated provider input, durable history, exact preview, one sink receipt and fail-closed revocation.
 
 ## Shared v1 contract
 

@@ -67,48 +67,43 @@ Use the Worker in `agent/` with secrets in the deployment secret store. The docs
 
 ## Staging smoke test
 
-Use only an explicitly authorized disposable staging tenant and a verified synthetic mailbox on a non-relaying mail sink. Have the deployed cron be the only runner. Set the real model on the origin and Worker and enable sink-only dispatch. Confirm routing with the operator before approving. Supply `ORIGIN`, `SESSION` and `TENANT` from the staging environment. Do not echo credentials.
+Run the [local exercise](/agents) first. For a repeatable burst and crash test, use these commands after the build. The second command needs a local Linux Docker socket and a cached `pgvector/pgvector:pg18` image. Each uses fresh storage and a loopback SMTP sink. The burst checks queue 20 runs before killing and restarting the origin. The third spaces four submissions two seconds apart. All use accelerated local scheduled invocations. The model HTTP response is simulated. No external credentials are read.
 
 ```bash
-set -eu
-auth="Authorization: Bearer $SESSION"
-base="$ORIGIN/v1/agents"
-source=$(printf '%s' 'The grant form is due 15 January.' | curl -fsS -H "$auth" -H 'Content-Type: text/plain' --data-binary @- "$ORIGIN/files?name=canary.txt&tenant_id=$TENANT" | jq -er .id)
-body=$(jq -n --arg id "$source" '{purpose:"Which form is due in January?",source_ids:[$id],timezone:"UTC",preference:"Dates first",daily_at:null}')
-agent=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' --data-binary "$body" "$base/definitions?tenant_id=$TENANT" | jq -er 'select(.model=="gpt-4o-mini")|.id')
-runs="$base/definitions/$agent/runs?tenant_id=$TENANT"
-run=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' --data-binary '{}' "$runs" | jq -er .id)
-inspect() { curl -fsS -H "$auth" "$runs" | jq -e --arg id "$run" '.[]|select(.id==$id)'; }
-inspect
+python3 scripts/agents-e2e.py --canary-runs 20
+python3 scripts/agents-e2e.py --canary-runs 20 --postgres
+python3 scripts/agents-e2e.py --canary-runs 4 --spacing-seconds 2
 ```
 
-Wait for the deployed Worker to claim and submit. Verify its request ID in restricted logs, one citation to the uploaded source, the expected date, and nonzero provider usage. Inspect the exact preview privately. Restart the staging Rust process through the approved deployment mechanism and verify the digest remains unchanged before granting consent. The following manual step sends to the sink.
+### Deployed check
+
+Get explicit approval for an isolated staging deployment, disposable tenant and spending limit. Use a dedicated, empty, non-relaying sink and a verified synthetic address ending in `.test`. Confirm SMTP routing and network isolation independently. Use the deployed cron as the only runner. Configure `gpt-4o-mini` and the same rates and cap on both sides. Give only the Worker the approved provider key. Enable sink dispatch. Keep the credential reservation on every origin during restarts and rollback.
+
+From the repo root, inject `ORIGIN` (bare staging HTTPS URL), `TENANT` (UUID), `SESSION` (owner session), `SINK_ADDRESS`, `ATOM_AGENT_MAX_COST_MICROS` (the deployed cap) and `APPROVED_MICROS` (authorized total) into a private operator shell. Ensure the session will last through the check. Keep shell tracing off. Begin with one run.
 
 ```bash
-digest=$(inspect | jq -er 'select(.status=="awaiting_approval") | .preview.digest')
-decision=$(jq -n --arg digest "$digest" '{digest:$digest}')
-approve="$base/runs/$run/approve?tenant_id=$TENANT"
-curl -fsS -H "$auth" -H 'Content-Type: application/json' --data-binary "$decision" "$approve"
-test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" -H 'Content-Type: application/json' --data-binary "$decision" "$approve")" = 409
-inspect
+umask 077
+sink_export=$(mktemp -d)
+printf 'Private sink export directory %s\n' "$sink_export"
+python3 scripts/agents-staging.py --runs 1 --budget-micros "$APPROVED_MICROS" --sink-export "$sink_export"
 ```
 
-Verify one provider acceptance and one matching sink message. Remove only the synthetic source and check that neither the saved answer nor a new run remains available.
+1. Confirm the displayed target and cost. The script uploads a 33-byte synthetic note, creates a manual definition and starts the batch. It checks the date, cited source and byte range, usage, budget and exact recipient. It rejects extra proposals and leaves one for inspection.
+2. Match the printed request IDs to submitted actions in the deployed Worker's restricted logs and confirm model activity in the approved account. Stop cron. Restart Rust through the staging deployment controls, verify a new process is healthy and confirm the restart at the prompt. The script checks that the pending report, preview and decisions survived.
+3. In the owner UI, select the new definition, read the only pending preview and approve it only if the content and test address match. The script waits for acceptance, checks that replay fails with HTTP 409, deletes only the new source and verifies redaction and denial of a new run. Stop and investigate any uncertain send.
+4. Keep cron off. Disable dispatch and agents on every node and restart. Confirm rollback at the prompt. The script checks readiness and HTTP 404 for history. Export **every** message from the isolated sink into the printed directory as individual `.eml` files. It expects exactly one and compares Message-ID, recipient, subject and body against the preview. Keep exports private and apply the test retention policy.
 
-```bash
-curl -fsS -X DELETE -H "$auth" "$ORIGIN/files/$source"
-inspect | jq -e '.answer == null and .preview == null'
-test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" -H 'Content-Type: application/json' --data-binary '{}' "$runs")" = 403
-```
+If interrupted, stop triggers and dispatch, inspect the printed run IDs, cancel outstanding proposals and reconcile any dispatch before another test. Remove the synthetic file by its printed ID through the owner UI. The script never retries a failed request. It leaves the definition and receipt metadata in the disposable tenant. A passing script still requires operator evidence of deployment, restart, complete sink export, billing and rollback.
 
-Stop Worker triggers, disable dispatch and agents, restart the canary, and check both rollback assertions.
+### Capacity and canary limits
 
-```bash
-test "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$runs")" = 404
-curl -fsS "$ORIGIN/health/ready"
-```
+One configured cron attempts at most one claim per minute, or 60 attempts per hour under ideal scheduling. Three attempts on every run would consume those slots with 20 runs. One tenant can hold one active model lease. SMTP makes at most one call per two-second sweep on each native worker. Timeouts, backoff, network calls and cold starts reduce throughput. These are scheduling bounds. Local accelerated results cannot establish hosted capacity.
 
-Record actual geography, payloads, concurrency, queue recovery time, provider cost, p95 latency, failure rate and cold starts. Qualify a measured sustainable throughput and queue-age threshold before expanding beyond the canary. No hosted capacity is implied by the local exercise.
+At the default cap, allow up to 4,608 micro-USD per run for three attempts, or 92,160 for 20 runs. Use the deployed cap and approved rates. The check reserves room in its budget calculation for every attempt. The successful draft estimate excludes failed calls, hosting, storage and mail. Reconcile actual charges against provider records.
+
+After the single-run check, repeat on a fresh authorized fixture with `--runs 20` and a separately approved budget. To compare paced traffic on another fresh fixture, add `--spacing-seconds 90` for one submission every 90 seconds or set the intended pilot interval. The submission window is limited to 30 minutes. Check the actual arrival rate and repeat across peak periods. The script records nearest-rank p50 and p95 from submission to observed preview, peak observed queued count, drain time from first and last submission, throughput and retries. Polling can miss short queue peaks and adds observation latency. Record region, build and Worker versions, cold starts, queue age, failures, model usage and total spend.
+
+Before enabling a canary, set explicit approved limits on arrivals, queue age, p95 and cost from staging measurements. Start with one tenant and one manual run. Expand only if the backlog returns to zero, the sustained rate fits those limits and the sink and source-removal checks pass. Stop immediately for unauthorized context, a duplicate or uncertain effect, a growing backlog or a breached limit. Keep dispatch disabled until reconciliation is complete.
 
 ## Monitoring and recovery
 
