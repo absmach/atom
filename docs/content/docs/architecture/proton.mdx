@@ -304,7 +304,10 @@ no Proton tool at runtime.
   `delete`, `manage_credentials`) and `File` (`read`, `update`, `delete`).
   What the app leaves out is refused; at startup Atom logs a warning for each
   missing model and action, and with `ATOM_APP_STRICT=true` refuses to start.
-  The Magistrala example declares all but `File`.
+  What an app leaves out on purpose, the deployment names in
+  `ATOM_APP_WITHOUT` (`files`, `pki`, `endpoints`, `check`): Atom neither
+  warns of it nor refuses to start. The Magistrala example declares all but
+  `File`, and runs with `ATOM_APP_STRICT=true` and `ATOM_APP_WITHOUT=files`.
 
 ## Startup
 

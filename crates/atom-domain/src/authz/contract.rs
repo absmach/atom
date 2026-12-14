@@ -6,6 +6,8 @@
 //! what it left out is refused. That may be meant (an app with no files, no
 //! PKI), or a mistake that would otherwise show only as refusals. Atom names
 //! at startup what is missing, and with `ATOM_APP_STRICT` refuses to start.
+//! What a deployment leaves out on purpose it names in `ATOM_APP_WITHOUT`
+//! ([`FEATURES`]): Atom then neither warns of it nor refuses to start.
 
 use atom_app::App;
 
@@ -91,6 +93,22 @@ pub fn covers(kind: &str, action: &str) -> Option<bool> {
     Some(actions.iter().any(|(a, _)| *a == action))
 }
 
+/// What an app may leave out on purpose, by name (`ATOM_APP_WITHOUT`): files,
+/// certificate authorities, custom API endpoints, the check API.
+pub const FEATURES: [&str; 4] = ["files", "pki", "endpoints", "check"];
+
+/// The feature of [`FEATURES`] `r` belongs to, if any: everything else is
+/// what any app Atom serves needs.
+fn feature(r: &Requirement) -> Option<&'static str> {
+    match r.action {
+        _ if r.model == FILE_MODEL => Some("files"),
+        "provision_pki" => Some("pki"),
+        "call_endpoints" => Some("endpoints"),
+        "check_access" => Some("check"),
+        _ => None,
+    }
+}
+
 /// What of [`requirements`] `app` does not declare.
 pub fn missing(app: &App) -> Vec<Requirement> {
     requirements(app)
@@ -100,8 +118,16 @@ pub fn missing(app: &App) -> Vec<Requirement> {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("the app lacks what Atom's APIs check ({}); declare it, or unset ATOM_APP_STRICT", list(.0))]
-pub struct Incomplete(pub Vec<Requirement>);
+pub enum Incomplete {
+    #[error(
+        "the app lacks what Atom's APIs check ({}); declare it, name its feature in \
+         ATOM_APP_WITHOUT, or unset ATOM_APP_STRICT",
+        list(.0)
+    )]
+    Missing(Vec<Requirement>),
+    #[error("ATOM_APP_WITHOUT names `{0}`, not one of {FEATURES:?}")]
+    UnknownFeature(String),
+}
 
 fn list(missing: &[Requirement]) -> String {
     missing
@@ -111,14 +137,21 @@ fn list(missing: &[Requirement]) -> String {
         .join(", ")
 }
 
-/// Name what `app` lacks, one warning each; with `strict`, refuse it.
-pub fn verify(app: &App, strict: bool) -> Result<(), Incomplete> {
-    let missing = missing(app);
+/// Name what `app` lacks, one warning each, but for the features `without`
+/// leaves out on purpose; with `strict`, refuse it.
+pub fn verify(app: &App, strict: bool, without: &[String]) -> Result<(), Incomplete> {
+    if let Some(unknown) = without.iter().find(|f| !FEATURES.contains(&f.as_str())) {
+        return Err(Incomplete::UnknownFeature(unknown.clone()));
+    }
+    let missing: Vec<Requirement> = missing(app)
+        .into_iter()
+        .filter(|r| feature(r).is_none_or(|f| !without.iter().any(|w| w == f)))
+        .collect();
     if missing.is_empty() {
         return Ok(());
     }
     if strict {
-        return Err(Incomplete(missing));
+        return Err(Incomplete::Missing(missing));
     }
     for r in &missing {
         tracing::warn!(
@@ -183,7 +216,7 @@ mod tests {
     fn atom_default_app_declares_everything_atom_checks() {
         let app = App::atom().expect("Atom's default app compiles");
         assert_eq!(missing(&app), vec![]);
-        assert!(verify(&app, true).is_ok());
+        assert!(verify(&app, true, &[]).is_ok());
     }
 
     /// Magistrala's app keeps no files; everything else Atom checks, it
@@ -199,6 +232,13 @@ mod tests {
             .map(|r| format!("{}:{}", r.model, r.action))
             .collect();
         assert_eq!(missing, ["File:read", "File:update", "File:delete"]);
+        // Left out on purpose, it passes strict.
+        assert!(verify(&app, true, &[]).is_err());
+        assert!(verify(&app, true, &["files".to_string()]).is_ok());
+        assert!(matches!(
+            verify(&app, true, &["file".to_string()]),
+            Err(Incomplete::UnknownFeature(f)) if f == "file"
+        ));
     }
 
     #[test]
@@ -226,8 +266,8 @@ mod tests {
             .iter()
             .any(|r| r.model == "Workspace" && r.action == "read"));
 
-        assert!(verify(&app, false).is_ok());
-        let refused = verify(&app, true).unwrap_err().to_string();
+        assert!(verify(&app, false, &[]).is_ok());
+        let refused = verify(&app, true, &[]).unwrap_err().to_string();
         assert!(refused.contains("Platform:create_tenant"), "{refused}");
     }
 }

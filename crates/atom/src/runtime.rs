@@ -41,7 +41,7 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     let applied = atom_app::migrate(&database).await?;
     tracing::info!(app_migrations = applied.len(), "migrations applied");
     if let Ok(app) = atom_app::atom_project() {
-        crate::authz::contract::verify(app, cfg.app_strict)?;
+        crate::authz::contract::verify(app, cfg.app_strict, &cfg.app_without)?;
     }
 
     certs::authority::key_provider::validate_startup(&pool, &cfg.pki_ca_keys).await?;
