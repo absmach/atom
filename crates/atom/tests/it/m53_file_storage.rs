@@ -89,7 +89,7 @@ impl Harness {
             &self.keys.primary,
             3600,
             BASE,
-            "magistrala",
+            BASE,
         )
         .expect("encode jwt")
     }

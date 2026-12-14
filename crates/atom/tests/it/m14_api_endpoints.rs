@@ -54,7 +54,7 @@ async fn token_for_entity(pool: &Database, keys: &ActiveKeys, entity_id: Uuid) -
         &keys.primary,
         3600,
         "http://localhost:8080",
-        "magistrala",
+        "http://localhost:8080",
     )
     .expect("encode jwt")
 }

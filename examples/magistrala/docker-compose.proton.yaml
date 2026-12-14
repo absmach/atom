@@ -8,5 +8,8 @@ services:
     image: ${ATOM_IMAGE:-atom:local}
     environment:
       ATOM_APP_DIR: /etc/atom/app
+      # Magistrala's services verify Atom's tokens for this audience; Atom's
+      # own default is its issuer URL.
+      ATOM_JWT_AUDIENCE: magistrala
     volumes:
       - ${ATOM_MAGISTRALA_APP:?set ATOM_MAGISTRALA_APP to the absolute path of examples/magistrala}:/etc/atom/app:ro

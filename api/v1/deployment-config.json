@@ -289,7 +289,7 @@
     "ATOM_HTTP_SHUTDOWN_DRAIN_TIMEOUT_SECS": 30,
     "ATOM_INVITATION_EXPIRY_SECS": 604800,
     "ATOM_INVITATION_REDIRECT": "derived:ATOM_PUBLIC_BASE_URL + /invitations/accept",
-    "ATOM_JWT_AUDIENCE": "magistrala",
+    "ATOM_JWT_AUDIENCE": "derived:ATOM_JWT_ISSUER",
     "ATOM_JWT_ISSUER": "derived:ATOM_PUBLIC_BASE_URL without a trailing slash",
     "ATOM_KEY_ENCRYPTION_KEY": null,
     "ATOM_KEY_ENCRYPTION_KEY_ID": "local:v1",

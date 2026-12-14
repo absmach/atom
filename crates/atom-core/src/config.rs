@@ -1123,6 +1123,8 @@ impl Config {
         let jwt_expiry_secs = env_positive_lifetime_secs("JWT_EXPIRY_SECS", 3_600)?;
         let refresh_tokens =
             refresh_tokens_from_env(jwt_expiry_secs, signing_keys.key_encryption_key.is_some())?;
+        let jwt_issuer = std::env::var("ATOM_JWT_ISSUER")
+            .unwrap_or_else(|_| public_base_url.trim_end_matches('/').to_string());
         Ok(Config {
             database_url: std::env::var("DATABASE_URL").context("DATABASE_URL must be set")?,
             db_pool: db_pool_from_env()?,
@@ -1153,10 +1155,8 @@ impl Config {
                 enabled: env_bool_default("ATOM_METRICS_ENABLED", true)?,
             },
             jwt_expiry_secs,
-            jwt_issuer: std::env::var("ATOM_JWT_ISSUER")
-                .unwrap_or_else(|_| public_base_url.trim_end_matches('/').to_string()),
-            jwt_audience: std::env::var("ATOM_JWT_AUDIENCE")
-                .unwrap_or_else(|_| "magistrala".to_string()),
+            jwt_audience: std::env::var("ATOM_JWT_AUDIENCE").unwrap_or_else(|_| jwt_issuer.clone()),
+            jwt_issuer,
             app_strict: env_bool_default("ATOM_APP_STRICT", false)?,
             refresh_tokens,
             admin_entity_id: env_parse("ADMIN_ENTITY_ID", ADMIN_ENTITY_ID)?,
@@ -1271,7 +1271,7 @@ impl Config {
             metrics: MetricsConfig::default(),
             jwt_expiry_secs: 3600,
             jwt_issuer: "http://localhost:8080".to_string(),
-            jwt_audience: "magistrala".to_string(),
+            jwt_audience: "http://localhost:8080".to_string(),
             app_strict: false,
             refresh_tokens: RefreshTokenConfig::default_with(3600),
             admin_entity_id: ADMIN_ENTITY_ID,
