@@ -40,3 +40,25 @@ entity Channel in [Workspace, Group] {
   subscribers: Set<Device>,
 };
 action "publish", "subscribe" appliesTo { principal: [Device, Human], resource: [Channel] };
+
+// What Atom's own APIs check (see Atom's app contract): the platform's one
+// record, a workspace's members, callers' credentials, the check API,
+// certificate authorities and custom API endpoints.
+entity Platform;
+
+action "create_tenant", "manage_platform", "read_platform", "rotate_keys" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Platform],
+};
+action "check_access", "provision_pki" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Platform, Workspace],
+};
+action "manage_members", "call_endpoints" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Workspace],
+};
+action "manage_credentials" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Human, Device, ServiceAccount, Workload, Application, Agent],
+};

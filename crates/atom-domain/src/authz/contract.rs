@@ -132,6 +132,21 @@ mod tests {
         assert!(verify(&app, true).is_ok());
     }
 
+    /// Magistrala's app keeps no files; everything else Atom checks, it
+    /// declares.
+    #[test]
+    fn magistrala_app_declares_everything_but_files() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/magistrala");
+        let app = App::load(&dir).expect("Magistrala's app compiles");
+        assert_eq!(app.tenant_model(), Some("Workspace"));
+        let missing: Vec<String> = missing(&app)
+            .iter()
+            .map(|r| format!("{}:{}", r.model, r.action))
+            .collect();
+        assert_eq!(missing, ["File:read", "File:update", "File:delete"]);
+    }
+
     #[test]
     fn an_app_without_the_platform_is_named_and_refused_when_strict() {
         let dir = std::env::temp_dir().join(format!("atom-contract-{}", uuid::Uuid::new_v4()));
