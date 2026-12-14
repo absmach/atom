@@ -46,7 +46,7 @@ use repo::NewFileObject;
 pub const FILE_KIND: &str = "file";
 
 /// The model of Atom's app whose records files are.
-pub const FILE_MODEL: &str = "File";
+pub use authz::contract::FILE_MODEL;
 
 /// A file: what its uploader said about it, and the facts about its current
 /// bytes that only the server sets.

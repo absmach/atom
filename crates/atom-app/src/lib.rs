@@ -115,6 +115,9 @@ pub const PLATFORM_MODEL: &str = "Platform";
 /// The platform's one record.
 pub const PLATFORM: uuid::Uuid = uuid::Uuid::nil();
 
+/// The model of Atom's app whose records are files (`atom-files`).
+pub const FILE_MODEL: &str = "File";
+
 /// The model of Atom's tenants in Atom's default app. An app of its own names
 /// its tenant model as it likes (`@tenant`); see [`App::tenant_model`].
 pub const DEFAULT_TENANT_MODEL: &str = "Tenant";

@@ -9,6 +9,8 @@
 
 use atom_app::App;
 
+pub use atom_app::FILE_MODEL;
+
 /// One model and action Atom's APIs check, and what they guard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Requirement {
@@ -74,10 +76,6 @@ pub fn requirements(app: &App) -> Vec<Requirement> {
     all.extend(FILE.iter().map(|a| req(FILE_MODEL, a)));
     all
 }
-
-/// The model files are kept in: `atom-files`' `FILE_MODEL`, named here as
-/// that crate depends on this one.
-const FILE_MODEL: &str = "File";
 
 /// What of [`requirements`] `app` does not declare.
 pub fn missing(app: &App) -> Vec<Requirement> {
