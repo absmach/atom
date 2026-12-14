@@ -115,6 +115,10 @@ pub const PLATFORM_MODEL: &str = "Platform";
 /// The platform's one record.
 pub const PLATFORM: uuid::Uuid = uuid::Uuid::nil();
 
+/// The model of Atom's tenants in Atom's default app. An app of its own names
+/// its tenant model as it likes (`@tenant`); see [`App::tenant_model`].
+pub const DEFAULT_TENANT_MODEL: &str = "Tenant";
+
 /// The environment variable naming the folder of the Proton app Atom runs.
 pub const APP_DIR: &str = "ATOM_APP_DIR";
 
@@ -400,6 +404,12 @@ impl App {
 
     pub fn schema(&self) -> &Schema {
         &self.schema
+    }
+
+    /// The model whose records are Atom's tenants: the one the app marks
+    /// `@tenant`, such as `Tenant` or `Workspace`.
+    pub fn tenant_model(&self) -> Option<&str> {
+        self.schema.tenant.as_deref()
     }
 
     /// The records of `q.model` the caller in `ctx` may read, as a plan for

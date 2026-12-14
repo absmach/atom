@@ -25,13 +25,22 @@ pub struct Check<'a> {
     pub action: &'a str,
 }
 
+/// The model of Atom's app whose records are Atom's tenants: the one it marks
+/// `@tenant` (Magistrala's `Workspace`, Atom's default `Tenant`).
+pub fn tenant_model() -> &'static str {
+    atom_app::atom_project()
+        .ok()
+        .and_then(|app| app.tenant_model())
+        .unwrap_or(atom_app::DEFAULT_TENANT_MODEL)
+}
+
 impl Check<'static> {
     /// May the caller manage `tenant`'s members and invitations?
     pub fn members(auth: &AuthContext, tenant: Uuid) -> Self {
         Self {
             kind: "membership",
             subject: auth.entity_id,
-            model: "Tenant",
+            model: tenant_model(),
             id: tenant,
             tenant: Some(tenant),
             action: "manage_members",
@@ -57,7 +66,7 @@ impl Check<'static> {
         Self {
             kind: "tenant",
             subject: auth.entity_id,
-            model: "Tenant",
+            model: tenant_model(),
             id: tenant,
             tenant: Some(tenant),
             action,
