@@ -46,6 +46,10 @@ pub struct Config {
     pub jwt_expiry_secs: u64,
     pub jwt_issuer: String,
     pub jwt_audience: String,
+    /// Refuse to start when the app lacks a model or action Atom's APIs check
+    /// (`ATOM_APP_STRICT`). Off by default: Atom names what is missing and
+    /// refuses only those checks.
+    pub app_strict: bool,
     /// Rotating opaque refresh tokens (issue #100). Off by default; see
     /// [`RefreshTokenConfig`].
     pub refresh_tokens: RefreshTokenConfig,
@@ -1153,6 +1157,7 @@ impl Config {
                 .unwrap_or_else(|_| public_base_url.trim_end_matches('/').to_string()),
             jwt_audience: std::env::var("ATOM_JWT_AUDIENCE")
                 .unwrap_or_else(|_| "magistrala".to_string()),
+            app_strict: env_bool_default("ATOM_APP_STRICT", false)?,
             refresh_tokens,
             admin_entity_id: env_parse("ADMIN_ENTITY_ID", ADMIN_ENTITY_ID)?,
             admin_secret: std::env::var("ADMIN_SECRET").ok(),
@@ -1267,6 +1272,7 @@ impl Config {
             jwt_expiry_secs: 3600,
             jwt_issuer: "http://localhost:8080".to_string(),
             jwt_audience: "magistrala".to_string(),
+            app_strict: false,
             refresh_tokens: RefreshTokenConfig::default_with(3600),
             admin_entity_id: ADMIN_ENTITY_ID,
             admin_secret: None,

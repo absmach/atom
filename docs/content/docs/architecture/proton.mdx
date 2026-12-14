@@ -296,6 +296,14 @@ no Proton tool at runtime.
   (`crates/atom-app/project/`: one tenant model with `admin` and `member`
   roles), whose sources and migrations are built into the binary with
   `include_str!`.
+- **Atom names what its APIs need from the app.** Atom checks its own objects
+  in the app: `Platform` (`create_tenant`, `manage_platform`, `read_platform`,
+  `rotate_keys`, `check_access`, `provision_pki`), the model the app marks
+  `@tenant` (`read`, `update`, `manage_members`, `check_access`,
+  `provision_pki`, `call_endpoints`), each caller model (`read`, `update`,
+  `delete`, `manage_credentials`) and `File` (`read`, `update`, `delete`).
+  What the app leaves out is refused; at startup Atom logs a warning for each
+  missing model and action, and with `ATOM_APP_STRICT=true` refuses to start.
 
 ## Startup
 
