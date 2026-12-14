@@ -102,6 +102,37 @@ impl Check<'static> {
 }
 
 impl Check<'static> {
+    /// The check on the platform's record that Atom's capability
+    /// `capability` above any tenant is.
+    pub fn platform_capability(auth: &AuthContext, capability: &str) -> Self {
+        Self::platform(
+            auth,
+            match capability {
+                "read" => "read_platform",
+                "rotate" => "rotate_keys",
+                "create" => "create_tenant",
+                "authz.check" => "check_access",
+                "pki.provision" | "pki.provision_automated" => "provision_pki",
+                _ => "manage_platform",
+            },
+        )
+    }
+
+    /// The check on `tenant` that Atom's capability `capability` in it is.
+    pub fn tenant_capability(auth: &AuthContext, tenant: Uuid, capability: &str) -> Self {
+        Self::tenant(
+            auth,
+            tenant,
+            match capability {
+                "read" => "read",
+                "policy.manage" | "role.manage" => "manage_members",
+                "authz.check" => "check_access",
+                "pki.provision" | "pki.provision_automated" => "provision_pki",
+                _ => "update",
+            },
+        )
+    }
+
     /// The check in Atom's app that Atom's capability `capability` at
     /// `scope` is: on the platform's record, on a tenant, or on a caller.
     /// `None` for objects the app has no model of (credentials, certificates,
@@ -114,28 +145,8 @@ impl Check<'static> {
     ) -> Result<Option<Self>, AppError> {
         use crate::auth::Scope;
         Ok(match scope {
-            Scope::Platform => Some(Self::platform(
-                auth,
-                match capability {
-                    "read" => "read_platform",
-                    "rotate" => "rotate_keys",
-                    "create" => "create_tenant",
-                    "authz.check" => "check_access",
-                    "pki.provision" | "pki.provision_automated" => "provision_pki",
-                    _ => "manage_platform",
-                },
-            )),
-            Scope::Tenant(tenant) => Some(Self::tenant(
-                auth,
-                tenant,
-                match capability {
-                    "read" => "read",
-                    "policy.manage" | "role.manage" => "manage_members",
-                    "authz.check" => "check_access",
-                    "pki.provision" | "pki.provision_automated" => "provision_pki",
-                    _ => "update",
-                },
-            )),
+            Scope::Platform => Some(Self::platform_capability(auth, capability)),
+            Scope::Tenant(tenant) => Some(Self::tenant_capability(auth, tenant, capability)),
             Scope::Object(id) => {
                 let action = match capability {
                     "read" => "read",
@@ -279,6 +290,12 @@ async fn answer(
     check: &Check<'_>,
     context: std::collections::BTreeMap<String, String>,
 ) -> Result<Option<bool>, String> {
+    debug_assert!(
+        super::contract::covers(check.kind, check.action) != Some(false),
+        "Atom checks {} `{}`, which its app contract does not name: add it to authz::contract",
+        check.kind,
+        check.action
+    );
     let app = atom_app::atom_project().map_err(|e| e.to_string())?;
     if app.target(check.model, check.action).is_err() {
         return Ok(None);

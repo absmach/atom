@@ -77,6 +77,20 @@ pub fn requirements(app: &App) -> Vec<Requirement> {
     all
 }
 
+/// Whether [`requirements`] names `action` for a check of `kind` (see
+/// [`super::proton::Check`]); `None` for kinds that are not Atom's own
+/// objects, such as the check API's, which ask about whatever the caller names.
+pub fn covers(kind: &str, action: &str) -> Option<bool> {
+    let actions: &[(&str, &str)] = match kind {
+        "platform" => &PLATFORM,
+        "tenant" | "membership" => &TENANT,
+        "entity" | "credential" => &CALLER,
+        "file" => &FILE,
+        _ => return None,
+    };
+    Some(actions.iter().any(|(a, _)| *a == action))
+}
+
 /// What of [`requirements`] `app` does not declare.
 pub fn missing(app: &App) -> Vec<Requirement> {
     requirements(app)
@@ -122,6 +136,48 @@ pub fn verify(app: &App, strict: bool) -> Result<(), Incomplete> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every capability Atom maps to a check on the platform or a tenant is
+    /// one the contract names.
+    #[test]
+    fn capability_checks_are_in_the_contract() {
+        let auth = crate::auth::AuthContext::default();
+        let capabilities = [
+            "read",
+            "rotate",
+            "create",
+            "authz.check",
+            "pki.provision",
+            "pki.provision_automated",
+            "policy.manage",
+            "role.manage",
+            "manage",
+            "write",
+        ];
+        for capability in capabilities {
+            for (kind, check) in [
+                (
+                    "platform",
+                    super::super::proton::Check::platform_capability(&auth, capability),
+                ),
+                (
+                    "tenant",
+                    super::super::proton::Check::tenant_capability(
+                        &auth,
+                        uuid::Uuid::nil(),
+                        capability,
+                    ),
+                ),
+            ] {
+                assert_eq!(
+                    covers(check.kind, check.action),
+                    Some(true),
+                    "{kind} {capability} -> {}",
+                    check.action
+                );
+            }
+        }
+    }
 
     #[test]
     fn atom_default_app_declares_everything_atom_checks() {
