@@ -131,7 +131,6 @@ async fn may(b: &BrokerAuth, who: Uuid, action: Action, topic: &str) -> bool {
         external_id: who.to_string(),
         topic: topic.into(),
         action: action as i32,
-        ..Default::default()
     }))
     .await
     .expect("authorize")

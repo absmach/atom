@@ -1410,7 +1410,8 @@ mod tests {
             .validate_topology()
             .expect("supported topology");
 
-        let unsafe_cases: &[(&str, fn(&mut RedisSafetySnapshot))] = &[
+        type Unsafe = fn(&mut RedisSafetySnapshot);
+        let unsafe_cases: &[(&str, Unsafe)] = &[
             ("RDB snapshots", |snapshot: &mut RedisSafetySnapshot| {
                 snapshot.save = Some("3600 1".into())
             }),

@@ -543,9 +543,8 @@ fn pki_persisted_strings_match_runtime_and_database_constraints() {
     assert!(authority_migration.contains("'\"legacy_unmanaged\"'::jsonb"));
     assert!(authority_migration
         .contains("metadata->>'issuer_migration' IS NOT DISTINCT FROM 'legacy_unmanaged'"));
-    for migration in [include_str!("../../../migrations/001_initial.sql")] {
-        assert!(migration.contains("metadata->>'issuer_migration' = 'legacy_unmanaged'"));
-    }
+    assert!(include_str!("../../../migrations/001_initial.sql")
+        .contains("metadata->>'issuer_migration' = 'legacy_unmanaged'"));
 
     let profile_sql = include_str!("../../../migrations/001_initial.sql");
     for value in contract_strings(&profile["keyUsage"])
@@ -1799,15 +1798,17 @@ mod cache_wire {
             rmp_serde::from_slice(&rmp_serde::to_vec(&tenant).expect("tenant"))
                 .expect("tenant positions");
         assert_eq!(tenant_wire, (TenantStatus::Inactive,));
-        let credential_wire: (
+        type CredentialWire = (
             Uuid,
             CredentialStatus,
             Option<String>,
             Option<Vec<u8>>,
             Option<chrono::DateTime<Utc>>,
             bool,
-        ) = rmp_serde::from_slice(&rmp_serde::to_vec(&credential).expect("credential"))
-            .expect("credential positions");
+        );
+        let credential_wire: CredentialWire =
+            rmp_serde::from_slice(&rmp_serde::to_vec(&credential).expect("credential"))
+                .expect("credential positions");
         assert_eq!(
             credential_wire,
             (
