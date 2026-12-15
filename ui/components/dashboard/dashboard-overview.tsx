@@ -170,7 +170,7 @@ export function DashboardOverview() {
       <SummaryCards />
       <ProductionPostureCards />
 
-      <section className="grid gap-4 xl:grid-cols-3">
+      <section className="grid gap-4 xl:auto-cols-fr xl:grid-flow-col">
         <EntityMixCard />
         <RiskCard />
         <PostureCard />
@@ -205,6 +205,9 @@ function ProductionPostureCards() {
       </section>
     );
   }
+
+  // About the platform, so only for those who manage it.
+  if (isForbiddenError(query.error)) return null;
 
   if (query.error) {
     return (
@@ -382,6 +385,9 @@ function RiskCard() {
     queryFn: ({ signal }) =>
       graphqlClient<RiskResponse>({ query: RISK_QUERY, signal }),
   });
+
+  // About the platform, so only for those who manage it.
+  if (isForbiddenError(query.error)) return null;
 
   return (
     <Card>
