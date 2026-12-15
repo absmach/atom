@@ -202,6 +202,15 @@ impl BootstrapEntity {
             bail!("bootstrap entity {} has an empty name", self.id);
         }
         check_object_attributes(&self.attributes, "entity", self.id)?;
+        // Not refused, as a tenant's are: configurations of running
+        // deployments set them, and Atom would not start.
+        if let Err(err) = crate::models::attributes::refuse_unkept(
+            self.attributes.as_ref(),
+            &[crate::models::attributes::EMAIL],
+            "this caller's model",
+        ) {
+            tracing::warn!(entity_id = %self.id, "bootstrap entity: {err}");
+        }
 
         let mut passwords = 0;
         let mut shared_keys = 0;

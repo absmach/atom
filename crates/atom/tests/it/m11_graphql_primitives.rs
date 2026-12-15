@@ -616,9 +616,7 @@ async fn create_list_and_get_tenant() {
             mutation {{
               createTenant(input: {{
                 name: "{name}",
-                alias: "{alias}",
-                tags: ["graphql"],
-                attributes: {{ source: "graphql" }}
+                alias: "{alias}"
               }}) {{
                 id
                 name
@@ -710,8 +708,7 @@ async fn create_entity_with_kind_enum_still_works() {
             mutation {{
               createEntity(input: {{
                 kind: service,
-                name: "{name}",
-                attributes: {{ role: "worker" }}
+                name: "{name}"
               }}) {{
                 id
                 kind
@@ -727,4 +724,66 @@ async fn create_entity_with_kind_enum_still_works() {
     let entity = &response.data.into_json().expect("json data")["createEntity"];
     assert_eq!(entity["kind"], "service");
     assert_eq!(entity["name"], name);
+}
+
+#[tokio::test]
+#[ignore]
+async fn attributes_that_would_be_lost_are_refused() {
+    let pool = common::pool().await;
+    let schema = build_schema(state(pool).await);
+    let id = Uuid::new_v4();
+    let create = |kind: &str, attributes: &str| {
+        authed(format!(
+            r#"mutation {{ createEntity(input: {{
+                kind: {kind}, name: "{kind}-{id}", attributes: {attributes}
+            }}) {{ id }} }}"#
+        ))
+    };
+
+    // A person's email is their login email; nothing else is kept.
+    for (request, lost) in [
+        (create("device", r#"{ site: "line-1" }"#), "`site`"),
+        (
+            create("device", r#"{ email: "d@example.test" }"#),
+            "`email`",
+        ),
+        (create("human", r#"{ department: "ops" }"#), "`department`"),
+        (
+            authed(format!(
+                r#"mutation {{ createTenant(input: {{
+                    name: "t-{id}", attributes: {{ plan: "gold" }}
+                }}) {{ id }} }}"#
+            )),
+            "`plan`",
+        ),
+        (
+            authed(format!(
+                r#"mutation {{ createTenant(input: {{
+                    name: "t-{id}", tags: ["demo"]
+                }}) {{ id }} }}"#
+            )),
+            "tags",
+        ),
+    ] {
+        let response = schema.execute(request).await;
+        let error = response.errors.first().expect("refused");
+        assert!(error.message.contains(lost), "{}", error.message);
+    }
+
+    let email = format!(r#"{{ email: "{id}@example.test" }}"#);
+    let human = schema.execute(create("human", &email)).await;
+    assert!(human.errors.is_empty(), "{:?}", human.errors);
+    let human = human.data.into_json().expect("json")["createEntity"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let update = schema
+        .execute(authed(format!(
+            r#"mutation {{ updateEntity(id: "{human}", input: {{
+                attributes: {{ first_name: "Ada" }}
+            }}) {{ id }} }}"#
+        )))
+        .await;
+    let error = update.errors.first().expect("refused");
+    assert!(error.message.contains("`first_name`"), "{}", error.message);
 }

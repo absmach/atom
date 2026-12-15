@@ -50,7 +50,7 @@ async fn signup_creates_global_unverified_human_password_email_and_dev_login() {
             name: name.clone(),
             email: email.clone(),
             password: "test-password-123".into(),
-            attributes: json!({"source": "m16"}),
+            attributes: json!({}),
         },
     )
     .await

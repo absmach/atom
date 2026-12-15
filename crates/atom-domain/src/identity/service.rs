@@ -477,6 +477,8 @@ fn prepare_signup_human(cfg: &Config, req: SignupRequest) -> Result<PreparedSign
     }
     validate_password_strength(&req.password)?;
     let email = normalize_email(&req.email)?;
+    // The email a person signs up with is the request's own `email`.
+    crate::models::attributes::refuse_unkept(Some(&req.attributes), &[], "this caller's model")?;
     let attributes = normalize_json_object(req.attributes);
     let password_hash = hash_secret(req.password.as_bytes())?;
     let (token_id, token_secret, token) = new_secret_token("atomv");

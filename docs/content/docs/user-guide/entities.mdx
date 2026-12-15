@@ -28,7 +28,8 @@ Fields:
 - **Alias** — optional short identifier.
 - **Kind** (required) — one of `human`, `device`, `service`, `workload`, `application`.
 - **Tenant** — defaults to **Global**; pick a tenant to scope the entity to it.
-- **Attributes JSON** — free-form metadata, defaults to `{}`.
+- **Login email** — for a `human`, the email they sign in with. Other data about an entity goes in
+  fields its model declares in the app; free-form attributes are refused.
 
 ![Create entity dialog](/img/user-guide/entities/entities-create-dialog.png)
 
@@ -41,7 +42,7 @@ Click **Save entity**.
 ## Row actions
 
 - **Inspect** — opens the entity detail dialog (below).
-- **Edit** — change name, alias, tenant, profile, or attributes.
+- **Edit** — change name, alias, external ID, kind, tenant, or a person's login email.
 - **Disable** — deactivate the entity (it stops authenticating/authorizing but its history is
   preserved).
 - **Delete** — permanently remove the entity.

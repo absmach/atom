@@ -68,6 +68,7 @@ pub async fn create_entity_with_audit(
         .kind
         .ok_or_else(|| AppError::bad_request("kind is required"))?;
     let is_human = kind == EntityKind::Human;
+    refuse_unkept_attributes(&kind, Some(&attrs))?;
     let alias = crate::models::alias::validate_alias_opt(req.alias)?;
     let external_id = crate::models::external_id::validate_external_id_opt(req.external_id)?;
 
@@ -366,6 +367,11 @@ async fn update_entity_with_audit_inner(
         ));
     }
 
+    refuse_unkept_attributes(
+        req.kind.as_ref().unwrap_or(&current_kind),
+        req.attributes.as_ref(),
+    )?;
+
     if matches!(attribute_mode, EntityAttributeUpdateMode::MergeSelfProfile) {
         if let Some(name) = req.name.as_deref().filter(|name| *name != current_name) {
             // Name-only login without a tenant selector fails when more than one
@@ -460,6 +466,17 @@ pub async fn update_entity(
         serde_json::json!({}),
     )
     .await
+}
+
+/// A caller keeps no attributes of its own; a person's `email` is their login
+/// email, kept in `entity_emails`.
+fn refuse_unkept_attributes(kind: &EntityKind, attributes: Option<&Value>) -> Result<(), AppError> {
+    use crate::models::attributes::{refuse_unkept, EMAIL};
+    let kept: &[&str] = match kind {
+        EntityKind::Human => &[EMAIL],
+        _ => &[],
+    };
+    refuse_unkept(attributes, kept, "this caller's model")
 }
 
 fn normalize_attributes(attributes: Value) -> Value {

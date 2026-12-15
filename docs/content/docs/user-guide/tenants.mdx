@@ -26,8 +26,6 @@ Fields:
 - **Name** (required) — the tenant's display name.
 - **Alias** — a short, URL/reference-friendly identifier. Unlike some other Atom records
   where an alias-like field is fixed at creation, a tenant's alias can be edited later.
-- **Tags** — press **Enter** after each tag to add it.
-- **Attributes JSON** — free-form JSON metadata, defaults to `{}`.
 
 ![Create tenant dialog](/img/user-guide/tenants/tenants-create-dialog.png)
 
@@ -38,7 +36,7 @@ Click **Save tenant**.
 Each row exposes five actions:
 
 - **Inspect** — opens a detail dialog with **Details** and **Members** tabs (below).
-- **Edit** — reopens the create form pre-filled, to change name, alias, tags, or attributes.
+- **Edit** — reopens the create form pre-filled, to change the name or alias.
 - **Freeze** — a soft-suspend state between active and disabled; frozen tenants block new
   writes while preserving existing data for audit/read purposes.
 - **Disable** — deactivates the tenant.

@@ -153,6 +153,19 @@ pub async fn create_tenant(
     create_tenant_with_audit(pool, false, None, req, created_by).await
 }
 
+/// A tenant is the app's tenant model: it keeps no tags or attributes.
+fn refuse_unkept(
+    tags: Option<&Vec<String>>,
+    attributes: Option<&serde_json::Value>,
+) -> Result<(), AppError> {
+    if tags.is_some_and(|tags| !tags.is_empty()) {
+        return Err(AppError::bad_request(
+            "tags are not kept: declare a field on the app's tenant model instead",
+        ));
+    }
+    crate::models::attributes::refuse_unkept(attributes, &[], "the tenant's model")
+}
+
 async fn create_tenant_in_tx(
     tx: &mut DbTransaction<'_>,
     req: CreateTenant,
@@ -160,6 +173,7 @@ async fn create_tenant_in_tx(
 ) -> Result<Tenant, AppError> {
     let id = req.id.unwrap_or_else(Uuid::new_v4);
     let alias = crate::models::alias::validate_alias_opt(req.alias)?;
+    refuse_unkept(Some(&req.tags), Some(&req.attributes))?;
     let attrs = if req.attributes.is_null() {
         serde_json::json!({})
     } else {
@@ -222,6 +236,7 @@ pub async fn update_tenant_with_audit(
     updated_by: Option<Uuid>,
 ) -> Result<Tenant, AppError> {
     let alias = crate::models::alias::validate_alias_update(req.alias)?;
+    refuse_unkept(req.tags.as_ref(), req.attributes.as_ref())?;
     let alias_is_set = alias.is_some();
     let alias = alias.flatten();
     let mut tx = pool.begin().await.map_err(db_err)?;
@@ -1350,13 +1365,11 @@ mod tests {
             id: None,
             name: unique_name("acme"),
             alias: Some(unique_name("acme-alias")),
-            tags: vec!["pilot".into()],
-            attributes: json!({"region": "eu"}),
+            tags: vec![],
+            attributes: json!({}),
         };
         let created = create_tenant(&pool, req, None).await.expect("create");
         assert_eq!(created.status, TenantStatus::Active);
-        // Tenants keep no tags since they became the app's tenant model.
-        assert!(created.tags.is_empty());
         let fetched = get_tenant(&pool, created.id).await.expect("get");
         assert_eq!(fetched.id, created.id);
         cleanup(&pool, &[created.id]).await;
@@ -1527,13 +1540,27 @@ mod tests {
                 id: None,
                 name: unique_name("upd"),
                 alias: Some("orig-alias".into()),
-                tags: vec!["x".into()],
-                attributes: json!({"k": "v"}),
+                tags: vec![],
+                attributes: Value::Null,
             },
             None,
         )
         .await
         .expect("create");
+        // Tenants keep no tags or attributes: they are refused, not dropped.
+        for (tags, attributes) in [
+            (Some(vec!["x".into()]), None),
+            (None, Some(json!({"k": "v"}))),
+        ] {
+            let update = UpdateTenant {
+                name: None,
+                alias: None,
+                tags,
+                attributes,
+            };
+            let refused = update_tenant(&pool, t.id, update, None).await;
+            assert!(matches!(refused, Err(AppError::BadRequest(_))));
+        }
         let upd = update_tenant(
             &pool,
             t.id,
@@ -1549,7 +1576,6 @@ mod tests {
         .expect("update");
         assert_eq!(upd.name, "renamed");
         assert_eq!(upd.alias.as_deref(), Some("orig-alias"));
-        assert!(upd.tags.is_empty(), "tenants keep no tags");
         cleanup(&pool, &[t.id]).await;
     }
 
