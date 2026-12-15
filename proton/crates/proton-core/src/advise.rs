@@ -5,12 +5,15 @@
 //!   wants an index, after the tenant column when the model lives in a
 //!   tenant, since every filter starts with the tenant.
 //! - A membership check (`resource.members.contains(principal)`) looks up
-//!   the join table by both its columns.
+//!   the join table by both its columns, whatever the rule decides.
+//!
+//! The rules of other actions are asked about one record, found by its id,
+//! so what they compare on that record wants no index.
 //!
 //! Advice already covered by the leading columns of an index, a unique
 //! constraint or the primary key is left out.
 
-use crate::policy::{Action, FieldAction, Pred, Term};
+use crate::policy::{Action, FieldAction, Pred, Rule, Term};
 use crate::schema::{FieldType, Model, Schema, Scope};
 use serde::Serialize;
 
@@ -20,6 +23,10 @@ pub struct Advice {
     /// Field names, in index order, as `@indexes` takes them.
     pub fields: Vec<String>,
     pub reason: String,
+    /// An index the model has on the compared field alone. It finds the same
+    /// rows, then drops those of other tenants, so the advised one may be
+    /// worth little.
+    pub has: Option<Vec<String>>,
     /// The model is declared in the sources (not generated), so the index
     /// can be added there with `@indexes`.
     pub declarable: bool,
@@ -41,6 +48,20 @@ fn existing(m: &Model) -> Vec<Vec<String>> {
         }
     }
     out
+}
+
+/// The index of `m` that leads with `field`, if there is one: declared,
+/// unique, or the one Proton gives a reference to a parent.
+fn leading_with(m: &Model, field: &str) -> Option<Vec<String>> {
+    let parent = m.parents.iter().any(|p| p == field)
+        && matches!(
+            m.fields.get(field).map(|f| &f.ty),
+            Some(FieldType::Ref { .. })
+        );
+    existing(m)
+        .into_iter()
+        .find(|ix| ix.first().is_some_and(|f| f == field))
+        .or_else(|| parent.then(|| vec![field.to_string()]))
 }
 
 fn tenant_field(m: &Model) -> Option<String> {
@@ -69,7 +90,26 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
             }
         }
         for (what, p) in rules {
-            visit(schema, m, what, p, &mut out);
+            visit(schema, m, what, true, p, &mut out);
+        }
+        let of = |what: String, r: &'_ Rule| -> Vec<(String, Pred)> {
+            let preds = r.allow.iter().chain(r.deny.iter());
+            preds.map(|p| (what.clone(), p.clone())).collect()
+        };
+        let mut others = Vec::new();
+        for (a, r) in m.access.actions.iter().filter(|(a, _)| **a != Action::Read) {
+            others.extend(of(a.as_str().into(), r));
+        }
+        for (f, rs) in &m.access.fields {
+            if let Some(r) = rs.get(&FieldAction::Update) {
+                others.extend(of(format!("update.{f}"), r));
+            }
+        }
+        for (name, r) in &m.access.custom {
+            others.extend(of(name.clone(), r));
+        }
+        for (what, p) in &others {
+            visit(schema, m, what, false, p, &mut out);
         }
     }
     let mut kept: Vec<Advice> = Vec::new();
@@ -87,15 +127,16 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
     kept
 }
 
-fn visit(schema: &Schema, m: &Model, what: &str, p: &Pred, out: &mut Vec<Advice>) {
-    let rule = if what == "read" {
-        "the read rule".to_string()
-    } else {
-        format!("the read rule of `{what}`")
+/// `lists`: the rule filters lists, rather than being asked about one record.
+fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mut Vec<Advice>) {
+    let rule = match (lists, what) {
+        (true, "read") => "the read rule".to_string(),
+        (true, field) => format!("the read rule of `{field}`"),
+        (false, action) => format!("the `{action}` rule"),
     };
     let compared = |f: &str, out: &mut Vec<Advice>| {
         let tenant = tenant_field(m);
-        if tenant.as_deref() == Some(f) || !m.fields.contains_key(f) {
+        if !lists || tenant.as_deref() == Some(f) || !m.fields.contains_key(f) {
             return;
         }
         let mut fields: Vec<String> = tenant.into_iter().collect();
@@ -104,14 +145,15 @@ fn visit(schema: &Schema, m: &Model, what: &str, p: &Pred, out: &mut Vec<Advice>
             model: m.name.clone(),
             fields,
             reason: format!("{rule} of {} compares `{f}`, so lists filter on it", m.name),
+            has: leading_with(m, f),
             declarable: !m.join,
         });
     };
     match p {
-        Pred::And { args } | Pred::Or { args } => {
-            args.iter().for_each(|a| visit(schema, m, what, a, out))
-        }
-        Pred::Not { arg } => visit(schema, m, what, arg, out),
+        Pred::And { args } | Pred::Or { args } => args
+            .iter()
+            .for_each(|a| visit(schema, m, what, lists, a, out)),
+        Pred::Not { arg } => visit(schema, m, what, lists, arg, out),
         Pred::Cmp { lhs, rhs, .. } => {
             for (a, b) in [(lhs, rhs), (rhs, lhs)] {
                 if let (Term::Field { path }, false) = (a, matches!(b, Term::Field { .. })) {
@@ -154,11 +196,12 @@ fn visit(schema: &Schema, m: &Model, what: &str, p: &Pred, out: &mut Vec<Advice>
             if let (Some(a), Some(b)) = (by_column(self_column), by_column(target_column)) {
                 out.push(Advice {
                     model: t.name.clone(),
-                    fields: vec![a, b],
+                    fields: vec![a, b.clone()],
                     reason: format!(
                         "{rule} of {} checks membership in {}.{last}",
                         m.name, owner.name
                     ),
+                    has: leading_with(t, &b),
                     declarable: !t.join,
                 });
             }
@@ -187,5 +230,50 @@ mod tests {
             a.iter().all(|x| x.declarable),
             "ProjectMember is declared with @through"
         );
+    }
+
+    fn advice(model: &str, rules: &str) -> Vec<Advice> {
+        let source = |name: &str, text: String| crate::Source {
+            name: name.into(),
+            text,
+        };
+        let c = crate::schema::compile_for(
+            &[
+                source(
+                    "schema/app.cedarschema",
+                    format!("@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{model}"),
+                ),
+                source("schema/app.cedar", rules.into()),
+            ],
+            crate::Runtime::Atom,
+        );
+        advise(&c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics)))
+    }
+
+    const READ: &str =
+        "permit (principal, action == Action::\"read\", resource is Item) when { resource.owner == principal };";
+
+    #[test]
+    fn says_when_an_index_on_the_field_alone_is_there() {
+        let item = |ix: &str| format!("{ix} entity Item in [Shop] {{ shop: Shop, owner: Human }};");
+        let bare = advice(&item(""), READ);
+        assert_eq!(bare.len(), 1, "{bare:#?}");
+        assert_eq!(
+            (&bare[0].fields[..], &bare[0].has),
+            (&["shop".to_string(), "owner".into()][..], &None)
+        );
+        let alone = advice(&item("@indexes(\"owner\")"), READ);
+        assert_eq!(alone[0].has, Some(vec!["owner".to_string()]));
+        assert!(advice(&item("@indexes(\"shop, owner\")"), READ).is_empty());
+    }
+
+    #[test]
+    fn a_rule_asked_about_one_record_wants_no_index_on_it() {
+        let rules = READ.replace("\"read\"", "\"update\"");
+        let a = advice(
+            "entity Item in [Shop] { shop: Shop, owner: Human };",
+            &rules,
+        );
+        assert!(a.is_empty(), "{a:#?}");
     }
 }

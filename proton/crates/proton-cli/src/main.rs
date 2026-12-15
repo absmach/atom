@@ -452,9 +452,10 @@ fn run(cli: Cli) -> Result<bool> {
             } else if advice.is_empty() {
                 println!("the schema declares every index the rules use");
             } else {
-                for a in &advice {
+                let (missing, has): (Vec<_>, Vec<_>) = advice.iter().partition(|a| a.has.is_none());
+                for a in missing.iter().chain(&has) {
                     println!(
-                        "@indexes(\"{}\") on {}: {}{}",
+                        "@indexes(\"{}\") on {}: {}{}{}",
                         a.fields.join(", "),
                         a.model,
                         a.reason,
@@ -462,6 +463,13 @@ fn run(cli: Cli) -> Result<bool> {
                             ""
                         } else {
                             " (a generated join model: declare it with @through to index it)"
+                        },
+                        match &a.has {
+                            Some(ix) => format!(
+                                "; it has an index on \"{}\", which may be enough",
+                                ix.join(", ")
+                            ),
+                            None => String::new(),
                         }
                     );
                 }

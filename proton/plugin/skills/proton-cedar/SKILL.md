@@ -227,7 +227,8 @@ access lives in the Cedar policies.
   the caller may not read.
 - `advise` lists the indexes the rules lean on that the schema lacks; add
   them as `@indexes` on the entity (field names, tenant field first) and
-  write a migration.
+  write a migration. `has` names an index on the field alone, which may be
+  enough.
 - `rls` is the Postgres row-level security script: the database enforces the
   rules itself, the application sets `proton.caller`, `proton.caller_kind`
   and `proton.tenant`. Apply it as the tables' owner.

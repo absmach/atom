@@ -221,7 +221,7 @@ caller's role (`"member"` for a member with none).
 | `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
 | `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--squash` replaces the files with one |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
-| `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet |
+| `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
 | `proton rls [dir]` | the Postgres row-level security script |
 | `proton materialize [dir] --dialect postgres` | the access tables of the `@materialize` models, with their triggers |
 | `proton ir [dir]` | the compiled Schema IR as JSON |
@@ -385,7 +385,10 @@ whether they can read the record, or listing the records reveals it. The
 **Index advice** (`proton advise`, the `advise` tool, the SQL view). The
 indexes the row filters and lists lean on, read off the rules: a compared
 field after the tenant column, both columns of a join table a rule checks
-membership in. Studio's **Add to schema** writes it as `@indexes`, and the
+membership in. The rules of other actions are asked about one record, found
+by its id, so only their membership checks count. Advice says when an index
+on the field alone is there, which may be enough; filters and sorts of your
+own are not in the rules, so declare indexes for them yourself. Studio's **Add to schema** writes it as `@indexes`, and the
 next migration creates it. On a connected database, **Explain lists** runs
 every list query through the planner and flags whole-table scans.
 

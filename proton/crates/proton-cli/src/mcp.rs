@@ -129,7 +129,7 @@ fn tools() -> Value {
               "after": { "type": "object", "description": "The previous page's last row: its sort value and id", "properties": { "sort": {}, "id": { "type": "integer" } }, "required": ["id"] },
               "as": { "type": "string", "description": "Fold roles in, as if the caller held exactly this role" } },
             "required": ["model"] } },
-        { "name": "advise", "description": "Index advice: the indexes the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each.", "inputSchema": only_dir },
+        { "name": "advise", "description": "Index advice: the indexes the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each. `has` names an index already on the compared field alone, which may be enough.", "inputSchema": only_dir },
         { "name": "rls", "description": "The Postgres row-level security script for the project: a policy per table and action from the access rules, field rules as a trigger and a view, membership and roles read from the membership table. The application sets proton.caller, proton.caller_kind and proton.tenant.", "inputSchema": only_dir },
         { "name": "materialize", "description": "The access tables of the @materialize models (who may read each record, kept by triggers on the tables the read rule reads), with a first refresh, for the given dialect.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "dialect": { "type": "string", "enum": ["postgres", "sqlite"] } } } },
