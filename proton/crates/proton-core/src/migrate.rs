@@ -235,13 +235,37 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
                 ));
             }
         }
-        for (ix, sql) in &o.indexes {
-            if !t.indexes.iter().any(|(n, s)| n == ix && s == sql) {
+        let gone = |ix: &&(String, String)| !t.indexes.contains(ix);
+        let added = |ix: &&(String, String)| !o.indexes.contains(ix);
+        // An index that only changed its name is renamed, not built again.
+        // SQLite cannot rename one.
+        let mut renamed: Vec<(&str, &str)> = Vec::new();
+        if d == Dialect::Postgres {
+            for (from, was) in o.indexes.iter().filter(gone) {
+                let to = t.indexes.iter().filter(added).find(|(to, is)| {
+                    is.replacen(&ident(to), &ident(from), 1) == *was
+                        && !o.indexes.iter().any(|(n, _)| n == to)
+                        && !renamed.iter().any(|(_, r)| r == to)
+                });
+                if let Some((to, _)) = to {
+                    renamed.push((from, to));
+                }
+            }
+        }
+        for (ix, _) in o.indexes.iter().filter(gone) {
+            if !renamed.iter().any(|(from, _)| from == ix) {
                 out.push(run(format!("DROP INDEX {};", ident(ix))));
             }
         }
-        for (ix, sql) in &t.indexes {
-            if !o.indexes.iter().any(|(n, s)| n == ix && s == sql) {
+        for (from, to) in &renamed {
+            out.push(run(format!(
+                "ALTER INDEX {} RENAME TO {};",
+                ident(from),
+                ident(to)
+            )));
+        }
+        for (ix, sql) in t.indexes.iter().filter(added) {
+            if !renamed.iter().any(|(_, to)| to == ix) {
                 out.push(run(sql.clone()));
             }
         }
@@ -374,6 +398,28 @@ mod tests {
         );
         let shrunk = diff(&grown, &old, Dialect::Postgres);
         assert!(shrunk.iter().all(|c| c.commented), "{shrunk:?}");
+    }
+
+    #[test]
+    fn an_index_that_changes_its_name_is_renamed_where_the_database_can() {
+        let old = [table("task", &[], &["a", "b"])];
+        let mut new = old.clone();
+        new[0].indexes[0] = (
+            "task_new".into(),
+            "CREATE INDEX \"task_new\" ON \"task\" (\"a\");".into(),
+        );
+        let sql = |d| -> Vec<String> { diff(&old, &new, d).into_iter().map(|c| c.sql).collect() };
+        assert_eq!(
+            sql(Dialect::Postgres),
+            [r#"ALTER INDEX "task_a" RENAME TO "task_new";"#]
+        );
+        assert_eq!(
+            sql(Dialect::Sqlite),
+            [
+                r#"DROP INDEX "task_a";"#,
+                r#"CREATE INDEX "task_new" ON "task" ("a");"#
+            ]
+        );
     }
 
     #[test]

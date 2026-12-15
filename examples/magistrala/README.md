@@ -19,7 +19,7 @@ switch Atom to the app, and import the existing data.
 | `migrations/postgres/0002_magistrala.sql` | the core on top of it: groups, channels, connections, the operator role; existing grants and memberships carried over |
 | `migrations/postgres/0003_rules_and_alarms.sql`, `0004_dashboards.sql` | the EE models, then dashboards |
 | `migrations/sqlite/` | the same model from scratch, for `proton test --sql` |
-| `migrations/postgres/0005_agents.sql`, `0006_platform.sql`, `0007_engine_role.sql` | agents, the platform record, and the `engine` role |
+| `migrations/postgres/0005_agents.sql`, `0006_platform.sql`, `0007_engine_role.sql`, `0008_index_names.sql` | agents, the platform record, the `engine` role, and indexes named after their columns |
 | `access.tests.toml` | 46 cases, run through Cedar, Proton's evaluator, and the SQL on SQLite and Postgres |
 | `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 76 steps |
 | `docker-compose.proton.yaml` | over Magistrala's Compose file: its Atom runs this app |

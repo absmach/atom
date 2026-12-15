@@ -48,7 +48,7 @@ def person(name):
 
 s, b = call("POST", "/auth/login", body={"identifier": "admin", "secret": ADMIN_SECRET})
 root = b["token"]
-expect("the app's migrations are applied", sql("SELECT string_agg(name, ',' ORDER BY name) FROM app_migrations"), "0001_init.sql,0002_magistrala.sql,0003_rules_and_alarms.sql,0004_dashboards.sql,0005_agents.sql,0006_platform.sql,0007_engine_role.sql")
+expect("the app's migrations are applied", sql("SELECT string_agg(name, ',' ORDER BY name) FROM app_migrations"), "0001_init.sql,0002_magistrala.sql,0003_rules_and_alarms.sql,0004_dashboards.sql,0005_agents.sql,0006_platform.sql,0007_engine_role.sql,0008_index_names.sql")
 
 # A workspace, its people and their roles.
 T = gql(root, 'mutation { createTenant(input: {name: "Acme", alias: "acme"}) { id } }')["createTenant"]["id"]

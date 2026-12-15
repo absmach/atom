@@ -484,26 +484,27 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         };
         cols.push((c.clone(), format!("{} {ty}", ident(c))));
     }
-    let mut indexes: Vec<(String, String)> = m
-        .indexes
-        .iter()
-        .enumerate()
-        .map(|(i, ix)| {
-            let cols: Vec<String> = ix
-                .iter()
-                .filter_map(|c| m.fields.get(c))
-                .map(|f| ident(&f.column))
-                .collect();
-            let name = format!("{}_ix{i}", m.table);
-            let sql = format!(
-                "CREATE INDEX {} ON {} ({});",
-                ident(&name),
-                ident(&m.table),
-                cols.join(", ")
-            );
-            (name, sql)
-        })
-        .collect();
+    let mut indexes: Vec<(String, String)> = Vec::new();
+    for ix in &m.indexes {
+        let cols: Vec<&str> = ix
+            .iter()
+            .filter_map(|c| m.fields.get(c))
+            .map(|f| f.column.as_str())
+            .collect();
+        let name = index_name(&m.table, &cols);
+        // The same index declared twice is one index.
+        if indexes.iter().any(|(n, _)| *n == name) {
+            continue;
+        }
+        let list: Vec<String> = cols.iter().map(|c| ident(c)).collect();
+        let sql = format!(
+            "CREATE INDEX {} ON {} ({});",
+            ident(&name),
+            ident(&m.table),
+            list.join(", ")
+        );
+        indexes.push((name, sql));
+    }
     indexes.extend(live_unique);
     // What finding records by their parents, their tenant, or the owners of
     // a set member needs, unless a declared index already leads with it.
@@ -570,6 +571,23 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         constraints: cons,
         indexes,
     }
+}
+
+/// The name of a declared index: its table and columns, so it stays the same
+/// wherever it stands among the others. PostgreSQL cuts a name at 63 bytes,
+/// which could make two alike: a longer one ends in a checksum instead.
+fn index_name(table: &str, cols: &[&str]) -> String {
+    const LONGEST: usize = 63;
+    let name = format!("{table}_{}_ix", cols.join("_"));
+    if name.len() <= LONGEST {
+        return name;
+    }
+    let sum = crate::migrate::checksum(&name);
+    let mut end = LONGEST - sum.len() - 1;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}_{sum}", &name[..end])
 }
 
 /// The tenant of a row that has none, so such rows share a scope in a unique

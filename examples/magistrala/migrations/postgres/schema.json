@@ -181,16 +181,16 @@
       ],
       "indexes": [
         [
-          "grants_ix0",
-          "CREATE INDEX \"grants_ix0\" ON \"grants\" (\"principal_id\", \"grant\");"
+          "grants_principal_id_grant_ix",
+          "CREATE INDEX \"grants_principal_id_grant_ix\" ON \"grants\" (\"principal_id\", \"grant\");"
         ],
         [
-          "grants_ix1",
-          "CREATE INDEX \"grants_ix1\" ON \"grants\" (\"resource_type\", \"resource_id\");"
+          "grants_resource_type_resource_id_ix",
+          "CREATE INDEX \"grants_resource_type_resource_id_ix\" ON \"grants\" (\"resource_type\", \"resource_id\");"
         ],
         [
-          "grants_ix2",
-          "CREATE INDEX \"grants_ix2\" ON \"grants\" (\"group_type\", \"group_id\");"
+          "grants_group_type_group_id_ix",
+          "CREATE INDEX \"grants_group_type_group_id_ix\" ON \"grants\" (\"group_type\", \"group_id\");"
         ]
       ]
     },
@@ -649,12 +649,12 @@
       ],
       "indexes": [
         [
-          "dashboard_ix0",
-          "CREATE INDEX \"dashboard_ix0\" ON \"dashboard\" (\"workspace_id\", \"author_id\");"
+          "dashboard_workspace_id_author_id_ix",
+          "CREATE INDEX \"dashboard_workspace_id_author_id_ix\" ON \"dashboard\" (\"workspace_id\", \"author_id\");"
         ],
         [
-          "dashboard_ix1",
-          "CREATE INDEX \"dashboard_ix1\" ON \"dashboard\" (\"workspace_id\", \"share\");"
+          "dashboard_workspace_id_share_ix",
+          "CREATE INDEX \"dashboard_workspace_id_share_ix\" ON \"dashboard\" (\"workspace_id\", \"share\");"
         ]
       ]
     },
@@ -689,8 +689,8 @@
       ],
       "indexes": [
         [
-          "group_ix0",
-          "CREATE INDEX \"group_ix0\" ON \"group\" (\"workspace_id\", \"parent_id\");"
+          "group_workspace_id_parent_id_ix",
+          "CREATE INDEX \"group_workspace_id_parent_id_ix\" ON \"group\" (\"workspace_id\", \"parent_id\");"
         ],
         [
           "group_parent_id_parent",
@@ -810,12 +810,12 @@
       ],
       "indexes": [
         [
-          "channel_ix0",
-          "CREATE INDEX \"channel_ix0\" ON \"channel\" (\"workspace_id\", \"group_id\");"
+          "channel_workspace_id_group_id_ix",
+          "CREATE INDEX \"channel_workspace_id_group_id_ix\" ON \"channel\" (\"workspace_id\", \"group_id\");"
         ],
         [
-          "channel_ix1",
-          "CREATE INDEX \"channel_ix1\" ON \"channel\" (\"workspace_id\", \"route\");"
+          "channel_workspace_id_route_ix",
+          "CREATE INDEX \"channel_workspace_id_route_ix\" ON \"channel\" (\"workspace_id\", \"route\");"
         ],
         [
           "channel_group_id_parent",
@@ -851,8 +851,8 @@
       ],
       "indexes": [
         [
-          "channel_publishers_ix0",
-          "CREATE INDEX \"channel_publishers_ix0\" ON \"channel_publishers\" (\"channel_id\", \"device_id\");"
+          "channel_publishers_channel_id_device_id_ix",
+          "CREATE INDEX \"channel_publishers_channel_id_device_id_ix\" ON \"channel_publishers\" (\"channel_id\", \"device_id\");"
         ],
         [
           "channel_publishers_device_id_owners",
@@ -888,8 +888,8 @@
       ],
       "indexes": [
         [
-          "channel_subscribers_ix0",
-          "CREATE INDEX \"channel_subscribers_ix0\" ON \"channel_subscribers\" (\"channel_id\", \"device_id\");"
+          "channel_subscribers_channel_id_device_id_ix",
+          "CREATE INDEX \"channel_subscribers_channel_id_device_id_ix\" ON \"channel_subscribers\" (\"channel_id\", \"device_id\");"
         ],
         [
           "channel_subscribers_device_id_owners",
@@ -958,16 +958,16 @@
       ],
       "indexes": [
         [
-          "rule_ix0",
-          "CREATE INDEX \"rule_ix0\" ON \"rule\" (\"workspace_id\", \"input_channel_id\");"
+          "rule_workspace_id_input_channel_id_ix",
+          "CREATE INDEX \"rule_workspace_id_input_channel_id_ix\" ON \"rule\" (\"workspace_id\", \"input_channel_id\");"
         ],
         [
-          "rule_ix1",
-          "CREATE INDEX \"rule_ix1\" ON \"rule\" (\"workspace_id\", \"status\");"
+          "rule_workspace_id_status_ix",
+          "CREATE INDEX \"rule_workspace_id_status_ix\" ON \"rule\" (\"workspace_id\", \"status\");"
         ],
         [
-          "rule_ix2",
-          "CREATE INDEX \"rule_ix2\" ON \"rule\" (\"owner_id\");"
+          "rule_owner_id_ix",
+          "CREATE INDEX \"rule_owner_id_ix\" ON \"rule\" (\"owner_id\");"
         ],
         [
           "rule_group_id_parent",
@@ -1071,20 +1071,20 @@
       ],
       "indexes": [
         [
-          "alarm_ix0",
-          "CREATE INDEX \"alarm_ix0\" ON \"alarm\" (\"workspace_id\", \"created_at\");"
+          "alarm_workspace_id_created_at_ix",
+          "CREATE INDEX \"alarm_workspace_id_created_at_ix\" ON \"alarm\" (\"workspace_id\", \"created_at\");"
         ],
         [
-          "alarm_ix1",
-          "CREATE INDEX \"alarm_ix1\" ON \"alarm\" (\"rule_id\", \"created_at\");"
+          "alarm_rule_id_created_at_ix",
+          "CREATE INDEX \"alarm_rule_id_created_at_ix\" ON \"alarm\" (\"rule_id\", \"created_at\");"
         ],
         [
-          "alarm_ix2",
-          "CREATE INDEX \"alarm_ix2\" ON \"alarm\" (\"assignee_id\");"
+          "alarm_assignee_id_ix",
+          "CREATE INDEX \"alarm_assignee_id_ix\" ON \"alarm\" (\"assignee_id\");"
         ],
         [
-          "alarm_ix3",
-          "CREATE INDEX \"alarm_ix3\" ON \"alarm\" (\"workspace_id\", \"status\");"
+          "alarm_workspace_id_status_ix",
+          "CREATE INDEX \"alarm_workspace_id_status_ix\" ON \"alarm\" (\"workspace_id\", \"status\");"
         ]
       ]
     }
@@ -1096,7 +1096,8 @@
     "0004_dashboards.sql": "b748d1f60aae697e",
     "0005_agents.sql": "34ffdd16832b9c60",
     "0006_platform.sql": "ba4596f4ef784616",
-    "0007_engine_role.sql": "dedba16477983255"
+    "0007_engine_role.sql": "dedba16477983255",
+    "0008_index_names.sql": "da0ac9b068b1e093"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }

@@ -333,6 +333,12 @@ tables from these files, so your edits run against the test cases. Row
 filters are generated from the policies on every query and never written to
 a migration: they are what the proofs are about.
 
+**Indexes.** A declared index is named after its table and columns
+(`task_workspace_id_status_ix`), so the order in `@indexes` does not matter.
+One that only changes its name is renamed on Postgres, and built again on
+SQLite, which cannot rename one. Partial, GIN or expression indexes are yours
+to write in the migration files; they do not count as drift.
+
 **Squash.** Once the model has settled, `proton migrate --squash` (or
 **Squash** in Studio's SQL view, or the `migrate` MCP tool) replaces the
 files with one `0001_init.sql` that creates the tables as they stand. A file
