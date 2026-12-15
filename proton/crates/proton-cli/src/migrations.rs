@@ -116,7 +116,7 @@ impl Migrations {
         Some(
             self.files
                 .iter()
-                .map(|f| f.text.as_str())
+                .map(|f| migrate::script(&f.text))
                 .collect::<Vec<_>>()
                 .join("\n"),
         )
@@ -124,34 +124,70 @@ impl Migrations {
 
     /// Write the pending changes as the next migration. `None` when there
     /// is nothing to write.
-    pub fn write(mut self, root: &Path, schema: &Schema, name: &str) -> Result<Option<String>> {
+    pub fn write(self, root: &Path, schema: &Schema, name: &str) -> Result<Option<String>> {
+        Ok(self.write_files(root, schema, name, false)?.pop())
+    }
+
+    /// [`write`](Self::write), and with `concurrently` the indexes on tables
+    /// that exist already in a file of their own after it, built while the
+    /// tables are written to (PostgreSQL only). The files written.
+    pub fn write_files(
+        mut self,
+        root: &Path,
+        schema: &Schema,
+        name: &str,
+        concurrently: bool,
+    ) -> Result<Vec<String>> {
+        if concurrently && self.dialect != Dialect::Postgres {
+            anyhow::bail!("only PostgreSQL builds indexes concurrently");
+        }
         if self.up_to_date() {
-            return Ok(None);
+            return Ok(Vec::new());
+        }
+        let mut builds = Vec::new();
+        if concurrently {
+            (self.pending, builds) = migrate::concurrently(&self.pending);
         }
         let first = self.files.is_empty();
-        let file = migrate::file_name(
-            self.files.len() + 1,
-            if first && name.is_empty() {
-                "init"
-            } else {
-                name
-            },
-        );
-        let title = file.trim_end_matches(".sql");
-        let text = self.render(title);
+        let name = match (first, name) {
+            (true, "") => "init",
+            _ => name,
+        };
+        let mut number = self.files.len() + 1;
+        let mut texts = Vec::new();
+        if !self.up_to_date() {
+            let file = migrate::file_name(number, name);
+            let text = self.render(file.trim_end_matches(".sql"));
+            texts.push((file, text));
+            number += 1;
+        }
+        if !builds.is_empty() {
+            let name = match texts.is_empty() {
+                true if !name.is_empty() => name.to_string(),
+                _ => format!("{name} indexes"),
+            };
+            let file = migrate::file_name(number, &name);
+            let text = migrate::render_outside(file.trim_end_matches(".sql"), &builds);
+            texts.push((file, text));
+        }
         let dir = root.join(folder(self.dialect));
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(&file), &text)?;
+        for (file, text) in &texts {
+            std::fs::write(dir.join(file), text)?;
+            self.snapshot
+                .files
+                .insert(file.clone(), migrate::checksum(text));
+        }
         self.snapshot.tables = sql::tables(schema, self.dialect);
         self.snapshot.principal_view = sql::principal_view(schema, self.dialect);
-        self.snapshot
-            .files
-            .insert(file.clone(), migrate::checksum(&text));
         std::fs::write(
             snapshot_path(root, self.dialect),
             serde_json::to_string_pretty(&self.snapshot)? + "\n",
         )?;
-        Ok(Some(format!("{}/{file}", folder(self.dialect))))
+        Ok(texts
+            .into_iter()
+            .map(|(file, _)| format!("{}/{file}", folder(self.dialect)))
+            .collect())
     }
 }
 
@@ -272,6 +308,43 @@ mod tests {
             None,
             "one file: nothing to squash"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_indexes_are_written_after_the_rest() {
+        let dir = std::env::temp_dir().join(format!("proton-concurrent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let item = |ix: &str, extra: &str| {
+            format!("{ix} entity Item in [Shop] {{ shop: Shop, name: String{extra} }};\n")
+        };
+        let write = |s: &Schema, name: &str, d| {
+            let m = load(&dir, s, d).unwrap();
+            m.write_files(&dir, s, name, true)
+        };
+        let s = project(&dir, &item("", ""));
+        assert_eq!(
+            write(&s, "", Dialect::Postgres).unwrap(),
+            ["migrations/postgres/0001_init.sql"]
+        );
+        let s = project(&dir, &item("@indexes(\"name\")", ", note?: String"));
+        assert_eq!(
+            write(&s, "notes", Dialect::Postgres).unwrap(),
+            [
+                "migrations/postgres/0002_notes.sql",
+                "migrations/postgres/0003_notes_indexes.sql"
+            ]
+        );
+        let s = project(&dir, &item("@indexes(\"name; note\")", ", note?: String"));
+        assert_eq!(
+            write(&s, "by note", Dialect::Postgres).unwrap(),
+            ["migrations/postgres/0004_by_note.sql"]
+        );
+        let m = load(&dir, &s, Dialect::Postgres).unwrap();
+        assert!(m.up_to_date() && m.files.iter().all(|f| !f.edited));
+        assert!(m.files[3].text.contains("CREATE INDEX CONCURRENTLY"));
+        assert!(!m.ddl().unwrap().contains("CONCURRENTLY"));
+        assert!(write(&s, "", Dialect::Sqlite).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

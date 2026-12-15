@@ -106,13 +106,14 @@ fn tools() -> Value {
               "field": { "type": "string", "description": "For a field decision: read or update this field" } },
             "required": ["caller", "model", "id"] } },
         { "name": "test", "description": "Run access.tests.toml through Cedar and the evaluator. Returns failed cases and counts.", "inputSchema": only_dir },
-        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. Destructive changes are written as `-- review:` comments for a person. With squash: replace every file with one 0001_init.sql that creates the tables as they stand (refused when a file was edited by hand, unless force; then carry the hand edits over yourself).",
+        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. Destructive changes are written as `-- review:` comments for a person. With squash: replace every file with one 0001_init.sql that creates the tables as they stand (refused when a file was edited by hand, unless force; then carry the hand edits over yourself). With concurrent_indexes (PostgreSQL): indexes on tables that exist already go in a migration of their own that builds them while the tables are written to.",
           "inputSchema": { "type": "object", "properties": {
               "dir": dir,
               "dialect": { "type": "string", "enum": ["postgres", "sqlite"] },
               "write": { "type": "boolean" },
               "name": { "type": "string", "description": "What the migration does, for its file name" },
               "squash": { "type": "boolean" },
+              "concurrent_indexes": { "type": "boolean", "description": "With write: build indexes on existing tables without blocking writes (PostgreSQL only)" },
               "force": { "type": "boolean", "description": "With squash: squash files edited by hand too, losing their edits" } } } },
         { "name": "list", "description": "The SQL of a list query: the records of a model a caller may read, with filters, a sort, keyset paging and joined references. Fields with read rules of their own come back NULL where the caller may not read them, and filters and sorts on them only see readable values. Returns the SQL, its own parameters and the columns (masked ones flagged); the caller's parameters (:caller, :caller_kind, :tenant, :now, :role_<name>) are bound by the application.",
           "inputSchema": { "type": "object", "properties": {
@@ -261,6 +262,11 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let m = migrations::load(&p.root, s, d)?;
             if args["write"].as_bool().unwrap_or(false) {
                 let name = args["name"].as_str().unwrap_or_default();
+                // One file, as before, or a list when the indexes may have
+                // a file of their own.
+                if args["concurrent_indexes"].as_bool().unwrap_or(false) {
+                    return Ok(json!({ "wrote": m.write_files(&p.root, s, name, true)? }));
+                }
                 Ok(json!({ "wrote": m.write(&p.root, s, name)? }))
             } else {
                 Ok(serde_json::to_value(&m)?)

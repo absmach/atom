@@ -1,10 +1,41 @@
 //! Atom's Proton project on PostgreSQL: installing it, the caller's
 //! context, and running plans.
 
+/// The session lock an Atom process holds while it migrates ("atomapps").
+const MIGRATING: i64 = 0x6174_6f6d_6170_7073;
+
 /// Apply the migrations not applied yet, in order, each in a transaction with
-/// its row in `app_migrations`. Returns the names applied.
+/// its row in `app_migrations`; one marked [`NO_TRANSACTION`] runs statement
+/// by statement instead, and again from its start if it did not finish.
+/// Processes that start together migrate one at a time. Returns the names
+/// applied.
+///
+/// [`NO_TRANSACTION`]: proton_core::migrate::NO_TRANSACTION
 pub(crate) async fn migrate(
     pool: &PgPool,
+    migrations: &[(String, String)],
+) -> Result<Vec<String>, sqlx::Error> {
+    // A connection of its own, closed at the end: that frees the lock
+    // however this returns.
+    let mut conn = pool.acquire().await?.detach();
+    // Asking again, not waiting inside PostgreSQL: a waiting query holds a
+    // snapshot, which a concurrent index build waits for in turn.
+    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)")
+        .bind(MIGRATING)
+        .fetch_one(&mut conn)
+        .await?
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let applied = apply(&mut conn, migrations).await;
+    let closed = conn.close().await;
+    let applied = applied?;
+    closed?;
+    Ok(applied)
+}
+
+async fn apply(
+    conn: &mut PgConnection,
     migrations: &[(String, String)],
 ) -> Result<Vec<String>, sqlx::Error> {
     sqlx::raw_sql(
@@ -13,15 +44,21 @@ pub(crate) async fn migrate(
            applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
          )",
     )
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     let done: Vec<String> = sqlx::query_scalar("SELECT name FROM app_migrations")
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await?;
     let mut applied = Vec::new();
     for (name, sql) in migrations.iter().filter(|(n, _)| !done.contains(n)) {
-        let mut tx = pool.begin().await?;
-        sqlx::raw_sql(sql).execute(&mut *tx).await?;
+        let outside = proton_core::migrate::statements(sql);
+        for statement in outside.iter().flatten() {
+            sqlx::raw_sql(statement).execute(&mut *conn).await?;
+        }
+        let mut tx = conn.begin().await?;
+        if outside.is_none() {
+            sqlx::raw_sql(sql).execute(&mut *tx).await?;
+        }
         sqlx::query("INSERT INTO app_migrations (name) VALUES ($1)")
             .bind(name)
             .execute(&mut *tx)
@@ -32,7 +69,7 @@ pub(crate) async fn migrate(
     Ok(applied)
 }
 
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgPool};
 
 /// What Atom reads callers through until every reader moves to the kind
 /// tables: `entities`, as a view over `principals`. Each column is the
@@ -400,4 +437,62 @@ pub(crate) async fn run(
         out.push(obj);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Several processes start at once on a migration that builds an index
+    /// concurrently, after one was interrupted half way: one of them
+    /// finishes it, the others find it done.
+    #[tokio::test]
+    #[ignore]
+    async fn a_concurrent_index_builds_once_and_again_after_an_interruption() {
+        if atom_core::db::testing::is_sqlite() {
+            return;
+        }
+        let db = crate::testing::database().await;
+        let pool = db.as_postgres();
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (table, index) = (format!("t_{tag}"), format!("ix_{tag}"));
+        // Two equal rows: a unique build fails and leaves its index invalid.
+        sqlx::raw_sql(&format!(
+            "CREATE TABLE {table} (n INT); INSERT INTO {table} VALUES (1), (1);"
+        ))
+        .execute(pool)
+        .await
+        .unwrap();
+        let file = |unique: &str| {
+            let text = format!(
+                "-- proton: no transaction\n-- index\n\nDROP INDEX CONCURRENTLY IF EXISTS {index};\n\nCREATE {unique}INDEX CONCURRENTLY {index}\n  ON {table} (n);\n"
+            );
+            vec![(format!("{tag}.sql"), text)]
+        };
+        let valid = || {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)",
+            )
+            .bind(&index)
+            .fetch_optional(pool)
+        };
+        migrate(pool, &file("UNIQUE ")).await.unwrap_err();
+        assert_eq!(valid().await.unwrap(), Some(false));
+
+        // The failure freed the lock; now several at once, each with one
+        // connection.
+        let files = file("");
+        let start = || async {
+            let db = crate::testing::single_connection_database().await;
+            migrate(db.as_postgres(), &files).await.unwrap().len()
+        };
+        let (a, b, c) = tokio::join!(start(), start(), start());
+        let applied = a + b + c;
+        assert_eq!(applied, 1, "one of them applied it");
+        assert_eq!(valid().await.unwrap(), Some(true));
+        sqlx::raw_sql(&format!("DROP TABLE {table};"))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
 }

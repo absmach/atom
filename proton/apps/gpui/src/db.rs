@@ -129,8 +129,10 @@ impl Conn {
             .collect())
     }
 
-    /// Apply one migration and record it, together.
+    /// Apply one migration and record it, together. One meant to run outside
+    /// a transaction builds its indexes the plain way here.
     pub fn apply(&mut self, name: &str, sql: &str) -> Result<()> {
+        let sql = proton_core::migrate::script(sql);
         let name = name.replace('\'', "''");
         // SQLite rebuilds tables to change columns; foreign keys must be off
         // meanwhile, which only takes effect outside a transaction.

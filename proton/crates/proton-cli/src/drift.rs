@@ -347,7 +347,8 @@ pub fn check(root: &Path, schema: &Schema, d: Dialect) -> Result<Option<Report>>
     let mut db = Scratch::new(d)?;
     let mut steps = Vec::new();
     for (name, text) in &files {
-        db.batch(text).with_context(|| format!("running {name}"))?;
+        db.batch(&proton_core::migrate::script(text))
+            .with_context(|| format!("running {name}"))?;
         steps.push((name.clone(), db.shape(d)?));
     }
     Ok(Some(Report {

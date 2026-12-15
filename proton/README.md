@@ -219,7 +219,7 @@ caller's role (`"member"` for a member with none).
 | `proton explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
 | `proton cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
-| `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--squash` replaces the files with one |
+| `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
 | `proton rls [dir]` | the Postgres row-level security script |
@@ -336,8 +336,15 @@ a migration: they are what the proofs are about.
 **Indexes.** A declared index is named after its table and columns
 (`task_workspace_id_status_ix`), so the order in `@indexes` does not matter.
 One that only changes its name is renamed on Postgres, and built again on
-SQLite, which cannot rename one. Partial, GIN or expression indexes are yours
-to write in the migration files; they do not count as drift.
+SQLite, which cannot rename one. `CREATE INDEX` blocks writes to its table
+while it builds. For a large Postgres table, `proton migrate
+--concurrent-indexes` puts the indexes on existing tables in a migration of
+their own, built with `CREATE INDEX CONCURRENTLY`. That file starts with
+`-- proton: no transaction`: Atom runs it one statement at a time, and again
+from its start if it was interrupted. In such a file every statement ends
+with a `;` at the end of a line and must bear repeating. Partial, GIN or
+expression indexes are yours to write in the migration files; they do not
+count as drift.
 
 **Squash.** Once the model has settled, `proton migrate --squash` (or
 **Squash** in Studio's SQL view, or the `migrate` MCP tool) replaces the

@@ -285,6 +285,75 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
     out
 }
 
+/// The line that makes a migration run outside a transaction, one statement
+/// at a time, as `CREATE INDEX CONCURRENTLY` must on PostgreSQL. In such a
+/// file every statement ends with a `;` at the end of a line. One that fails
+/// half way runs again from its start, so its statements must bear repeating.
+pub const NO_TRANSACTION: &str = "-- proton: no transaction";
+
+/// The statements of a migration that runs outside a transaction; `None` for
+/// any other, which runs whole.
+pub fn statements(text: &str) -> Option<Vec<String>> {
+    if !text.lines().any(|l| l.trim() == NO_TRANSACTION) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut statement = String::new();
+    for line in text.lines() {
+        if line.trim().is_empty() || line.trim_start().starts_with("--") {
+            continue;
+        }
+        statement.push_str(line);
+        statement.push('\n');
+        if line.trim_end().ends_with(';') {
+            out.push(std::mem::take(&mut statement).trim().to_string());
+        }
+    }
+    if !statement.trim().is_empty() {
+        out.push(statement.trim().to_string());
+    }
+    Some(out)
+}
+
+/// A migration as one script to run in a transaction, with its indexes built
+/// the plain way: for a database nobody else writes to, such as a sandbox.
+pub fn script(text: &str) -> String {
+    match statements(text) {
+        Some(s) => s
+            .iter()
+            .map(|s| s.replacen("INDEX CONCURRENTLY", "INDEX", 1) + "\n")
+            .collect(),
+        None => text.to_string(),
+    }
+}
+
+/// `changes` without the indexes they build on tables that exist already,
+/// and those indexes built while the table is written to (PostgreSQL only).
+/// A build that failed leaves an invalid index behind, so each is dropped
+/// first.
+pub fn concurrently(changes: &[Change]) -> (Vec<Change>, Vec<Change>) {
+    let (mut rest, mut builds) = (Vec::new(), Vec::new());
+    for c in changes {
+        let build = ["CREATE INDEX ", "CREATE UNIQUE INDEX "]
+            .iter()
+            .find_map(|p| c.sql.strip_prefix(p).map(|after| (p, after)));
+        let name = build.and_then(|(_, after)| after.split(" ON ").next());
+        match (build, name) {
+            (Some((create, after)), Some(name)) if !c.commented => {
+                builds.push(run(format!("DROP INDEX CONCURRENTLY IF EXISTS {name};")));
+                builds.push(run(format!("{create}CONCURRENTLY {after}")));
+            }
+            _ => rest.push(c.clone()),
+        }
+    }
+    (rest, builds)
+}
+
+/// The text of a migration file that runs outside a transaction.
+pub fn render_outside(title: &str, changes: &[Change]) -> String {
+    format!("{NO_TRANSACTION}\n{}", render(title, changes))
+}
+
 /// The text of a migration file.
 pub fn render(title: &str, changes: &[Change]) -> String {
     let mut s = format!(
@@ -420,6 +489,34 @@ mod tests {
                 r#"CREATE INDEX "task_new" ON "task" ("a");"#
             ]
         );
+    }
+
+    #[test]
+    fn indexes_on_tables_in_use_build_in_a_file_of_their_own() {
+        let old = [table("task", &[("id", "id BIGINT PRIMARY KEY")], &[])];
+        let new = [
+            table("task", &[("id", "id BIGINT PRIMARY KEY")], &["a"]),
+            table("note", &[("id", "id BIGINT PRIMARY KEY")], &["b"]),
+        ];
+        let (rest, builds) = concurrently(&diff(&old, &new, Dialect::Postgres));
+        // A new table has no rows to build over: its index comes with it.
+        assert_eq!(rest.len(), 1);
+        assert!(rest[0].sql.contains("CREATE INDEX \"note_b\""), "{rest:?}");
+        let text = render_outside("0002_indexes", &builds);
+        assert_eq!(
+            statements(&text).unwrap(),
+            [
+                r#"DROP INDEX CONCURRENTLY IF EXISTS "task_a";"#,
+                r#"CREATE INDEX CONCURRENTLY "task_a" ON "task" ("a");"#
+            ]
+        );
+        assert_eq!(
+            script(&text),
+            "DROP INDEX IF EXISTS \"task_a\";\nCREATE INDEX \"task_a\" ON \"task\" (\"a\");\n"
+        );
+        let whole = render("0001_init", &rest);
+        assert_eq!(statements(&whole), None);
+        assert_eq!(script(&whole), whole);
     }
 
     #[test]

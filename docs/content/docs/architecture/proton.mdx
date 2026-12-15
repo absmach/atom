@@ -410,6 +410,12 @@ proton migrate --dialect postgres path/to/my-app
 ATOM_APP_DIR=path/to/my-app DATABASE_URL=postgres://.../my_db cargo run -p atom
 ```
 
+`CREATE INDEX` blocks writes to its table while it builds. For an index on a
+large PostgreSQL table, add `--concurrent-indexes`: the index gets a migration
+of its own, which Atom runs outside a transaction with
+`CREATE INDEX CONCURRENTLY`. Atom finishes building it before it starts
+serving; other Atom processes keep writing meanwhile.
+
 The database must be new: the `proton` branch rebaselined Atom's migrations
 onto the tables Proton generates, so a database made by `main` does not fit.
 

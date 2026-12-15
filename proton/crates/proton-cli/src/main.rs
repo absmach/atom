@@ -78,6 +78,10 @@ enum Cmd {
         /// they stand, once the model has settled.
         #[arg(long)]
         squash: bool,
+        /// Build indexes on tables that exist already while they are written
+        /// to, in a migration of their own (PostgreSQL only).
+        #[arg(long, conflicts_with_all = ["squash", "check"])]
+        concurrent_indexes: bool,
         /// With --squash: squash files changed by hand too, losing the edits.
         #[arg(long)]
         force: bool,
@@ -603,6 +607,7 @@ fn run(cli: Cli) -> Result<bool> {
             name,
             check,
             squash,
+            concurrent_indexes,
             force,
             json,
         } => {
@@ -635,9 +640,12 @@ fn run(cli: Cli) -> Result<bool> {
                 return Ok(m.up_to_date());
             }
             let dir_name = m.dir.clone();
-            match m.write(&dir, schema, &name)? {
-                Some(f) => println!("wrote {f}"),
-                None => println!("{dir_name}: up to date"),
+            let written = m.write_files(&dir, schema, &name, concurrent_indexes)?;
+            if written.is_empty() {
+                println!("{dir_name}: up to date");
+            }
+            for f in written {
+                println!("wrote {f}");
             }
             Ok(true)
         }
