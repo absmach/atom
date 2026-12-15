@@ -1,11 +1,11 @@
 ---
 title: Tenants
-description: Top-level boundaries for entities, resources, groups, roles, and assignments.
+description: Top-level boundaries for entities and their members.
 ---
 
-**Tenants** (`/tenants`) are Atom's top-level isolation boundary. Every entity, resource,
-group, role, and permission block can either live at the platform level (visible everywhere)
-or be scoped to exactly one tenant.
+**Tenants** (`/tenants`) are Atom's top-level isolation boundary. An entity can either live
+at the platform level or be scoped to exactly one tenant, and callers join a tenant as members
+holding its roles.
 
 ## Tenants table
 
@@ -69,9 +69,7 @@ Identical fields to **Create**, pre-populated with the current values.
 
 ## Where tenants show up elsewhere
 
-Almost every other create dialog in the UI — entities, resources, groups, roles, permission
-blocks, direct policies — has its own **Tenant** field that defaults to **Global** (platform
-scope) and lists your tenants for selection. Scoping a record to a tenant means it (and any
-permission block or role built on top of it) only applies within that tenant's boundary. See
-the [Access Control](/access-control) reference docs for how tenant boundaries interact with
-permission block scope modes.
+Create dialogs such as the entity form have their own **Tenant** field that defaults to
+**Global** (platform scope) and lists your tenants for selection. Scoping a record to a
+tenant means it lives within that tenant's boundary. See [Access Control](/access-control)
+for how tenant boundaries and a member's roles decide access.

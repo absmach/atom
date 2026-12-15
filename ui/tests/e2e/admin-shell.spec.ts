@@ -28,13 +28,6 @@ test("authenticated admin can reach core workflows", async ({ page }) => {
   for (const route of [
     ["/tenants", "Tenants"],
     ["/entities", "Entities"],
-    ["/profiles", "Profiles"],
-    ["/groups", "Groups"],
-    ["/resources", "Resources"],
-    ["/roles", "Roles"],
-    ["/actions", "Actions"],
-    ["/actions", "Assignment Guardrails"],
-    ["/authz", "Authorization debugger"],
     ["/audit", "Audit Logs"],
     ["/endpoints", "API Endpoints"],
     ["/playground", "Playground"],

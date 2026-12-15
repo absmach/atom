@@ -149,6 +149,400 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /app/list:
+    post:
+      tags: [Apps]
+      operationId: appList
+      summary: List a model of the Proton app, as the caller may read it
+      description: >
+        Takes Proton's list query (`model`, `filters`, `sort`, `joins`,
+        `limit`, `after`) and an optional `tenant_id` (the token's tenant when
+        left out). Returns the records the caller may read, with the fields
+        they may not read as null. The SQL that runs is the plan Proton
+        compiles for the caller. A scoped access token reaches only the models
+        and actions its ceiling names (`object_type` `app:<Model>`, a
+        `platform` or `tenant` limit for every model, an `object` limit for
+        one record), on every `/app` route.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: { type: string }
+                tenant_id: { type: string, format: uuid }
+                total: { type: boolean, description: "Also count every record the caller may read" }
+              additionalProperties: true
+      responses:
+        "200":
+          description: The records the caller may read
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+        "400":
+          description: The query names no model or field of the app
+        "401":
+          description: No caller
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/check:
+    post:
+      tags: [Apps]
+      operationId: appCheck
+      summary: Whether the caller may do an action on a record (read, update.<field>, or an action of the app such as publish)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id, action]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+                action: { type: string }
+      responses:
+        "200":
+          description: Decided
+          content:
+            application/json:
+              schema: { type: object, properties: { allowed: { type: boolean } } }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/explain:
+    post:
+      tags: [Apps]
+      operationId: appExplain
+      summary: Why the caller may or may not do an action on a record
+      description: >
+        The tenant guard, and every allow and deny of the rule for the action,
+        each with whether it holds on the record. Allowed is the guard, some
+        allow, and no deny.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id, action]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+                action: { type: string }
+      responses:
+        "200":
+          description: The decision and its steps
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  allowed: { type: boolean }
+                  steps:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: { type: string, enum: [guard, allow, deny] }
+                        rule: { type: string }
+                        holds: { type: boolean }
+        "400": { description: An unknown model or action }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/create:
+    post:
+      tags: [Apps]
+      operationId: appCreate
+      summary: Create a record where the caller's create rule holds on it
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, values]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                values: { type: object, additionalProperties: true, description: "Field values; a principal reference is \"kind:id\"" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string, format: uuid } } }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/update:
+    post:
+      tags: [Apps]
+      operationId: appUpdate
+      summary: Update a record where the caller's update rules hold
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+                values: { type: object, additionalProperties: true, description: "Field values; a principal reference is \"kind:id\"" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string, format: uuid } } }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/delete:
+    post:
+      tags: [Apps]
+      operationId: appDelete
+      summary: Delete a record where the caller's delete rule holds
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+      responses:
+        "204": { description: Deleted }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/members:
+    post:
+      tags: [Apps]
+      operationId: appMembers
+      summary: Add a member to a set field of a record (connect a device to a channel), or remove it
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, id, field, member]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+                field: { type: string }
+                member: { type: string, format: uuid }
+                remove: { type: boolean }
+      responses:
+        "204": { description: Done }
+        "400": { description: An unknown model, field or action, or a value of the wrong kind }
+        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/grants:
+    get:
+      tags: [Apps]
+      operationId: appListGrants
+      summary: The grants on one record, for whoever may update it
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: tenant_id, in: query, schema: { type: string, format: uuid } }
+        - { name: resource_type, in: query, required: true, schema: { type: string } }
+        - { name: resource_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The grants
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+        "400": { description: Unknown model, or no tenant }
+        "403": { description: The caller may not update the record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+    post:
+      tags: [Apps]
+      operationId: appCreateGrant
+      summary: Grant a template (or a custom role) to a caller or a group, on a record
+      description: >
+        Whoever may update the record may grant access to it. Give either
+        template or role_id, and either principal (a caller, its type its
+        kind) or group (a group of callers).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resource]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                template: { type: string, description: "A @grant template of the app" }
+                role_id: { type: string, format: uuid, description: "A custom role, in place of template" }
+                principal: { $ref: "#/components/schemas/AppRecordRef" }
+                group: { $ref: "#/components/schemas/AppRecordRef" }
+                resource: { $ref: "#/components/schemas/AppRecordRef" }
+                expires_at: { type: integer, description: "Seconds since the Unix epoch" }
+      responses:
+        "201":
+          description: Granted
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string, format: uuid } } }
+        "400": { description: An unknown template, model or group, or no tenant }
+        "403": { description: The caller may not update the record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/holders:
+    get:
+      tags: [Apps]
+      operationId: appHolders
+      summary: Who may do an action on a record of the Proton app
+      description: >
+        The tenant's active members whose rules allow `action` on the record,
+        by id, a page at a time (`limit`, default 100, at most 500; `next` is
+        the `after` of the next page). For whoever may update the record.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: tenant_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: model, in: query, required: true, schema: { type: string } }
+        - { name: id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: action, in: query, required: true, schema: { type: string } }
+        - { name: after, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        "200":
+          description: The members who may
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: { type: string }
+                        id: { type: string, format: uuid }
+                        name: { type: string, nullable: true }
+                  next: { type: string, format: uuid, nullable: true }
+        "400": { description: Unknown model or action, or no tenant }
+        "403": { description: The caller may not update the record }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+  /app/grants/{id}:
+    delete:
+      tags: [Apps]
+      operationId: appDeleteGrant
+      summary: Take a grant back, for whoever may update what it points at
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: tenant_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Revoked }
+        "403": { description: The caller may not update the record }
+        "404": { description: No such grant in this tenant }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/roles:
+    post:
+      tags: [Apps]
+      operationId: appCreateRole
+      summary: Make a custom role bundling grant templates, for whoever may update the tenant
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, templates]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                name: { type: string }
+                templates: { type: array, items: { type: string } }
+      responses:
+        "201":
+          description: Made
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string, format: uuid } } }
+        "400": { description: An unknown template, or no tenant }
+        "403": { description: The caller may not update the tenant }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/roles/{id}:
+    delete:
+      tags: [Apps]
+      operationId: appDeleteRole
+      summary: Remove a custom role and every grant of it
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: tenant_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Removed }
+        "403": { description: The caller may not update the tenant }
+        "404": { description: No such role in this tenant }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
   /auth/public-config:
     get:
       tags: [Authentication]
@@ -1853,6 +2247,12 @@ components:
             format: byte
 
   schemas:
+    AppRecordRef:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, description: "A model of the app, or for a caller its kind" }
+        id: { type: string, format: uuid }
     JsonRpcMessage:
       type: object
       description: A JSON-RPC 2.0 request, notification, or response, as defined by the MCP specification.

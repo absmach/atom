@@ -56,8 +56,8 @@ PKCS#11 HSM. The production root private key remains offline.
 | Part | Job |
 |---|---|
 | Identity | Stores entities such as users, devices, services, workloads, and applications. |
-| Credentials | Stores password hashes, access-token hashes, scoped-token ceilings, and issued certificate records. |
-| Authorization | Answers live access questions using actions, permission blocks, roles, assignments, direct policies, groups, and conditions. |
+| Credentials | Stores password hashes, access-token digests and scopes, and issued certificate records. |
+| Authorization | Answers live access questions with the app's Cedar rules, compiled by Proton, from memberships and roles, platform roles, grants and a token's scopes. |
 | Certificates | Manages authorities, issues certificates, signs CSRs, revokes certificates, serves the trust bundle and per-issuer CRL/OCSP artifacts, and resolves runtime certificate identity. |
 | Audit | Records important security events without blocking the main request; successful high-volume authz/auth allows can stay in metrics/traces by policy. |
 | API Endpoint Builder | Lets admins expose controlled custom HTTP endpoints backed by Atom GraphQL. |

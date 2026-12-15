@@ -1,0 +1,11 @@
+// A shop with racks of machines. Machines are seen through grants: an admin
+// gives a caller, or a team of callers, "viewer" on one machine, a rack, a
+// fleet of machines, or the whole shop, at runtime.
+
+@tenant entity Shop { name: String, member: Role };
+entity Team in [Shop] { shop: Shop, name: String };
+entity User in [Team] { teams: Set<Team> };
+entity Room in [Shop] { shop: Shop, name: String };
+entity Rack in [Shop, Room] { shop: Shop, room: Room, name: String };
+entity Fleet in [Shop] { shop: Shop, name: String };
+entity Machine in [Shop, Rack, Fleet] { shop: Shop, rack: Rack, fleets: Set<Fleet>, name: String };

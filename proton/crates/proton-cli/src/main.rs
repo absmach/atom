@@ -1,0 +1,806 @@
+use proton_cli::{drift, explain, mcp, migrations, pg, report, sandbox};
+use proton_core::sql::Dialect;
+
+use anyhow::{bail, Context, Result};
+use clap::{Parser, Subcommand};
+use proton_core::project::{self, Project};
+use proton_core::verify::{Status, Verifier};
+use proton_core::Schema;
+use proton_z3::Z3;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// Proton: compile Cedar schemas and policies, and prove what the
+/// policies allow.
+#[derive(Parser)]
+#[command(name = "proton", version)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Compile the schema and report problems.
+    Check {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        json: bool,
+        /// Also check that the migration files still give the tables Cedar
+        /// describes (drift), for every dialect that has migrations.
+        #[arg(long)]
+        migrations: bool,
+    },
+    /// Prove the built-in and declared properties.
+    Prove {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        json: bool,
+        /// Show the SMT-LIB script of each check.
+        #[arg(long)]
+        smt: bool,
+        /// Show proved checks too.
+        #[arg(long, short)]
+        verbose: bool,
+    },
+    /// Who can do what, per role, computed by the solver.
+    Matrix {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Semantic diff: which requests gain or lose access between two versions.
+    Diff {
+        old: PathBuf,
+        new: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write the next SQL migration into migrations/<dialect>/: the table
+    /// changes since the last one. Edit the files as you need; row filters
+    /// stay generated.
+    Migrate {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value = "postgres")]
+        dialect: String,
+        /// What the migration does, for its file name.
+        #[arg(long, default_value = "")]
+        name: String,
+        /// Write nothing: list the pending changes and the files changed by
+        /// hand; fails when there are pending changes.
+        #[arg(long)]
+        check: bool,
+        /// Replace the migration files with one that creates the tables as
+        /// they stand, once the model has settled.
+        #[arg(long)]
+        squash: bool,
+        /// With --squash: squash files changed by hand too, losing the edits.
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run access.tests.toml through the evaluator (and SQLite with --sql,
+    /// Postgres with --pg).
+    Test {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Also run every case through the generated SQL on SQLite.
+        #[arg(long)]
+        sql: bool,
+        /// Also run every case through the generated SQL on Postgres: a
+        /// local Docker container, or the server at --pg-url.
+        #[arg(long)]
+        pg: bool,
+        #[arg(long, value_name = "URL")]
+        pg_url: Option<String>,
+        /// Show the decision trace of every case.
+        #[arg(long, short)]
+        verbose: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Draw random worlds from the schema and compare the evaluator with the
+    /// generated SQL on every caller, record and action (SQLite, or Postgres
+    /// with --pg).
+    Fuzz {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// How many worlds to draw.
+        #[arg(long, default_value_t = 20)]
+        worlds: usize,
+        /// The first world's seed; a reported difference names its seed.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long)]
+        pg: bool,
+        #[arg(long, value_name = "URL")]
+        pg_url: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Explain one decision against the test fixtures.
+    Explain {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Caller, for example user:10.
+        #[arg(long)]
+        caller: String,
+        #[arg(long)]
+        tenant: Option<i64>,
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        id: i64,
+        #[arg(long, default_value = "read")]
+        action: String,
+        #[arg(long)]
+        field: Option<String>,
+    },
+    /// Print generated SQL: tables, and the row filter for each action.
+    Sql {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value = "postgres")]
+        dialect: String,
+        /// Fold roles in, as if the caller held exactly this role.
+        #[arg(long = "as")]
+        as_role: Option<String>,
+        /// Only tables, no filters.
+        #[arg(long)]
+        ddl: bool,
+    },
+    /// Print the list query for a model: the records a caller may read,
+    /// filtered, sorted, paged and joined without revealing hidden fields.
+    List {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        model: String,
+        #[arg(long, default_value = "postgres")]
+        dialect: String,
+        /// `field op value`, e.g. `status = active`, `budget > 1000`,
+        /// `owner is_null`; repeatable.
+        #[arg(long = "filter")]
+        filters: Vec<String>,
+        /// Sort by this field; prefix with `-` for descending.
+        #[arg(long)]
+        sort: Option<String>,
+        /// Reference fields to join; repeatable.
+        #[arg(long = "join")]
+        joins: Vec<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Fold roles in, as if the caller held exactly this role.
+        #[arg(long = "as")]
+        as_role: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the access tables of the @materialize models, with their
+    /// triggers and a first refresh.
+    Materialize {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value = "postgres")]
+        dialect: String,
+    },
+    /// Print the Postgres row-level security script: a policy per table and
+    /// action, the field rules as a trigger and a view, membership and roles
+    /// read from the membership table.
+    Rls {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+    /// The indexes the row filters and list queries lean on that the schema
+    /// does not declare yet, with the reason for each.
+    Advise {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the generated Cedar schema and policies.
+    Cedar {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Write `schema.cedarschema` and `policies.cedar` into this folder.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Serve the project's tools to coding agents over MCP (stdio).
+    Mcp {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Print the compiled Schema IR as JSON.
+    Ir {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// The drift of one dialect's migrations, one line per finding.
+fn print_drift(r: &drift::Report) {
+    let d = match r.dialect {
+        Dialect::Sqlite => "sqlite",
+        Dialect::Postgres => "postgres",
+    };
+    if r.findings.is_empty() {
+        println!(
+            "migrations/{d} ({} files) give the tables Cedar describes",
+            r.files
+        );
+        return;
+    }
+    for f in &r.findings {
+        let colour = if f.error { "31" } else { "33" };
+        let place = match &f.file {
+            Some(file) => format!("migrations/{d}/{file}"),
+            None => format!("migrations/{d}: not in a migration yet"),
+        };
+        println!(
+            "\x1b[{colour}m{} {}\x1b[0m: {}\n  in {place}",
+            if f.error { "error" } else { "warning" },
+            f.code,
+            f.message
+        );
+    }
+}
+
+fn load(dir: &Path) -> Result<Project> {
+    project::load(dir).with_context(|| format!("reading {}", dir.display()))
+}
+
+/// The schema alone: problems in the test or property files do not stop
+/// what only needs the models (writing a migration while the tests already
+/// name models still to come).
+fn models_of(p: &Project) -> Result<&Schema> {
+    let schema_problems: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|d| {
+            !matches!(
+                d.file.as_deref(),
+                Some("access.tests.toml" | "access.props.cedar")
+            )
+        })
+        .collect();
+    if !schema_problems.is_empty() || p.schema.is_none() {
+        return schema_of(p);
+    }
+    for d in &p.diagnostics {
+        eprintln!("warning: {d}\n");
+    }
+    p.schema.as_ref().context("no schema")
+}
+
+/// Load and fail on diagnostics, printing them.
+fn schema_of(p: &Project) -> Result<&Schema> {
+    if !p.diagnostics.is_empty() {
+        for d in &p.diagnostics {
+            eprintln!("{d}\n");
+        }
+        bail!("{} problem(s) in {}", p.diagnostics.len(), p.root.display());
+    }
+    p.schema.as_ref().context("no schema")
+}
+
+fn run(cli: Cli) -> Result<bool> {
+    let z3 = Z3::default();
+    match cli.cmd {
+        Cmd::Check {
+            dir,
+            json,
+            migrations,
+        } => {
+            let p = load(&dir)?;
+            let drift = match (&p.schema, migrations) {
+                (Some(s), true) => [Dialect::Sqlite, Dialect::Postgres]
+                    .into_iter()
+                    .filter_map(|d| drift::check(&dir, s, d).transpose())
+                    .collect::<Result<Vec<_>>>()?,
+                _ => Vec::new(),
+            };
+            let drifted = drift.iter().any(|r| r.findings.iter().any(|f| f.error));
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({ "problems": p.diagnostics, "drift": drift })
+                    )?
+                );
+                return Ok(p.diagnostics.is_empty() && !drifted);
+            }
+            let schema = schema_of(&p)?;
+            report::summary(schema);
+            for r in &drift {
+                print_drift(r);
+            }
+            Ok(!drifted)
+        }
+        Cmd::Cedar { dir, out } => {
+            let p = load(&dir)?;
+            let c = &schema_of(&p)?.cedar;
+            match out {
+                Some(o) => {
+                    std::fs::create_dir_all(&o)?;
+                    std::fs::write(o.join("schema.cedarschema"), &c.schema)?;
+                    std::fs::write(o.join("policies.cedar"), &c.policies)?;
+                    println!(
+                        "wrote {}/schema.cedarschema and policies.cedar",
+                        o.display()
+                    );
+                }
+                None => println!("{}\n{}", c.schema, c.policies),
+            }
+            Ok(true)
+        }
+        Cmd::List {
+            dir,
+            model,
+            dialect,
+            filters,
+            sort,
+            joins,
+            limit,
+            as_role,
+            json,
+        } => {
+            use proton_core::list::{self, Filter, ListQuery, Op, Sort, Value};
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let d = Dialect::parse(&dialect).context("dialect is postgres or sqlite")?;
+            let value = |s: &str| match s.parse::<i64>() {
+                Ok(i) => Value::Int(i),
+                Err(_) if s == "true" || s == "false" => Value::Bool(s == "true"),
+                Err(_) => Value::Text(s.trim_matches('\'').to_string()),
+            };
+            let mut fs = Vec::new();
+            for f in &filters {
+                let parts: Vec<&str> = f.split_whitespace().collect();
+                let op = match parts.get(1).copied() {
+                    Some("=") => Op::Eq,
+                    Some("!=") => Op::Ne,
+                    Some("<") => Op::Lt,
+                    Some("<=") => Op::Le,
+                    Some(">") => Op::Gt,
+                    Some(">=") => Op::Ge,
+                    Some("in") => Op::In,
+                    Some("is_null") => Op::IsNull,
+                    Some("not_null") => Op::NotNull,
+                    _ => bail!("a filter is `field op value`, with op one of = != < <= > >= in is_null not_null"),
+                };
+                let rest = parts.get(2..).unwrap_or_default().join(" ");
+                fs.push(Filter {
+                    field: parts[0].to_string(),
+                    op,
+                    value: (!rest.is_empty() && op != Op::In).then(|| value(&rest)),
+                    values: if op == Op::In {
+                        rest.split(',').map(|v| value(v.trim())).collect()
+                    } else {
+                        Vec::new()
+                    },
+                });
+            }
+            let q = ListQuery {
+                model,
+                filters: fs,
+                sort: sort.map(|s| Sort {
+                    desc: s.starts_with('-'),
+                    field: s.trim_start_matches('-').to_string(),
+                }),
+                joins,
+                limit,
+                after: None,
+            };
+            let roles = as_role.map(|r| schema.role_closure(&[r]));
+            let l = list::list(schema, &q, roles.as_ref(), d).map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&l)?);
+            } else {
+                println!("{}", l.sql);
+                if !l.params.is_empty() {
+                    println!(
+                        "-- parameters: {}",
+                        l.params
+                            .iter()
+                            .map(|(n, v)| format!(":{n} = {v:?}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
+            }
+            Ok(true)
+        }
+        Cmd::Materialize { dir, dialect } => {
+            let p = load(&dir)?;
+            let d = Dialect::parse(&dialect).context("dialect is postgres or sqlite")?;
+            let s = proton_core::materialize::script(schema_of(&p)?, d);
+            if s.is_empty() {
+                println!("-- no model is marked @materialize");
+            } else {
+                println!("{s}");
+            }
+            Ok(true)
+        }
+        Cmd::Rls { dir } => {
+            let p = load(&dir)?;
+            println!("{}", proton_core::rls::script(schema_of(&p)?));
+            Ok(true)
+        }
+        Cmd::Advise { dir, json } => {
+            let p = load(&dir)?;
+            let advice = proton_core::advise::advise(schema_of(&p)?);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&advice)?);
+            } else if advice.is_empty() {
+                println!("the schema declares every index the rules use");
+            } else {
+                for a in &advice {
+                    println!(
+                        "@indexes(\"{}\") on {}: {}{}",
+                        a.fields.join(", "),
+                        a.model,
+                        a.reason,
+                        if a.declarable {
+                            ""
+                        } else {
+                            " (a generated join model: declare it with @through to index it)"
+                        }
+                    );
+                }
+            }
+            Ok(true)
+        }
+        Cmd::Mcp { dir } => {
+            mcp::serve(dir)?;
+            Ok(true)
+        }
+        Cmd::Ir { dir } => {
+            let p = load(&dir)?;
+            println!("{}", serde_json::to_string_pretty(schema_of(&p)?)?);
+            Ok(true)
+        }
+        Cmd::Fuzz {
+            dir,
+            worlds,
+            seed,
+            pg,
+            pg_url,
+            json,
+        } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let target = (pg || pg_url.is_some()).then_some(pg_url.as_deref());
+            let out = proton_cli::fuzz::run(schema, worlds, seed, target)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            } else {
+                for m in out.mismatches.iter().take(10) {
+                    println!(
+                        "differs (seed {}): {} in tenant {:?}, {} on {}#{}: evaluator {}, SQL {}\n  {}",
+                        m.seed, m.caller, m.tenant, m.action, m.model, m.id, m.evaluator, m.sql, m.query
+                    );
+                }
+                println!(
+                    "{} worlds, {} decisions ({} allowed), {} differ",
+                    out.worlds,
+                    out.decisions,
+                    out.allowed,
+                    out.mismatches.len()
+                );
+            }
+            Ok(out.mismatches.is_empty())
+        }
+        Cmd::Prove {
+            dir,
+            json,
+            smt,
+            verbose,
+        } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let v = Verifier::new(schema, &z3);
+            let mut findings = v.builtins();
+            findings.extend(v.properties(&p.props));
+            // Every example the solver gave, through the generated SQL too.
+            sandbox::replay(schema, &mut findings)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&findings)?);
+            } else {
+                report::findings(&findings, verbose, smt);
+            }
+            let sql_agrees = findings.iter().all(|f| {
+                f.counterexample
+                    .as_ref()
+                    .is_none_or(|c| c.sql_agrees != Some(false))
+            });
+            Ok(sql_agrees
+                && findings
+                    .iter()
+                    .all(|f| matches!(f.status, Status::Proved | Status::Skipped)))
+        }
+        Cmd::Matrix { dir, json } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let m = Verifier::new(schema, &z3).matrix();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&m)?);
+            } else {
+                report::matrix(&m);
+            }
+            Ok(true)
+        }
+        Cmd::Diff { old, new, json } => {
+            let po = load(&old)?;
+            let pn = load(&new)?;
+            let so = schema_of(&po)?;
+            let sn = schema_of(&pn)?;
+            let findings = Verifier::new(sn, &z3).diff(so);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&findings)?);
+            } else {
+                report::diff(&findings);
+            }
+            Ok(true)
+        }
+        Cmd::Sql {
+            dir,
+            dialect,
+            as_role,
+            ddl,
+        } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let Some(d) = proton_core::sql::Dialect::parse(&dialect) else {
+                bail!("dialect is sqlite or postgres");
+            };
+            println!("{}", proton_core::sql::ddl(schema, d));
+            if ddl {
+                return Ok(true);
+            }
+            let roles = as_role.map(|r| schema.role_closure(&[r]));
+            for m in schema.models.values().filter(|m| !m.access.is_empty()) {
+                for a in proton_core::policy::Action::ALL {
+                    let t = proton_core::policy::Target::Action(a);
+                    println!("-- {} {}", m.name, a.as_str());
+                    println!(
+                        "{};
+",
+                        proton_core::sql::select(schema, &m.name, &t, roles.as_ref(), d)
+                    );
+                }
+            }
+            Ok(true)
+        }
+        Cmd::Migrate {
+            dir,
+            dialect,
+            name,
+            check,
+            squash,
+            force,
+            json,
+        } => {
+            let p = load(&dir)?;
+            let schema = models_of(&p)?;
+            let Some(d) = Dialect::parse(&dialect) else {
+                bail!("dialect is sqlite or postgres");
+            };
+            if squash {
+                match migrations::squash(&dir, schema, d, force)? {
+                    Some(file) => println!("squashed into {file}; databases that applied the old files need to start fresh"),
+                    None => println!("nothing to squash"),
+                }
+                return Ok(true);
+            }
+            let m = migrations::load(&dir, schema, d)?;
+            if check && json {
+                println!("{}", serde_json::to_string_pretty(&m)?);
+                return Ok(m.up_to_date());
+            }
+            for f in m.files.iter().filter(|f| f.edited) {
+                println!("changed by hand: {}/{}", m.dir, f.name);
+            }
+            if check {
+                if m.up_to_date() {
+                    println!("{}: up to date ({} files)", m.dir, m.files.len());
+                } else {
+                    println!("changes not in a migration yet:\n\n{}", m.render("pending"));
+                }
+                return Ok(m.up_to_date());
+            }
+            let dir_name = m.dir.clone();
+            match m.write(&dir, schema, &name)? {
+                Some(f) => println!("wrote {f}"),
+                None => println!("{dir_name}: up to date"),
+            }
+            Ok(true)
+        }
+        Cmd::Test {
+            dir,
+            sql,
+            pg,
+            pg_url,
+            verbose,
+            json,
+        } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let Some(suite) = &p.suite else {
+                bail!("no access.tests.toml in {}", dir.display());
+            };
+            let results = proton_core::cases::run(schema, suite);
+            if sql || pg || pg_url.is_some() {
+                let d = if sql {
+                    Dialect::Sqlite
+                } else {
+                    Dialect::Postgres
+                };
+                let (ddl, tables) = migrations::tables_sql(&dir, schema, d)?;
+                let drifted = match drift::check(&dir, schema, d)? {
+                    Some(r) => {
+                        if !json {
+                            print_drift(&r);
+                        }
+                        r.findings.iter().any(|f| f.error)
+                    }
+                    None => false,
+                };
+                if !json {
+                    println!("{tables}");
+                }
+                let mut lists = Vec::new();
+                let mut rls = Vec::new();
+                let mut sweep_ok = true;
+                let (db, rows) = if sql {
+                    let sb = sandbox::Sandbox::with_tables(&ddl)?;
+                    sb.load(schema, suite)?;
+                    lists = sb.lists(schema, suite)?;
+                    ("SQLite", sb.run(schema, suite)?)
+                } else {
+                    let mut sb = pg::PgSandbox::new(pg_url.as_deref(), &ddl)?;
+                    sb.load(schema, suite)?;
+                    let rows = sb.run(schema, suite)?;
+                    // Row-level security is Proton's own runtime's; on Atom
+                    // the rules are in the statements Atom runs.
+                    let own = schema.runtime == proton_core::schema::Runtime::Proton;
+                    let (n, mut wrong) = if own {
+                        rls = sb.rls(schema, suite)?;
+                        sb.rls_sweep(schema, suite)?
+                    } else {
+                        (0, Vec::new())
+                    };
+                    let (lists, stale) = sb.materialized(schema, suite)?;
+                    if lists > 0 && stale.is_empty() && !json {
+                        println!("every access table matches the evaluator ({lists} lists)");
+                    }
+                    wrong.extend(stale);
+                    if !json {
+                        for w in &wrong {
+                            println!("\x1b[31m✗ {w}\x1b[0m");
+                        }
+                        if wrong.is_empty() && own {
+                            println!("row-level security agrees with the evaluator on all {n} requests of the sweep");
+                        }
+                    }
+                    sweep_ok = wrong.is_empty();
+                    ("Postgres", rows)
+                };
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&rows)?);
+                    return Ok(rows
+                        .iter()
+                        .all(|r| r.sql_allowed == r.eval_allowed && r.eval_allowed == r.expect));
+                }
+                report::cases(&results, verbose);
+                let mut ok = true;
+                for r in &rows {
+                    if r.sql_allowed != r.eval_allowed {
+                        ok = false;
+                        println!(
+                            "\x1b[31m✗ SQL and evaluator disagree on case {}\x1b[0m\n{}",
+                            r.index + 1,
+                            r.sql
+                        );
+                    }
+                }
+                if ok {
+                    println!("{db} agrees with the evaluator on all {} cases", rows.len());
+                }
+                for l in lists.iter().filter(|l| !l.passed) {
+                    ok = false;
+                    println!(
+                        "\x1b[31m✗ listing {} as {} in tenant {:?}: expected {:?}, listed {:?}{}\x1b[0m\n{}",
+                        l.model,
+                        l.caller,
+                        l.tenant,
+                        l.expected,
+                        l.listed,
+                        if l.leaked.is_empty() { String::new() } else { format!(", hidden fields returned: {}", l.leaked.join(", ")) },
+                        l.sql
+                    );
+                }
+                let ran: Vec<_> = rls.iter().filter(|r| r.rls_allowed.is_some()).collect();
+                for r in ran.iter().filter(|r| r.rls_allowed != Some(r.eval_allowed)) {
+                    ok = false;
+                    println!(
+                        "\x1b[31m✗ row-level security and the evaluator disagree on case {}: RLS {}, evaluator {}\x1b[0m",
+                        r.index + 1,
+                        if r.rls_allowed == Some(true) { "allows" } else { "denies" },
+                        if r.eval_allowed { "allows" } else { "denies" }
+                    );
+                }
+                if !rls.is_empty() && ran.iter().all(|r| r.rls_allowed == Some(r.eval_allowed)) {
+                    println!(
+                        "row-level security agrees with the evaluator on {} cases ({} create or field-update cases not run)",
+                        ran.len(),
+                        rls.len() - ran.len()
+                    );
+                }
+                if !lists.is_empty() && lists.iter().all(|l| l.passed) {
+                    println!(
+                        "every list ({}) matches the evaluator, hidden fields hidden",
+                        lists.len()
+                    );
+                }
+                return Ok(ok && sweep_ok && !drifted && results.iter().all(|r| r.passed));
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&results)?);
+            } else {
+                report::cases(&results, verbose);
+            }
+            Ok(results.iter().all(|r| r.passed))
+        }
+        Cmd::Explain {
+            dir,
+            caller,
+            tenant,
+            model,
+            id,
+            action,
+            field,
+        } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let suite = p.suite.clone().unwrap_or_default();
+            let ask = explain::Ask {
+                caller,
+                tenant,
+                model,
+                id,
+                action,
+                field,
+            };
+            let explain::Explained {
+                request: req,
+                decision: d,
+                cedar: c,
+            } = explain::explain(schema, &suite, ask)?;
+            println!(
+                "caller {}#{} in tenant {:?}, member: {}, roles: {:?}\n",
+                req.caller.model, req.caller.id, req.tenant, req.member, req.roles
+            );
+            println!("{}\n", report::cedar_line(&c));
+            print!("{}", d.trace.render());
+            Ok(true)
+        }
+    }
+}

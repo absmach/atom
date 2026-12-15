@@ -15,7 +15,7 @@ Authorization: Bearer <token>
 |---|---|---|
 | JWT | `eyJ...` | Short-lived (default 1h), returned by `/auth/login` |
 | API key | `atom_...` | Long-lived, provisioned for an entity, optional expiry |
-| Scoped access token | `atom_...` | Self-service CLI/API token capped by a permission ceiling |
+| Scoped access token | `atom_...` | Self-service CLI/API token narrowed to its `Model:action` scopes |
 
 Certificates are used during mTLS. Runtime services resolve certificate identity through Atom gRPC.
 

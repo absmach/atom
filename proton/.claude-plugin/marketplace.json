@@ -1,0 +1,12 @@
+{
+  "name": "proton",
+  "description": "Proton: write Cedar models and policies, and prove what they allow",
+  "owner": { "name": "Abstract Machines" },
+  "plugins": [
+    {
+      "name": "proton",
+      "source": "./plugin",
+      "description": "A skill for writing Proton's Cedar schema, policies, properties and tests, and Proton's MCP tools to check and prove them"
+    }
+  ]
+}

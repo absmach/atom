@@ -15,3 +15,8 @@ INDEX idx_tenants_tags
 # plain views here (subject_effective_grants is expanded by the query layer).
 VIEW effective_access_edges
 VIEW effective_role_actions
+#
+# SQLite cannot drop a foreign key: 010 rebuilds file_objects as
+# file_objects_new and renames it back, which this check reads as two tables.
+TABLE file_objects
+TABLE file_objects_new

@@ -18,7 +18,7 @@ behavior, constraints, and configuration live in the linked documentation.
 |---|---|
 | **Identity** | First-class entities for humans, devices, services, workloads, and applications |
 | **Authentication** | Passwords, JWT sessions, access tokens, shared keys, OAuth/OIDC, and certificate identity |
-| **Authorization** | Online RBAC and ABAC decisions with deny-overrides-allow semantics |
+| **Authorization** | Cedar rules compiled by Proton: online decisions, lists filtered in SQL, and rules proved before they run |
 | **Multi-tenancy** | Tenant isolation, tenant membership, tenant-owned objects, and lifecycle enforcement |
 | **Machine identity** | Managed multi-tenant PKI, enrollment, renewal, revocation, CRL, OCSP, and EST |
 | **Management APIs** | GraphQL-first administration plus generated API contracts |
@@ -39,7 +39,6 @@ device, and service identity systems.
 - human-readable aliases and application-owned attributes;
 - entity and tenant lifecycle states, including disable, freeze, soft-delete,
   restore, and eventual purge workflows;
-- profiles and profile versions for schema-driven entity creation.
 
 See [Architecture](/architecture) and the
 [product requirements](/reference/product-requirements) for the complete data
@@ -55,7 +54,7 @@ Atom v1 supports:
 - password authentication;
 - JWT sessions with revocation;
 - long-lived access-token credentials;
-- scoped access tokens with server-side permission ceilings;
+- scoped access tokens holding `Model:action` scopes;
 - shared-key credentials;
 - configured OAuth/OIDC federation;
 - certificate credentials for machine identity;
@@ -63,8 +62,8 @@ Atom v1 supports:
 - JWKS publication for external JWT verification;
 - session and credential invalidation when entity or tenant state changes.
 
-Scoped access tokens remain bounded by the owner's live grants: the token's
-stored ceiling can reduce authority but cannot expand it.
+A scoped access token never does more than its owner may: its scopes can
+narrow what the app's rules allow the owner, never widen it.
 
 See [Authentication](/authentication) for credential-specific behavior.
 
@@ -73,25 +72,20 @@ See [Authentication](/authentication) for credential-specific behavior.
 Atom authorization is online: tokens identify the caller, while authorization
 is evaluated from current state at request time.
 
-The v1 access model includes:
+The access model:
 
-- Actions and Action Applicability;
-- Assignment Guardrails;
-- Permission Blocks;
-- Roles and Role Assignments;
-- Direct Policies;
-- RBAC;
-- ABAC conditions;
-- deny-overrides-allow evaluation;
-- Principal Groups for grouping subjects;
-- Object Groups for grouping protected objects;
-- platform, tenant, object-kind, object-type, group, and exact-object scopes;
-- cross-tenant platform grants for trusted services;
-- authorization checks and bulk checks;
-- access-listing and explainability-oriented query surfaces.
+- Cedar rules, written with the app's models and compiled by Proton;
+- one rule set for a single decision, every list (filtered in SQL) and every
+  write;
+- roles held on a tenant membership, by the names the app declares;
+- platform roles held outside any tenant (`atom-admin`);
+- grants that share one record at runtime, from templates the app declares;
+- `forbid` rules that override every `permit`;
+- proofs, tests and an access diff that gate each revision of the rules;
+- authorization checks, bulk checks, explanations and `authorizedObjectIds`.
 
 Because permissions are not embedded in identity tokens, changes to roles,
-policies, memberships, credentials, or tenant lifecycle can affect the next
+grants, memberships, credentials, or tenant lifecycle can affect the next
 authorization decision without token reissuance.
 
 See [Access Control](/access-control).
@@ -124,18 +118,16 @@ configured trust chain and managed issuing authorities beneath it.
 See [Certificates](/authentication/certificates) and the
 [certificate lifecycle reference](/reference/certificate-lifecycle).
 
-## Groups, resources, and application objects
+## Apps and their data
 
-Applications can map their own domain objects into Atom without making Atom
-application-specific.
+Applications bring their own models without making Atom application-specific.
 
-- resources represent protected application objects;
-- Principal Groups organize identities for shared access;
-- Object Groups organize protected objects for scoped access;
-- object-group membership supports entities and resources;
-- groups can be hierarchical;
-- application-specific metadata remains in `attributes`;
-- external IDs and aliases can map Atom records to application-owned objects.
+- an app is a Proton project: Cedar models, rules, tests and migrations;
+- Proton generates each model's table with typed columns, keys and indexes;
+- the app's records are served by `/app` (list, check, create, update,
+  delete, grants), each decided by the app's rules;
+- Principal Groups organize identities and can be hierarchical;
+- external IDs and aliases map Atom's entities to application-owned objects.
 
 For an example mapping, see [Magistrala On Atom](/magistrala-on-atom).
 
@@ -145,9 +137,8 @@ Atom can declaratively provision a platform security baseline from configuration
 This is useful for service identities and access relationships that must exist as
 soon as a deployment starts.
 
-The bootstrap model can provision entities, credentials, tenants, resources,
-groups, roles, permission blocks, assignments, direct policies, capabilities,
-guardrails, and service access tokens.
+The bootstrap model can provision tenants, entities with their credentials and
+service access tokens, and platform roles.
 
 Rows owned by bootstrap configuration are marked as config-managed and exposed
 read-only through normal management surfaces so runtime administration cannot
@@ -208,7 +199,7 @@ Redis is optional; deployments can run Atom directly against PostgreSQL.
 
 Atom includes an optional web administration UI built on the public GraphQL
 surface. Operators can manage and inspect tenants, entities, credentials,
-resources, groups, roles, policies, profiles, audit records, and
+audit records, and
 other Atom objects without making the UI part of the runtime dependency chain.
 
 Headless deployments are fully supported.

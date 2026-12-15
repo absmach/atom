@@ -92,13 +92,11 @@ const ACCESS_TOKENS_QUERY = `
         identifier
         status
         scoped
-        permissions {
-          actions
-          scopeMode
+        scopes {
+          model
+          action
           tenantId
-          objectKind
-          objectType
-          objectId
+          recordId
         }
         expiresAt
         lastUsedAt
@@ -127,15 +125,12 @@ const REVOKE_ACCESS_TOKEN_MUTATION = `
   }
 `;
 
-const REPLACE_ACCESS_TOKEN_PERMISSIONS_MUTATION = `
-  mutation ReplaceAccessTokenPermissions(
+const REPLACE_ACCESS_TOKEN_SCOPES_MUTATION = `
+  mutation ReplaceAccessTokenScopes(
     $credentialId: ID!
-    $permissions: [AccessTokenPermissionInput!]!
+    $scopes: [AccessTokenScopeInput!]!
   ) {
-    replaceAccessTokenPermissions(
-      credentialId: $credentialId
-      permissions: $permissions
-    )
+    replaceAccessTokenScopes(credentialId: $credentialId, scopes: $scopes)
   }
 `;
 
@@ -147,13 +142,13 @@ type CredentialsData = {
   credentials: { items: { id: string; kind: string }[] };
 };
 
-type AccessTokenPermission = {
-  actions: string[];
-  scopeMode: string;
+// One action on the records of one of the app's models, in every tenant or
+// one, on every record or one.
+type AccessTokenScope = {
+  model: string;
+  action: string;
   tenantId: string | null;
-  objectKind: string | null;
-  objectType: string | null;
-  objectId: string | null;
+  recordId: string | null;
 };
 
 type AccessToken = {
@@ -163,7 +158,7 @@ type AccessToken = {
   identifier: string | null;
   status: string;
   scoped: boolean;
-  permissions: AccessTokenPermission[];
+  scopes: AccessTokenScope[];
   expiresAt: string | null;
   lastUsedAt: string | null;
   createdAt: string;
@@ -181,67 +176,45 @@ type CreatedAccessToken = {
   expiresAt: string | null;
 };
 
-const SCOPE_MODES = [
-  "platform",
-  "tenant",
-  "object_kind",
-  "object_type",
-  "object",
-] as const;
-type ScopeMode = (typeof SCOPE_MODES)[number];
+// What a scope narrows: the four record actions. A scoped token never holds
+// any other action.
+const SCOPE_ACTIONS = ["read", "create", "update", "delete"] as const;
+type ScopeAction = (typeof SCOPE_ACTIONS)[number];
 
-// Object kinds a token permission can be scoped to (the coarse kinds the PDP
-// understands). `object_type` narrows further via a namespaced free-text value.
-const OBJECT_KINDS = [
-  "entity",
-  "resource",
-  "group",
-  "tenant",
-  "credential",
-] as const;
-
-// A permission row in the create form, edited as raw strings before being
-// translated into a GraphQL AccessTokenPermissionInput on submit.
-type PermissionDraft = {
+// A scope row in the form, edited as raw strings before being translated into
+// a GraphQL AccessTokenScopeInput on submit.
+type ScopeDraft = {
   // Stable client-only key so React can track editable rows across reorders and
-  // removals; never sent to the API (see buildPermissionInputs).
+  // removals; never sent to the API (see buildScopeInputs).
   id: string;
-  actions: string;
-  scopeMode: ScopeMode;
+  model: string;
+  action: ScopeAction;
   tenantId: string;
-  objectKind: string;
-  objectType: string;
-  objectId: string;
+  recordId: string;
 };
 
-function emptyPermissionDraft(): PermissionDraft {
+function emptyScopeDraft(): ScopeDraft {
   return {
     id: crypto.randomUUID(),
-    actions: "",
-    scopeMode: "object_kind",
+    model: "",
+    action: "read",
     tenantId: "",
-    objectKind: "",
-    objectType: "",
-    objectId: "",
+    recordId: "",
   };
 }
 
-function draftsFromPermissions(
-  permissions: AccessTokenPermission[],
-): PermissionDraft[] {
-  if (permissions.length === 0) {
-    return [emptyPermissionDraft()];
+function draftsFromScopes(scopes: AccessTokenScope[]): ScopeDraft[] {
+  if (scopes.length === 0) {
+    return [emptyScopeDraft()];
   }
-  return permissions.map((permission) => ({
+  return scopes.map((scope) => ({
     id: crypto.randomUUID(),
-    actions: permission.actions.join(", "),
-    scopeMode: (SCOPE_MODES.includes(permission.scopeMode as ScopeMode)
-      ? permission.scopeMode
-      : "object_kind") as ScopeMode,
-    tenantId: permission.tenantId ?? "",
-    objectKind: permission.objectKind ?? "",
-    objectType: permission.objectType ?? "",
-    objectId: permission.objectId ?? "",
+    model: scope.model,
+    action: (SCOPE_ACTIONS.includes(scope.action as ScopeAction)
+      ? scope.action
+      : "read") as ScopeAction,
+    tenantId: scope.tenantId ?? "",
+    recordId: scope.recordId ?? "",
   }));
 }
 
@@ -550,9 +523,7 @@ function AccessTokenSection() {
   const queryClient = useQueryClient();
   const [createdToken, setCreatedToken] =
     React.useState<CreatedAccessToken | null>(null);
-  const [permissions, setPermissions] = React.useState<PermissionDraft[]>([
-    emptyPermissionDraft(),
-  ]);
+  const [scopes, setScopes] = React.useState<ScopeDraft[]>([emptyScopeDraft()]);
   const form = useForm<AccessTokenValues>({
     resolver: zodResolver(accessTokenSchema),
     defaultValues: { name: "", description: "", expiresAt: "" },
@@ -577,16 +548,16 @@ function AccessTokenSection() {
 
   const createToken = useMutation({
     mutationFn: async (values: AccessTokenValues) => {
-      const permissionInputs = buildPermissionInputs(permissions);
-      if (permissionInputs.length === 0) {
-        throw new Error("Add at least one permission with an action");
+      const scopeInputs = buildScopeInputs(scopes);
+      if (scopeInputs.length === 0) {
+        throw new Error("Add at least one scope with a model");
       }
       const input: {
         name: string;
         description?: string;
         expiresAt?: string;
-        permissions: ReturnType<typeof buildPermissionInputs>;
-      } = { name: values.name.trim(), permissions: permissionInputs };
+        scopes: ReturnType<typeof buildScopeInputs>;
+      } = { name: values.name.trim(), scopes: scopeInputs };
       if (values.description.trim()) {
         input.description = values.description.trim();
       }
@@ -603,7 +574,7 @@ function AccessTokenSection() {
     onSuccess: (response) => {
       setCreatedToken(response.createAccessToken);
       form.reset({ name: "", description: "", expiresAt: "" });
-      setPermissions([emptyPermissionDraft()]);
+      setScopes([emptyScopeDraft()]);
       toast.success("Access token created");
       void queryClient.invalidateQueries({
         queryKey: ["profile-access-tokens"],
@@ -627,22 +598,22 @@ function AccessTokenSection() {
     onError: (err) => toast.error(err.message),
   });
 
-  const replacePermissions = useMutation({
+  const replaceScopes = useMutation({
     mutationFn: async (args: {
       credentialId: string;
-      drafts: PermissionDraft[];
+      drafts: ScopeDraft[];
     }) => {
-      const permissions = buildPermissionInputs(args.drafts);
-      if (permissions.length === 0) {
-        throw new Error("Add at least one permission with an action");
+      const scopes = buildScopeInputs(args.drafts);
+      if (scopes.length === 0) {
+        throw new Error("Add at least one scope with a model");
       }
       return graphqlClient({
-        query: REPLACE_ACCESS_TOKEN_PERMISSIONS_MUTATION,
-        variables: { credentialId: args.credentialId, permissions },
+        query: REPLACE_ACCESS_TOKEN_SCOPES_MUTATION,
+        variables: { credentialId: args.credentialId, scopes },
       });
     },
     onSuccess: () => {
-      toast.success("Access token permissions updated");
+      toast.success("Access token scopes updated");
       void queryClient.invalidateQueries({
         queryKey: ["profile-access-tokens"],
       });
@@ -652,8 +623,8 @@ function AccessTokenSection() {
 
   const tokens = data?.accessTokens.items ?? [];
 
-  function updatePermission(index: number, patch: Partial<PermissionDraft>) {
-    setPermissions((prev) =>
+  function updateScope(index: number, patch: Partial<ScopeDraft>) {
+    setScopes((prev) =>
       prev.map((p, i) => (i === index ? { ...p, ...patch } : p)),
     );
   }
@@ -664,8 +635,8 @@ function AccessTokenSection() {
         <CardTitle>Access Tokens</CardTitle>
         <CardDescription>
           Create scoped tokens for command-line and API access. A token can
-          never exceed your own permissions, and is further limited to the
-          permissions you grant it below.
+          never do more than you may, and only what its scopes below name.
+          Scopes are actions on the records of the app's models.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -737,26 +708,26 @@ function AccessTokenSection() {
 
             <div className="grid gap-3">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium">Permissions</span>
+                <span className="text-sm font-medium">Scopes</span>
                 <Button
                   onClick={() =>
-                    setPermissions((prev) => [...prev, emptyPermissionDraft()])
+                    setScopes((prev) => [...prev, emptyScopeDraft()])
                   }
                   size="sm"
                   type="button"
                   variant="outline"
                 >
-                  Add permission
+                  Add scope
                 </Button>
               </div>
-              {permissions.map((permission, index) => (
-                <PermissionDraftRow
-                  key={permission.id}
-                  permission={permission}
-                  canRemove={permissions.length > 1}
-                  onChange={(patch) => updatePermission(index, patch)}
+              {scopes.map((scope, index) => (
+                <ScopeDraftRow
+                  key={scope.id}
+                  scope={scope}
+                  canRemove={scopes.length > 1}
+                  onChange={(patch) => updateScope(index, patch)}
                   onRemove={() =>
-                    setPermissions((prev) => prev.filter((_, i) => i !== index))
+                    setScopes((prev) => prev.filter((_, i) => i !== index))
                   }
                 />
               ))}
@@ -822,16 +793,15 @@ function AccessTokenSection() {
                     revokeToken.isPending &&
                     revokeToken.variables === token.credentialId
                   }
-                  onReplacePermissions={(drafts) =>
-                    replacePermissions.mutateAsync({
+                  onReplaceScopes={(drafts) =>
+                    replaceScopes.mutateAsync({
                       credentialId: token.credentialId,
                       drafts,
                     })
                   }
                   replacePending={
-                    replacePermissions.isPending &&
-                    replacePermissions.variables?.credentialId ===
-                      token.credentialId
+                    replaceScopes.isPending &&
+                    replaceScopes.variables?.credentialId === token.credentialId
                   }
                 />
               ))}
@@ -843,100 +813,70 @@ function AccessTokenSection() {
   );
 }
 
-/// Translate the raw permission drafts into GraphQL inputs, dropping rows with no
-/// actions and only including the scope fields relevant to each scope mode.
-function buildPermissionInputs(drafts: PermissionDraft[]) {
+/// Translate the raw scope drafts into GraphQL inputs, dropping rows with no
+/// model and leaving out an empty tenant or record.
+function buildScopeInputs(drafts: ScopeDraft[]) {
   const inputs: Array<{
-    actions: string[];
-    scopeMode: string;
+    model: string;
+    action: string;
     tenantId?: string;
-    objectKind?: string;
-    objectType?: string;
-    objectId?: string;
+    recordId?: string;
   }> = [];
   for (const draft of drafts) {
-    const actions = draft.actions
-      .split(",")
-      .map((a) => a.trim())
-      .filter(Boolean);
-    if (actions.length === 0) {
+    const model = draft.model.trim();
+    if (!model) {
       continue;
     }
-    const input: (typeof inputs)[number] = {
-      actions,
-      scopeMode: draft.scopeMode,
-    };
-    if (draft.scopeMode === "tenant" && !draft.tenantId.trim()) {
-      throw new Error("Tenant ID is required for tenant scope");
-    }
-    if (needsObjectKind(draft.scopeMode) && !draft.objectKind.trim()) {
-      throw new Error(`Object kind is required for ${draft.scopeMode} scope`);
-    }
-    if (draft.scopeMode === "object_type" && !draft.objectType.trim()) {
-      throw new Error("Object type is required for object_type scope");
-    }
-    if (draft.scopeMode === "object" && !draft.objectId.trim()) {
-      throw new Error("Object ID is required for object scope");
-    }
-    if (draft.scopeMode === "tenant" && draft.tenantId.trim()) {
+    const input: (typeof inputs)[number] = { model, action: draft.action };
+    if (draft.tenantId.trim()) {
       input.tenantId = draft.tenantId.trim();
     }
-    if (needsObjectKind(draft.scopeMode) && draft.objectKind.trim()) {
-      input.objectKind = draft.objectKind.trim();
-    }
-    if (draft.scopeMode === "object_type" && draft.objectType.trim()) {
-      input.objectType = draft.objectType.trim();
-    }
-    if (draft.scopeMode === "object" && draft.objectId.trim()) {
-      input.objectId = draft.objectId.trim();
+    if (draft.recordId.trim()) {
+      input.recordId = draft.recordId.trim();
     }
     inputs.push(input);
   }
   return inputs;
 }
 
-function needsObjectKind(scopeMode: ScopeMode) {
-  return ["object_kind", "object_type", "object"].includes(scopeMode);
-}
-
-function PermissionDraftRow({
-  permission,
+function ScopeDraftRow({
+  scope,
   canRemove,
   onChange,
   onRemove,
 }: {
-  permission: PermissionDraft;
+  scope: ScopeDraft;
   canRemove: boolean;
-  onChange: (patch: Partial<PermissionDraft>) => void;
+  onChange: (patch: Partial<ScopeDraft>) => void;
   onRemove: () => void;
 }) {
   return (
     <div className="grid gap-2 rounded-md border p-3">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,auto)_auto] sm:items-end">
         <div className="grid gap-1">
-          <Label>Actions</Label>
+          <Label>Model</Label>
           <Input
-            aria-label="Actions"
-            onChange={(e) => onChange({ actions: e.target.value })}
-            placeholder="read, manage"
-            value={permission.actions}
+            aria-label="Model"
+            onChange={(e) => onChange({ model: e.target.value })}
+            placeholder="e.g. Device"
+            value={scope.model}
           />
         </div>
         <div className="grid gap-1">
-          <Label>Scope</Label>
+          <Label>Action</Label>
           <Select
             onValueChange={(value) =>
-              onChange({ scopeMode: value as ScopeMode })
+              onChange({ action: value as ScopeAction })
             }
-            value={permission.scopeMode}
+            value={scope.action}
           >
-            <SelectTrigger aria-label="Scope" className="w-full">
+            <SelectTrigger aria-label="Action" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {SCOPE_MODES.map((mode) => (
-                <SelectItem key={mode} value={mode}>
-                  {mode}
+              {SCOPE_ACTIONS.map((action) => (
+                <SelectItem key={action} value={action}>
+                  {action}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -949,115 +889,73 @@ function PermissionDraftRow({
           </Button>
         ) : null}
       </div>
-      {permission.scopeMode === "tenant" ? (
+      <div className="grid gap-2 sm:grid-cols-2">
         <div className="grid gap-1">
           <Label>Tenant ID</Label>
           <Input
             aria-label="Tenant ID"
             onChange={(e) => onChange({ tenantId: e.target.value })}
-            placeholder="tenant uuid"
-            value={permission.tenantId}
+            placeholder="any tenant"
+            value={scope.tenantId}
           />
         </div>
-      ) : null}
-      {needsObjectKind(permission.scopeMode) ? (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <div className="grid gap-1">
-            <Label>Object kind</Label>
-            <Select
-              onValueChange={(value) => onChange({ objectKind: value })}
-              value={permission.objectKind || undefined}
-            >
-              <SelectTrigger aria-label="Object kind" className="w-full">
-                <SelectValue placeholder="Select kind" />
-              </SelectTrigger>
-              <SelectContent>
-                {OBJECT_KINDS.map((kind) => (
-                  <SelectItem key={kind} value={kind}>
-                    {kind}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {permission.scopeMode === "object_type" ? (
-            <div className="grid gap-1">
-              <Label>Object type</Label>
-              <Input
-                aria-label="Object type"
-                onChange={(e) => onChange({ objectType: e.target.value })}
-                placeholder="e.g. entity:device"
-                value={permission.objectType}
-              />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {permission.scopeMode === "object" ? (
         <div className="grid gap-1">
-          <Label>Object ID</Label>
+          <Label>Record ID</Label>
           <Input
-            aria-label="Object ID"
-            onChange={(e) => onChange({ objectId: e.target.value })}
-            placeholder="object uuid"
-            value={permission.objectId}
+            aria-label="Record ID"
+            onChange={(e) => onChange({ recordId: e.target.value })}
+            placeholder="every record"
+            value={scope.recordId}
           />
         </div>
-      ) : null}
+      </div>
     </div>
   );
 }
 
-function permissionSummary(permission: AccessTokenPermission): string {
-  const actions = permission.actions.join(", ") || "—";
-  let target = permission.scopeMode;
-  if (permission.scopeMode === "tenant" && permission.tenantId) {
-    target = `tenant ${permission.tenantId}`;
-  } else if (permission.scopeMode === "object_kind" && permission.objectKind) {
-    target = `kind ${permission.objectKind}`;
-  } else if (permission.scopeMode === "object_type" && permission.objectType) {
-    // object_type is already namespaced (e.g. "entity:device").
-    target = permission.objectType;
-  } else if (permission.scopeMode === "object" && permission.objectId) {
-    target = permission.objectKind
-      ? `${permission.objectKind} object ${permission.objectId}`
-      : `object ${permission.objectId}`;
+function scopeSummary(scope: AccessTokenScope): string {
+  let summary = `${scope.action} ${scope.model}`;
+  if (scope.recordId) {
+    summary += ` record ${scope.recordId}`;
   }
-  return `${actions} on ${target}`;
+  if (scope.tenantId) {
+    summary += ` in tenant ${scope.tenantId}`;
+  }
+  return summary;
 }
 
 function AccessTokenRow({
   token,
   onRevoke,
   revokePending,
-  onReplacePermissions,
+  onReplaceScopes,
   replacePending,
 }: {
   token: AccessToken;
   onRevoke: (credentialId: string) => void;
   revokePending: boolean;
-  onReplacePermissions: (drafts: PermissionDraft[]) => Promise<unknown>;
+  onReplaceScopes: (drafts: ScopeDraft[]) => Promise<unknown>;
   replacePending: boolean;
 }) {
   const active = token.status === "active";
   const [editing, setEditing] = React.useState(false);
-  const [drafts, setDrafts] = React.useState<PermissionDraft[]>(() =>
-    draftsFromPermissions(token.permissions),
+  const [drafts, setDrafts] = React.useState<ScopeDraft[]>(() =>
+    draftsFromScopes(token.scopes),
   );
 
   function startEditing() {
-    setDrafts(draftsFromPermissions(token.permissions));
+    setDrafts(draftsFromScopes(token.scopes));
     setEditing(true);
   }
 
-  function updateDraft(index: number, patch: Partial<PermissionDraft>) {
+  function updateDraft(index: number, patch: Partial<ScopeDraft>) {
     setDrafts((prev) =>
       prev.map((p, i) => (i === index ? { ...p, ...patch } : p)),
     );
   }
 
   async function save() {
-    await onReplacePermissions(drafts);
+    await onReplaceScopes(drafts);
     setEditing(false);
   }
 
@@ -1075,14 +973,11 @@ function AccessTokenRow({
         {token.description ? (
           <p className="text-sm text-muted-foreground">{token.description}</p>
         ) : null}
-        {token.permissions.length > 0 ? (
+        {token.scopes.length > 0 ? (
           <ul className="space-y-0.5 text-xs text-muted-foreground">
-            {token.permissions.map((permission, index) => (
-              <li
-                key={`${permissionSummary(permission)}-${index}`}
-                className="font-mono"
-              >
-                {permissionSummary(permission)}
+            {token.scopes.map((scope, index) => (
+              <li key={`${scopeSummary(scope)}-${index}`} className="font-mono">
+                {scopeSummary(scope)}
               </li>
             ))}
           </ul>
@@ -1114,10 +1009,10 @@ function AccessTokenRow({
 
         {editing ? (
           <div className="mt-3 grid gap-2">
-            {drafts.map((permission, index) => (
-              <PermissionDraftRow
-                key={permission.id}
-                permission={permission}
+            {drafts.map((scope, index) => (
+              <ScopeDraftRow
+                key={scope.id}
+                scope={scope}
                 canRemove={drafts.length > 1}
                 onChange={(patch) => updateDraft(index, patch)}
                 onRemove={() =>
@@ -1128,13 +1023,13 @@ function AccessTokenRow({
             <div className="flex flex-wrap gap-2">
               <Button
                 onClick={() =>
-                  setDrafts((prev) => [...prev, emptyPermissionDraft()])
+                  setDrafts((prev) => [...prev, emptyScopeDraft()])
                 }
                 size="sm"
                 type="button"
                 variant="outline"
               >
-                Add permission
+                Add scope
               </Button>
               <Button
                 disabled={replacePending}
@@ -1143,7 +1038,7 @@ function AccessTokenRow({
                 type="button"
               >
                 {replacePending ? <Loader2 className="animate-spin" /> : null}
-                Save permissions
+                Save scopes
               </Button>
               <Button
                 onClick={() => setEditing(false)}
@@ -1166,7 +1061,7 @@ function AccessTokenRow({
             variant="outline"
           >
             <KeyRound data-icon="inline-start" />
-            Edit permissions
+            Edit scopes
           </Button>
         ) : null}
         <Button

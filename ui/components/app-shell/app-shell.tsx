@@ -2,8 +2,6 @@
 
 import {
   Activity,
-  Boxes,
-  Braces,
   Building2,
   Code2,
   FileKey,
@@ -13,9 +11,6 @@ import {
   Landmark,
   Link2,
   ScrollText,
-  Server,
-  ShieldCheck,
-  Users,
   Wrench,
 } from "lucide-react";
 import Link from "next/link";
@@ -70,14 +65,6 @@ const navSections: NavSection[] = [
     title: "Identity & Access",
     items: [
       { title: "Entities", href: "/entities", icon: Fingerprint },
-      { title: "Profiles", href: "/profiles", icon: Braces },
-      { title: "Groups", href: "/groups", icon: Users },
-      { title: "Resources", href: "/resources", icon: Server },
-      { title: "Roles", href: "/roles", icon: ShieldCheck },
-      { title: "Permission Blocks", href: "/permission-blocks", icon: Boxes },
-      { title: "Actions", href: "/actions", icon: KeyRound },
-      { title: "Direct Policies", href: "/policies", icon: ShieldCheck },
-      { title: "Authorization", href: "/authz", icon: Activity },
       { title: "Audit", href: "/audit", icon: ScrollText },
     ],
   },

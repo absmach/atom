@@ -1,4 +1,5 @@
-FROM debian:bookworm-slim
+# trixie: a binary built on a current host needs glibc 2.38 or later.
+FROM debian:trixie-slim
 
 # Build through `make docker_atom_dev`; the staged context contains only the
 # host-built atom binary plus migrations for parity with the normal image.

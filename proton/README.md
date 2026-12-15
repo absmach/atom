@@ -1,0 +1,446 @@
+# Proton
+
+Proton reads an application's data model and access policies, both written
+in [Cedar](https://www.cedarpolicy.com/), and **proves** what those policies
+allow. It is meant for schemas that agents write: the policies validate, the
+tests pass, and Proton still finds the request that gets through, as
+concrete records you can read.
+
+Every check ends in one of three results:
+
+- **proved**: holds for every possible record, caller and role, not only for
+  test fixtures;
+- **refuted**: comes with a counterexample, which is replayed through Cedar's
+  authorizer and through Proton's own evaluator before it is shown;
+- **unknown**: the solver gave up; this never counts as passing.
+
+The models are a Cedar schema with a few annotations for storage; the access
+rules are ordinary Cedar policies, validated by Cedar against that schema and
+decided by Cedar's authorizer at runtime. From the same sources Proton
+generates SQL tables and row filters (Postgres and SQLite), and it checks
+Cedar, its own evaluator and the SQL against each other on the test fixtures.
+
+Proton is meant to become the kernel crate of Atom: it turns models and
+policies into a checked app model (data model, access layer, proofs), and Atom
+binds that model to storage, GraphQL and agent-written WASM functions. The
+diagram and the boundary are in
+[docs/design.md, "Proton inside Atom"](docs/design.md#proton-inside-atom).
+
+Status: prototype. The design is in [docs/design.md](docs/design.md).
+
+## Getting started
+
+You need Rust (`rust-toolchain.toml` pins the version; rustup installs it),
+a C compiler and [Z3](#z3). Docker is only needed for `proton test --pg`;
+Claude Code or Codex only for the agent pane.
+
+```sh
+git clone https://github.com/absmach/proton.git
+cd proton
+make install
+proton-studio examples/projects
+```
+
+`make install` builds in release mode and puts `proton` (the CLI) and
+`proton-studio` (the desktop app) in `~/.local/bin`, and the Claude Code
+plugin in `~/.local/share/proton`; it says so if
+`~/.local/bin` is not on your PATH. `proton prove examples/projects` runs
+the same proofs from the command line.
+
+### Z3
+
+Proton proves its checks with Z3 and links the Z3 library installed on your
+system, found through pkg-config:
+
+```sh
+sudo pacman -S z3                         # Arch
+sudo apt install libz3-dev pkg-config     # Debian, Ubuntu
+sudo dnf install z3-devel                 # Fedora
+brew install z3                           # macOS
+pkg-config --modversion z3                # check: prints the version
+```
+
+A build that stops with `unable to find library -lz3` has not found it.
+On macOS, when pkg-config does not know Z3, point the build at Homebrew's
+copy with `export Z3_LIBRARY_PATH_OVERRIDE="$(brew --prefix z3)/lib"`.
+
+To build without a Z3 install, `make install FEATURES=bundled` compiles Z3
+from source into the binaries; it needs CMake and a C++ compiler and takes
+several minutes.
+
+### With your coding agent
+
+To use Proton from Claude Code or Codex, after `make install`:
+
+```sh
+# Claude Code: the plugin brings the proton-cedar skill and the MCP tools
+claude plugin marketplace add absmach/proton   # or the path of your clone
+claude plugin install proton@proton
+```
+
+Inside Claude Code, `/plugin install proton --marketplace absmach/proton`
+does both. The skill teaches the agent the Cedar format and annotations and
+the check, prove, fix loop; ask it, for example, to "add a Comment model to
+this Proton project with access rules, and prove them".
+
+```sh
+# Codex: the skill, and the MCP server in ~/.codex/config.toml
+mkdir -p ~/.codex/skills && cp -r plugin/skills/proton-cedar ~/.codex/skills/
+codex mcp add proton -- proton mcp .
+```
+
+More in [Agents (MCP)](#agents-mcp) and [Claude Code plugin](#claude-code-plugin).
+
+### From the clone
+
+To work from the clone instead of installing:
+
+```sh
+make run                              # debug build, then open Studio on examples/projects
+make run PROJECT=examples/fleet       # another project
+make test                             # run the tests
+make build                            # optimized build only
+make uninstall                        # remove what make install added
+make clean                            # remove build outputs, caches and temporary files
+```
+
+`make install PREFIX=/usr/local` installs somewhere else, and
+`make install FEATURES=bundled` compiles Z3 in (see [Z3](#z3)).
+
+## A project
+
+```text
+schema/*.cedarschema  models, tenant and roles (a Cedar schema)
+schema/*.cedar        access policies (Cedar)
+access.props.cedar    properties to prove (optional)
+access.tests.toml     fixtures and expected decisions (optional)
+```
+
+```cedar
+// schema/app.cedarschema
+@tenant
+entity Workspace {
+  name: String,
+  @includes("editor") admin: Role,   // roles are the tenant's Role attributes
+  @includes("viewer") editor: Role,
+  viewer: Role,
+};
+
+entity Status enum ["draft", "active", "archived"];
+
+entity Project in [Workspace] {
+  workspace: Workspace,
+  owner: User,                          // User is built in
+  @through("ProjectMember") members: Set<User>,
+  @default("draft") status: Status,
+  @type("money") budget?: Long,
+};
+```
+
+```cedar
+// schema/access.cedar
+permit (principal, action == Action::"read", resource is Project)
+when {
+  principal in resource.workspace.viewer ||
+  resource.members.contains(principal) ||
+  resource.owner == principal
+};
+
+permit (principal, action == Action::"update", resource is Project)
+when { principal in resource.workspace.editor || resource.owner == principal };
+
+permit (principal, action == Action::"read.budget", resource is Project)
+when { principal in resource.workspace.admin };
+```
+
+`proton prove` on this finds that an editor can set `owner` to themselves
+and keep updating the project after losing the editor role:
+
+```text
+✗ refuted writing Project.owner cannot grant update to the writer
+    counterexample: caller User#1 · member: true · roles: {"editor", "viewer"} (later only {})
+    records:
+      Project#0 { owner: 0, status: 'draft', workspace: 0 }
+    after the write:
+      Project#0 { owner: 1, status: 'draft', workspace: 0 }
+    replay through the evaluator: agrees
+    replay through Cedar:         agrees
+```
+
+What Proton adds to Cedar:
+
+- **Storage annotations.** On attributes: `@type("money")` (or `timestamp`,
+  `date`, `duration`, `bigint` on `Long`; `uuid`, `json` on `String`),
+  `@length("1,120")`, `@default("draft")`, `@unique`, `@column("...")`,
+  `@through("JoinModel")`. On entities: `@table("...")`,
+  `@indexes("status; workspace, status")`, `@materialize` (see
+  [Lists, indexes and the database](#lists-indexes-and-the-database)),
+  `@skip_<property>("reason")`.
+- **Tenant and roles.** The `@tenant` entity is the isolation boundary; an
+  entity `in [Workspace]` lives inside it. Roles are `Role` attributes of the
+  tenant, so `principal in resource.workspace.editor` holds for editors and
+  admins of that record's workspace.
+- **Actions are generated.** Every model has `read`, `create`, `update` and
+  `delete`; a policy on `read.<field>` or `update.<field>` adds a field
+  action, checked after the record action. Do not declare actions.
+- **Built-in models.** `User`, `Device`, `Product` and `Membership` exist
+  already; declaring one with new attributes extends it.
+- **Every policy names its model** with `resource is <Model>`.
+
+Cedar's strict validator still applies: optional attributes need
+`resource has f && ...`, and enum values are written `Status::"archived"`.
+
+Properties are Cedar policies too, tagged with what must hold:
+
+```cedar
+// access.props.cedar
+@never("viewers never delete projects")
+@as("viewer")
+permit (principal, action == Action::"delete", resource is Project);
+
+@always("archived projects change only through admins")
+permit (principal, action == Action::"update", resource is Project)
+when { resource.status != Status::"archived" || principal in resource.workspace.admin };
+```
+
+`@never`: no allowed request matches the policy. `@always`: every allowed
+request on that action meets the `when` condition. `@as("role")` fixes the
+caller's role (`"member"` for a member with none).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `proton check [dir]` | compile the schema, report problems with codes and hints; `--migrations` also checks the migration files for drift from Cedar |
+| `proton prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
+| `proton matrix [dir]` | who can do what, per role, decided by the solver |
+| `proton diff old new` | which requests gain or lose access between two versions |
+| `proton test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite, and check every model's list query against the evaluator; `--pg` on Postgres (a local Docker container, or `--pg-url`), also through row-level security and the materialized access tables. Tables come from the migration files when there are any |
+| `proton explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
+| `proton cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
+| `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
+| `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--squash` replaces the files with one |
+| `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
+| `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet |
+| `proton rls [dir]` | the Postgres row-level security script |
+| `proton materialize [dir] --dialect postgres` | the access tables of the `@materialize` models, with their triggers |
+| `proton ir [dir]` | the compiled Schema IR as JSON |
+| `proton mcp [dir]` | the tools below for coding agents, over MCP (stdio) |
+
+Most commands take `--json`.
+
+## Agents (MCP)
+
+`proton mcp [dir]` serves the project to a coding agent over the Model
+Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test`,
+`list`, `advise`, `migrate`, `rls`, `materialize` and `cedar`. Each call reads the files again, so the agent sees its own edits.
+`prove` returns only what did not prove, each with its counterexample.
+
+```sh
+# Claude Code
+claude mcp add proton -- proton mcp /path/to/project
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.proton]
+command = "proton"
+args = ["mcp", "/path/to/project"]
+```
+
+### Claude Code plugin
+
+`plugin/` is a Claude Code plugin with the **proton-cedar** skill (how to
+write and annotate the Cedar schema, policies, properties and tests, and how
+to fix what the proofs refute) and the MCP server above. This repository is
+also its marketplace:
+
+```sh
+/plugin install proton --marketplace absmach/proton
+# or, from a shell
+claude plugin marketplace add absmach/proton && claude plugin install proton@proton
+```
+
+The plugin runs `proton` from PATH (`PROTON_BIN` overrides it). For
+Codex, copy the skill: `cp -r plugin/skills/proton-cedar ~/.codex/skills/`.
+
+## Desktop app
+
+Proton Studio is a native desktop app built with
+[GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com):
+`proton-studio [dir]`, or `make run PROJECT=examples/fleet`. It reads the
+project with Proton's own crates, in process, and reloads whenever a file in
+the folder changes, whoever changed it.
+
+**Source & model** shows the Cedar sources beside the model graph. The
+editor colours Cedar and completes its keywords, Proton's annotations
+after `@`, and the project's models, fields and roles. The graph marks the
+tenant, the models inside it and the built-in ones, with a legend. The
+graph's card also edits the model (add, drop or make optional an attribute,
+add or remove a model), rewriting just that declaration in the schema file.
+**Cedar** shows the effective Cedar schema and policies Proton generated,
+**SQL** has a foldable schema sidebar: the tables as generated from the
+Cedar sources, as they stand after each migration in order (replayed in a
+scratch database: SQLite in memory, Postgres in the local Docker
+container), and in the connected database, each marked against the step
+before. Beside it are the migration and seed files (opened in your editor,
+with what the database has applied), drift from Cedar (each difference with
+its migration), pending table changes and index advice,
+the database (apply migrations, load seeds the agent writes, explain the
+list queries, apply row-level security, build access tables). The
+**Database** dialog, from the header or the SQL view, gets one: pick
+Postgres or SQLite. Postgres is a server Studio runs in Docker for you (one
+`proton-studio-postgres` container, its data in the `proton-studio-pgdata`
+volume, a database per project named after its folder; a server of your own
+is under Advanced); SQLite is a file in the project. Either starts fresh
+with one click, then the dialog applies the migrations and loads the seeds.
+There is also one query box for the sandbox or the
+database, with completion and Ctrl+Enter. Row filters and list queries
+(click one to put it in the query box) and the generated scripts fold below.
+**Proofs** proves the properties on every change and shows each
+counterexample; **Matrix** shows what each role may do: yes, no, or only
+when a condition holds, said in words beside the table; **Tests** runs
+`access.tests.toml` through Cedar, the evaluator and SQLite, and checks every list query; **Inspect**
+picks a caller from the fixtures, shows every record and action it may
+touch, and explains any one decision (which rules held, what Cedar
+matched, what each field allows), saving it as a test case if you like.
+
+The **Agent** pane runs your own Claude Code or Codex in a terminal in the
+project folder, with Proton's tools for that run only; while it runs, the
+source editor is read-only. Panels resize and swap from the lines between
+them, the outer ones fold from the window's corners, and the button in a
+panel's bottom corner fills the window with it. Proofs, Tests and Inspect
+have a search box. The sun or moon in the header switches between the
+black and yellow theme and a light one. Opening another folder is being moved over from the earlier
+web UI (kept on the `tauri` branch). `proton-studio mcp [dir]` is Proton's MCP server, so an agent
+started from the app needs nothing else installed.
+
+`make install` and `make run` are described in
+[Getting started](#getting-started).
+
+## Migrations
+
+The tables are yours to adjust; the row filters are not. `proton migrate`
+(or **Generate migration** in Studio's SQL view) writes the table changes
+since the last migration as a numbered file in `migrations/postgres/` or
+`migrations/sqlite/`, beside `schema.json`, a snapshot of what it generated.
+New tables, columns and indexes are written as SQL; anything that can lose
+data or needs a table rebuilt is written as a `-- review:` comment with the
+statement commented out. Edit the files by hand or let an agent do it: Proton
+marks files changed since it wrote them, the next migration still contains
+only what the schema changed, and `proton test --sql` / `--pg` build their
+tables from these files, so your edits run against the test cases. Row
+filters are generated from the policies on every query and never written to
+a migration: they are what the proofs are about.
+
+**Squash.** Once the model has settled, `proton migrate --squash` (or
+**Squash** in Studio's SQL view, or the `migrate` MCP tool) replaces the
+files with one `0001_init.sql` that creates the tables as they stand. A file
+changed by hand would lose its edits, so squashing refuses unless
+`--force`; Studio's **Ask the agent to squash** squashes and carries the
+edits over. A database that applied the old files needs to start fresh.
+
+**Drift.** Edited migrations must still give the tables Cedar describes.
+`proton check --migrations` (and `proton test --sql` / `--pg` for their
+dialect, the `check` MCP tool with `migrations`, and the Drift section of
+Studio's SQL view) runs the generated tables and the migration files in a
+scratch database each (SQLite in memory, Postgres in the local Docker
+container), reads both back from the database's catalog and compares them.
+What decides the data that can exist must match: every field's column, its
+type (widening is fine), whether it may be NULL, its default, the foreign
+keys (including the tenant ones tenant isolation relies on), unique and
+check constraints. Optimizations are free: indexes, extra tables, extra
+columns that may be NULL or have a default. A constraint Cedar does not have
+is stricter than the rules and is a warning. Each difference names the
+migration that brought it in, so an agent's edits keep the guarantees the
+proofs give.
+
+## Lists, indexes and the database
+
+A row filter decides one record. An API also lists, filters, sorts and
+joins, and each of those can leak what the rules hide or be slow without
+the right indexes. Proton covers them from the same rules.
+
+**List queries** (`proton list`, the `list` tool, the SQL view). The
+records of a model a caller may read, as the read rule decides for one
+record. A field with a read rule of its own (`read.budget`) comes back NULL
+where the caller may not read it, and filters and sorts on it only see the
+readable values, so neither can be used to learn a hidden one; unreadable
+values sort last. Joined records come along only where their own read rule
+allows. Pages follow a keyset cursor (the last row's sort value and id).
+`proton test --sql` lists every model for each caller and tenant of the
+test cases and checks the records, and the hidden fields, against the
+evaluator.
+
+**No hidden reads.** A field the caller may not read must not decide
+whether they can read the record, or listing the records reveals it. The
+`no_hidden_read` property proves it for every field with a read rule.
+
+**Index advice** (`proton advise`, the `advise` tool, the SQL view). The
+indexes the row filters and lists lean on, read off the rules: a compared
+field after the tenant column, both columns of a join table a rule checks
+membership in. Studio's **Add to schema** writes it as `@indexes`, and the
+next migration creates it. On a connected database, **Explain lists** runs
+every list query through the planner and flags whole-table scans.
+
+**Row-level security** (`proton rls`, Postgres). The same rules enforced by
+the database on every query, including joins and reports Proton did not
+write: a `SECURITY DEFINER` check function per model and action, a policy
+per table and action, field update rules as a trigger and field read rules
+as a `<table>_visible` view. The application only sets `proton.caller`,
+`proton.caller_kind`, `proton.tenant` (and optionally `proton.now`);
+membership and roles, with inheritance, are read from the membership table,
+so a client cannot claim a role. Apply it as the tables' owner and connect
+the application as another role. `proton test --pg` runs the test cases
+and a sweep of every caller over every record through it, against the
+evaluator.
+
+**Materialized access** (`@materialize`). For a model whose read rule takes
+deep paths, who may read each record is kept in `<table>_access`, filled by
+the read filter for every principal and refreshed by triggers on every table
+the rule reads; its list query becomes one indexed lookup. The refresh is a
+full one, so the cost grows with records times principals: use it where the
+paths, or **Explain lists**, show the need. Rules that read `context.now`
+cannot be stored and are refused.
+
+## Built-in properties
+
+| Property | Holds when |
+|---|---|
+| `tenant_isolation` | no action reaches a record outside the caller's tenant, or reaches it as a non-member |
+| `writes_imply_reads` | whoever can update or delete a record can read it |
+| `no_self_grant` | writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles |
+| `no_dead_rules` | every allow rule can grant something, and every deny rule takes something away |
+| `no_hidden_read` | a field the caller may not read never decides whether they can read its record, so listing reveals nothing about it |
+
+A model can switch one off with a reason:
+
+```cedar
+@skip_no_self_grant("admins may take over projects; audited elsewhere")
+entity Project in [Workspace] { ... };
+```
+
+## Examples
+
+- `examples/projects`: the schema above, with seven findings.
+- `examples/projects-fixed`: the same after the fixes; everything proves.
+  `proton diff examples/projects examples/projects-fixed` lists what changed.
+- `examples/fleet`: devices as callers, extending the built-in `Device`.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `crates/proton-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL, list queries, index advice, row-level security and materialized access, SMT generation, verification |
+| `crates/proton-z3` | Z3 as the solver (the system libz3, or compiled in with `bundled`) |
+| `crates/proton-cli` | the `proton` binary, the MCP server, the SQLite and Postgres sandboxes |
+| `apps/gpui` | Proton Studio, the native desktop app (GPUI, GPUI Kit) |
+| `plugin` | the Claude Code plugin: the proton-cedar skill and the MCP server |
+
+`cargo test` runs the tests of the default crates, `make test` those of the
+app too. `apps/studio` and `apps/desktop` hold the earlier web UI and Tauri
+shell while their views move to the native app; they are no longer built.
+
+## Licence
+
+Apache-2.0 (to be confirmed).

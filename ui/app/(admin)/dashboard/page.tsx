@@ -1,7 +1,6 @@
 import { Activity, ShieldCheck, Users } from "lucide-react";
 import type { Metadata } from "next";
 import { DashboardOverview } from "@/components/dashboard/dashboard-overview";
-import { RelationshipPanel } from "@/components/relationships/relationship-panel";
 import {
   Card,
   CardContent,
@@ -14,7 +13,7 @@ export const metadata: Metadata = { title: "Dashboard" };
 
 const stats = [
   { label: "Tenant boundary", value: "Global + tenant", icon: ShieldCheck },
-  { label: "Access model", value: "Roles + assignments", icon: Users },
+  { label: "Access model", value: "Cedar rules", icon: Users },
   { label: "Audit mode", value: "Query-backed", icon: Activity },
   { label: "Operations", value: "Health + keys", icon: ShieldCheck },
 ];
@@ -29,8 +28,8 @@ export default function DashboardPage() {
           </h1>
         </div>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Operate Atom identity, roles, assignments, tenant boundaries, and
-          authorization explainability from task-driven workflows.
+          Operate Atom identity, tenants, credentials, audit, and operations
+          from task-driven workflows.
         </p>
       </section>
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -51,7 +50,6 @@ export default function DashboardPage() {
         ))}
       </section>
       <DashboardOverview />
-      <RelationshipPanel />
     </div>
   );
 }

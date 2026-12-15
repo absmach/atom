@@ -319,178 +319,25 @@ const ENDPOINT_PRESETS: EndpointPreset[] = [
     },
   },
   {
-    label: "Create Resource",
-    description: "Register a new resource.",
-    values: {
-      key: "create_resource",
-      name: "Create Resource",
-      description:
-        "Creates a resource with an optional alias that can be referenced in policies.",
-      method: "POST",
-      path: "/api/custom/resources",
-      operationKind: "mutation",
-      graphql: `mutation CreateResource($input: CreateResourceInput!) {\n  createResource(input: $input) {\n    id\n    name\n    alias\n    kind\n    createdAt\n  }\n}`,
-      authMode: "caller_context",
-      variablesMapping: JSON.stringify(
-        {
-          "input.name": "$body.name",
-          "input.alias": "$body.alias",
-          "input.kind": "$body.kind",
-          "input.tenantId": "$body.tenantId",
-        },
-        null,
-        2,
-      ),
-      requestSchema: JSON.stringify(
-        {
-          type: "object",
-          required: ["name"],
-          properties: {
-            name: { type: "string" },
-            alias: { type: "string" },
-            kind: { type: "string" },
-            tenantId: { type: "string" },
-          },
-        },
-        null,
-        2,
-      ),
-      responseMapping: "{}",
-      status: "draft",
-    },
-  },
-  {
-    label: "Update Resource",
-    description: "Update an existing resource by ID.",
-    values: {
-      key: "update_resource",
-      name: "Update Resource",
-      description: "Updates a resource's name, alias, or attributes.",
-      method: "PATCH",
-      path: "/api/custom/resources/update",
-      operationKind: "mutation",
-      graphql: `mutation UpdateResource($id: ID!, $input: UpdateResourceInput!) {\n  updateResource(id: $id, input: $input) {\n    id\n    name\n    alias\n    kind\n    updatedAt\n  }\n}`,
-      authMode: "caller_context",
-      variablesMapping: JSON.stringify(
-        {
-          id: "$query.id",
-          "input.name": "$body.name",
-          "input.alias": "$body.alias",
-          "input.attributes": "$body.attributes",
-        },
-        null,
-        2,
-      ),
-      requestSchema: JSON.stringify(
-        {
-          type: "object",
-          properties: {
-            name: { type: "string" },
-            alias: { type: ["string", "null"] },
-            attributes: { type: "object" },
-          },
-        },
-        null,
-        2,
-      ),
-      responseMapping: "{}",
-      status: "draft",
-    },
-  },
-  {
-    label: "Create Direct Policy",
-    description: "Create an advanced direct policy.",
-    values: {
-      key: "create_direct_policy",
-      name: "Create Direct Policy",
-      description: "Creates a subject-to-permission-block direct policy.",
-      method: "POST",
-      path: "/api/custom/direct-policies",
-      operationKind: "mutation",
-      graphql: `mutation CreateDirectPolicy($input: CreateDirectPolicyInput!) {\n  createDirectPolicy(input: $input) {\n    id\n    tenantId\n    subjectKind\n    subjectId\n    permissionBlockId\n    createdAt\n  }\n}`,
-      authMode: "caller_context",
-      variablesMapping: JSON.stringify(
-        {
-          "input.tenantId": "$body.tenantId",
-          "input.subjectKind": "$body.subjectKind",
-          "input.subjectId": "$body.subjectId",
-          "input.permissionBlockId": "$body.permissionBlockId",
-        },
-        null,
-        2,
-      ),
-      requestSchema: JSON.stringify(
-        {
-          type: "object",
-          required: ["effect", "actions"],
-          properties: {
-            effect: { type: "string" },
-            actions: { type: "array", items: { type: "string" } },
-            entityId: { type: "string" },
-            resourceId: { type: "string" },
-          },
-        },
-        null,
-        2,
-      ),
-      responseMapping: "{}",
-      status: "draft",
-    },
-  },
-  {
-    label: "Update Policy",
-    description: "Update an existing policy by ID.",
-    values: {
-      key: "update_policy",
-      name: "Update Policy",
-      description: "Updates a policy's effect, actions, or status.",
-      method: "PATCH",
-      path: "/api/custom/policies/update",
-      operationKind: "mutation",
-      graphql: `mutation UpdatePolicy($id: ID!, $input: UpdatePolicyInput!) {\n  updatePolicy(id: $id, input: $input) {\n    id\n    effect\n    actions\n    status\n    updatedAt\n  }\n}`,
-      authMode: "caller_context",
-      variablesMapping: JSON.stringify(
-        {
-          id: "$query.id",
-          "input.effect": "$body.effect",
-          "input.actions": "$body.actions",
-        },
-        null,
-        2,
-      ),
-      requestSchema: JSON.stringify(
-        {
-          type: "object",
-          properties: {
-            effect: { type: "string" },
-            actions: { type: "array", items: { type: "string" } },
-          },
-        },
-        null,
-        2,
-      ),
-      responseMapping: "{}",
-      status: "draft",
-    },
-  },
-  {
     label: "Authorization Check",
-    description: "Evaluate whether an entity can perform an action.",
+    description: "Ask whether an entity may perform an action on a record.",
     values: {
       key: "authz_check",
       name: "Authorization Check",
       description:
-        "Explains the authorization decision for a given entity, action, and resource.",
+        "Asks the app's rules whether an entity may perform an action on one record of a model.",
       method: "POST",
       path: "/api/custom/authz/check",
-      operationKind: "query",
-      graphql: `query AuthzCheck($entityId: ID!, $action: String!, $resourceId: ID) {\n  explain(entityId: $entityId, action: $action, resourceId: $resourceId) {\n    decision\n    reason\n  }\n}`,
+      operationKind: "mutation",
+      graphql: `mutation AuthzCheck($subjectId: ID!, $model: String!, $id: ID!, $action: String!, $tenantId: ID) {\n  authzCheck(input: { subjectId: $subjectId, model: $model, id: $id, action: $action, tenantId: $tenantId }) {\n    allowed\n    reason\n  }\n}`,
       authMode: "caller_context",
       variablesMapping: JSON.stringify(
         {
-          entityId: "$body.entityId",
+          subjectId: "$body.subjectId",
+          model: "$body.model",
+          id: "$body.id",
           action: "$body.action",
-          resourceId: "$body.resourceId",
+          tenantId: "$body.tenantId",
         },
         null,
         2,
@@ -498,11 +345,13 @@ const ENDPOINT_PRESETS: EndpointPreset[] = [
       requestSchema: JSON.stringify(
         {
           type: "object",
-          required: ["entityId", "action"],
+          required: ["subjectId", "model", "id", "action"],
           properties: {
-            entityId: { type: "string" },
+            subjectId: { type: "string" },
+            model: { type: "string" },
+            id: { type: "string" },
             action: { type: "string" },
-            resourceId: { type: "string" },
+            tenantId: { type: "string" },
           },
         },
         null,
@@ -932,7 +781,7 @@ function EndpointForm({
                 <FormControl>
                   <Textarea
                     className="min-h-44 font-mono text-xs"
-                    placeholder="mutation CreateDevice($input: CreateResourceInput!) { createResource(input: $input) { id name } }"
+                    placeholder="mutation CreateDevice($input: CreateEntityInput!) { createEntity(input: $input) { id name } }"
                     {...field}
                   />
                 </FormControl>

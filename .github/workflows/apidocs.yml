@@ -13,8 +13,7 @@ on:
       - "scripts/check-v1-contracts.sh"
       - "scripts/test-v1-contracts.py"
       - "scripts/check-vendored-proto.sh"
-      - "src/**"
-      - "tests/api_contract.rs"
+      - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "buf.yaml"
@@ -114,7 +113,7 @@ jobs:
       - name: Check runtime-backed HTTP DTO, status, auth, and route contracts
         run: |
           cargo test --locked --lib contract_
-          cargo test --locked --test api_contract contract_
+          cargo test --locked --test it api_contract::contract_
 
       - name: Check generated GraphQL SDL
         run: |

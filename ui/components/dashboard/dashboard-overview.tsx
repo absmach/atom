@@ -3,27 +3,21 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  Braces,
   Building2,
   Clock,
   Database,
   Fingerprint,
   Gauge,
-  GitBranch,
   KeyRound,
   ScrollText,
-  Server,
   ShieldAlert,
-  ShieldCheck,
   ShieldX,
-  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { useTenant } from "@/components/app-shell/tenant-provider";
 import {
   type ChartDatum,
   EntityKindDonut,
-  ResourceKindBars,
   RiskBars,
 } from "@/components/dashboard/dashboard-charts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -43,10 +37,6 @@ type Count = {
   total: number;
 };
 
-type CountWithItems<T> = Count & {
-  items: T[];
-};
-
 type CoreSummaryResponse = {
   tenants: Count;
   tenantsActive: Count;
@@ -55,18 +45,9 @@ type CoreSummaryResponse = {
   entities: Count;
   entitiesActive: Count;
   entitiesInactive: Count;
-  groups: Count;
-  groupsActive: Count;
-  groupsInactive: Count;
-  resources: Count;
 };
 
 type ControlPlaneSummaryResponse = {
-  profiles: Count;
-  profilesActive: Count;
-  profilesDisabled: Count;
-  policies: Count;
-  roles: Count;
   auditLogs: Count;
 };
 
@@ -78,20 +59,12 @@ type EntityBreakdownResponse = {
   applications: Count;
 };
 
-type ResourceKindsResponse = {
-  resources: CountWithItems<{ kind: string }>;
-};
-
 type RiskResponse = {
-  orphanPolicies: unknown[];
   expiringCredentials: unknown[];
   authzDenied: Count;
 };
 
 type PostureResponse = {
-  policies: CountWithItems<{
-    permissionBlock: { effect: string; scopeKind: string };
-  }>;
   authzAllowed: Count;
   authzDenied: Count;
 };
@@ -128,20 +101,11 @@ const CORE_SUMMARY_QUERY = `
     entities(limit: 1, offset: 0) { total }
     entitiesActive: entities(status: active, limit: 1, offset: 0) { total }
     entitiesInactive: entities(status: inactive, limit: 1, offset: 0) { total }
-    groups(limit: 1, offset: 0) { total }
-    groupsActive: groups(status: active, limit: 1, offset: 0) { total }
-    groupsInactive: groups(status: inactive, limit: 1, offset: 0) { total }
-    resources(limit: 1, offset: 0) { total }
   }
 `;
 
 const CONTROL_PLANE_SUMMARY_QUERY = `
   query DashboardControlPlaneSummary {
-    profiles(limit: 1, offset: 0) { total }
-    profilesActive: profiles(status: "active", limit: 1, offset: 0) { total }
-    profilesDisabled: profiles(status: "disabled", limit: 1, offset: 0) { total }
-    policies: directPolicies(limit: 1, offset: 0) { total }
-    roles(limit: 1, offset: 0) { total }
     auditLogs(limit: 1, offset: 0) { total }
   }
 `;
@@ -156,18 +120,8 @@ const ENTITY_BREAKDOWN_QUERY = `
   }
 `;
 
-const RESOURCE_KINDS_QUERY = `
-  query DashboardResourceKinds {
-    resources(limit: 200, offset: 0) {
-      total
-      items { kind }
-    }
-  }
-`;
-
 const RISK_QUERY = `
   query DashboardRisk {
-    orphanPolicies(limit: 50, offset: 0) { id }
     expiringCredentials(days: 30, limit: 50, offset: 0) { id }
     authzDenied: auditLogs(event: "authz.check", outcome: deny, limit: 1, offset: 0) { total }
   }
@@ -175,15 +129,6 @@ const RISK_QUERY = `
 
 const POSTURE_QUERY = `
   query DashboardPosture {
-    policies: directPolicies(limit: 200, offset: 0) {
-      total
-      items {
-        permissionBlock {
-          effect
-          scopeKind: scopeMode
-        }
-      }
-    }
     authzAllowed: auditLogs(event: "authz.check", outcome: allow, limit: 1, offset: 0) { total }
     authzDenied: auditLogs(event: "authz.check", outcome: deny, limit: 1, offset: 0) { total }
   }
@@ -213,9 +158,6 @@ const SUMMARY_SKELETONS = [
   "health",
   "entities",
   "tenants",
-  "resources",
-  "policies",
-  "roles",
   "audit",
   "credentials",
 ];
@@ -228,12 +170,8 @@ export function DashboardOverview() {
       <SummaryCards />
       <ProductionPostureCards />
 
-      <section className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+      <section className="grid gap-4 xl:grid-cols-3">
         <EntityMixCard />
-        <ResourceKindsCard />
-      </section>
-
-      <section className="grid gap-4 xl:grid-cols-[1fr_1fr]">
         <RiskCard />
         <PostureCard />
       </section>
@@ -462,60 +400,25 @@ function RiskCard() {
   );
 }
 
-function ResourceKindsCard() {
-  const query = useQuery({
-    queryKey: ["dashboard", "resource-kinds"],
-    queryFn: ({ signal }) =>
-      graphqlClient<ResourceKindsResponse>({
-        query: RESOURCE_KINDS_QUERY,
-        signal,
-      }),
-  });
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Resource Kinds</CardTitle>
-        <CardDescription>
-          Top resource kinds from the first 200 visible resources.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <WidgetBody query={query} skeleton="chart">
-          <ResourceKindBars
-            data={topCounts(query.data?.resources.items ?? [], "kind", 6)}
-          />
-        </WidgetBody>
-      </CardContent>
-    </Card>
-  );
-}
-
 function PostureCard() {
   const query = useQuery({
     queryKey: ["dashboard", "posture"],
     queryFn: ({ signal }) =>
       graphqlClient<PostureResponse>({ query: POSTURE_QUERY, signal }),
   });
-  const policyBreakdown = policyStats(query.data?.policies.items ?? []);
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>Authorization Posture</CardTitle>
         <CardDescription>
-          Policy and authorization signal available from current queries.
+          Authorization decisions recorded in the audit log.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <WidgetBody query={query} skeleton="compact">
           <div className="grid gap-4">
             <div className="grid grid-cols-2 gap-3">
-              <MiniMetric
-                label="Allow policies"
-                value={policyBreakdown.allow}
-              />
-              <MiniMetric label="Deny policies" value={policyBreakdown.deny} />
               <MiniMetric
                 label="Authorization allowed"
                 value={query.data?.authzAllowed.total ?? 0}
@@ -524,13 +427,6 @@ function PostureCard() {
                 label="Authorization denied"
                 value={query.data?.authzDenied.total ?? 0}
               />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {policyBreakdown.scopes.map((scope) => (
-                <Badge key={scope.label} variant="secondary">
-                  {scope.label}: {formatNumber(scope.value)}
-                </Badge>
-              ))}
             </div>
           </div>
         </WidgetBody>
@@ -671,77 +567,27 @@ function buildSummaryCards(
     });
   }
 
-  cards.push(
-    {
-      label: "Entities",
-      value: data?.entities.total ?? 0,
-      href: "/entities",
-      icon: Fingerprint,
-      status: [
-        { label: "active", value: data?.entitiesActive.total ?? 0 },
-        { label: "disabled", value: data?.entitiesInactive.total ?? 0 },
-      ],
-      description: null,
-    },
-    {
-      label: "Groups",
-      value: data?.groups.total ?? 0,
-      href: "/groups",
-      icon: Users,
-      status: [
-        { label: "active", value: data?.groupsActive.total ?? 0 },
-        { label: "inactive", value: data?.groupsInactive.total ?? 0 },
-      ],
-      description: null,
-    },
-    {
-      label: "Resources",
-      value: data?.resources.total ?? 0,
-      href: "/resources",
-      icon: Server,
-      status: null,
-      description: "Protected objects visible to this session.",
-    },
-  );
+  cards.push({
+    label: "Entities",
+    value: data?.entities.total ?? 0,
+    href: "/entities",
+    icon: Fingerprint,
+    status: [
+      { label: "active", value: data?.entitiesActive.total ?? 0 },
+      { label: "disabled", value: data?.entitiesInactive.total ?? 0 },
+    ],
+    description: null,
+  });
 
   if (controlPlane) {
-    cards.push(
-      {
-        label: "Profiles",
-        value: controlPlane.profiles.total,
-        href: "/profiles",
-        icon: Braces,
-        status: [
-          { label: "active", value: controlPlane.profilesActive.total },
-          { label: "inactive", value: controlPlane.profilesDisabled.total },
-        ],
-        description: null,
-      },
-      {
-        label: "Direct Policies",
-        value: controlPlane.policies.total,
-        href: "/policies",
-        icon: GitBranch,
-        status: null,
-        description: "Allow and deny bindings across scopes.",
-      },
-      {
-        label: "Roles",
-        value: controlPlane.roles.total,
-        href: "/roles",
-        icon: ShieldCheck,
-        status: null,
-        description: "Named collections of permission blocks.",
-      },
-      {
-        label: "Audit Events",
-        value: controlPlane.auditLogs.total,
-        href: "/audit",
-        icon: ScrollText,
-        status: null,
-        description: "Total events visible to this session.",
-      },
-    );
+    cards.push({
+      label: "Audit Events",
+      value: controlPlane.auditLogs.total,
+      href: "/audit",
+      icon: ScrollText,
+      status: null,
+      description: "Total events visible to this session.",
+    });
   }
 
   return cards;
@@ -767,7 +613,6 @@ function buildEntityKindData(
 
 function buildRiskData(data: RiskResponse | undefined): ChartDatum[] {
   return [
-    { label: "Orphan policies", value: data?.orphanPolicies.length ?? 0 },
     {
       label: "Expiring credentials",
       value: data?.expiringCredentials.length ?? 0,
@@ -846,36 +691,6 @@ function buildProductionPostureCards(
       icon: AlertTriangle,
     },
   ];
-}
-
-function topCounts<T extends Record<string, unknown>>(
-  items: T[],
-  key: keyof T,
-  limit: number,
-): ChartDatum[] {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const value = String(item[key] ?? "unknown");
-    counts.set(value, (counts.get(value) ?? 0) + 1);
-  }
-
-  const rows = [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-    .map(([label, value]) => ({ label, value }));
-
-  return rows.length ? rows : [{ label: "None", value: 0 }];
-}
-
-function policyStats(items: PostureResponse["policies"]["items"]) {
-  const blocks = items.map((item) => item.permissionBlock);
-  const allow = blocks.filter((block) => block.effect === "allow").length;
-  const deny = blocks.filter((block) => block.effect === "deny").length;
-  return {
-    allow,
-    deny,
-    scopes: topCounts(blocks, "scopeKind", 5),
-  };
 }
 
 function MetricList({ data }: { data: ChartDatum[] }) {

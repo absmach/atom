@@ -1,0 +1,42 @@
+// Projects inside workspaces. Written the way an agent would write it first:
+// it compiles, the tests pass, and it still has a privilege escalation that
+// `proton prove` finds (see access.props.cedar and README.md).
+
+// The tenant. Its Role attributes are the roles; @includes nests them.
+@tenant
+entity Workspace {
+  @length("1,80") name: String,
+  @default("free") plan: Plan,
+  @includes("editor") admin: Role,
+  @includes("viewer") editor: Role,
+  viewer: Role,
+};
+
+entity Plan enum ["free", "team", "enterprise"];
+entity Status enum ["draft", "active", "archived"];
+
+// Built-in: declaring it uses it.
+entity User;
+
+@indexes("status")
+entity Project in [Workspace] {
+  workspace: Workspace,
+  @length("1,120") name: String,
+  owner: User,
+  @through("ProjectMember") members: Set<User>,
+  @default("draft") status: Status,
+  @type("money") budget?: Long,
+};
+
+entity ProjectMember {
+  project: Project,
+  user: User,
+};
+
+entity Task {
+  project: Project,
+  title: String,
+  assignee?: User,
+  @default("false") done: Bool,
+  @type("timestamp") due?: Long,
+};

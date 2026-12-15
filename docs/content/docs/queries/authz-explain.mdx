@@ -1,37 +1,94 @@
 ---
-title: Authorization Explain
-description: How to understand one allow or deny decision.
+title: Check And Explain
+description: Ask whether a subject may do an action on a record, and why.
 ---
 
-Authorization explain is the human-readable version of an authorization check.
-
-It should show:
-
-- the subject being checked;
-- the target object;
-- the requested action;
-- matching role assignments;
-- matching direct policies;
-- matching permission blocks;
-- skipped permission blocks and why they did not match;
-- final allow or deny reason.
-
-## Example Question
+The check API asks the app's Cedar rules one question:
 
 ```text
-Why was meter-001 denied publish on telemetry?
+May subject S do action A on record R of model M, in tenant T?
 ```
 
-Useful output should answer:
+A subject may always ask about itself. Asking on behalf of another subject
+needs the app's `check_access` action on the tenant, or on the platform.
 
-```text
-meter-001 is active.
-telemetry exists and is a channel resource.
-publish is valid for `resource:channel`.
-No allow permission block matched this channel.
-Final decision: deny by default.
+## authzCheck
+
+```graphql
+mutation {
+  authzCheck(input: {
+    subjectId: "subject-id"
+    model: "Tenant"
+    id: "tenant-id"
+    action: "update"
+    tenantId: "tenant-id"
+  }) {
+    allowed
+    reason
+  }
+}
 ```
 
-## Why This Matters
+| Field | Required | Description |
+|---|---|---|
+| `subjectId` | Yes | Who would act |
+| `model` | Yes | The app's model, for example `Tenant`, `Human` or `File` |
+| `id` | Yes | The record |
+| `action` | Yes | The app's action on the model, for example `read` or `update` |
+| `tenantId` | No | The tenant the request is in. Without one, only records outside every tenant are reached |
+| `context` | No | Request attributes the app declares on the action, as an object of strings |
 
-Without explain output, operators have to inspect roles, assignments, groups, and conditions manually. Explain output gives a decision trail that can be used during incidents, audits, and onboarding.
+A model or action the app does not have is a `BAD_REQUEST`. An inactive
+subject or tenant is allowed nothing.
+
+gRPC `AuthzService.Check` takes the same fields: `subject_id`, `model`, `id`,
+`action`, `tenant_id` and `context`.
+
+## authzExplain
+
+`authzExplain` takes the same input and returns each step of the decision:
+the tenant guard, and every allow and deny of the rule, each with whether it
+holds. The decision is allowed when the guard holds, some allow holds and no
+deny holds. It needs the app's `manage_platform` action.
+
+```graphql
+mutation {
+  authzExplain(input: {
+    subjectId: "subject-id"
+    model: "Tenant"
+    id: "tenant-id"
+    action: "update"
+    tenantId: "tenant-id"
+  }) {
+    allowed
+    steps { kind rule holds }
+  }
+}
+```
+
+A step of kind `active`, `token` or `caller` means Atom refused before asking
+the rule: an inactive subject or tenant, a scoped token whose credential is
+unknown, or a subject that is not a registered caller.
+
+## authorizedObjectIds
+
+The reverse question: which records of a model may the subject do an action
+on?
+
+```graphql
+query {
+  authorizedObjectIds(input: {
+    subjectId: "subject-id"
+    model: "Human"
+    action: "update"
+    tenantId: "tenant-id"
+    limit: 100
+  }) {
+    ids
+    nextAfter
+  }
+}
+```
+
+Ids come in order. Pass `nextAfter` as `after` for the next page; it is empty
+on the last page. The records are found among those the subject may read.

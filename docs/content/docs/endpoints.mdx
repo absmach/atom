@@ -76,7 +76,7 @@ Only `active` endpoints are matched when a request arrives. Transitions: `draft`
 
 ### `caller_context`
 
-The GraphQL operation runs as the authenticated caller. The caller's entity ID, tenant, roles, direct policies, and permission blocks determine what the operation can access, identical to calling the GraphQL API directly.
+The GraphQL operation runs as the authenticated caller. The caller's entity, tenant, roles and grants, read by the app's rules, determine what the operation can access, identical to calling the GraphQL API directly.
 
 Use this for endpoints where access should be limited to what the caller is already allowed to do.
 
@@ -92,30 +92,15 @@ Use this for privileged operations that should be available to less-privileged c
 
 ## Caller action requirement
 
-`api_endpoint` is a first-class protected object kind. Endpoint reads and
-invocation therefore use the same deny-overrides-allow PDP as other protected
-objects: `read` or `manage` controls visibility, and `execute` or `manage`
-controls invocation. Tenant and platform scopes inherit normally; exact and
-`object_kind = api_endpoint` grants provide least-privilege access. List
-queries apply these grants before pagination, so an exact deny cannot leak an
-endpoint through a broader tenant listing. Management mutations remain
-platform-admin only because a `service_context` endpoint delegates the selected
-service entity's authority to its callers.
+Reading an endpoint is reading its tenant (`read` on the `Tenant`), and
+executing it is the tenant's `call_endpoints`, which Atom's default rules give
+the tenant's admins. A platform-wide endpoint is the platform's: reading it
+takes `read_platform`, executing it `manage_platform`. Listing endpoints applies
+the same rule before pagination. Management mutations remain platform-admin
+only because a `service_context` endpoint delegates the selected service
+entity's authority to its callers.
 
-Regardless of `authMode`, the HTTP caller must hold one of the following actions before the endpoint executes:
-
-| Action | Scope |
-|------------|-------|
-| `execute` | `Object(<endpointId>)` — granted directly on this endpoint |
-| `manage` | `Object(<endpointId>)` |
-| `execute` | Tenant scope of the endpoint |
-| `manage` | Tenant scope of the endpoint |
-
-A caller without any of these receives **403 Forbidden**.
-
-This is an Atom action check over permission blocks. `execute` and `manage` are
-global action names; the endpoint ID or tenant scope decides where those actions
-apply for this custom endpoint execution.
+A caller the rules refuse receives **403 Forbidden**.
 
 ---
 

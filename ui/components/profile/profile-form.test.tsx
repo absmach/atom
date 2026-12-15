@@ -58,15 +58,8 @@ const tokensResponse = {
         identifier: "atom_abcdef12",
         status: "active",
         scoped: true,
-        permissions: [
-          {
-            actions: ["read"],
-            scopeMode: "object_kind",
-            tenantId: null,
-            objectKind: "entity",
-            objectType: null,
-            objectId: null,
-          },
+        scopes: [
+          { model: "Human", action: "read", tenantId: null, recordId: null },
         ],
         expiresAt: null,
         lastUsedAt: "2026-06-06T00:00:00Z",
@@ -87,22 +80,18 @@ const objectTokensResponse = {
         identifier: "atom_object12",
         status: "active",
         scoped: true,
-        permissions: [
+        scopes: [
           {
-            actions: ["read"],
-            scopeMode: "object",
+            model: "Device",
+            action: "read",
             tenantId: null,
-            objectKind: "resource",
-            objectType: null,
-            objectId: "resource-1",
+            recordId: "device-1",
           },
           {
-            actions: ["manage"],
-            scopeMode: "object",
-            tenantId: null,
-            objectKind: null,
-            objectType: null,
-            objectId: "legacy-1",
+            model: "Device",
+            action: "update",
+            tenantId: "tenant-1",
+            recordId: "device-2",
           },
         ],
         expiresAt: null,
@@ -154,24 +143,24 @@ describe("ProfileForm access tokens", () => {
       if (query.includes("RevokeAccessToken")) {
         return { revokeAccessToken: true };
       }
-      if (query.includes("ReplaceAccessTokenPermissions")) {
-        return { replaceAccessTokenPermissions: true };
+      if (query.includes("ReplaceAccessTokenScopes")) {
+        return { replaceAccessTokenScopes: true };
       }
       return {};
     });
   });
 
-  it("lists access tokens with their permission summary", async () => {
+  it("lists access tokens with their scopes", async () => {
     renderProfileForm();
 
     expect(await screen.findByText("Access Tokens")).toBeInTheDocument();
     expect(await screen.findByText("Laptop CLI")).toBeInTheDocument();
     expect(screen.getByText("Local scripts")).toBeInTheDocument();
     expect(screen.getByText("atom_abcdef12")).toBeInTheDocument();
-    expect(screen.getByText("read on kind entity")).toBeInTheDocument();
+    expect(screen.getByText("read Human")).toBeInTheDocument();
   });
 
-  it("renders exact-object permission summaries with object kind when present", async () => {
+  it("renders scopes on one record and in one tenant", async () => {
     mocks.graphqlClient.mockImplementation(async ({ query }) => {
       if (query.includes("ProfileEntity")) return profileResponse;
       if (query.includes("ProfileAccessTokens")) return objectTokensResponse;
@@ -181,22 +170,22 @@ describe("ProfileForm access tokens", () => {
     renderProfileForm();
 
     expect(await screen.findByText("Object CLI")).toBeInTheDocument();
+    expect(screen.getByText("read Device record device-1")).toBeInTheDocument();
     expect(
-      screen.getByText("read on resource object resource-1"),
+      screen.getByText("update Device record device-2 in tenant tenant-1"),
     ).toBeInTheDocument();
-    expect(screen.getByText("manage on object legacy-1")).toBeInTheDocument();
   });
 
-  it("creates a token with permissions and without an entity id", async () => {
+  it("creates a token with scopes and without an entity id", async () => {
     const user = userEvent.setup();
     renderProfileForm();
 
     await screen.findByText("Access Tokens");
     await user.type(screen.getByLabelText("Name"), "CI runner");
     await user.type(screen.getByLabelText("Description"), "Build scripts");
-    await user.type(screen.getByLabelText("Actions"), "read");
-    await user.click(screen.getByLabelText("Object kind"));
-    await user.click(screen.getByRole("option", { name: "entity" }));
+    await user.type(screen.getByLabelText("Model"), "Device");
+    await user.click(screen.getByLabelText("Action"));
+    await user.click(screen.getByRole("option", { name: "update" }));
     await user.click(screen.getByRole("button", { name: "Create token" }));
 
     expect(
@@ -210,28 +199,26 @@ describe("ProfileForm access tokens", () => {
           return (
             input.name === "CI runner" &&
             request.variables.entityId === undefined &&
-            Array.isArray(input.permissions) &&
-            input.permissions[0].actions[0] === "read" &&
-            input.permissions[0].scopeMode === "object_kind" &&
-            input.permissions[0].objectKind === "entity"
+            Array.isArray(input.scopes) &&
+            input.scopes[0].model === "Device" &&
+            input.scopes[0].action === "update" &&
+            input.scopes[0].tenantId === undefined &&
+            input.scopes[0].recordId === undefined
           );
         }),
       ).toBe(true);
     });
   });
 
-  it("creates an exact-object token permission with object kind and object id", async () => {
+  it("creates a scope on one record in one tenant", async () => {
     const user = userEvent.setup();
     renderProfileForm();
 
     await screen.findByText("Access Tokens");
-    await user.type(screen.getByLabelText("Name"), "Resource token");
-    await user.type(screen.getByLabelText("Actions"), "read");
-    await user.click(screen.getByLabelText("Scope"));
-    await user.click(screen.getByRole("option", { name: "object" }));
-    await user.click(screen.getByLabelText("Object kind"));
-    await user.click(screen.getByRole("option", { name: "resource" }));
-    await user.type(screen.getByLabelText("Object ID"), "resource-1");
+    await user.type(screen.getByLabelText("Name"), "Device token");
+    await user.type(screen.getByLabelText("Model"), "Device");
+    await user.type(screen.getByLabelText("Tenant ID"), "tenant-1");
+    await user.type(screen.getByLabelText("Record ID"), "device-1");
     await user.click(screen.getByRole("button", { name: "Create token" }));
 
     expect(
@@ -241,34 +228,29 @@ describe("ProfileForm access tokens", () => {
       expect(
         mocks.graphqlClient.mock.calls.some(([request]) => {
           if (!request.query.includes("CreateAccessToken")) return false;
-          const input = request.variables.input;
+          const scope = request.variables.input.scopes[0];
           return (
-            input.name === "Resource token" &&
-            input.permissions[0].scopeMode === "object" &&
-            input.permissions[0].objectKind === "resource" &&
-            input.permissions[0].objectId === "resource-1" &&
-            input.permissions[0].objectType === undefined
+            scope.model === "Device" &&
+            scope.action === "read" &&
+            scope.tenantId === "tenant-1" &&
+            scope.recordId === "device-1"
           );
         }),
       ).toBe(true);
     });
   });
 
-  it("blocks exact-object token creation without object kind", async () => {
+  it("blocks creation when no scope names a model", async () => {
     const user = userEvent.setup();
     renderProfileForm();
 
     await screen.findByText("Access Tokens");
-    await user.type(screen.getByLabelText("Name"), "missing kind");
-    await user.type(screen.getByLabelText("Actions"), "read");
-    await user.click(screen.getByLabelText("Scope"));
-    await user.click(screen.getByRole("option", { name: "object" }));
-    await user.type(screen.getByLabelText("Object ID"), "resource-1");
+    await user.type(screen.getByLabelText("Name"), "no-scopes");
     await user.click(screen.getByRole("button", { name: "Create token" }));
 
     await waitFor(() => {
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Object kind is required for object scope",
+        "Add at least one scope with a model",
       );
     });
     expect(
@@ -278,111 +260,39 @@ describe("ProfileForm access tokens", () => {
     ).toBe(false);
   });
 
-  it("blocks exact-object token creation without object id", async () => {
-    const user = userEvent.setup();
-    renderProfileForm();
-
-    await screen.findByText("Access Tokens");
-    await user.type(screen.getByLabelText("Name"), "missing id");
-    await user.type(screen.getByLabelText("Actions"), "read");
-    await user.click(screen.getByLabelText("Scope"));
-    await user.click(screen.getByRole("option", { name: "object" }));
-    await user.click(screen.getByLabelText("Object kind"));
-    await user.click(screen.getByRole("option", { name: "resource" }));
-    await user.click(screen.getByRole("button", { name: "Create token" }));
-
-    await waitFor(() => {
-      expect(mocks.toastError).toHaveBeenCalledWith(
-        "Object ID is required for object scope",
-      );
-    });
-    expect(
-      mocks.graphqlClient.mock.calls.some(([request]) =>
-        request.query.includes("CreateAccessToken"),
-      ),
-    ).toBe(false);
-  });
-
-  it("blocks creation when no permission action is given", async () => {
-    const user = userEvent.setup();
-    renderProfileForm();
-
-    await screen.findByText("Access Tokens");
-    await user.type(screen.getByLabelText("Name"), "no-perms");
-    await user.click(screen.getByRole("button", { name: "Create token" }));
-
-    await waitFor(() => {
-      expect(
-        mocks.graphqlClient.mock.calls.some(([request]) =>
-          request.query.includes("CreateAccessToken"),
-        ),
-      ).toBe(false);
-    });
-  });
-
-  it("replaces an existing token's permissions in place", async () => {
+  it("replaces an existing token's scopes in place", async () => {
     const user = userEvent.setup();
     renderProfileForm();
 
     await user.click(
-      await screen.findByRole("button", { name: "Edit permissions" }),
+      await screen.findByRole("button", { name: "Edit scopes" }),
     );
 
-    // The create form also has an Actions field; the editor's is the last one.
-    const actionsFields = screen.getAllByLabelText("Actions");
-    const actions = actionsFields[actionsFields.length - 1];
-    if (!actions) {
-      throw new Error("expected an Actions field in the permission editor");
+    // The create form also has these fields; the editor's are the last ones.
+    const models = screen.getAllByLabelText("Model");
+    const model = models[models.length - 1];
+    const records = screen.getAllByLabelText("Record ID");
+    const record = records[records.length - 1];
+    if (!model || !record) {
+      throw new Error("expected the scope editor's fields");
     }
-    await user.clear(actions);
-    await user.type(actions, "manage");
-    await user.click(screen.getByRole("button", { name: "Save permissions" }));
+    await user.clear(model);
+    await user.type(model, "Device");
+    await user.type(record, "device-9");
+    await user.click(screen.getByRole("button", { name: "Save scopes" }));
 
     await waitFor(() => {
       expect(
         mocks.graphqlClient.mock.calls.some(([request]) => {
-          if (!request.query.includes("ReplaceAccessTokenPermissions")) {
+          if (!request.query.includes("ReplaceAccessTokenScopes")) {
             return false;
           }
+          const scope = request.variables.scopes[0];
           return (
             request.variables.credentialId === "tok-1" &&
-            request.variables.permissions[0].actions[0] === "manage"
-          );
-        }),
-      ).toBe(true);
-    });
-  });
-
-  it("replaces an exact-object token permission with object kind and object id", async () => {
-    const user = userEvent.setup();
-    renderProfileForm();
-
-    await user.click(
-      await screen.findByRole("button", { name: "Edit permissions" }),
-    );
-
-    const scopeFields = screen.getAllByLabelText("Scope");
-    const editorScope = scopeFields[scopeFields.length - 1];
-    if (!editorScope) {
-      throw new Error("expected a Scope field in the permission editor");
-    }
-    await user.click(editorScope);
-    await user.click(screen.getByRole("option", { name: "object" }));
-    await user.type(screen.getByLabelText("Object ID"), "entity-1");
-    await user.click(screen.getByRole("button", { name: "Save permissions" }));
-
-    await waitFor(() => {
-      expect(
-        mocks.graphqlClient.mock.calls.some(([request]) => {
-          if (!request.query.includes("ReplaceAccessTokenPermissions")) {
-            return false;
-          }
-          const permission = request.variables.permissions[0];
-          return (
-            request.variables.credentialId === "tok-1" &&
-            permission.scopeMode === "object" &&
-            permission.objectKind === "entity" &&
-            permission.objectId === "entity-1"
+            scope.model === "Device" &&
+            scope.action === "read" &&
+            scope.recordId === "device-9"
           );
         }),
       ).toBe(true);

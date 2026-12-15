@@ -1,0 +1,22 @@
+// Magistrala's dashboards: what the UI backend kept in its own database
+// (dashboards, and dashboard_actions for sharing with chosen users), here
+// the app's model, decided by the rules in magistrala-dashboards.cedar.
+
+// Who sees a dashboard besides its author and those it is granted to:
+// nobody else, or every member of the workspace. Magistrala's "public"
+// (no sign-in at all) has no equivalent: every request here has a caller.
+entity DashboardShare enum ["private", "workspace"];
+
+@indexes("workspace, author; workspace, share")
+entity Dashboard in [Workspace] {
+  workspace: Workspace,
+  author: Human,
+  @length("1,254") name: String,
+  @length("0,1024") description?: String,
+  @type("json") tags?: String,
+  @type("json") layout?: String,
+  @type("json") metadata?: String,
+  thumbnail?: String,
+  @default("private") share: DashboardShare,
+  @type("timestamp") createdAt: Long,
+};

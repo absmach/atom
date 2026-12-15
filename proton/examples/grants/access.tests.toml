@@ -1,0 +1,186 @@
+# Grants: rows admins add at runtime. Each fills a @grant template's
+# ?principal and ?resource: a caller, and a record or something it is in.
+
+
+now = 100
+[fixtures]
+Shop = [{ id = 1, name = "Acme" }, { id = 2, name = "Other" }]
+User = [{ id = 12, teams = [] }, { id = 7, teams = [] }, { id = 8, teams = [] }, { id = 9, teams = [] }, { id = 10, teams = [5] }, { id = 11, teams = [] }]
+Team = [{ id = 5, shop = 1, name = "Ops" }]
+Fleet = [{ id = 6, shop = 1, name = "Presses" }]
+Membership = [
+  { id = 1, shop = 1, principal = "user:7", roles = ["member"] },
+  { id = 2, shop = 1, principal = "user:8", roles = ["member"] },
+  { id = 3, shop = 1, principal = "user:9", roles = ["member"] },
+  { id = 4, shop = 1, principal = "user:10", roles = ["member"] },
+  { id = 5, shop = 1, principal = "user:11", roles = ["member"] },
+  { id = 6, shop = 1, principal = "user:12", roles = ["member"] },
+]
+# A custom role the shop's admins made: "technician" sees and changes machines.
+GrantRole = [{ id = 1, tenant = 1, name = "technician" }]
+GrantRoleTemplate = [{ id = 1, role = 1, grant = "viewer" }, { id = 2, role = 1, grant = "operator" }]
+Room = [{ id = 2, shop = 1, name = "Hall" }]
+Rack = [{ id = 3, shop = 1, room = 2, name = "A" }, { id = 4, shop = 1, room = 2, name = "B" }]
+Machine = [
+  { id = 30, shop = 1, rack = 3, fleets = [6], name = "a1" },
+  { id = 40, shop = 1, rack = 4, fleets = [], name = "b1" },
+  { id = 41, shop = 1, rack = 4, fleets = [], name = "b2" },
+  { id = 42, shop = 1, rack = 4, fleets = [], name = "secret" },
+]
+[[grant]]
+grant = "viewer"
+principal = "user:7"
+resource = "Rack:3"
+[[grant]]
+grant = "viewer"
+principal = "user:7"
+resource = "Machine:40"
+[[grant]]
+grant = "viewer"
+principal = "user:8"
+resource = "Shop:1"
+expires = 50
+
+# Team Ops sees rack B; user:11 sees the Presses fleet.
+[[grant]]
+grant = "viewer"
+principal = "Team:5"
+resource = "Rack:4"
+
+[[grant]]
+grant = "viewer"
+principal = "user:11"
+resource = "Fleet:6"
+
+[[grant]]
+role = 1
+principal = "user:9"
+resource = "Rack:4"
+
+# user:12 has night shift in the whole hall: two levels above the machines.
+[[grant]]
+grant = "night_shift"
+principal = "user:12"
+resource = "Room:2"
+
+[[case]]
+caller = "user:7"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = true
+why = "a grant on its rack"
+[[case]]
+caller = "user:7"
+tenant = 1
+model = "Machine"
+id = 40
+action = "read"
+expect = true
+why = "a grant on the machine itself"
+[[case]]
+caller = "user:7"
+tenant = 1
+model = "Machine"
+id = 41
+action = "read"
+expect = false
+why = "nothing grants it"
+[[case]]
+caller = "user:7"
+tenant = 1
+model = "Machine"
+id = 30
+action = "update"
+expect = false
+why = "the template gives read only"
+[[case]]
+caller = "user:8"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = false
+why = "the grant on the whole shop has expired"
+
+[[case]]
+caller = "user:9"
+tenant = 1
+model = "Machine"
+id = 41
+action = "update"
+expect = true
+why = "the technician role, granted on rack B, includes operator"
+
+[[case]]
+caller = "user:9"
+tenant = 1
+model = "Machine"
+id = 41
+action = "read"
+expect = true
+why = "and viewer"
+
+[[case]]
+caller = "user:9"
+tenant = 1
+model = "Machine"
+id = 30
+action = "update"
+expect = false
+why = "but only on rack B"
+
+[[case]]
+caller = "user:10"
+tenant = 1
+model = "Machine"
+id = 41
+action = "read"
+expect = true
+why = "user:10 is in team Ops, which sees rack B"
+
+[[case]]
+caller = "user:10"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = false
+why = "team Ops sees rack B only"
+
+[[case]]
+caller = "user:11"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = true
+why = "machine a1 is in the Presses fleet"
+
+[[case]]
+caller = "user:11"
+tenant = 1
+model = "Machine"
+id = 40
+action = "read"
+expect = false
+why = "machine b1 is in no fleet"
+
+[[case]]
+caller = "user:12"
+tenant = 1
+model = "Machine"
+id = 30
+action = "read"
+expect = true
+why = "night shift in the hall covers rack A's machines"
+
+[[case]]
+caller = "user:12"
+tenant = 1
+model = "Machine"
+id = 42
+action = "read"
+expect = false
+why = "the template leaves out secret machines"

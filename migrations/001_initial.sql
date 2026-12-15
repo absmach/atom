@@ -7,43 +7,16 @@
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
+-- Callers, tenants and memberships are tables of the app's Proton project
+-- (`principals`, `tenants`, `tenant_memberships`, one table per kind of
+-- caller), created by the app's data-model migrations before these, along
+-- with an `entities` view over the callers. This baseline holds what no
+-- policy reads: sign-in, keys, audit, PKI and the rest.
+
 -- =============================================================
 -- CORE CATALOG
 -- =============================================================
 
-CREATE TABLE tenants (
-    id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    name        TEXT        NOT NULL,
-    alias       TEXT,
-    status      TEXT        NOT NULL DEFAULT 'active'
-                            CHECK (status IN ('active', 'inactive', 'frozen', 'deleted')),
-    tags        TEXT[]      NOT NULL DEFAULT '{}',
-    attributes  JSONB       NOT NULL DEFAULT '{}',
-    created_by  UUID,
-    updated_by  UUID,
-    deleted_by  UUID,
-    deleted_at  TIMESTAMPTZ,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at  TIMESTAMPTZ,
-    CONSTRAINT chk_tenants_alias_slug
-        CHECK (alias IS NULL OR alias ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
-    CONSTRAINT chk_tenants_alias_not_uuid
-        CHECK (
-            alias IS NULL OR alias !~ (
-                '^([0-9a-f]{32}|'
-                '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'
-            )
-        )
-);
-
-CREATE UNIQUE INDEX idx_tenants_name ON tenants(name) WHERE deleted_at IS NULL;
-CREATE UNIQUE INDEX idx_tenants_alias
-    ON tenants (lower(alias))
-    WHERE alias IS NOT NULL AND deleted_at IS NULL;
-CREATE INDEX idx_tenants_status ON tenants(status);
-CREATE INDEX idx_tenants_deleted_at ON tenants(deleted_at) WHERE deleted_at IS NOT NULL;
-CREATE INDEX idx_tenants_attrs ON tenants USING GIN(attributes);
-CREATE INDEX idx_tenants_tags ON tenants USING GIN(tags);
 
 CREATE TABLE profiles (
     id           UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -88,63 +61,10 @@ CREATE TABLE profile_versions (
 
 CREATE INDEX idx_profile_versions_profile ON profile_versions(profile_id);
 
-CREATE TABLE entities (
-    id                 UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    kind               TEXT        NOT NULL CHECK (kind IN ('human', 'device', 'service', 'workload', 'application')),
-    name               TEXT        NOT NULL,
-    tenant_id          UUID        REFERENCES tenants(id) ON DELETE CASCADE,
-    status             TEXT        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'suspended')),
-    attributes         JSONB       NOT NULL DEFAULT '{}',
-    profile_id         UUID        REFERENCES profiles(id),
-    profile_version_id UUID        REFERENCES profile_versions(id),
-    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at         TIMESTAMPTZ,
-    deleted_at         TIMESTAMPTZ,
-    deleted_by         UUID        REFERENCES entities(id) ON DELETE SET NULL,
-    alias              TEXT,
-    CONSTRAINT chk_entities_alias_slug
-        CHECK (alias IS NULL OR alias ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
-    CONSTRAINT chk_entities_alias_not_uuid
-        CHECK (
-            alias IS NULL OR alias !~ (
-                '^([0-9a-f]{32}|'
-                '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'
-            )
-        )
-);
-
-CREATE INDEX idx_entities_kind ON entities(kind);
-CREATE INDEX idx_entities_tenant ON entities(tenant_id);
-CREATE INDEX idx_entities_name ON entities(name);
-CREATE INDEX idx_entities_attrs ON entities USING GIN(attributes);
-CREATE INDEX idx_entities_profile ON entities(profile_id);
-CREATE INDEX idx_entities_profile_version ON entities(profile_version_id);
-CREATE UNIQUE INDEX idx_entities_name_tenant
-    ON entities (
-        name,
-        COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid)
-    )
-    WHERE deleted_at IS NULL;
-CREATE UNIQUE INDEX idx_entities_alias
-    ON entities (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(alias))
-    WHERE alias IS NOT NULL AND deleted_at IS NULL;
-CREATE INDEX idx_entities_deleted_at ON entities(deleted_at) WHERE deleted_at IS NOT NULL;
-
-ALTER TABLE tenants
-    ADD CONSTRAINT tenants_created_by_fkey
-    FOREIGN KEY (created_by) REFERENCES entities(id) ON DELETE SET NULL;
-
-ALTER TABLE tenants
-    ADD CONSTRAINT tenants_updated_by_fkey
-    FOREIGN KEY (updated_by) REFERENCES entities(id) ON DELETE SET NULL;
-
-ALTER TABLE tenants
-    ADD CONSTRAINT tenants_deleted_by_fkey
-    FOREIGN KEY (deleted_by) REFERENCES entities(id) ON DELETE SET NULL;
 
 CREATE TABLE credentials (
     id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    entity_id   UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id   UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     kind        TEXT        NOT NULL CHECK (kind IN ('password', 'access_token', 'certificate', 'shared_key')),
     identifier  TEXT,
     secret_hash TEXT,
@@ -199,10 +119,10 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    SELECT e.kind
+    SELECT p.kind
       INTO entity_kind
-      FROM entities e
-     WHERE e.id = NEW.entity_id
+      FROM principals p
+     WHERE p.id = NEW.entity_id
      FOR UPDATE;
 
     IF entity_kind = 'human' THEN
@@ -218,28 +138,6 @@ CREATE TRIGGER trg_credentials_shared_key_non_human_only
     BEFORE INSERT OR UPDATE OF entity_id, kind ON credentials
     FOR EACH ROW EXECUTE FUNCTION enforce_shared_key_non_human_credential();
 
-CREATE OR REPLACE FUNCTION prevent_human_entity_with_shared_key() RETURNS trigger AS $$
-BEGIN
-    IF NEW.kind = 'human'
-       AND EXISTS (
-           SELECT 1
-             FROM credentials c
-            WHERE c.entity_id = NEW.id
-              AND c.kind = 'shared_key'
-       ) THEN
-        RAISE EXCEPTION 'entities with shared_key credentials cannot become human entities'
-            USING ERRCODE = '23514';
-    END IF;
-
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER trg_entities_shared_key_non_human_only
-    BEFORE UPDATE OF kind ON entities
-    FOR EACH ROW
-    WHEN (OLD.kind IS DISTINCT FROM NEW.kind)
-    EXECUTE FUNCTION prevent_human_entity_with_shared_key();
 
 CREATE TABLE certificate_crl_state (
     issuer_fingerprint_sha256 TEXT PRIMARY KEY,
@@ -253,7 +151,7 @@ CREATE TABLE certificate_crl_state (
 
 CREATE TABLE sessions (
     id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    entity_id   UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id   UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     expires_at  TIMESTAMPTZ NOT NULL,
     revoked_at  TIMESTAMPTZ,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -264,7 +162,7 @@ CREATE INDEX idx_sessions_active ON sessions(id) WHERE revoked_at IS NULL;
 
 CREATE TABLE entity_emails (
     id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    entity_id   UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id   UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     email       TEXT        NOT NULL,
     verified_at TIMESTAMPTZ,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -281,7 +179,7 @@ CREATE INDEX idx_entity_emails_verified ON entity_emails(verified_at);
 
 CREATE TABLE email_verification_tokens (
     id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    entity_id   UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id   UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     email_id    UUID        NOT NULL REFERENCES entity_emails(id) ON DELETE CASCADE,
     secret_hash TEXT        NOT NULL,
     expires_at  TIMESTAMPTZ NOT NULL,
@@ -296,7 +194,7 @@ CREATE INDEX idx_email_verification_tokens_active
 
 CREATE TABLE password_reset_tokens (
     id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    entity_id   UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id   UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     email_id    UUID        NOT NULL REFERENCES entity_emails(id) ON DELETE CASCADE,
     secret_hash TEXT        NOT NULL,
     expires_at  TIMESTAMPTZ NOT NULL,
@@ -309,7 +207,7 @@ CREATE INDEX idx_password_reset_tokens_entity
 
 CREATE TABLE oauth_identities (
     id             UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    entity_id      UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id      UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     provider       TEXT        NOT NULL,
     subject        TEXT        NOT NULL,
     email          TEXT        NOT NULL,
@@ -341,7 +239,7 @@ CREATE INDEX idx_oauth_login_states_active
 
 CREATE TABLE auth_exchange_codes (
     id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    entity_id   UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id   UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     secret_hash TEXT        NOT NULL,
     expires_at  TIMESTAMPTZ NOT NULL,
     consumed_at TIMESTAMPTZ,
@@ -391,7 +289,7 @@ CREATE TABLE principal_groups (
     status      TEXT        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'suspended')),
     attributes  JSONB       NOT NULL DEFAULT '{}',
     deleted_at  TIMESTAMPTZ,
-    deleted_by  UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    deleted_by  UUID        REFERENCES principals(id) ON DELETE SET NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ
 );
@@ -404,7 +302,7 @@ CREATE INDEX idx_principal_groups_deleted_at ON principal_groups(deleted_at) WHE
 
 CREATE TABLE principal_group_members (
     group_id    UUID        NOT NULL REFERENCES principal_groups(id) ON DELETE CASCADE,
-    entity_id   UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id   UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (group_id, entity_id)
 );
@@ -432,7 +330,7 @@ CREATE TABLE object_groups (
     status      TEXT        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'suspended')),
     attributes  JSONB       NOT NULL DEFAULT '{}',
     deleted_at  TIMESTAMPTZ,
-    deleted_by  UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    deleted_by  UUID        REFERENCES principals(id) ON DELETE SET NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -476,29 +374,16 @@ UNION ALL
 SELECT parent_id, child_id, tenant_id, created_at, updated_at
 FROM object_group_hierarchy;
 
-CREATE TABLE tenant_memberships (
-    tenant_id   UUID        NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    entity_id   UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
-    status      TEXT        NOT NULL DEFAULT 'active'
-                            CHECK (status IN ('active', 'invited', 'suspended', 'left')),
-    local_name  TEXT,
-    attributes  JSONB       NOT NULL DEFAULT '{}',
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (tenant_id, entity_id)
-);
-
-CREATE INDEX idx_tenant_memberships_entity ON tenant_memberships(entity_id);
-CREATE INDEX idx_tenant_memberships_status ON tenant_memberships(status);
 
 CREATE TABLE resources (
     id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     kind        TEXT        NOT NULL,
     name        TEXT,
     tenant_id   UUID        REFERENCES tenants(id) ON DELETE CASCADE,
-    owner_id    UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    owner_id    UUID        REFERENCES principals(id) ON DELETE SET NULL,
     attributes  JSONB       NOT NULL DEFAULT '{}',
     deleted_at  TIMESTAMPTZ,
-    deleted_by  UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    deleted_by  UUID        REFERENCES principals(id) ON DELETE SET NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ,
     alias       TEXT,
@@ -524,7 +409,7 @@ CREATE INDEX idx_resources_deleted_at ON resources(deleted_at) WHERE deleted_at 
 
 CREATE TABLE object_group_entities (
     group_id    UUID        NOT NULL REFERENCES object_groups(id) ON DELETE CASCADE,
-    entity_id   UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id   UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     tenant_id   UUID        NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -555,8 +440,8 @@ SELECT group_id, resource_id, tenant_id, created_at, updated_at
 FROM object_group_resources;
 
 CREATE TABLE ownerships (
-    owner_id    UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
-    owned_id    UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    owner_id    UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+    owned_id    UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     relation    TEXT        NOT NULL DEFAULT 'owner',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (owner_id, owned_id)
@@ -571,7 +456,7 @@ CREATE TABLE roles (
     tenant_id   UUID        REFERENCES tenants(id) ON DELETE CASCADE,
     description TEXT,
     deleted_at  TIMESTAMPTZ,
-    deleted_by  UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    deleted_by  UUID        REFERENCES principals(id) ON DELETE SET NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ
 );
@@ -910,18 +795,18 @@ AS $$
        OR (ra.subject_kind = 'group' AND sg.group_id IS NOT NULL)
     UNION ALL
     SELECT (
-               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.entity_id::text), 1, 8) || '-' ||
-               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.entity_id::text), 9, 4) || '-' ||
-               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.entity_id::text), 13, 4) || '-' ||
-               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.entity_id::text), 17, 4) || '-' ||
-               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.entity_id::text), 21, 12)
+               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.principal_id::text), 1, 8) || '-' ||
+               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.principal_id::text), 9, 4) || '-' ||
+               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.principal_id::text), 13, 4) || '-' ||
+               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.principal_id::text), 17, 4) || '-' ||
+               substr(md5('tenant_membership_assignment:' || tm.tenant_id::text || ':' || tm.principal_id::text), 21, 12)
            )::uuid AS assignment_id,
            (
-               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.entity_id::text), 1, 8) || '-' ||
-               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.entity_id::text), 9, 4) || '-' ||
-               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.entity_id::text), 13, 4) || '-' ||
-               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.entity_id::text), 17, 4) || '-' ||
-               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.entity_id::text), 21, 12)
+               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.principal_id::text), 1, 8) || '-' ||
+               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.principal_id::text), 9, 4) || '-' ||
+               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.principal_id::text), 13, 4) || '-' ||
+               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.principal_id::text), 17, 4) || '-' ||
+               substr(md5('tenant_membership_block:' || tm.tenant_id::text || ':' || tm.principal_id::text), 21, 12)
            )::uuid AS block_id,
            NULL::uuid AS role_id,
            NULL::text AS role_name,
@@ -933,10 +818,10 @@ AS $$
            'allow' AS effect,
            '{}'::jsonb AS conditions
     FROM tenant_memberships tm
-    JOIN entities e ON e.id = tm.entity_id
+    JOIN principal_info e ON e.id = tm.principal_id
     JOIN tenants t ON t.id = tm.tenant_id
     JOIN actions a ON a.name = 'read'
-    WHERE tm.entity_id = p_entity_id
+    WHERE tm.principal_id = p_entity_id
       AND tm.status = 'active'
       AND e.kind = 'human'
       AND e.status = 'active'
@@ -994,7 +879,7 @@ $$;
 
 CREATE TABLE audit_logs (
     id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    actor_entity_id UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    actor_entity_id UUID        REFERENCES principals(id) ON DELETE SET NULL,
     tenant_id       UUID        REFERENCES tenants(id) ON DELETE SET NULL,
     target_kind     TEXT,
     target_id       UUID,
@@ -1042,13 +927,13 @@ CREATE UNIQUE INDEX idx_aar_unique_rule
 CREATE TABLE tenant_invitations (
     id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       UUID        NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    invitee_user_id UUID        REFERENCES entities(id) ON DELETE CASCADE,
+    invitee_user_id UUID        REFERENCES principals(id) ON DELETE CASCADE,
     invitee_email   TEXT,
-    invited_by      UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    invited_by      UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     role_id         UUID        REFERENCES roles(id) ON DELETE SET NULL,
     secret_hash     TEXT,
     expires_at      TIMESTAMPTZ,
-    accepted_by     UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    accepted_by     UUID        REFERENCES principals(id) ON DELETE SET NULL,
     accepted_at     TIMESTAMPTZ,
     rejected_at     TIMESTAMPTZ,
     revoked_at      TIMESTAMPTZ,
@@ -1087,14 +972,14 @@ CREATE TABLE api_endpoints (
     graphql            TEXT        NOT NULL,
     auth_mode          TEXT        NOT NULL DEFAULT 'caller_context'
                                       CHECK (auth_mode IN ('caller_context', 'service_context')),
-    service_entity_id  UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    service_entity_id  UUID        REFERENCES principals(id) ON DELETE SET NULL,
     variables_mapping  JSONB       NOT NULL DEFAULT '{}',
     request_schema     JSONB       NOT NULL DEFAULT '{}',
     response_mapping   JSONB       NOT NULL DEFAULT '{}',
     status             TEXT        NOT NULL DEFAULT 'draft'
                                       CHECK (status IN ('draft', 'active', 'disabled')),
-    created_by         UUID        REFERENCES entities(id) ON DELETE SET NULL,
-    updated_by         UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    created_by         UUID        REFERENCES principals(id) ON DELETE SET NULL,
+    updated_by         UUID        REFERENCES principals(id) ON DELETE SET NULL,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at         TIMESTAMPTZ
 );
@@ -1117,7 +1002,7 @@ CREATE INDEX idx_api_endpoints_status ON api_endpoints(status);
 CREATE TABLE api_endpoint_executions (
     id                UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     endpoint_id       UUID        REFERENCES api_endpoints(id) ON DELETE SET NULL,
-    caller_entity_id  UUID        REFERENCES entities(id) ON DELETE SET NULL,
+    caller_entity_id  UUID        REFERENCES principals(id) ON DELETE SET NULL,
     status            TEXT        NOT NULL CHECK (status IN ('success', 'error', 'denied')),
     request_summary   JSONB       NOT NULL DEFAULT '{}',
     response_summary  JSONB       NOT NULL DEFAULT '{}',
@@ -1250,22 +1135,14 @@ FROM actions
 WHERE name = 'execute'
 ON CONFLICT DO NOTHING;
 
-INSERT INTO entities (id, kind, name, status, attributes)
+INSERT INTO principals (id, kind)
 VALUES
-    (
-        '00000000-0000-0000-0000-000000000001',
-        'human',
-        'admin',
-        'active',
-        '{"role": "admin", "system": true}'::jsonb
-    ),
-    (
-        '00000000-0000-0000-0000-000000000003',
-        'service',
-        'example-service',
-        'active',
-        '{"system": true, "purpose": "example-service-integration"}'::jsonb
-    );
+    ('00000000-0000-0000-0000-000000000001', 'human'),
+    ('00000000-0000-0000-0000-000000000003', 'service');
+
+INSERT INTO human (id, name) VALUES ('00000000-0000-0000-0000-000000000001', 'admin');
+INSERT INTO service_account (id, name)
+VALUES ('00000000-0000-0000-0000-000000000003', 'example-service');
 
 INSERT INTO roles (id, name, description)
 VALUES
@@ -1563,10 +1440,6 @@ ALTER TABLE action_assignment_rules
 -- — the API pretends they don't exist so operator-planted tokens can never
 -- leak through introspection.
 
-ALTER TABLE entities
-    ADD COLUMN IF NOT EXISTS managed_by TEXT
-        CHECK (managed_by IS NULL OR managed_by = 'config');
-
 ALTER TABLE credentials
     ADD COLUMN IF NOT EXISTS managed_by TEXT
         CHECK (managed_by IS NULL OR managed_by = 'config');
@@ -1602,10 +1475,6 @@ WHERE (object_kind, object_type) IN (
 -- Rows stamped 'config' are refused by update/delete/restore endpoints so the
 -- deployment's declared graph can only be reshaped by editing the YAML and
 -- restarting Atom.
-
-ALTER TABLE tenants
-    ADD COLUMN IF NOT EXISTS managed_by TEXT
-        CHECK (managed_by IS NULL OR managed_by = 'config');
 
 ALTER TABLE resources
     ADD COLUMN IF NOT EXISTS managed_by TEXT
@@ -1731,48 +1600,6 @@ $$;
 
 -- Squashed from 010_entity_external_id.sql; fresh-install baseline.
 
--- `external_id` — an identifier assigned outside Atom (serial number, MAC
--- address, employee number, SKU). Purely additive: one nullable column plus
--- a partial unique index; existing rows get NULL.
---
--- Not `alias`: `alias` is a human-friendly slug Atom owns and constrains;
--- `external_id` is a foreign key into someone else's namespace and stays
--- opaque. The constraints below are sanity limits, not format validation.
-
-ALTER TABLE entities ADD COLUMN external_id TEXT;
-
--- Case-sensitive: `ABC123` and `abc123` are different entities, unlike
--- `alias` (indexed on `lower(alias)`). Vendor schemes may distinguish case,
--- and folding is irreversible once two devices have merged under one value.
---
--- Whitespace is trimmed: `"ABC123 "` and `"ABC123"` are the same entity —
--- edge whitespace is a transport artifact, not data. Enforced both here and
--- in the application (`chk_entities_external_id_trimmed` below), so it holds
--- regardless of which client writes first. Interior whitespace is preserved.
---
--- Unique per tenant among live rows: NULLs and soft-deleted rows are excluded
--- (a retired serial is free for reuse; `restoreEntity` can then conflict if
--- it was reused during the retention window). `COALESCE(tenant_id, ...)`
--- mirrors `idx_entities_alias` so platform-level entities (`tenant_id IS
--- NULL`) get real uniqueness instead of every NULL comparing distinct. The
--- index leads with `external_id` rather than the tenant because lookups are
--- sometimes tenant-scoped and sometimes not (`entities(externalId:)` takes
--- an optional `tenantId`).
-CREATE UNIQUE INDEX idx_entities_external_id
-    ON entities (
-        external_id,
-        COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid)
-    )
-    WHERE external_id IS NOT NULL AND deleted_at IS NULL;
-
--- Sanity cap, not format validation — the value stays opaque (uppercase,
--- `/`, `.`, spaces, unicode all accepted). `length()` counts characters, to
--- match the application check.
-ALTER TABLE entities ADD CONSTRAINT chk_entities_external_id_length
-    CHECK (external_id IS NULL OR length(external_id) BETWEEN 1 AND 255);
-
-ALTER TABLE entities ADD CONSTRAINT chk_entities_external_id_trimmed
-    CHECK (external_id IS NULL OR external_id !~ '^\s|\s$');
 
 
 -- Squashed from 011_pki_authorities.sql; fresh-install baseline.
@@ -2067,27 +1894,6 @@ CREATE TRIGGER trg_credentials_certificate_issuer_scope
     BEFORE INSERT OR UPDATE OF entity_id, kind, issuer_id ON credentials
     FOR EACH ROW EXECUTE FUNCTION enforce_certificate_issuer_scope();
 
--- Moving an entity between tenant scopes would invalidate its issuer binding.
-CREATE OR REPLACE FUNCTION prevent_issuer_bound_entity_tenant_change() RETURNS trigger AS $$
-BEGIN
-    IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
-       AND EXISTS (
-           SELECT 1
-             FROM credentials
-            WHERE entity_id = OLD.id
-              AND kind = 'certificate'
-              AND issuer_id IS NOT NULL
-       ) THEN
-        RAISE EXCEPTION 'entity tenant cannot change while issuer-bound certificates exist'
-            USING ERRCODE = '23514';
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER trg_entities_prevent_issuer_bound_tenant_change
-    BEFORE UPDATE OF tenant_id ON entities
-    FOR EACH ROW EXECUTE FUNCTION prevent_issuer_bound_entity_tenant_change();
 
 -- CRL cache is regenerable, unlike certificate credentials.
 ALTER TABLE certificate_crl_state
@@ -2440,7 +2246,7 @@ ON CONFLICT (id) DO NOTHING;
 CREATE TABLE certificate_issuance_requests (
     id                          UUID        PRIMARY KEY,
     entity_id                   UUID        NOT NULL
-                                             REFERENCES entities(id) ON DELETE CASCADE,
+                                             REFERENCES principals(id) ON DELETE CASCADE,
     request_key_hash            TEXT        NOT NULL
                                              CHECK (request_key_hash ~ '^[0-9a-f]{64}$'),
     request_fingerprint_sha256  TEXT        NOT NULL
@@ -3227,7 +3033,7 @@ BEGIN
         FROM (
             SELECT 'tenants' AS source_table FROM tenants
             WHERE id = '00000000-0000-0000-0000-00000000000a'
-            UNION ALL SELECT 'entities' FROM entities
+            UNION ALL SELECT 'principals' FROM principals
             WHERE id = '00000000-0000-0000-0000-00000000000a'
             UNION ALL SELECT 'resources' FROM resources
             WHERE id = '00000000-0000-0000-0000-00000000000a'
@@ -3312,7 +3118,7 @@ DECLARE
 BEGIN
     WITH protected_rows(id, source_table, object_kind) AS (
         SELECT id, 'tenants', 'tenant' FROM tenants
-        UNION ALL SELECT id, 'entities', 'entity' FROM entities
+        UNION ALL SELECT id, 'principals', 'entity' FROM principals
         UNION ALL SELECT id, 'resources', 'resource' FROM resources
         UNION ALL SELECT id, 'principal_groups', 'group' FROM principal_groups
         UNION ALL SELECT id, 'object_groups', 'group' FROM object_groups
@@ -3348,7 +3154,7 @@ CREATE TABLE protected_object_ids (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT protected_object_ids_source_kind_check CHECK (
         (source_table = 'tenants'          AND object_kind = 'tenant')
-        OR (source_table = 'entities'          AND object_kind = 'entity')
+        OR (source_table = 'principals'          AND object_kind = 'entity')
         OR (source_table = 'resources'         AND object_kind = 'resource')
         OR (source_table = 'principal_groups'  AND object_kind = 'group')
         OR (source_table = 'object_groups'     AND object_kind = 'group')
@@ -3362,7 +3168,7 @@ CREATE TABLE protected_object_ids (
 
 INSERT INTO protected_object_ids (id, source_table, object_kind)
 SELECT id, 'tenants', 'tenant' FROM tenants
-UNION ALL SELECT id, 'entities', 'entity' FROM entities
+UNION ALL SELECT id, 'principals', 'entity' FROM principals
 UNION ALL SELECT id, 'resources', 'resource' FROM resources
 UNION ALL SELECT id, 'principal_groups', 'group' FROM principal_groups
 UNION ALL SELECT id, 'object_groups', 'group' FROM object_groups
@@ -3381,7 +3187,7 @@ DECLARE
 BEGIN
     kind := CASE TG_TABLE_NAME
         WHEN 'tenants' THEN 'tenant'
-        WHEN 'entities' THEN 'entity'
+        WHEN 'principals' THEN 'entity'
         WHEN 'resources' THEN 'resource'
         WHEN 'principal_groups' THEN 'group'
         WHEN 'object_groups' THEN 'group'
@@ -3439,7 +3245,7 @@ DECLARE
     source text;
 BEGIN
     FOREACH source IN ARRAY ARRAY[
-        'tenants', 'entities', 'resources', 'principal_groups', 'object_groups',
+        'tenants', 'principals', 'resources', 'principal_groups', 'object_groups',
         'roles', 'credentials', 'direct_policies', 'role_assignments', 'api_endpoints'
     ]
     LOOP
@@ -3510,39 +3316,3 @@ CREATE TABLE tenant_admin_default_actions (
     action_id UUID PRIMARY KEY REFERENCES actions(id) ON DELETE CASCADE
 );
 
--- Adopt only the exact RBAC shape created by bootstrap_tenant_admin for the
--- tenant creator. A user role that merely shares the name is not adopted.
-WITH generated AS (
-    SELECT r.id AS role_id, pb.id AS permission_block_id
-    FROM roles r
-    JOIN tenants t ON t.id = r.tenant_id
-    JOIN role_assignments ra
-      ON ra.role_id = r.id
-     AND ra.tenant_id = r.tenant_id
-     AND ra.subject_kind = 'entity'
-     AND ra.subject_id = t.created_by
-    JOIN role_permission_blocks rpb ON rpb.role_id = r.id
-    JOIN permission_blocks pb
-      ON pb.id = rpb.permission_block_id
-     AND pb.tenant_id = r.tenant_id
-    WHERE r.name = 'tenant-admin'
-      AND r.description = 'Default tenant administration role'
-      AND r.deleted_at IS NULL
-      AND r.managed_by IS NULL
-      AND pb.scope_mode = 'tenant'
-      AND pb.effect = 'allow'
-      AND pb.conditions = '{}'::jsonb
-      AND pb.managed_by IS NULL
-      AND (SELECT count(*) FROM role_permission_blocks links WHERE links.role_id = r.id) = 1
-)
-UPDATE roles r
-SET managed_by = 'system:tenant-admin'
-FROM generated g
-WHERE r.id = g.role_id;
-
-UPDATE permission_blocks pb
-SET managed_by = 'system:tenant-admin'
-FROM role_permission_blocks rpb
-JOIN roles r ON r.id = rpb.role_id
-WHERE pb.id = rpb.permission_block_id
-  AND r.managed_by = 'system:tenant-admin';

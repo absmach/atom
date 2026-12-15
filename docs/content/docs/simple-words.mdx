@@ -36,17 +36,13 @@ Can this certificate still identify this client?
 |---|---|---|
 | Tenant | Top boundary for a customer, domain, or workspace | Domain `factory-a` |
 | Entity | Anything that can log in or receive access | User `alice`, device `meter-001`, service `fluxmq-auth` |
-| Resource | Something protected by access rules | Channel `telemetry`, rule `temperature-alert` |
 | Credential | A way an entity proves who it is | Password, API key, certificate |
-| Action | One operation someone wants to do | `read`, `publish`, `subscribe`, `manage` |
-| Action Applicability | Whether an action makes sense for a kind of object | `publish` is valid for channels |
-| Permission Block | The actual access rule: where, what actions, allow or deny | Channels in Plant-A can be published to |
-| Assignment Guardrail | A safety rule for what access may be assigned | Devices may publish to channels but may not manage them |
-| Role | A friendly name for a set of permission blocks | `Plant-A Publisher` |
-| Role Assignment | Gives a role to an entity or group | Give `Plant-A Publisher` to `meter-001` |
-| Direct Policy | Gives one permission block directly without a role | Allow one service to publish to one channel |
-| Principal Group | A group of identities that should receive the same role | Field devices |
-| Object Group | A group of protected objects that access applies to | Plant-A clients and channels |
+| Membership | An entity's place in a tenant, with the roles it holds there | Alice is an `admin` of `factory-a` |
+| App | Your data models and the Cedar rules over them | A `Channel` model, and who may publish to it |
+| Rule | One Cedar statement of who may do what | Admins of a tenant read its devices |
+| Grant | Access to one record, given at runtime by someone allowed to share it | Give `meter-001` publish on channel `telemetry` |
+| Scope | What an access token may do: an action on one model | `read` on `Device`, in one tenant |
+| Principal Group | A group of identities | Field devices |
 | Audit Log | History of important security events | Login failed, credential created, access denied |
 
 ## Login Flow
@@ -82,15 +78,13 @@ For example:
 Can meter-001 publish to telemetry?
 ```
 
-Atom checks roles, direct policies, principal groups, object groups, deny rules, and optional conditions. Tokens do not carry permissions. The decision is checked live, so changes take effect immediately.
+The app's Cedar rules answer, from the caller's memberships and roles, its
+grants, and the record itself. Tokens do not carry permissions: a scoped token
+only narrows what its owner may do. The decision is checked live, so a change
+of role or grant takes effect on the next request.
 
-Action Applicability is only a validity check. It can say "`publish` is a valid
-action for channels," but it does not give anyone permission. A role assignment
-or direct policy must still point to a permission block that grants the action.
-
-Assignment Guardrails are another safety check. They do not answer whether a
-live request is allowed. They answer whether Atom should let an administrator
-create access state, such as giving a device a role that can `manage` channels.
+The rules are code, not data: they are checked by a solver before the app
+runs, and the same rules filter every list in SQL.
 
 ## Certificates In One Sentence
 
@@ -104,17 +98,17 @@ production root private key stays offline and never enters Atom.
 
 ## How Magistrala Uses Atom
 
-Magistrala uses Atom's generic objects:
+Magistrala, rebuilt as an app on Atom, maps its objects like this:
 
 | Magistrala | Atom |
 |---|---|
 | Domain | Tenant |
 | User | Entity with `kind = human` |
 | Client | Entity with `kind = device` or `service` |
-| Channel | Resource with `kind = channel` |
+| Channel | A `Channel` model of the app |
 | Client key | Password credential or API key credential |
 | Client certificate | Certificate credential |
-| Client-channel access | Role assignment or direct policy |
+| Client-channel access | A rule, or a grant on the channel |
 
 Runtime services such as FluxMQ ask Atom whether a client is authenticated and whether it can publish or subscribe. Atom returns the decision; Magistrala keeps handling messages, storage, and application behavior.
 

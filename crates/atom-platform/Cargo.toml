@@ -1,0 +1,37 @@
+[package]
+name = "atom-platform"
+description = "Atom runtime services: application state, audit, cache, events, keys, mail and rate limits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+atom-callout = { workspace = true }
+atom-core = { workspace = true }
+atom-storage = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true }
+deadpool-redis = { workspace = true }
+hyper-util = { workspace = true }
+ipnet = { workspace = true }
+jsonschema = { workspace = true }
+lapin = { workspace = true }
+lettre = { workspace = true }
+minijinja = { workspace = true }
+p256 = { workspace = true }
+rand = { workspace = true }
+redis = { workspace = true }
+reqwest = { workspace = true }
+rmp-serde = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true }

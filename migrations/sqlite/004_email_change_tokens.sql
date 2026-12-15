@@ -4,7 +4,7 @@
 -- baseline: UUIDs are BLOBs, timestamps are TEXT.
 CREATE TABLE email_change_tokens (
     id            BLOB PRIMARY KEY,
-    entity_id     BLOB NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id     BLOB NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     -- The requesting session, kept for audit/observability. Confirmation
     -- deliberately does not require this session to still be alive — see
     -- `identity::service::confirm_email_change`.

@@ -1,0 +1,41 @@
+[package]
+name = "atom-api"
+description = "Atom's APIs: HTTP routes, GraphQL, gRPC, MCP and health"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+atom-app = { workspace = true }
+anyhow = { workspace = true }
+async-graphql = { workspace = true }
+async-graphql-axum = { workspace = true }
+async-graphql-value = { workspace = true }
+async-trait = { workspace = true }
+atom-broker = { workspace = true }
+atom-callout = { workspace = true }
+atom-core = { workspace = true }
+atom-domain = { workspace = true }
+atom-files = { workspace = true }
+atom-pki = { workspace = true }
+atom-platform = { workspace = true }
+atom-proto = { workspace = true }
+axum = { workspace = true }
+chrono = { workspace = true }
+jsonschema = { workspace = true }
+rcgen = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true }
+tonic = { workspace = true }
+tonic-health = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[features]
+# Serves `/metrics`; see atom-core's `metrics` façade.
+metrics = ["atom-core/metrics"]

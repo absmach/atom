@@ -2,13 +2,8 @@
   "title": "Queries & Search",
   "pages": [
     "authz-explain",
-    "entity-access",
-    "resource-access",
     "audit",
     "bulk-check",
-    "role-holders",
-    "group-access",
-    "effective-actions",
     "admin-hygiene"
   ]
 }

@@ -1,0 +1,1002 @@
+use super::*;
+
+// Tenants keep no tags, free-form attributes or `..._by` columns any more
+// (the audit log says who did what); they read as empty here until the API
+// drops them.
+const TENANT_COLS: &str =
+    "id, name, alias, status, '{}'::text[] AS tags, '{}'::jsonb AS attributes, \
+     NULL::uuid AS created_by, NULL::uuid AS updated_by, deleted_at, NULL::uuid AS deleted_by, \
+     created_at, updated_at, managed_by";
+const INVITATION_COLS: &str =
+    "ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
+     ti.roles, ti.accepted_at, ti.rejected_at,
+     ti.revoked_at, ti.created_at, ti.updated_at";
+
+pub(super) async fn verify_invitation_email(
+    conn: &mut sqlx::PgConnection,
+    entity_id: Uuid,
+    email: &str,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE entity_emails
+           SET verified_at = COALESCE(verified_at, now()), updated_at = now()
+           WHERE entity_id = $1 AND lower(email) = lower($2)
+             AND deleted_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .bind(email)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn email_by_entity(
+    pool: &sqlx::PgPool,
+    entity_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT email FROM entity_emails WHERE entity_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(entity_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub(super) async fn entity_by_email(
+    pool: &sqlx::PgPool,
+    email: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT entity_id
+           FROM entity_emails
+           WHERE lower(email) = lower($1)
+             AND verified_at IS NOT NULL
+             AND deleted_at IS NULL"#,
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await
+}
+
+pub(super) async fn invitation_by_id(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    invitation_id: Uuid,
+) -> Result<Option<InvitationRecord>, sqlx::Error> {
+    sqlx::query_as::<_, InvitationRecord>(
+        r#"SELECT id, tenant_id, invitee_user_id, invitee_email,
+                  secret_hash, expires_at, accepted_at, rejected_at, revoked_at
+           FROM tenant_invitations
+           WHERE tenant_id = $1 AND id = $2
+           FOR UPDATE"#,
+    )
+    .bind(tenant_id)
+    .bind(invitation_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+pub(super) async fn invitation_for_invitee(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    invitee_user_id: Uuid,
+) -> Result<Option<InvitationRecord>, sqlx::Error> {
+    sqlx::query_as::<_, InvitationRecord>(
+        r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, ti.invitee_email,
+                  ti.secret_hash, ti.expires_at, ti.accepted_at,
+                  ti.rejected_at, ti.revoked_at
+           FROM tenant_invitations ti
+           WHERE ti.tenant_id = $1
+             AND (ti.invitee_user_id = $2
+                  OR EXISTS (
+                      SELECT 1 FROM entity_emails ee
+                      WHERE ee.entity_id = $2 AND lower(ee.email) = lower(ti.invitee_email)
+                        AND ee.verified_at IS NOT NULL AND ee.deleted_at IS NULL
+                  ))
+           ORDER BY ti.created_at DESC
+           LIMIT 1
+           FOR UPDATE"#,
+    )
+    .bind(tenant_id)
+    .bind(invitee_user_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+pub(super) async fn revoke_invitation_by_id(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    invitation_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE tenant_invitations
+           SET revoked_at = now(), updated_at = now()
+           WHERE tenant_id = $1 AND id = $2"#,
+    )
+    .bind(tenant_id)
+    .bind(invitation_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn revoke_invitation(
+    conn: &mut sqlx::PgConnection,
+    invitation_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE tenant_invitations
+           SET revoked_at = now(), updated_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(invitation_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn reject_invitation(
+    conn: &mut sqlx::PgConnection,
+    invitation_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE tenant_invitations
+           SET rejected_at = now(), updated_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(invitation_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn add_invited_member(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    invitee_user_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+           SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
+           ON CONFLICT (tenant_id, principal_id)
+           DO UPDATE SET status = 'active'"#,
+    )
+    .bind(tenant_id)
+    .bind(invitee_user_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn accept_invitation(
+    conn: &mut sqlx::PgConnection,
+    invitation_id: Uuid,
+    invitee_user_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
+        r#"UPDATE tenant_invitations
+           SET invitee_user_id = $2,
+               accepted_by = $2,
+               accepted_at = now(),
+               rejected_at = NULL,
+               revoked_at = NULL,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING roles"#,
+    )
+    .bind(invitation_id)
+    .bind(invitee_user_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map(|roles| roles.0)
+}
+
+pub(super) async fn accept_token(
+    conn: &mut sqlx::PgConnection,
+    invitation_id: Uuid,
+    actor_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
+        r#"UPDATE tenant_invitations
+           SET invitee_user_id = $2,
+               accepted_by = $2,
+               accepted_at = now(),
+               rejected_at = NULL,
+               revoked_at = NULL,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING roles"#,
+    )
+    .bind(invitation_id)
+    .bind(actor_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map(|roles| roles.0)
+}
+
+pub(super) async fn lock_invitation(
+    conn: &mut sqlx::PgConnection,
+    token_id: Uuid,
+) -> Result<InvitationRecord, sqlx::Error> {
+    sqlx::query_as::<_, InvitationRecord>(
+        r#"SELECT id, tenant_id, invitee_user_id, invitee_email,
+                  secret_hash, expires_at, accepted_at, rejected_at, revoked_at
+           FROM tenant_invitations
+           WHERE id = $1
+           FOR UPDATE"#,
+    )
+    .bind(token_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+pub(super) async fn add_member(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+           SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
+           ON CONFLICT (tenant_id, principal_id)
+           DO UPDATE SET status = 'active'
+           WHERE tenant_memberships.status IS DISTINCT FROM 'active'"#,
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn remove_member(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"DELETE FROM tenant_memberships
+           WHERE tenant_id = $1
+             AND principal_id = $2"#,
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn remove_member_groups(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"DELETE FROM principal_group_members gm
+           USING principal_groups g
+           WHERE gm.group_id = g.id
+             AND g.tenant_id = $1
+             AND gm.entity_id = $2"#,
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn member_groups(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT gm.group_id
+           FROM principal_group_members gm
+           JOIN principal_groups g ON g.id = gm.group_id
+           WHERE g.tenant_id = $1 AND gm.entity_id = $2
+           ORDER BY gm.group_id"#,
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+pub(super) async fn count_assignable_entities(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    q: Option<String>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        r#"SELECT COUNT(*)
+           FROM entities e
+           WHERE e.kind = 'human'
+             AND e.status = 'active'
+             AND e.deleted_at IS NULL
+             AND ($2::text IS NULL OR e.name ILIKE $2 OR e.attributes::text ILIKE $2)
+             AND NOT EXISTS (
+                 SELECT 1
+                 FROM tenant_memberships tm
+                 WHERE tm.tenant_id = $1
+                   AND tm.principal_id = e.id
+                   AND tm.status = 'active'
+             )"#,
+    )
+    .bind(tenant_id)
+    .bind(q)
+    .fetch_one(pool)
+    .await
+}
+
+pub(super) async fn assignable_entities(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    q: Option<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<Entity>, sqlx::Error> {
+    sqlx::query_as::<_, Entity>(
+        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
+                  e.created_at, e.updated_at, e.managed_by, e.revision
+           FROM entities e
+           WHERE e.kind = 'human'
+             AND e.status = 'active'
+             AND e.deleted_at IS NULL
+             AND ($2::text IS NULL OR e.name ILIKE $2 OR e.attributes::text ILIKE $2)
+             AND NOT EXISTS (
+                 SELECT 1
+                 FROM tenant_memberships tm
+                 WHERE tm.tenant_id = $1
+                   AND tm.principal_id = e.id
+                   AND tm.status = 'active'
+             )
+           ORDER BY e.created_at DESC
+           LIMIT $3 OFFSET $4"#,
+    )
+    .bind(tenant_id)
+    .bind(q)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+}
+
+pub(super) async fn count_members(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    q: Option<String>,
+    id: Option<String>,
+    status: Option<EntityStatus>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        r#"SELECT COUNT(*)
+           FROM tenant_memberships tm
+           JOIN entities e ON e.id = tm.principal_id
+           WHERE tm.tenant_id = $1
+             AND tm.status = 'active'
+             AND e.deleted_at IS NULL
+             AND e.kind = 'human'
+             AND ($2::text IS NULL OR e.name ILIKE $2 OR e.attributes::text ILIKE $2)
+             AND ($3::text IS NULL OR e.id::text ILIKE $3)
+             AND ($4::text IS NULL OR e.status::text = $4)"#,
+    )
+    .bind(tenant_id)
+    .bind(q)
+    .bind(id)
+    .bind(status)
+    .fetch_one(pool)
+    .await
+}
+
+pub(super) async fn members(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    q: Option<String>,
+    limit: i64,
+    offset: i64,
+    id: Option<String>,
+    status: Option<EntityStatus>,
+) -> Result<Vec<Entity>, sqlx::Error> {
+    sqlx::query_as::<_, Entity>(
+        r#"SELECT e.id, e.kind, e.name, e.alias, e.external_id, e.tenant_id, e.status, e.attributes, e.deleted_at, e.deleted_by,
+                  e.created_at, e.updated_at, e.managed_by, e.revision
+           FROM tenant_memberships tm
+           JOIN entities e ON e.id = tm.principal_id
+           WHERE tm.tenant_id = $1
+             AND tm.status = 'active'
+             AND e.deleted_at IS NULL
+             AND e.kind = 'human'
+             AND ($2::text IS NULL OR e.name ILIKE $2 OR e.attributes::text ILIKE $2)
+             AND ($5::text IS NULL OR e.id::text ILIKE $5)
+             AND ($6::text IS NULL OR e.status::text = $6)
+           ORDER BY e.created_at DESC
+           LIMIT $3 OFFSET $4"#,
+    )
+    .bind(tenant_id)
+    .bind(q)
+    .bind(limit)
+    .bind(offset)
+    .bind(id)
+    .bind(status)
+    .fetch_all(pool)
+    .await
+}
+
+pub(super) async fn count_user_invitations(
+    pool: &sqlx::PgPool,
+    invitee_user_id: Uuid,
+    state: Option<&str>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(r#"SELECT COUNT(*) FROM tenant_invitations ti
+           WHERE (
+               ti.invitee_user_id = $1
+               OR EXISTS (
+                   SELECT 1 FROM entity_emails ee
+                   WHERE ee.entity_id = $1 AND lower(ee.email) = lower(ti.invitee_email)
+                     AND ee.verified_at IS NOT NULL AND ee.deleted_at IS NULL
+               )
+           )
+             AND (
+               $2::text IS NULL
+               OR ($2 = 'pending' AND ti.accepted_at IS NULL AND ti.rejected_at IS NULL AND ti.revoked_at IS NULL
+                   AND (ti.expires_at IS NULL OR ti.expires_at >= now()))
+               OR ($2 = 'accepted' AND ti.accepted_at IS NOT NULL)
+               OR ($2 = 'rejected' AND ti.rejected_at IS NOT NULL)
+               OR ($2 = 'revoked' AND ti.revoked_at IS NOT NULL)
+             )"#).bind(invitee_user_id).bind(state).fetch_one(pool).await
+}
+
+pub(super) async fn user_invitations(
+    pool: &sqlx::PgPool,
+    invitee_user_id: Uuid,
+    limit: i64,
+    offset: i64,
+    state: Option<&str>,
+) -> Result<Vec<TenantInvitation>, sqlx::Error> {
+    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
+                  ti.roles, ti.accepted_at, ti.rejected_at,
+                  ti.revoked_at, ti.created_at, ti.updated_at
+           FROM tenant_invitations ti
+           LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
+           WHERE (
+               ti.invitee_user_id = $1
+               OR EXISTS (
+                   SELECT 1 FROM entity_emails ee
+                   WHERE ee.entity_id = $1 AND lower(ee.email) = lower(ti.invitee_email)
+                     AND ee.verified_at IS NOT NULL AND ee.deleted_at IS NULL
+               )
+           )
+             AND (
+               $4::text IS NULL
+               OR ($4 = 'pending' AND ti.accepted_at IS NULL AND ti.rejected_at IS NULL AND ti.revoked_at IS NULL
+                   AND (ti.expires_at IS NULL OR ti.expires_at >= now()))
+               OR ($4 = 'accepted' AND ti.accepted_at IS NOT NULL)
+               OR ($4 = 'rejected' AND ti.rejected_at IS NOT NULL)
+               OR ($4 = 'revoked' AND ti.revoked_at IS NOT NULL)
+             )
+           ORDER BY ti.created_at DESC
+           LIMIT $2 OFFSET $3"#).bind(invitee_user_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
+}
+
+pub(super) async fn count_tenant_invitations(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    state: Option<&str>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(r#"SELECT COUNT(*) FROM tenant_invitations ti
+           WHERE ti.tenant_id = $1
+             AND (
+               $2::text IS NULL
+               OR ($2 = 'pending' AND ti.accepted_at IS NULL AND ti.rejected_at IS NULL AND ti.revoked_at IS NULL
+                   AND (ti.expires_at IS NULL OR ti.expires_at >= now()))
+               OR ($2 = 'accepted' AND ti.accepted_at IS NOT NULL)
+               OR ($2 = 'rejected' AND ti.rejected_at IS NOT NULL)
+               OR ($2 = 'revoked' AND ti.revoked_at IS NOT NULL)
+             )"#).bind(tenant_id).bind(state).fetch_one(pool).await
+}
+
+pub(super) async fn tenant_invitations(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    limit: i64,
+    offset: i64,
+    state: Option<&str>,
+) -> Result<Vec<TenantInvitation>, sqlx::Error> {
+    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
+                  ti.roles, ti.accepted_at, ti.rejected_at,
+                  ti.revoked_at, ti.created_at, ti.updated_at
+           FROM tenant_invitations ti
+           LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
+           WHERE ti.tenant_id = $1
+             AND (
+               $4::text IS NULL
+               OR ($4 = 'pending' AND ti.accepted_at IS NULL AND ti.rejected_at IS NULL AND ti.revoked_at IS NULL
+                   AND (ti.expires_at IS NULL OR ti.expires_at >= now()))
+               OR ($4 = 'accepted' AND ti.accepted_at IS NOT NULL)
+               OR ($4 = 'rejected' AND ti.rejected_at IS NOT NULL)
+               OR ($4 = 'revoked' AND ti.revoked_at IS NOT NULL)
+             )
+           ORDER BY ti.created_at DESC
+           LIMIT $2 OFFSET $3"#).bind(tenant_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn upsert_invitation(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    invitee_user_id: Option<Uuid>,
+    email: Option<String>,
+    invited_by: Uuid,
+    roles: &[String],
+    token_hash: String,
+    expires_at: DateTime<Utc>,
+) -> Result<TenantInvitation, sqlx::Error> {
+    sqlx::query_as::<_, TenantInvitation>(&format!(
+        r#"WITH updated AS (
+               UPDATE tenant_invitations
+               SET invitee_user_id = COALESCE($2, invitee_user_id),
+                   invitee_email = COALESCE($3, invitee_email),
+                   invited_by = $4,
+                   roles = $5,
+                   secret_hash = $6,
+                   expires_at = $7,
+                   rejected_at = NULL,
+                   revoked_at = NULL,
+                   accepted_at = NULL,
+                   accepted_by = NULL,
+                   updated_at = now()
+               WHERE tenant_id = $1
+                 AND (($2::uuid IS NOT NULL AND invitee_user_id = $2)
+                      OR ($3::text IS NOT NULL AND lower(invitee_email) = lower($3)))
+               RETURNING *
+           ),
+           inserted AS (
+               INSERT INTO tenant_invitations
+                   (tenant_id, invitee_user_id, invitee_email, invited_by, roles,
+                    secret_hash, expires_at, rejected_at, revoked_at, updated_at)
+               SELECT $1, $2, $3, $4, $5, $6, $7, NULL, NULL, now()
+               WHERE NOT EXISTS (SELECT 1 FROM updated)
+               RETURNING *
+           )
+           SELECT {INVITATION_COLS}
+           FROM (
+               SELECT * FROM updated
+               UNION ALL
+               SELECT * FROM inserted
+           ) ti
+           LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
+           LIMIT 1"#
+    ))
+    .bind(tenant_id)
+    .bind(invitee_user_id)
+    .bind(email)
+    .bind(invited_by)
+    .bind(sqlx::types::Json(roles))
+    .bind(token_hash)
+    .bind(expires_at)
+    .fetch_one(pool)
+    .await
+}
+
+pub(super) async fn deactivate_sessions(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        "UPDATE sessions SET revoked_at = now()
+             WHERE revoked_at IS NULL
+               AND entity_id IN (SELECT id FROM entities WHERE tenant_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn change_status(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    status: &TenantStatus,
+    _actor_id: Option<Uuid>,
+) -> Result<Tenant, sqlx::Error> {
+    sqlx::query_as::<_, Tenant>(&format!(
+        r#"UPDATE tenants
+           SET status = $2, updated_at = now()
+           WHERE id = $1 AND deleted_at IS NULL
+           RETURNING {TENANT_COLS}"#,
+    ))
+    .bind(id)
+    .bind(status)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+pub(super) async fn purge_tenant(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<Option<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as::<_, (Uuid, String)>(
+        "DELETE FROM tenants
+         WHERE id = $1 AND deleted_at IS NOT NULL
+         RETURNING id, name",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+pub(super) async fn purge_authorities(
+    conn: &mut sqlx::PgConnection,
+    tenant_ids: &[Uuid],
+) -> Result<u64, sqlx::Error> {
+    sqlx::query("DELETE FROM pki_authorities WHERE tenant_id = ANY($1)")
+        .bind(tenant_ids)
+        .execute(&mut *conn)
+        .await
+        .map(|result| result.rows_affected())
+}
+
+pub(super) async fn purge_pki_profiles(
+    conn: &mut sqlx::PgConnection,
+    tenant_ids: &[Uuid],
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"DELETE FROM credentials
+           WHERE issuer_id IN (
+               SELECT id FROM pki_authorities WHERE tenant_id = ANY($1)
+           )"#,
+    )
+    .bind(tenant_ids)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn purge_rate_windows(
+    conn: &mut sqlx::PgConnection,
+    tenant_ids: &[Uuid],
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"DELETE FROM pki_enrollment_rate_windows
+           WHERE (scope_kind = 'tenant' AND scope_id = ANY($1))
+              OR (scope_kind = 'entity' AND scope_id IN (
+                    SELECT id FROM entities WHERE tenant_id = ANY($1)
+                 ))"#,
+    )
+    .bind(tenant_ids)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn reactivate_credentials(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE credentials c
+           SET status = 'active',
+               metadata = c.metadata - 'revoked_at' - 'revocation_reason'
+           FROM entities e
+           WHERE c.entity_id = e.id
+             AND e.tenant_id = $1
+             AND e.deleted_at IS NULL
+             AND c.status = 'revoked'
+             AND c.kind <> 'certificate'
+             AND c.metadata->>'revocation_reason' = 'tenant_deleted'"#,
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn credential_ids(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT c.id
+           FROM credentials c
+           JOIN entities e ON c.entity_id = e.id
+           WHERE e.tenant_id = $1
+             AND e.deleted_at IS NULL
+             AND c.status = 'revoked'
+             AND c.kind <> 'certificate'
+             AND c.metadata->>'revocation_reason' = 'tenant_deleted'"#,
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+pub(super) async fn restore(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    _restored_by: Option<Uuid>,
+) -> Result<Tenant, sqlx::Error> {
+    sqlx::query_as::<_, Tenant>(&format!(
+        r#"UPDATE tenants
+           SET status = 'active', deleted_at = NULL, updated_at = now()
+           WHERE id = $1 AND deleted_at IS NOT NULL
+           RETURNING {TENANT_COLS}"#,
+    ))
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+pub(super) async fn revoke_sessions(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        "UPDATE sessions SET revoked_at = now()
+         WHERE revoked_at IS NULL
+           AND entity_id IN (SELECT id FROM entities WHERE tenant_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn revoke_credentials(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    actor_id: Option<Uuid>,
+) -> Result<Vec<(Uuid, String, Option<Uuid>)>, sqlx::Error> {
+    sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
+        r#"UPDATE credentials c
+           SET status = 'revoked',
+               metadata = c.metadata || jsonb_build_object(
+                   'revoked_at', now(),
+                   'revocation_reason', 'tenant_deleted',
+                   'revoked_by_entity_id', $2::uuid
+               )
+           FROM entities e
+           WHERE c.entity_id = e.id
+             AND e.tenant_id = $1
+             AND c.status = 'active'
+           RETURNING c.id, c.kind, c.issuer_id"#,
+    )
+    .bind(id)
+    .bind(actor_id)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+pub(super) async fn soft_delete(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    _deleted_by: Option<Uuid>,
+) -> Result<Tenant, sqlx::Error> {
+    sqlx::query_as::<_, Tenant>(&format!(
+        r#"UPDATE tenants
+           SET status = 'deleted', deleted_at = now(), updated_at = now()
+           WHERE id = $1 AND deleted_at IS NULL
+           RETURNING {TENANT_COLS}"#,
+    ))
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+pub(super) async fn session_ids(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id FROM sessions
+           WHERE revoked_at IS NULL
+             AND entity_id IN (SELECT id FROM entities WHERE tenant_id = $1)"#,
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+pub(super) async fn lock_live(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM tenants WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn update_tenant(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    req_name: Option<String>,
+    alias_is_set: bool,
+    alias: Option<String>,
+    _req_tags: Option<Vec<String>>,
+    _req_attributes: Option<serde_json::Value>,
+    _updated_by: Option<Uuid>,
+) -> Result<Tenant, sqlx::Error> {
+    sqlx::query_as::<_, Tenant>(&format!(
+        r#"UPDATE tenants
+           SET name       = COALESCE($2, name),
+               alias      = CASE WHEN $3 THEN $4 ELSE alias END,
+               updated_at = now()
+           WHERE id = $1 AND deleted_at IS NULL
+           RETURNING {TENANT_COLS}"#,
+    ))
+    .bind(id)
+    .bind(req_name)
+    .bind(alias_is_set)
+    .bind(alias)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+pub(super) async fn get_tenant(pool: &sqlx::PgPool, id: Uuid) -> Result<Tenant, sqlx::Error> {
+    sqlx::query_as::<_, Tenant>(&format!(
+        "SELECT {TENANT_COLS} FROM tenants WHERE id = $1 AND deleted_at IS NULL"
+    ))
+    .bind(id)
+    .fetch_one(pool)
+    .await
+}
+
+pub(super) async fn add_creator_membership(
+    conn: &mut sqlx::PgConnection,
+    plan_tenant_id: Uuid,
+    plan_creator_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles, status)
+               SELECT $1, kind, $2, ARRAY['admin'], 'active' FROM principals WHERE id = $2
+               ON CONFLICT (tenant_id, principal_id) DO UPDATE SET roles = ARRAY['admin'], status = 'active'"#,
+    )
+    .bind(plan_tenant_id)
+    .bind(plan_creator_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn insert_tenant(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    req_name: String,
+    alias: Option<String>,
+    _req_tags: &[String],
+    _attrs: serde_json::Value,
+    _created_by: Option<Uuid>,
+) -> Result<Tenant, sqlx::Error> {
+    sqlx::query_as::<_, Tenant>(&format!(
+        r#"INSERT INTO tenants (id, name, alias)
+           VALUES ($1, $2, $3)
+           RETURNING {TENANT_COLS}"#,
+    ))
+    .bind(id)
+    .bind(req_name)
+    .bind(alias)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+pub(super) async fn lock_existing(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>("SELECT id FROM tenants WHERE id = $1 FOR UPDATE")
+        .bind(tenant_id)
+        .fetch_optional(&mut *conn)
+        .await
+}
+
+pub(super) async fn lock_active(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id
+           FROM tenants
+           WHERE id = $1 AND status = 'active' AND deleted_at IS NULL
+           FOR UPDATE"#,
+    )
+    .bind(tenant_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+pub(super) async fn list_tenants(
+    pool: &sqlx::PgPool,
+    params: ListTenants,
+    within: Option<&[Uuid]>,
+) -> Result<TenantList, AppError> {
+    let limit = params.limit.clamp(1, 100);
+    let offset = params.offset.max(0);
+    let id = params.id;
+    let id_contains = search_pattern(params.id_contains);
+    let name = search_pattern(params.name);
+    let alias = search_pattern(params.alias);
+    let tags = search_pattern(params.tags);
+    let status = params.status;
+    let deleted = params.deleted.as_str();
+    let q = search_pattern(params.q);
+    let order_by = tenant_order_by(params.order, params.dir);
+
+    let items = sqlx::query_as::<_, Tenant>(&format!(
+        r#"SELECT {TENANT_COLS} FROM tenants
+           WHERE ($2::text IS NULL OR name ILIKE $2)
+             AND ($3::text IS NULL OR alias ILIKE $3)
+             AND ($4::text IS NULL OR status = $4)
+             AND ($5::text IS NULL OR name ILIKE $5 OR alias ILIKE $5)
+             AND ($6::text IS NULL)
+             AND ($9::text = 'all'
+                  OR ($9::text = 'live' AND deleted_at IS NULL)
+                  OR ($9::text = 'deleted' AND deleted_at IS NOT NULL))
+             AND ($1::uuid IS NULL OR id = $1)
+             AND ($11::uuid[] IS NULL OR id = ANY($11))
+             AND ($10::text IS NULL OR id::text ILIKE $10)
+             ORDER BY {order_by}
+           LIMIT $7 OFFSET $8"#,
+    ))
+    .bind(id)
+    .bind(name.clone())
+    .bind(alias.clone())
+    .bind(status.clone())
+    .bind(q.clone())
+    .bind(tags.clone())
+    .bind(limit)
+    .bind(offset)
+    .bind(deleted)
+    .bind(id_contains.clone())
+    .bind(within)
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+
+    let total: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM tenants
+           WHERE ($2::text IS NULL OR name ILIKE $2)
+             AND ($3::text IS NULL OR alias ILIKE $3)
+             AND ($4::text IS NULL OR status = $4)
+             AND ($5::text IS NULL OR name ILIKE $5 OR alias ILIKE $5)
+             AND ($6::text IS NULL)
+             AND ($7::text = 'all'
+                  OR ($7::text = 'live' AND deleted_at IS NULL)
+                  OR ($7::text = 'deleted' AND deleted_at IS NOT NULL))
+             AND ($1::uuid IS NULL OR id = $1)
+             AND ($9::uuid[] IS NULL OR id = ANY($9))
+             AND ($8::text IS NULL OR id::text ILIKE $8)"#,
+    )
+    .bind(id)
+    .bind(name)
+    .bind(alias)
+    .bind(status)
+    .bind(q)
+    .bind(tags)
+    .bind(deleted)
+    .bind(id_contains)
+    .bind(within)
+    .fetch_one(pool)
+    .await
+    .map_err(db_err)?;
+
+    Ok(TenantList { items, total })
+}
+
+fn tenant_order_by(order: TenantOrderField, dir: SortDir) -> &'static str {
+    match (order, dir) {
+        (TenantOrderField::CreatedAt, SortDir::Asc) => "created_at ASC, id ASC",
+        (TenantOrderField::CreatedAt, SortDir::Desc) => "created_at DESC, id ASC",
+        (TenantOrderField::UpdatedAt, SortDir::Asc) => "updated_at ASC NULLS LAST, id ASC",
+        (TenantOrderField::UpdatedAt, SortDir::Desc) => "updated_at DESC NULLS LAST, id ASC",
+        (TenantOrderField::Name, SortDir::Asc) => "lower(name) ASC, id ASC",
+        (TenantOrderField::Name, SortDir::Desc) => "lower(name) DESC, id ASC",
+        (TenantOrderField::Alias, SortDir::Asc) => "lower(alias) ASC NULLS LAST, id ASC",
+        (TenantOrderField::Alias, SortDir::Desc) => "lower(alias) DESC NULLS LAST, id ASC",
+        (TenantOrderField::Status, SortDir::Asc) => "status ASC, id ASC",
+        (TenantOrderField::Status, SortDir::Desc) => "status DESC, id ASC",
+    }
+}

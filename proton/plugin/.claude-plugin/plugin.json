@@ -1,0 +1,7 @@
+{
+  "name": "proton",
+  "description": "Write Proton projects in Cedar (models, policies, properties, tests) and prove what the policies allow with Proton's MCP tools",
+  "author": { "name": "Abstract Machines" },
+  "repository": "https://github.com/absmach/proton",
+  "license": "Apache-2.0"
+}

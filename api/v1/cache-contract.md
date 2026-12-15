@@ -9,8 +9,6 @@ v1. It is a deployment contract, not a public request API.
   - `atom:v1:entity_status:<entity-uuid>`
   - `atom:v1:tenant_status:<tenant-uuid>`
   - `atom:v1:credential:<credential-uuid>`
-  - `atom:v1:cred_ceiling:<credential-uuid>`
-  - `atom:v1:grants:<subject-uuid>`
 - The persistent namespace incarnation key is
   `<ATOM_CACHE_NAMESPACE>:atom:v1:incarnation`. It contains one random opaque
   marker created for the lifetime of that Redis namespace. Every process
@@ -41,14 +39,9 @@ v1. It is a deployment contract, not a public request API.
   - tenant status: `[status]`
   - credential: `[entity_id, status, secret_hash, secret_lookup_hash,
     expires_at, scoped]`
-  - credential ceiling: `[entries]`, where every entry has the effective-grant
-    order below
-  - grants: an array of effective-grant entries
-  - effective grant: `[assignment_id, block_id, role_id, role_name, via,
-    tenant_boundary, scope_kind, scope_ref, capability_id, effect, conditions]`
 - UUIDs and UTC timestamps use their serde MessagePack representations;
   optionals use nil/value, byte vectors use the serde sequence representation,
-  JSON conditions retain JSON value semantics, and enum values use their
+  and enum values use their
   existing lowercase or snake_case serde strings.
 - Changing any key shape, field order/meaning, enum wire spelling, nested
   shape, or serialization format requires a new logical key version and a

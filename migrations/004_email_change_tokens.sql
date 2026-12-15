@@ -9,7 +9,7 @@
 -- account) and needs its own current-email binding those tables don't carry.
 CREATE TABLE email_change_tokens (
     id            UUID        PRIMARY KEY,
-    entity_id     UUID        NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    entity_id     UUID        NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     -- The requesting session, kept for audit/observability. Confirmation
     -- deliberately does not require this session to still be alive — see
     -- `identity::service::confirm_email_change`.

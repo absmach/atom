@@ -8,15 +8,12 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 import { toast } from "sonner";
 import {
-  DeleteActionButtons,
   EntityActionButtons,
-  ProfileActionButtons,
   TenantActionButtons,
 } from "@/components/crud/table/action-buttons";
 import { renderCell } from "@/components/crud/table/cell-rendering";
 import {
   ENTITY_STATUS_MUTATIONS,
-  PROFILE_STATUS_MUTATION,
   TENANT_STATUS_MUTATIONS,
 } from "@/components/crud/table/constants";
 import { CrudCreateSheet } from "@/components/crud/table/create-sheet";
@@ -61,20 +58,11 @@ export function CrudTable({
 }: CrudTableProps) {
   const resource = requireResource(resourceKey);
   const router = useRouter();
-  const queryClient = useQueryClient();
+  const _queryClient = useQueryClient();
   const [open, setOpen] = React.useState(false);
   const [inspected, setInspected] = React.useState<Row | null>(null);
   const [editingTenant, setEditingTenant] = React.useState<Row | null>(null);
   const [editingEntity, setEditingEntity] = React.useState<Row | null>(null);
-  const [editingProfile, setEditingProfile] = React.useState<Row | null>(null);
-  const [editingGroup, setEditingGroup] = React.useState<Row | null>(null);
-  const [editingResource, setEditingResource] = React.useState<Row | null>(
-    null,
-  );
-  const [editingRole, setEditingRole] = React.useState<Row | null>(null);
-  const [editingPolicy, setEditingPolicy] = React.useState<Row | null>(null);
-  const [editingActionApplicability, setEditingActionApplicability] =
-    React.useState<Row | null>(null);
 
   const nameMap = useNameMap(extractIds(resourceKey, rows));
 
@@ -211,30 +199,6 @@ export function CrudTable({
     onError: (error) => toast.error(error.message),
   });
 
-  const profileStatus = useMutation({
-    mutationFn: async ({
-      status,
-      row,
-    }: {
-      status: "active" | "disabled";
-      row: Row;
-    }) =>
-      graphqlClient({
-        query: PROFILE_STATUS_MUTATION,
-        variables: { id: row.id, input: { status } },
-      }),
-    onSuccess: (_data, variables) => {
-      toast.success(
-        `Profile ${variables.status === "active" ? "enabled" : "disabled"}`,
-      );
-      queryClient.invalidateQueries({
-        queryKey: ["profile-inspect", String(variables.row.id)],
-      });
-      router.refresh();
-    },
-    onError: (error) => toast.error(error.message),
-  });
-
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -302,13 +266,9 @@ export function CrudTable({
           onEntityStatusChange={(action) =>
             entityStatus.mutate({ action, row: row.original })
           }
-          onProfileStatusChange={(status) =>
-            profileStatus.mutate({ status, row: row.original })
-          }
           onTenantStatusChange={(action) =>
             tenantStatus.mutate({ action, row: row.original })
           }
-          profileStatusPending={profileStatus.isPending}
           missingDelete={Boolean(resource.missing.delete)}
           missingUpdate={Boolean(resource.missing.update)}
           resourceKey={resource.key}
@@ -322,23 +282,11 @@ export function CrudTable({
   const editingRows: EditingRows = {
     tenant: editingTenant,
     entity: editingEntity,
-    profile: editingProfile,
-    group: editingGroup,
-    resource: editingResource,
-    role: editingRole,
-    actionApplicability: editingActionApplicability,
-    policy: editingPolicy,
   };
 
   const editingSetters: EditingSetters = {
     setTenant: setEditingTenant,
     setEntity: setEditingEntity,
-    setProfile: setEditingProfile,
-    setGroup: setEditingGroup,
-    setResource: setEditingResource,
-    setRole: setEditingRole,
-    setActionApplicability: setEditingActionApplicability,
-    setPolicy: setEditingPolicy,
   };
 
   return (
@@ -429,11 +377,9 @@ function TableRowActions({
   onEdit,
   onEntityStatusChange,
   onInspect,
-  onProfileStatusChange,
   onTenantStatusChange,
   missingDelete,
   missingUpdate,
-  profileStatusPending,
   resourceKey,
   row,
   tenantStatusPending,
@@ -450,11 +396,9 @@ function TableRowActions({
   onEdit: EditingSetters;
   onEntityStatusChange: (action: keyof typeof ENTITY_STATUS_MUTATIONS) => void;
   onInspect: () => void;
-  onProfileStatusChange: (status: "active" | "disabled") => void;
   onTenantStatusChange: (action: keyof typeof TENANT_STATUS_MUTATIONS) => void;
   missingDelete: boolean;
   missingUpdate: boolean;
-  profileStatusPending: boolean;
   resourceKey: string;
   row: Row;
   tenantStatusPending: boolean;
@@ -539,90 +483,6 @@ function TableRowActions({
           onEdit={() => defer(() => onEdit.setEntity(row))}
           onStatusChange={onEntityStatusChange}
           row={row}
-        />
-      ) : resourceKey === "profiles" ? (
-        <ProfileActionButtons
-          isPending={profileStatusPending}
-          onEdit={() => defer(() => onEdit.setProfile(row))}
-          onStatusChange={onProfileStatusChange}
-          row={row}
-        />
-      ) : resourceKey === "groups" ? (
-        <DeleteActionButtons
-          isDestroyPending={destroyPending}
-          onEdit={() => defer(() => onEdit.setGroup(row))}
-          onDelete={() =>
-            onDelete(
-              `Delete group "${String(row.name ?? row.id)}"? ${SOFT_DELETE_RETENTION_NOTE}`,
-            )
-          }
-        />
-      ) : resourceKey === "resources" ? (
-        <DeleteActionButtons
-          isDestroyPending={destroyPending}
-          onEdit={() => defer(() => onEdit.setResource(row))}
-          onDelete={() =>
-            onDelete(
-              `Delete resource "${String(row.name ?? row.id)}"? ${SOFT_DELETE_RETENTION_NOTE}`,
-            )
-          }
-        />
-      ) : resourceKey === "roles" ? (
-        <DeleteActionButtons
-          isDestroyPending={destroyPending}
-          onEdit={() => defer(() => onEdit.setRole(row))}
-          onDelete={() =>
-            onDelete(
-              `Delete role "${String(row.name ?? row.id)}"? ${SOFT_DELETE_RETENTION_NOTE}`,
-            )
-          }
-        />
-      ) : resourceKey === "action-applicability" ? (
-        <>
-          {!missingUpdate && (
-            <Button
-              onClick={() => defer(() => onEdit.setActionApplicability(row))}
-              size="sm"
-              variant="outline"
-            >
-              Edit
-            </Button>
-          )}
-          <Button
-            disabled={missingDelete || destroyPending}
-            onClick={() =>
-              onDelete(
-                `Delete applicability row "${String(row.actionName ?? row.id)}" on "${String(row.objectKind)}:${String(row.objectType ?? "NULL")}"? This cannot be undone.`,
-              )
-            }
-            size="sm"
-            variant="outline"
-            className="border-red-500/50 text-red-600 hover:bg-red-500/10 hover:text-red-600 dark:border-red-500/40 dark:text-red-400"
-          >
-            Delete
-          </Button>
-        </>
-      ) : resourceKey === "action-assignment-rules" ? (
-        <Button
-          disabled={missingDelete || destroyPending}
-          onClick={() =>
-            onDelete(
-              `Delete assignment guardrail "${String(row.entityKind)} ${String(row.actionName)} ${String(row.objectKind)}:${String(row.objectType ?? "NULL")}"? This cannot be undone.`,
-            )
-          }
-          size="sm"
-          variant="outline"
-          className="border-red-500/50 text-red-600 hover:bg-red-500/10 hover:text-red-600 dark:border-red-500/40 dark:text-red-400"
-        >
-          Delete
-        </Button>
-      ) : resourceKey === "policies" ? (
-        <DeleteActionButtons
-          isDestroyPending={destroyPending}
-          onEdit={() => defer(() => onEdit.setPolicy(row))}
-          onDelete={() =>
-            onDelete("Delete this direct policy? This cannot be undone.")
-          }
         />
       ) : (
         <>

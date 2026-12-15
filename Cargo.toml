@@ -1,15 +1,30 @@
-[package]
-name = "atom"
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+# Proton is its own workspace (its CLI, prover and Studio need Z3 and GUI
+# libraries Atom does not); Atom builds only proton-core, by path.
+exclude = ["proton"]
+
+[workspace.package]
 version = "1.0.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Identity and Authorization service for IoT and cloud-native systems"
 
-[[bin]]
-name = "atom"
-path = "src/main.rs"
-
-[dependencies]
+# Every crate takes its dependencies from here, so versions and base
+# features are set once; a crate adds `optional` or extra features itself.
+[workspace.dependencies]
+atom-api = { path = "crates/atom-api" }
+atom-app = { path = "crates/atom-app" }
+atom-broker = { path = "crates/atom-broker" }
+atom-callout = { path = "crates/atom-callout" }
+atom-core = { path = "crates/atom-core" }
+atom-domain = { path = "crates/atom-domain" }
+atom-files = { path = "crates/atom-files" }
+atom-pki = { path = "crates/atom-pki" }
+atom-platform = { path = "crates/atom-platform" }
+atom-proto = { path = "crates/atom-proto" }
+atom-storage = { path = "crates/atom-storage" }
+proton-core = { path = "proton/crates/proton-core" }
 axum = { version = "0.7", features = ["json", "macros"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "server-auto", "service", "tokio"] }
@@ -68,8 +83,8 @@ x509-parser = "0.18.1"
 yasna = "0.6"
 zeroize = "1"
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
-metrics = { version = "0.24", optional = true }
-metrics-exporter-prometheus = { version = "0.16", optional = true, default-features = false }
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.16", default-features = false }
 lapin = { version = "4.10.0", default-features = false, features = [
     "default-runtime",
     "rustls--ring",
@@ -84,33 +99,13 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # the rest of the crate; provider backends are opt-in features below.
 bytes = "1"
 futures-util = "0.3"
-object_store = { version = "0.13", default-features = false, optional = true }
+object_store = { version = "0.13", default-features = false }
 redis = { version = "1", default-features = false, features = ["script"] }
 deadpool-redis = { version = "0.23", default-features = false, features = ["rt_tokio_1"] }
 rmp-serde = "1"
 
-[features]
-# Metrics are on by default. Disable at compile time for maximum-performance
-# builds (`--no-default-features`): the `crate::metrics` façade then compiles to
-# inlined no-ops and the metrics crates are not linked at all. At runtime, leave
-# the feature on but set ATOM_METRICS_ENABLED=false to skip recorder install and
-# the /metrics route (façade calls fall through to the global no-op recorder).
-default = ["metrics", "storage-s3"]
-metrics = ["dep:metrics", "dep:metrics-exporter-prometheus"]
-# File storage adapters. `storage-object-store` is the `object_store`-backed
-# adapter with the local filesystem and in-memory stores; each provider adds its
-# client. Domain code depends only on `storage::BlobStore`, never on these, so
-# a build without them still compiles and runs (storage then accepts only
-# `ATOM_STORAGE_BACKEND=memory`, or none).
-storage-object-store = ["dep:object_store", "object_store/fs"]
-storage-s3 = ["storage-object-store", "object_store/aws"]
-storage-gcs = ["storage-object-store", "object_store/gcp"]
-storage-azure = ["storage-object-store", "object_store/azure"]
-
-[build-dependencies]
+# Build and test only.
 tonic-build = "0.12"
-
-[dev-dependencies]
 insta = "1"
 
 [profile.dev]

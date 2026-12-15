@@ -1,0 +1,19 @@
+[package]
+name = "atom-app"
+description = "Apps on Atom: a Proton project's models, read through plans compiled per caller"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+atom-core = { workspace = true }
+proton-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+
+[dev-dependencies]
+tokio = { workspace = true }

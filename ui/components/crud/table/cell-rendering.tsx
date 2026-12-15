@@ -6,7 +6,6 @@ import { Action } from "@/lib/utils";
 
 const RESOLVABLE_FIELDS = new Set([
   "tenantId",
-  "profileId",
   "ownerId",
   "subjectId",
   "grantId",

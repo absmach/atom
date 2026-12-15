@@ -66,7 +66,7 @@ At any point in time:
 
 ## Key rotation
 
-Rotation requires a permission block that allows `manage` on signing keys or platform management scope.
+Rotation requires `rotate_keys` on the platform, which Atom's default rules give callers holding `atom-admin`.
 
 ```bash
 curl -X POST http://localhost:8080/auth/keys/rotate \

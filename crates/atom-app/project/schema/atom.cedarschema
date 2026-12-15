@@ -1,0 +1,64 @@
+// Atom's default app, for when Atom runs without one of its own
+// (ATOM_APP_DIR). Atom's callers, `Human` and `Device`, are built into the
+// Atom target; an app names its tenant, the roles a member can hold there,
+// and its own models.
+
+// The tenant is Atom's own `tenants` table. Its Role attributes are the roles
+// a member can hold; Atom keeps them on the membership
+// (`tenant_memberships.roles`) and Proton applies `@includes`.
+@tenant
+entity Tenant {
+  @unique name: String,
+  @includes("member, directory") admin: Role,
+  // Looks up the tenant's people; a member without it sees only itself.
+  directory: Role,
+  member: Role,
+};
+
+// Who manages a tenant's members and invitations, and who manages a caller's
+// credentials (passwords, access tokens, shared keys).
+action "manage_members" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Tenant],
+};
+action "manage_credentials" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Human, Device, ServiceAccount, Workload, Application, Agent],
+};
+
+// The platform Atom runs: one record, what is done above any tenant is done
+// to it. Atom keeps the one row (see atom-app's `PLATFORM`).
+entity Platform;
+
+// Above any tenant: start a tenant, run the platform (every tenant, deleted
+// ones too, signing keys, API endpoints, audit), read how it runs, rotate
+// its signing keys.
+action "create_tenant", "manage_platform", "read_platform", "rotate_keys" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Platform],
+};
+
+// Ask on behalf of another caller (Atom's check API), and provision a
+// tenant's certificate authority: across the platform, or in one tenant.
+action "check_access", "provision_pki" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Platform, Tenant],
+};
+
+// Execute the tenant's custom API endpoints.
+action "call_endpoints" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Tenant],
+};
+
+// Files: their bytes live in the deployment's store; Atom keeps each one's
+// record in its own `file_objects` table, in a tenant or outside any.
+// Uploading one is updating its tenant.
+@external
+@table("file_objects")
+entity File in [Tenant] {
+  tenant?: Tenant,
+  name?: String,
+  alias?: String,
+  public: Bool,
+};

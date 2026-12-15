@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "proton": {
+      "command": "${PROTON_BIN:-proton}",
+      "args": ["mcp", "."]
+    }
+  }
+}
