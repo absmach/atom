@@ -46,7 +46,7 @@ export function CrudEditSheets({
               {`Edit ${String(editing.tenant?.name ?? editing.tenant?.id ?? "tenant")}`}
             </SheetTitle>
             <SheetDescription>
-              Update tenant basics, tags, and attributes.
+              Update the tenant&apos;s name and alias.
             </SheetDescription>
           </SheetHeader>
           <div className="px-4 pb-4">
@@ -77,7 +77,7 @@ export function CrudEditSheets({
               {`Edit ${String(editing.entity?.name ?? editing.entity?.id ?? "entity")}`}
             </SheetTitle>
             <SheetDescription>
-              Update this entity&apos;s details and attributes.
+              Update this entity&apos;s details.
             </SheetDescription>
           </SheetHeader>
           <div className="px-4 pb-4">

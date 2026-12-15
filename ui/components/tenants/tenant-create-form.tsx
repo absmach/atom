@@ -2,24 +2,19 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { Tag } from "emblor";
-import { type SetStateAction, useEffect, useState } from "react";
 import { type UseFormReturn, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { RequiredFormLabel } from "@/components/forms/required-form-label";
-import { TagsFormInput } from "@/components/tags-form-input";
 import { Button } from "@/components/ui/button";
 import {
   Form,
   FormControl,
   FormField,
   FormItem,
-  FormLabel,
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { JsonEditor } from "@/components/ui/json-editor";
 import { graphqlClient } from "@/lib/graphql/client";
 
 const CREATE_TENANT_MUTATION = `
@@ -29,8 +24,6 @@ const CREATE_TENANT_MUTATION = `
       name
       alias
       status
-      tags
-      attributes
       createdAt
       updatedAt
     }
@@ -44,57 +37,27 @@ const UPDATE_TENANT_MUTATION = `
       name
       alias
       status
-      tags
-      attributes
       createdAt
       updatedAt
     }
   }
 `;
 
-const tenantFormSchema = z
-  .object({
-    name: z.string().trim().min(1, "Name is required."),
-    alias: z.string().trim(),
-    tags: z.array(z.string().trim().min(1)).superRefine((tags, ctx) => {
-      if (new Set(tags).size !== tags.length) {
-        ctx.addIssue({
-          code: "custom",
-          message: "Tags must be unique.",
-        });
-      }
-    }),
-    attributes: z.string().trim(),
-  })
-  .superRefine((values, ctx) => {
-    try {
-      parseAttributesJson(values.attributes);
-    } catch (error) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["attributes"],
-        message:
-          error instanceof Error
-            ? error.message
-            : "Attributes must be valid JSON.",
-      });
-    }
-  });
+const tenantFormSchema = z.object({
+  name: z.string().trim().min(1, "Name is required."),
+  alias: z.string().trim(),
+});
 
 type TenantFormValues = z.infer<typeof tenantFormSchema>;
 export type TenantFormInitialValues = {
   id: string;
   name?: string | null;
   alias?: string | null;
-  tags?: string[] | null;
-  attributes?: unknown;
 };
 
 const defaultValues: TenantFormValues = {
   name: "",
   alias: "",
-  tags: [],
-  attributes: "{}",
 };
 
 export function TenantCreateForm({
@@ -108,21 +71,10 @@ export function TenantCreateForm({
 }) {
   const mode = tenant ? "edit" : "create";
   const initialValues = tenantFormValuesFromTenant(tenant);
-  const [tagItems, setTagItems] = useState<Tag[]>(() =>
-    tagsFromStrings(initialValues.tags),
-  );
   const form = useForm<TenantFormValues>({
     resolver: zodResolver(tenantFormSchema),
     defaultValues: initialValues,
   });
-
-  useEffect(() => {
-    form.setValue(
-      "tags",
-      tagItems.map((tag) => tag.text),
-      { shouldValidate: true },
-    );
-  }, [form, tagItems]);
 
   const queryClient = useQueryClient();
 
@@ -134,15 +86,12 @@ export function TenantCreateForm({
           input: removeEmptyValues({
             name: values.name,
             alias: values.alias,
-            tags: values.tags,
-            attributes: parseAttributesJson(values.attributes),
           }),
         },
       }),
     onSuccess: () => {
       toast.success("Tenant created");
       form.reset(defaultValues);
-      setTagItems([]);
       queryClient.invalidateQueries({ queryKey: ["tenant-switcher"] });
       onCreated();
     },
@@ -158,8 +107,6 @@ export function TenantCreateForm({
           input: {
             name: values.name,
             alias: values.alias || null,
-            tags: values.tags,
-            attributes: parseAttributesJson(values.attributes),
           },
         },
       });
@@ -185,12 +132,6 @@ export function TenantCreateForm({
       <form className="grid gap-4" onSubmit={form.handleSubmit(submit)}>
         <TextField form={form} label="Name" name="name" required />
         <TextField form={form} label="Alias" name="alias" />
-        <TagsField
-          form={form}
-          setTagItems={setTenantTags}
-          tagItems={tagItems}
-        />
-        <AttributesField form={form} />
         <div className="flex justify-end gap-2">
           <Button onClick={onCancel} type="button" variant="outline">
             Cancel
@@ -205,10 +146,6 @@ export function TenantCreateForm({
       </form>
     </Form>
   );
-
-  function setTenantTags(action: SetStateAction<Tag[]>) {
-    setTagItems(action);
-  }
 }
 
 function tenantFormValuesFromTenant(
@@ -218,18 +155,7 @@ function tenantFormValuesFromTenant(
   return {
     name: tenant.name ?? "",
     alias: tenant.alias ?? "",
-    tags: tenant.tags ?? [],
-    attributes: stringifyAttributes(tenant.attributes),
   };
-}
-
-function tagsFromStrings(tags: string[]) {
-  return tags.map((tag) => ({ id: tag, text: tag }));
-}
-
-function stringifyAttributes(value: unknown) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return "{}";
-  return JSON.stringify(value, null, 2);
 }
 
 function TextField({
@@ -258,63 +184,6 @@ function TextField({
       )}
     />
   );
-}
-
-function TagsField({
-  form,
-  setTagItems,
-  tagItems,
-}: {
-  form: UseFormReturn<TenantFormValues>;
-  setTagItems: (action: SetStateAction<Tag[]>) => void;
-  tagItems: Tag[];
-}) {
-  return (
-    <FormField
-      control={form.control}
-      name="tags"
-      render={({ field }) => (
-        <TagsFormInput
-          field={field}
-          label="Tags"
-          newTags={tagItems}
-          placeholder="Type a tag and press Enter"
-          setTags={setTagItems}
-        />
-      )}
-    />
-  );
-}
-
-function AttributesField({ form }: { form: UseFormReturn<TenantFormValues> }) {
-  return (
-    <FormField
-      control={form.control}
-      name="attributes"
-      render={({ field }) => (
-        <FormItem className="min-w-0">
-          <FormLabel>Attributes JSON</FormLabel>
-          <FormControl>
-            <JsonEditor
-              className="[&_.cm-editor]:min-h-48"
-              onChange={field.onChange}
-              value={field.value}
-            />
-          </FormControl>
-          <FormMessage />
-        </FormItem>
-      )}
-    />
-  );
-}
-
-function parseAttributesJson(value: string) {
-  if (!value.trim()) return {};
-  const parsed = JSON.parse(value);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Attributes JSON must be a JSON object.");
-  }
-  return parsed as Record<string, unknown>;
 }
 
 function removeEmptyValues(values: Record<string, unknown>) {

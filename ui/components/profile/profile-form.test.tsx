@@ -40,11 +40,6 @@ const profileResponse = {
   entity: {
     id: "entity-1",
     name: "alice",
-    attributes: {
-      first_name: "Alice",
-      last_name: "Example",
-      email: "alice@example.test",
-    },
   },
 };
 
@@ -147,6 +142,23 @@ describe("ProfileForm access tokens", () => {
         return { replaceAccessTokenScopes: true };
       }
       return {};
+    });
+  });
+
+  it("saves the username alone: names and email are not kept", async () => {
+    const user = userEvent.setup();
+    renderProfileForm();
+
+    const username = await screen.findByLabelText("Username");
+    await user.clear(username);
+    await user.type(username, "alice2");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      const save = mocks.graphqlClient.mock.calls.find(([request]) =>
+        request.query.includes("UpdateProfileEntity"),
+      );
+      expect(save?.[0].variables.input).toEqual({ name: "alice2" });
     });
   });
 

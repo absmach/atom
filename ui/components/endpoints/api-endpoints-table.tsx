@@ -286,7 +286,7 @@ const ENDPOINT_PRESETS: EndpointPreset[] = [
     values: {
       key: "update_entity",
       name: "Update Entity",
-      description: "Updates an entity's name, alias, or attributes.",
+      description: "Updates an entity's name or alias.",
       method: "PATCH",
       path: "/api/custom/entities/update",
       operationKind: "mutation",
@@ -297,7 +297,6 @@ const ENDPOINT_PRESETS: EndpointPreset[] = [
           id: "$query.id",
           "input.name": "$body.name",
           "input.alias": "$body.alias",
-          "input.attributes": "$body.attributes",
         },
         null,
         2,
@@ -308,7 +307,6 @@ const ENDPOINT_PRESETS: EndpointPreset[] = [
           properties: {
             name: { type: "string" },
             alias: { type: ["string", "null"] },
-            attributes: { type: "object" },
           },
         },
         null,

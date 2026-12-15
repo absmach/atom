@@ -20,10 +20,6 @@ export function entityFormInitialValues(row: Row): EntityFormInitialValues {
       ? (rawKind as EntityFormInitialValues["kind"])
       : "human",
     tenantId: typeof row.tenantId === "string" ? row.tenantId : "",
-    attributes:
-      row.attributes && typeof row.attributes === "object"
-        ? (row.attributes as Record<string, unknown>)
-        : {},
   };
 }
 
@@ -32,10 +28,5 @@ export function tenantFormInitialValues(row: Row): TenantFormInitialValues {
     id: String(row.id),
     name: typeof row.name === "string" ? row.name : "",
     alias: typeof row.alias === "string" ? row.alias : "",
-    tags: Array.isArray(row.tags) ? row.tags.map((tag) => String(tag)) : [],
-    attributes:
-      row.attributes && typeof row.attributes === "object"
-        ? row.attributes
-        : {},
   };
 }

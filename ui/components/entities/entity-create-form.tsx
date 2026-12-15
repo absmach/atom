@@ -18,7 +18,6 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { JsonEditor } from "@/components/ui/json-editor";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -87,22 +86,8 @@ const entityFormSchema = z.object({
   externalId: z.string().trim(),
   kind: z.enum(ENTITY_KINDS),
   tenantId: z.string().trim(),
-  attributes: z.string().trim(),
-});
-
-const entityFormResolverSchema = entityFormSchema.superRefine((values, ctx) => {
-  try {
-    parseAttributesJson(values.attributes);
-  } catch (error) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["attributes"],
-      message:
-        error instanceof Error
-          ? error.message
-          : "Attributes must be valid JSON.",
-    });
-  }
+  // A person's login email; other callers have none.
+  email: z.union([z.literal(""), z.email("Invalid email address")]),
 });
 
 type EntityFormValues = z.infer<typeof entityFormSchema>;
@@ -114,7 +99,6 @@ export type EntityFormInitialValues = {
   externalId: string;
   kind: (typeof ENTITY_KINDS)[number];
   tenantId: string;
-  attributes: Record<string, unknown>;
 };
 
 const defaultValues: EntityFormValues = {
@@ -123,7 +107,7 @@ const defaultValues: EntityFormValues = {
   externalId: "",
   kind: "human",
   tenantId: "",
-  attributes: "{}",
+  email: "",
 };
 
 export function EntityCreateForm({
@@ -136,7 +120,7 @@ export function EntityCreateForm({
   onCreated: () => void;
 }) {
   const form = useForm<EntityFormValues>({
-    resolver: zodResolver(entityFormResolverSchema),
+    resolver: zodResolver(entityFormSchema),
     defaultValues: entity
       ? {
           name: entity.name,
@@ -144,15 +128,16 @@ export function EntityCreateForm({
           externalId: entity.externalId,
           kind: entity.kind,
           tenantId: entity.tenantId,
-          attributes: Object.keys(entity.attributes).length
-            ? JSON.stringify(entity.attributes, null, 2)
-            : "{}",
+          email: "",
         }
       : defaultValues,
   });
   const saveEntity = useMutation({
     mutationFn: async (values: EntityFormValues) => {
-      const attributes = parseAttributesJson(values.attributes);
+      const attributes =
+        values.kind === "human" && values.email
+          ? { email: values.email }
+          : undefined;
       if (entity) {
         await graphqlClient({
           query: UPDATE_ENTITY_MUTATION,
@@ -206,7 +191,13 @@ export function EntityCreateForm({
         <TextField form={form} label="External ID" name="externalId" />
         <KindSelectField form={form} />
         <TenantSelectField form={form} />
-        <JsonAttributesField form={form} />
+        {form.watch("kind") === "human" ? (
+          <TextField
+            form={form}
+            label={entity ? "New login email" : "Login email"}
+            name="email"
+          />
+        ) : null}
         <div className="flex justify-end gap-2">
           <Button onClick={onCancel} type="button" variant="outline">
             Cancel
@@ -228,7 +219,7 @@ function TextField({
 }: {
   form: UseFormReturn<EntityFormValues>;
   label: string;
-  name: "name" | "alias" | "externalId";
+  name: "name" | "alias" | "externalId" | "email";
   required?: boolean;
 }) {
   return (
@@ -343,41 +334,6 @@ function TenantSelectField({
       )}
     />
   );
-}
-
-function JsonAttributesField({
-  form,
-}: {
-  form: UseFormReturn<EntityFormValues>;
-}) {
-  return (
-    <FormField
-      control={form.control}
-      name="attributes"
-      render={({ field }) => (
-        <FormItem className="min-w-0">
-          <FormLabel>Attributes JSON</FormLabel>
-          <FormControl>
-            <JsonEditor
-              value={field.value}
-              onChange={field.onChange}
-              className="[&_.cm-editor]:min-h-48"
-            />
-          </FormControl>
-          <FormMessage />
-        </FormItem>
-      )}
-    />
-  );
-}
-
-function parseAttributesJson(value: string) {
-  if (!value.trim()) return {};
-  const parsed = JSON.parse(value);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Attributes JSON must be a JSON object.");
-  }
-  return parsed as Record<string, unknown>;
 }
 
 function removeEmptyValues(values: Record<string, unknown>) {
