@@ -35,8 +35,8 @@ pub struct NodeBox {
     pub y: f32,
     pub h: f32,
     pub tone: Tone,
-    /// Built-in or generated: drawn dimmer.
-    pub builtin: bool,
+    /// All but the project's own are drawn dimmer.
+    pub made: Made,
     pub principal: bool,
     pub rules: usize,
     pub origin: &'static str,
@@ -58,6 +58,24 @@ pub struct Edge {
     pub label: String,
     /// A tenant column the compiler added.
     pub implicit: bool,
+}
+
+/// Where a model comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    /// The project declares it, or adds to a built-in one.
+    Project,
+    /// It ships with Proton.
+    BuiltIn,
+    /// Proton derives it from the project: join tables, grants.
+    Generated,
+}
+
+/// Which models to show beside the project's own.
+#[derive(Clone, Copy, Debug)]
+pub struct Show {
+    pub built_in: bool,
+    pub generated: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -89,16 +107,24 @@ fn target(ty: &FieldType) -> Option<&str> {
     }
 }
 
-pub fn shown(m: &Model, builtins: bool) -> bool {
-    builtins || matches!(m.origin, Origin::Project | Origin::Extended)
+fn made(m: &Model) -> Made {
+    match m.origin {
+        Origin::Project | Origin::Extended => Made::Project,
+        Origin::Prelude => Made::BuiltIn,
+        Origin::Generated => Made::Generated,
+    }
 }
 
-pub fn layout(schema: &Schema, builtins: bool) -> Layout {
-    let models: Vec<&Model> = schema
-        .models
-        .values()
-        .filter(|m| shown(m, builtins))
-        .collect();
+pub fn shown(m: &Model, show: Show) -> bool {
+    match made(m) {
+        Made::Project => true,
+        Made::BuiltIn => show.built_in,
+        Made::Generated => show.generated,
+    }
+}
+
+pub fn layout(schema: &Schema, show: Show) -> Layout {
+    let models: Vec<&Model> = schema.models.values().filter(|m| shown(m, show)).collect();
     let index = |name: &str| models.iter().position(|m| m.name == name);
     let n = models.len();
 
@@ -163,7 +189,7 @@ fn node(m: &Model, x: f32, y: f32, h: f32) -> NodeBox {
             Scope::Tenant { .. } => Tone::Scoped,
             Scope::Global => Tone::Global,
         },
-        builtin: matches!(m.origin, Origin::Prelude | Origin::Generated),
+        made: made(m),
         principal: m.principal.is_some(),
         rules: m.access.actions.len() + m.access.fields.values().map(|f| f.len()).sum::<usize>(),
         origin: match m.origin {
@@ -315,12 +341,38 @@ mod tests {
         assert_ne!(r[0], r[1]);
     }
 
+    const ALL: Show = Show {
+        built_in: true,
+        generated: true,
+    };
+
+    #[test]
+    fn built_in_and_generated_models_hide_apart() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/grants");
+        let p = proton_core::project::load(&dir).unwrap();
+        let s = p.schema.expect("example compiles");
+        let has = |show: Show, made: Made| layout(&s, show).nodes.iter().any(|n| n.made == made);
+        for made in [Made::Project, Made::BuiltIn, Made::Generated] {
+            assert!(has(ALL, made), "{made:?}");
+        }
+        let no_generated = Show {
+            generated: false,
+            ..ALL
+        };
+        assert!(has(no_generated, Made::BuiltIn) && !has(no_generated, Made::Generated));
+        let no_built_in = Show {
+            built_in: false,
+            ..ALL
+        };
+        assert!(has(no_built_in, Made::Generated) && !has(no_built_in, Made::BuiltIn));
+    }
+
     #[test]
     fn every_model_is_placed_without_overlap() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
         let p = proton_core::project::load(&dir).unwrap();
         let s = p.schema.expect("example compiles");
-        let l = layout(&s, true);
+        let l = layout(&s, ALL);
         assert_eq!(l.nodes.len(), s.models.len());
         for (i, a) in l.nodes.iter().enumerate() {
             for b in &l.nodes[i + 1..] {

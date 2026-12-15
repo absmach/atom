@@ -1,7 +1,7 @@
 //! The model graph: every model as a box with its fields, an edge for each
 //! reference. Drag to pan, scroll to zoom, click a model for its card.
 
-use crate::layout::{self, Layout, Tone, HEADER, ROW, WIDTH};
+use crate::layout::{self, Layout, Made, Show, Tone, HEADER, ROW, WIDTH};
 use crate::model_edit::{ModelEditEvent, ModelEditor};
 use crate::workspace::Workspace;
 use gpui_kit::component::{
@@ -83,7 +83,7 @@ impl EventEmitter<GraphEvent> for GraphView {}
 pub struct GraphView {
     workspace: Entity<Workspace>,
     layout: Rc<Layout>,
-    builtins: bool,
+    show: Show,
     selected: Option<String>,
     focus: FocusHandle,
     summary: bool,
@@ -118,7 +118,10 @@ impl GraphView {
         let mut g = Self {
             workspace,
             layout: Rc::default(),
-            builtins: true,
+            show: Show {
+                built_in: true,
+                generated: true,
+            },
             selected: None,
             focus: cx.focus_handle(),
             summary: true,
@@ -158,7 +161,7 @@ impl GraphView {
     fn relayout(&mut self, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
         let mut next = match ws.project.as_ref().and_then(|p| p.schema.as_ref()) {
-            Some(s) => layout::layout(s, self.builtins),
+            Some(s) => layout::layout(s, self.show),
             // Keep the last graph while the sources do not compile.
             None => return,
         };
@@ -327,19 +330,37 @@ impl GraphView {
             .occlude()
             .child(
                 Button::new("builtins")
-                    .tooltip("Show or hide the built-in and generated models")
+                    .tooltip("Show or hide the models that ship with Proton")
                     .map(|b| {
-                        if self.builtins {
+                        if self.show.built_in {
                             b.primary()
                         } else {
                             b.ghost()
                         }
                     })
                     .small()
-                    .label("Built-in & generated")
-                    .selected(self.builtins)
+                    .label("Built-in")
+                    .selected(self.show.built_in)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.builtins = !this.builtins;
+                        this.show.built_in = !this.show.built_in;
+                        this.relayout(cx);
+                    })),
+            )
+            .child(
+                Button::new("generated")
+                    .tooltip("Show or hide the tables Proton derives: joins, grants, custom roles")
+                    .map(|b| {
+                        if self.show.generated {
+                            b.primary()
+                        } else {
+                            b.ghost()
+                        }
+                    })
+                    .small()
+                    .label("Generated")
+                    .selected(self.show.generated)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show.generated = !this.show.generated;
                         this.relayout(cx);
                     })),
             )
@@ -590,7 +611,7 @@ impl GraphView {
                 ))
             })
             .child(div().mt_2().text_xs().text_color(theme.muted_foreground).child(
-                "Click a model for its fields and access rules. Borders and headers say what a model is: cyan the tenant, yellow the models inside it, violet the built-in and generated ones (dashed); the selected one is outlined white. Dashed edges are tenant columns the compiler added.",
+                "Click a model for its fields and access rules. Borders and headers say what a model is: cyan the tenant, yellow the models inside it, violet the built-in ones, green and dashed those Proton generates from your schema; the selected one is outlined white. Dashed edges are tenant columns the compiler added.",
             ))
             .child(self.edit.clone());
         Some(card.into_any_element())
@@ -676,7 +697,8 @@ fn legend(cx: &App) -> impl IntoElement {
         .occlude()
         .child(swatch(theme.cyan, "tenant"))
         .child(swatch(theme.primary, "in a tenant"))
-        .child(swatch(theme.magenta, "built-in or generated"))
+        .child(swatch(theme.magenta, "built-in"))
+        .child(swatch(theme.green, "generated"))
         .child(div().child("┄ compiler-added"))
 }
 
@@ -691,6 +713,7 @@ struct Palette {
     accent: Hsla,
     root: Hsla,
     builtin: Hsla,
+    generated: Hsla,
     selected: Hsla,
     edge: Hsla,
     font: SharedString,
@@ -817,22 +840,20 @@ fn paint_graph(
         let bounds = Bounds::new(o, size(px(WIDTH * z), px(n.h * z)));
         let is_sel = selected == Some(n.name.as_str());
         // What the model is shows in its border and header: the tenant, a
-        // model inside it, a built-in one; a selected one is outlined white.
-        let tone = if n.builtin {
-            Some(p.builtin)
-        } else {
-            match n.tone {
-                Tone::Root => Some(p.root),
-                Tone::Scoped => Some(p.accent),
-                Tone::Global => None,
-            }
+        // model inside it, a built-in or a generated one; a selected one is outlined white.
+        let tone = match (n.made, n.tone) {
+            (Made::BuiltIn, _) => Some(p.builtin),
+            (Made::Generated, _) => Some(p.generated),
+            (Made::Project, Tone::Root) => Some(p.root),
+            (Made::Project, Tone::Scoped) => Some(p.accent),
+            (Made::Project, Tone::Global) => None,
         };
         let border = if is_sel {
             p.text
         } else {
             tone.map_or(p.border, |c| c.opacity(0.75))
         };
-        let dim = if n.builtin { 0.75 } else { 1. };
+        let dim = if n.made != Made::Project { 0.75 } else { 1. };
         let r = px(8. * z);
         window.paint_quad(quad(
             bounds,
@@ -840,7 +861,7 @@ fn paint_graph(
             p.panel,
             px(if is_sel { 2.5 } else { 1. }),
             border,
-            if n.builtin {
+            if n.made == Made::Generated {
                 BorderStyle::Dashed
             } else {
                 BorderStyle::Solid
@@ -941,6 +962,7 @@ impl Render for GraphView {
             accent: theme.primary,
             root: theme.cyan,
             builtin: theme.magenta,
+            generated: theme.green,
             selected: theme.primary,
             edge: theme.muted_foreground,
             font: theme.font_family.clone(),
