@@ -179,6 +179,25 @@ async fn the_directory_role_lists_the_people_of_a_tenant() {
     let (status, _) = send(&state, "/app/list", None, list(acme)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
+    // The app's models: for anyone signed in, and no one else.
+    let models = |token: Option<&str>| {
+        let mut request = Request::get("/app/models");
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        create_router(state.clone()).oneshot(request.body(Body::empty()).unwrap())
+    };
+    let response = models(Some(&token)).await.expect("request");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let body: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(body["tenant_model"], "Tenant");
+    assert!(names(&body).iter().any(|n| n == "Device"), "{body}");
+    let response = models(None).await.expect("request");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
     // Nothing in a tenant that is not active, whatever the app's rules: Ada's
     // own sign-in is fine, it is Acme that stops.
     let read_acme = json!({ "model": "Tenant", "id": acme, "tenant_id": acme, "action": "read" });

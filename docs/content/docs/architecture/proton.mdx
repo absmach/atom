@@ -421,7 +421,8 @@ onto the tables Proton generates, so a database made by `main` does not fit.
 
 ## Limits and trade-offs, today
 
-- **One API for the app's models.** `/app/list` (with an optional total),
+- **One API for the app's models.** `/app/models` (the models and their
+  fields), `/app/list` (with an optional total),
   `/app/check` and `/app/explain` (any action, including an app's own such as
   `publish`), `/app/create`, `/app/update`, `/app/delete` and `/app/members`
   (each one statement that writes only where the rules allow), `/app/grants`

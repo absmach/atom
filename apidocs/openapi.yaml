@@ -149,6 +149,52 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /app/models:
+    get:
+      tags: [Apps]
+      operationId: appModels
+      summary: The models of the Proton app and their fields
+      description: >
+        For a client that shows any app's records. The same for every caller:
+        it describes the app, not its records, which `/app/list` returns as
+        far as the caller may read them. Leaves out sets (`Set<Device>`),
+        memberships and the platform.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The app's models
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant_model: { type: string, nullable: true }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        built_in: { type: boolean, description: "One of Atom's own models, with no field of the app's on it" }
+                        principal: { type: boolean, description: "Its records are callers" }
+                        in_tenant: { type: boolean }
+                        fields:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              name: { type: string }
+                              type: { type: string, description: "A scalar such as `text` or `timestamp`, or `enum`, `ref`, `principal`, `roles`" }
+                              optional: { type: boolean }
+                              target: { type: string, description: "The model a `ref` names" }
+                              values: { type: array, items: { type: string } }
+                              tenant: { type: boolean, description: "Holds the record's tenant" }
+        "401":
+          description: No caller
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
   /app/list:
     post:
       tags: [Apps]

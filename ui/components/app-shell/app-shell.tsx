@@ -4,6 +4,7 @@ import {
   Activity,
   Building2,
   Code2,
+  Database,
   FileKey,
   Fingerprint,
   Home,
@@ -59,6 +60,7 @@ const navSections: NavSection[] = [
     items: [
       { title: "Dashboard", href: "/dashboard", icon: Home },
       { title: "Tenants", href: "/tenants", icon: Building2 },
+      { title: "App data", href: "/data", icon: Database },
     ],
   },
   {

@@ -9,6 +9,7 @@
 
 mod broker;
 mod grants;
+mod models;
 mod postgres;
 mod readable;
 mod scopes;
@@ -18,6 +19,7 @@ mod writes;
 pub use writes::{values as write_values, REFUSED};
 
 pub use grants::{GrantError, NewGrant, RecordRef};
+pub use models::{FieldInfo, ModelInfo};
 pub use readable::{Param, Readable};
 pub use scopes::Who;
 

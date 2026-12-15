@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Check, ChevronsUpDown, Globe2 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import * as React from "react";
 import { useTenant } from "@/components/app-shell/tenant-provider";
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +45,7 @@ export function TenantSwitcher() {
   const { isMobile } = useSidebar();
   const { selection, setTenant } = useTenant();
   const router = useRouter();
+  const pathname = usePathname();
 
   const { data } = useQuery({
     queryKey: ["tenant-switcher"],
@@ -106,7 +107,8 @@ export function TenantSwitcher() {
                 key={option.id}
                 onClick={() => {
                   setTenant(option);
-                  router.push("/dashboard");
+                  // App data asks for a tenant: stay there once it has one.
+                  if (pathname !== "/data") router.push("/dashboard");
                 }}
               >
                 <span className="flex-1">{option.name}</span>

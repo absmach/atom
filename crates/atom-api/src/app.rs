@@ -114,6 +114,17 @@ fn grant_error(e: GrantError) -> AppError {
     }
 }
 
+/// `GET /app/models`: the app's models and their fields, for a client that
+/// shows any app. It is the app's shape, the same for every caller, and says
+/// nothing of any record.
+pub async fn models(_auth: AuthContext) -> Result<Json<Value>, AppError> {
+    let app = app()?;
+    Ok(Json(json!({
+        "tenant_model": app.tenant_model(),
+        "items": app.models(),
+    })))
+}
+
 pub async fn list(
     State(state): State<AppState>,
     auth: AuthContext,
