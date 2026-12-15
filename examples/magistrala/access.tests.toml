@@ -35,11 +35,15 @@ Channel = [
   { id = 203, workspace = 2, name = "other", publishers = [103], subscribers = [] },
   { id = 204, workspace = 1, group = 16, name = "slot sensor", publishers = [], subscribers = [] },
 ]
-ServiceAccount = [{ id = 9, name = "rules-engine", tenant = 1 }]
+ServiceAccount = [
+  { id = 9, name = "rules-engine", tenant = 1 },
+  { id = 10, name = "reporting", tenant = 1 },
+]
 Rule = [
   { id = 300, workspace = 1, group = 11, owner = 2, name = "press overheat", inputChannel = 200, logicValue = "return msg.temp > 90", createdAt = 1699000000 },
   { id = 301, workspace = 1, owner = 3, name = "mia's printer watch", inputChannel = 202, logicValue = "return msg.paper < 5", createdAt = 1699000000 },
   { id = 302, workspace = 2, owner = 4, name = "elsewhere", logicValue = "return false", createdAt = 1699000000 },
+  { id = 303, workspace = 1, owner = 2, name = "slot watch", inputChannel = 204, logicValue = "return false", createdAt = 1699000000 },
 ]
 Alarm = [
   { id = 400, workspace = 1, rule = 300, channel = 200, device = 100, measurement = "temp", value = "97", cause = "above 90", severity = 80, createdAt = 1699500000 },
@@ -62,7 +66,8 @@ Membership = [
   { id = 6, workspace = 1, principal = "device:101", roles = [] },
   { id = 7, workspace = 1, principal = "device:102", roles = [] },
   { id = 8, workspace = 2, principal = "device:103", roles = [] },
-  { id = 9, workspace = 1, principal = "service:9", roles = ["member"] },
+  { id = 9, workspace = 1, principal = "service:9", roles = ["engine"] },
+  { id = 10, workspace = 1, principal = "service:10", roles = ["member"] },
 ]
 
 # Mia sees the plant's channels (line-a's too: it is inside the plant), and
@@ -82,6 +87,12 @@ resource = "Device:102"
 grant = "alarm_reader"
 principal = "human:3"
 resource = "Rule:300"
+
+# And edit the slot rule, whose input he chose.
+[[grant]]
+grant = "rule_editor"
+principal = "human:3"
+resource = "Rule:303"
 
 # Otto lets Mia edit his line-a dashboard.
 [[grant]]
@@ -281,6 +292,102 @@ id = 402
 action = "create"
 expect = true
 why = "the rules engine raises alarms in its workspace"
+
+[[case]]
+caller = "service:10"
+tenant = 1
+model = "Alarm"
+id = 402
+action = "create"
+expect = false
+why = "another service of the workspace raises none"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Rule"
+id = 301
+action = "update"
+field = "logicValue"
+expect = true
+why = "Mia changes what her rule does"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Rule"
+id = 301
+action = "update"
+field = "inputChannel"
+expect = false
+why = "but not the channel it reads: she may not read every channel"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Rule"
+id = 301
+action = "update"
+field = "outputs"
+expect = false
+why = "nor where its results go"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Rule"
+id = 303
+action = "update"
+field = "logicValue"
+expect = true
+why = "an editor changes the logic too"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Rule"
+id = 303
+action = "update"
+field = "inputChannel"
+expect = false
+why = "but not the input"
+
+[[case]]
+caller = "human:2"
+tenant = 1
+model = "Rule"
+id = 301
+action = "update"
+field = "inputChannel"
+expect = true
+why = "operators read every channel, so they choose"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Workspace"
+id = 1
+action = "read"
+expect = true
+why = "members see their workspace"
+
+[[case]]
+caller = "device:100"
+tenant = 1
+model = "Workspace"
+id = 1
+action = "read"
+expect = true
+why = "whatever roles they hold"
+
+[[case]]
+caller = "human:4"
+tenant = 1
+model = "Workspace"
+id = 1
+action = "read"
+expect = false
+why = "an outsider does not"
 
 [[case]]
 caller = "human:2"

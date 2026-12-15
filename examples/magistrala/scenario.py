@@ -48,7 +48,7 @@ def person(name):
 
 s, b = call("POST", "/auth/login", body={"identifier": "admin", "secret": ADMIN_SECRET})
 root = b["token"]
-expect("the app's migrations are applied", sql("SELECT string_agg(name, ',' ORDER BY name) FROM app_migrations"), "0001_init.sql,0002_magistrala.sql,0003_rules_and_alarms.sql,0004_dashboards.sql")
+expect("the app's migrations are applied", sql("SELECT string_agg(name, ',' ORDER BY name) FROM app_migrations"), "0001_init.sql,0002_magistrala.sql,0003_rules_and_alarms.sql,0004_dashboards.sql,0005_agents.sql,0006_platform.sql,0007_engine_role.sql")
 
 # A workspace, its people and their roles.
 T = gql(root, 'mutation { createTenant(input: {name: "Acme", alias: "acme"}) { id } }')["createTenant"]["id"]
@@ -60,15 +60,16 @@ for who, role in [(ada, "admin"), (otto, "operator"), (mia, "member")]:
 
 # Devices and the rules engine are Atom callers: made through Atom's own API,
 # members of the workspace, each with a token.
-def caller(kind, name):
+def caller(kind, name, role="member"):
     i = gql(root, f'mutation {{ createEntity(input: {{kind: {kind}, name: "{name}", tenantId: "{T}"}}) {{ id }} }}')["createEntity"]["id"]
-    sql(f"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ('{T}', '{ 'service' if kind == 'service' else kind }', '{i}', ARRAY['member'])")
+    sql(f"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ('{T}', '{ 'service' if kind == 'service' else kind }', '{i}', ARRAY['{role}'])")
     tok = gql(root, f'mutation {{ createAccessToken(input: {{name: "{name}", subjectId: "{i}", scoped: false}}) {{ token }} }}')["createAccessToken"]["token"]
     return i, tok
 d1, d1_t = caller("device", "press-1")
 d2, d2_t = caller("device", "press-2")
 d3, _ = caller("device", "printer")
-svc, svc_t = caller("service", "rules-engine")
+svc, svc_t = caller("service", "rules-engine", "engine")
+_, other_t = caller("service", "reporting")
 expect("devices land in Proton's device table", sql(f"SELECT count(*) FROM device WHERE tenant_id = '{T}'"), "3")
 
 def create(token, model, values, want=201):
@@ -132,6 +133,7 @@ rule = create(otto_t, "Rule", {"name": "overheat", "owner": otto, "inputChannel"
 now = int(time.time())
 alarm = lambda dev, v: {"rule": rule, "channel": tele, "device": dev, "measurement": "temp", "value": v, "cause": "above 90", "severity": 80, "createdAt": now}
 create(mia_t, "Alarm", alarm(d1, "97"), 403)
+create(other_t, "Alarm", alarm(d1, "97"), 403)
 a1 = create(svc_t, "Alarm", alarm(d1, "97"))
 a2 = create(svc_t, "Alarm", alarm(d2, "93"))
 expect("mia sees no alarm", names(mia_t, "Alarm")[1], 0)
@@ -147,6 +149,12 @@ update(otto_t, "Alarm", a1, {"cause": "rewritten"}, 403, "anyone rewrites the ca
 update(mia_t, "Alarm", a1, {"status": "cleared", "resolvedAt": now, "resolvedBy": mia}, label="mia resolves a1")
 expect("each change to a1 is audited, refusals too", sql(f"SELECT string_agg(DISTINCT outcome, ',' ORDER BY outcome) FROM audit_logs WHERE event = 'app.record.update' AND target_id = '{a1}'"), "allow,deny")
 expect("a1 is cleared, by mia", sql(f"SELECT status || ' ' || (resolved_by_id = '{mia}') FROM alarm WHERE id = '{a1}'"), "cleared true")
+
+# A rule's owner changes its logic, not the channel it reads.
+hers = create(otto_t, "Rule", {"name": "mia's watch", "owner": mia, "inputChannel": tele, "logicValue": "return false", "createdAt": now})
+update(mia_t, "Rule", hers, {"logicValue": "return true"}, label="mia edits her rule")
+update(mia_t, "Rule", hers, {"inputChannel": alerts}, 403, "mia points her rule at another channel")
+update(otto_t, "Rule", hers, {"inputChannel": alerts}, label="otto (operator) does")
 
 # Dashboards: what Magistrala's UI backend kept in its own database, now
 # the app's records under the same rules: private, shared with the
@@ -171,7 +179,7 @@ def holders(token, model, i, action):
     s, b = call("GET", f"/app/holders?tenant_id={T}&model={model}&id={i}&action={action}", token)
     return sorted(h["name"] for h in b["items"]) if s == 200 else s
 expect("who may publish on telemetry: press-1", holders(otto_t, "Channel", tele, "publish"), ["press-1"])
-everyone = [("ada", ada_t), ("otto", otto_t), ("mia", mia_t), ("press-1", d1_t), ("press-2", d2_t), ("rules-engine", svc_t)]
+everyone = [("admin", root), ("ada", ada_t), ("otto", otto_t), ("mia", mia_t), ("press-1", d1_t), ("press-2", d2_t), ("rules-engine", svc_t), ("reporting", other_t)]
 expect("who may read telemetry: exactly those whose check passes", holders(otto_t, "Channel", tele, "read"), sorted(n for n, t in everyone if check(t, "Channel", tele, "read") is True))
 expect("mia (may not update telemetry) may not ask", holders(mia_t, "Channel", tele, "read"), 403)
 

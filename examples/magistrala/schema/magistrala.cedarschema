@@ -11,6 +11,8 @@ entity Workspace {
   @includes("operator") admin: Role,
   @includes("member") operator: Role,
   member: Role,
+  // Backend services only: the rules engine. People never hold it.
+  engine: Role,
 };
 
 // Groups organise devices and channels, inside a workspace, nested.

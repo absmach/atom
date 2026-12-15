@@ -29,6 +29,11 @@ when { principal is Device && resource.publishers.contains(principal) };
 permit (principal, action == Action::"subscribe", resource is Channel)
 when { principal is Device && resource.subscribers.contains(principal) };
 
+// Every member sees the workspace, whatever roles they hold: the tenant's
+// guard admits only its members.
+
+permit (principal, action == Action::"read", resource is Workspace);
+
 // Admins manage the workspace, and so its custom roles.
 
 permit (principal, action == Action::"update", resource is Workspace)

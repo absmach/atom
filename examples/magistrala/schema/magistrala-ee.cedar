@@ -9,11 +9,17 @@ when { principal in resource.workspace.member && resource.owner == principal };
 // A rule's owner and workspace never change.
 forbid (principal, action in [Action::"update.owner", Action::"update.workspace"], resource is Rule);
 
-// Alarms: the rules engine raises them (a service account, a member of the
-// workspace); operators see and handle all of them, an assignee hers.
+// Only operators choose what a rule reads and where its results go. The rules
+// engine reads every channel: otherwise an owner or an editor could point a
+// rule at a channel they may not read, and have its messages sent on.
+permit (principal, action in [Action::"update.inputChannel", Action::"update.outputs"], resource is Rule)
+when { principal in resource.workspace.operator };
+
+// Alarms: the rules engine raises them (a service account with the `engine`
+// role); operators see and handle all of them, an assignee hers.
 
 permit (principal, action == Action::"create", resource is Alarm)
-when { principal is ServiceAccount && principal in resource.workspace.member };
+when { principal is ServiceAccount && principal in resource.workspace.engine };
 
 permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is Alarm)
 when { principal in resource.workspace.operator };

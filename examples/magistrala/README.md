@@ -19,24 +19,26 @@ switch Atom to the app, and import the existing data.
 | `migrations/postgres/0002_magistrala.sql` | the core on top of it: groups, channels, connections, the operator role; existing grants and memberships carried over |
 | `migrations/postgres/0003_rules_and_alarms.sql`, `0004_dashboards.sql` | the EE models, then dashboards |
 | `migrations/sqlite/` | the same model from scratch, for `proton test --sql` |
-| `access.tests.toml` | 36 cases, run through Cedar, Proton's evaluator, and the SQL on SQLite and Postgres |
-| `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 71 steps |
+| `migrations/postgres/0005_agents.sql`, `0006_platform.sql`, `0007_engine_role.sql` | agents, the platform record, and the `engine` role |
+| `access.tests.toml` | 46 cases, run through Cedar, Proton's evaluator, and the SQL on SQLite and Postgres |
+| `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 76 steps |
 | `docker-compose.proton.yaml` | over Magistrala's Compose file: its Atom runs this app |
 | `import-from-magistrala.sql`, `.sh` | moves a running Magistrala's data into the app's tables, once |
 
 ## Results
 
-- **Proofs:** 83 checks, 80 proved, 0 refuted, 3 skipped, each with its
+- **Proofs:** 110 checks, 107 proved, 0 refuted, 3 skipped, each with its
   reason. Operators assign alarms to themselves too: that is how one takes
   an alarm.
-- **Test cases:** all 36 agree across Cedar, the evaluator, SQLite and
-  Postgres. All 70 lists match the evaluator, and hidden fields stay hidden.
+- **Test cases:** all 46 agree across Cedar, the evaluator, SQLite and
+  Postgres. All 80 lists match the evaluator, and hidden fields stay hidden.
 - **Migrations:** both chains give the tables Cedar describes (`proton check --migrations`).
-- **Scenario:** 71 of 71 steps, over HTTP on Postgres. It covers:
+- **Scenario:** 76 of 76 steps, over HTTP on Postgres. It covers:
   - groups, channels and connections;
   - what the broker asks (may this device publish or subscribe);
   - grants;
-  - rules, and alarms raised by the rules engine as a service account;
+  - rules, whose input only operators choose, and alarms raised by the rules
+    engine as a service account with the `engine` role;
   - dashboards: private, shared with the workspace, and given to an editor;
   - who holds an action on a record;
   - scoped tokens (Magistrala's PATs);
@@ -131,6 +133,10 @@ database that ran Atom without an app has `0001_init.sql`, so these run:
   tenant become grants on the workspace.
 - `0003_rules_and_alarms.sql`
 - `0004_dashboards.sql`
+- `0005_agents.sql`, `0006_platform.sql`
+- `0007_engine_role.sql`: the `engine` role. Only a service account that holds
+  it raises alarms, and neither the migration nor the import gives it to any:
+  do that once, for the rules engine's account.
 
 **The import is one transaction, and running it again changes nothing.** It
 brings over:
@@ -201,7 +207,7 @@ docker rm -fv atom-magistrala-pg
   | connect and disconnect | `/app/members` |
   | the broker's auth | `/app/check` with `publish` or `subscribe` |
   | the rules engine | `Rule` |
-  | the alarms service | `Alarm`, created by the rules engine's service account |
+  | the alarms service | `Alarm`, created by the rules engine's service account, with the `engine` role |
   | the UI backend's dashboards | `Dashboard` |
   | sharing a dashboard | `/app/grants` |
 
