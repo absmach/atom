@@ -336,7 +336,7 @@ impl GraphView {
                         }
                     })
                     .small()
-                    .label("Built-in models")
+                    .label("Built-in & generated")
                     .selected(self.builtins)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.builtins = !this.builtins;
@@ -676,7 +676,7 @@ fn legend(cx: &App) -> impl IntoElement {
         .occlude()
         .child(swatch(theme.cyan, "tenant"))
         .child(swatch(theme.primary, "in a tenant"))
-        .child(swatch(theme.magenta, "built-in"))
+        .child(swatch(theme.magenta, "built-in or generated"))
         .child(div().child("┄ compiler-added"))
 }
 

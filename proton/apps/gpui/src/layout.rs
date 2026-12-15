@@ -167,7 +167,7 @@ fn node(m: &Model, x: f32, y: f32, h: f32) -> NodeBox {
         principal: m.principal.is_some(),
         rules: m.access.actions.len() + m.access.fields.values().map(|f| f.len()).sum::<usize>(),
         origin: match m.origin {
-            Origin::Prelude => "prelude",
+            Origin::Prelude => "built-in",
             Origin::Project => "project",
             Origin::Extended => "extended",
             Origin::Generated => "generated",
