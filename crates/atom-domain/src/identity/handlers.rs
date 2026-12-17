@@ -10,12 +10,11 @@ use uuid::Uuid;
 use crate::{
     audit,
     auth::{
-        has_capability_in_scope, require_any_capability, require_capability, require_list_access,
-        require_read_access, scope_for_tenant, AuthContext, Scope, AUTH_COOKIE_NAME,
+        has_capability_in_scope, require_capability, require_read_access, scope_for_tenant,
+        AuthContext, Scope, AUTH_COOKIE_NAME,
     },
     error::AppError,
     models::{
-        entity::{CreateEntity, CreateOwnership, ListEntities, UpdateEntity},
         enums::AuditOutcome,
         session::{
             EmailChangeConfirmRequest, EmailChangeRequest, LoginRequest, OAuthCallbackQuery,
@@ -54,34 +53,6 @@ async fn require_credential_management(
     )
     .await?;
     Ok(target.tenant_id)
-}
-
-async fn require_ownership_management(
-    state: &AppState,
-    auth: &AuthContext,
-    owner_id: Uuid,
-    owned_id: Uuid,
-) -> Result<(), AppError> {
-    let owner = repo::get_entity(state.pool(), owner_id).await?;
-    let owned = repo::get_entity(state.pool(), owned_id).await?;
-    require_any_capability(
-        state.pool(),
-        auth,
-        &[
-            ("manage", Scope::Object(owner_id)),
-            ("manage", scope_for_tenant(owner.tenant_id)),
-        ],
-    )
-    .await?;
-    require_any_capability(
-        state.pool(),
-        auth,
-        &[
-            ("manage", Scope::Object(owned_id)),
-            ("manage", scope_for_tenant(owned.tenant_id)),
-        ],
-    )
-    .await
 }
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -428,85 +399,6 @@ fn clear_auth_cookie(secure: bool, domain: Option<&str>) -> String {
     )
 }
 
-// ─── Entities ─────────────────────────────────────────────────────────────────
-
-pub async fn create_entity(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Json(req): Json<CreateEntity>,
-) -> Result<impl IntoResponse, AppError> {
-    require_capability(
-        state.pool(),
-        &auth,
-        "manage",
-        scope_for_tenant(req.tenant_id),
-    )
-    .await?;
-    let entity = repo::create_entity(state.pool(), req).await?;
-    Ok((StatusCode::CREATED, Json(entity)))
-}
-
-pub async fn get_entity(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let entity = repo::get_entity(state.pool(), id).await?;
-    // Self-read is an owner-authority convenience; a scoped token still runs the
-    // ceiling-aware gate rather than reading its own identity unconditionally.
-    if auth.entity_id != id || auth.scoped {
-        require_read_access(state.pool(), &auth, entity.tenant_id, id).await?;
-    }
-    Ok(Json(entity))
-}
-
-pub async fn list_entities(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Query(params): Query<ListEntities>,
-) -> Result<impl IntoResponse, AppError> {
-    require_list_access(state.pool(), &auth, params.tenant_id).await?;
-    let list = repo::list_entities(state.pool(), params).await?;
-    Ok(Json(list))
-}
-
-pub async fn update_entity(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-    Json(req): Json<UpdateEntity>,
-) -> Result<impl IntoResponse, AppError> {
-    let entity = service::update_entity_authorized(
-        state.pool(),
-        state.cache.as_deref(),
-        state.config.events.enabled(),
-        &auth,
-        id,
-        req,
-        serde_json::json!({ "transport": "rest" }),
-    )
-    .await?;
-    Ok(Json(entity))
-}
-
-pub async fn delete_entity(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    service::delete_entity_authorized(
-        state.pool(),
-        state.cache.as_deref(),
-        state.config.events.enabled(),
-        &auth,
-        id,
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-// ─── Profiles ────────────────────────────────────────────────────────────────
-
 // ─── Credentials ──────────────────────────────────────────────────────────────
 
 pub async fn create_password(
@@ -604,45 +496,6 @@ async fn credential_tenant_id(
     credential_id: Uuid,
 ) -> Result<Option<Uuid>, AppError> {
     crate::identity::repo::credential_tenant_id(pool, entity_id, credential_id).await
-}
-
-// ─── Groups ───────────────────────────────────────────────────────────────────
-
-// ─── Ownerships ───────────────────────────────────────────────────────────────
-
-pub async fn add_ownership(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(owner_id): Path<Uuid>,
-    Json(req): Json<CreateOwnership>,
-) -> Result<impl IntoResponse, AppError> {
-    require_ownership_management(&state, &auth, owner_id, req.owned_id).await?;
-    let ownership =
-        repo::create_ownership(state.pool(), owner_id, req.owned_id, req.relation).await?;
-    Ok((StatusCode::CREATED, Json(ownership)))
-}
-
-pub async fn list_owned(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(owner_id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let owner = repo::get_entity(state.pool(), owner_id).await?;
-    if auth.entity_id != owner_id {
-        require_read_access(state.pool(), &auth, owner.tenant_id, owner_id).await?;
-    }
-    let entities = repo::list_owned(state.pool(), owner_id).await?;
-    Ok(Json(serde_json::json!({"items": entities})))
-}
-
-pub async fn remove_ownership(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path((owner_id, owned_id)): Path<(Uuid, Uuid)>,
-) -> Result<impl IntoResponse, AppError> {
-    require_ownership_management(&state, &auth, owner_id, owned_id).await?;
-    repo::delete_ownership(state.pool(), owner_id, owned_id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 // ─── Signing keys ─────────────────────────────────────────────────────────────
