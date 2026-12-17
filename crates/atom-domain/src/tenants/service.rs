@@ -6,13 +6,17 @@ use uuid::Uuid;
 
 use super::repo;
 use crate::{
-    audit::AuditMeta,
+    audit::{self, AuditEvent, AuditMeta},
     auth::{has_capability_in_scope, require_any_capability, AuthContext, Scope},
     authz::proton,
+    cache::{
+        invalidate::{begin_all, end_all, guarded_mutation},
+        keys, CacheCategory, CacheClient,
+    },
     db::Database,
-    error::AppError,
+    error::{db_err, AppError},
     models::{
-        enums::DeletedFilter,
+        enums::{AuditOutcome, DeletedFilter, TenantStatus},
         tenant::{CreateTenant, ListTenants, Tenant, TenantList, UpdateTenant},
     },
     operation::{audited, callout},
@@ -162,6 +166,165 @@ pub async fn update(
     .await;
     let meta = on_tenant(auth, id, "tenant.update");
     audited(state, meta, json!({}), result).await
+}
+
+/// Change a tenant's status, or delete it (`TenantStatus::Deleted`): a deleted
+/// tenant is hidden, and [`restore`] brings it back until it is purged. Every
+/// status but active also revokes its members' sessions.
+pub async fn set_status(
+    state: &AppState,
+    auth: &AuthContext,
+    id: Uuid,
+    status: TenantStatus,
+) -> Result<Tenant, AppError> {
+    let (operation, event) = match status {
+        TenantStatus::Active => ("enableTenant", "tenant.enable"),
+        TenantStatus::Inactive => ("disableTenant", "tenant.disable"),
+        TenantStatus::Frozen => ("freezeTenant", "tenant.freeze"),
+        TenantStatus::Deleted => ("deleteTenant", "tenant.delete"),
+    };
+    callout(state, auth, operation, || json!({ "id": id })).await?;
+    let meta = on_tenant(auth, id, event);
+    let details = match status {
+        TenantStatus::Deleted => json!({}),
+        _ => json!({ "status": status }),
+    };
+    let result = async {
+        let check = proton::Check::platform(auth, "manage_platform");
+        proton::require(state.pool(), auth, check).await?;
+        match state.cache.as_deref() {
+            None => write_status(state, auth, id, status, event).await,
+            // Re-enabling revokes nothing, so the tenant's status is all that
+            // is cached of it.
+            Some(cache) if status == TenantStatus::Active => {
+                guarded_mutation(
+                    Some(cache),
+                    CacheCategory::TenantStatus,
+                    &[keys::tenant_status(id)],
+                    || write_status(state, auth, id, status, event),
+                )
+                .await
+            }
+            Some(cache) => {
+                revoke_with_status(state, cache, auth, id, status, &meta, &details).await
+            }
+        }
+    }
+    .await;
+    audited(state, meta, details, result).await
+}
+
+async fn write_status(
+    state: &AppState,
+    auth: &AuthContext,
+    id: Uuid,
+    status: TenantStatus,
+    event: &'static str,
+) -> Result<Tenant, AppError> {
+    let (pool, events) = (state.pool(), state.config.events.enabled());
+    let by = Some(auth.entity_id);
+    if status == TenantStatus::Deleted {
+        repo::soft_delete_tenant_with_audit(pool, events, by, id, by).await
+    } else {
+        repo::change_tenant_status_with_audit(pool, events, by, id, status, event).await
+    }
+}
+
+/// [`write_status`] where sessions are cached. The change revokes the members'
+/// sessions, so no cached one may stay readable: it would count again as soon
+/// as the tenant is active. The sessions are listed under the tenant's lock,
+/// and kept out of the cache before any of them changes.
+async fn revoke_with_status(
+    state: &AppState,
+    cache: &CacheClient,
+    auth: &AuthContext,
+    id: Uuid,
+    status: TenantStatus,
+    meta: &AuditMeta<'_>,
+    details: &Value,
+) -> Result<Tenant, AppError> {
+    let (events, by) = (state.config.events.enabled(), Some(auth.entity_id));
+    let mut tx = state.begin().await.map_err(db_err)?;
+    let sessions = repo::lock_tenant_and_collect_session_ids_in_tx(&mut tx, id).await?;
+    let sessions: Vec<String> = sessions.into_iter().map(keys::session).collect();
+    let tenant = [keys::tenant_status(id)];
+    let groups: [(CacheCategory, &[String]); 2] = [
+        (CacheCategory::TenantStatus, &tenant),
+        (CacheCategory::Session, &sessions),
+    ];
+    let leases = begin_all(cache, &groups).await?;
+    let changed = if status == TenantStatus::Deleted {
+        repo::deactivate_and_finish_tenant_soft_delete_in_tx(&mut tx, events, by, by, id).await
+    } else {
+        repo::change_tenant_status_in_tx(&mut tx, events, by, id, status, meta.event).await
+    };
+    match changed {
+        Ok(tenant) => {
+            audit::commit_observed_with_cache_groups(tx, cache, leases, tenant, meta, details).await
+        }
+        Err(error) => {
+            end_all(cache, leases).await;
+            Err(error)
+        }
+    }
+}
+
+/// Bring back a deleted tenant that is not purged yet, and what is in it.
+/// Sessions and certificates stay revoked: members sign in again.
+pub async fn restore(state: &AppState, auth: &AuthContext, id: Uuid) -> Result<Tenant, AppError> {
+    callout(state, auth, "restoreTenant", || json!({ "id": id })).await?;
+    let (events, by) = (state.config.events.enabled(), Some(auth.entity_id));
+    let meta = on_tenant(auth, id, "tenant.restore");
+    let result = async {
+        let check = proton::Check::platform(auth, "manage_platform");
+        proton::require(state.pool(), auth, check).await?;
+        let Some(cache) = state.cache.as_deref() else {
+            return repo::restore_tenant_with_audit(state.pool(), events, by, id, by).await;
+        };
+        // Credentials work again too. A cached one says it does not, whatever
+        // the tenant's status, until it leaves the cache.
+        let mut tx = state.begin().await.map_err(db_err)?;
+        let (restored, credentials) =
+            repo::reactivate_tenant_and_collect_credential_ids_in_tx(&mut tx, id, by).await?;
+        let credentials: Vec<String> = credentials.into_iter().map(keys::credential).collect();
+        let tenant = [keys::tenant_status(id)];
+        let groups: [(CacheCategory, &[String]); 2] = [
+            (CacheCategory::TenantStatus, &tenant),
+            (CacheCategory::Credential, &credentials),
+        ];
+        let leases = begin_all(cache, &groups).await?;
+        if let Err(error) = repo::finish_tenant_restore_in_tx(&mut tx, events, by, id).await {
+            end_all(cache, leases).await;
+            return Err(error);
+        }
+        let event = AuditEvent {
+            actor_entity_id: by,
+            tenant_id: Some(id),
+            target_kind: Some(meta.target_kind),
+            target_id: Some(id),
+            event: meta.event,
+            outcome: AuditOutcome::Allow,
+            details: json!({}),
+        };
+        let pool = state.pool();
+        audit::commit_observed_with_cache_and_audit(pool, tx, cache, leases, restored, event).await
+    }
+    .await;
+    audited(state, meta, json!({}), result).await
+}
+
+/// Erase a deleted tenant and all its data now. It cannot be brought back.
+pub async fn purge(state: &AppState, auth: &AuthContext, id: Uuid) -> Result<(), AppError> {
+    callout(state, auth, "purgeTenant", || json!({ "id": id })).await?;
+    let result = async {
+        let check = proton::Check::platform(auth, "manage_platform");
+        proton::require(state.pool(), auth, check).await?;
+        let (events, by) = (state.config.events.enabled(), Some(auth.entity_id));
+        repo::purge_tenant_with_audit(state.pool(), events, by, id).await
+    }
+    .await;
+    let meta = on_tenant(auth, id, "tenant.purge");
+    audited(state, meta, json!({}), result).await.map(drop)
 }
 
 /// May the caller read `tenant`: whoever may list every tenant, a member

@@ -3,7 +3,6 @@ use async_graphql::{Context, Object, Result, ID};
 use crate::{
     audit,
     authz::proton,
-    error::AppError,
     models::{enums::TenantStatus, tenant as tenant_model, tenant::ListTenants},
     state::AppState,
     tenants::{email as tenant_email, repo as tenant_repo, service},
@@ -270,95 +269,9 @@ impl TenantMutation {
     async fn delete_tenant(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let tenant_id = parse_id(id, "id")?;
-        let meta = audit::AuditMeta {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: Some(tenant_id),
-            target_kind: "tenant",
-            target_id: Some(tenant_id),
-            event: "tenant.delete",
-        };
-        let details = serde_json::json!({});
-
-        let result: std::result::Result<(), AppError> = async {
-            crate::authz::proton::require(
-                state.pool(),
-                &auth,
-                crate::authz::proton::Check::platform(&auth, "manage_platform"),
-            )
-            .await?;
-            // `tenant_status` invalidation alone is *not* sufficient: this
-            // also bulk-revokes sessions, which would otherwise become a
-            // stale cache hit again the moment `restoreTenant` repopulates
-            // tenant_status as active. Credentials don't need the same
-            // treatment — `restore_tenant`'s own invalidation (see
-            // `reactivate_tenant_and_collect_credential_ids_in_tx`) already
-            // covers that side by the time a restore could matter. See
-            // `lock_tenant_and_collect_session_ids_in_tx` for why session ids
-            // are enumerated inside the same locked transaction, and why that
-            // lock-and-enumerate step must run before the barrier below is
-            // established, not after the tenant is flipped to `deleted`.
-            let Some(cache) = state.cache.as_deref() else {
-                tenant_repo::soft_delete_tenant_with_audit(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    Some(auth.entity_id),
-                    tenant_id,
-                    Some(auth.entity_id),
-                )
-                .await?;
-                return Ok(());
-            };
-            let mut tx = state.begin().await.map_err(crate::error::db_err)?;
-            let session_ids =
-                tenant_repo::lock_tenant_and_collect_session_ids_in_tx(&mut tx, tenant_id).await?;
-            let session_keys: Vec<String> = session_ids
-                .iter()
-                .map(|id| crate::cache::keys::session(*id))
-                .collect();
-            let tenant_status_keys = [crate::cache::keys::tenant_status(tenant_id)];
-            let groups: [(crate::cache::CacheCategory, &[String]); 2] = [
-                (
-                    crate::cache::CacheCategory::TenantStatus,
-                    &tenant_status_keys,
-                ),
-                (crate::cache::CacheCategory::Session, &session_keys),
-            ];
-            let leases = crate::cache::invalidate::begin_all(cache, &groups).await?;
-            let outcome = tenant_repo::deactivate_and_finish_tenant_soft_delete_in_tx(
-                &mut tx,
-                state.config.events.enabled(),
-                Some(auth.entity_id),
-                Some(auth.entity_id),
-                tenant_id,
-            )
-            .await;
-            match outcome {
-                Ok(tenant) => audit::commit_observed_with_cache_groups(
-                    tx, cache, leases, tenant, &meta, &details,
-                )
-                .await
-                .map(|_| ()),
-                Err(err) => {
-                    crate::cache::invalidate::end_all(cache, leases).await;
-                    Err(err)
-                }
-            }
-        }
-        .await;
-
-        if let Err(ref err) = result {
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
-
-        result.map(|_| true).map_err(gql_error)
+        let id = parse_id(id, "id")?;
+        let deleted = service::set_status(state, &auth, id, TenantStatus::Deleted).await;
+        deleted.map(|_| true).map_err(gql_error)
     }
 
     /// Restore a soft-deleted tenant within the retention window. Reactivates the
@@ -368,112 +281,9 @@ impl TenantMutation {
     async fn restore_tenant(&self, ctx: &Context<'_>, id: ID) -> Result<Tenant> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let tenant_id = parse_id(id, "id")?;
-        let meta = audit::AuditMeta {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: Some(tenant_id),
-            target_kind: "tenant",
-            target_id: Some(tenant_id),
-            event: "tenant.restore",
-        };
-        let details = serde_json::json!({});
-
-        let result = async {
-            crate::authz::proton::require(
-                state.pool(),
-                &auth,
-                crate::authz::proton::Check::platform(&auth, "manage_platform"),
-            )
-            .await?;
-            // Unlike the tenant-status-only case in `delete_tenant`, this
-            // also reactivates credentials, which need their own
-            // invalidation: `verify_api_key_snapshot` checks a credential's
-            // status first and isn't overridden by a fresher tenant_status
-            // check afterward, so a just-restored API key would keep
-            // getting denied until its own cache entry's TTL expires
-            // otherwise. See
-            // `reactivate_tenant_and_collect_credential_ids_in_tx` for why
-            // credential ids are enumerated inside the same locked
-            // transaction.
-            let Some(cache) = state.cache.as_deref() else {
-                return tenant_repo::restore_tenant_with_audit(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    Some(auth.entity_id),
-                    tenant_id,
-                    Some(auth.entity_id),
-                )
-                .await;
-            };
-            let mut tx = state.begin().await.map_err(crate::error::db_err)?;
-            let (tenant, credential_ids) =
-                tenant_repo::reactivate_tenant_and_collect_credential_ids_in_tx(
-                    &mut tx,
-                    tenant_id,
-                    Some(auth.entity_id),
-                )
-                .await?;
-            let credential_keys: Vec<String> = credential_ids
-                .iter()
-                .map(|id| crate::cache::keys::credential(*id))
-                .collect();
-            let tenant_status_keys = [crate::cache::keys::tenant_status(tenant_id)];
-            let groups: [(crate::cache::CacheCategory, &[String]); 2] = [
-                (
-                    crate::cache::CacheCategory::TenantStatus,
-                    &tenant_status_keys,
-                ),
-                (crate::cache::CacheCategory::Credential, &credential_keys),
-            ];
-            let leases = crate::cache::invalidate::begin_all(cache, &groups).await?;
-            let outcome = tenant_repo::finish_tenant_restore_in_tx(
-                &mut tx,
-                state.config.events.enabled(),
-                Some(auth.entity_id),
-                tenant_id,
-            )
-            .await;
-            match outcome {
-                Ok(()) => {
-                    audit::commit_observed_with_cache_and_audit(
-                        state.pool(),
-                        tx,
-                        cache,
-                        leases,
-                        (),
-                        audit::AuditEvent {
-                            actor_entity_id: Some(auth.entity_id),
-                            tenant_id: Some(tenant.id),
-                            target_kind: Some("tenant"),
-                            target_id: Some(tenant.id),
-                            event: "tenant.restore",
-                            outcome: crate::models::enums::AuditOutcome::Allow,
-                            details: details.clone(),
-                        },
-                    )
-                    .await?
-                }
-                Err(err) => {
-                    crate::cache::invalidate::end_all(cache, leases).await;
-                    return Err(err);
-                }
-            }
-            Ok(tenant)
-        }
-        .await;
-
-        if let Err(ref err) = result {
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
-
-        result.map(Into::into).map_err(gql_error)
+        let id = parse_id(id, "id")?;
+        let restored = service::restore(state, &auth, id).await;
+        restored.map(Into::into).map_err(gql_error)
     }
 
     /// Physically purge an already-soft-deleted tenant and all its data,
@@ -481,45 +291,9 @@ impl TenantMutation {
     async fn purge_tenant(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let tenant_id = parse_id(id, "id")?;
-        let meta = audit::AuditMeta {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: Some(tenant_id),
-            target_kind: "tenant",
-            target_id: Some(tenant_id),
-            event: "tenant.purge",
-        };
-        let details = serde_json::json!({});
-
-        let result = async {
-            crate::authz::proton::require(
-                state.pool(),
-                &auth,
-                crate::authz::proton::Check::platform(&auth, "manage_platform"),
-            )
-            .await?;
-            tenant_repo::purge_tenant_with_audit(
-                state.pool(),
-                state.config.events.enabled(),
-                Some(auth.entity_id),
-                tenant_id,
-            )
-            .await
-        }
-        .await;
-
-        if let Err(ref err) = result {
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
-
-        result.map(|_| true).map_err(gql_error)
+        let id = parse_id(id, "id")?;
+        let purged = service::purge(state, &auth, id).await;
+        purged.map(|_| true).map_err(gql_error)
     }
 
     async fn enable_tenant(&self, ctx: &Context<'_>, id: ID) -> Result<Tenant> {
@@ -806,136 +580,9 @@ impl TenantMutation {
 async fn change_tenant_status(ctx: &Context<'_>, id: ID, status: TenantStatus) -> Result<Tenant> {
     let auth = require_auth(ctx)?;
     let state = ctx.data::<AppState>()?;
-    let tenant_id = parse_id(id, "id")?;
-    let event = tenant_status_event(&status);
-    let status_detail = status.clone();
-    let result = async {
-        crate::authz::proton::require(
-            state.pool(),
-            &auth,
-            crate::authz::proton::Check::platform(&auth, "manage_platform"),
-        )
-        .await?;
-        // Only `tenant_status`: decisions read the tenant's lifecycle from
-        // the database through the app's rules, never from cached grants.
-        let Some(cache) = state.cache.as_deref() else {
-            return tenant_repo::change_tenant_status_with_audit(
-                state.pool(),
-                state.config.events.enabled(),
-                Some(auth.entity_id),
-                tenant_id,
-                status,
-                event,
-            )
-            .await;
-        };
-        if status == TenantStatus::Active {
-            // Re-enabling never revokes anything (see
-            // `change_tenant_status_in_tx`), so `tenant_status` is the only
-            // key that needs a barrier here.
-            return crate::cache::invalidate::guarded_mutation(
-                Some(cache),
-                crate::cache::CacheCategory::TenantStatus,
-                std::slice::from_ref(&crate::cache::keys::tenant_status(tenant_id)),
-                || {
-                    tenant_repo::change_tenant_status_with_audit(
-                        state.pool(),
-                        state.config.events.enabled(),
-                        Some(auth.entity_id),
-                        tenant_id,
-                        status,
-                        event,
-                    )
-                },
-            )
-            .await;
-        }
-        // Disabling/freezing also bulk-revokes the tenant's members'
-        // sessions (see `change_tenant_status_in_tx`) — lock the tenant and
-        // enumerate those session ids first, establish the barrier on both
-        // categories, then mutate. Mirrors `deleteTenant` exactly, and for
-        // the same reason: a session cache entry this call is about to
-        // revoke must never be left reachable as a stale hit, or it survives
-        // (with `revoked_at = None`) until the tenant is re-enabled and its
-        // own fresh `tenant_status` hit stops masking the stale session.
-        let mut tx = state.begin().await.map_err(crate::error::db_err)?;
-        let session_ids =
-            tenant_repo::lock_tenant_and_collect_session_ids_in_tx(&mut tx, tenant_id).await?;
-        let session_keys: Vec<String> = session_ids
-            .iter()
-            .map(|id| crate::cache::keys::session(*id))
-            .collect();
-        let tenant_status_keys = [crate::cache::keys::tenant_status(tenant_id)];
-        let groups: [(crate::cache::CacheCategory, &[String]); 2] = [
-            (
-                crate::cache::CacheCategory::TenantStatus,
-                &tenant_status_keys,
-            ),
-            (crate::cache::CacheCategory::Session, &session_keys),
-        ];
-        let leases = crate::cache::invalidate::begin_all(cache, &groups).await?;
-        let outcome = tenant_repo::change_tenant_status_in_tx(
-            &mut tx,
-            state.config.events.enabled(),
-            Some(auth.entity_id),
-            tenant_id,
-            status,
-            event,
-        )
-        .await;
-        match outcome {
-            Ok(tenant) => {
-                audit::commit_observed_with_cache_groups(
-                    tx,
-                    cache,
-                    leases,
-                    tenant,
-                    &audit::AuditMeta {
-                        actor_entity_id: Some(auth.entity_id),
-                        tenant_id: Some(tenant_id),
-                        target_kind: "tenant",
-                        target_id: Some(tenant_id),
-                        event,
-                    },
-                    &serde_json::json!({ "status": status_detail.clone() }),
-                )
-                .await
-            }
-            Err(err) => {
-                crate::cache::invalidate::end_all(cache, leases).await;
-                Err(err)
-            }
-        }
-    }
-    .await;
-    if let Err(ref err) = result {
-        let meta = audit::AuditMeta {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: Some(tenant_id),
-            target_kind: "tenant",
-            target_id: Some(tenant_id),
-            event,
-        };
-        let details = serde_json::json!({ "status": status_detail });
-        audit::observe_error(
-            state.pool(),
-            state.config.events.enabled(),
-            &meta,
-            &details,
-            err,
-        )
-        .await;
-    }
-    result.map(Into::into).map_err(gql_error)
-}
-
-fn tenant_status_event(status: &TenantStatus) -> &'static str {
-    match status {
-        TenantStatus::Active => "tenant.enable",
-        TenantStatus::Inactive => "tenant.disable",
-        TenantStatus::Frozen => "tenant.freeze",
-        TenantStatus::Deleted => "tenant.delete",
-    }
+    let id = parse_id(id, "id")?;
+    let changed = service::set_status(state, &auth, id, status).await;
+    changed.map(Into::into).map_err(gql_error)
 }
 
 #[cfg(test)]

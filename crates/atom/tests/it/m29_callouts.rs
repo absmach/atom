@@ -610,6 +610,19 @@ async fn tenant_operations_ask_their_callout_once() {
             serde_json::json!({ "id": id, "input": { "name": "Acme", "alias": null } }),
         ),
     ];
+    let by_id = [
+        ("deleteTenant", ""),
+        ("restoreTenant", "{ id }"),
+        ("purgeTenant", ""),
+        ("enableTenant", "{ id }"),
+        ("disableTenant", "{ id }"),
+        ("freezeTenant", "{ id }"),
+    ]
+    .map(|(name, fields)| {
+        let query = format!(r#"mutation {{ {name}(id: "{id}") {fields} }}"#);
+        (name, query, serde_json::json!({ "id": id }))
+    });
+    let operations: Vec<_> = operations.into_iter().chain(by_id).collect();
     let asked = operations
         .iter()
         .map(|(name, ..)| op(name, &["policy"], &["args"]));
