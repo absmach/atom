@@ -534,8 +534,59 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
     let _ = shutdown.send(());
 }
 
-/// Every operation the APIs share asks its callout, once, before it does
-/// anything.
+/// The REST request for the GraphQL operation `name` on `id`.
+fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value>) {
+    use serde_json::json;
+    let tenant = format!("/tenants/{id}");
+    let (method, path, body) = match name {
+        "tenants" => (Method::GET, "/tenants?q=acme".to_string(), None),
+        "tenant" => (Method::GET, tenant, None),
+        "myTenantRoles" => (Method::GET, tenant + "/my-roles", None),
+        "createTenant" => {
+            let body = json!({ "name": "Acme", "tags": ["a"] });
+            (Method::POST, "/tenants".to_string(), Some(body))
+        }
+        "updateTenant" => {
+            let body = json!({ "name": "Acme", "alias": null });
+            (Method::PATCH, tenant, Some(body))
+        }
+        "deleteTenant" => (Method::DELETE, tenant, None),
+        "restoreTenant" => (Method::POST, tenant + "/restore", None),
+        "purgeTenant" => (Method::POST, tenant + "/purge", None),
+        "enableTenant" => (Method::POST, tenant + "/enable", None),
+        "disableTenant" => (Method::POST, tenant + "/disable", None),
+        "freezeTenant" => (Method::POST, tenant + "/freeze", None),
+        "tenantMembers" => (Method::GET, tenant + "/members?q=ada", None),
+        "tenantAssignableEntities" => (Method::GET, tenant + "/assignable-entities?q=ada", None),
+        "addTenantMember" | "setTenantMemberRoles" => {
+            let method = match name {
+                "addTenantMember" => Method::PUT,
+                _ => Method::PATCH,
+            };
+            let body = json!({ "roles": ["admin"] });
+            (method, format!("{tenant}/members/{id}"), Some(body))
+        }
+        "removeTenantMember" => (Method::DELETE, format!("{tenant}/members/{id}"), None),
+        "tenantInvitations" => (Method::GET, tenant + "/invitations?state=pending", None),
+        "myTenantInvitations" => (Method::GET, "/invitations".to_string(), None),
+        "createTenantInvitation" => {
+            let body = json!({ "invitee_user_id": id, "roles": ["admin"] });
+            (Method::POST, tenant + "/invitations", Some(body))
+        }
+        "revokeTenantInvitation" => (Method::DELETE, format!("{tenant}/invitations/{id}"), None),
+        "acceptTenantInvitation" => (Method::POST, tenant + "/invitations/accept", None),
+        "rejectTenantInvitation" => (Method::POST, tenant + "/invitations/reject", None),
+        "acceptTenantInvitationToken" => {
+            let body = json!({ "token": "atomi_secret" });
+            (Method::POST, "/invitations/accept".to_string(), Some(body))
+        }
+        other => panic!("no REST request for {other}"),
+    };
+    (method, path, body)
+}
+
+/// Every operation the APIs share asks its callout, once, with the same
+/// arguments whichever API it is asked over, before it does anything.
 #[tokio::test]
 #[ignore]
 async fn shared_operations_ask_their_callout_once() {
@@ -684,6 +735,17 @@ async fn shared_operations_ask_their_callout_once() {
             "{name}: {answer}"
         );
         assert_eq!(error["extensions"]["code"], "FORBIDDEN", "{name}: {answer}");
+        let sent = std::mem::take(&mut *mock.recorded.lock().unwrap());
+        assert_eq!(sent.len(), 1, "{name}: {sent:?}");
+        assert_eq!(sent[0]["operation"], name);
+        assert_eq!(sent[0]["args"], args, "{name}");
+
+        let (method, path, body) = rest(name, id);
+        let (status, answer) = w.send(method, &path, &token, body).await;
+        assert_eq!(status, 403, "{name}: {answer}");
+        let refused =
+            serde_json::json!({ "error": "callout denied (policy): no", "code": "FORBIDDEN" });
+        assert_eq!(answer, refused, "{name}");
         let sent = std::mem::take(&mut *mock.recorded.lock().unwrap());
         assert_eq!(sent.len(), 1, "{name}: {sent:?}");
         assert_eq!(sent[0]["operation"], name);

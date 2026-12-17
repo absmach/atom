@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// The operations every API shares, by their GraphQL names: each asks its own
-/// callout.
+/// callout, and REST serves it too.
 pub const SHARED: [&str; 23] = [
     "tenants",
     "tenant",

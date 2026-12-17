@@ -3,7 +3,7 @@ use axum::{
     http::{header, HeaderValue, Method},
     middleware,
     response::IntoResponse,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Extension, Router,
 };
 use std::time::Duration;
@@ -197,6 +197,35 @@ pub fn create_router(state: AppState) -> Router {
         .route("/tenants/:id/restore", post(rest::tenants::restore))
         .route("/tenants/:id/purge", post(rest::tenants::purge))
         .route("/tenants/:id/my-roles", get(rest::tenants::my_roles))
+        .route("/tenants/:id/members", get(rest::members::list))
+        .route(
+            "/tenants/:id/assignable-entities",
+            get(rest::members::assignable),
+        )
+        .route(
+            "/tenants/:id/members/:entity_id",
+            put(rest::members::add)
+                .patch(rest::members::set_roles)
+                .delete(rest::members::remove),
+        )
+        .route(
+            "/tenants/:id/invitations",
+            get(rest::invitations::list).post(rest::invitations::create),
+        )
+        .route(
+            "/tenants/:id/invitations/:invitation_id",
+            delete(rest::invitations::revoke),
+        )
+        .route(
+            "/tenants/:id/invitations/accept",
+            post(rest::invitations::accept),
+        )
+        .route(
+            "/tenants/:id/invitations/reject",
+            post(rest::invitations::reject),
+        )
+        .route("/invitations", get(rest::invitations::mine))
+        .route("/invitations/accept", post(rest::invitations::accept_token))
         .layer(DefaultBodyLimit::max(graphql_body_limit));
     let app = app.merge(rest);
 

@@ -7,7 +7,7 @@ info:
     Frozen v1 HTTP transport contract for Atom.
 
     Administrative and domain operations are exposed through `POST /graphql`.
-    Those on tenants are REST routes as well, whose
+    Those on tenants, members and invitations are REST routes as well, whose
     `operationId` is the GraphQL name. The other HTTP routes are for apps,
     authentication, health, JWKS, public PKI artifacts, files, and configured
     custom endpoint execution. The
@@ -42,7 +42,7 @@ tags:
   - name: Authentication
     description: Identity bootstrap, login, OAuth, sessions, and signing keys
   - name: Tenants
-    description: Tenants; GraphQL's operations, by the same names
+    description: Tenants, their members and invitations; GraphQL's operations, by the same names
   - name: GraphQL
     description: Domain and administrative GraphQL operations
   - name: MCP
@@ -1021,6 +1021,485 @@ paths:
           $ref: "#/components/responses/NotFound"
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/members:
+    get:
+      tags: [Tenants]
+      operationId: tenantMembers
+      summary: The tenant's members
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: q
+          in: query
+          description: Part of the name or attributes
+          schema: { type: string }
+        - name: id
+          in: query
+          description: Part of the id
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive, suspended] }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0, minimum: 0 }
+      responses:
+        "200":
+          description: A page of members
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/assignable-entities:
+    get:
+      tags: [Tenants]
+      operationId: tenantAssignableEntities
+      summary: Callers that could be made members
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: q
+          in: query
+          description: Part of the name or attributes
+          required: true
+          schema: { type: string, minLength: 3 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 20 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0, minimum: 0 }
+      responses:
+        "200":
+          description: A page of callers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/members/{entity_id}:
+    put:
+      tags: [Tenants]
+      operationId: addTenantMember
+      summary: Make a caller an active member; without roles it keeps those it has
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entity_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewTenantMember"
+      responses:
+        "204":
+          description: The caller is a member
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    patch:
+      tags: [Tenants]
+      operationId: setTenantMemberRoles
+      summary: Set the roles a member holds
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entity_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantRoles"
+      responses:
+        "204":
+          description: The member holds these roles
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Tenants]
+      operationId: removeTenantMember
+      summary: Remove a member, its roles and its groups in the tenant
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entity_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Removed
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/invitations:
+    get:
+      tags: [Tenants]
+      operationId: tenantInvitations
+      summary: The tenant's invitations
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: state
+          in: query
+          description: Only invitations in this state; all when left out
+          schema: { type: string, enum: [pending, accepted, rejected, revoked] }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0, minimum: 0 }
+      responses:
+        "200":
+          description: A page of invitations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantInvitationList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Tenants]
+      operationId: createTenantInvitation
+      summary: Invite a person by id or email; inviting again sends a new email
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTenantInvitation"
+      responses:
+        "201":
+          description: The invitation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantInvitation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/invitations/{invitation_id}:
+    delete:
+      tags: [Tenants]
+      operationId: revokeTenantInvitation
+      summary: Revoke a pending invitation
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: invitation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Revoked
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/invitations/accept:
+    post:
+      tags: [Tenants]
+      operationId: acceptTenantInvitation
+      summary: Accept the caller's invitation to the tenant
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The caller is a member
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/invitations/reject:
+    post:
+      tags: [Tenants]
+      operationId: rejectTenantInvitation
+      summary: Decline the caller's invitation to the tenant
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Declined
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /invitations:
+    get:
+      tags: [Tenants]
+      operationId: myTenantInvitations
+      summary: The caller's own invitations, to any tenant
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: state
+          in: query
+          description: Only invitations in this state; all when left out
+          schema: { type: string, enum: [pending, accepted, rejected, revoked] }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0, minimum: 0 }
+      responses:
+        "200":
+          description: A page of invitations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantInvitationList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /invitations/accept:
+    post:
+      tags: [Tenants]
+      operationId: acceptTenantInvitationToken
+      summary: Accept an invitation with the token from its email
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvitationToken"
+      responses:
+        "200":
+          description: The tenant the caller joined
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JoinedTenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -2876,6 +3355,88 @@ components:
       required: [roles]
       properties:
         roles: { type: array, items: { type: string } }
+
+    NewTenantMember:
+      type: object
+      additionalProperties: false
+      properties:
+        roles: { type: array, items: { type: string } }
+
+    Entity:
+      type: object
+      additionalProperties: false
+      required: [id, revision, kind, name, alias, external_id, tenant_id, status, attributes, deleted_at, deleted_by, created_at, updated_at, managed_by]
+      properties:
+        id: { type: string, format: uuid }
+        revision: { type: integer }
+        kind: { type: string }
+        name: { type: string }
+        alias: { type: string, nullable: true }
+        external_id: { type: string, nullable: true }
+        tenant_id: { type: string, format: uuid, nullable: true }
+        status: { type: string, enum: [active, inactive, suspended] }
+        attributes: { nullable: true }
+        deleted_at: { type: string, format: date-time, nullable: true }
+        deleted_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time, nullable: true }
+        managed_by: { type: string, nullable: true }
+
+    EntityList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Entity" } }
+        total: { type: integer }
+
+    TenantInvitation:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, invitee_user_id, invitee_name, invitee_email, invited_by, roles, accepted_at, rejected_at, revoked_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        invitee_user_id: { type: string, format: uuid, nullable: true }
+        invitee_name: { type: string, nullable: true }
+        invitee_email: { type: string, nullable: true }
+        invited_by: { type: string, format: uuid }
+        roles: { type: array, items: { type: string } }
+        accepted_at: { type: string, format: date-time, nullable: true }
+        rejected_at: { type: string, format: date-time, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    TenantInvitationList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/TenantInvitation" } }
+        total: { type: integer }
+
+    CreateTenantInvitation:
+      type: object
+      additionalProperties: false
+      properties:
+        invitee_user_id: { type: string, format: uuid }
+        invitee_email: { type: string, description: 'Needed when no invitee_user_id is given' }
+        roles: { type: array, items: { type: string } }
+
+    InvitationToken:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: { type: string }
+
+    JoinedTenant:
+      type: object
+      additionalProperties: false
+      required: [tenant_id]
+      properties:
+        tenant_id: { type: string, format: uuid }
 
     LiveStatus:
       type: object

@@ -46,6 +46,45 @@ fn contract_openapi_inventory_matches_explicitly_mounted_application_methods() {
     );
 }
 
+/// Every GraphQL operation on tenants, their members and invitations is a REST
+/// route too, documented under the same name.
+#[test]
+fn contract_every_tenant_operation_has_a_rest_route() {
+    let document = openapi_document();
+    let documented: BTreeSet<_> = openapi_operations()
+        .into_iter()
+        .flat_map(|(path, methods)| methods.into_iter().map(move |m| (path.clone(), m)))
+        .filter_map(|(path, method)| {
+            let id = document["paths"][path.as_str()][method.as_str()]["operationId"].as_str()?;
+            Some(id.to_string())
+        })
+        .collect();
+    let schema = include_str!("../../../../apidocs/graphql-schema.graphql");
+    let operations: Vec<_> = ["type QueryRoot {", "type MutationRoot {"]
+        .into_iter()
+        .flat_map(|root| {
+            let fields = schema.split_once(root).expect("root type").1;
+            let fields = fields.split_once("\n}").expect("end of the root type").0;
+            fields.lines().filter_map(|line| {
+                let field = line.strip_prefix('\t')?;
+                let end = field.find(['(', ':'])?;
+                let name = &field[..end];
+                let is_name = name.chars().all(|c| c.is_ascii_alphanumeric());
+                is_name.then(|| name.to_string())
+            })
+        })
+        .filter(|name| name.to_lowercase().contains("tenant") && !name.contains("Authority"))
+        .collect();
+    assert!(operations.len() >= 23, "{operations:?}");
+    for name in operations {
+        assert!(documented.contains(&name), "{name} has no REST route");
+        assert!(
+            atom::operation::SHARED.contains(&name.as_str()),
+            "{name} does not go through the service the APIs share"
+        );
+    }
+}
+
 #[test]
 fn contract_oauth_verification_response_carries_no_session() {
     let response = OAuthVerificationResponse {

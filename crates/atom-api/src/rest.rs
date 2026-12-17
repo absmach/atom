@@ -2,6 +2,8 @@
 //! answer; what the operation does, and who may do it, is the service's, the
 //! same as over GraphQL.
 
+pub mod invitations;
+pub mod members;
 pub mod tenants;
 
 use axum::{

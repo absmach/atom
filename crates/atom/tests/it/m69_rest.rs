@@ -1,4 +1,4 @@
-//! Tenants over REST: what each route does and
+//! Tenants, members and invitations over REST: what each route does and
 //! answers, beside GraphQL. On PostgreSQL and SQLite.
 
 use axum::http::{Method, StatusCode};
@@ -106,6 +106,83 @@ async fn a_tenant_is_managed_over_rest() {
     assert_eq!(gone["code"], "NOT_FOUND");
 }
 
+#[tokio::test]
+#[ignore]
+async fn members_and_invitations_are_managed_over_rest() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    w.join(acme, ada, "admin").await;
+    let (bob, bob_t) = w.person("bob").await;
+    let (cleo, cleo_t) = w.person("cleo").await;
+    let members = format!("/tenants/{acme}/members");
+    let one = format!("{members}/{bob}");
+    let mine = format!("/tenants/{acme}/my-roles");
+
+    let found = format!("/tenants/{acme}/assignable-entities?q=bob-&limit=20");
+    let found = ask(&w, &ada_t, 200, Method::GET, &found, None).await;
+    assert!(found["total"].as_i64() >= Some(1), "{found}");
+    ask(&w, &ada_t, 204, Method::PUT, &one, Some(json!({}))).await;
+    let roles = ask(&w, &bob_t, 200, Method::GET, &mine, None).await;
+    assert_eq!(roles, json!({ "roles": [] }));
+    let body = Some(json!({ "roles": ["admin"] }));
+    ask(&w, &ada_t, 204, Method::PATCH, &one, body).await;
+    let roles = ask(&w, &bob_t, 200, Method::GET, &mine, None).await;
+    assert_eq!(roles, json!({ "roles": ["admin"] }));
+    let list = ask(&w, &ada_t, 200, Method::GET, &members, None).await;
+    assert_eq!(list["total"], 2);
+    ask(&w, &ada_t, 204, Method::DELETE, &one, None).await;
+    ask(&w, &ada_t, 404, Method::DELETE, &one, None).await;
+    ask(&w, &bob_t, 403, Method::GET, &members, None).await;
+
+    let invitations = format!("/tenants/{acme}/invitations");
+    let invite = |who: Uuid| Some(json!({ "invitee_user_id": who, "roles": ["admin"] }));
+    ask(&w, &bob_t, 403, Method::POST, &invitations, invite(cleo)).await;
+    let made = ask(&w, &ada_t, 201, Method::POST, &invitations, invite(bob)).await;
+    assert_eq!(made["invitee_user_id"], json!(bob));
+    assert_eq!(made["roles"], json!(["admin"]));
+    let id = made["id"].as_str().expect("id");
+    let pending = format!("{invitations}?state=pending");
+    let list = ask(&w, &ada_t, 200, Method::GET, &pending, None).await;
+    assert_eq!(ids(&list), [id]);
+    let list = ask(&w, &bob_t, 200, Method::GET, "/invitations", None).await;
+    assert_eq!(ids(&list), [id]);
+
+    let accept = format!("{invitations}/accept");
+    let reject = format!("{invitations}/reject");
+    let revoke = format!("{invitations}/{id}");
+    ask(&w, &bob_t, 204, Method::POST, &reject, None).await;
+    let late = ask(&w, &bob_t, 400, Method::POST, &accept, None).await;
+    let rejected = json!({ "error": "invitation already rejected", "code": "BAD_REQUEST" });
+    assert_eq!(late, rejected);
+    ask(&w, &ada_t, 201, Method::POST, &invitations, invite(bob)).await;
+    ask(&w, &ada_t, 204, Method::DELETE, &revoke, None).await;
+    ask(&w, &ada_t, 201, Method::POST, &invitations, invite(bob)).await;
+    ask(&w, &bob_t, 204, Method::POST, &accept, None).await;
+    let roles = ask(&w, &bob_t, 200, Method::GET, &mine, None).await;
+    assert_eq!(roles, json!({ "roles": ["admin"] }));
+
+    // By the token of the email, which only the invitee gets.
+    let invited = atom::tenants::repo::create_invitation(
+        &db,
+        false,
+        acme,
+        ada,
+        atom::models::tenant::CreateTenantInvitation {
+            invitee_user_id: Some(cleo),
+            invitee_email: None,
+            roles: vec![],
+        },
+        3600,
+    );
+    let token = json!({ "token": invited.await.expect("invitation").token });
+    let path = "/invitations/accept";
+    ask(&w, &bob_t, 400, Method::POST, path, Some(token.clone())).await;
+    let joined = ask(&w, &cleo_t, 200, Method::POST, path, Some(token)).await;
+    assert_eq!(joined, json!({ "tenant_id": acme }));
+}
+
 /// A request that cannot be read, or comes from nobody, is refused in JSON
 /// with a code, like any other.
 #[tokio::test]
@@ -123,6 +200,7 @@ async fn a_bad_request_is_refused_in_json() {
             "/tenants",
             Some(json!({ "name": "Acme", "lias": "acme" })),
         ),
+        (Method::POST, "/invitations/accept", Some(json!([]))),
     ] {
         let (status, answer) = w.send(method, path, &ada_t, body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {answer}");
