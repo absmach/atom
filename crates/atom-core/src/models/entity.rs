@@ -103,7 +103,6 @@ pub struct ListEntities {
     /// substring search — an external identifier is looked up, not browsed.
     pub external_id: Option<String>,
     pub tenant_id: Option<Uuid>,
-    pub attributes_contains: Option<Value>,
     pub status: Option<EntityStatus>,
     #[serde(default)]
     pub deleted: DeletedFilter,

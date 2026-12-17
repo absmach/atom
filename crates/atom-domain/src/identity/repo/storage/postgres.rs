@@ -270,7 +270,7 @@ pub(super) async fn list_entities(
 ) -> Result<EntityList, AppError> {
     // What the caller may read, after the query's own values.
     let readable = |before| within.map_or("TRUE".to_string(), |r| r.filter("e.id", before));
-    let (items_within, total_within) = (readable(10), readable(8));
+    let (items_within, total_within) = (readable(9), readable(7));
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
     let kind = params.kind;
@@ -280,7 +280,6 @@ pub(super) async fn list_entities(
     let id = search_pattern(params.id);
     let q = search_pattern(params.q);
     let external_id = crate::models::external_id::normalize_external_id(params.external_id);
-    let attributes_contains = params.attributes_contains.filter(|attrs| !attrs.is_null());
     let order_by = entity_order_by(params.order, params.dir);
 
     let items_sql = format!(
@@ -290,13 +289,12 @@ pub(super) async fn list_entities(
            WHERE ($1::text IS NULL OR e.kind = $1)
              AND ($2::uuid IS NULL OR e.tenant_id = $2)
              AND ($3::text IS NULL OR e.status = $3)
-             AND ($4::text IS NULL OR e.name ILIKE $4 OR e.alias ILIKE $4 OR e.attributes::text ILIKE $4)
-             AND ($8::jsonb IS NULL OR e.attributes @> $8::jsonb)
+             AND ($4::text IS NULL OR e.name ILIKE $4 OR e.alias ILIKE $4)
              AND ($7::text = 'all'
                   OR ($7::text = 'live' AND e.deleted_at IS NULL)
                   OR ($7::text = 'deleted' AND e.deleted_at IS NOT NULL))
-             AND ($9::text IS NULL OR e.external_id = $9)
-             AND ($10::text IS NULL OR e.id::text ILIKE $10)
+             AND ($8::text IS NULL OR e.external_id = $8)
+             AND ($9::text IS NULL OR e.id::text ILIKE $9)
              AND ({items_within})
            ORDER BY {order_by}
            LIMIT $5 OFFSET $6"#,
@@ -309,7 +307,6 @@ pub(super) async fn list_entities(
         .bind(limit)
         .bind(offset)
         .bind(deleted)
-        .bind(attributes_contains.clone())
         .bind(external_id.clone())
         .bind(id.clone());
     let items = bind_readable!(items, within)
@@ -323,13 +320,12 @@ pub(super) async fn list_entities(
            WHERE ($1::text IS NULL OR e.kind = $1)
              AND ($2::uuid IS NULL OR e.tenant_id = $2)
              AND ($3::text IS NULL OR e.status = $3)
-             AND ($4::text IS NULL OR e.name ILIKE $4 OR e.alias ILIKE $4 OR e.attributes::text ILIKE $4)
-             AND ($6::jsonb IS NULL OR e.attributes @> $6::jsonb)
+             AND ($4::text IS NULL OR e.name ILIKE $4 OR e.alias ILIKE $4)
              AND ($5::text = 'all'
                   OR ($5::text = 'live' AND e.deleted_at IS NULL)
                   OR ($5::text = 'deleted' AND e.deleted_at IS NOT NULL))
-             AND ($7::text IS NULL OR e.external_id = $7)
-             AND ($8::text IS NULL OR e.id::text ILIKE $8)
+             AND ($6::text IS NULL OR e.external_id = $6)
+             AND ($7::text IS NULL OR e.id::text ILIKE $7)
              AND ({total_within})"#,
     );
     let total = sqlx::query_scalar::<_, i64>(&total_sql)
@@ -338,7 +334,6 @@ pub(super) async fn list_entities(
         .bind(status)
         .bind(q)
         .bind(deleted)
-        .bind(attributes_contains)
         .bind(external_id)
         .bind(id);
     let total: i64 = bind_readable!(total, within)

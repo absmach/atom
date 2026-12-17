@@ -70,7 +70,6 @@ async fn direct_lists_apply_order_before_pagination() {
             kind: None,
             external_id: None,
             tenant_id: Some(tenant_id),
-            attributes_contains: None,
             status: None,
             deleted: DeletedFilter::Live,
             limit: 2,

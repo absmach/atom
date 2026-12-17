@@ -265,7 +265,7 @@ pub(super) async fn list_entities(
 ) -> Result<EntityList, AppError> {
     // What the caller may read, after the query's own values.
     let readable = |before| within.map_or("1".to_string(), |r| r.filter("e.id", before));
-    let (items_within, total_within) = (readable(10), readable(8));
+    let (items_within, total_within) = (readable(9), readable(7));
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
     let kind = params.kind;
@@ -275,15 +275,14 @@ pub(super) async fn list_entities(
     let id = search_pattern(params.id);
     let q = search_pattern(params.q);
     let external_id = crate::models::external_id::normalize_external_id(params.external_id);
-    let attributes_contains = params.attributes_contains.filter(|attrs| !attrs.is_null());
     let order_by = entity_order_by(params.order, params.dir);
     // Native predicate selection exposes exact matches and the live-row
     // predicate to SQLite's planner, so the partial external-id index is
     // usable. Keep every bind slot present in both query variants.
     let (external_id_predicate, external_id_count_predicate) = if external_id.is_some() {
-        ("e.external_id = $9", "e.external_id = $7")
+        ("e.external_id = $8", "e.external_id = $6")
     } else {
-        ("$9 IS NULL", "$7 IS NULL")
+        ("$8 IS NULL", "$6 IS NULL")
     };
     let (deleted_predicate, deleted_count_predicate) = match params.deleted {
         crate::models::enums::DeletedFilter::Live => (
@@ -304,11 +303,10 @@ pub(super) async fn list_entities(
            WHERE ($1 IS NULL OR e.kind = $1)
              AND ($2 IS NULL OR e.tenant_id = $2)
              AND ($3 IS NULL OR e.status = $3)
-             AND ($4 IS NULL OR e.name LIKE $4 OR e.alias LIKE $4 OR atom_text(e.attributes) LIKE $4)
-             AND ($8 IS NULL OR atom_json_contains(e.attributes, $8))
+             AND ($4 IS NULL OR e.name LIKE $4 OR e.alias LIKE $4)
              AND ({deleted_predicate})
              AND ({external_id_predicate})
-             AND ($10 IS NULL OR atom_text(e.id) LIKE $10)
+             AND ($9 IS NULL OR atom_text(e.id) LIKE $9)
              AND ({items_within})
            ORDER BY {order_by}
            LIMIT $5 OFFSET $6"#,
@@ -321,7 +319,6 @@ pub(super) async fn list_entities(
         .bind(limit)
         .bind(offset)
         .bind(deleted)
-        .bind(attributes_contains.as_ref().map(Value::to_string))
         .bind(external_id.clone())
         .bind(id.clone());
     let items = bind_readable!(items, within)
@@ -335,11 +332,10 @@ pub(super) async fn list_entities(
            WHERE ($1 IS NULL OR e.kind = $1)
              AND ($2 IS NULL OR e.tenant_id = $2)
              AND ($3 IS NULL OR e.status = $3)
-             AND ($4 IS NULL OR e.name LIKE $4 OR e.alias LIKE $4 OR atom_text(e.attributes) LIKE $4)
-             AND ($6 IS NULL OR atom_json_contains(e.attributes, $6))
+             AND ($4 IS NULL OR e.name LIKE $4 OR e.alias LIKE $4)
              AND ({deleted_count_predicate})
              AND ({external_id_count_predicate})
-             AND ($8 IS NULL OR atom_text(e.id) LIKE $8)
+             AND ($7 IS NULL OR atom_text(e.id) LIKE $7)
              AND ({total_within})"#,
     );
     let total = sqlx::query_scalar::<_, i64>(&total_sql)
@@ -348,7 +344,6 @@ pub(super) async fn list_entities(
         .bind(status)
         .bind(q)
         .bind(deleted)
-        .bind(attributes_contains.map(|v| v.to_string()))
         .bind(external_id)
         .bind(id);
     let total: i64 = bind_readable!(total, within)

@@ -1,5 +1,4 @@
 use async_graphql::{Context, Object, Result, ID};
-use serde_json::Value;
 
 use crate::{
     audit,
@@ -80,7 +79,6 @@ impl EntityQuery {
         kind: Option<GqlEntityKind>,
         external_id: Option<String>,
         tenant_id: Option<ID>,
-        attributes_contains: Option<Value>,
         status: Option<GqlEntityStatus>,
         deleted: Option<GqlDeletedFilter>,
         order: Option<GqlEntityOrderField>,
@@ -115,7 +113,6 @@ impl EntityQuery {
                     kind: parsed_kind,
                     external_id,
                     tenant_id,
-                    attributes_contains,
                     status: parsed_status,
                     deleted,
                     limit,
@@ -141,7 +138,6 @@ impl EntityQuery {
                 kind: parsed_kind,
                 external_id,
                 tenant_id,
-                attributes_contains,
                 status: parsed_status,
                 deleted,
                 limit,
