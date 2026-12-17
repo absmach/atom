@@ -96,6 +96,10 @@
     {"name":"tenant.restore","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"tenant.status.update","targetKinds":["tenant"],"outcomeProfile":"allow_only","publicationProfile":"internal_observation"},
     {"name":"tenant.update","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"tenant_invitation.accept","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"tenant_invitation.create","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"tenant_invitation.reject","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"tenant_invitation.revoke","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"tenant_member.add","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"tenant_member.remove","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"tenant_member.update","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"}

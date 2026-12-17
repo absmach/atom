@@ -4,14 +4,15 @@
 use serde_json::json;
 use uuid::Uuid;
 
-use super::members::require_members;
+use super::{members::require_members, on_tenant};
 use crate::{
+    audit::AuditMeta,
     auth::AuthContext,
     error::AppError,
     models::tenant::{
         CreateTenantInvitation, ListTenantInvitations, TenantInvitation, TenantInvitationList,
     },
-    operation::callout,
+    operation::{audited, callout},
     state::AppState,
     tenants::{email, repo},
 };
@@ -69,10 +70,19 @@ pub async fn create(
         } })
     })
     .await?;
-    require_members(state, auth, tenant).await?;
-    let expiry = state.config.invitation_expiry_secs;
-    let by = auth.entity_id;
-    let created = repo::create_invitation(state.pool(), tenant, by, input, expiry).await?;
+    let details = json!({ "entity_id": input.invitee_user_id, "roles": input.roles });
+    let result = async {
+        require_members(state, auth, tenant).await?;
+        let (events, expiry) = (
+            state.config.events.enabled(),
+            state.config.invitation_expiry_secs,
+        );
+        let by = auth.entity_id;
+        repo::create_invitation(state.pool(), events, tenant, by, input, expiry).await
+    }
+    .await;
+    let meta = on_tenant(auth, tenant, "tenant_invitation.create");
+    let created = audited(state, meta, details, result).await?;
     if let (Some(to), Some(token)) = (&created.email, &created.token) {
         email::send_invitation_email(&state.config, to, token).await?;
     }
@@ -92,8 +102,15 @@ pub async fn revoke(
         || json!({ "tenantId": tenant, "invitationId": invitation }),
     )
     .await?;
-    require_members(state, auth, tenant).await?;
-    repo::revoke_invitation_by_id(state.pool(), tenant, invitation).await
+    let result = async {
+        require_members(state, auth, tenant).await?;
+        let events = state.config.events.enabled();
+        let by = auth.entity_id;
+        repo::revoke_invitation_by_id(state.pool(), events, tenant, by, invitation).await
+    }
+    .await;
+    let meta = on_tenant(auth, tenant, "tenant_invitation.revoke");
+    audited(state, meta, json!({ "invitation_id": invitation }), result).await
 }
 
 /// Join `tenant` with the roles of the caller's invitation to it.
@@ -105,7 +122,10 @@ pub async fn accept(state: &AppState, auth: &AuthContext, tenant: Uuid) -> Resul
         || json!({ "tenantId": tenant }),
     )
     .await?;
-    repo::accept_invitation(state.pool(), tenant, auth.entity_id).await
+    let events = state.config.events.enabled();
+    let result = repo::accept_invitation(state.pool(), events, tenant, auth.entity_id).await;
+    let meta = on_tenant(auth, tenant, "tenant_invitation.accept");
+    audited(state, meta, json!({}), result).await
 }
 
 /// Join the tenant an emailed `token` invites the caller to. Returns its id.
@@ -116,7 +136,16 @@ pub async fn accept_token(
     token: &str,
 ) -> Result<Uuid, AppError> {
     callout(state, auth, "acceptTenantInvitationToken", || json!({})).await?;
-    repo::accept_invitation_token(state.pool(), token, auth.entity_id).await
+    let events = state.config.events.enabled();
+    let result = repo::accept_invitation_token(state.pool(), events, token, auth.entity_id).await;
+    let meta = AuditMeta {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: None,
+        target_kind: "tenant",
+        target_id: None,
+        event: "tenant_invitation.accept",
+    };
+    audited(state, meta, json!({}), result).await
 }
 
 /// Decline the caller's invitation to `tenant`.
@@ -128,5 +157,8 @@ pub async fn reject(state: &AppState, auth: &AuthContext, tenant: Uuid) -> Resul
         || json!({ "tenantId": tenant }),
     )
     .await?;
-    repo::reject_invitation(state.pool(), tenant, auth.entity_id).await
+    let events = state.config.events.enabled();
+    let result = repo::reject_invitation(state.pool(), events, tenant, auth.entity_id).await;
+    let meta = on_tenant(auth, tenant, "tenant_invitation.reject");
+    audited(state, meta, json!({}), result).await
 }

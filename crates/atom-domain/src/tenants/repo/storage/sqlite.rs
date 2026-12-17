@@ -117,21 +117,6 @@ pub(super) async fn revoke_invitation_by_id(
     .map(|result| result.rows_affected())
 }
 
-pub(super) async fn revoke_invitation(
-    conn: &mut sqlx::SqliteConnection,
-    invitation_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"UPDATE tenant_invitations
-           SET revoked_at = now(), updated_at = now()
-           WHERE id = $1"#,
-    )
-    .bind(invitation_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
 pub(super) async fn reject_invitation(
     conn: &mut sqlx::SqliteConnection,
     invitation_id: Uuid,
@@ -142,24 +127,6 @@ pub(super) async fn reject_invitation(
            WHERE id = $1"#,
     )
     .bind(invitation_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
-pub(super) async fn add_invited_member(
-    conn: &mut sqlx::SqliteConnection,
-    tenant_id: Uuid,
-    invitee_user_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
-           SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
-           ON CONFLICT (tenant_id, principal_id)
-           DO UPDATE SET status = 'active'"#,
-    )
-    .bind(tenant_id)
-    .bind(invitee_user_id)
     .execute(&mut *conn)
     .await
     .map(|result| result.rows_affected())
@@ -183,29 +150,6 @@ pub(super) async fn accept_invitation(
     )
     .bind(invitation_id)
     .bind(invitee_user_id)
-    .fetch_one(&mut *conn)
-    .await
-    .map(|roles| roles.0)
-}
-
-pub(super) async fn accept_token(
-    conn: &mut sqlx::SqliteConnection,
-    invitation_id: Uuid,
-    actor_id: Uuid,
-) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
-        r#"UPDATE tenant_invitations
-           SET invitee_user_id = $2,
-               accepted_by = $2,
-               accepted_at = now(),
-               rejected_at = NULL,
-               revoked_at = NULL,
-               updated_at = now()
-           WHERE id = $1
-           RETURNING roles"#,
-    )
-    .bind(invitation_id)
-    .bind(actor_id)
     .fetch_one(&mut *conn)
     .await
     .map(|roles| roles.0)
@@ -512,7 +456,7 @@ pub(super) async fn tenant_invitations(
 /// transaction; the returned invitation is loaded before committing.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn upsert_invitation(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     tenant_id: Uuid,
     invitee_user_id: Option<Uuid>,
     email: Option<String>,
@@ -521,9 +465,8 @@ pub(super) async fn upsert_invitation(
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<TenantInvitation, sqlx::Error> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let updated = update_invitation(
-        &mut tx,
+        conn,
         tenant_id,
         invitee_user_id,
         email.clone(),
@@ -537,7 +480,7 @@ pub(super) async fn upsert_invitation(
         Some(id) => id,
         None => {
             insert_invitation(
-                &mut tx,
+                conn,
                 tenant_id,
                 invitee_user_id,
                 email,
@@ -549,9 +492,7 @@ pub(super) async fn upsert_invitation(
             .await?
         }
     };
-    let invitation = sqlx::query_as::<_, TenantInvitation>(&format!("SELECT {INVITATION_COLS} FROM tenant_invitations ti LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL WHERE ti.id = $1")).bind(id).fetch_one(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(invitation)
+    sqlx::query_as::<_, TenantInvitation>(&format!("SELECT {INVITATION_COLS} FROM tenant_invitations ti LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL WHERE ti.id = $1")).bind(id).fetch_one(&mut *conn).await
 }
 
 #[allow(clippy::too_many_arguments)]

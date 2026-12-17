@@ -447,6 +447,7 @@ async fn invitation_by_email_does_not_resolve_to_soft_deleted_user() {
     // invite to the tombstoned entity.
     let created = atom::tenants::repo::create_invitation(
         &pool,
+        false,
         tenant_id,
         inviter,
         CreateTenantInvitation {
@@ -994,7 +995,7 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
         .await
         .expect("delete tenant");
     assert!(
-        atom::tenants::repo::accept_invitation(&pool, deleted_tenant, tenant_invitee)
+        atom::tenants::repo::accept_invitation(&pool, false, deleted_tenant, tenant_invitee)
             .await
             .is_err(),
         "deleted tenant invitation must not be accepted"
@@ -1038,9 +1039,14 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
         .await
         .expect("delete subject");
     assert!(
-        atom::tenants::repo::accept_invitation(&pool, deleted_subject_tenant, deleted_subject)
-            .await
-            .is_err(),
+        atom::tenants::repo::accept_invitation(
+            &pool,
+            false,
+            deleted_subject_tenant,
+            deleted_subject
+        )
+        .await
+        .is_err(),
         "deleted invitee must not be accepted"
     );
     assert_eq!(

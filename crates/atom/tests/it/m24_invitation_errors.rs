@@ -5,7 +5,7 @@
 //! DATABASE_URL=postgres://... cargo test --test m24_invitation_errors -- --ignored
 //! ```
 
-use crate::common;
+use crate::common::{self, app::World, db::query_as};
 
 use atom::db::Database;
 use atom::{
@@ -16,6 +16,9 @@ use atom::{
     },
     tenants::repo as tenant_repo,
 };
+use axum::http::Method;
+use serde_json::{json, Value};
+use sqlx::types::Json;
 use uuid::Uuid;
 
 async fn make_entity(pool: &Database, name: &str) -> Uuid {
@@ -102,6 +105,7 @@ async fn create_email_invitation(
 ) -> (Uuid, String) {
     let created = tenant_repo::create_invitation(
         pool,
+        false,
         tenant_id,
         inviter_id,
         CreateTenantInvitation {
@@ -186,14 +190,14 @@ async fn direct_invitation_accept_reports_state_specific_errors() {
         set_invitation_state(&pool, invitation, state).await;
 
         assert_err_contains(
-            tenant_repo::accept_invitation(&pool, tenant, invitee).await,
+            tenant_repo::accept_invitation(&pool, false, tenant, invitee).await,
             expected,
         );
     }
 
     let tenant = make_tenant(&pool, &format!("invitation-missing-{}", Uuid::new_v4())).await;
     assert_err_contains(
-        tenant_repo::accept_invitation(&pool, tenant, invitee).await,
+        tenant_repo::accept_invitation(&pool, false, tenant, invitee).await,
         "tenant invitation not found",
     );
 }
@@ -218,21 +222,27 @@ async fn invitation_token_accept_reports_state_specific_errors() {
         set_invitation_state(&pool, invitation, state).await;
 
         assert_err_contains(
-            tenant_repo::accept_invitation_token(&pool, &token, invitee).await,
+            tenant_repo::accept_invitation_token(&pool, false, &token, invitee).await,
             expected,
         );
     }
 
     assert_err_contains(
-        tenant_repo::accept_invitation_token(&pool, &unknown_invitation_token(), invitee).await,
+        tenant_repo::accept_invitation_token(&pool, false, &unknown_invitation_token(), invitee)
+            .await,
         "invitation not found",
     );
 
     let invalid_tenant = make_tenant(&pool, &format!("token-invalid-{}", Uuid::new_v4())).await;
     let (_, valid_token) = create_email_invitation(&pool, invalid_tenant, inviter, &email).await;
     assert_err_contains(
-        tenant_repo::accept_invitation_token(&pool, &replace_token_secret(&valid_token), invitee)
-            .await,
+        tenant_repo::accept_invitation_token(
+            &pool,
+            false,
+            &replace_token_secret(&valid_token),
+            invitee,
+        )
+        .await,
         "invalid invitation token",
     );
 
@@ -241,7 +251,7 @@ async fn invitation_token_accept_reports_state_specific_errors() {
     let (_, token) = create_email_invitation(&pool, wrong_user_tenant, inviter, &email).await;
     let other = make_entity(&pool, &format!("token-other-{}", Uuid::new_v4())).await;
     assert_err_contains(
-        tenant_repo::accept_invitation_token(&pool, &token, other).await,
+        tenant_repo::accept_invitation_token(&pool, false, &token, other).await,
         "invitation does not belong to this user",
     );
 }
@@ -285,11 +295,12 @@ async fn email_invitation_token_proves_and_records_address_ownership() {
     assert!(hidden.items.is_empty());
 
     assert_err_contains(
-        tenant_repo::accept_invitation(&pool, tenant, claimant).await,
+        tenant_repo::accept_invitation(&pool, false, tenant, claimant).await,
         "tenant invitation not found",
     );
     assert_err_contains(
-        tenant_repo::accept_invitation_token(&pool, &replace_token_secret(&token), claimant).await,
+        tenant_repo::accept_invitation_token(&pool, false, &replace_token_secret(&token), claimant)
+            .await,
         "invalid invitation token",
     );
     let still_unverified: Option<chrono::DateTime<chrono::Utc>> = crate::common::db::query_scalar(
@@ -302,7 +313,7 @@ async fn email_invitation_token_proves_and_records_address_ownership() {
     .expect("verification state after invalid token");
     assert!(still_unverified.is_none());
 
-    let accepted_tenant = tenant_repo::accept_invitation_token(&pool, &token, claimant)
+    let accepted_tenant = tenant_repo::accept_invitation_token(&pool, false, &token, claimant)
         .await
         .expect("mailbox token proves the claimant owns the address");
     assert_eq!(accepted_tenant, tenant);
@@ -348,7 +359,7 @@ async fn email_invitation_token_proves_and_records_address_ownership() {
     assert_eq!(visible.items.len(), 1);
     assert_eq!(visible.items[0].id, second_invitation_id);
 
-    tenant_repo::accept_invitation(&pool, second_tenant, claimant)
+    tenant_repo::accept_invitation(&pool, false, second_tenant, claimant)
         .await
         .expect("verified address accepts invitation");
 }
@@ -381,7 +392,7 @@ async fn email_invitation_acceptance_works_with_a_single_connection_pool() {
 
     let accepted_tenant = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        tenant_repo::accept_invitation_token(&pool, &token, invitee),
+        tenant_repo::accept_invitation_token(&pool, false, &token, invitee),
     )
     .await
     .expect("accept must not wait for a second pool connection")
@@ -398,7 +409,7 @@ async fn reject_and_revoke_invitation_report_state_specific_errors() {
 
     let missing_tenant = make_tenant(&pool, &format!("rr-missing-{}", Uuid::new_v4())).await;
     assert_err_contains(
-        tenant_repo::reject_invitation(&pool, missing_tenant, invitee).await,
+        tenant_repo::reject_invitation(&pool, false, missing_tenant, invitee).await,
         "tenant invitation not found",
     );
 
@@ -406,7 +417,7 @@ async fn reject_and_revoke_invitation_report_state_specific_errors() {
     let accepted = insert_user_invitation(&pool, accepted_tenant, inviter, invitee).await;
     set_invitation_state(&pool, accepted, "accepted").await;
     assert_err_contains(
-        tenant_repo::reject_invitation(&pool, accepted_tenant, invitee).await,
+        tenant_repo::reject_invitation(&pool, false, accepted_tenant, invitee).await,
         "invitation already accepted",
     );
 
@@ -414,12 +425,20 @@ async fn reject_and_revoke_invitation_report_state_specific_errors() {
     let revoked = insert_user_invitation(&pool, revoked_tenant, inviter, invitee).await;
     set_invitation_state(&pool, revoked, "revoked").await;
     assert_err_contains(
-        tenant_repo::revoke_invitation_by_id(&pool, revoked_tenant, revoked).await,
+        tenant_repo::revoke_invitation_by_id(&pool, false, revoked_tenant, Uuid::new_v4(), revoked)
+            .await,
         "invitation already revoked",
     );
 
     assert_err_contains(
-        tenant_repo::revoke_invitation_by_id(&pool, revoked_tenant, Uuid::new_v4()).await,
+        tenant_repo::revoke_invitation_by_id(
+            &pool,
+            false,
+            revoked_tenant,
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        )
+        .await,
         "tenant invitation not found",
     );
 }
@@ -445,9 +464,10 @@ async fn reinviting_existing_invitee_keeps_the_emailed_token_valid() {
     );
 
     // The freshly emailed (second) token must resolve to that row.
-    let accepted_tenant = tenant_repo::accept_invitation_token(&pool, &second_token, invitee)
-        .await
-        .expect("accept the just-sent invitation token");
+    let accepted_tenant =
+        tenant_repo::accept_invitation_token(&pool, false, &second_token, invitee)
+            .await
+            .expect("accept the just-sent invitation token");
     assert_eq!(accepted_tenant, tenant);
 
     // The superseded first token pointed at the same row id but an old
@@ -462,7 +482,7 @@ async fn reinviting_existing_invitee_keeps_the_emailed_token_valid() {
     let (_, stale_token) = create_email_invitation(&pool, tenant2, inviter2, &email2).await;
     let (_, _fresh_token) = create_email_invitation(&pool, tenant2, inviter2, &email2).await;
     assert_err_contains(
-        tenant_repo::accept_invitation_token(&pool, &stale_token, invitee2).await,
+        tenant_repo::accept_invitation_token(&pool, false, &stale_token, invitee2).await,
         "invalid invitation token",
     );
 }
@@ -523,4 +543,109 @@ async fn expired_invitations_are_excluded_from_the_pending_filter() {
         "the expired invitee's own pending list must not include it either"
     );
     assert!(user_pending.items.is_empty());
+}
+
+/// What happens to an invitation is an event and an audit record, and so is a
+/// refusal an event. Accepting also says that the tenant has a new member.
+#[tokio::test]
+#[ignore]
+async fn invitations_are_recorded() {
+    let pool = crate::common::pool().await;
+    let w = World::start(pool.clone()).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    w.join(acme, ada, "admin").await;
+    let (bob, bob_t) = w.person("bob").await;
+    let ask = |token: String, what: String| {
+        let w = &w;
+        async move {
+            let body = json!({ "query": format!("mutation {{ {what} }}") });
+            let (_, answer) = w.send(Method::POST, "/graphql", &token, Some(body)).await;
+            answer
+        }
+    };
+    let invite = format!(
+        r#"createTenantInvitation(tenantId: "{acme}", input: {{ inviteeUserId: "{bob}", roles: ["admin"] }}) {{ id }}"#
+    );
+    let invited = || async {
+        let answer = ask(ada_t.clone(), invite.clone()).await;
+        let id = &answer["data"]["createTenantInvitation"]["id"];
+        id.as_str()
+            .unwrap_or_else(|| panic!("{answer}"))
+            .to_string()
+    };
+
+    // Bob manages nobody in Acme, and has no invitation yet.
+    ask(bob_t.clone(), invite.clone()).await;
+    let accept = format!(r#"acceptTenantInvitation(tenantId: "{acme}")"#);
+    ask(bob_t.clone(), accept.clone()).await;
+    let first = invited().await;
+    let reject = format!(r#"rejectTenantInvitation(tenantId: "{acme}")"#);
+    ask(bob_t.clone(), reject).await;
+    // Inviting bob again renews the same invitation.
+    assert_eq!(invited().await, first);
+    let revoke = format!(r#"revokeTenantInvitation(tenantId: "{acme}", invitationId: "{first}")"#);
+    ask(ada_t.clone(), revoke).await;
+    invited().await;
+    let answer = ask(bob_t.clone(), accept).await;
+    assert_eq!(answer["data"]["acceptTenantInvitation"], true, "{answer}");
+
+    let rows = |sql: &'static str, sqlite: &'static str| {
+        let pool = &pool;
+        async move {
+            query_as::<(String, String, Uuid, Json<Value>)>(sql, sqlite)
+                .bind(acme)
+                .fetch_all(pool)
+                .await
+                .expect("events")
+        }
+    };
+    let made = json!({ "invitation_id": first, "entity_id": bob, "roles": ["admin"] });
+    let about = json!({ "invitation_id": first });
+    let joined = json!({ "entity_id": bob, "roles": ["admin"] });
+    let accepted = json!({ "invitation_id": first, "roles": ["admin"] });
+    let done = [
+        ("tenant_invitation.create", ada, &made),
+        ("tenant_invitation.reject", bob, &about),
+        ("tenant_invitation.create", ada, &made),
+        ("tenant_invitation.revoke", ada, &about),
+        ("tenant_invitation.create", ada, &made),
+        ("tenant_member.add", bob, &joined),
+        ("tenant_invitation.accept", bob, &accepted),
+    ];
+    let events = rows(
+        "SELECT event, payload->>'outcome', actor_entity_id, payload->'details' FROM event_outbox
+          WHERE tenant_id = $1 ORDER BY created_at, event DESC",
+        "SELECT event, payload->>'outcome', actor_entity_id, payload->'details' FROM event_outbox
+          WHERE tenant_id = $1 ORDER BY rowid",
+    )
+    .await;
+    let names = |outcome: &str| -> Vec<_> {
+        let such = events.iter().filter(|(_, o, ..)| o == outcome);
+        such.map(|(event, ..)| event.as_str()).collect()
+    };
+    assert_eq!(names("deny"), ["tenant_invitation.create"]);
+    assert_eq!(names("error"), ["tenant_invitation.accept"]);
+    let allowed: Vec<_> = events
+        .iter()
+        .filter(|(_, outcome, ..)| outcome == "allow")
+        .map(|(event, _, actor, details)| (event.as_str(), *actor, &details.0))
+        .collect();
+    assert_eq!(allowed, done);
+
+    let audited = rows(
+        "SELECT event, outcome, actor_entity_id, details FROM audit_logs
+          WHERE tenant_id = $1 AND event LIKE 'tenant_invitation.%' ORDER BY created_at",
+        "SELECT event, outcome, actor_entity_id, details FROM audit_logs
+          WHERE tenant_id = $1 AND event LIKE 'tenant_invitation.%' ORDER BY rowid",
+    )
+    .await;
+    let audited: Vec<_> = audited
+        .iter()
+        .map(|(event, _, actor, details)| (event.as_str(), *actor, &details.0))
+        .collect();
+    let invitations = done
+        .iter()
+        .filter(|(event, ..)| *event != "tenant_member.add");
+    assert_eq!(audited, invitations.copied().collect::<Vec<_>>());
 }

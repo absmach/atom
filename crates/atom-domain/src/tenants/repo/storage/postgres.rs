@@ -120,21 +120,6 @@ pub(super) async fn revoke_invitation_by_id(
     .map(|result| result.rows_affected())
 }
 
-pub(super) async fn revoke_invitation(
-    conn: &mut sqlx::PgConnection,
-    invitation_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"UPDATE tenant_invitations
-           SET revoked_at = now(), updated_at = now()
-           WHERE id = $1"#,
-    )
-    .bind(invitation_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
 pub(super) async fn reject_invitation(
     conn: &mut sqlx::PgConnection,
     invitation_id: Uuid,
@@ -145,24 +130,6 @@ pub(super) async fn reject_invitation(
            WHERE id = $1"#,
     )
     .bind(invitation_id)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
-}
-
-pub(super) async fn add_invited_member(
-    conn: &mut sqlx::PgConnection,
-    tenant_id: Uuid,
-    invitee_user_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
-           SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
-           ON CONFLICT (tenant_id, principal_id)
-           DO UPDATE SET status = 'active'"#,
-    )
-    .bind(tenant_id)
-    .bind(invitee_user_id)
     .execute(&mut *conn)
     .await
     .map(|result| result.rows_affected())
@@ -186,29 +153,6 @@ pub(super) async fn accept_invitation(
     )
     .bind(invitation_id)
     .bind(invitee_user_id)
-    .fetch_one(&mut *conn)
-    .await
-    .map(|roles| roles.0)
-}
-
-pub(super) async fn accept_token(
-    conn: &mut sqlx::PgConnection,
-    invitation_id: Uuid,
-    actor_id: Uuid,
-) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
-        r#"UPDATE tenant_invitations
-           SET invitee_user_id = $2,
-               accepted_by = $2,
-               accepted_at = now(),
-               rejected_at = NULL,
-               revoked_at = NULL,
-               updated_at = now()
-           WHERE id = $1
-           RETURNING roles"#,
-    )
-    .bind(invitation_id)
-    .bind(actor_id)
     .fetch_one(&mut *conn)
     .await
     .map(|roles| roles.0)
@@ -523,7 +467,7 @@ pub(super) async fn tenant_invitations(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn upsert_invitation(
-    pool: &sqlx::PgPool,
+    conn: &mut sqlx::PgConnection,
     tenant_id: Uuid,
     invitee_user_id: Option<Uuid>,
     email: Option<String>,
@@ -575,7 +519,7 @@ pub(super) async fn upsert_invitation(
     .bind(sqlx::types::Json(roles))
     .bind(token_hash)
     .bind(expires_at)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await
 }
 

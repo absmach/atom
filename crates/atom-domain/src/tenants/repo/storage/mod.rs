@@ -83,16 +83,6 @@ pub(super) async fn revoke_invitation_by_id(
     }
 }
 
-pub(super) async fn revoke_invitation(
-    tx: &mut DbTransaction<'_>,
-    invitation_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::revoke_invitation(conn, invitation_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::revoke_invitation(conn, invitation_id).await,
-    }
-}
-
 pub(super) async fn reject_invitation(
     tx: &mut DbTransaction<'_>,
     invitation_id: Uuid,
@@ -100,21 +90,6 @@ pub(super) async fn reject_invitation(
     match tx {
         DbTransaction::Postgres(conn) => postgres::reject_invitation(conn, invitation_id).await,
         DbTransaction::Sqlite(conn) => sqlite::reject_invitation(conn, invitation_id).await,
-    }
-}
-
-pub(super) async fn add_invited_member(
-    tx: &mut DbTransaction<'_>,
-    tenant_id: Uuid,
-    invitee_user_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::add_invited_member(conn, tenant_id, invitee_user_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::add_invited_member(conn, tenant_id, invitee_user_id).await
-        }
     }
 }
 
@@ -130,19 +105,6 @@ pub(super) async fn accept_invitation(
         DbTransaction::Sqlite(conn) => {
             sqlite::accept_invitation(conn, invitation_id, invitee_user_id).await
         }
-    }
-}
-
-pub(super) async fn accept_token(
-    tx: &mut DbTransaction<'_>,
-    invitation_id: Uuid,
-    actor_id: Uuid,
-) -> Result<Vec<String>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::accept_token(conn, invitation_id, actor_id).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::accept_token(conn, invitation_id, actor_id).await,
     }
 }
 
@@ -328,7 +290,7 @@ pub(super) async fn tenant_invitations(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn upsert_invitation(
-    pool: &Database,
+    tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
     invitee_user_id: Option<Uuid>,
     email: Option<String>,
@@ -337,10 +299,10 @@ pub(super) async fn upsert_invitation(
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<TenantInvitation, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => {
+    match tx {
+        DbTransaction::Postgres(conn) => {
             postgres::upsert_invitation(
-                pool,
+                conn,
                 tenant_id,
                 invitee_user_id,
                 email,
@@ -351,9 +313,9 @@ pub(super) async fn upsert_invitation(
             )
             .await
         }
-        Database::Sqlite(db) => {
+        DbTransaction::Sqlite(conn) => {
             sqlite::upsert_invitation(
-                &db.pool,
+                conn,
                 tenant_id,
                 invitee_user_id,
                 email,

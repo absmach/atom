@@ -5,12 +5,15 @@ use rand::{rngs::OsRng, RngCore};
 use uuid::Uuid;
 
 use crate::{
+    audit::AuditEvent,
     db::DbTransaction,
     error::{db_err, restore_conflict, AppError},
     identity::service::{hash_secret, verify_secret},
     models::{
         entity::{Entity, EntityList},
-        enums::{EntityStatus, InvitationState, SortDir, TenantOrderField, TenantStatus},
+        enums::{
+            AuditOutcome, EntityStatus, InvitationState, SortDir, TenantOrderField, TenantStatus,
+        },
         tenant::{
             CreateTenant, CreateTenantInvitation, ListTenantInvitations, ListTenants, Tenant,
             TenantInvitation, TenantInvitationList, TenantList, UpdateTenant,
@@ -716,6 +719,7 @@ fn search_pattern(q: Option<String>) -> Option<String> {
 
 pub async fn create_invitation(
     pool: &Database,
+    events_enabled: bool,
     tenant_id: Uuid,
     invited_by: Uuid,
     req: CreateTenantInvitation,
@@ -756,18 +760,35 @@ pub async fn create_invitation(
     let token_hash = hash_secret(token_secret.as_bytes())?;
     let expires_at = checked_invitation_expiration(expiry_secs)?;
 
+    let roles = valid_member_roles(req.roles)?;
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
     let invitation = storage::upsert_invitation(
-        pool,
+        &mut tx,
         tenant_id,
         invitee_user_id,
         email.clone(),
         invited_by,
-        &valid_member_roles(req.roles)?,
+        &roles,
         token_hash,
         expires_at,
     )
     .await
     .map_err(db_err)?;
+    let event = AuditEvent {
+        actor_entity_id: Some(invited_by),
+        tenant_id: Some(tenant_id),
+        target_kind: Some("tenant"),
+        target_id: Some(tenant_id),
+        event: "tenant_invitation.create",
+        outcome: AuditOutcome::Allow,
+        details: serde_json::json!({
+            "invitation_id": invitation.id,
+            "entity_id": invitation.invitee_user_id,
+            "roles": roles,
+        }),
+    };
+    crate::audit::commit_with_audit(pool, tx, events_enabled, &event).await?;
 
     let token = format!(
         "atomi_{}_{}",
@@ -1052,18 +1073,21 @@ pub async fn member_roles(
 
 pub async fn accept_invitation(
     pool: &Database,
+    events_enabled: bool,
     tenant_id: Uuid,
     invitee_user_id: Uuid,
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let roles = accept_invitation_row(&mut tx, tenant_id, invitee_user_id).await?;
-    join_as_invited(&mut tx, tenant_id, invitee_user_id, &roles).await?;
-    tx.commit().await.map_err(db_err)?;
-    Ok(())
+    let row = invitation_row_for_invitee(&mut tx, tenant_id, invitee_user_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("tenant invitation not found"))?;
+    ensure_invitation_pending(&row)?;
+    join_as_invited(pool, tx, events_enabled, row, invitee_user_id).await
 }
 
 pub async fn accept_invitation_token(
     pool: &Database,
+    events_enabled: bool,
     token: &str,
     actor_id: Uuid,
 ) -> Result<Uuid, AppError> {
@@ -1104,30 +1128,8 @@ pub async fn accept_invitation_token(
         }
     }
 
-    let invitation_id: Uuid = row.id;
-    let roles = storage::accept_token(&mut tx, invitation_id, actor_id)
-        .await
-        .map_err(db_err)?;
-
-    join_as_invited(&mut tx, tenant_id, actor_id, &roles).await?;
-    tx.commit().await.map_err(db_err)?;
+    join_as_invited(pool, tx, events_enabled, row, actor_id).await?;
     Ok(tenant_id)
-}
-
-async fn accept_invitation_row(
-    tx: &mut DbTransaction<'_>,
-    tenant_id: Uuid,
-    invitee_user_id: Uuid,
-) -> Result<Vec<String>, AppError> {
-    let row = invitation_row_for_invitee(tx, tenant_id, invitee_user_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("tenant invitation not found"))?;
-    ensure_invitation_pending(&row)?;
-    let invitation_id: Uuid = row.id;
-
-    storage::accept_invitation(tx, invitation_id, invitee_user_id)
-        .await
-        .map_err(db_err)
 }
 
 /// Lock `entity_id` (and its own tenant) as a live, active entity, or refuse
@@ -1141,26 +1143,53 @@ async fn lock_member_entity(tx: &mut DbTransaction<'_>, entity_id: Uuid) -> Resu
     }
 }
 
-/// Make the invitee an active member holding the invitation's `roles`.
+/// Accept `invitation`: make the invitee an active member holding its roles,
+/// and commit that with its events.
 async fn join_as_invited(
-    tx: &mut DbTransaction<'_>,
-    tenant_id: Uuid,
-    invitee_user_id: Uuid,
-    roles: &[String],
+    pool: &Database,
+    mut tx: DbTransaction<'static>,
+    events_enabled: bool,
+    invitation: InvitationRecord,
+    invitee: Uuid,
 ) -> Result<(), AppError> {
-    lock_active_tenant(tx, tenant_id).await?;
-    lock_member_entity(tx, invitee_user_id).await?;
-    storage::add_invited_member(tx, tenant_id, invitee_user_id)
+    let tenant_id = invitation.tenant_id;
+    let roles = storage::accept_invitation(&mut tx, invitation.id, invitee)
         .await
         .map_err(db_err)?;
-    storage::set_member_roles(tx, tenant_id, invitee_user_id, roles)
+    lock_active_tenant(&mut tx, tenant_id).await?;
+    lock_member_entity(&mut tx, invitee).await?;
+    let joined = storage::add_member(&mut tx, tenant_id, invitee)
         .await
         .map_err(db_err)?;
-    Ok(())
+    let given = storage::set_member_roles(&mut tx, tenant_id, invitee, &roles)
+        .await
+        .map_err(db_err)?;
+    if joined + given > 0 {
+        let meta = crate::audit::AuditMeta {
+            actor_entity_id: Some(invitee),
+            tenant_id: Some(tenant_id),
+            target_kind: "tenant",
+            target_id: Some(tenant_id),
+            event: "tenant_member.add",
+        };
+        let details = serde_json::json!({ "entity_id": invitee, "roles": roles });
+        crate::audit::observe_in_tx(&mut tx, events_enabled, &meta, &details).await?;
+    }
+    let event = AuditEvent {
+        actor_entity_id: Some(invitee),
+        tenant_id: Some(tenant_id),
+        target_kind: Some("tenant"),
+        target_id: Some(tenant_id),
+        event: "tenant_invitation.accept",
+        outcome: AuditOutcome::Allow,
+        details: serde_json::json!({ "invitation_id": invitation.id, "roles": roles }),
+    };
+    crate::audit::commit_with_audit(pool, tx, events_enabled, &event).await
 }
 
 pub async fn reject_invitation(
     pool: &Database,
+    events_enabled: bool,
     tenant_id: Uuid,
     invitee_user_id: Uuid,
 ) -> Result<(), AppError> {
@@ -1174,32 +1203,23 @@ pub async fn reject_invitation(
     storage::reject_invitation(&mut tx, invitation_id)
         .await
         .map_err(db_err)?;
-    tx.commit().await.map_err(db_err)?;
-    Ok(())
-}
-
-pub async fn revoke_invitation(
-    pool: &Database,
-    tenant_id: Uuid,
-    invitee_user_id: Uuid,
-) -> Result<(), AppError> {
-    let mut tx = pool.begin().await.map_err(db_err)?;
-    let row = invitation_row_for_invitee(&mut tx, tenant_id, invitee_user_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("tenant invitation not found"))?;
-    ensure_invitation_pending(&row)?;
-    let invitation_id: Uuid = row.id;
-
-    storage::revoke_invitation(&mut tx, invitation_id)
-        .await
-        .map_err(db_err)?;
-    tx.commit().await.map_err(db_err)?;
-    Ok(())
+    let event = AuditEvent {
+        actor_entity_id: Some(invitee_user_id),
+        tenant_id: Some(tenant_id),
+        target_kind: Some("tenant"),
+        target_id: Some(tenant_id),
+        event: "tenant_invitation.reject",
+        outcome: AuditOutcome::Allow,
+        details: serde_json::json!({ "invitation_id": invitation_id }),
+    };
+    crate::audit::commit_with_audit(pool, tx, events_enabled, &event).await
 }
 
 pub async fn revoke_invitation_by_id(
     pool: &Database,
+    events_enabled: bool,
     tenant_id: Uuid,
+    revoked_by: Uuid,
     invitation_id: Uuid,
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
@@ -1211,8 +1231,16 @@ pub async fn revoke_invitation_by_id(
     storage::revoke_invitation_by_id(&mut tx, tenant_id, invitation_id)
         .await
         .map_err(db_err)?;
-    tx.commit().await.map_err(db_err)?;
-    Ok(())
+    let event = AuditEvent {
+        actor_entity_id: Some(revoked_by),
+        tenant_id: Some(tenant_id),
+        target_kind: Some("tenant"),
+        target_id: Some(tenant_id),
+        event: "tenant_invitation.revoke",
+        outcome: AuditOutcome::Allow,
+        details: serde_json::json!({ "invitation_id": invitation_id }),
+    };
+    crate::audit::commit_with_audit(pool, tx, events_enabled, &event).await
 }
 
 async fn invitation_row_for_invitee(
