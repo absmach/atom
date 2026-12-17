@@ -10,8 +10,7 @@ on:
       - "api/v1/**"
       - "migrations/**"
       - "examples/export-graphql-schema.rs"
-      - "scripts/check-v1-contracts.sh"
-      - "scripts/test-v1-contracts.py"
+      - "scripts/*migrations*"
       - "scripts/check-vendored-proto.sh"
       - "crates/**"
       - "Cargo.toml"
@@ -81,7 +80,7 @@ jobs:
         run: redocly lint apidocs/openapi.yaml
 
   frozen-contracts:
-    name: Check HTTP, GraphQL, protobuf, migrations, and v1 freeze
+    name: Check HTTP, GraphQL, protobuf, and migrations
     runs-on: ubuntu-latest
 
     steps:
@@ -121,8 +120,8 @@ jobs:
           cargo run --locked --quiet --example export-graphql-schema -- "$schema_file"
           diff -u apidocs/graphql-schema.graphql "$schema_file"
 
-      - name: Check v1 API and migration contracts
-        run: bash scripts/check-v1-contracts.sh
+      - name: Check migrations
+        run: bash scripts/check-migrations.sh
 
-      - name: Test contract gate regressions
-        run: python3 scripts/test-v1-contracts.py
+      - name: Test the migration check
+        run: python3 scripts/test-check-migrations.py

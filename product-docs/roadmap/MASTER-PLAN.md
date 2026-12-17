@@ -18,7 +18,7 @@ Reference research and structured backlog archives live in [`research/`](researc
 
 ## 2. Concentric Native Architecture: Scaling All 21 Epics Cleanly
 
-To build all 21 epics natively in Rust without breaking Atom's v1 contract gates (`scripts/check-v1-contracts.sh`) or dual-database native SQL discipline (`scripts/check-db-boundary.sh`), Atom is structured into **four concentric native layers** inside the `atom` workspace:
+To build all 21 epics natively in Rust without breaking Atom's migration rules (`scripts/check-migrations.sh`) or dual-database native SQL discipline (`scripts/check-db-boundary.sh`), Atom is structured into **four concentric native layers** inside the `atom` workspace:
 
 ```mermaid
 flowchart TD

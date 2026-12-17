@@ -73,16 +73,21 @@ def migrations(directory):
 
 
 def objects(directory):
-    """Tables, views and indexes that exist after every migration's CREATE/DROP statements."""
+    """Tables, views and indexes that exist after every migration's CREATE, DROP and RENAME statements."""
     text = ""
     for path in migrations(directory):
         text += re.sub(r"--[^\n]*", "", open(path).read()) + "\n"
     found = {"TABLE": set(), "VIEW": set(), "INDEX": set()}
     pattern = re.compile(
+        r"\bALTER\s+TABLE\s+(?:public\.)?(\w+)\s+RENAME\s+TO\s+(\w+)|"
         r"\b(CREATE(?:\s+OR\s+REPLACE)?(?:\s+UNIQUE)?|DROP)\s+(TABLE|VIEW|INDEX)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:public\.)?([A-Za-z0-9_]+)",
         re.I,
     )
-    for verb, kind, name in pattern.findall(text):
+    for old, new, verb, kind, name in pattern.findall(text):
+        if old:
+            found["TABLE"].discard(old)
+            found["TABLE"].add(new)
+            continue
         kind = kind.upper()
         if verb.upper().startswith("CREATE"):
             found[kind].add(name)

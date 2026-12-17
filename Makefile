@@ -203,7 +203,7 @@ release-check:
 		git status --short >&2; \
 		exit 1; \
 	fi
-	bash scripts/check-v1-contracts.sh
+	bash scripts/check-migrations.sh
 
 atom-build:
 	docker build \
