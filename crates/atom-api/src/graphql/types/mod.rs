@@ -911,7 +911,6 @@ pub struct CreateTenantInvitationInput {
     pub invitee_email: Option<String>,
     /// The roles the invitee will hold in the tenant: the app's tenant roles.
     pub roles: Option<Vec<String>>,
-    pub resend: Option<bool>,
 }
 
 #[derive(InputObject)]

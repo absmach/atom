@@ -277,7 +277,6 @@ impl TenantMutation {
             invitee_user_id: parse_optional_id(input.invitee_user_id, "inviteeUserId")?,
             invitee_email: input.invitee_email,
             roles: input.roles.unwrap_or_default(),
-            resend: input.resend.unwrap_or(false),
         };
         let created = invitations::create(state, &auth, tenant_id, input).await;
         created.map(Into::into).map_err(gql_error)

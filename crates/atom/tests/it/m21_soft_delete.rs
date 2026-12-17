@@ -454,7 +454,6 @@ async fn invitation_by_email_does_not_resolve_to_soft_deleted_user() {
             invitee_user_id: None,
             invitee_email: Some(email),
             roles: vec![],
-            resend: false,
         },
         3600,
     )

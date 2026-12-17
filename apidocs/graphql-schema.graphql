@@ -390,7 +390,6 @@ input CreateTenantInvitationInput {
 	The roles the invitee will hold in the tenant: the app's tenant roles.
 	"""
 	roles: [String!]
-	resend: Boolean
 }
 
 type Credential {

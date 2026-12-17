@@ -670,7 +670,7 @@ async fn tenant_operations_ask_their_callout_once() {
             format!(
                 r#"mutation {{ createTenantInvitation(tenantId: "{id}", input: {{ inviteeUserId: "{id}", roles: ["admin"] }}) {{ id }} }}"#
             ),
-            serde_json::json!({ "tenantId": id, "input": { "inviteeUserId": id, "inviteeEmail": null, "roles": ["admin"], "resend": false } }),
+            serde_json::json!({ "tenantId": id, "input": { "inviteeUserId": id, "inviteeEmail": null, "roles": ["admin"] } }),
         ),
         (
             "revokeTenantInvitation",

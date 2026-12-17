@@ -66,7 +66,6 @@ pub async fn create(
             "inviteeUserId": input.invitee_user_id,
             "inviteeEmail": input.invitee_email,
             "roles": input.roles,
-            "resend": input.resend,
         } })
     })
     .await?;

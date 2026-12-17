@@ -119,8 +119,6 @@ pub struct CreateTenantInvitation {
     /// The roles the invitee will hold in the tenant.
     #[serde(default)]
     pub roles: Vec<String>,
-    #[serde(default)]
-    pub resend: bool,
 }
 
 #[derive(Debug, Deserialize)]
