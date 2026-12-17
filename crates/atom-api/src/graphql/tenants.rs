@@ -2,7 +2,6 @@ use async_graphql::{Context, Object, Result, ID};
 
 use crate::{
     audit,
-    auth::Scope,
     authz::proton,
     error::AppError,
     models::{enums::TenantStatus, tenant as tenant_model, tenant::ListTenants},
@@ -238,63 +237,15 @@ impl TenantMutation {
     async fn create_tenant(&self, ctx: &Context<'_>, input: CreateTenantInput) -> Result<Tenant> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let id = parse_optional_id(input.id, "id")?;
-        let meta = audit::AuditMeta {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: None,
-            target_kind: "tenant",
-            target_id: id,
-            event: "tenant.create",
+        let input = tenant_model::CreateTenant {
+            id: parse_optional_id(input.id, "id")?,
+            name: input.name,
+            alias: input.alias,
+            tags: input.tags.unwrap_or_default(),
+            attributes: input.attributes.unwrap_or(serde_json::Value::Null),
         };
-        let details = serde_json::json!({
-            "name": input.name,
-            "alias": input.alias,
-        });
-
-        let result = async {
-            crate::authz::proton::require(
-                state.pool(),
-                &auth,
-                crate::authz::proton::Check::platform(&auth, "create_tenant"),
-            )
-            .await?;
-            // `create_tenant` bootstraps a tenant-admin role, role assignment
-            // and membership for the creator in the same transaction, so it
-            // grows the creator's own grant set. The capability gate directly
-            // above has just warmed that exact `grants` entry, so without this
-            // barrier a creator who isn't already a platform admin cannot
-            // manage the tenant they just created until the grants TTL lapses.
-            ({
-                tenant_repo::create_tenant_with_audit(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    Some(auth.entity_id),
-                    tenant_model::CreateTenant {
-                        id,
-                        name: input.name,
-                        alias: input.alias,
-                        tags: input.tags.unwrap_or_default(),
-                        attributes: input.attributes.unwrap_or(serde_json::Value::Null),
-                    },
-                    Some(auth.entity_id),
-                )
-            })
-            .await
-        }
-        .await;
-
-        if let Err(ref err) = result {
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
-
-        result.map(Into::into).map_err(gql_error)
+        let created = service::create(state, &auth, input).await;
+        created.map(Into::into).map_err(gql_error)
     }
 
     async fn update_tenant(
@@ -306,54 +257,14 @@ impl TenantMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(id, "id")?;
-        let meta = audit::AuditMeta {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: Some(tenant_id),
-            target_kind: "tenant",
-            target_id: Some(tenant_id),
-            event: "tenant.update",
+        let input = tenant_model::UpdateTenant {
+            name: input.name,
+            alias: input.alias.into(),
+            tags: input.tags,
+            attributes: input.attributes,
         };
-        let details = serde_json::json!({});
-
-        let result = async {
-            crate::auth::require_any_capability(
-                state.pool(),
-                &auth,
-                &[
-                    ("manage", Scope::Platform),
-                    ("manage", Scope::Tenant(tenant_id)),
-                ],
-            )
-            .await?;
-            tenant_repo::update_tenant_with_audit(
-                state.pool(),
-                state.config.events.enabled(),
-                Some(auth.entity_id),
-                tenant_id,
-                tenant_model::UpdateTenant {
-                    name: input.name,
-                    alias: input.alias.into(),
-                    tags: input.tags,
-                    attributes: input.attributes,
-                },
-                Some(auth.entity_id),
-            )
-            .await
-        }
-        .await;
-
-        if let Err(ref err) = result {
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
-
-        result.map(Into::into).map_err(gql_error)
+        let updated = service::update(state, &auth, tenant_id, input).await;
+        updated.map(Into::into).map_err(gql_error)
     }
 
     async fn delete_tenant(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {

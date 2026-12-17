@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::{
-    audit::{self, AuditEvent},
+    audit::{self, AuditEvent, AuditMeta},
     auth::AuthContext,
     callout::{envelope::Actor, CalloutOutcome, Surface},
     error::AppError,
@@ -76,4 +76,19 @@ pub fn audit_callout_deny(
         )
         .await;
     });
+}
+
+/// `result`, recorded as `meta` says when it is a failure. A success is
+/// recorded by the change itself, in its transaction.
+pub async fn audited<T>(
+    state: &AppState,
+    meta: AuditMeta<'_>,
+    details: Value,
+    result: Result<T, AppError>,
+) -> Result<T, AppError> {
+    if let Err(error) = &result {
+        let events_enabled = state.config.events.enabled();
+        audit::observe_error(state.pool(), events_enabled, &meta, &details, error).await;
+    }
+    result
 }

@@ -1,22 +1,34 @@
 //! Tenant operations, for every API: each asks its callout, checks the
-//! caller and does the work.
+//! caller, makes the change with its event, and records a failure.
 
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use super::repo;
 use crate::{
-    auth::{has_capability_in_scope, AuthContext, Scope},
+    audit::AuditMeta,
+    auth::{has_capability_in_scope, require_any_capability, AuthContext, Scope},
     authz::proton,
     db::Database,
     error::AppError,
     models::{
         enums::DeletedFilter,
-        tenant::{ListTenants, Tenant, TenantList},
+        tenant::{CreateTenant, ListTenants, Tenant, TenantList, UpdateTenant},
     },
-    operation::callout,
+    operation::{audited, callout},
     state::AppState,
 };
+
+/// The audit record of `event` on `tenant`, by the caller.
+fn on_tenant<'a>(auth: &AuthContext, tenant: Uuid, event: &'a str) -> AuditMeta<'a> {
+    AuditMeta {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: Some(tenant),
+        target_kind: "tenant",
+        target_id: Some(tenant),
+        event,
+    }
+}
 
 /// The tenants the caller may read. Deleted ones are for who runs the
 /// platform.
@@ -73,6 +85,83 @@ pub async fn my_roles(
     require_read(state, auth, id).await?;
     let roles = repo::member_roles(state.pool(), id, auth.entity_id).await?;
     Ok(roles.unwrap_or_default())
+}
+
+/// Create a tenant with the caller as its first admin.
+pub async fn create(
+    state: &AppState,
+    auth: &AuthContext,
+    input: CreateTenant,
+) -> Result<Tenant, AppError> {
+    callout(state, auth, "createTenant", || {
+        json!({ "input": {
+            "id": input.id,
+            "name": input.name,
+            "alias": input.alias,
+            "tags": input.tags,
+            "attributes": input.attributes,
+        } })
+    })
+    .await?;
+    let meta = AuditMeta {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: None,
+        target_kind: "tenant",
+        target_id: input.id,
+        event: "tenant.create",
+    };
+    let details = json!({ "name": input.name, "alias": input.alias });
+    let result = async {
+        let check = proton::Check::platform(auth, "create_tenant");
+        proton::require(state.pool(), auth, check).await?;
+        repo::create_tenant_with_audit(
+            state.pool(),
+            state.config.events.enabled(),
+            Some(auth.entity_id),
+            input,
+            Some(auth.entity_id),
+        )
+        .await
+    }
+    .await;
+    audited(state, meta, details, result).await
+}
+
+pub async fn update(
+    state: &AppState,
+    auth: &AuthContext,
+    id: Uuid,
+    input: UpdateTenant,
+) -> Result<Tenant, AppError> {
+    callout(state, auth, "updateTenant", || {
+        // Only what changes: an alias of null clears it.
+        let mut changes = Map::new();
+        let mut change = |name: &str, value: Option<Value>| {
+            changes.extend(value.map(|value| (name.to_string(), value)));
+        };
+        change("name", input.name.as_ref().map(|v| json!(v)));
+        change("alias", input.alias.as_ref().map(|v| json!(v)));
+        change("tags", input.tags.as_ref().map(|v| json!(v)));
+        change("attributes", input.attributes.clone());
+        json!({ "id": id, "input": changes })
+    })
+    .await?;
+    let result = async {
+        let manage = [("manage", Scope::Platform), ("manage", Scope::Tenant(id))];
+        require_any_capability(state.pool(), auth, &manage).await?;
+        repo::update_tenant_with_audit(
+            state.pool(),
+            state.config.events.enabled(),
+            Some(auth.entity_id),
+            id,
+            input,
+            Some(auth.entity_id),
+        )
+        .await
+    }
+    .await;
+    let meta = on_tenant(auth, id, "tenant.update");
+    audited(state, meta, json!({}), result).await
 }
 
 /// May the caller read `tenant`: whoever may list every tenant, a member

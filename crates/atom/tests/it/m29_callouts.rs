@@ -575,10 +575,10 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
     let _ = shutdown.send(());
 }
 
-/// Every operation on tenants asks its callout, once, before it does anything.
+/// Every tenant operation asks its callout, once, before it does anything.
 #[tokio::test]
 #[ignore]
-async fn operations_on_tenants_ask_their_callout_once() {
+async fn tenant_operations_ask_their_callout_once() {
     let (url, mock, shutdown) = spawn_http_mock(Behaviour::Deny("no".into())).await;
     let id = uuid::Uuid::new_v4();
     let operations = [
@@ -596,6 +596,18 @@ async fn operations_on_tenants_ask_their_callout_once() {
             "myTenantRoles",
             format!(r#"{{ myTenantRoles(tenantId: "{id}") }}"#),
             serde_json::json!({ "tenantId": id }),
+        ),
+        (
+            "createTenant",
+            r#"mutation { createTenant(input: { name: "Acme", tags: ["a"] }) { id } }"#.to_string(),
+            serde_json::json!({ "input": { "id": null, "name": "Acme", "alias": null, "tags": ["a"], "attributes": null } }),
+        ),
+        (
+            "updateTenant",
+            format!(
+                r#"mutation {{ updateTenant(id: "{id}", input: {{ name: "Acme", alias: null }}) {{ id }} }}"#
+            ),
+            serde_json::json!({ "id": id, "input": { "name": "Acme", "alias": null } }),
         ),
     ];
     let asked = operations

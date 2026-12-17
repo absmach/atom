@@ -44,7 +44,13 @@ use crate::{
 
 /// The operations that ask their callout themselves, whichever API they are
 /// asked over (`operation::callout`): this extension leaves them alone.
-const ASK_THEMSELVES: [&str; 3] = ["tenants", "tenant", "myTenantRoles"];
+const ASK_THEMSELVES: [&str; 5] = [
+    "tenants",
+    "tenant",
+    "myTenantRoles",
+    "createTenant",
+    "updateTenant",
+];
 
 /// Factory registered on the schema builder. Reused across requests.
 pub struct CalloutExtensionFactory;
