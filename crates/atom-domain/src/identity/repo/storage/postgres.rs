@@ -1462,3 +1462,22 @@ pub(super) async fn credential_tenant_id(
 ) -> Result<Option<Uuid>, AppError> {
     sqlx::query_scalar::<_, Option<Uuid>>("SELECT e.tenant_id FROM credentials c JOIN entities e ON e.id = c.entity_id WHERE c.id = $1 AND c.entity_id = $2").bind(credential_id).bind(entity_id).fetch_optional(pool).await.map_err(db_err)?.ok_or_else(||AppError::not_found("credential not found"))
 }
+
+/// The tenant of each of the groups `ids`.
+pub(super) async fn group_tenants(
+    conn: &mut sqlx::PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<Option<Uuid>>, sqlx::Error> {
+    sqlx::query_scalar("SELECT tenant_id FROM groups WHERE id = ANY($1)")
+        .bind(ids)
+        .fetch_all(conn)
+        .await
+}
+
+/// Wait for, and keep out, any other change to how groups nest.
+pub(super) async fn lock_group_hierarchy(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('atom:group-hierarchy', 0))")
+        .execute(conn)
+        .await
+        .map(|_| ())
+}

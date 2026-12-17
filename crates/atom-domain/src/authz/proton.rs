@@ -8,6 +8,9 @@
 //! the access context of every decision (`atom_app::ListError::Inactive`).
 //! What the app has no model of, or no rule for, is refused.
 
+mod postgres;
+mod sqlite;
+
 use uuid::Uuid;
 
 use crate::{auth::AuthContext, db::Database, error::AppError};
@@ -82,10 +85,9 @@ impl Check<'static> {
         id: Uuid,
         action: &'static str,
     ) -> Result<Option<Self>, AppError> {
-        let sql = "SELECT kind, tenant_id FROM entities WHERE id = $1";
-        let found: Option<(String, Option<Uuid>)> = match pool {
-            Database::Postgres(p) => sqlx::query_as(sql).bind(id).fetch_optional(p).await,
-            Database::Sqlite(l) => sqlx::query_as(sql).bind(id).fetch_optional(&l.pool).await,
+        let found = match pool {
+            Database::Postgres(pool) => postgres::caller(pool, id).await,
+            Database::Sqlite(lite) => sqlite::caller(&lite.pool, id).await,
         }
         .map_err(|e| AppError::Internal(e.into()))?;
         Ok(found.and_then(|(kind, tenant)| {
@@ -173,15 +175,9 @@ pub async fn require_endpoint(
     id: Uuid,
     call: bool,
 ) -> Result<(), AppError> {
-    let sql = "SELECT tenant_id FROM api_endpoints WHERE id = $1";
-    let found: Option<Option<Uuid>> = match pool {
-        Database::Postgres(p) => sqlx::query_scalar(sql).bind(id).fetch_optional(p).await,
-        Database::Sqlite(l) => {
-            sqlx::query_scalar(sql)
-                .bind(id)
-                .fetch_optional(&l.pool)
-                .await
-        }
+    let found = match pool {
+        Database::Postgres(pool) => postgres::endpoint_tenant(pool, id).await,
+        Database::Sqlite(lite) => sqlite::endpoint_tenant(&lite.pool, id).await,
     }
     .map_err(|e| AppError::Internal(e.into()))?;
     let check = match (found, call) {

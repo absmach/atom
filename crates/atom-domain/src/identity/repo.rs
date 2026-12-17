@@ -1224,9 +1224,7 @@ pub async fn set_group_parent_with_audit(
 
 /// Lock a hierarchy mutation in the order every one takes: the tenants of
 /// `child_id` and `parent_id` (both, so an invalid cross-tenant request is
-/// ordered too), then the hierarchy itself. PostgreSQL serializes hierarchy
-/// changes with a transaction advisory lock; SQLite's `BEGIN IMMEDIATE`
-/// already serializes every writer.
+/// ordered too), then the hierarchy itself.
 async fn lock_group_hierarchy_mutation(
     tx: &mut DbTransaction<'_>,
     child_id: Uuid,
@@ -1234,30 +1232,9 @@ async fn lock_group_hierarchy_mutation(
 ) -> Result<(), AppError> {
     let mut ids = vec![child_id];
     ids.extend(parent_id);
-    let tenants: Vec<Option<Uuid>> =
-        match tx {
-            DbTransaction::Postgres(conn) => {
-                sqlx::query_scalar("SELECT tenant_id FROM groups WHERE id = ANY($1)")
-                    .bind(&ids)
-                    .fetch_all(&mut **conn)
-                    .await
-            }
-            DbTransaction::Sqlite(conn) => sqlx::query_scalar(
-                "SELECT tenant_id FROM groups WHERE id IN (SELECT unhex(value) FROM json_each($1))",
-            )
-            .bind(crate::db::native::uuid_array_json(&ids))
-            .fetch_all(&mut **conn)
-            .await,
-        }
-        .map_err(db_err)?;
+    let tenants = storage::group_tenants(tx, &ids).await.map_err(db_err)?;
     crate::tenants::repo::lock_tenant_rows_in_order(tx, &tenants).await?;
-    if let DbTransaction::Postgres(conn) = tx {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('atom:group-hierarchy', 0))")
-            .execute(&mut **conn)
-            .await
-            .map_err(db_err)?;
-    }
-    Ok(())
+    storage::lock_group_hierarchy(tx).await.map_err(db_err)
 }
 
 /// Body of [`set_group_parent`] (minus its post-commit `get_group` read).

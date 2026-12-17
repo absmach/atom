@@ -832,3 +832,23 @@ pub(super) async fn credential_tenant_id(
         }
     }
 }
+
+/// The tenant of each of the groups `ids`.
+pub(super) async fn group_tenants(
+    tx: &mut DbTransaction<'_>,
+    ids: &[Uuid],
+) -> Result<Vec<Option<Uuid>>, sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::group_tenants(conn, ids).await,
+        DbTransaction::Sqlite(conn) => sqlite::group_tenants(conn, ids).await,
+    }
+}
+
+/// Wait for, and keep out, any other change to how groups nest. SQLite's
+/// `BEGIN IMMEDIATE` already serializes every writer.
+pub(super) async fn lock_group_hierarchy(tx: &mut DbTransaction<'_>) -> Result<(), sqlx::Error> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::lock_group_hierarchy(conn).await,
+        DbTransaction::Sqlite(_) => Ok(()),
+    }
+}

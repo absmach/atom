@@ -16,7 +16,6 @@ use crate::{
     },
 };
 use chrono::Utc;
-use sqlx::Row;
 use uuid::Uuid;
 
 /// The audit rows matching `params`; with `allowed_tenant_ids`, only those

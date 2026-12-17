@@ -1,5 +1,6 @@
 //! Native postgres storage for the administrative listings.
 use super::*;
+use sqlx::Row;
 
 pub(super) async fn audit_logs(
     pool: &sqlx::PgPool,
