@@ -8,6 +8,12 @@
 //! record, `update` and every touched field's update rule on the record as it
 //! is, `delete` on the record, and a set field's update rule for a member
 //! added or removed.
+//!
+//! An update never moves a record to another tenant: the rules speak for the
+//! request's tenant only. On Atom, what Atom keeps of a caller or a tenant
+//! (its status, who manages it, its revision) is not written here at all, and
+//! one its bootstrap configuration manages is not written, as Atom's own API
+//! has it.
 
 use crate::contract::{bind, column_type, missing, AccessContext, Bind, ColumnType, Plan, Source};
 use crate::list::{self, Value};
@@ -50,6 +56,57 @@ fn filter(
     match ctx.reach_sql(&m.name, &target, t, d) {
         Some(c) => format!("({c}) AND ({rule})"),
         None => rule,
+    }
+}
+
+/// Whether `m` holds Atom's own objects: its callers, or its tenants.
+fn atoms_own(schema: &Schema, m: &Model) -> bool {
+    schema.runtime == Runtime::Atom
+        && (m.principal.is_some() || schema.tenant.as_ref() == Some(&m.name))
+}
+
+/// Refused when `values` name a field Atom keeps of its callers and tenants:
+/// changing one takes more than writing it (sessions, caches, who may).
+fn refuse_kept(schema: &Schema, m: &Model, values: &Values) -> Result<(), String> {
+    if !atoms_own(schema, m) {
+        return Ok(());
+    }
+    let kept = |f: &&String| match m.fields.get(*f).map(|f| f.column.as_str()) {
+        Some("status" | "managed_by") => true,
+        Some("revision") => m.principal.is_some(),
+        _ => false,
+    };
+    match values.keys().find(kept) {
+        Some(f) => Err(format!(
+            "{}.{f} is kept by Atom: change it through Atom's own API",
+            m.name
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Refused when `values` put the record in a tenant other than the request's.
+fn refuse_move(
+    schema: &Schema,
+    m: &Model,
+    values: &Values,
+    ctx: &AccessContext,
+) -> Result<(), String> {
+    match schema.tenant_field(m).and_then(|f| values.get_key_value(f)) {
+        Some((f, to)) if *to != ctx.tenant => Err(format!(
+            "{}.{f}: an update does not move a record to another tenant",
+            m.name
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// `rule` on alias `t`, and that Atom's bootstrap configuration does not
+/// manage the record.
+fn unless_managed(schema: &Schema, m: &Model, rule: String, t: &str) -> String {
+    match atoms_own(schema, m) {
+        true => format!("({rule}) AND COALESCE({t}.\"managed_by\", '') <> 'config'"),
+        false => rule,
     }
 }
 
@@ -193,6 +250,7 @@ pub fn create_plan(
     d: Dialect,
 ) -> Result<Plan, String> {
     let m = model(schema, model_name)?;
+    refuse_kept(schema, m, values)?;
     let mut values = values.clone();
     let tenant_field = schema.tenant_field(m).filter(|f| matches!(&m.fields[*f].ty, FieldType::Ref { target } if Some(target) == schema.tenant.as_ref()));
     if let (Some(f), Some(t)) = (tenant_field, &ctx.tenant) {
@@ -265,6 +323,8 @@ pub fn update_plan(
     d: Dialect,
 ) -> Result<Plan, String> {
     let m = model(schema, model_name)?;
+    refuse_kept(schema, m, values)?;
+    refuse_move(schema, m, values, ctx)?;
     let mut params = BTreeMap::new();
     params.insert(
         "record".into(),
@@ -274,14 +334,8 @@ pub fn update_plan(
         },
     );
     let cols = assignments(schema, m, values, &mut params)?;
-    let mut rules = vec![filter(
-        schema,
-        m,
-        Target::Action(Action::Update),
-        ctx,
-        d,
-        "t",
-    )];
+    let rule = filter(schema, m, Target::Action(Action::Update), ctx, d, "t");
+    let mut rules = vec![unless_managed(schema, m, rule, "t")];
     for f in values.keys() {
         rules.push(filter(
             schema,
@@ -327,6 +381,7 @@ pub fn delete_plan(
         },
     );
     let rule = filter(schema, m, Target::Action(Action::Delete), ctx, d, "t");
+    let rule = unless_managed(schema, m, rule, "t");
     let table = ident(&m.table);
     let text = match &m.soft_delete {
         Some(c) => {
@@ -395,6 +450,7 @@ pub fn member_plan(
         d,
         "t",
     );
+    let rule = unless_managed(schema, m, rule, "t");
     let (join, own, other) = (ident(&jm.table), ident(self_column), ident(target_column));
     let text = if add {
         // The join row is in the record's tenant, when the join model is.
@@ -424,4 +480,109 @@ pub fn member_plan(
         )
     };
     finish(&text, &params, ctx, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::Caller;
+
+    fn atom() -> Schema {
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let sources = [
+            source(
+                "schema/app.cedarschema",
+                r#"
+                @tenant
+                entity Tenant { name: String, admin: Role };
+                entity Device { serial?: String };
+                entity Rule in [Tenant] { tenant: Tenant, status: String };
+                "#,
+            ),
+            source(
+                "schema/app.cedar",
+                r#"permit (principal, action == Action::"update", resource is Rule)
+                   when { principal in resource.tenant.admin };"#,
+            ),
+        ];
+        let c = crate::schema::compile_for(&sources, Runtime::Atom);
+        c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+    }
+
+    fn admin() -> AccessContext {
+        AccessContext {
+            caller: Caller {
+                kind: "human".into(),
+                id: Value::Text("ada".into()),
+            },
+            tenant: Some(Value::Text("acme".into())),
+            member: true,
+            roles: ["admin".to_string()].into(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 0,
+            platform_roles: Default::default(),
+            context: Default::default(),
+        }
+    }
+
+    fn update(model: &str, field: &str, value: Option<&str>) -> Result<Plan, String> {
+        let values = Values::from([(field.into(), value.map(|v| Value::Text(v.into())))]);
+        let id = Value::Text("r".into());
+        update_plan(&atom(), model, &id, &values, &admin(), Dialect::Sqlite)
+    }
+
+    #[test]
+    fn what_atom_keeps_of_its_callers_and_tenants_is_not_written() {
+        for (model, field, value) in [
+            ("Device", "status", Some("inactive")),
+            ("Device", "managed_by", None),
+            ("Device", "revision", Some("1")),
+            ("Tenant", "status", Some("frozen")),
+            ("Tenant", "managed_by", None),
+        ] {
+            let e = update(model, field, value).unwrap_err();
+            assert!(e.contains("kept by Atom"), "{model}.{field}: {e}");
+        }
+        let claimed = Values::from([
+            ("name".to_string(), Some(Value::Text("d".into()))),
+            ("managed_by".to_string(), Some(Value::Text("config".into()))),
+        ]);
+        let e = create_plan(&atom(), "Device", &claimed, &admin(), Dialect::Sqlite).unwrap_err();
+        assert!(e.contains("kept by Atom"), "{e}");
+        // The same name on a model of the app's own is the app's.
+        update("Rule", "status", Some("enabled")).unwrap();
+        update("Device", "serial", Some("s")).unwrap();
+    }
+
+    #[test]
+    fn an_update_keeps_the_record_in_its_tenant() {
+        for model in ["Device", "Rule"] {
+            update(model, "tenant", Some("acme")).unwrap();
+            let e = update(model, "tenant", Some("other")).unwrap_err();
+            assert!(e.contains("another tenant"), "{e}");
+        }
+        assert!(update("Device", "tenant", None).is_err(), "nor out of any");
+    }
+
+    #[test]
+    fn what_the_bootstrap_configuration_manages_is_not_written() {
+        let guard = "\"managed_by\"";
+        assert!(update("Device", "serial", None)
+            .unwrap()
+            .sql
+            .contains(guard));
+        assert!(!update("Rule", "status", Some("x"))
+            .unwrap()
+            .sql
+            .contains(guard));
+        let id = Value::Text("r".into());
+        for (model, guarded) in [("Device", true), ("Tenant", true), ("Rule", false)] {
+            let plan = delete_plan(&atom(), model, &id, &admin(), Dialect::Postgres).unwrap();
+            assert_eq!(plan.sql.contains(guard), guarded, "{model}");
+        }
+    }
 }

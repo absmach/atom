@@ -884,3 +884,92 @@ async fn an_agent_is_a_caller_of_its_own() {
     );
     assert!(check(ada_t, "Agent", agent, "manage_credentials").await);
 }
+
+/// The app's write API does no more to Atom's callers and tenants than Atom's
+/// own: no move to another tenant, no lifecycle, nothing on what the
+/// bootstrap configuration manages.
+#[tokio::test]
+#[ignore]
+async fn writes_do_not_go_around_atoms_own_api() {
+    let db = crate::common::pool().await;
+    let mut config = Config::for_tests();
+    config.self_registration_enabled = true;
+    config.dev_allow_unverified_email_login = true;
+    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
+    let active = keys::rotate(&db, &config.signing_keys)
+        .await
+        .expect("signing key");
+    let w = World {
+        state: AppState::new(db.clone(), config, active, None),
+        db: db.clone(),
+    };
+    let acme = w.tenant("Acme").await;
+    let other = w.tenant("Other").await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, bob_t) = w.person("bob").await;
+    w.join(acme, ada, "admin").await;
+    w.join(acme, bob, "member").await;
+    let d = w.device(acme, "press").await;
+    let operator = json!({ "tenant_id": acme, "template": "device_operator", "principal": to(bob), "resource": on("Device", d) });
+    assert_eq!(w.grant(&ada_t, operator).await.0, StatusCode::CREATED);
+
+    let write = |path: &'static str, token: &str, model: &str, id: Uuid, values: Value| {
+        let body = json!({ "tenant_id": acme, "model": model, "id": id, "values": values });
+        let (w, token) = (&w, token.to_string());
+        async move { w.send(Method::POST, path, &token, Some(body)).await.0 }
+    };
+
+    // Neither the tenant's admin nor an operator of the device moves it, or
+    // writes what Atom keeps; the admin does not freeze the tenant.
+    for token in [&ada_t, &bob_t] {
+        for values in [
+            json!({ "tenant": other }),
+            json!({ "tenant": null }),
+            json!({ "name": "mine", "tenant": other }),
+            json!({ "status": "suspended" }),
+            json!({ "managed_by": "config" }),
+            json!({ "revision": 7 }),
+        ] {
+            let status = write("/app/update", token, "Device", d, values.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{values}");
+        }
+    }
+    let frozen = json!({ "status": "frozen" });
+    assert_eq!(
+        write("/app/update", &ada_t, "Tenant", acme, frozen).await,
+        StatusCode::BAD_REQUEST
+    );
+    let kept: (Uuid, String, String) = crate::common::db::query_as(
+        "SELECT tenant_id, name, status FROM entities WHERE id = $1",
+        "SELECT tenant_id, name, status FROM entities WHERE id = $1",
+    )
+    .bind(d)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(kept, (acme, "press".into(), "active".into()));
+    // Naming the tenant it is in changes nothing, and is fine.
+    let same = json!({ "name": "press-1", "tenant": acme });
+    assert_eq!(
+        write("/app/update", &ada_t, "Device", d, same).await,
+        StatusCode::OK
+    );
+
+    // What the bootstrap configuration manages is neither changed nor deleted.
+    query(
+        r#"UPDATE "device" SET managed_by = 'config' WHERE id = $1"#,
+        r#"UPDATE "device" SET managed_by = 'config' WHERE id = $1"#,
+    )
+    .bind(d)
+    .execute(&db)
+    .await
+    .unwrap();
+    for path in ["/app/update", "/app/delete"] {
+        assert_eq!(
+            write(path, &ada_t, "Device", d, json!({ "name": "x" })).await,
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
+    }
+    assert_eq!(w.devices(&ada_t, acme).await, ["press-1"]);
+}

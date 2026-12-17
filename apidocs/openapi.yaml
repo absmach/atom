@@ -369,8 +369,8 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { id: { type: string, format: uuid } } }
-        "400": { description: An unknown model, field or action, or a value of the wrong kind }
-        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "400": { description: "An unknown model, field or action, a value of the wrong kind, a move to another tenant, or a field Atom keeps of its callers and tenants (status, managed_by, revision)" }
+        "403": { description: "The caller's rules do not allow it, the bootstrap configuration manages the record, or there is no such record" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
 

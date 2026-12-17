@@ -434,6 +434,11 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   on, as grants and roles do (`app.grant`, `app.revoke`, `app.role.*`). A scoped access token
   reaches only the models and actions its scopes name (`Model:action`). Atom's
   own GraphQL and REST APIs still serve callers and tenants.
+- **What the app's write API leaves to Atom's.** An update never moves a record
+  to another tenant. On callers and tenants, `status`, `managed_by` and
+  `revision` are not written through `/app/*` (400): Atom's own API changes a
+  status, with the sessions and caches that go with it. A caller or tenant the
+  bootstrap configuration manages is not written or deleted there (403).
 - **Both databases.** On SQLite too the app's migrations come first and
   `entities` is a writable view over the callers' tables; a write through it
   reports no changed rows there, so Atom counts what it returns.
