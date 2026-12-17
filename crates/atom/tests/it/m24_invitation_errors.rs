@@ -109,7 +109,6 @@ async fn create_email_invitation(
             invitee_email: Some(email.to_string()),
             roles: vec![],
             resend: false,
-            redirect_url: None,
         },
         3600,
     )

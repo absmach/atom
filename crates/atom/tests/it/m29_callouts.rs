@@ -654,8 +654,52 @@ async fn tenant_operations_ask_their_callout_once() {
             serde_json::json!({ "tenantId": id, "entityId": id }),
         ),
     ];
+    let on_invitations = [
+        (
+            "tenantInvitations",
+            format!(r#"{{ tenantInvitations(tenantId: "{id}", state: pending) {{ total }} }}"#),
+            serde_json::json!({ "tenantId": id, "state": "pending", "limit": 20, "offset": 0 }),
+        ),
+        (
+            "myTenantInvitations",
+            "{ myTenantInvitations { total } }".to_string(),
+            serde_json::json!({ "state": null, "limit": 20, "offset": 0 }),
+        ),
+        (
+            "createTenantInvitation",
+            format!(
+                r#"mutation {{ createTenantInvitation(tenantId: "{id}", input: {{ inviteeUserId: "{id}", roles: ["admin"] }}) {{ id }} }}"#
+            ),
+            serde_json::json!({ "tenantId": id, "input": { "inviteeUserId": id, "inviteeEmail": null, "roles": ["admin"], "resend": false } }),
+        ),
+        (
+            "revokeTenantInvitation",
+            format!(
+                r#"mutation {{ revokeTenantInvitation(tenantId: "{id}", invitationId: "{id}") }}"#
+            ),
+            serde_json::json!({ "tenantId": id, "invitationId": id }),
+        ),
+        (
+            "acceptTenantInvitation",
+            format!(r#"mutation {{ acceptTenantInvitation(tenantId: "{id}") }}"#),
+            serde_json::json!({ "tenantId": id }),
+        ),
+        (
+            "rejectTenantInvitation",
+            format!(r#"mutation {{ rejectTenantInvitation(tenantId: "{id}") }}"#),
+            serde_json::json!({ "tenantId": id }),
+        ),
+        // Whoever holds the token can join, so the policy is not sent it.
+        (
+            "acceptTenantInvitationToken",
+            r#"mutation { acceptTenantInvitationToken(input: { token: "atomi_secret" }) }"#
+                .to_string(),
+            serde_json::json!({}),
+        ),
+    ];
     let operations: Vec<_> = (operations.into_iter().chain(by_id))
         .chain(on_members)
+        .chain(on_invitations)
         .collect();
     let asked = operations
         .iter()

@@ -121,7 +121,6 @@ pub struct CreateTenantInvitation {
     pub roles: Vec<String>,
     #[serde(default)]
     pub resend: bool,
-    pub redirect_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,10 +1,9 @@
 use async_graphql::{Context, Object, Result, ID};
 
 use crate::{
-    authz::proton,
     models::{enums::TenantStatus, tenant as tenant_model, tenant::ListTenants},
     state::AppState,
-    tenants::{email as tenant_email, repo as tenant_repo, service, service::members},
+    tenants::service::{self, invitations, members},
 };
 
 use super::{
@@ -137,24 +136,13 @@ impl TenantQuery {
         let auth = require_auth(ctx)?;
         let app_state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        proton::require(
-            app_state.pool(),
-            &auth,
-            proton::Check::members(&auth, tenant_id),
-        )
-        .await
-        .map_err(gql_error)?;
-        let list = tenant_repo::list_tenant_invitations(
-            app_state.pool(),
-            tenant_id,
-            tenant_model::ListTenantInvitations {
-                limit: limit.map(i64::from).unwrap_or(20),
-                offset: offset.map(i64::from).unwrap_or(0),
-                state: parse_invitation_state(state),
-            },
-        )
-        .await
-        .map_err(gql_error)?;
+        let params = tenant_model::ListTenantInvitations {
+            limit: limit.map(i64::from).unwrap_or(20),
+            offset: offset.map(i64::from).unwrap_or(0),
+            state: parse_invitation_state(state),
+        };
+        let list = invitations::list(app_state, &auth, tenant_id, params).await;
+        let list = list.map_err(gql_error)?;
 
         Ok(TenantInvitationList {
             items: list.items.into_iter().map(TenantInvitation::from).collect(),
@@ -181,17 +169,13 @@ impl TenantQuery {
     ) -> Result<TenantInvitationList> {
         let auth = require_auth(ctx)?;
         let app_state = ctx.data::<AppState>()?;
-        let list = tenant_repo::list_user_invitations(
-            app_state.pool(),
-            auth.entity_id,
-            tenant_model::ListTenantInvitations {
-                limit: limit.map(i64::from).unwrap_or(20),
-                offset: offset.map(i64::from).unwrap_or(0),
-                state: parse_invitation_state(state),
-            },
-        )
-        .await
-        .map_err(gql_error)?;
+        let params = tenant_model::ListTenantInvitations {
+            limit: limit.map(i64::from).unwrap_or(20),
+            offset: offset.map(i64::from).unwrap_or(0),
+            state: parse_invitation_state(state),
+        };
+        let list = invitations::mine(app_state, &auth, params).await;
+        let list = list.map_err(gql_error)?;
 
         Ok(TenantInvitationList {
             items: list.items.into_iter().map(TenantInvitation::from).collect(),
@@ -289,56 +273,22 @@ impl TenantMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        proton::require(
-            state.pool(),
-            &auth,
-            proton::Check::members(&auth, tenant_id),
-        )
-        .await
-        .map_err(gql_error)?;
-
-        let redirect_url = input
-            .redirect_url
-            .clone()
-            .filter(|url| !url.trim().is_empty())
-            .unwrap_or_else(|| state.config.invitation_redirect.clone());
-        let created = tenant_repo::create_invitation(
-            state.pool(),
-            tenant_id,
-            auth.entity_id,
-            tenant_model::CreateTenantInvitation {
-                invitee_user_id: parse_optional_id(input.invitee_user_id, "inviteeUserId")?,
-                invitee_email: input.invitee_email,
-                roles: input.roles.unwrap_or_default(),
-                resend: input.resend.unwrap_or(false),
-                redirect_url: input.redirect_url,
-            },
-            state.config.invitation_expiry_secs,
-        )
-        .await
-        .map_err(gql_error)?;
-
-        if let (Some(email), Some(token)) = (created.email.as_deref(), created.token.as_deref()) {
-            tenant_email::send_invitation_email(&state.config, email, &redirect_url, token)
-                .await
-                .map_err(gql_error)?;
-        }
-
-        Ok(created.invitation.into())
+        let input = tenant_model::CreateTenantInvitation {
+            invitee_user_id: parse_optional_id(input.invitee_user_id, "inviteeUserId")?,
+            invitee_email: input.invitee_email,
+            roles: input.roles.unwrap_or_default(),
+            resend: input.resend.unwrap_or(false),
+        };
+        let created = invitations::create(state, &auth, tenant_id, input).await;
+        created.map(Into::into).map_err(gql_error)
     }
 
     async fn accept_tenant_invitation(&self, ctx: &Context<'_>, tenant_id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        // Invitation acceptance grants tenant membership (and possibly a
-        // role) to `auth.entity_id` — easy to miss since it doesn't go
-        // through the "obvious" policy/role-assignment mutation entry
-        // points.
-        (tenant_repo::accept_invitation(state.pool(), tenant_id, auth.entity_id))
-            .await
-            .map_err(gql_error)?;
-        Ok(true)
+        let accepted = invitations::accept(state, &auth, tenant_id).await;
+        accepted.map(|_| true).map_err(gql_error)
     }
 
     async fn accept_tenant_invitation_token(
@@ -348,24 +298,16 @@ impl TenantMutation {
     ) -> Result<ID> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let tenant_id =
-            (tenant_repo::accept_invitation_token(state.pool(), &input.token, auth.entity_id))
-                .await
-                .map_err(gql_error)?;
-        Ok(ID::from(tenant_id.to_string()))
+        let tenant = invitations::accept_token(state, &auth, &input.token).await;
+        tenant.map(ID::from).map_err(gql_error)
     }
 
     async fn reject_tenant_invitation(&self, ctx: &Context<'_>, tenant_id: ID) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        tenant_repo::reject_invitation(
-            state.pool(),
-            parse_id(tenant_id, "tenantId")?,
-            auth.entity_id,
-        )
-        .await
-        .map_err(gql_error)?;
-        Ok(true)
+        let tenant_id = parse_id(tenant_id, "tenantId")?;
+        let rejected = invitations::reject(state, &auth, tenant_id).await;
+        rejected.map(|_| true).map_err(gql_error)
     }
 
     async fn revoke_tenant_invitation(
@@ -377,21 +319,9 @@ impl TenantMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        proton::require(
-            state.pool(),
-            &auth,
-            proton::Check::members(&auth, tenant_id),
-        )
-        .await
-        .map_err(gql_error)?;
-        tenant_repo::revoke_invitation_by_id(
-            state.pool(),
-            tenant_id,
-            parse_id(invitation_id, "invitationId")?,
-        )
-        .await
-        .map_err(gql_error)?;
-        Ok(true)
+        let invitation_id = parse_id(invitation_id, "invitationId")?;
+        let revoked = invitations::revoke(state, &auth, tenant_id, invitation_id).await;
+        revoked.map(|_| true).map_err(gql_error)
     }
 
     async fn remove_tenant_member(

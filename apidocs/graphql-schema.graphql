@@ -391,7 +391,6 @@ input CreateTenantInvitationInput {
 	"""
 	roles: [String!]
 	resend: Boolean
-	redirectUrl: String
 }
 
 type Credential {

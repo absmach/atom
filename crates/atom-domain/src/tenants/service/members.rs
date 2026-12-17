@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Refused unless the caller manages the tenant's members and invitations.
-async fn require_members(
+pub(super) async fn require_members(
     state: &AppState,
     auth: &AuthContext,
     tenant: Uuid,
