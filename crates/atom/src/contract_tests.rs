@@ -737,7 +737,7 @@ fn callout_string_semantics_match_runtime_configuration() {
         auth::AuthContext,
         callout::{
             config::{CalloutsFile, HttpMethod},
-            envelope::{Actor, Decision, DENYLIST_KEYS},
+            envelope::{Actor, Decision, DENYLIST_KEYS, DENYLIST_WORDS},
             TransportConfig,
         },
     };
@@ -843,6 +843,10 @@ callouts:
     assert_eq!(
         DENYLIST_KEYS,
         contract_strings(&callouts["redactedFieldNamesCaseInsensitive"])
+    );
+    assert_eq!(
+        DENYLIST_WORDS,
+        contract_strings(&callouts["redactedFieldNameWordsCaseInsensitive"])
     );
     assert_eq!(
         callouts["chainEvaluation"],

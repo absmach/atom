@@ -170,7 +170,8 @@
     "defaultTimeoutMilliseconds": 500,
     "chainEvaluation": "ordered_all_must_allow_fail_fast",
     "actorScope": ["", "session", "access_token"],
-    "redactedFieldNamesCaseInsensitive": ["secret", "password", "key"]
+    "redactedFieldNamesCaseInsensitive": ["key"],
+    "redactedFieldNameWordsCaseInsensitive": ["secret", "password"]
   },
   "customEndpoint": {
     "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"],

@@ -2,9 +2,9 @@
 //!
 //! Field selection ("include") walks the envelope JSON with dot-paths rooted
 //! at `actor.*`, `args.*`, `extra.*`, etc., and produces a new JSON tree
-//! containing only the whitelisted subtrees. A hard denylist strips keys named
-//! `secret`, `password`, or `key` at any depth, as a safety net independent of
-//! the config file.
+//! containing only the whitelisted subtrees. A hard denylist strips keys that
+//! name a password or a secret, or are named `key`, at any depth, as a safety
+//! net independent of the config file.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -12,14 +12,23 @@ use uuid::Uuid;
 
 use super::config::OperationConfig;
 
-/// Hard denylist — these key names are stripped from the payload after
-/// include-filtering, regardless of whether the config asked for them. Applied
-/// at any depth (deep matching), so a nested `credentials.secret` is also
-/// removed. Match is case-insensitive.
+/// Hard denylist — keys named `key`, and keys whose names contain one of
+/// [`DENYLIST_WORDS`] (`newPassword`, `client_secret`), are stripped from the
+/// payload after include-filtering, regardless of whether the config asked for
+/// them. Applied at any depth (deep matching), so a nested `credentials.secret`
+/// is also removed. Match is case-insensitive.
 ///
 /// Deliberately conservative: the goal is "impossible to accidentally leak the
 /// obvious secret fields", not "a general redaction policy".
-pub const DENYLIST_KEYS: &[&str] = &["secret", "password", "key"];
+pub const DENYLIST_KEYS: &[&str] = &["key"];
+
+/// Words that mark a key as secret wherever they appear in its name.
+pub const DENYLIST_WORDS: &[&str] = &["secret", "password"];
+
+fn denylisted(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    DENYLIST_KEYS.contains(&lower.as_str()) || DENYLIST_WORDS.iter().any(|w| lower.contains(w))
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Actor {
@@ -181,10 +190,7 @@ fn split_envelope(mut v: Value, default_actor: &Actor) -> (Actor, Value, Value) 
 pub fn strip_denylisted(v: Value) -> Value {
     match v {
         Value::Object(mut m) => {
-            m.retain(|k, _| {
-                let lower = k.to_ascii_lowercase();
-                !DENYLIST_KEYS.iter().any(|d| *d == lower)
-            });
+            m.retain(|k, _| !denylisted(k));
             for (_k, v) in m.iter_mut() {
                 let taken = std::mem::replace(v, Value::Null);
                 *v = strip_denylisted(taken);
@@ -327,6 +333,26 @@ mod tests {
         assert!(creds[0].get("secret").is_none());
         assert_eq!(creds[1]["kind"], "shared_key");
         assert!(creds[1].get("key").is_none());
+    }
+
+    #[test]
+    fn denylist_strips_keys_that_name_a_password_or_secret() {
+        let cfg = op(&["args"], json!({}));
+        let req = build(
+            &cfg,
+            Actor::default(),
+            json!({
+                "currentPassword": "old",
+                "newPassword": "new",
+                "input": {"client_secret": "s", "keyId": "k1", "Password": "p"},
+                "kind": "password"
+            }),
+            chrono::Utc::now(),
+        );
+        assert_eq!(
+            req.args,
+            json!({"input": {"keyId": "k1"}, "kind": "password"})
+        );
     }
 
     #[test]

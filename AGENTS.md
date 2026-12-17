@@ -349,8 +349,8 @@ middlewares.
 - **Field selection.** Each operation entry has an `include:` list of
   dot-paths (`actor.entity_id`, `args.input.name`) — a whitelist. `extra:` is
   a static payload merged in from config. Independent of `include:`, a hard
-  denylist strips keys named `secret`, `password`, or `key` at any depth as
-  a safety net.
+  denylist strips keys named `key`, and keys whose names contain `secret` or
+  `password` (`newPassword`), at any depth as a safety net.
 - **Chain semantics.** Multiple endpoints per operation run **sequentially,
   fail-fast** — all must ALLOW for the operation to proceed. First non-ALLOW
   short-circuits with the endpoint's reason. Transport error / timeout
