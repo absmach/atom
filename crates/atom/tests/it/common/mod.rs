@@ -16,6 +16,7 @@
 
 #![allow(dead_code)]
 
+pub mod app;
 pub mod db;
 pub mod pki;
 

@@ -5,173 +5,15 @@
 //! and SQLite.
 
 use atom::{
-    config::{Config, SecretBytes},
-    db::Database,
+    config::Config,
     identity::service::create_access_token,
-    keys,
     models::token::{AccessTokenScope, CreateAccessToken},
-    routes::create_router,
-    state::AppState,
 };
-use axum::{
-    body::Body,
-    http::{header, Method, Request, StatusCode},
-};
+use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
-use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::common::db::query;
-
-struct World {
-    state: AppState,
-    db: Database,
-}
-
-impl World {
-    async fn send(
-        &self,
-        method: Method,
-        path: &str,
-        token: &str,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"));
-        if body.is_some() {
-            request = request.header(header::CONTENT_TYPE, "application/json");
-        }
-        let body = body.map_or(Body::empty(), |b| Body::from(b.to_string()));
-        let response = create_router(self.state.clone())
-            .oneshot(request.body(body).unwrap())
-            .await
-            .expect("request");
-        let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("body");
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
-    }
-
-    /// A person who signs up and logs in; returns their id and token.
-    async fn person(&self, name: &str) -> (Uuid, String) {
-        let email = format!("{name}-{}@example.test", Uuid::new_v4());
-        let pass = "Signup-Pass-4821!";
-        let signup = |path: &str, body: Value| {
-            let state = self.state.clone();
-            let path = path.to_string();
-            async move {
-                let response = create_router(state)
-                    .oneshot(
-                        Request::post(path)
-                            .header(header::CONTENT_TYPE, "application/json")
-                            .body(Body::from(body.to_string()))
-                            .unwrap(),
-                    )
-                    .await
-                    .expect("request");
-                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-                    .await
-                    .expect("body");
-                serde_json::from_slice::<Value>(&bytes).expect("json")
-            }
-        };
-        let s = signup(
-            "/auth/signup",
-            // A person's name is unique: tests run again leave theirs behind.
-            json!({ "name": format!("{name}-{}", &Uuid::new_v4().to_string()[..8]), "email": email, "password": pass }),
-        )
-        .await;
-        let id: Uuid = s["entity_id"].as_str().expect("entity_id").parse().unwrap();
-        let l = signup(
-            "/auth/login",
-            json!({ "identifier": email, "secret": pass }),
-        )
-        .await;
-        (id, l["token"].as_str().expect("token").to_string())
-    }
-
-    async fn tenant(&self, name: &str) -> Uuid {
-        let id = Uuid::new_v4();
-        query(
-            "INSERT INTO tenants (id, name) VALUES ($1, $2)",
-            "INSERT INTO tenants (id, name) VALUES ($1, $2)",
-        )
-        .bind(id)
-        // Tenant names are unique: a run leaves its tenants behind.
-        .bind(format!("{name}-{id}"))
-        .execute(&self.db)
-        .await
-        .expect("tenant");
-        id
-    }
-
-    async fn join(&self, tenant: Uuid, who: Uuid, role: &str) {
-        query(
-            "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY[$3])",
-            "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array($3))",
-        )
-        .bind(tenant)
-        .bind(who)
-        .bind(role)
-        .execute(&self.db)
-        .await
-        .expect("join");
-    }
-
-    async fn device(&self, tenant: Uuid, name: &str) -> Uuid {
-        let id = Uuid::new_v4();
-        query(
-            "INSERT INTO principals (id, kind) VALUES ($1, 'device')",
-            "INSERT INTO principals (id, kind) VALUES ($1, 'device')",
-        )
-        .bind(id)
-        .execute(&self.db)
-        .await
-        .expect("register device");
-        query(
-            r#"INSERT INTO "device" (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-            r#"INSERT INTO "device" (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-        )
-        .bind(id)
-        .bind(name)
-        .bind(tenant)
-        .execute(&self.db)
-        .await
-        .expect("device");
-        id
-    }
-
-    async fn devices(&self, token: &str, tenant: Uuid) -> Vec<String> {
-        let (status, body) = self
-            .send(
-                Method::POST,
-                "/app/list",
-                token,
-                Some(json!({ "model": "Device", "tenant_id": tenant })),
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        let mut names: Vec<String> = body["items"]
-            .as_array()
-            .expect("items")
-            .iter()
-            .map(|i| i["name"].as_str().unwrap_or_default().to_string())
-            .collect();
-        names.sort();
-        names
-    }
-
-    async fn grant(&self, token: &str, body: Value) -> (StatusCode, Value) {
-        self.send(Method::POST, "/app/grants", token, Some(body))
-            .await
-    }
-}
+use crate::common::{app::World, db::query};
 
 fn to(who: Uuid) -> Value {
     json!({ "type": "human", "id": who })
@@ -185,19 +27,7 @@ fn on(model: &str, id: Uuid) -> Value {
 #[ignore]
 async fn admins_grant_access_at_runtime() {
     let db = crate::common::pool().await;
-    let mut config = Config::for_tests();
-    config.self_registration_enabled = true;
-    config.dev_allow_unverified_email_login = true;
-    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
-    // Events on, so writes and grants go to the outbox (nothing delivers it).
-    config.events.amqp_url = Some("amqp://test.invalid".into());
-    let active = keys::rotate(&db, &config.signing_keys)
-        .await
-        .expect("signing key");
-    let w = World {
-        state: AppState::new(db.clone(), config, active, None),
-        db: db.clone(),
-    };
+    let w = World::start(db.clone()).await;
 
     let acme = w.tenant("Acme").await;
     let other = w.tenant("Other").await;
@@ -718,17 +548,7 @@ async fn admins_grant_access_at_runtime() {
 #[ignore]
 async fn platform_admins_reach_every_tenant_where_rules_name_them() {
     let db = crate::common::pool().await;
-    let mut config = Config::for_tests();
-    config.self_registration_enabled = true;
-    config.dev_allow_unverified_email_login = true;
-    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
-    let active = keys::rotate(&db, &config.signing_keys)
-        .await
-        .expect("signing key");
-    let w = World {
-        state: AppState::new(db.clone(), config, active, None),
-        db: db.clone(),
-    };
+    let w = World::start(db.clone()).await;
     let acme = w.tenant("Acme").await;
     let (ada, _) = w.person("ada").await;
     w.join(acme, ada, "admin").await;
@@ -802,17 +622,7 @@ async fn platform_admins_reach_every_tenant_where_rules_name_them() {
 #[ignore]
 async fn an_agent_is_a_caller_of_its_own() {
     let db = crate::common::pool().await;
-    let mut config = Config::for_tests();
-    config.self_registration_enabled = true;
-    config.dev_allow_unverified_email_login = true;
-    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
-    let active = keys::rotate(&db, &config.signing_keys)
-        .await
-        .expect("signing key");
-    let w = World {
-        state: AppState::new(db.clone(), config, active, None),
-        db: db.clone(),
-    };
+    let w = World::start(db.clone()).await;
     let acme = w.tenant("Acme").await;
     let (ada, ada_t) = w.person("ada").await;
     w.join(acme, ada, "admin").await;
@@ -905,17 +715,7 @@ async fn an_agent_is_a_caller_of_its_own() {
 #[ignore]
 async fn writes_do_not_go_around_atoms_own_api() {
     let db = crate::common::pool().await;
-    let mut config = Config::for_tests();
-    config.self_registration_enabled = true;
-    config.dev_allow_unverified_email_login = true;
-    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
-    let active = keys::rotate(&db, &config.signing_keys)
-        .await
-        .expect("signing key");
-    let w = World {
-        state: AppState::new(db.clone(), config, active, None),
-        db: db.clone(),
-    };
+    let w = World::start(db.clone()).await;
     let acme = w.tenant("Acme").await;
     let other = w.tenant("Other").await;
     let (ada, ada_t) = w.person("ada").await;
@@ -1036,20 +836,12 @@ async fn writes_do_not_go_around_atoms_own_api() {
 #[tokio::test]
 #[ignore]
 async fn a_write_whose_event_is_not_kept_is_undone() {
-    let mut config = Config::for_tests();
     let db = crate::common::pool().await;
-    let db = db.with_max_connections(1, &config.db_pool).await.unwrap();
-    config.self_registration_enabled = true;
-    config.dev_allow_unverified_email_login = true;
-    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
-    config.events.amqp_url = Some("amqp://test.invalid".into());
-    let active = keys::rotate(&db, &config.signing_keys)
-        .await
-        .expect("signing key");
-    let w = World {
-        state: AppState::new(db.clone(), config, active, None),
-        db: db.clone(),
-    };
+    let db = (db
+        .with_max_connections(1, &Config::for_tests().db_pool)
+        .await)
+        .unwrap();
+    let w = World::start(db.clone()).await;
     let acme = w.tenant("Acme").await;
     let (ada, ada_t) = w.person("ada").await;
     let (bob, _) = w.person("bob").await;
@@ -1098,40 +890,14 @@ async fn a_write_whose_event_is_not_kept_is_undone() {
     };
     assert_eq!(state().await, ("press".into(), 1, 1, 2));
 
-    // The outbox refuses this tenant's events.
-    let tag = acme.simple();
-    match &db {
-        Database::Postgres(pool) => sqlx::raw_sql(&format!(
-            "CREATE FUNCTION refuse_{tag}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'outbox refuses'; END $$;
-             CREATE TRIGGER refuse_{tag} BEFORE INSERT ON event_outbox FOR EACH ROW
-             WHEN (NEW.tenant_id = '{acme}') EXECUTE FUNCTION refuse_{tag}();"
-        ))
-        .execute(pool)
-        .await
-        .map(drop),
-        Database::Sqlite(lite) => sqlx::raw_sql(&format!(
-            "CREATE TRIGGER refuse_{tag} BEFORE INSERT ON event_outbox
-             WHEN NEW.tenant_id = X'{tag}' BEGIN SELECT RAISE(ABORT, 'outbox refuses'); END;"
-        ))
-        .execute(&lite.pool)
-        .await
-        .map(drop),
-    }
-    .expect("refuse events");
+    w.refuse_events(acme).await;
     for (method, path, body) in writes.clone() {
         let (status, body) = w.send(method, path, &ada_t, body).await;
         assert!(!status.is_success(), "{path}: {status} {body}");
         assert_eq!(state().await, ("press".into(), 1, 1, 2), "{path}");
     }
 
-    let drop = match &db {
-        Database::Postgres(_) => format!("DROP FUNCTION refuse_{tag}() CASCADE"),
-        Database::Sqlite(_) => format!("DROP TRIGGER refuse_{tag}"),
-    };
-    query(&drop, &drop)
-        .execute(&db)
-        .await
-        .expect("events again");
+    w.accept_events(acme).await;
     for (method, path, body) in writes {
         let (status, body) = w.send(method, path, &ada_t, body).await;
         assert!(status.is_success(), "{path}: {status} {body}");
