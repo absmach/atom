@@ -365,8 +365,8 @@ pub async fn explain(
 }
 
 /// The ids of the records of `model` that `subject` may do `action` on in
-/// `tenant`, by id, after `after`, `limit` at most. They are found among the
-/// records the subject may read; for another action each is checked.
+/// `tenant`, among those it may read: by id, after `after`, `limit` at most.
+/// Fewer than `limit` are the last.
 #[allow(clippy::too_many_arguments)]
 pub async fn authorized_ids(
     pool: &Database,
@@ -376,57 +376,19 @@ pub async fn authorized_ids(
     model: &str,
     action: &str,
     limit: u32,
-    mut after: Option<Uuid>,
+    after: Option<Uuid>,
 ) -> Result<Vec<Uuid>, AppError> {
     known(model, action)?;
     let Some(who) = who(auth, subject) else {
         return Ok(Vec::new());
     };
-    let app = project()?;
-    let page = limit.clamp(1, 1000);
-    let mut ids = Vec::new();
-    // A few pages of readable records at most: what one call may scan.
-    for _ in 0..10 {
-        let query: atom_app::ListQuery = serde_json::from_value(serde_json::json!({
-            "model": model,
-            "limit": page,
-            "after": after.map(|id| serde_json::json!({ "id": id.to_string() })),
-        }))
-        .map_err(|e| AppError::Internal(e.into()))?;
-        let rows = match app.list(pool, who, tenant, &query).await {
-            Ok(rows) => rows,
-            Err(atom_app::ListError::UnknownCaller | atom_app::ListError::Inactive) => {
-                return Ok(Vec::new())
-            }
-            Err(e) => return Err(AppError::Internal(anyhow::anyhow!("Proton: {e}"))),
-        };
-        let found = rows.len();
-        for row in rows {
-            let Some(id) = row
-                .get("id")
-                .and_then(|v| v.as_str())
-                .and_then(|v| Uuid::parse_str(v).ok())
-            else {
-                continue;
-            };
-            after = Some(id);
-            let allowed = action == "read"
-                || app
-                    .check(pool, who, tenant, model, id, action)
-                    .await
-                    .map_err(|e| AppError::Internal(anyhow::anyhow!("Proton: {e}")))?;
-            if allowed {
-                ids.push(id);
-                if ids.len() == limit as usize {
-                    return Ok(ids);
-                }
-            }
-        }
-        if found < page as usize {
-            break;
-        }
+    match project()?
+        .allowed_ids(pool, who, tenant, model, action, after, limit)
+        .await
+    {
+        Err(atom_app::ListError::UnknownCaller | atom_app::ListError::Inactive) => Ok(Vec::new()),
+        ids => ids.map_err(|e| AppError::Internal(anyhow::anyhow!("Proton: {e}"))),
     }
-    Ok(ids)
 }
 
 /// The records of each of `models` the caller may read, in each of

@@ -77,7 +77,7 @@ for its own models; Atom's built-in models keep theirs.
 A list asks the same rules as a single check: Proton turns the `read` rule
 into the list's SQL filter, so paging and totals count only what the caller
 may read. `authorizedObjectIds` lists the records of a model a subject may do
-an action on; for actions other than `read`, each candidate is checked.
+an action on, among those it may read, in one query of the same kind.
 
 ## Scoped Access Tokens
 

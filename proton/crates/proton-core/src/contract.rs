@@ -572,55 +572,114 @@ pub fn check_target_plan(
         .models
         .get(model)
         .ok_or_else(|| format!("unknown model `{model}`"))?;
-    let roles = ctx.plan_roles(schema);
-    // A non-member reaches nothing inside a tenant; a scoped token nothing
-    // it does not name.
-    let filter = if !ctx.admitted(schema) && m.scope != crate::schema::Scope::Global {
-        "1 = 0".to_string()
-    } else {
-        sql::filter(schema, model, target, Some(&roles), d)
-    };
-    let filter = match ctx.reach_sql(model, target, "t", d) {
-        Some(c) => format!("({c}) AND ({filter})"),
-        None => filter,
-    };
     let text = format!(
-        "SELECT 1 FROM {} t WHERE t.id = :record AND ({filter})",
-        sql::ident(&m.table)
+        "SELECT 1 FROM {} t WHERE t.id = :record AND ({})",
+        sql::ident(&m.table),
+        allowed(schema, m, target, ctx, d)
     );
-    let (sql, binds) = bind(&text, d, |name| {
-        let (source, value, ty) = match name {
-            "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
-            "caller_kind" => (
-                Source::CallerKind,
-                Some(Value::Text(ctx.caller.kind.clone())),
-                ColumnType::PrincipalKind,
-            ),
-            "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
-            "now" => (
-                Source::Now,
-                Some(Value::Int(ctx.now)),
-                ColumnType::Scalar {
-                    scalar: Scalar::Timestamp,
-                },
-            ),
-            "record" => (
-                Source::Query {
-                    name: "record".into(),
-                },
-                Some(id.clone()),
-                ColumnType::Id,
-            ),
-            other => return Err(missing(other)),
-        };
-        Ok(Bind { source, value, ty })
-    })?;
+    let (sql, binds) = bind(&text, d, |name| request_bind(ctx, "record", id, name))?;
     Ok(Plan {
         dialect: d,
         sql,
         binds,
         columns: Vec::new(),
     })
+}
+
+/// The records of `model` the caller in `ctx` may do `target` on, among those
+/// it may read, as a plan: their ids, in order, `limit` at most, after id
+/// `after`. A page shorter than `limit` is the last.
+pub fn allowed_plan(
+    schema: &Schema,
+    model: &str,
+    target: &Target,
+    ctx: &AccessContext,
+    after: Option<&Value>,
+    limit: u32,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let m = schema
+        .models
+        .get(model)
+        .ok_or_else(|| format!("unknown model `{model}`"))?;
+    let read = Target::Action(Action::Read);
+    let mut wh = vec![allowed(schema, m, &read, ctx, d)];
+    if *target != read {
+        wh.push(allowed(schema, m, target, ctx, d));
+    }
+    if after.is_some() {
+        wh.push("t.id > :after_id".into());
+    }
+    let text = format!(
+        "SELECT t.id FROM {} t WHERE ({}) ORDER BY t.id LIMIT {limit}",
+        sql::ident(&m.table),
+        wh.join(") AND (")
+    );
+    // Without `after` nothing names it.
+    let none = Value::Int(0);
+    let after = after.unwrap_or(&none);
+    let (sql, binds) = bind(&text, d, |name| request_bind(ctx, "after_id", after, name))?;
+    Ok(Plan {
+        dialect: d,
+        sql,
+        binds,
+        columns: vec![PlanColumn {
+            name: "id".into(),
+            model: model.into(),
+            field: "id".into(),
+            ty: ColumnType::Id,
+            masked: false,
+        }],
+    })
+}
+
+/// The records of `m` the caller in `ctx` may do `target` on, as a condition
+/// on alias `t`: a non-member reaches nothing inside a tenant, a scoped token
+/// nothing it does not name.
+fn allowed(
+    schema: &Schema,
+    m: &crate::schema::Model,
+    target: &Target,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> String {
+    let filter = if !ctx.admitted(schema) && m.scope != crate::schema::Scope::Global {
+        "1 = 0".to_string()
+    } else {
+        sql::filter(schema, &m.name, target, Some(&ctx.plan_roles(schema)), d)
+    };
+    match ctx.reach_sql(&m.name, target, "t", d) {
+        Some(c) => format!("({c}) AND ({filter})"),
+        None => filter,
+    }
+}
+
+/// What to bind to `:name` for a request in `ctx` with one id of its own,
+/// `:own`.
+fn request_bind(ctx: &AccessContext, own: &str, id: &Value, name: &str) -> Result<Bind, String> {
+    let (source, value, ty) = match name {
+        "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
+        "caller_kind" => (
+            Source::CallerKind,
+            Some(Value::Text(ctx.caller.kind.clone())),
+            ColumnType::PrincipalKind,
+        ),
+        "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+        "now" => (
+            Source::Now,
+            Some(Value::Int(ctx.now)),
+            ColumnType::Scalar {
+                scalar: Scalar::Timestamp,
+            },
+        ),
+        n if n == own => (
+            Source::Query { name: n.into() },
+            Some(id.clone()),
+            ColumnType::Id,
+        ),
+        other => return Err(missing(other)),
+    };
+    Ok(Bind { source, value, ty })
 }
 
 /// Who may do `target` on record `id` of `model`: the tenant's active
@@ -788,33 +847,7 @@ pub fn explain_plans(
         .get(model)
         .ok_or_else(|| format!("unknown model `{model}`"))?;
     let roles = ctx.plan_roles(schema);
-    let resolve = |name: &str| {
-        let (source, value, ty) = match name {
-            "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
-            "caller_kind" => (
-                Source::CallerKind,
-                Some(Value::Text(ctx.caller.kind.clone())),
-                ColumnType::PrincipalKind,
-            ),
-            "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
-            "now" => (
-                Source::Now,
-                Some(Value::Int(ctx.now)),
-                ColumnType::Scalar {
-                    scalar: Scalar::Timestamp,
-                },
-            ),
-            "record" => (
-                Source::Query {
-                    name: "record".into(),
-                },
-                Some(id.clone()),
-                ColumnType::Id,
-            ),
-            other => return Err(missing(other)),
-        };
-        Ok(Bind { source, value, ty })
-    };
+    let resolve = |name: &str| request_bind(ctx, "record", id, name);
     let table = sql::ident(&m.table);
     let plan = |cond: String| -> Result<Plan, String> {
         let (sql, binds) = bind(

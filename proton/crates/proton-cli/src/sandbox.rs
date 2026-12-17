@@ -1424,6 +1424,110 @@ mod tests {
         }
     }
 
+    /// The records a caller may act on are those it reads and whose own check
+    /// allows the action, for every caller, model and action, page by page.
+    #[test]
+    fn allowed_records_are_those_whose_checks_pass() {
+        use proton_core::contract::{allowed_plan, check_target_plan, AccessContext, Caller, Plan};
+        use proton_core::list::Value;
+        use proton_core::policy::{Action, Target};
+        let d = Dialect::Sqlite;
+        let read = Target::Action(Action::Read);
+        let (mut some, mut narrowed) = (0, 0);
+        for example in ["device-fleets", "projects"] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples")
+                .join(example);
+            let p = proton_core::project::load(&dir).unwrap();
+            let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+            let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+            sb.load(&schema, &suite).unwrap();
+            let ints = |plan: &Plan| -> Vec<i64> {
+                let params = plan.binds.iter().map(|b| match &b.value {
+                    Some(Value::Int(i)) => Sq::Integer(*i),
+                    Some(Value::Text(t)) => Sq::Text(t.clone()),
+                    _ => Sq::Null,
+                });
+                let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
+                stmt.query_map(rusqlite::params_from_iter(params), |r| r.get(0))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect()
+            };
+            let callers: std::collections::BTreeSet<_> = suite
+                .cases
+                .iter()
+                .map(|c| (c.caller.clone(), c.tenant))
+                .collect();
+            for (who, tenant) in callers {
+                let (kind, caller) = who.split_once(':').unwrap();
+                let req = cases::request(&schema, &suite.world, &who, tenant, suite.now).unwrap();
+                let ctx = AccessContext {
+                    caller: Caller {
+                        kind: kind.into(),
+                        id: Value::Int(caller.parse().unwrap()),
+                    },
+                    tenant: tenant.map(Value::Int),
+                    member: req.member,
+                    roles: req.roles.clone(),
+                    scopes: None,
+                    scoped_records: Vec::new(),
+                    now: req.now,
+                    platform_roles: Default::default(),
+                    context: Default::default(),
+                };
+                for m in schema.models.values().filter(|m| !m.membership && !m.join) {
+                    let (_, ids) = sb
+                        .query(&format!("SELECT id FROM \"{}\" ORDER BY id", m.table))
+                        .unwrap();
+                    let ids: Vec<i64> = ids.iter().map(|r| r[0].parse().unwrap()).collect();
+                    let targets = Action::ALL
+                        .into_iter()
+                        .map(Target::Action)
+                        .chain(m.actions.iter().cloned().map(Target::Custom));
+                    for target in targets {
+                        let may = |id: i64, t: &Target| {
+                            let id = Value::Int(id);
+                            !ints(&check_target_plan(&schema, &m.name, &id, t, &ctx, d).unwrap())
+                                .is_empty()
+                        };
+                        let readable = ids.iter().filter(|id| may(**id, &read)).count();
+                        let want: Vec<i64> = ids
+                            .iter()
+                            .copied()
+                            .filter(|id| may(*id, &read) && may(*id, &target))
+                            .collect();
+                        let page = |after: Option<i64>, limit: u32| {
+                            let after = after.map(Value::Int);
+                            ints(
+                                &allowed_plan(
+                                    &schema,
+                                    &m.name,
+                                    &target,
+                                    &ctx,
+                                    after.as_ref(),
+                                    limit,
+                                    d,
+                                )
+                                .unwrap(),
+                            )
+                        };
+                        assert_eq!(page(None, 1000), want, "{who} {target:?} {}", m.name);
+                        let (mut paged, mut after) = (Vec::new(), None);
+                        while let [id] = page(after, 1)[..] {
+                            paged.push(id);
+                            after = Some(id);
+                        }
+                        assert_eq!(paged, want, "one at a time");
+                        some += usize::from(!want.is_empty());
+                        narrowed += usize::from(!want.is_empty() && want.len() < readable);
+                    }
+                }
+            }
+        }
+        assert!(some > 0 && narrowed > 0, "{some} {narrowed}");
+    }
+
     /// A token limited to single records lists, counts, checks and writes
     /// those only, and only for the actions it names.
     #[test]

@@ -69,6 +69,39 @@ impl App {
         Ok(!crate::run(db, &plan).await?.is_empty())
     }
 
+    /// The ids of the records of `model` that `caller` may do `action` on in
+    /// `tenant`, among those it may read: in order, after `after`, `limit` at
+    /// most. Fewer than `limit` are the last.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn allowed_ids(
+        &self,
+        db: &atom_core::db::Database,
+        caller: impl Into<crate::Who>,
+        tenant: Option<Uuid>,
+        model: &str,
+        action: &str,
+        after: Option<Uuid>,
+        limit: u32,
+    ) -> Result<Vec<Uuid>, ListError> {
+        let target = self.target(model, action)?;
+        let ctx = crate::context(db, self.schema(), caller.into(), tenant).await?;
+        let plan = proton_core::contract::allowed_plan(
+            self.schema(),
+            model,
+            &target,
+            &ctx,
+            after.map(|id| Value::Text(id.to_string())).as_ref(),
+            limit,
+            crate::dialect(db.kind()),
+        )
+        .map_err(ListError::Plan)?;
+        let rows = crate::run(db, &plan).await?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| r.get("id")?.as_str()?.parse().ok())
+            .collect())
+    }
+
     /// Create a record of `model`; its id when the caller's rules allow it.
     pub async fn create(
         &self,

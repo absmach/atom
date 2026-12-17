@@ -263,4 +263,67 @@ async fn authorized_object_ids_lists_the_records_a_subject_may_act_on() {
     assert!(!found.contains(&ada.to_string()), "{found:?}");
     let refused = schema.execute(as_caller(bob, list(ada, "read"))).await;
     assert!(!refused.errors.is_empty());
+
+    // However many records the subject reads before the ones it may act on,
+    // pages are full until the last. Bob sees every device, and operates three.
+    let mut devices = Vec::new();
+    for _ in 0..40 {
+        let id = Uuid::new_v4();
+        common::db::query_shared(
+            "INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, 'device', $2, 'active', $3)",
+        )
+        .bind(id)
+        .bind(format!("m66-{id}"))
+        .bind(tenant)
+        .execute(&pool)
+        .await
+        .expect("insert device");
+        devices.push(id);
+    }
+    devices.sort();
+    let operated = [devices[1], devices[38], devices[39]];
+    let mut grants = vec![("device_viewer", "Tenant", tenant)];
+    grants.extend(operated.map(|id| ("device_operator", "Device", id)));
+    for (template, model, id) in grants {
+        common::db::query_shared(
+            r#"INSERT INTO grants (tenant_id, "grant", principal_kind, principal_id, resource_type, resource_id)
+               VALUES ($1, $2, 'human', $3, $4, $5)"#,
+        )
+        .bind(tenant)
+        .bind(template)
+        .bind(bob)
+        .bind(model)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("grant");
+    }
+    let walk = |action: &'static str| {
+        let schema = &schema;
+        async move {
+            let (mut pages, mut after) = (Vec::new(), String::new());
+            loop {
+                let query = format!(
+                    r#"{{ authorizedObjectIds(input: {{ subjectId: "{bob}", model: "Device", action: "{action}", tenantId: "{tenant}", limit: 2{after} }}) {{ ids nextAfter }} }}"#
+                );
+                let response = schema.execute(as_caller(bob, query)).await;
+                assert!(response.errors.is_empty(), "{:?}", response.errors);
+                let data = response.data.into_json().expect("json");
+                let next = data["authorizedObjectIds"]["nextAfter"].clone();
+                let page: Vec<Uuid> =
+                    serde_json::from_value(data["authorizedObjectIds"]["ids"].clone())
+                        .expect("ids");
+                pages.push(page);
+                match next.as_str() {
+                    Some(next) => after = format!(r#", after: "{next}""#),
+                    None => return pages,
+                }
+            }
+        }
+    };
+    assert_eq!(
+        walk("update").await,
+        [operated[..2].to_vec(), operated[2..].to_vec()]
+    );
+    assert_eq!(walk("read").await.concat(), devices);
 }
