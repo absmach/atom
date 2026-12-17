@@ -194,8 +194,13 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
     if path == "/health" || path == "/health/live" || path == "/health/ready" {
         return None;
     }
-    // MCP tools execute GraphQL operations, so they draw from the same bucket.
-    if path == "/graphql" || path == "/mcp" {
+    // MCP tools and REST do GraphQL's operations, so they draw from the same
+    // bucket.
+    let rest = ["/tenants", "/invitations"].iter().any(|root| {
+        path.strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    });
+    if rest || path == "/graphql" || path == "/mcp" {
         return Some(RateLimitCategory::Graphql);
     }
     // Files are application traffic, like custom endpoints, and share their

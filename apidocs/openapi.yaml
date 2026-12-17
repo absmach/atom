@@ -6,9 +6,11 @@ info:
   description: |
     Frozen v1 HTTP transport contract for Atom.
 
-    Administrative and domain operations are exposed through `POST /graphql`;
-    the remaining HTTP routes are limited to authentication, health, JWKS,
-    public PKI artifacts, and configured custom endpoint execution. The
+    Administrative and domain operations are exposed through `POST /graphql`.
+    Those on tenants are REST routes as well, whose
+    `operationId` is the GraphQL name. The other HTTP routes are for apps,
+    authentication, health, JWKS, public PKI artifacts, files, and configured
+    custom endpoint execution. The
     optional native and RFC 7030 enrollment routes are served from a dedicated
     TLS listener but remain part of this frozen HTTP contract. Atom also
     exposes separately frozen gRPC contracts described by
@@ -39,6 +41,8 @@ tags:
     description: Process liveness, dependency readiness, and metrics
   - name: Authentication
     description: Identity bootstrap, login, OAuth, sessions, and signing keys
+  - name: Tenants
+    description: Tenants; GraphQL's operations, by the same names
   - name: GraphQL
     description: Domain and administrative GraphQL operations
   - name: MCP
@@ -597,6 +601,428 @@ paths:
         "404": { description: No such role in this tenant }
         "408":
           $ref: "#/components/responses/RequestTimeout"
+
+  /tenants:
+    get:
+      tags: [Tenants]
+      operationId: tenants
+      summary: The tenants the caller may read
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: id_contains
+          in: query
+          description: Part of the id
+          schema: { type: string }
+        - name: q
+          in: query
+          description: Part of the name or alias
+          schema: { type: string }
+        - name: name
+          in: query
+          schema: { type: string }
+        - name: alias
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive, frozen, deleted] }
+        - name: deleted
+          in: query
+          description: Deleted tenants are for platform administrators
+          schema: { type: string, enum: [live, deleted, all], default: live }
+        - name: order
+          in: query
+          schema: { type: string, enum: [created_at, updated_at, name, alias, status], default: created_at }
+        - name: dir
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0, minimum: 0 }
+      responses:
+        "200":
+          description: A page of tenants
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Tenants]
+      operationId: createTenant
+      summary: Create a tenant, with the caller as its first admin
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTenant"
+      responses:
+        "201":
+          description: The new tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}:
+    get:
+      tags: [Tenants]
+      operationId: tenant
+      summary: One tenant
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    patch:
+      tags: [Tenants]
+      operationId: updateTenant
+      summary: Change what is given; a null alias clears it
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTenant"
+      responses:
+        "200":
+          description: The tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Tenants]
+      operationId: deleteTenant
+      summary: Delete a tenant; it can be restored until it is purged
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Deleted
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/enable:
+    post:
+      tags: [Tenants]
+      operationId: enableTenant
+      summary: Make a tenant active
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/disable:
+    post:
+      tags: [Tenants]
+      operationId: disableTenant
+      summary: Make a tenant inactive and sign its members out
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/freeze:
+    post:
+      tags: [Tenants]
+      operationId: freezeTenant
+      summary: Freeze a tenant and sign its members out
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/restore:
+    post:
+      tags: [Tenants]
+      operationId: restoreTenant
+      summary: Bring back a deleted tenant; its members sign in again
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/purge:
+    post:
+      tags: [Tenants]
+      operationId: purgeTenant
+      summary: Erase a deleted tenant and all its data for good
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Erased
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /tenants/{id}/my-roles:
+    get:
+      tags: [Tenants]
+      operationId: myTenantRoles
+      summary: The roles the caller holds in the tenant
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The roles, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantRoles"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /auth/public-config:
     get:
@@ -2400,6 +2826,56 @@ components:
             - RATE_LIMITED
             - SERVICE_UNAVAILABLE
             - INTERNAL
+
+    Tenant:
+      type: object
+      additionalProperties: false
+      required: [id, name, alias, status, tags, attributes, created_by, updated_by, deleted_at, deleted_by, created_at, updated_at, managed_by]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        alias: { type: string, nullable: true }
+        status: { type: string, enum: [active, inactive, frozen, deleted] }
+        tags: { type: array, items: { type: string } }
+        attributes: { nullable: true }
+        created_by: { type: string, format: uuid, nullable: true }
+        updated_by: { type: string, format: uuid, nullable: true }
+        deleted_at: { type: string, format: date-time, nullable: true }
+        deleted_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time, nullable: true }
+        managed_by: { type: string, nullable: true, description: '`config` when the bootstrap file manages it' }
+
+    TenantList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Tenant" } }
+        total: { type: integer }
+
+    CreateTenant:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        alias: { type: string, nullable: true }
+
+    UpdateTenant:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        alias: { type: string, nullable: true }
+
+    TenantRoles:
+      type: object
+      additionalProperties: false
+      required: [roles]
+      properties:
+        roles: { type: array, items: { type: string } }
 
     LiveStatus:
       type: object

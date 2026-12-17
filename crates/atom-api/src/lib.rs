@@ -17,4 +17,5 @@ pub mod graphql;
 pub mod grpc;
 pub mod health;
 pub mod mcp;
+pub mod rest;
 pub mod routes;

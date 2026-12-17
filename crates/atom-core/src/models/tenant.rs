@@ -30,6 +30,7 @@ pub struct Tenant {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateTenant {
     pub id: Option<Uuid>,
     pub name: String,
@@ -41,6 +42,7 @@ pub struct CreateTenant {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateTenant {
     pub name: Option<String>,
     #[serde(
@@ -53,6 +55,7 @@ pub struct UpdateTenant {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListTenants {
     pub id: Option<Uuid>,
     pub id_contains: Option<String>,
@@ -101,6 +104,7 @@ pub struct TenantInvitation {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListTenantMembers {
     pub q: Option<String>,
     /// Part of the member's id.
@@ -113,6 +117,7 @@ pub struct ListTenantMembers {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateTenantInvitation {
     pub invitee_user_id: Option<Uuid>,
     pub invitee_email: Option<String>,
@@ -122,6 +127,7 @@ pub struct CreateTenantInvitation {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListTenantInvitations {
     #[serde(default = "default_limit")]
     pub limit: i64,
@@ -138,6 +144,7 @@ pub struct TenantInvitationList {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InvitationTokenRequest {
     pub token: String,
 }

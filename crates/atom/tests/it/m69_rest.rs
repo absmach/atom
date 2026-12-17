@@ -1,0 +1,135 @@
+//! Tenants over REST: what each route does and
+//! answers, beside GraphQL. On PostgreSQL and SQLite.
+
+use axum::http::{Method, StatusCode};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::common::{app::World, make_platform_admin, pool};
+
+/// The answer to a request that must come back with `status`.
+async fn ask(
+    w: &World,
+    token: &str,
+    status: u16,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Value {
+    let (got, answer) = w.send(method.clone(), path, token, body).await;
+    assert_eq!(got.as_u16(), status, "{method} {path}: {answer}");
+    answer
+}
+
+fn ids(list: &Value) -> Vec<&str> {
+    let items = list["items"].as_array().expect("items").iter();
+    items.map(|item| item["id"].as_str().expect("id")).collect()
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_tenant_is_managed_over_rest() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (_, bob_t) = w.person("bob").await;
+    make_platform_admin(&db, ada).await;
+    let name = format!("Acme {}", Uuid::new_v4());
+
+    let body = json!({ "name": name, "alias": null });
+    let made = ask(&w, &ada_t, 201, Method::POST, "/tenants", Some(body)).await;
+    let id = made["id"].as_str().expect("id");
+    assert_eq!(made["name"], name.as_str());
+    assert_eq!(made["status"], "active");
+    let tenant = format!("/tenants/{id}");
+
+    // GraphQL has the same tenant.
+    let query = json!({ "query": format!(r#"{{ tenant(id: "{id}") {{ name status }} }}"#) });
+    let same = ask(&w, &ada_t, 200, Method::POST, "/graphql", Some(query)).await;
+    let expected = json!({ "name": name, "status": "active" });
+    assert_eq!(same["data"]["tenant"], expected);
+
+    let found = format!("/tenants?id={id}&limit=1&order=name&dir=asc");
+    let list = ask(&w, &ada_t, 200, Method::GET, &found, None).await;
+    assert_eq!((ids(&list), &list["total"]), (vec![id], &json!(1)));
+    let roles = format!("{tenant}/my-roles");
+    let roles = ask(&w, &ada_t, 200, Method::GET, &roles, None).await;
+    assert_eq!(roles, json!({ "roles": ["admin"] }));
+
+    // Only what is given changes; a null alias clears it.
+    let alias = format!("a-{}", &id[..8]);
+    let body = Some(json!({ "alias": alias }));
+    let changed = ask(&w, &ada_t, 200, Method::PATCH, &tenant, body).await;
+    assert_eq!(
+        (&changed["name"], &changed["alias"]),
+        (&json!(name), &json!(alias))
+    );
+    let body = Some(json!({ "alias": null }));
+    let changed = ask(&w, &ada_t, 200, Method::PATCH, &tenant, body).await;
+    assert_eq!(changed["alias"], Value::Null);
+
+    // Bob is no member: to him the tenant is not listed and not readable.
+    let list = ask(&w, &bob_t, 200, Method::GET, &found, None).await;
+    assert_eq!(ids(&list), Vec::<&str>::new());
+    let refused = json!({ "error": "forbidden", "code": "FORBIDDEN" });
+    for (method, path, body) in [
+        (Method::GET, tenant.clone(), None),
+        (
+            Method::PATCH,
+            tenant.clone(),
+            Some(json!({ "name": "Mine" })),
+        ),
+        (Method::DELETE, tenant.clone(), None),
+        (Method::POST, format!("{tenant}/purge"), None),
+    ] {
+        assert_eq!(ask(&w, &bob_t, 403, method, &path, body).await, refused);
+    }
+
+    for (verb, status) in [
+        ("disable", "inactive"),
+        ("freeze", "frozen"),
+        ("enable", "active"),
+    ] {
+        let path = format!("{tenant}/{verb}");
+        let changed = ask(&w, &ada_t, 200, Method::POST, &path, None).await;
+        assert_eq!(changed["status"], status, "{verb}");
+    }
+    let restore = format!("{tenant}/restore");
+    let purge = format!("{tenant}/purge");
+    ask(&w, &ada_t, 204, Method::DELETE, &tenant, None).await;
+    ask(&w, &ada_t, 404, Method::GET, &tenant, None).await;
+    let back = ask(&w, &ada_t, 200, Method::POST, &restore, None).await;
+    assert_eq!(back["status"], "active");
+    ask(&w, &ada_t, 204, Method::DELETE, &tenant, None).await;
+    ask(&w, &ada_t, 204, Method::POST, &purge, None).await;
+    let gone = ask(&w, &ada_t, 404, Method::POST, &restore, None).await;
+    assert_eq!(gone["code"], "NOT_FOUND");
+}
+
+/// A request that cannot be read, or comes from nobody, is refused in JSON
+/// with a code, like any other.
+#[tokio::test]
+#[ignore]
+async fn a_bad_request_is_refused_in_json() {
+    let w = World::start(pool().await).await;
+    let (_, ada_t) = w.person("ada").await;
+    for (method, path, body) in [
+        (Method::GET, "/tenants/not-an-id", None),
+        (Method::GET, "/tenants?limit=many", None),
+        (Method::GET, "/tenants?nmae=acme", None),
+        (Method::POST, "/tenants", Some(json!({}))),
+        (
+            Method::POST,
+            "/tenants",
+            Some(json!({ "name": "Acme", "lias": "acme" })),
+        ),
+    ] {
+        let (status, answer) = w.send(method, path, &ada_t, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {answer}");
+        assert_eq!(answer["code"], "BAD_REQUEST", "{path}");
+        assert!(answer["error"].is_string(), "{path}");
+    }
+    let (status, answer) = w.send(Method::GET, "/tenants", "not-a-token", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{answer}");
+    assert_eq!(answer["code"], "UNAUTHENTICATED");
+}

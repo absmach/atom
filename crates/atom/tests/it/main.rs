@@ -62,6 +62,7 @@ mod m65_platform_roles;
 mod m66_check_api;
 mod m67_entity_listing;
 mod m68_app_records;
+mod m69_rest;
 mod m7_audit;
 mod sqlite_operations;
 mod stateless_runtime;

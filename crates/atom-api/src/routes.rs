@@ -15,7 +15,7 @@ use tower_http::{
 
 use crate::{
     api_endpoints::handlers as api_endpoints, certs, graphql, health,
-    identity::handlers as identity, rate_limit, request_id, state::AppState,
+    identity::handlers as identity, rate_limit, request_id, rest, state::AppState,
 };
 
 pub fn create_router(state: AppState) -> Router {
@@ -179,6 +179,27 @@ pub fn create_router(state: AppState) -> Router {
             post(identity::rotate_keys).layer(DefaultBodyLimit::max(auth_body_limit)),
         );
 
+    // GraphQL's operations over REST, on the same body limit.
+    let rest = Router::new()
+        .route(
+            "/tenants",
+            get(rest::tenants::list).post(rest::tenants::create),
+        )
+        .route(
+            "/tenants/:id",
+            get(rest::tenants::get)
+                .patch(rest::tenants::update)
+                .delete(rest::tenants::delete),
+        )
+        .route("/tenants/:id/enable", post(rest::tenants::enable))
+        .route("/tenants/:id/disable", post(rest::tenants::disable))
+        .route("/tenants/:id/freeze", post(rest::tenants::freeze))
+        .route("/tenants/:id/restore", post(rest::tenants::restore))
+        .route("/tenants/:id/purge", post(rest::tenants::purge))
+        .route("/tenants/:id/my-roles", get(rest::tenants::my_roles))
+        .layer(DefaultBodyLimit::max(graphql_body_limit));
+    let app = app.merge(rest);
+
     // Prometheus scrape endpoint. Mounted only when the operator enabled metrics
     // (`config.metrics.enabled`) AND the recorder is actually installed
     // (`metrics::enabled()`) — so it is never present under `--no-default-features`
@@ -244,7 +265,6 @@ mod tests {
         let app = create_router(test_state());
 
         for (method, uri) in [
-            ("GET", "/tenants"),
             ("GET", "/entities"),
             ("GET", "/groups"),
             ("GET", "/resources"),

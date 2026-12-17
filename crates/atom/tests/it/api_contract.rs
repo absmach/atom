@@ -200,6 +200,8 @@ fn contract_primary_http_middleware_statuses_are_documented() {
 
             let rate_limited = path == "/graphql"
                 || path == "/mcp"
+                || path.starts_with("/tenants")
+                || path.starts_with("/invitations")
                 || path == "/.well-known/jwks.json"
                 || path.starts_with("/auth/")
                 || path.starts_with("/certs/")
