@@ -493,6 +493,7 @@ pub async fn update(
 }
 
 /// `POST /app/delete`: delete a record where the caller's rules allow it.
+/// Atom's callers and tenants are deleted by `deleteEntity` and `deleteTenant`.
 pub async fn delete(
     State(state): State<AppState>,
     auth: AuthContext,

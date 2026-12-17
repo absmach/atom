@@ -203,7 +203,9 @@ docker rm -fv atom-magistrala-pg
 
   | Today | On the app |
   |---|---|
-  | channel, group and device CRUD | `/app/create`, `/app/update`, `/app/delete` |
+  | channel and group CRUD | `/app/create`, `/app/update`, `/app/delete` |
+  | creating and deleting a device, or changing its status | Atom's own API: `createEntity`, `deleteEntity`, `updateEntity` |
+  | a device's fields (its group) | `/app/update` |
   | connect and disconnect | `/app/members` |
   | the broker's auth | `/app/check` with `publish` or `subscribe` |
   | the rules engine | `Rule` |

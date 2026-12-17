@@ -482,8 +482,8 @@ async fn admins_grant_access_at_runtime() {
         StatusCode::OK
     );
     assert_eq!(w.devices(&ada_t, acme).await, ["carols", "press-2"]);
-    // No rule creates devices here, and only the tenant's admins delete
-    // them; a bad action or value says so.
+    // No rule creates devices here, and the app's API deletes none; a bad
+    // action or value says so.
     let (status, _) = w
         .send(
             Method::POST,
@@ -498,7 +498,7 @@ async fn admins_grant_access_at_runtime() {
         w.send(Method::POST, "/app/delete", &carol_t, Some(del))
             .await
             .0,
-        StatusCode::FORBIDDEN
+        StatusCode::BAD_REQUEST
     );
     let (status, _) = w
         .send(
@@ -886,8 +886,8 @@ async fn an_agent_is_a_caller_of_its_own() {
 }
 
 /// The app's write API does no more to Atom's callers and tenants than Atom's
-/// own: no move to another tenant, no lifecycle, nothing on what the
-/// bootstrap configuration manages.
+/// own: no move to another tenant, no lifecycle, no delete, nothing on what
+/// the bootstrap configuration manages.
 #[tokio::test]
 #[ignore]
 async fn writes_do_not_go_around_atoms_own_api() {
@@ -955,7 +955,53 @@ async fn writes_do_not_go_around_atoms_own_api() {
         StatusCode::OK
     );
 
-    // What the bootstrap configuration manages is neither changed nor deleted.
+    // Deleting a caller or a tenant is Atom's, even for a platform admin: a
+    // mark on the row would leave the credentials active, and a restore would
+    // bring them back.
+    crate::common::make_platform_admin(&db, ada).await;
+    let credential = create_access_token(
+        &db,
+        &w.state.config.signing_keys,
+        d,
+        CreateAccessToken {
+            name: "device".into(),
+            description: None,
+            expires_at: None,
+            scopes: vec![],
+        },
+        false,
+    )
+    .await
+    .unwrap()
+    .token;
+    for (model, id) in [("Device", d), ("Human", bob), ("Tenant", acme)] {
+        assert_eq!(
+            write("/app/delete", &ada_t, model, id, json!({})).await,
+            StatusCode::BAD_REQUEST,
+            "{model}"
+        );
+    }
+    let alive = || async {
+        w.send(Method::GET, "/app/models", &credential, None)
+            .await
+            .0
+    };
+    assert_eq!(alive().await, StatusCode::OK, "the device is not deleted");
+    for (mutation, then) in [("deleteEntity", "deleted"), ("restoreEntity", "restored")] {
+        let query = format!(r#"mutation {{ {mutation}(id: "{d}") }}"#);
+        let (_, body) = w
+            .send(
+                Method::POST,
+                "/graphql",
+                &ada_t,
+                Some(json!({ "query": query })),
+            )
+            .await;
+        assert_eq!(body["data"][mutation], json!(true), "{body}");
+        assert_eq!(alive().await, StatusCode::UNAUTHORIZED, "{then}");
+    }
+
+    // What the bootstrap configuration manages is not changed.
     query(
         r#"UPDATE "device" SET managed_by = 'config' WHERE id = $1"#,
         r#"UPDATE "device" SET managed_by = 'config' WHERE id = $1"#,
@@ -964,12 +1010,9 @@ async fn writes_do_not_go_around_atoms_own_api() {
     .execute(&db)
     .await
     .unwrap();
-    for path in ["/app/update", "/app/delete"] {
-        assert_eq!(
-            write(path, &ada_t, "Device", d, json!({ "name": "x" })).await,
-            StatusCode::FORBIDDEN,
-            "{path}"
-        );
-    }
+    assert_eq!(
+        write("/app/update", &ada_t, "Device", d, json!({ "name": "x" })).await,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(w.devices(&ada_t, acme).await, ["press-1"]);
 }

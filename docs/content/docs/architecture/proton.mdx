@@ -437,8 +437,10 @@ onto the tables Proton generates, so a database made by `main` does not fit.
 - **What the app's write API leaves to Atom's.** An update never moves a record
   to another tenant. On callers and tenants, `status`, `managed_by` and
   `revision` are not written through `/app/*` (400): Atom's own API changes a
-  status, with the sessions and caches that go with it. A caller or tenant the
-  bootstrap configuration manages is not written or deleted there (403).
+  status, with the sessions and caches that go with it. Nor are they deleted
+  through `/app/delete` (400): `deleteEntity` and `deleteTenant` end their
+  sessions and revoke their credentials. A caller or tenant the bootstrap
+  configuration manages is not written there at all (403).
 - **Both databases.** On SQLite too the app's migrations come first and
   `entities` is a writable view over the callers' tables; a write through it
   reports no changed rows there, so Atom counts what it returns.

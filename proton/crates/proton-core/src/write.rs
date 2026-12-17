@@ -13,7 +13,8 @@
 //! request's tenant only. On Atom, what Atom keeps of a caller or a tenant
 //! (its status, who manages it, its revision) is not written here at all, and
 //! one its bootstrap configuration manages is not written, as Atom's own API
-//! has it.
+//! has it. Nor is a caller or a tenant deleted here: that ends its sessions
+//! and revokes its credentials, which Atom's own API does.
 
 use crate::contract::{bind, column_type, missing, AccessContext, Bind, ColumnType, Plan, Source};
 use crate::list::{self, Value};
@@ -363,7 +364,8 @@ pub fn update_plan(
 }
 
 /// Delete record `id` of `model` where the caller's delete rule holds: a
-/// soft delete marks the row, as Atom's models do. Returns the id.
+/// soft delete marks the row. Returns the id. Atom's callers and tenants are
+/// refused: a mark alone would leave their credentials to come back with them.
 pub fn delete_plan(
     schema: &Schema,
     model_name: &str,
@@ -372,6 +374,11 @@ pub fn delete_plan(
     d: Dialect,
 ) -> Result<Plan, String> {
     let m = model(schema, model_name)?;
+    if atoms_own(schema, m) {
+        return Err(format!(
+            "{model_name} is Atom's own: delete it through Atom's own API"
+        ));
+    }
     let mut params = BTreeMap::new();
     params.insert(
         "record".into(),
@@ -381,7 +388,6 @@ pub fn delete_plan(
         },
     );
     let rule = filter(schema, m, Target::Action(Action::Delete), ctx, d, "t");
-    let rule = unless_managed(schema, m, rule, "t");
     let table = ident(&m.table);
     let text = match &m.soft_delete {
         Some(c) => {
@@ -579,10 +585,16 @@ mod tests {
             .unwrap()
             .sql
             .contains(guard));
+    }
+
+    #[test]
+    fn atoms_callers_and_tenants_are_not_deleted() {
         let id = Value::Text("r".into());
-        for (model, guarded) in [("Device", true), ("Tenant", true), ("Rule", false)] {
-            let plan = delete_plan(&atom(), model, &id, &admin(), Dialect::Postgres).unwrap();
-            assert_eq!(plan.sql.contains(guard), guarded, "{model}");
+        let delete = |model| delete_plan(&atom(), model, &id, &admin(), Dialect::Postgres);
+        for model in ["Device", "Human", "Tenant"] {
+            let e = delete(model).unwrap_err();
+            assert!(e.contains("Atom's own API"), "{model}: {e}");
         }
+        delete("Rule").unwrap();
     }
 }
