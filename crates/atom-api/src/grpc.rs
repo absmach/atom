@@ -14,10 +14,10 @@ use crate::{
     auth::{authenticate_token, require_any_capability, scope_for_tenant, AuthContext, Scope},
     authz::{access, proton},
     broker_auth::{service::BrokerAuthServiceServer, BrokerAuth},
-    callout::{envelope::Actor as CalloutActor, CalloutOutcome, Surface},
     certs,
     identity::service as identity_service,
     models::enums::{AuditOutcome, CredentialKind},
+    operation,
     state::{AppState, GrpcRuntimeStatus},
 };
 
@@ -35,74 +35,13 @@ use proto::{
     RevokeEntityCertificatesResponse,
 };
 
-/// gRPC operation identifiers used by the callout config's `surface: grpc`
-/// entries. Kept as `const` so config typos surface at grep, not runtime.
+/// gRPC operation identifiers used by the callout config's entries. Kept as `const` so config typos surface at grep, not runtime.
 mod callout_ops {
     pub const AUTHZ_CHECK: &str = "atom.v1.AuthzService/Check";
     pub const AUTH_AUTHENTICATE: &str = "atom.v1.AuthService/Authenticate";
     pub const AUTH_AUTHENTICATE_CREDENTIAL: &str = "atom.v1.AuthService/AuthenticateCredential";
     pub const CERT_REVOKE_ENTITY: &str = "atom.v1.CertificateService/RevokeEntityCertificates";
     pub const ALIAS_RESOLVE: &str = "atom.v1.AliasService/ResolveAlias";
-}
-
-/// Consult the external policy chain for a gRPC method. Returns `Ok(())` on
-/// allow or when no callout is configured. On deny returns
-/// `Status::permission_denied`; on transport failure follows the per-endpoint
-/// `on_error` policy (deny by default). Also writes a `callout.deny` audit row
-/// fire-and-forget for observability.
-// Tonic service implementations must return `Status`; boxing it would change
-// the wire-facing trait contract and is not an option here.
-#[allow(clippy::result_large_err)]
-async fn callout_check_grpc(
-    state: &AppState,
-    auth: &AuthContext,
-    operation: &'static str,
-    args: serde_json::Value,
-) -> Result<(), Status> {
-    let actor = CalloutActor::from(auth);
-    let outcome = state
-        .callouts
-        .check(Surface::Grpc, operation, actor, args)
-        .await;
-    match outcome {
-        CalloutOutcome::Allow | CalloutOutcome::NotConfigured => Ok(()),
-        CalloutOutcome::Deny {
-            reason,
-            endpoint_id,
-        } => {
-            let pool = state.pool().clone();
-            let actor_id = (!auth.entity_id.is_nil()).then_some(auth.entity_id);
-            let tenant_id = auth.tenant_id;
-            let events_enabled = state.config.events.enabled();
-            let op_name = operation.to_string();
-            let reason_for_audit = reason.clone();
-            let endpoint_for_audit = endpoint_id.clone();
-            state.background_tasks.spawn(async move {
-                audit::write(
-                    &pool,
-                    events_enabled,
-                    audit::AuditEvent {
-                        actor_entity_id: actor_id,
-                        tenant_id,
-                        target_kind: Some("callout"),
-                        target_id: None,
-                        event: "callout.deny",
-                        outcome: AuditOutcome::Deny,
-                        details: serde_json::json!({
-                            "operation": op_name,
-                            "surface": "grpc",
-                            "endpoint": endpoint_for_audit,
-                            "reason": reason_for_audit,
-                        }),
-                    },
-                )
-                .await;
-            });
-            Err(Status::permission_denied(format!(
-                "callout denied ({endpoint_id}): {reason}"
-            )))
-        }
-    }
 }
 
 // ─── AuthzService ─────────────────────────────────────────────────────────────
@@ -132,18 +71,15 @@ impl AuthzService for AtomAuthz {
             false => Some(uuid(&req.tenant_id, "tenant_id")?),
         };
 
-        callout_check_grpc(
-            &self.state,
-            &auth,
-            callout_ops::AUTHZ_CHECK,
+        operation::callout(&self.state, &auth, callout_ops::AUTHZ_CHECK, || {
             serde_json::json!({
                 "subject_id": subject,
                 "model": req.model,
                 "id": id,
                 "action": req.action,
                 "tenant_id": tenant,
-            }),
-        )
+            })
+        })
         .await?;
 
         // The caller's token caps its right to ask on behalf of another.
@@ -233,12 +169,9 @@ impl AuthService for AtomAuth {
 
         // Callout runs post-authn, so the actor block is populated. Token
         // itself is deliberately not forwarded.
-        callout_check_grpc(
-            &self.state,
-            &ctx,
-            callout_ops::AUTH_AUTHENTICATE,
-            serde_json::json!({}),
-        )
+        operation::callout(&self.state, &ctx, callout_ops::AUTH_AUTHENTICATE, || {
+            serde_json::json!({})
+        })
         .await?;
 
         Ok(Response::new(AuthenticateResponse {
@@ -272,15 +205,17 @@ impl AuthService for AtomAuth {
 
         require_credential_auth_access(self.state.pool(), &auth, tenant_id).await?;
 
-        callout_check_grpc(
+        operation::callout(
             &self.state,
             &auth,
             callout_ops::AUTH_AUTHENTICATE_CREDENTIAL,
-            serde_json::json!({
-                "identifier": req.identifier,
-                "kind": req.kind,
-                "tenant_id": tenant_id,
-            }),
+            || {
+                serde_json::json!({
+                    "identifier": req.identifier,
+                    "kind": req.kind,
+                    "tenant_id": tenant_id,
+                })
+            },
         )
         .await?;
 
@@ -429,15 +364,12 @@ impl CertificateService for AtomCertificates {
         let req = request.into_inner();
         let entity_id = Uuid::parse_str(&req.entity_id)
             .map_err(|_| Status::invalid_argument("invalid entity_id: expected UUID"))?;
-        callout_check_grpc(
-            &self.state,
-            &auth,
-            callout_ops::CERT_REVOKE_ENTITY,
+        operation::callout(&self.state, &auth, callout_ops::CERT_REVOKE_ENTITY, || {
             serde_json::json!({
                 "entity_id": entity_id,
                 "reason": req.reason,
-            }),
-        )
+            })
+        })
         .await?;
         let tenant_id = certs::repo::entity_tenant_id(self.state.pool(), entity_id)
             .await
@@ -512,18 +444,15 @@ impl AliasService for AtomAlias {
         // subsequent AuthzService.Check by UUID is the authorization gate.
         let auth = auth_context_from_metadata(&self.state, request.metadata()).await?;
         let req = request.into_inner();
-        callout_check_grpc(
-            &self.state,
-            &auth,
-            callout_ops::ALIAS_RESOLVE,
+        operation::callout(&self.state, &auth, callout_ops::ALIAS_RESOLVE, || {
             serde_json::json!({
                 "tenant_id": req.tenant_id,
                 "tenant_alias": req.tenant_alias,
                 "global": req.global,
                 "object_kind": req.object_kind,
                 "object_alias": req.object_alias,
-            }),
-        )
+            })
+        })
         .await?;
 
         let tenant_id = if req.tenant_id.is_empty() {

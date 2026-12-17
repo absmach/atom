@@ -5,14 +5,42 @@ use serde_json::Value;
 use crate::{
     audit::{self, AuditEvent, AuditMeta},
     auth::AuthContext,
-    callout::{envelope::Actor, CalloutOutcome, Surface},
+    callout::{envelope::Actor, CalloutOutcome},
     error::AppError,
     models::enums::AuditOutcome,
     state::AppState,
 };
 
+/// The operations every API shares, by their GraphQL names: each asks its own
+/// callout.
+pub const SHARED: [&str; 23] = [
+    "tenants",
+    "tenant",
+    "myTenantRoles",
+    "createTenant",
+    "updateTenant",
+    "deleteTenant",
+    "restoreTenant",
+    "purgeTenant",
+    "enableTenant",
+    "disableTenant",
+    "freezeTenant",
+    "tenantMembers",
+    "tenantAssignableEntities",
+    "addTenantMember",
+    "setTenantMemberRoles",
+    "removeTenantMember",
+    "tenantInvitations",
+    "myTenantInvitations",
+    "createTenantInvitation",
+    "revokeTenantInvitation",
+    "acceptTenantInvitation",
+    "acceptTenantInvitationToken",
+    "rejectTenantInvitation",
+];
+
 /// Ask the callout configured for the operation `name`, if there is one, with
-/// the `args` the operation was given. An operation asks before it does
+/// the `args` the operation was given. A refusal is recorded. An operation asks before it does
 /// anything, its own checks included.
 pub async fn callout(
     state: &AppState,
@@ -20,14 +48,11 @@ pub async fn callout(
     name: &str,
     args: impl FnOnce() -> Value,
 ) -> Result<(), AppError> {
-    if state.callouts.graphql_op(name).is_none() {
+    if state.callouts.operation(name).is_none() {
         return Ok(());
     }
     let actor = Actor::from(auth);
-    let asked = state
-        .callouts
-        .check(Surface::GraphQL, name, actor, args())
-        .await;
+    let asked = state.callouts.check(name, actor, args()).await;
     match asked {
         CalloutOutcome::Allow | CalloutOutcome::NotConfigured => Ok(()),
         CalloutOutcome::Deny {
@@ -43,7 +68,7 @@ pub async fn callout(
 }
 
 /// Record that the endpoint `endpoint` refused `operation`.
-pub fn audit_callout_deny(
+fn audit_callout_deny(
     state: &AppState,
     auth: &AuthContext,
     operation: &str,
@@ -56,7 +81,6 @@ pub fn audit_callout_deny(
     let events_enabled = state.config.events.enabled();
     let details = serde_json::json!({
         "operation": operation,
-        "surface": "graphql",
         "endpoint": endpoint,
         "reason": reason,
     });

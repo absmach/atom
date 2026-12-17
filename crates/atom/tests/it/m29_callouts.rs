@@ -6,6 +6,7 @@
 //! so they run under plain `cargo test`.
 
 use std::{
+    collections::BTreeSet,
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
@@ -14,12 +15,12 @@ use std::{
 use atom::callout::{
     config::{
         CalloutsFile, EndpointConfig, EndpointId, GrpcTransportConfig, HttpMethod,
-        HttpTransportConfig, OnError, OperationConfig, SurfaceKind, TransportConfig,
+        HttpTransportConfig, OnError, OperationConfig, TransportConfig,
     },
     envelope::Actor,
-    CalloutOutcome, CalloutService, CalloutsConfig, Surface,
+    CalloutOutcome, CalloutService, CalloutsConfig,
 };
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{extract::State, http::Method, routing::post, Json, Router};
 use tokio::{net::TcpListener, sync::oneshot};
 
 use crate::common::app::World;
@@ -197,7 +198,6 @@ fn grpc_endpoint(id: &str, address: &str, on_error: OnError, timeout_ms: u64) ->
 fn op(name: &str, endpoints: &[&str], include: &[&str]) -> OperationConfig {
     OperationConfig {
         name: name.to_string(),
-        surface: SurfaceKind::Graphql,
         endpoints: endpoints
             .iter()
             .map(|e| EndpointId(e.to_string()))
@@ -243,7 +243,6 @@ async fn http_allow_lets_call_through_and_forwards_payload() {
 
     let outcome = svc
         .check(
-            Surface::GraphQL,
             "createEntity",
             dummy_actor(),
             serde_json::json!({"input": {"name": "gadget", "kind": "device"}}),
@@ -277,12 +276,7 @@ async fn http_deny_short_circuits_with_reason_and_endpoint() {
     let svc = CalloutService::build(cfg).await.unwrap();
 
     let outcome = svc
-        .check(
-            Surface::GraphQL,
-            "createEntity",
-            dummy_actor(),
-            serde_json::json!({}),
-        )
+        .check("createEntity", dummy_actor(), serde_json::json!({}))
         .await;
     match outcome {
         CalloutOutcome::Deny {
@@ -309,12 +303,7 @@ async fn http_timeout_denies_when_on_error_deny() {
     let svc = CalloutService::build(cfg).await.unwrap();
 
     let outcome = svc
-        .check(
-            Surface::GraphQL,
-            "createEntity",
-            dummy_actor(),
-            serde_json::json!({}),
-        )
+        .check("createEntity", dummy_actor(), serde_json::json!({}))
         .await;
     assert!(
         matches!(outcome, CalloutOutcome::Deny { .. }),
@@ -334,12 +323,7 @@ async fn http_transport_error_allows_when_on_error_allow() {
     let svc = CalloutService::build(cfg).await.unwrap();
 
     let outcome = svc
-        .check(
-            Surface::GraphQL,
-            "createEntity",
-            dummy_actor(),
-            serde_json::json!({}),
-        )
+        .check("createEntity", dummy_actor(), serde_json::json!({}))
         .await;
     assert!(
         matches!(outcome, CalloutOutcome::Allow),
@@ -367,12 +351,7 @@ async fn multi_endpoint_chain_all_must_allow_and_fails_fast() {
     let svc = CalloutService::build(cfg).await.unwrap();
 
     let outcome = svc
-        .check(
-            Surface::GraphQL,
-            "createEntity",
-            dummy_actor(),
-            serde_json::json!({}),
-        )
+        .check("createEntity", dummy_actor(), serde_json::json!({}))
         .await;
     match outcome {
         CalloutOutcome::Deny { endpoint_id, .. } => assert_eq!(endpoint_id, "stage2"),
@@ -406,7 +385,6 @@ async fn grpc_allow_and_deny_end_to_end() {
 
     let outcome = svc
         .check(
-            Surface::GraphQL,
             "authzCheck",
             dummy_actor(),
             serde_json::json!({"action": "publish"}),
@@ -438,12 +416,7 @@ async fn grpc_deny_short_circuits() {
     let svc = CalloutService::build(cfg).await.unwrap();
 
     let outcome = svc
-        .check(
-            Surface::GraphQL,
-            "createEntity",
-            dummy_actor(),
-            serde_json::json!({}),
-        )
+        .check("createEntity", dummy_actor(), serde_json::json!({}))
         .await;
     match outcome {
         CalloutOutcome::Deny { reason, .. } => assert!(reason.contains("grpc says no")),
@@ -458,12 +431,7 @@ async fn unconfigured_operation_short_circuits_to_not_configured() {
     let svc = CalloutService::build(cfg).await.unwrap();
 
     let outcome = svc
-        .check(
-            Surface::GraphQL,
-            "somethingElse",
-            dummy_actor(),
-            serde_json::json!({}),
-        )
+        .check("somethingElse", dummy_actor(), serde_json::json!({}))
         .await;
     assert!(matches!(outcome, CalloutOutcome::NotConfigured));
 }
@@ -486,12 +454,7 @@ async fn mixed_http_and_grpc_chain_stops_at_first_deny() {
     let svc = CalloutService::build(cfg).await.unwrap();
 
     let outcome = svc
-        .check(
-            Surface::GraphQL,
-            "createEntity",
-            dummy_actor(),
-            serde_json::json!({}),
-        )
+        .check("createEntity", dummy_actor(), serde_json::json!({}))
         .await;
     match outcome {
         CalloutOutcome::Deny { endpoint_id, .. } => assert_eq!(endpoint_id, "grpc-stage"),
@@ -554,9 +517,7 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
         ),
     ] {
         let body = Some(serde_json::json!({ "query": query }));
-        let (_, answer) = w
-            .send(axum::http::Method::POST, "/graphql", &token, body)
-            .await;
+        let (_, answer) = w.send(Method::POST, "/graphql", &token, body).await;
         assert_eq!(
             answer["errors"][0]["message"], "callout denied (policy): no",
             "{query}: {answer}"
@@ -568,17 +529,16 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
 
     // A fragment that contains itself is refused, not followed forever.
     let body = serde_json::json!({ "query": "{ ...A } fragment A on QueryRoot { ...A }" });
-    let (_, answer) = w
-        .send(axum::http::Method::POST, "/graphql", &token, Some(body))
-        .await;
+    let (_, answer) = w.send(Method::POST, "/graphql", &token, Some(body)).await;
     assert!(answer["errors"][0]["message"].is_string(), "{answer}");
     let _ = shutdown.send(());
 }
 
-/// Every tenant operation asks its callout, once, before it does anything.
+/// Every operation the APIs share asks its callout, once, before it does
+/// anything.
 #[tokio::test]
 #[ignore]
-async fn tenant_operations_ask_their_callout_once() {
+async fn shared_operations_ask_their_callout_once() {
     let (url, mock, shutdown) = spawn_http_mock(Behaviour::Deny("no".into())).await;
     let id = uuid::Uuid::new_v4();
     let operations = [
@@ -713,11 +673,11 @@ async fn tenant_operations_ask_their_callout_once() {
     let (ada, token) = w.person("ada").await;
     crate::common::make_platform_admin(w.state.pool(), ada).await;
 
+    let tested: BTreeSet<_> = operations.iter().map(|(name, ..)| *name).collect();
+    assert_eq!(tested, BTreeSet::from(atom::operation::SHARED));
     for (name, query, args) in operations {
         let body = Some(serde_json::json!({ "query": query }));
-        let (_, answer) = w
-            .send(axum::http::Method::POST, "/graphql", &token, body)
-            .await;
+        let (_, answer) = w.send(Method::POST, "/graphql", &token, body).await;
         let error = &answer["errors"][0];
         assert_eq!(
             error["message"], "callout denied (policy): no",

@@ -736,9 +736,9 @@ fn callout_string_semantics_match_runtime_configuration() {
     use crate::{
         auth::AuthContext,
         callout::{
-            config::{CalloutsFile, HttpMethod, SurfaceKind},
+            config::{CalloutsFile, HttpMethod},
             envelope::{Actor, Decision, DENYLIST_KEYS},
-            Surface, TransportConfig,
+            TransportConfig,
         },
     };
 
@@ -770,10 +770,8 @@ callouts:
       address: https://policy.example:9443
   operations:
     - name: createEntity
-      surface: graphql
       endpoints: [http-policy]
     - name: /atom.v1.AuthzService/Check
-      surface: grpc
       endpoints: [grpc-policy]
 "#;
     let file: CalloutsFile = serde_yaml::from_str(yaml).expect("callout v1 config");
@@ -803,16 +801,6 @@ callouts:
         TransportConfig::Grpc(_) => panic!("expected HTTP endpoint"),
     }
 
-    let surfaces = file
-        .callouts
-        .operations
-        .iter()
-        .map(|operation| match operation.surface {
-            SurfaceKind::Graphql => Surface::GraphQL.as_str(),
-            SurfaceKind::Grpc => Surface::Grpc.as_str(),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(surfaces, contract_strings(&callouts["surface"]));
     assert_eq!(
         serialized(&[Decision::Allow, Decision::Deny].map(decision)),
         contract_strings(&callouts["decision"])

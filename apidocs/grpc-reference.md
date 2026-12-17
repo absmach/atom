@@ -363,10 +363,7 @@ runtime services that terminate mTLS outside Atom.
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| operation | [string](#string) |  | Operation identifier — a GraphQL resolver name (e.g. &#34;createEntity&#34;) or a fully-qualified gRPC method (&#34;atom.v1.AuthzService/Check&#34;). |
-| surface | [string](#string) |  | Which atom surface the call is originating from.
-
-&#34;graphql&#34; | &#34;grpc&#34; |
+| operation | [string](#string) |  | The operation, by its GraphQL name (e.g. &#34;createEntity&#34;) whichever API asks for it, or a fully-qualified gRPC method (&#34;atom.v1.AuthzService/Check&#34;). |
 | request_id | [string](#string) |  | Correlation id atom assigns to each callout request. |
 | time | [string](#string) |  | RFC-3339 UTC timestamp when the callout was issued. |
 | actor | [Actor](#atom-v1-Actor) |  | The authenticated caller. Populated from atom&#39;s AuthContext post-authn, so it is safe to trust here for policy evaluation. |

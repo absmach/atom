@@ -31,21 +31,4 @@ pub use config::{
     TransportConfig,
 };
 pub use envelope::{Actor, CalloutRequest, CalloutResponse, Decision};
-pub use runner::{check, CalloutOutcome, CalloutService};
-
-/// The operation surface — matches the `surface:` field in callouts.yaml and
-/// the `surface` field on the wire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Surface {
-    GraphQL,
-    Grpc,
-}
-
-impl Surface {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::GraphQL => "graphql",
-            Self::Grpc => "grpc",
-        }
-    }
-}
+pub use runner::{CalloutOutcome, CalloutService};

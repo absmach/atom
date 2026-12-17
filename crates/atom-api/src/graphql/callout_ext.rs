@@ -36,39 +36,11 @@ use uuid::Uuid;
 
 use crate::{
     auth::AuthContext,
-    callout::{envelope::Actor, CalloutOutcome, Surface},
+    graphql::auth::gql_error,
     identity::repo as identity_repo,
-    operation::audit_callout_deny,
+    operation::{self, SHARED},
     state::AppState,
 };
-
-/// The operations that ask their callout themselves, whichever API they are
-/// asked over (`operation::callout`): this extension leaves them alone.
-const ASK_THEMSELVES: [&str; 23] = [
-    "tenants",
-    "tenant",
-    "myTenantRoles",
-    "createTenant",
-    "updateTenant",
-    "deleteTenant",
-    "restoreTenant",
-    "purgeTenant",
-    "enableTenant",
-    "disableTenant",
-    "freezeTenant",
-    "tenantMembers",
-    "tenantAssignableEntities",
-    "addTenantMember",
-    "setTenantMemberRoles",
-    "removeTenantMember",
-    "tenantInvitations",
-    "myTenantInvitations",
-    "createTenantInvitation",
-    "revokeTenantInvitation",
-    "acceptTenantInvitation",
-    "acceptTenantInvitationToken",
-    "rejectTenantInvitation",
-];
 
 /// Factory registered on the schema builder. Reused across requests.
 pub struct CalloutExtensionFactory;
@@ -148,34 +120,16 @@ impl Extension for CalloutExtension {
         let auth = ctx.data_opt::<AuthContext>().cloned().unwrap_or_default();
         for mut p in pending {
             enrich_args(state, &p.resolver, &mut p.args).await;
-            let actor = Actor::from(&auth);
-            let outcome = state
-                .callouts
-                .check(Surface::GraphQL, &p.resolver, actor, p.args)
-                .await;
-            match outcome {
-                CalloutOutcome::Allow | CalloutOutcome::NotConfigured => continue,
-                CalloutOutcome::Deny {
-                    reason,
-                    endpoint_id,
-                } => {
-                    audit_callout_deny(state, &auth, &p.resolver, &endpoint_id, &reason);
-                    let message = format!("callout denied ({endpoint_id}): {reason}");
-                    // FORBIDDEN, not the BAD_REQUEST default `attach_error_metadata`
-                    // would otherwise apply (issue #101) — an external policy
-                    // decision is exactly what that code means: the caller,
-                    // not the request shape, was not allowed.
-                    let mut extensions = async_graphql::ErrorExtensionValues::default();
-                    extensions.set("code", "FORBIDDEN");
-                    extensions.set("retryable", false);
-                    return Response::from_errors(vec![ServerError {
-                        message,
-                        source: None,
-                        locations: Vec::new(),
-                        path: Vec::new(),
-                        extensions: Some(extensions),
-                    }]);
-                }
+            let asked = operation::callout(state, &auth, &p.resolver, || p.args).await;
+            if let Err(refused) = asked {
+                let refused = gql_error(refused);
+                return Response::from_errors(vec![ServerError {
+                    message: refused.message,
+                    source: None,
+                    locations: Vec::new(),
+                    path: Vec::new(),
+                    extensions: refused.extensions,
+                }]);
             }
         }
         next.run(ctx, operation_name).await
@@ -215,8 +169,9 @@ fn pending_callouts(
             match &item.node {
                 Selection::Field(field) => {
                     let name = field.node.name.node.as_str();
-                    let asks_itself = ASK_THEMSELVES.contains(&name);
-                    if !asks_itself && state.callouts.graphql_op(name).is_some() {
+                    // A shared operation asks for itself.
+                    let asks_itself = SHARED.contains(&name);
+                    if !asks_itself && state.callouts.operation(name).is_some() {
                         out.push(Pending {
                             resolver: name.to_string(),
                             args: field_args_to_json(&field.node, &variable),

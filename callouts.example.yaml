@@ -61,11 +61,10 @@ callouts:
   # gates untouched.
   operations:
 
-    # GraphQL: resolver name matches. Multiple endpoints run in order and
+    # An operation goes by its GraphQL name, over GraphQL and REST alike. Multiple endpoints run in order and
     # every one must ALLOW for the operation to proceed. On the first DENY,
     # atom short-circuits with the endpoint's reason.
     - name: createEntity
-      surface: graphql
       endpoints: [policy-gate-http]
       include:                            # Dot-path whitelist over the envelope.
         - actor.entity_id
@@ -76,7 +75,6 @@ callouts:
         entity_type: entity
 
     - name: revokeCredential
-      surface: graphql
       endpoints: [policy-gate-http, policy-gate-grpc]  # both must allow
       include:
         - actor.entity_id
@@ -87,7 +85,6 @@ callouts:
     # needed. The `args` payload contains a hand-picked set of fields per
     # method (see src/grpc.rs); the include list further narrows them.
     - name: atom.v1.AuthzService/Check
-      surface: grpc
       endpoints: [policy-gate-grpc]
       include:
         - actor.entity_id

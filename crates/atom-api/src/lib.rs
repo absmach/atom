@@ -5,7 +5,6 @@
 // Paths such as `crate::config` and `crate::state` read as they did when these
 // modules lived in the `atom` crate.
 use atom_broker as broker_auth;
-use atom_callout as callout;
 use atom_core::{build_info, config, db, error, metrics, models, request_id, shutdown};
 use atom_domain::{admin, auth, authz, identity, operation, platform_roles, tenants};
 use atom_files as files;

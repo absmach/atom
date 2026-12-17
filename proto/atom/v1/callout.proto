@@ -19,12 +19,12 @@ service CalloutService {
 }
 
 message CalloutServiceCheckRequest {
-  // Operation identifier — a GraphQL resolver name (e.g. "createEntity") or a
-  // fully-qualified gRPC method ("atom.v1.AuthzService/Check").
+  // The operation, by its GraphQL name (e.g. "createEntity") whichever API asks
+  // for it, or a fully-qualified gRPC method ("atom.v1.AuthzService/Check").
   string operation = 1;
 
-  // Which atom surface the call is originating from.
-  string surface = 2;  // "graphql" | "grpc"
+  reserved 2;
+  reserved "surface";
 
   // Correlation id atom assigns to each callout request.
   string request_id = 3;

@@ -17,7 +17,6 @@ use super::config::{CalloutsConfig, EndpointConfig, EndpointId, OnError, Transpo
 use super::envelope::{Actor, CalloutRequest, CalloutResponse, Decision};
 use super::grpc::GrpcCallout;
 use super::http::HttpCallout;
-use super::Surface;
 
 /// Outcome returned to the caller (GraphQL extension / gRPC handler).
 #[derive(Debug, Clone)]
@@ -89,34 +88,20 @@ impl CalloutService {
     }
 
     /// Look up the resolved config for a GraphQL resolver.
-    pub fn graphql_op(&self, name: &str) -> Option<&super::config::OperationConfig> {
-        self.inner.as_ref()?.config.graphql_op(name)
-    }
-
-    pub fn grpc_op(&self, name: &str) -> Option<&super::config::OperationConfig> {
-        self.inner.as_ref()?.config.grpc_op(name)
+    pub fn operation(&self, name: &str) -> Option<&super::config::OperationConfig> {
+        self.inner.as_ref()?.config.operation(name)
     }
 
     /// Fire the callout chain for the given operation. Returns immediately
     /// with `NotConfigured` when no operation entry exists (the common case).
-    pub async fn check(
-        &self,
-        surface: Surface,
-        name: &str,
-        actor: Actor,
-        args: serde_json::Value,
-    ) -> CalloutOutcome {
+    pub async fn check(&self, name: &str, actor: Actor, args: serde_json::Value) -> CalloutOutcome {
         let Some(inner) = self.inner.as_ref() else {
             return CalloutOutcome::NotConfigured;
         };
-        let op = match surface {
-            Surface::GraphQL => inner.config.graphql_op(name),
-            Surface::Grpc => inner.config.grpc_op(name),
-        };
-        let Some(op) = op else {
+        let Some(op) = inner.config.operation(name) else {
             return CalloutOutcome::NotConfigured;
         };
-        let req = super::envelope::build(op, surface, actor, args, chrono::Utc::now());
+        let req = super::envelope::build(op, actor, args, chrono::Utc::now());
         // Sequential fail-fast — mirrors magistrala v0.14 semantics.
         for ep_id in &op.endpoints {
             let Some(client) = inner.clients.get(ep_id) else {
@@ -224,18 +209,4 @@ fn callout_result_label(d: &Decision) -> &'static str {
         Decision::Allow => "allow",
         Decision::Deny => "deny",
     }
-}
-
-/// Convenience wrapper for a call from the state's `CalloutService`.
-///
-/// Kept as a free function so the GraphQL extension and gRPC handlers can
-/// share one call site.
-pub async fn check(
-    svc: &CalloutService,
-    surface: Surface,
-    name: &str,
-    actor: Actor,
-    args: serde_json::Value,
-) -> CalloutOutcome {
-    svc.check(surface, name, actor, args).await
 }

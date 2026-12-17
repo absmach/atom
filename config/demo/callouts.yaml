@@ -24,7 +24,6 @@ callouts:
     # `args.input.kind` is the entity kind the caller is trying to create
     # (device / human / service / workload / application).
     - name: createEntity
-      surface: graphql
       endpoints: [local-echo]
       include:
         - actor.entity_id
@@ -41,7 +40,6 @@ callouts:
     # round-trip to the Atom API. Enrichment is best-effort: if the lookup
     # fails the callout still runs and args.kind is simply absent.
     - name: deleteEntity
-      surface: graphql
       endpoints: [local-echo]
       include:
         - actor.entity_id

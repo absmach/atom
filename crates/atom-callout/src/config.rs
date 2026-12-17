@@ -121,24 +121,17 @@ fn default_timeout_ms() -> u64 {
     500
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SurfaceKind {
-    Graphql,
-    Grpc,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct OperationConfig {
-    /// Resolver name (GraphQL) or fully-qualified method ("svc/method") (gRPC).
+    /// The GraphQL name of an operation, whichever API asks for it, or a
+    /// fully-qualified gRPC method ("svc/method").
     pub name: String,
-    pub surface: SurfaceKind,
     /// Endpoint ids to invoke, in order. All must ALLOW for the operation to
     /// proceed; the first non-ALLOW aborts.
     pub endpoints: Vec<EndpointId>,
     /// Dot-path whitelist of fields to include in the callout payload.
     /// Paths are rooted at the envelope, e.g. `actor.entity_id`, `args.input.name`.
-    /// If empty, no args/actor fields are forwarded (still: operation, surface,
+    /// If empty, no args/actor fields are forwarded (still: operation,
     /// time, request_id, extra).
     #[serde(default)]
     pub include: Vec<String>,
@@ -162,12 +155,11 @@ pub struct CalloutsSection {
     pub operations: Vec<OperationConfig>,
 }
 
-/// Runtime callout configuration: indexed for O(1) lookup by (surface, name).
+/// Runtime callout configuration: indexed for O(1) lookup by name.
 #[derive(Debug, Clone, Default)]
 pub struct CalloutsConfig {
     endpoints: HashMap<EndpointId, EndpointConfig>,
-    graphql_ops: HashMap<String, OperationConfig>,
-    grpc_ops: HashMap<String, OperationConfig>,
+    operations: HashMap<String, OperationConfig>,
 }
 
 impl CalloutsConfig {
@@ -178,7 +170,7 @@ impl CalloutsConfig {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.graphql_ops.is_empty() && self.grpc_ops.is_empty()
+        self.operations.is_empty()
     }
 
     pub fn endpoint(&self, id: &EndpointId) -> Option<&EndpointConfig> {
@@ -189,14 +181,10 @@ impl CalloutsConfig {
         self.endpoints.values()
     }
 
-    /// Look up the operation config for a GraphQL resolver name. Returns
-    /// `None` when the resolver has no callout configured — the common case.
-    pub fn graphql_op(&self, name: &str) -> Option<&OperationConfig> {
-        self.graphql_ops.get(name)
-    }
-
-    pub fn grpc_op(&self, method: &str) -> Option<&OperationConfig> {
-        self.grpc_ops.get(method)
+    /// The config of the operation `name`. Returns `None` when it has no
+    /// callout configured — the common case.
+    pub fn operation(&self, name: &str) -> Option<&OperationConfig> {
+        self.operations.get(name)
     }
 
     /// Build from a parsed file, validating references and env overrides.
@@ -237,8 +225,7 @@ impl CalloutsConfig {
             }
         }
 
-        let mut graphql_ops: HashMap<String, OperationConfig> = HashMap::new();
-        let mut grpc_ops: HashMap<String, OperationConfig> = HashMap::new();
+        let mut operations: HashMap<String, OperationConfig> = HashMap::new();
         for op in file.callouts.operations {
             if op.name.trim().is_empty() {
                 bail!("callout operation with empty name");
@@ -256,19 +243,14 @@ impl CalloutsConfig {
                 }
             }
             validate_include_paths(&op)?;
-            let target = match op.surface {
-                SurfaceKind::Graphql => &mut graphql_ops,
-                SurfaceKind::Grpc => &mut grpc_ops,
-            };
-            if target.insert(op.name.clone(), op.clone()).is_some() {
+            if operations.insert(op.name.clone(), op.clone()).is_some() {
                 bail!("duplicate callout operation: {}", op.name);
             }
         }
 
         Ok(Self {
             endpoints,
-            graphql_ops,
-            grpc_ops,
+            operations,
         })
     }
 
@@ -292,8 +274,7 @@ impl CalloutsConfig {
         let cfg = Self::build(file)?;
         tracing::info!(
             endpoints = cfg.endpoints.len(),
-            graphql_ops = cfg.graphql_ops.len(),
-            grpc_ops = cfg.grpc_ops.len(),
+            operations = cfg.operations.len(),
             "callouts configured"
         );
         Ok(cfg)
@@ -384,14 +365,13 @@ callouts:
       url: https://policy.example/authz
   operations:
     - name: createEntity
-      surface: graphql
       endpoints: [policy]
       include: [actor.entity_id, args.input.name]
 "#;
         let file: CalloutsFile = serde_yaml::from_str(yaml).unwrap();
         let cfg = CalloutsConfig::build(file).unwrap();
-        assert!(cfg.graphql_op("createEntity").is_some());
-        assert!(cfg.graphql_op("noSuchThing").is_none());
+        assert!(cfg.operation("createEntity").is_some());
+        assert!(cfg.operation("noSuchThing").is_none());
         let ep = cfg.endpoint(&EndpointId("policy".into())).unwrap();
         assert_eq!(ep.timeout_ms, 500);
         assert!(matches!(ep.on_error, OnError::Deny));
@@ -407,7 +387,6 @@ callouts:
 callouts:
   operations:
     - name: createEntity
-      surface: graphql
       endpoints: [nope]
 "#;
         let file: CalloutsFile = serde_yaml::from_str(yaml).unwrap();
@@ -472,7 +451,6 @@ callouts:
       url: https://a
   operations:
     - name: createEntity
-      surface: graphql
       endpoints: [policy]
       include: ["actor..entity_id"]
 "#;

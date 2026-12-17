@@ -163,7 +163,6 @@
   "callouts": {
     "transport": ["http", "grpc"],
     "httpMethod": ["POST", "GET"],
-    "surface": ["graphql", "grpc"],
     "decision": ["allow", "deny"],
     "onError": ["deny", "allow"],
     "defaultOnError": "deny",

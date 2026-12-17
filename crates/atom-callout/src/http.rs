@@ -179,7 +179,6 @@ mod tests {
     fn dummy_request() -> CalloutRequest {
         CalloutRequest {
             operation: "createEntity".into(),
-            surface: "graphql".into(),
             request_id: "r1".into(),
             time: "2026-01-01T00:00:00Z".into(),
             actor: Actor {
@@ -197,7 +196,6 @@ mod tests {
         let pairs = envelope_to_query(&req).unwrap();
         let m: std::collections::HashMap<_, _> = pairs.into_iter().collect();
         assert_eq!(m.get("operation").map(String::as_str), Some("createEntity"));
-        assert_eq!(m.get("surface").map(String::as_str), Some("graphql"));
         assert_eq!(m.get("actor.entity_id").map(String::as_str), Some("abc"));
         assert_eq!(m.get("args.input.name").map(String::as_str), Some("gadget"));
         assert_eq!(

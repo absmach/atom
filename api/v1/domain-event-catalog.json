@@ -110,7 +110,7 @@
     "auth.login": {"allow":["identifier","credential_kind"],"deny":["identifier","credential_kind"]},
     "authz.check": {"allow":["subject_id","model","id","action","reason"],"deny":["subject_id","model","id","action","reason"]},
     "authz.explain": {"allow":["subject_id","model","id","action","reason"],"deny":["subject_id","model","id","action","reason"]},
-    "callout.deny": {"deny":["operation","surface","endpoint","reason"]},
+    "callout.deny": {"deny":["operation","endpoint","reason"]},
     "certificate.authority_expiring": {"allow":["issuer_id","credential_id","entity_id","tenant_id","authority_kind","window","window_at","expires_at","rotation_procedure"]},
     "certificate.expiring": {"allow":["issuer_id","credential_id","entity_id","tenant_id","window","window_at","expires_at"]},
     "certificate.revoke_entity": {"allow":["count","credential_ids","issuer_ids","reason"]},

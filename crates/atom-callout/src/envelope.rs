@@ -11,7 +11,6 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::config::OperationConfig;
-use super::Surface;
 
 /// Hard denylist — these key names are stripped from the payload after
 /// include-filtering, regardless of whether the config asked for them. Applied
@@ -44,7 +43,6 @@ pub struct Actor {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CalloutRequest {
     pub operation: String,
-    pub surface: String,
     pub request_id: String,
     /// RFC-3339 UTC.
     pub time: String,
@@ -100,7 +98,6 @@ impl CalloutResponse {
 /// which of `actor.*` / `args.*` / `extra.*` subtrees are kept.
 pub fn build(
     op: &OperationConfig,
-    surface: Surface,
     actor: Actor,
     raw_args: Value,
     now: chrono::DateTime<chrono::Utc>,
@@ -149,7 +146,6 @@ pub fn build(
 
     CalloutRequest {
         operation: op.name.clone(),
-        surface: surface.as_str().to_string(),
         request_id: Uuid::new_v4().to_string(),
         time: now.to_rfc3339(),
         actor: actor_out,
@@ -255,7 +251,7 @@ fn insert_at(target: &mut Value, segments: &[&str], value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{OperationConfig, SurfaceKind};
+    use crate::config::OperationConfig;
     use serde_json::json;
 
     fn op(include: &[&str], extra: serde_json::Value) -> OperationConfig {
@@ -265,7 +261,6 @@ mod tests {
             .unwrap_or_default();
         OperationConfig {
             name: "createEntity".to_string(),
-            surface: SurfaceKind::Graphql,
             endpoints: vec![],
             include: include.iter().map(|s| s.to_string()).collect(),
             extra: extra_map,
@@ -281,7 +276,6 @@ mod tests {
         };
         let req = build(
             &cfg,
-            Surface::GraphQL,
             actor,
             json!({"input": {"name": "x"}}),
             chrono::Utc::now(),
@@ -300,7 +294,6 @@ mod tests {
         };
         let req = build(
             &cfg,
-            Surface::GraphQL,
             actor,
             json!({"input": {"name": "gadget", "kind": "device"}}),
             chrono::Utc::now(),
@@ -316,7 +309,6 @@ mod tests {
         let cfg = op(&["args.input.name", "args.input.credentials"], json!({}));
         let req = build(
             &cfg,
-            Surface::GraphQL,
             Actor::default(),
             json!({
                 "input": {
@@ -345,7 +337,6 @@ mod tests {
         );
         let req = build(
             &cfg,
-            Surface::GraphQL,
             Actor {
                 entity_id: "abc".into(),
                 ..Default::default()
@@ -362,7 +353,6 @@ mod tests {
         let cfg = op(&["actor.entity_id", "args.does.not.exist"], json!({}));
         let req = build(
             &cfg,
-            Surface::GraphQL,
             Actor {
                 entity_id: "abc".into(),
                 ..Default::default()

@@ -115,7 +115,6 @@ impl PipeOk<Channel> for Channel {
 fn envelope_to_proto(req: &CalloutRequest) -> Result<ProtoRequest> {
     Ok(ProtoRequest {
         operation: req.operation.clone(),
-        surface: req.surface.clone(),
         request_id: req.request_id.clone(),
         time: req.time.clone(),
         actor: Some(ProtoActor {
@@ -210,7 +209,6 @@ mod tests {
     fn envelope_to_proto_maps_all_fields() {
         let req = CalloutRequest {
             operation: "createEntity".into(),
-            surface: "graphql".into(),
             request_id: "r1".into(),
             time: "2026-01-01T00:00:00Z".into(),
             actor: Actor {
@@ -222,7 +220,6 @@ mod tests {
         };
         let p = envelope_to_proto(&req).unwrap();
         assert_eq!(p.operation, "createEntity");
-        assert_eq!(p.surface, "graphql");
         assert_eq!(p.actor.unwrap().entity_id, "abc");
         assert!(p.args.is_some());
     }
