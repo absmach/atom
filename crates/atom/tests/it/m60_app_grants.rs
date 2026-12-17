@@ -1,7 +1,8 @@
 //! Access an admin gives at runtime, through Atom's default app: grants of
 //! its `@grant` templates on a device or the whole tenant, custom roles that
 //! bundle them, expiry and revocation. Who manages access to a record is
-//! the app's `manage_access` action, not whoever may update it. On PostgreSQL and SQLite.
+//! the app's `manage_access` action, not whoever may update it. On PostgreSQL
+//! and SQLite.
 
 use atom::{
     config::{Config, SecretBytes},
@@ -1027,4 +1028,113 @@ async fn writes_do_not_go_around_atoms_own_api() {
         StatusCode::FORBIDDEN
     );
     assert_eq!(w.devices(&ada_t, acme).await, ["press-1"]);
+}
+
+/// A write or a change of access and its event last together or not at all:
+/// where the outbox refuses the event, the write is undone and fails. On one
+/// connection, so that no write waits for a second while it holds one.
+#[tokio::test]
+#[ignore]
+async fn a_write_whose_event_is_not_kept_is_undone() {
+    let mut config = Config::for_tests();
+    let db = crate::common::pool().await;
+    let db = db.with_max_connections(1, &config.db_pool).await.unwrap();
+    config.self_registration_enabled = true;
+    config.dev_allow_unverified_email_login = true;
+    config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
+    config.events.amqp_url = Some("amqp://test.invalid".into());
+    let active = keys::rotate(&db, &config.signing_keys)
+        .await
+        .expect("signing key");
+    let w = World {
+        state: AppState::new(db.clone(), config, active, None),
+        db: db.clone(),
+    };
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, _) = w.person("bob").await;
+    w.join(acme, ada, "admin").await;
+    w.join(acme, bob, "member").await;
+    let d = w.device(acme, "press").await;
+    let viewer = json!({ "tenant_id": acme, "template": "device_viewer", "principal": to(bob), "resource": on("Device", d) });
+    let ops =
+        |name: &str| json!({ "tenant_id": acme, "name": name, "templates": ["device_operator"] });
+    let rename =
+        json!({ "tenant_id": acme, "model": "Device", "id": d, "values": { "name": "renamed" } });
+
+    let (status, grant) = w.grant(&ada_t, viewer.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{grant}");
+    let (status, role) = w
+        .send(Method::POST, "/app/roles", &ada_t, Some(ops("ops")))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    let revoke = format!(
+        "/app/grants/{}?tenant_id={acme}",
+        grant["id"].as_str().unwrap()
+    );
+    let unmake = format!(
+        "/app/roles/{}?tenant_id={acme}",
+        role["id"].as_str().unwrap()
+    );
+    let writes = [
+        (Method::POST, "/app/update", Some(rename)),
+        (Method::POST, "/app/grants", Some(viewer)),
+        (Method::POST, "/app/roles", Some(ops("ops-2"))),
+        (Method::DELETE, revoke.as_str(), None),
+        (Method::DELETE, unmake.as_str(), None),
+    ];
+    // The device's name, how many grants and roles, and how many events.
+    let state = || async {
+        let sql = "SELECT (SELECT name FROM entities WHERE id = $2),
+                (SELECT count(*) FROM grants WHERE tenant_id = $1),
+                (SELECT count(*) FROM grant_roles WHERE tenant_id = $1),
+                (SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND event LIKE 'app.%')";
+        crate::common::db::query_as::<(String, i64, i64, i64)>(sql, sql)
+            .bind(acme)
+            .bind(d)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(state().await, ("press".into(), 1, 1, 2));
+
+    // The outbox refuses this tenant's events.
+    let tag = acme.simple();
+    match &db {
+        Database::Postgres(pool) => sqlx::raw_sql(&format!(
+            "CREATE FUNCTION refuse_{tag}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'outbox refuses'; END $$;
+             CREATE TRIGGER refuse_{tag} BEFORE INSERT ON event_outbox FOR EACH ROW
+             WHEN (NEW.tenant_id = '{acme}') EXECUTE FUNCTION refuse_{tag}();"
+        ))
+        .execute(pool)
+        .await
+        .map(drop),
+        Database::Sqlite(lite) => sqlx::raw_sql(&format!(
+            "CREATE TRIGGER refuse_{tag} BEFORE INSERT ON event_outbox
+             WHEN NEW.tenant_id = X'{tag}' BEGIN SELECT RAISE(ABORT, 'outbox refuses'); END;"
+        ))
+        .execute(&lite.pool)
+        .await
+        .map(drop),
+    }
+    .expect("refuse events");
+    for (method, path, body) in writes.clone() {
+        let (status, body) = w.send(method, path, &ada_t, body).await;
+        assert!(!status.is_success(), "{path}: {status} {body}");
+        assert_eq!(state().await, ("press".into(), 1, 1, 2), "{path}");
+    }
+
+    let drop = match &db {
+        Database::Postgres(_) => format!("DROP FUNCTION refuse_{tag}() CASCADE"),
+        Database::Sqlite(_) => format!("DROP TRIGGER refuse_{tag}"),
+    };
+    query(&drop, &drop)
+        .execute(&db)
+        .await
+        .expect("events again");
+    for (method, path, body) in writes {
+        let (status, body) = w.send(method, path, &ada_t, body).await;
+        assert!(status.is_success(), "{path}: {status} {body}");
+    }
+    assert_eq!(state().await, ("renamed".into(), 1, 1, 7));
 }

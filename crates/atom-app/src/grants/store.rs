@@ -1,6 +1,7 @@
-//! Grants and custom roles, on the database Atom runs on.
+//! Grants and custom roles, on the database Atom runs on. A change comes back
+//! as the transaction it is in, for the caller to commit with its event.
 
-use atom_core::db::Database;
+use atom_core::db::{Database, DbTransaction};
 use proton_core::schema::{GRANT, GRANT_ROLE, GRANT_ROLE_TEMPLATE};
 use uuid::Uuid;
 
@@ -42,7 +43,7 @@ impl App {
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         g: &NewGrant,
-    ) -> Result<Uuid, GrantError> {
+    ) -> Result<(Uuid, DbTransaction<'static>), GrantError> {
         let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
@@ -102,7 +103,7 @@ impl App {
             false => (None, None),
         };
         macro_rules! insert {
-            ($pool:expr) => {
+            ($tx:expr) => {
                 sqlx::query_scalar::<_, Uuid>(&sql)
                     .bind(tenant)
                     .bind(&g.template)
@@ -114,14 +115,16 @@ impl App {
                     .bind(&g.resource.model)
                     .bind(g.resource.id)
                     .bind(g.expires_at)
-                    .fetch_one($pool)
+                    .fetch_one(&mut **$tx)
                     .await?
             };
         }
-        Ok(match db {
-            Database::Postgres(pool) => insert!(pool),
-            Database::Sqlite(lite) => insert!(&lite.pool),
-        })
+        let mut tx = db.begin().await?;
+        let id = match &mut tx {
+            DbTransaction::Postgres(tx) => insert!(tx),
+            DbTransaction::Sqlite(tx) => insert!(tx),
+        };
+        Ok((id, tx))
     }
 
     /// The grants on one record, for whoever manages access to it.
@@ -305,7 +308,7 @@ impl App {
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         id: Uuid,
-    ) -> Result<(), GrantError> {
+    ) -> Result<DbTransaction<'static>, GrantError> {
         let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
@@ -338,23 +341,26 @@ impl App {
             db,
             &format!("DELETE FROM {grants} WHERE id = $1 AND tenant_id = $2"),
         );
-        match db {
-            Database::Postgres(pool) => {
+        macro_rules! delete {
+            ($tx:expr) => {
                 sqlx::query(&sql)
                     .bind(id)
                     .bind(tenant)
-                    .execute(pool)
-                    .await?;
-            }
-            Database::Sqlite(lite) => {
-                sqlx::query(&sql)
-                    .bind(id)
-                    .bind(tenant)
-                    .execute(&lite.pool)
-                    .await?;
-            }
+                    .execute(&mut **$tx)
+                    .await?
+                    .rows_affected()
+            };
         }
-        Ok(())
+        let mut tx = db.begin().await?;
+        let gone = match &mut tx {
+            DbTransaction::Postgres(tx) => delete!(tx),
+            DbTransaction::Sqlite(tx) => delete!(tx),
+        };
+        // Someone else took it back first.
+        if gone == 0 {
+            return Err(GrantError::NotFound);
+        }
+        Ok(tx)
     }
 
     /// Make a custom role of `templates` in `tenant`, for whoever manages
@@ -366,7 +372,7 @@ impl App {
         tenant: Option<Uuid>,
         name: &str,
         templates: &[String],
-    ) -> Result<Uuid, GrantError> {
+    ) -> Result<(Uuid, DbTransaction<'static>), GrantError> {
         let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let (roles, bundles) = (table(self, GRANT_ROLE)?, table(self, GRANT_ROLE_TEMPLATE)?);
@@ -391,28 +397,28 @@ impl App {
             &format!("INSERT INTO {bundles} (role_id, \"grant\") VALUES ($1, $2)"),
         );
         macro_rules! create {
-            ($pool:expr) => {{
-                let mut tx = $pool.begin().await?;
+            ($tx:expr) => {{
                 let id: Uuid = sqlx::query_scalar(&role)
                     .bind(tenant)
                     .bind(name)
-                    .fetch_one(&mut *tx)
+                    .fetch_one(&mut **$tx)
                     .await?;
                 for t in templates {
                     sqlx::query(&bundle)
                         .bind(id)
                         .bind(t)
-                        .execute(&mut *tx)
+                        .execute(&mut **$tx)
                         .await?;
                 }
-                tx.commit().await?;
                 id
             }};
         }
-        Ok(match db {
-            Database::Postgres(pool) => create!(pool),
-            Database::Sqlite(lite) => create!(&lite.pool),
-        })
+        let mut tx = db.begin().await?;
+        let id = match &mut tx {
+            DbTransaction::Postgres(tx) => create!(tx),
+            DbTransaction::Sqlite(tx) => create!(tx),
+        };
+        Ok((id, tx))
     }
 
     /// Remove a custom role, and every grant of it.
@@ -422,7 +428,7 @@ impl App {
         caller: impl Into<crate::Who>,
         tenant: Option<Uuid>,
         id: Uuid,
-    ) -> Result<(), GrantError> {
+    ) -> Result<DbTransaction<'static>, GrantError> {
         let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let (roles, bundles, grants) = (
@@ -443,31 +449,33 @@ impl App {
             ),
         );
         macro_rules! delete {
-            ($pool:expr) => {{
-                let mut tx = $pool.begin().await?;
+            ($tx:expr) => {{
                 sqlx::query(&of_role)
                     .bind(id)
                     .bind(tenant)
-                    .execute(&mut *tx)
+                    .execute(&mut **$tx)
                     .await?;
-                sqlx::query(&of_bundles).bind(id).execute(&mut *tx).await?;
+                sqlx::query(&of_bundles)
+                    .bind(id)
+                    .execute(&mut **$tx)
+                    .await?;
                 let gone = sqlx::query(&role)
                     .bind(id)
                     .bind(tenant)
-                    .execute(&mut *tx)
+                    .execute(&mut **$tx)
                     .await?
                     .rows_affected();
                 if gone == 0 {
                     return Err(GrantError::NotFound);
                 }
-                tx.commit().await?;
             }};
         }
-        match db {
-            Database::Postgres(pool) => delete!(pool),
-            Database::Sqlite(lite) => delete!(&lite.pool),
+        let mut tx = db.begin().await?;
+        match &mut tx {
+            DbTransaction::Postgres(tx) => delete!(tx),
+            DbTransaction::Sqlite(tx) => delete!(tx),
         }
-        Ok(())
+        Ok(tx)
     }
 
     async fn manages_tenant(

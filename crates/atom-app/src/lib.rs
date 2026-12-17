@@ -25,7 +25,7 @@ pub use scopes::Who;
 
 use std::path::{Path, PathBuf};
 
-use atom_core::db::{Database, DatabaseKind};
+use atom_core::db::{Database, DatabaseKind, DbTransaction, IntoTarget, Target};
 use proton_core::contract::{self, AccessContext, Plan};
 pub use proton_core::list::ListQuery;
 use proton_core::migrate::Snapshot;
@@ -474,25 +474,28 @@ pub(crate) async fn context(
     }
 }
 
-/// Run a plan on Atom's database; each row as a JSON object.
+/// Run a plan on Atom's database, or in a transaction open on it; each row as
+/// a JSON object.
 pub(crate) async fn run(
-    db: &Database,
+    on: impl IntoTarget<'_>,
     plan: &Plan,
 ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, ListError> {
-    match db {
-        Database::Postgres(pool) => postgres::run(pool, plan).await,
-        Database::Sqlite(lite) => sqlite::run(&lite.pool, plan).await,
+    match on.into_target() {
+        Target::PoolPostgres(pool) => postgres::run(pool, plan).await,
+        Target::ConnectionPostgres(conn) => postgres::run(conn, plan).await,
+        Target::PoolSqlite(pool) => sqlite::run(pool, plan).await,
+        Target::ConnectionSqlite(conn) => sqlite::run(conn, plan).await,
     }
 }
 
-/// Run a write plan on Atom's database; the ids it returns.
+/// Run a write plan in an open transaction; the ids it returns.
 pub(crate) async fn run_returning_id(
-    db: &Database,
+    tx: &mut DbTransaction<'_>,
     plan: &Plan,
 ) -> Result<Vec<uuid::Uuid>, ListError> {
-    match db {
-        Database::Postgres(pool) => postgres::run_returning_id(pool, plan).await,
-        Database::Sqlite(lite) => sqlite::run_returning_id(&lite.pool, plan).await,
+    match tx {
+        DbTransaction::Postgres(tx) => postgres::run_returning_id(&mut **tx, plan).await,
+        DbTransaction::Sqlite(tx) => sqlite::run_returning_id(&mut **tx, plan).await,
     }
 }
 

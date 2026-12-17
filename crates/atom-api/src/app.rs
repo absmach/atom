@@ -29,38 +29,45 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
-    audit, auth::AuthContext, error::AppError, models::enums::AuditOutcome, state::AppState,
+    audit, auth::AuthContext, db::DbTransaction, error::AppError, models::enums::AuditOutcome,
+    state::AppState,
 };
 
-/// Record a change to who may do what, made or refused.
-async fn record<T>(
+/// Commit a change to who may do what with its event, and audit it; a refusal
+/// is audited too. Returns the id of what changed.
+async fn record(
     state: &AppState,
     auth: &AuthContext,
     tenant: Option<Uuid>,
     event: &str,
     target_id: Option<Uuid>,
     details: Value,
-    result: &Result<T, GrantError>,
-) {
-    let outcome = match result {
-        Ok(_) => AuditOutcome::Allow,
-        Err(GrantError::Forbidden) => AuditOutcome::Deny,
-        Err(_) => return,
+    result: Result<(Uuid, DbTransaction<'static>), GrantError>,
+) -> Result<Uuid, AppError> {
+    let (db, enabled) = (state.pool(), state.config.events.enabled());
+    let mut event = audit::AuditEvent {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: tenant,
+        target_kind: Some("app_access"),
+        target_id,
+        event,
+        outcome: AuditOutcome::Allow,
+        details,
     };
-    audit::write(
-        state.pool(),
-        state.config.events.enabled(),
-        audit::AuditEvent {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: tenant,
-            target_kind: Some("app_access"),
-            target_id,
-            event,
-            outcome,
-            details,
-        },
-    )
-    .await;
+    match result {
+        Ok((id, tx)) => {
+            event.target_id = Some(id);
+            audit::commit_with_audit(db, tx, enabled, &event).await?;
+            Ok(id)
+        }
+        Err(e) => {
+            if matches!(e, GrantError::Forbidden) {
+                event.outcome = AuditOutcome::Deny;
+                audit::write(db, enabled, event).await;
+            }
+            Err(grant_error(e))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -174,9 +181,7 @@ pub async fn create_grant(
         "resource": { "type": g.resource.model, "id": g.resource.id },
         "expires_at": g.expires_at,
     });
-    let target = result.as_ref().ok().copied();
-    record(&state, &auth, tenant, "app.grant", target, details, &result).await;
-    let id = result.map_err(grant_error)?;
+    let id = record(&state, &auth, tenant, "app.grant", None, details, result).await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
@@ -264,7 +269,10 @@ pub async fn delete_grant(
     Query(q): Query<TenantQuery>,
 ) -> Result<StatusCode, AppError> {
     let tenant = q.tenant_id.or(auth.tenant_id);
-    let result = app()?.revoke(state.pool(), who(&auth)?, tenant, id).await;
+    let result = app()?
+        .revoke(state.pool(), who(&auth)?, tenant, id)
+        .await
+        .map(|tx| (id, tx));
     record(
         &state,
         &auth,
@@ -272,10 +280,9 @@ pub async fn delete_grant(
         "app.revoke",
         Some(id),
         json!({}),
-        &result,
+        result,
     )
-    .await;
-    result.map_err(grant_error)?;
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -298,18 +305,8 @@ pub async fn create_role(
         .create_role(state.pool(), who(&auth)?, tenant, &req.name, &req.templates)
         .await;
     let details = json!({ "name": req.name, "templates": req.templates });
-    let target = result.as_ref().ok().copied();
-    record(
-        &state,
-        &auth,
-        tenant,
-        "app.role.create",
-        target,
-        details,
-        &result,
-    )
-    .await;
-    let id = result.map_err(grant_error)?;
+    let event = "app.role.create";
+    let id = record(&state, &auth, tenant, event, None, details, result).await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
@@ -323,7 +320,8 @@ pub async fn delete_role(
     let tenant = q.tenant_id.or(auth.tenant_id);
     let result = app()?
         .delete_role(state.pool(), who(&auth)?, tenant, id)
-        .await;
+        .await
+        .map(|tx| (id, tx));
     record(
         &state,
         &auth,
@@ -331,10 +329,9 @@ pub async fn delete_role(
         "app.role.delete",
         Some(id),
         json!({}),
-        &result,
+        result,
     )
-    .await;
-    result.map_err(grant_error)?;
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -393,20 +390,21 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
     let values = atom_app::write_values(&req.values).map_err(list_error)?;
-    let id = app()?
+    let (id, tx) = app()?
         .create(state.pool(), who(&auth)?, tenant, &req.model, &values)
         .await
-        .map_err(list_error)?;
+        .map_err(list_error)?
+        .unzip();
     let event = "app.record.create";
-    wrote(&state, &auth, tenant, event, id, fields(&req), id.is_some()).await;
-    let id = id.ok_or(AppError::Forbidden)?;
+    wrote(&state, &auth, tenant, event, id, fields(&req), tx).await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
 /// A write of an app record, made or refused. Updates, deletes and changes
 /// to a set are audited, creates only observed, as Atom's own objects are;
-/// each goes out as an event when events are on. Like Atom's other audit
-/// writes, it follows the write rather than sharing its transaction.
+/// each goes out as an event when events are on. A write is committed here,
+/// with its event: both last, or neither. One that was refused has no
+/// transaction, and is forbidden.
 async fn wrote(
     state: &AppState,
     auth: &AuthContext,
@@ -414,44 +412,37 @@ async fn wrote(
     event: &str,
     target_id: Option<Uuid>,
     details: Value,
-    allowed: bool,
-) {
-    let enabled = state.config.events.enabled();
-    if allowed && event == "app.record.create" {
-        let meta = audit::AuditMeta {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: tenant,
-            target_kind: "app_record",
-            target_id,
-            event,
-        };
-        let observed = match state.pool().begin().await {
-            Ok(tx) => audit::commit_with_observation(tx, enabled, &meta, &details).await,
-            Err(e) => Err(AppError::Database(e)),
-        };
-        if let Err(e) = observed {
-            tracing::error!("observing {event} failed: {e}");
+    tx: Option<DbTransaction<'static>>,
+) -> Result<(), AppError> {
+    let (db, enabled) = (state.pool(), state.config.events.enabled());
+    let (actor_entity_id, target_kind) = (Some(auth.entity_id), "app_record");
+    let mut audited = audit::AuditEvent {
+        actor_entity_id,
+        tenant_id: tenant,
+        target_kind: Some(target_kind),
+        target_id,
+        event,
+        outcome: AuditOutcome::Allow,
+        details,
+    };
+    match tx {
+        Some(tx) if event == "app.record.create" => {
+            let meta = audit::AuditMeta {
+                actor_entity_id,
+                tenant_id: tenant,
+                target_kind,
+                target_id,
+                event,
+            };
+            audit::commit_with_observation(tx, enabled, &meta, &audited.details).await
         }
-        return;
+        Some(tx) => audit::commit_with_audit(db, tx, enabled, &audited).await,
+        None => {
+            audited.outcome = AuditOutcome::Deny;
+            audit::write(db, enabled, audited).await;
+            Err(AppError::Forbidden)
+        }
     }
-    audit::write(
-        state.pool(),
-        enabled,
-        audit::AuditEvent {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: tenant,
-            target_kind: Some("app_record"),
-            target_id,
-            event,
-            outcome: if allowed {
-                AuditOutcome::Allow
-            } else {
-                AuditOutcome::Deny
-            },
-            details,
-        },
-    )
-    .await;
 }
 
 fn fields(req: &WriteRequest) -> Value {
@@ -486,10 +477,7 @@ pub async fn update(
         fields(&req),
         written,
     )
-    .await;
-    if !written {
-        return Err(AppError::Forbidden);
-    }
+    .await?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -516,10 +504,7 @@ pub async fn delete(
         details,
         written,
     )
-    .await;
-    if !written {
-        return Err(AppError::Forbidden);
-    }
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -568,10 +553,7 @@ pub async fn members(
         details,
         written,
     )
-    .await;
-    if !written {
-        return Err(AppError::Forbidden);
-    }
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

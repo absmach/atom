@@ -384,11 +384,11 @@ fn bound(
 
 /// Run a write plan; the ids it returns (one when it wrote).
 pub(crate) async fn run_returning_id(
-    pool: &PgPool,
+    on: impl sqlx::PgExecutor<'_>,
     plan: &proton_core::contract::Plan,
 ) -> Result<Vec<uuid::Uuid>, crate::ListError> {
     use sqlx::Row;
-    let rows = bound(plan)?.fetch_all(pool).await?;
+    let rows = bound(plan)?.fetch_all(on).await?;
     Ok(rows
         .iter()
         .filter_map(|r| r.try_get::<uuid::Uuid, _>(0).ok())
@@ -398,7 +398,7 @@ pub(crate) async fn run_returning_id(
 /// Bind a plan's values by their types and run it; each row comes back as a
 /// JSON object keyed by the plan's column names.
 pub(crate) async fn run(
-    pool: &PgPool,
+    on: impl sqlx::PgExecutor<'_>,
     plan: &proton_core::contract::Plan,
 ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, crate::ListError> {
     use proton_core::contract::ColumnType;
@@ -407,7 +407,7 @@ pub(crate) async fn run(
     use sqlx::Row;
 
     let query = bound(plan)?;
-    let rows = query.fetch_all(pool).await?;
+    let rows = query.fetch_all(on).await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let mut obj = serde_json::Map::new();

@@ -1,5 +1,10 @@
 //! Checks and writes, on the database Atom runs on.
+//!
+//! A write that was made comes back as the transaction it is in, for the
+//! caller to commit with what must go with it (its event). Dropped, it is
+//! undone.
 
+use atom_core::db::DbTransaction;
 use proton_core::list::Value;
 use proton_core::write::Values;
 use uuid::Uuid;
@@ -7,13 +12,18 @@ use uuid::Uuid;
 use crate::{App, ListError};
 
 impl App {
+    /// Make a planned write; none when it wrote nothing. The transaction is
+    /// opened only now, so that no one holds one connection and waits for
+    /// another.
     async fn written(
         &self,
         db: &atom_core::db::Database,
         plan: Result<proton_core::contract::Plan, String>,
-    ) -> Result<bool, ListError> {
+    ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let plan = plan.map_err(ListError::Plan)?;
-        Ok(!crate::run(db, &plan).await?.is_empty())
+        let mut tx = db.begin().await?;
+        let rows = crate::run(&mut tx, &plan).await?;
+        Ok((!rows.is_empty()).then_some(tx))
     }
 
     /// Whether `caller` may do `action` on record `id` of `model` in `tenant`.
@@ -54,8 +64,9 @@ impl App {
             &target,
             &ctx,
             crate::dialect(db.kind()),
-        );
-        self.written(db, plan).await
+        )
+        .map_err(ListError::Plan)?;
+        Ok(!crate::run(db, &plan).await?.is_empty())
     }
 
     /// Create a record of `model`; its id when the caller's rules allow it.
@@ -66,7 +77,7 @@ impl App {
         tenant: Option<Uuid>,
         model: &str,
         values: &Values,
-    ) -> Result<Option<Uuid>, ListError> {
+    ) -> Result<Option<(Uuid, DbTransaction<'static>)>, ListError> {
         let caller: crate::Who = caller.into();
         let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let plan = proton_core::write::create_plan(
@@ -77,8 +88,9 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        let rows = crate::run_returning_id(db, &plan).await?;
-        Ok(rows.into_iter().next())
+        let mut tx = db.begin().await?;
+        let rows = crate::run_returning_id(&mut tx, &plan).await?;
+        Ok(rows.into_iter().next().map(|id| (id, tx)))
     }
 
     /// Update record `id` of `model` with `values`, where allowed.
@@ -90,7 +102,7 @@ impl App {
         model: &str,
         id: Uuid,
         values: &Values,
-    ) -> Result<bool, ListError> {
+    ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller: crate::Who = caller.into();
         let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
@@ -113,7 +125,7 @@ impl App {
         tenant: Option<Uuid>,
         model: &str,
         id: Uuid,
-    ) -> Result<bool, ListError> {
+    ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller: crate::Who = caller.into();
         let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
@@ -139,7 +151,7 @@ impl App {
         field: &str,
         member: Uuid,
         add: bool,
-    ) -> Result<bool, ListError> {
+    ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller: crate::Who = caller.into();
         let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let plan = proton_core::write::member_plan(

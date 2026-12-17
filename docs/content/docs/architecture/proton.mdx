@@ -434,7 +434,8 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   `/app/holders` (who may do an action on a record). Writes of records are
   audited (`app.record.update`, `.delete`, `.members`, allowed and refused)
   or observed (`app.record.create`), and go out as events when events are
-  on, as grants and roles do (`app.grant`, `app.revoke`, `app.role.*`). A scoped access token
+  on, as grants and roles do (`app.grant`, `app.revoke`, `app.role.*`): the
+  event is committed with the write, so neither lasts without the other. A scoped access token
   reaches only the models and actions its scopes name (`Model:action`). Atom's
   own GraphQL and REST APIs still serve callers and tenants.
 - **What the app's write API leaves to Atom's.** An update never moves a record
