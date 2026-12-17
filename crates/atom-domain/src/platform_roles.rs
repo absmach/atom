@@ -3,6 +3,9 @@
 //! revoking one is managing the platform; one the bootstrap file provisions
 //! (`managed_by = 'config'`) changes only there.
 
+mod postgres;
+mod sqlite;
+
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -29,16 +32,9 @@ pub fn valid_role(role: &str) -> bool {
 
 /// The platform roles held, by `principal` when given, by caller and role.
 pub async fn list(pool: &Database, principal: Option<Uuid>) -> Result<Vec<PlatformRole>, AppError> {
-    let sql = "SELECT principal_id, role, managed_by, created_at FROM platform_roles
-               WHERE ($1 IS NULL OR principal_id = $1) ORDER BY principal_id, role";
     match pool {
-        Database::Postgres(p) => {
-            sqlx::query_as(&sql.replace("$1 IS NULL", "$1::uuid IS NULL"))
-                .bind(principal)
-                .fetch_all(p)
-                .await
-        }
-        Database::Sqlite(l) => sqlx::query_as(sql).bind(principal).fetch_all(&l.pool).await,
+        Database::Postgres(pool) => postgres::list(pool, principal).await,
+        Database::Sqlite(lite) => sqlite::list(&lite.pool, principal).await,
     }
     .map_err(db_err)
 }
@@ -50,23 +46,9 @@ pub async fn grant_in_tx(
     role: &str,
     managed_by: Option<&str>,
 ) -> Result<bool, AppError> {
-    let sql = "INSERT INTO platform_roles (principal_id, role, managed_by) VALUES ($1, $2, $3)
-               ON CONFLICT (principal_id, role) DO NOTHING";
     match tx {
-        DbTransaction::Postgres(pg) => sqlx::query(sql)
-            .bind(principal)
-            .bind(role)
-            .bind(managed_by)
-            .execute(&mut **pg)
-            .await
-            .map(|r| r.rows_affected() == 1),
-        DbTransaction::Sqlite(lite) => sqlx::query(sql)
-            .bind(principal)
-            .bind(role)
-            .bind(managed_by)
-            .execute(&mut **lite)
-            .await
-            .map(|r| r.rows_affected() == 1),
+        DbTransaction::Postgres(tx) => postgres::insert(tx, principal, role, managed_by).await,
+        DbTransaction::Sqlite(tx) => sqlite::insert(tx, principal, role, managed_by).await,
     }
     .map_err(db_err)
 }
@@ -78,26 +60,11 @@ pub async fn revoke_in_tx(
     principal: Uuid,
     role: &str,
 ) -> Result<bool, AppError> {
-    let managed: Option<Option<String>> = {
-        let sql = "SELECT managed_by FROM platform_roles WHERE principal_id = $1 AND role = $2";
-        match tx {
-            DbTransaction::Postgres(pg) => {
-                sqlx::query_scalar(sql)
-                    .bind(principal)
-                    .bind(role)
-                    .fetch_optional(&mut **pg)
-                    .await
-            }
-            DbTransaction::Sqlite(lite) => {
-                sqlx::query_scalar(sql)
-                    .bind(principal)
-                    .bind(role)
-                    .fetch_optional(&mut **lite)
-                    .await
-            }
-        }
-        .map_err(db_err)?
-    };
+    let managed = match tx {
+        DbTransaction::Postgres(tx) => postgres::managed_by(tx, principal, role).await,
+        DbTransaction::Sqlite(tx) => sqlite::managed_by(tx, principal, role).await,
+    }
+    .map_err(db_err)?;
     match managed {
         None => return Ok(false),
         Some(Some(_)) => {
@@ -107,20 +74,9 @@ pub async fn revoke_in_tx(
         }
         Some(None) => {}
     }
-    let sql = "DELETE FROM platform_roles WHERE principal_id = $1 AND role = $2";
     match tx {
-        DbTransaction::Postgres(pg) => sqlx::query(sql)
-            .bind(principal)
-            .bind(role)
-            .execute(&mut **pg)
-            .await
-            .map(|_| ()),
-        DbTransaction::Sqlite(lite) => sqlx::query(sql)
-            .bind(principal)
-            .bind(role)
-            .execute(&mut **lite)
-            .await
-            .map(|_| ()),
+        DbTransaction::Postgres(tx) => postgres::delete(tx, principal, role).await,
+        DbTransaction::Sqlite(tx) => sqlite::delete(tx, principal, role).await,
     }
     .map_err(db_err)?;
     Ok(true)
@@ -134,22 +90,11 @@ pub async fn claim_in_tx(
     role: &str,
     managed_by: &str,
 ) -> Result<(), AppError> {
-    let sql = "UPDATE platform_roles SET managed_by = $3 WHERE principal_id = $1 AND role = $2";
     match tx {
-        DbTransaction::Postgres(pg) => sqlx::query(sql)
-            .bind(principal)
-            .bind(role)
-            .bind(managed_by)
-            .execute(&mut **pg)
-            .await
-            .map(|_| ()),
-        DbTransaction::Sqlite(lite) => sqlx::query(sql)
-            .bind(principal)
-            .bind(role)
-            .bind(managed_by)
-            .execute(&mut **lite)
-            .await
-            .map(|_| ()),
+        DbTransaction::Postgres(tx) => {
+            postgres::set_managed_by(tx, principal, role, managed_by).await
+        }
+        DbTransaction::Sqlite(tx) => sqlite::set_managed_by(tx, principal, role, managed_by).await,
     }
     .map_err(db_err)
 }
