@@ -16,11 +16,17 @@
 //! into request data, so `actor` is populated. It runs *before* any resolver
 //! body, so scope gates / PDP / repo mutations only execute on ALLOW.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashSet,
+    convert::Infallible,
+    sync::{Arc, Mutex},
+};
 
 use async_graphql::{
     extensions::{Extension, ExtensionContext, ExtensionFactory, NextExecute, NextParseQuery},
-    parser::types::{DocumentOperations, ExecutableDocument, Field, Selection, SelectionSet},
+    parser::types::{
+        DocumentOperations, ExecutableDocument, Field, OperationDefinition, Selection,
+    },
     Name, Response, ServerError, ServerResult, Variables,
 };
 use async_graphql_value::ConstValue;
@@ -81,17 +87,11 @@ impl Extension for CalloutExtension {
         let mut pending = self.pending.lock().expect("callout pending mutex");
         match &doc.operations {
             DocumentOperations::Single(op) => {
-                collect_pending(
-                    state,
-                    &op.node.selection_set.node,
-                    variables,
-                    &mut pending.anonymous,
-                );
+                pending.anonymous = pending_callouts(state, &doc, &op.node, variables);
             }
             DocumentOperations::Multiple(map) => {
                 for (name, op) in map {
-                    let mut list = Vec::new();
-                    collect_pending(state, &op.node.selection_set.node, variables, &mut list);
+                    let list = pending_callouts(state, &doc, &op.node, variables);
                     if !list.is_empty() {
                         pending.named.insert(name.to_string(), list);
                     }
@@ -164,46 +164,65 @@ impl PendingByOperation {
     }
 }
 
-fn collect_pending(
+/// The callouts `op` needs: one per top-level field with a callout
+/// configured, also when a fragment selects the field.
+fn pending_callouts(
     state: &AppState,
-    sel: &SelectionSet,
+    doc: &ExecutableDocument,
+    op: &OperationDefinition,
     variables: &Variables,
-    out: &mut Vec<Pending>,
-) {
-    for item in &sel.items {
-        if let Selection::Field(field) = &item.node {
-            let name = field.node.name.node.as_str();
-            if state.callouts.graphql_op(name).is_none() {
-                continue;
+) -> Vec<Pending> {
+    let variable = |name: &Name| {
+        let default = || {
+            let mut definitions = op.variable_definitions.iter();
+            let definition = definitions.find(|d| d.node.name.node == *name)?;
+            definition.node.default_value().cloned()
+        };
+        variables.get(name).cloned().or_else(default)
+    };
+    let mut out = Vec::new();
+    let mut spread = HashSet::new();
+    let mut selections = vec![&op.selection_set.node];
+    while let Some(selection) = selections.pop() {
+        for item in &selection.items {
+            match &item.node {
+                Selection::Field(field) => {
+                    let name = field.node.name.node.as_str();
+                    if state.callouts.graphql_op(name).is_some() {
+                        out.push(Pending {
+                            resolver: name.to_string(),
+                            args: field_args_to_json(&field.node, &variable),
+                        });
+                    }
+                }
+                Selection::InlineFragment(f) => selections.push(&f.node.selection_set.node),
+                // Once each: the document is not validated yet, so a fragment
+                // may still contain itself.
+                Selection::FragmentSpread(f) => {
+                    let name = &f.node.fragment_name.node;
+                    if let (true, Some(f)) = (spread.insert(name), doc.fragments.get(name)) {
+                        selections.push(&f.node.selection_set.node);
+                    }
+                }
             }
-            out.push(Pending {
-                resolver: name.to_string(),
-                args: field_args_to_json(&field.node, variables),
-            });
         }
-        // Fragments are unusual on top-level fields; the resolver-name based
-        // gate model doesn't extend naturally to them. We ignore them here —
-        // the alternative would be to resolve them and re-walk, which
-        // complicates the model without matching a real use case.
     }
+    out
 }
 
-fn field_args_to_json(field: &Field, variables: &Variables) -> JsonValue {
+fn field_args_to_json(field: &Field, variable: &dyn Fn(&Name) -> Option<ConstValue>) -> JsonValue {
     let mut out = serde_json::Map::new();
     for (name, value) in &field.arguments {
-        let const_val = value
+        // A variable with no value is null; the rest of the argument stays.
+        let value = value
             .node
             .clone()
-            .into_const_with::<()>(|var| resolve_variable(variables, &var).ok_or(()))
-            .unwrap_or(ConstValue::Null);
-        let json = const_val.into_json().unwrap_or(JsonValue::Null);
+            .into_const_with::<Infallible>(|var| Ok(variable(&var).unwrap_or(ConstValue::Null)))
+            .unwrap_or_else(|never| match never {});
+        let json = value.into_json().unwrap_or(JsonValue::Null);
         out.insert(name.node.to_string(), json);
     }
     JsonValue::Object(out)
-}
-
-fn resolve_variable(variables: &Variables, name: &Name) -> Option<ConstValue> {
-    variables.get(name).cloned()
 }
 
 /// Enrich `args` with fields the callout policy may want to see but which are
