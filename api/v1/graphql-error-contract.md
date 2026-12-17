@@ -5,10 +5,8 @@ product-level definition of Atom's stable GraphQL error metadata — the
 response shape, the code table, retry behavior, and the security rules
 governing what a message may contain. `apidocs/openapi.yaml` carries the
 same contract as an OpenAPI schema (`GraphQLErrorExtensions`); this
-document is the narrative version. It applies to Atom's base GraphQL
-endpoint (`POST /graphql`) only — configured custom endpoints
-(`/api/custom/*`) keep their own REST-shaped status/body mapping, unchanged
-by this document.
+document is the narrative version. REST errors carry the same codes, with
+the HTTP status that goes with each: `{"error": "…", "code": "NOT_FOUND"}`.
 
 **Compatibility rule.** The code table below, the response shape, and the
 retry semantics are frozen for v1: a code is never renamed or repurposed,
@@ -120,9 +118,8 @@ resolvers and extensions through request context. Browser clients may send
   It is reused by `graphql::auth::gql_error` (the adapter every GraphQL
   resolver failure goes through — see its doc comment) and by
   `graphql::graphql_error` (transport-level authentication failures that
-  never reach a resolver). It does not replace the REST `IntoResponse` or
-  gRPC `tonic::Status` conversions, which keep their own, separately
-  frozen behavior.
+  never reach a resolver), and by REST (`IntoResponse`). gRPC has its own
+  `tonic::Status` conversion.
 - `graphql::attach_error_metadata` stamps `requestId` on every error in the
   final response and — only for errors that reach it with no `code` yet
   (async-graphql's own parse/validation/depth/complexity/introspection
@@ -138,8 +135,6 @@ resolvers and extensions through request context. Browser clients may send
 ## Non-goals (v1)
 
 - A published, standalone client SDK.
-- Changing custom REST-shaped endpoint (`/api/custom/*`) status/body
-  mapping.
 - Request IDs on every persisted `audit_logs` row.
 - A unique code per domain validation message.
 - Any change to GraphQL's partial-data execution semantics.

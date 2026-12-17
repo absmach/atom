@@ -8,16 +8,16 @@ use std::{
 use axum::{
     body::Body,
     extract::{ConnectInfo, State},
-    http::{header, HeaderMap, HeaderValue, Request, StatusCode},
+    http::{HeaderMap, Request},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
 use ipnet::IpNet;
 use serde::Serialize;
 
 use crate::{
     config::{RateLimitConfig, RateLimitPolicyConfig},
+    error::AppError,
     state::AppState,
 };
 
@@ -289,21 +289,14 @@ fn is_trusted_proxy(ip: IpAddr, trusted_proxy_cidrs: &[IpNet]) -> bool {
 }
 
 fn rate_limited_response(retry_after_secs: u64) -> Response {
-    let mut response = (
-        StatusCode::TOO_MANY_REQUESTS,
-        Json(serde_json::json!({"error": "rate limit exceeded"})),
-    )
-        .into_response();
-    if let Ok(value) = HeaderValue::from_str(&retry_after_secs.to_string()) {
-        response.headers_mut().insert(header::RETRY_AFTER, value);
-    }
-    response
+    AppError::rate_limited("rate limit exceeded", retry_after_secs).into_response()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::http::HeaderValue;
+    use axum::http::{header, StatusCode};
 
     #[test]
     fn limiter_denies_after_limit_until_window_resets() {

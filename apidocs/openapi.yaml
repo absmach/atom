@@ -24,10 +24,8 @@ info:
     On `/graphql`, the same ID appears in `extensions.requestId` on every
     returned error, alongside a stable `extensions.code`
     (`GraphQLErrorExtensions`); see `api/v1/graphql-error-contract.md` for
-    the full contract. That contract governs only the base GraphQL
-    endpoint's error `extensions` — configured custom endpoints
-    (`/api/custom/*`) keep their own REST-shaped status/body mapping,
-    unchanged by it.
+    the full contract. Every other JSON error carries the same codes, as
+    `{"error": "…", "code": "…"}` (`Error`).
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -2384,10 +2382,24 @@ components:
     Error:
       type: object
       additionalProperties: false
-      required: [error]
+      required: [error, code]
       properties:
         error:
           type: string
+          description: What went wrong, for a person to read
+        code:
+          type: string
+          description: What went wrong, for a program; the codes GraphQL errors carry
+          enum:
+            - BAD_REQUEST
+            - UNAUTHENTICATED
+            - FORBIDDEN
+            - NOT_FOUND
+            - CONFLICT
+            - PAYLOAD_TOO_LARGE
+            - RATE_LIMITED
+            - SERVICE_UNAVAILABLE
+            - INTERNAL
 
     LiveStatus:
       type: object

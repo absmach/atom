@@ -133,12 +133,9 @@ impl AppError {
     }
 
     /// The one exhaustive mapping from `AppError` to public contract data —
-    /// code, safe message, retryability, and retry-after. Every transport
-    /// (today: the GraphQL error adapter, `graphql::auth::gql_error`) must
-    /// derive its public error shape from this, not duplicate the message
-    /// rules. Deliberately does not replace `IntoResponse`/`tonic::Status`
-    /// (REST and gRPC keep their existing, separately-frozen behavior;
-    /// see issue #101's non-goals) — this is additive.
+    /// code, safe message, retryability, and retry-after. GraphQL
+    /// (`graphql::auth::gql_error`) and REST (`IntoResponse`) both derive
+    /// their error shape from this. gRPC has its own `tonic::Status` mapping.
     pub fn public_contract(&self) -> PublicError {
         match self {
             AppError::NotFound(m) => Self::not_retryable(PublicErrorCode::NotFound, m.clone()),
@@ -201,73 +198,31 @@ impl AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let (status, message) = match &self {
-            AppError::NotFound(m) => (StatusCode::NOT_FOUND, m.clone()),
-            AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m.clone()),
-            AppError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, m.clone()),
-            AppError::Forbidden => (StatusCode::FORBIDDEN, "forbidden".to_string()),
-            AppError::Denied(m) => (StatusCode::FORBIDDEN, m.clone()),
-            AppError::Conflict(m) => (StatusCode::CONFLICT, m.clone()),
-            AppError::PayloadTooLarge(m) => (StatusCode::PAYLOAD_TOO_LARGE, m.clone()),
-            AppError::RateLimited {
-                message,
-                retry_after_secs,
-            } => {
-                let mut response = (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    Json(json!({"error": message})),
-                )
-                    .into_response();
-                if let Ok(value) = HeaderValue::from_str(&retry_after_secs.to_string()) {
-                    response.headers_mut().insert(header::RETRY_AFTER, value);
-                }
-                return response;
-            }
-            AppError::ServiceUnavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, m.clone()),
-            AppError::Database(e) => {
-                match classify_database_error(e) {
-                    DatabaseErrorKind::Unique => {
-                        return (
-                            StatusCode::CONFLICT,
-                            Json(json!({"error": "already exists"})),
-                        )
-                            .into_response();
-                    }
-                    DatabaseErrorKind::ForeignKey => {
-                        tracing::warn!("foreign-key violation: {e}");
-                        return (
-                            StatusCode::BAD_REQUEST,
-                            Json(json!({"error": "invalid reference"})),
-                        )
-                            .into_response();
-                    }
-                    DatabaseErrorKind::Check => {
-                        tracing::warn!("check violation: {e}");
-                        return (
-                            StatusCode::BAD_REQUEST,
-                            Json(json!({"error": "invalid value"})),
-                        )
-                            .into_response();
-                    }
-                    DatabaseErrorKind::NotFound
-                    | DatabaseErrorKind::Busy
-                    | DatabaseErrorKind::Internal => {}
-                }
-                tracing::error!("db error: {}", e);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "database error".to_string(),
-                )
-            }
-            AppError::Internal(e) => {
-                tracing::error!("internal error: {}", e);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal error".to_string(),
-                )
-            }
+        self.public_contract().into_response()
+    }
+}
+
+/// How REST reports an error: `{"error": <message>, "code": <code>}`.
+impl IntoResponse for PublicError {
+    fn into_response(self) -> Response {
+        let status = match self.code {
+            PublicErrorCode::BadRequest => StatusCode::BAD_REQUEST,
+            PublicErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
+            PublicErrorCode::Forbidden => StatusCode::FORBIDDEN,
+            PublicErrorCode::NotFound => StatusCode::NOT_FOUND,
+            PublicErrorCode::Conflict => StatusCode::CONFLICT,
+            PublicErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            PublicErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            PublicErrorCode::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            PublicErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        (status, Json(json!({"error": message}))).into_response()
+        let body = json!({ "error": self.message, "code": self.code.as_str() });
+        let mut response = (status, Json(body)).into_response();
+        if let Some(seconds) = self.retry_after_secs {
+            let headers = response.headers_mut();
+            headers.insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
     }
 }
 
@@ -507,6 +462,40 @@ mod tests {
         DatabaseConstraintViolation, DatabaseErrorKind,
     };
     use crate::error::AppError;
+    use axum::response::IntoResponse;
+
+    #[tokio::test]
+    async fn rest_errors_carry_the_public_message_and_code() {
+        for (error, status, message, code) in [
+            (
+                AppError::not_found("no tenant"),
+                404,
+                "no tenant",
+                "NOT_FOUND",
+            ),
+            (
+                AppError::Denied("not now".into()),
+                403,
+                "not now",
+                "FORBIDDEN",
+            ),
+            (
+                AppError::Database(sqlx::Error::PoolTimedOut),
+                500,
+                "database error",
+                "INTERNAL",
+            ),
+        ] {
+            let response = error.into_response();
+            assert_eq!(response.status(), status);
+            let body = axum::body::to_bytes(response.into_body(), 1024).await;
+            let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
+            assert_eq!(body, serde_json::json!({ "error": message, "code": code }));
+        }
+        let limited = AppError::rate_limited("slow down", 7).into_response();
+        assert_eq!(limited.status(), 429);
+        assert_eq!(limited.headers()["retry-after"], "7");
+    }
 
     #[test]
     fn frozen_database_constraint_codes_are_classified_once_for_http_and_grpc() {
