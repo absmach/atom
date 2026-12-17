@@ -752,7 +752,7 @@ async fn add_and_remove_ownership() {
     let pool = common::pool().await;
     let owner_id = entity(&pool, "human").await;
     let owned_id = entity(&pool, "device").await;
-    let schema = build_schema(state(pool));
+    let schema = build_schema(state(pool.clone()));
 
     let added = schema
         .execute(authed(format!(
@@ -805,6 +805,26 @@ async fn add_and_remove_ownership() {
         removed.data.into_json().expect("json data")["removeOwnership"],
         true
     );
+    // Each change is recorded; removing what is not there changes nothing.
+    let again = schema
+        .execute(authed(format!(
+            r#"mutation {{ removeOwnership(ownerId: "{owner_id}", ownedId: "{owned_id}") }}"#
+        )))
+        .await;
+    assert!(again.errors.is_empty(), "{:?}", again.errors);
+    let recorded: Vec<(String, sqlx::types::Json<serde_json::Value>)> =
+        crate::common::db::query_as(
+            "SELECT event, details FROM audit_logs WHERE target_id = $1 ORDER BY created_at",
+            "SELECT event, details FROM audit_logs WHERE target_id = $1 ORDER BY rowid",
+        )
+        .bind(owned_id)
+        .fetch_all(&pool)
+        .await
+        .expect("ownership records");
+    let details = serde_json::json!({ "owner_id": owner_id, "relation": "manages" });
+    let recorded: Vec<_> = recorded.into_iter().map(|(e, d)| (e, d.0)).collect();
+    let expected = ["entity_ownership.add", "entity_ownership.remove"];
+    assert_eq!(recorded, expected.map(|e| (e.to_string(), details.clone())));
 }
 
 /// The unscoped contract (`scoped: false`, no `scopes`): the token carries

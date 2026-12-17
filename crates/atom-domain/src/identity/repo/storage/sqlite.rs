@@ -770,17 +770,18 @@ pub(super) async fn list_owned(
 }
 
 pub(super) async fn delete_ownership(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     owner_id: Uuid,
     owned_id: Uuid,
-) -> Result<(), AppError> {
-    sqlx::query(r#"DELETE FROM ownerships WHERE owner_id = $1 AND owned_id = $2"#)
-        .bind(owner_id)
-        .bind(owned_id)
-        .execute(pool)
-        .await
-        .map_err(db_err)?;
-    Ok(())
+) -> Result<Option<String>, AppError> {
+    sqlx::query_scalar(
+        "DELETE FROM ownerships WHERE owner_id = $1 AND owned_id = $2 RETURNING relation",
+    )
+    .bind(owner_id)
+    .bind(owned_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_err)
 }
 
 fn group_order_by(order: GroupOrderField, dir: SortDir) -> &'static str {

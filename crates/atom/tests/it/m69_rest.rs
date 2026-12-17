@@ -1,11 +1,11 @@
-//! Tenants, members and invitations over REST: what each route does and
+//! Tenants, members, invitations and entities over REST: what each route does and
 //! answers, beside GraphQL. On PostgreSQL and SQLite.
 
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::common::{app::World, make_platform_admin, pool};
+use crate::common::{app::World, db::query_as, make_platform_admin, pool};
 
 /// The answer to a request that must come back with `status`.
 async fn ask(
@@ -183,6 +183,172 @@ async fn members_and_invitations_are_managed_over_rest() {
     assert_eq!(joined, json!({ "tenant_id": acme }));
 }
 
+#[tokio::test]
+#[ignore]
+async fn entities_are_managed_over_rest() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (_, bob_t) = w.person("bob").await;
+    make_platform_admin(&db, ada).await;
+    let acme = w.tenant("Acme").await;
+
+    let serial = format!("SN-{acme}");
+    let body =
+        json!({ "kind": "device", "name": "Pump", "tenant_id": acme, "external_id": serial });
+    let made = ask(
+        &w,
+        &ada_t,
+        201,
+        Method::POST,
+        "/entities",
+        Some(body.clone()),
+    )
+    .await;
+    let id = made["id"].as_str().expect("id");
+    assert_eq!(
+        (&made["kind"], &made["status"]),
+        (&json!("device"), &json!("active"))
+    );
+    let twice = ask(&w, &ada_t, 409, Method::POST, "/entities", Some(body)).await;
+    assert_eq!(twice["code"], "CONFLICT");
+    let pump = format!("/entities/{id}");
+
+    for filter in [
+        format!("tenant_id={acme}&kind=device&status=active&order=name&dir=asc"),
+        format!("external_id={serial}"),
+        format!("id={id}&q=pum&limit=1"),
+    ] {
+        let found = format!("/entities?{filter}");
+        let list = ask(&w, &ada_t, 200, Method::GET, &found, None).await;
+        assert_eq!(
+            (ids(&list), &list["total"]),
+            (vec![id], &json!(1)),
+            "{filter}"
+        );
+    }
+    let other = format!("/entities?tenant_id={acme}&kind=human");
+    let list = ask(&w, &ada_t, 200, Method::GET, &other, None).await;
+    assert_eq!(list["total"], 0);
+
+    // Only what is given changes; a null external id clears it.
+    let body = Some(json!({ "external_id": null }));
+    let changed = ask(&w, &ada_t, 200, Method::PATCH, &pump, body).await;
+    assert_eq!(
+        (&changed["name"], &changed["external_id"]),
+        (&json!("Pump"), &Value::Null)
+    );
+
+    // Bob is not in the tenant.
+    let list = ask(
+        &w,
+        &bob_t,
+        200,
+        Method::GET,
+        &format!("/entities?id={id}"),
+        None,
+    )
+    .await;
+    assert_eq!(list["total"], 0);
+    let refused = json!({ "error": "forbidden", "code": "FORBIDDEN" });
+    for (method, path, body) in [
+        (Method::GET, pump.clone(), None),
+        (Method::PATCH, pump.clone(), Some(json!({ "name": "Mine" }))),
+        (Method::DELETE, pump.clone(), None),
+        (Method::POST, format!("{pump}/disable"), None),
+        (Method::POST, format!("{pump}/restore"), None),
+        (Method::GET, format!("{pump}/owned"), None),
+    ] {
+        assert_eq!(
+            ask(&w, &bob_t, 403, method, &path, body).await,
+            refused,
+            "{path}"
+        );
+    }
+
+    for (verb, status) in [("disable", "inactive"), ("enable", "active")] {
+        let path = format!("{pump}/{verb}");
+        let changed = ask(&w, &ada_t, 200, Method::POST, &path, None).await;
+        assert_eq!(changed["status"], status);
+    }
+    ask(&w, &ada_t, 204, Method::DELETE, &pump, None).await;
+    ask(&w, &ada_t, 404, Method::GET, &pump, None).await;
+    let restore = format!("{pump}/restore");
+    let back = ask(&w, &ada_t, 200, Method::POST, &restore, None).await;
+    assert_eq!(
+        (&back["id"], &back["status"]),
+        (&json!(id), &json!("active"))
+    );
+    ask(&w, &ada_t, 204, Method::DELETE, &pump, None).await;
+    let purge = format!("{pump}/purge");
+    ask(&w, &ada_t, 204, Method::POST, &purge, None).await;
+    ask(&w, &ada_t, 404, Method::POST, &restore, None).await;
+}
+
+/// Who answers for an entity is recorded with each change, in the audit log
+/// and as an event; a change that did nothing is not.
+#[tokio::test]
+#[ignore]
+async fn ownership_is_managed_and_recorded() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (_, bob_t) = w.person("bob").await;
+    make_platform_admin(&db, ada).await;
+    let acme = w.tenant("Acme").await;
+    let pump = w.device(acme, "Pump").await;
+    let owned = format!("/entities/{ada}/owned");
+    let one = format!("{owned}/{pump}");
+
+    ask(&w, &bob_t, 403, Method::PUT, &one, Some(json!({}))).await;
+    let added = ask(&w, &ada_t, 200, Method::PUT, &one, Some(json!({}))).await;
+    assert_eq!(added["relation"], "owner");
+    let body = Some(json!({ "relation": "maintainer" }));
+    let added = ask(&w, &ada_t, 200, Method::PUT, &one, body).await;
+    assert_eq!(added["relation"], "maintainer");
+    let list = ask(&w, &ada_t, 200, Method::GET, &owned, None).await;
+    assert_eq!(
+        (ids(&list), &list["total"]),
+        (vec![pump.to_string().as_str()], &json!(1))
+    );
+    ask(&w, &ada_t, 204, Method::DELETE, &one, None).await;
+    ask(&w, &ada_t, 204, Method::DELETE, &one, None).await;
+
+    let done = [
+        ("entity_ownership.add", "owner"),
+        ("entity_ownership.add", "maintainer"),
+        ("entity_ownership.remove", "maintainer"),
+    ]
+    .map(|(event, relation)| {
+        let details = json!({ "owner_id": ada, "relation": relation });
+        (event.to_string(), details)
+    });
+    for (table, sql, sqlite) in [
+        (
+            "events",
+            "SELECT event, payload->'details' FROM event_outbox
+              WHERE tenant_id = $1 AND payload->>'outcome' = 'allow' ORDER BY created_at",
+            "SELECT event, payload->'details' FROM event_outbox
+              WHERE tenant_id = $1 AND payload->>'outcome' = 'allow' ORDER BY rowid",
+        ),
+        (
+            "audit",
+            "SELECT event, details FROM audit_logs
+              WHERE tenant_id = $1 AND outcome = 'allow' ORDER BY created_at",
+            "SELECT event, details FROM audit_logs
+              WHERE tenant_id = $1 AND outcome = 'allow' ORDER BY rowid",
+        ),
+    ] {
+        let rows = query_as::<(String, sqlx::types::Json<Value>)>(sql, sqlite).bind(acme);
+        let rows = rows.fetch_all(&db).await.expect(table);
+        let rows: Vec<_> = rows
+            .into_iter()
+            .map(|(e, details)| (e, details.0))
+            .collect();
+        assert_eq!(rows, done, "{table}");
+    }
+}
+
 /// A request that cannot be read, or comes from nobody, is refused in JSON
 /// with a code, like any other.
 #[tokio::test]
@@ -194,6 +360,7 @@ async fn a_bad_request_is_refused_in_json() {
         (Method::GET, "/tenants/not-an-id", None),
         (Method::GET, "/tenants?limit=many", None),
         (Method::GET, "/tenants?nmae=acme", None),
+        (Method::GET, "/entities?kind=robot", None),
         (Method::POST, "/tenants", Some(json!({}))),
         (
             Method::POST,

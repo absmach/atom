@@ -6,7 +6,7 @@ Lightweight replacement for Keycloak — single Rust binary backed by PostgreSQL
 
 - **Language:** Rust (edition 2021)
 - **HTTP framework:** Axum 0.7
-- **APIs:** GraphQL (async-graphql `=7.2.1`, depth/complexity/introspection limits) + gRPC (Tonic 0.12 + tonic-health). REST covers tenants, members and invitations so far (`/tenants`, `/invitations`), next to auth, `/app/*` and files.
+- **APIs:** GraphQL (async-graphql `=7.2.1`, depth/complexity/introspection limits) + gRPC (Tonic 0.12 + tonic-health). REST covers tenants, members, invitations and entities so far (`/tenants`, `/invitations`, `/entities`), next to auth, `/app/*` and files.
 - **Database:** PostgreSQL or SQLite via sqlx 0.8.6, selected by `DATABASE_URL`. Private per-domain adapters execute native SQL for each backend (dynamic `query`/`query_as`; the `macros` feature is enabled only for `migrate!` — query macros are not used, so no compile-time DB is required). SQLite uses persistent local storage and permits one Atom process per database.
 - **Auth:** argon2 (password hashing); keyed HMAC-SHA256 under the deployment KEK for access-token and shared-key verification (argon2 fallback for access tokens without a KEK); **ES256** JWTs via `p256` with `kid` rotation + JWKS (tokens carry identity/session, never permissions)
 - **PKI:** `rcgen`/`ring`/`ocsp`/`x509-parser` (certificate issuance, CSR, renewal, CRL, OCSP)
@@ -62,7 +62,7 @@ crates/
   │  routes.rs         live router: GraphQL, gRPC, auth/session REST, custom endpoints,
   │                     JWKS, health/live, health/ready, cert artifacts (rate limit + CORS)
   │  graphql/          schema + per-domain resolvers (the live admin/API surface)
-  │  rest/             REST routes for tenants, members and invitations; like their
+  │  rest/             REST routes for tenants, members, invitations, entities; like their
   │                     resolvers they only call the services in atom-domain
   │  grpc.rs           Tonic services: AuthService, AuthzService.Check, CertificateService
   │  mcp.rs            MCP server (`POST /mcp`, stateless Streamable HTTP, Bearer-only):
@@ -362,7 +362,7 @@ middlewares.
   and post-hooks are deliberately out of scope for v1 (post-execution
   notifications remain the AMQP event outbox's job).
 - **Shared operations** (`operation::SHARED` in atom-domain: tenants, members,
-  invitations) ask for themselves through `operation::callout`, so GraphQL and
+  invitations, entities) ask for themselves through `operation::callout`, so GraphQL and
   REST ask the same question. A new one goes in that list.
 - **GraphQL wiring**, for the rest: `graphql::callout_ext::CalloutExtensionFactory`
   registered on the schema builder. `parse_query` walks the parsed document,

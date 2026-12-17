@@ -1393,26 +1393,35 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
     assert!(refresh.contains("require_auth(ctx)?"));
     assert!(refresh.contains("auth.session_id.ok_or_else"));
 
-    for (source, names) in [
-        (
-            include_str!("../../atom-api/src/graphql/entities.rs"),
-            &["restore_entity", "purge_entity"][..],
-        ),
-        (
-            include_str!("../../atom-api/src/graphql/api_endpoints.rs"),
-            &[
-                "create_api_endpoint",
-                "update_api_endpoint",
-                "enable_api_endpoint",
-                "disable_api_endpoint",
-            ][..],
-        ),
-    ] {
+    for (source, names) in [(
+        include_str!("../../atom-api/src/graphql/api_endpoints.rs"),
+        &[
+            "create_api_endpoint",
+            "update_api_endpoint",
+            "enable_api_endpoint",
+            "disable_api_endpoint",
+        ][..],
+    )] {
         for name in names {
             let resolver = function_section(source, name);
             assert!(resolver.contains("require_auth(ctx)?"));
             assert!(resolver.contains("Check::platform(&auth, \"manage_platform\")"));
         }
+    }
+
+    // Entities: the resolver signs the caller in, the service checks the rule.
+    let resolvers = include_str!("../../atom-api/src/graphql/entities.rs");
+    let service = include_str!("../../atom-domain/src/identity/entities.rs");
+    assert!(
+        top_level_async_function_section(service, "require_platform_admin")
+            .contains("Check::platform(auth, \"manage_platform\")")
+    );
+    for (resolver, operation) in [("restore_entity", "restore"), ("purge_entity", "purge")] {
+        let resolver = function_section(resolvers, resolver);
+        assert!(resolver.contains("require_auth(ctx)?"));
+        assert!(resolver.contains(&format!("entities::{operation}(")));
+        assert!(top_level_async_function_section(service, operation)
+            .contains("require_platform_admin(state, auth)"));
     }
 
     // Tenants: the resolver signs the caller in, the service checks the rule.
@@ -1451,7 +1460,7 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
     assert_eq!(
         entity_authorization,
         &serde_json::json!({
-            "operations": ["updateEntity", "deleteEntity"],
+            "operations": ["updateEntity", "enableEntity", "disableEntity", "deleteEntity"],
             "administrativeSelfTargetBypass": false,
             "selfProfileUpdate": {
                 "operation": "updateEntity",
@@ -1506,16 +1515,18 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
             .collect::<Vec<_>>()
     );
 
-    let entity_resolvers = include_str!("../../atom-api/src/graphql/entities.rs");
-    let update_resolver = function_section(entity_resolvers, "update_entity");
-    assert!(update_resolver.contains("identity_service::update_entity_authorized"));
-    assert!(!update_resolver.contains("self_profile::try_update"));
-    assert!(!update_resolver.contains("auth.entity_id == id"));
-    assert!(!update_resolver.contains("auth.entity_id != id"));
-    let delete_resolver = function_section(entity_resolvers, "delete_entity");
-    assert!(delete_resolver.contains("identity_service::delete_entity_authorized"));
-    assert!(!delete_resolver.contains("auth.entity_id == id"));
-    assert!(!delete_resolver.contains("auth.entity_id != id"));
+    let entity_operations = include_str!("../../atom-domain/src/identity/entities.rs");
+    for (operation, gate) in [
+        ("update", "service::update_entity_authorized"),
+        ("set_status", "service::update_entity_authorized"),
+        ("delete", "service::delete_entity_authorized"),
+    ] {
+        let source = top_level_async_function_section(entity_operations, operation);
+        assert!(source.contains(gate), "{operation}");
+        assert!(!source.contains("self_profile::try_update"), "{operation}");
+        assert!(!source.contains("auth.entity_id == id"), "{operation}");
+        assert!(!source.contains("auth.entity_id != id"), "{operation}");
+    }
 
     let identity_service = concat!(
         include_str!("../../atom-domain/src/identity/service.rs"),

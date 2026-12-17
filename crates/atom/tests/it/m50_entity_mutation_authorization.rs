@@ -327,9 +327,7 @@ async fn concurrent_tenant_move_invalidates_the_authorized_snapshot() {
     let mutation_pool = race_pool.clone();
     let mutation = tokio::spawn(async move {
         identity::service::update_entity_authorized(
-            &mutation_pool,
-            None,
-            false,
+            &state(mutation_pool),
             &AuthContext {
                 entity_id: caller,
                 ..Default::default()
@@ -344,6 +342,7 @@ async fn concurrent_tenant_move_invalidates_the_authorized_snapshot() {
                 status: None,
                 attributes: None,
             },
+            "entity.update",
             serde_json::json!({}),
         )
         .await
@@ -419,9 +418,7 @@ async fn concurrent_tenant_freeze_blocks_authorized_delete() {
     let mutation_pool = race_pool.clone();
     let deletion = tokio::spawn(async move {
         identity::service::delete_entity_authorized(
-            &mutation_pool,
-            None,
-            false,
+            &state(mutation_pool),
             &AuthContext {
                 entity_id: caller,
                 ..Default::default()
@@ -517,6 +514,17 @@ async fn entity_mutations_enforce_token_ceiling_and_preserve_existing_fields() {
         .await
         .expect("entity tombstone after ceiling denial");
     assert!(deleted_at_after_denied_delete.is_none());
+
+    // Who manages just this entity changes its status, as it may by updating it.
+    for (operation, status) in [("disableEntity", "inactive"), ("enableEntity", "active")] {
+        let query = format!(r#"mutation {{ {operation}(id: "{target}") {{ status }} }}"#);
+        let denied = schema.execute(authed_scoped(caller, query.clone())).await;
+        assert_forbidden(&denied, operation);
+        let changed = schema.execute(authed_as(caller, query)).await;
+        assert!(changed.errors.is_empty(), "{:?}", changed.errors);
+        let changed = changed.data.into_json().expect("json");
+        assert_eq!(changed[operation]["status"], status);
+    }
 
     let name = format!("authorized-update-{target}");
     let alias = format!("authorized-{}", target.simple());

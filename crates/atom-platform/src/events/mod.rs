@@ -502,7 +502,7 @@ mod tests {
             events.len(),
             "event names must be unique"
         );
-        assert_eq!(catalog_names.len(), 85, "review any v1 event-name change");
+        assert_eq!(catalog_names.len(), 87, "review any v1 event-name change");
 
         let outcomes = catalog["outcomeProfiles"]
             .as_object()
@@ -565,6 +565,8 @@ mod tests {
             "entity.disable",
             "entity.enable",
             "entity.suspend",
+            "entity_ownership.add",
+            "entity_ownership.remove",
             "group.disable",
             "group.enable",
             "group.suspend",
@@ -593,6 +595,8 @@ mod tests {
             ("entity.disable", "entity"),
             ("entity.enable", "entity"),
             ("entity.suspend", "entity"),
+            ("entity_ownership.add", "entity"),
+            ("entity_ownership.remove", "entity"),
             ("group.disable", "group"),
             ("group.enable", "group"),
             ("group.suspend", "group"),

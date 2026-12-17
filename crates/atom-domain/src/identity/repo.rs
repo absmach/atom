@@ -222,7 +222,7 @@ pub(crate) async fn update_entity_with_expected_tenant_and_audit(
     id: Uuid,
     expected_tenant_id: Option<Uuid>,
     req: UpdateEntity,
-    audit_details: Value,
+    (event_name, details): (&str, Value),
 ) -> Result<Entity, AppError> {
     update_entity_with_audit_inner(
         pool,
@@ -232,8 +232,8 @@ pub(crate) async fn update_entity_with_expected_tenant_and_audit(
             events_enabled,
             actor_id: Some(actor_id),
             expected_tenant_id: Some(expected_tenant_id),
-            event_name: "entity.update",
-            details: audit_details,
+            event_name,
+            details,
         },
         EntityAttributeUpdateMode::Replace,
     )
@@ -1737,8 +1737,29 @@ pub async fn get_entity_groups(pool: &Database, entity_id: Uuid) -> Result<Vec<U
 
 // ─── Ownerships ──────────────────────────────────────────────────────────────
 
+/// The event of a change to who owns `owned`, by `actor`.
+fn ownership_event<'a>(
+    event: &'a str,
+    actor: Uuid,
+    owned: (Uuid, Option<Uuid>),
+    owner: Uuid,
+    relation: &str,
+) -> crate::audit::AuditEvent<'a> {
+    crate::audit::AuditEvent {
+        actor_entity_id: Some(actor),
+        tenant_id: owned.1,
+        target_kind: Some("entity"),
+        target_id: Some(owned.0),
+        event,
+        outcome: crate::models::enums::AuditOutcome::Allow,
+        details: serde_json::json!({ "owner_id": owner, "relation": relation }),
+    }
+}
+
 pub async fn create_ownership(
     pool: &Database,
+    events_enabled: bool,
+    actor_id: Uuid,
     owner_id: Uuid,
     owned_id: Uuid,
     relation: String,
@@ -1771,7 +1792,15 @@ pub async fn create_ownership(
         ));
     }
     let ownership = storage::upsert_ownership(&mut tx, owner_id, owned_id, relation).await?;
-    tx.commit().await.map_err(db_err)?;
+    let owned = entity_rows.into_iter().find(|(id, _)| *id == owned_id);
+    let event = ownership_event(
+        "entity_ownership.add",
+        actor_id,
+        owned.unwrap_or((owned_id, None)),
+        owner_id,
+        &ownership.relation,
+    );
+    crate::audit::commit_with_audit(pool, tx, events_enabled, &event).await?;
     Ok(ownership)
 }
 
@@ -1779,12 +1808,27 @@ pub async fn list_owned(pool: &Database, owner_id: Uuid) -> Result<Vec<Entity>, 
     storage::list_owned(pool, owner_id).await
 }
 
+/// Remove the ownership of `owned` (an entity and its tenant), if there is one.
 pub async fn delete_ownership(
     pool: &Database,
+    events_enabled: bool,
+    actor_id: Uuid,
     owner_id: Uuid,
-    owned_id: Uuid,
+    owned: (Uuid, Option<Uuid>),
 ) -> Result<(), AppError> {
-    storage::delete_ownership(pool, owner_id, owned_id).await
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let Some(relation) = storage::delete_ownership(&mut tx, owner_id, owned.0).await? else {
+        return Ok(());
+    };
+    let event = ownership_event(
+        "entity_ownership.remove",
+        actor_id,
+        owned,
+        owner_id,
+        &relation,
+    );
+    crate::audit::commit_with_audit(pool, tx, events_enabled, &event).await?;
+    Ok(())
 }
 
 fn search_pattern(q: Option<String>) -> Option<String> {

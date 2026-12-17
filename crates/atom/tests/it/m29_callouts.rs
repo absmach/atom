@@ -474,7 +474,8 @@ async fn world(cfg: CalloutsConfig) -> World {
 }
 
 /// A callout runs for its operation however a request selects it, and is sent
-/// the arguments the operation would run with.
+/// the arguments the operation would run with. Operations the APIs do not
+/// share yet are asked by the GraphQL extension.
 #[tokio::test]
 #[ignore]
 async fn graphql_callouts_run_however_the_operation_is_selected() {
@@ -482,37 +483,40 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
     let cfg = CalloutsConfig::build(build_service(
         vec![http_endpoint("policy", &url, OnError::Deny, 2000)],
         vec![
-            op("entities", &["policy"], &["args.q"]),
-            op("createEntity", &["policy"], &["args.input"]),
+            op("apiEndpoints", &["policy"], &["args.status"]),
+            op("createAccessToken", &["policy"], &["args.input"]),
         ],
     ))
     .unwrap();
     let w = world(cfg).await;
     let (_, token) = w.person("ada").await;
 
-    let asked = serde_json::json!({ "q": "acme" });
-    let create = serde_json::json!({ "input": { "name": "Acme", "alias": null } });
+    let asked = serde_json::json!({ "status": "acme" });
+    let create = serde_json::json!({ "input": { "name": "Acme", "description": null } });
     for (query, args) in [
-        (r#"{ entities(q: "acme") { total } }"#, &asked),
-        (r#"{ ... { entities(q: "acme") { total } } }"#, &asked),
+        (r#"{ apiEndpoints(status: "acme") { total } }"#, &asked),
         (
-            r#"{ ... on QueryRoot { ... { entities(q: "acme") { total } } } }"#,
+            r#"{ ... { apiEndpoints(status: "acme") { total } } }"#,
             &asked,
         ),
         (
-            r#"{ ...A } fragment A on QueryRoot { ...B } fragment B on QueryRoot { entities(q: "acme") { total } }"#,
+            r#"{ ... on QueryRoot { ... { apiEndpoints(status: "acme") { total } } } }"#,
             &asked,
         ),
         (
-            r#"query A($q: String = "acme") { entities(q: $q) { total } }"#,
+            r#"{ ...A } fragment A on QueryRoot { ...B } fragment B on QueryRoot { apiEndpoints(status: "acme") { total } }"#,
             &asked,
         ),
         (
-            r#"mutation { ... { createEntity(input: { name: "Acme", alias: null }) { id } } }"#,
+            r#"query A($q: String = "acme") { apiEndpoints(status: $q) { total } }"#,
+            &asked,
+        ),
+        (
+            r#"mutation { ... { createAccessToken(input: { name: "Acme", description: null }) { token } } }"#,
             &create,
         ),
         (
-            r#"mutation A($alias: String) { createEntity(input: { name: "Acme", alias: $alias }) { id } }"#,
+            r#"mutation A($d: String) { createAccessToken(input: { name: "Acme", description: $d }) { token } }"#,
             &create,
         ),
     ] {
@@ -538,6 +542,7 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
 fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value>) {
     use serde_json::json;
     let tenant = format!("/tenants/{id}");
+    let entity = format!("/entities/{id}");
     let (method, path, body) = match name {
         "tenants" => (Method::GET, "/tenants?q=acme".to_string(), None),
         "tenant" => (Method::GET, tenant, None),
@@ -580,6 +585,24 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
             let body = json!({ "token": "atomi_secret" });
             (Method::POST, "/invitations/accept".to_string(), Some(body))
         }
+        "entities" => (Method::GET, "/entities?kind=device".to_string(), None),
+        "entity" => (Method::GET, entity, None),
+        "createEntity" => {
+            let body = json!({ "kind": "device", "name": "Pump", "external_id": "SN-1" });
+            (Method::POST, "/entities".to_string(), Some(body))
+        }
+        "updateEntity" => {
+            let body = json!({ "name": "Pump", "external_id": null });
+            (Method::PATCH, entity, Some(body))
+        }
+        "deleteEntity" => (Method::DELETE, entity, None),
+        "restoreEntity" => (Method::POST, entity + "/restore", None),
+        "purgeEntity" => (Method::POST, entity + "/purge", None),
+        "enableEntity" => (Method::POST, entity + "/enable", None),
+        "disableEntity" => (Method::POST, entity + "/disable", None),
+        "ownedEntities" => (Method::GET, entity + "/owned", None),
+        "addOwnership" => (Method::PUT, format!("{entity}/owned/{id}"), Some(json!({}))),
+        "removeOwnership" => (Method::DELETE, format!("{entity}/owned/{id}"), None),
         other => panic!("no REST request for {other}"),
     };
     (method, path, body)
@@ -708,9 +731,60 @@ async fn shared_operations_ask_their_callout_once() {
             serde_json::json!({}),
         ),
     ];
+    let entity_by_id = [
+        ("entity", "query", "{ id }"),
+        ("deleteEntity", "mutation", ""),
+        ("restoreEntity", "mutation", ""),
+        ("purgeEntity", "mutation", ""),
+        ("enableEntity", "mutation", "{ id }"),
+        ("disableEntity", "mutation", "{ id }"),
+    ]
+    .map(|(name, kind, fields)| {
+        let query = format!(r#"{kind} {{ {name}(id: "{id}") {fields} }}"#);
+        (name, query, serde_json::json!({ "id": id }))
+    });
+    let on_entities = [
+        (
+            "entities",
+            "{ entities(kind: device) { total } }".to_string(),
+            serde_json::json!({ "kind": "device", "deleted": "live", "order": "created_at", "dir": "desc", "limit": 20, "offset": 0 }),
+        ),
+        (
+            "createEntity",
+            r#"mutation { createEntity(input: { kind: device, name: "Pump", externalId: "SN-1" }) { id } }"#
+                .to_string(),
+            serde_json::json!({ "input": { "id": null, "kind": "device", "name": "Pump", "alias": null, "externalId": "SN-1", "tenantId": null, "attributes": null } }),
+        ),
+        (
+            "updateEntity",
+            format!(
+                r#"mutation {{ updateEntity(id: "{id}", input: {{ name: "Pump", externalId: null }}) {{ id }} }}"#
+            ),
+            serde_json::json!({ "id": id, "input": { "name": "Pump", "externalId": null } }),
+        ),
+        (
+            "ownedEntities",
+            format!(r#"{{ ownedEntities(ownerId: "{id}") {{ id }} }}"#),
+            serde_json::json!({ "ownerId": id }),
+        ),
+        (
+            "addOwnership",
+            format!(
+                r#"mutation {{ addOwnership(ownerId: "{id}", ownedId: "{id}") {{ relation }} }}"#
+            ),
+            serde_json::json!({ "ownerId": id, "ownedId": id, "relation": "owner" }),
+        ),
+        (
+            "removeOwnership",
+            format!(r#"mutation {{ removeOwnership(ownerId: "{id}", ownedId: "{id}") }}"#),
+            serde_json::json!({ "ownerId": id, "ownedId": id }),
+        ),
+    ];
     let operations: Vec<_> = (operations.into_iter().chain(by_id))
         .chain(on_members)
         .chain(on_invitations)
+        .chain(entity_by_id)
+        .chain(on_entities)
         .collect();
     let asked = operations
         .iter()

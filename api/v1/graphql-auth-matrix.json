@@ -41,7 +41,7 @@
     "delegated": "A check or authorized-object listing for another subject requires the app's check_access on the request's tenant, or on the platform."
   },
   "entityMutationAuthorization": {
-    "operations": ["updateEntity","deleteEntity"],
+    "operations": ["updateEntity","enableEntity","disableEntity","deleteEntity"],
     "administrativeSelfTargetBypass": false,
     "selfProfileUpdate": {
       "operation": "updateEntity",

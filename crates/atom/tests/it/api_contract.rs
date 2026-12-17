@@ -46,10 +46,10 @@ fn contract_openapi_inventory_matches_explicitly_mounted_application_methods() {
     );
 }
 
-/// Every GraphQL operation on tenants, their members and invitations is a REST
-/// route too, documented under the same name.
+/// Every GraphQL operation on tenants, their members, invitations and entities
+/// is a REST route too, documented under the same name.
 #[test]
-fn contract_every_tenant_operation_has_a_rest_route() {
+fn contract_every_shared_operation_has_a_rest_route() {
     let document = openapi_document();
     let documented: BTreeSet<_> = openapi_operations()
         .into_iter()
@@ -73,9 +73,17 @@ fn contract_every_tenant_operation_has_a_rest_route() {
                 is_name.then(|| name.to_string())
             })
         })
-        .filter(|name| name.to_lowercase().contains("tenant") && !name.contains("Authority"))
+        .filter(|name| {
+            let about = name.to_lowercase();
+            let shared = ["tenant", "entit", "owne"]
+                .iter()
+                .any(|x| about.contains(x));
+            // Those of other parts, which are not shared yet.
+            let other = ["authority", "audit", "certificate", "password"];
+            shared && !other.iter().any(|x| about.contains(x))
+        })
         .collect();
-    assert!(operations.len() >= 23, "{operations:?}");
+    assert!(operations.len() >= 35, "{operations:?}");
     for name in operations {
         assert!(documented.contains(&name), "{name} has no REST route");
         assert!(
@@ -241,6 +249,7 @@ fn contract_primary_http_middleware_statuses_are_documented() {
                 || path == "/mcp"
                 || path.starts_with("/tenants")
                 || path.starts_with("/invitations")
+                || path.starts_with("/entities")
                 || path == "/.well-known/jwks.json"
                 || path.starts_with("/auth/")
                 || path.starts_with("/certs/")

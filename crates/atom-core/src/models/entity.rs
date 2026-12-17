@@ -63,6 +63,7 @@ pub struct Entity {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateEntity {
     pub id: Option<Uuid>,
     pub kind: Option<EntityKind>,
@@ -75,6 +76,7 @@ pub struct CreateEntity {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateEntity {
     pub name: Option<String>,
     pub kind: Option<EntityKind>,
@@ -95,6 +97,7 @@ pub struct UpdateEntity {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListEntities {
     pub id: Option<String>,
     pub q: Option<String>,
@@ -134,14 +137,14 @@ pub struct Ownership {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct CreateOwnership {
     pub owned_id: Uuid,
-    #[serde(default = "default_relation")]
     pub relation: String,
 }
 
-fn default_relation() -> String {
+/// What an owner is to what it owns, unless the caller says.
+pub fn default_relation() -> String {
     "owner".to_string()
 }
 

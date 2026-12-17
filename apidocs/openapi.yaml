@@ -7,7 +7,7 @@ info:
     Frozen v1 HTTP transport contract for Atom.
 
     Administrative and domain operations are exposed through `POST /graphql`.
-    Those on tenants, members and invitations are REST routes as well, whose
+    Those on tenants, members, invitations and entities are REST routes as well, whose
     `operationId` is the GraphQL name. The other HTTP routes are for apps,
     authentication, health, JWKS, public PKI artifacts, files, and configured
     custom endpoint execution. The
@@ -43,6 +43,8 @@ tags:
     description: Identity bootstrap, login, OAuth, sessions, and signing keys
   - name: Tenants
     description: Tenants, their members and invitations; GraphQL's operations, by the same names
+  - name: Entities
+    description: People, devices, services and agents; GraphQL's operations, by the same names
   - name: GraphQL
     description: Domain and administrative GraphQL operations
   - name: MCP
@@ -1500,6 +1502,476 @@ paths:
           $ref: "#/components/responses/RequestTimeout"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /entities:
+    get:
+      tags: [Entities]
+      operationId: entities
+      summary: The entities the caller may read
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: query
+          description: Part of the id
+          schema: { type: string }
+        - name: q
+          in: query
+          description: Part of the name or alias
+          schema: { type: string }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [human, device, service, workload, application, agent] }
+        - name: external_id
+          in: query
+          description: The whole external id
+          schema: { type: string }
+        - name: tenant_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive, suspended] }
+        - name: deleted
+          in: query
+          description: Deleted entities are for platform administrators
+          schema: { type: string, enum: [live, deleted, all], default: live }
+        - name: order
+          in: query
+          schema: { type: string, enum: [created_at, updated_at, name, kind, status], default: created_at }
+        - name: dir
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0, minimum: 0 }
+      responses:
+        "200":
+          description: A page of entities
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Entities]
+      operationId: createEntity
+      summary: Create an entity
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEntity"
+      responses:
+        "201":
+          description: The new entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /entities/{id}:
+    get:
+      tags: [Entities]
+      operationId: entity
+      summary: One entity
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    patch:
+      tags: [Entities]
+      operationId: updateEntity
+      summary: Change what is given; a null alias or external id clears it
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateEntity"
+      responses:
+        "200":
+          description: The entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Entities]
+      operationId: deleteEntity
+      summary: Delete an entity and revoke its credentials; it can be restored until it is purged
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Deleted
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /entities/{id}/enable:
+    post:
+      tags: [Entities]
+      operationId: enableEntity
+      summary: Make an entity active
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /entities/{id}/disable:
+    post:
+      tags: [Entities]
+      operationId: disableEntity
+      summary: Make an entity inactive, so that it can no longer sign in
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /entities/{id}/restore:
+    post:
+      tags: [Entities]
+      operationId: restoreEntity
+      summary: Bring back a deleted entity; its credentials stay revoked
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /entities/{id}/purge:
+    post:
+      tags: [Entities]
+      operationId: purgeEntity
+      summary: Erase a deleted entity for good
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Erased
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /entities/{id}/owned:
+    get:
+      tags: [Entities]
+      operationId: ownedEntities
+      summary: The entities this one answers for
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: All of them
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /entities/{id}/owned/{owned_id}:
+    put:
+      tags: [Entities]
+      operationId: addOwnership
+      summary: Make this entity answer for another
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: owned_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewOwnership"
+      responses:
+        "200":
+          description: The ownership
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ownership"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Entities]
+      operationId: removeOwnership
+      summary: Make this entity no longer answer for another
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: owned_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Removed, or never there
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -3437,6 +3909,47 @@ components:
       required: [tenant_id]
       properties:
         tenant_id: { type: string, format: uuid }
+
+    CreateEntity:
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [human, device, service, workload, application, agent] }
+        name: { type: string }
+        alias: { type: string, nullable: true }
+        external_id: { type: string, nullable: true }
+        tenant_id: { type: string, format: uuid, nullable: true }
+        attributes: { type: object, description: 'Only `email`, for a human; other fields belong to the app' }
+
+    UpdateEntity:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [human, device, service, workload, application, agent] }
+        alias: { type: string, nullable: true }
+        external_id: { type: string, nullable: true }
+        tenant_id: { type: string, format: uuid }
+        status: { type: string, enum: [active, inactive, suspended] }
+        attributes: { type: object, description: 'Only `email`, for a human; other fields belong to the app' }
+
+    NewOwnership:
+      type: object
+      additionalProperties: false
+      properties:
+        relation: { type: string, default: owner }
+
+    Ownership:
+      type: object
+      additionalProperties: false
+      required: [owner_id, owned_id, relation, created_at]
+      properties:
+        owner_id: { type: string, format: uuid }
+        owned_id: { type: string, format: uuid }
+        relation: { type: string }
+        created_at: { type: string, format: date-time }
 
     LiveStatus:
       type: object

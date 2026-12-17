@@ -61,6 +61,8 @@
     {"name":"entity.restore","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"entity.suspend","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"entity.update","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"entity_ownership.add","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"entity_ownership.remove","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"file.create","targetKinds":["file"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"file.delete","targetKinds":["file"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"file.update","targetKinds":["file"],"outcomeProfile":"operation","publicationProfile":"mutation"},

@@ -381,14 +381,15 @@ pub(super) async fn list_owned(pool: &Database, owner_id: Uuid) -> Result<Vec<En
     }
 }
 
+/// The relation of the ownership removed, if there was one.
 pub(super) async fn delete_ownership(
-    pool: &Database,
+    tx: &mut DbTransaction<'_>,
     owner_id: Uuid,
     owned_id: Uuid,
-) -> Result<(), AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::delete_ownership(pool, owner_id, owned_id).await,
-        Database::Sqlite(db) => sqlite::delete_ownership(&db.pool, owner_id, owned_id).await,
+) -> Result<Option<String>, AppError> {
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::delete_ownership(conn, owner_id, owned_id).await,
+        DbTransaction::Sqlite(conn) => sqlite::delete_ownership(conn, owner_id, owned_id).await,
     }
 }
 

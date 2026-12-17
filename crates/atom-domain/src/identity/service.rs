@@ -35,6 +35,7 @@ use crate::{
         },
         token::{CreateSharedKey, SharedKeyResponse},
     },
+    state::AppState,
 };
 
 // Access-token lifecycle moved to `identity::access_tokens`; re-exported so
@@ -3223,14 +3224,15 @@ fn make_shared_key(cred_id: Uuid) -> String {
 /// administrative fields, must satisfy the normal ceiling-aware source gate.
 /// Moving the entity additionally requires authority in the destination tenant.
 pub async fn update_entity_authorized(
-    pool: &Database,
-    cache: Option<&crate::cache::CacheClient>,
-    events_enabled: bool,
+    state: &AppState,
     auth: &AuthContext,
     id: Uuid,
     req: UpdateEntity,
+    event: &str,
     audit_details: Value,
 ) -> Result<Entity, AppError> {
+    let (pool, cache) = (state.pool(), state.cache.as_deref());
+    let events_enabled = state.config.events.enabled();
     let req = match super::self_profile::try_update(
         pool,
         cache,
@@ -3279,7 +3281,7 @@ pub async fn update_entity_authorized(
             id,
             existing.tenant_id,
             req,
-            audit_details,
+            (event, audit_details),
         )
     };
     let Some(cache) = cache else {
@@ -3326,12 +3328,12 @@ pub async fn delete_entity(
 /// carries no implicit authority: the caller must hold the normal object or
 /// tenant manage grant.
 pub async fn delete_entity_authorized(
-    pool: &Database,
-    cache: Option<&crate::cache::CacheClient>,
-    events_enabled: bool,
+    state: &AppState,
     auth: &AuthContext,
     id: Uuid,
 ) -> Result<(), AppError> {
+    let (pool, cache) = (state.pool(), state.cache.as_deref());
+    let events_enabled = state.config.events.enabled();
     let existing = super::repo::get_entity(pool, id).await?;
     require_any_capability(
         pool,

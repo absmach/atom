@@ -225,6 +225,25 @@ pub fn create_router(state: AppState) -> Router {
             post(rest::invitations::reject),
         )
         .route("/invitations", get(rest::invitations::mine))
+        .route(
+            "/entities",
+            get(rest::entities::list).post(rest::entities::create),
+        )
+        .route(
+            "/entities/:id",
+            get(rest::entities::get)
+                .patch(rest::entities::update)
+                .delete(rest::entities::delete),
+        )
+        .route("/entities/:id/enable", post(rest::entities::enable))
+        .route("/entities/:id/disable", post(rest::entities::disable))
+        .route("/entities/:id/restore", post(rest::entities::restore))
+        .route("/entities/:id/purge", post(rest::entities::purge))
+        .route("/entities/:id/owned", get(rest::entities::owned))
+        .route(
+            "/entities/:id/owned/:owned_id",
+            put(rest::entities::add_ownership).delete(rest::entities::remove_ownership),
+        )
         .route("/invitations/accept", post(rest::invitations::accept_token))
         .layer(DefaultBodyLimit::max(graphql_body_limit));
     let app = app.merge(rest);
@@ -294,7 +313,6 @@ mod tests {
         let app = create_router(test_state());
 
         for (method, uri) in [
-            ("GET", "/entities"),
             ("GET", "/groups"),
             ("GET", "/resources"),
             ("GET", "/roles"),
