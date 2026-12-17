@@ -127,57 +127,11 @@ impl App {
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
         self.manages(db, caller, tenant, r).await?;
-        let filter =
-            "g.tenant_id = $1 AND g.resource_type = $2 AND g.resource_id = $3 ORDER BY g.id";
         Ok(match db {
-            Database::Postgres(pool) => {
-                sqlx::query_scalar::<_, serde_json::Value>(&format!(
-                    "SELECT to_jsonb(g) FROM {grants} g WHERE {filter}"
-                ))
-                .bind(tenant)
-                .bind(&r.model)
-                .bind(r.id)
-                .fetch_all(pool)
-                .await?
-            }
+            Database::Postgres(pool) => postgres::on_record(pool, &grants, tenant, r).await?,
             Database::Sqlite(lite) => {
-                // Each column as PostgreSQL's to_jsonb gives it: ids as text.
-                let model = &self.schema().models[GRANT];
-                use proton_core::schema::{FieldType, Scalar};
-                let pairs: Vec<String> = std::iter::once("'id', atom_text(g.id)".to_string())
-                    .chain(
-                        model
-                            .fields
-                            .values()
-                            .filter(|f| !matches!(f.ty, FieldType::Many { .. }))
-                            .map(|f| {
-                                let c = proton_core::sql::ident(&f.column);
-                                match f.ty {
-                                    FieldType::Ref { .. }
-                                    | FieldType::PrincipalRef
-                                    | FieldType::Scalar {
-                                        scalar: Scalar::Uuid,
-                                    } => format!("'{}', atom_text(g.{c})", f.column),
-                                    _ => format!("'{}', g.{c}", f.column),
-                                }
-                            }),
-                    )
-                    .collect();
-                let rows: Vec<String> = sqlx::query_scalar(&placeholders(
-                    db,
-                    &format!(
-                        "SELECT json_object({}) FROM {grants} g WHERE {filter}",
-                        pairs.join(", ")
-                    ),
-                ))
-                .bind(tenant)
-                .bind(&r.model)
-                .bind(r.id)
-                .fetch_all(&lite.pool)
-                .await?;
-                rows.iter()
-                    .filter_map(|s| serde_json::from_str(s).ok())
-                    .collect()
+                let grant = &self.schema().models[GRANT];
+                sqlite::on_record(&lite.pool, grant, tenant, r).await?
             }
         })
     }
@@ -207,25 +161,9 @@ impl App {
             .find(|m| m.membership)
             .map(|m| proton_core::sql::ident(&m.table))
             .ok_or_else(|| GrantError::Invalid("the app has no memberships".into()))?;
-        let roles_sql = format!(
-            "SELECT DISTINCT roles FROM {memberships} WHERE tenant_id = $1 AND status = 'active'"
-        );
-        let sets: Vec<Vec<String>> = match db {
-            Database::Postgres(pool) => {
-                sqlx::query_scalar(&roles_sql)
-                    .bind(tenant)
-                    .fetch_all(pool)
-                    .await?
-            }
-            Database::Sqlite(lite) => {
-                let sets: Vec<String> = sqlx::query_scalar(&placeholders(db, &roles_sql))
-                    .bind(tenant)
-                    .fetch_all(&lite.pool)
-                    .await?;
-                sets.iter()
-                    .map(|s| serde_json::from_str(s).unwrap_or_default())
-                    .collect()
-            }
+        let sets = match db {
+            Database::Postgres(pool) => postgres::role_sets(pool, &memberships, tenant).await?,
+            Database::Sqlite(lite) => sqlite::role_sets(&lite.pool, &memberships, tenant).await?,
         };
         let sets: Vec<std::collections::BTreeSet<String>> = sets
             .into_iter()
@@ -254,29 +192,9 @@ impl App {
             .iter()
             .filter_map(|r| r.get("id")?.as_str()?.parse().ok())
             .collect();
-        let names: std::collections::HashMap<Uuid, String> = match db {
-            Database::Postgres(pool) => {
-                sqlx::query_as("SELECT id, name FROM principal_info WHERE id = ANY($1)")
-                    .bind(&ids)
-                    .fetch_all(pool)
-                    .await?
-                    .into_iter()
-                    .collect()
-            }
-            Database::Sqlite(lite) => {
-                let mut names = std::collections::HashMap::new();
-                for id in &ids {
-                    let name: Option<String> =
-                        sqlx::query_scalar("SELECT name FROM principal_info WHERE id = ?1")
-                            .bind(id)
-                            .fetch_optional(&lite.pool)
-                            .await?;
-                    if let Some(n) = name {
-                        names.insert(*id, n);
-                    }
-                }
-                names
-            }
+        let names = match db {
+            Database::Postgres(pool) => postgres::names(pool, &ids).await?,
+            Database::Sqlite(lite) => sqlite::names(&lite.pool, &ids).await?,
         };
         Ok(rows
             .into_iter()
@@ -399,13 +317,5 @@ impl App {
         let model = self.schema().tenant.clone().ok_or(GrantError::NoGrants)?;
         self.manages(db, caller, tenant, &RecordRef { model, id: tenant })
             .await
-    }
-}
-
-/// Hand-written SQL for `db`: PostgreSQL's `$1` placeholders, SQLite's `?1`.
-fn placeholders(db: &Database, sql: &str) -> String {
-    match db {
-        Database::Postgres(_) => sql.to_string(),
-        Database::Sqlite(_) => sql.replace('$', "?"),
     }
 }

@@ -2,7 +2,11 @@
 //! deployment names, found by its id or by one of its fields, whose
 //! `publish` and `subscribe` the app's rules decide.
 
-use proton_core::schema::Scope;
+mod postgres;
+mod sqlite;
+
+use atom_core::db::Database;
+use proton_core::schema::{Model, Scope};
 use proton_core::sql::ident;
 use uuid::Uuid;
 
@@ -40,7 +44,7 @@ impl App {
     /// record or more than one matches.
     pub async fn locate(
         &self,
-        db: &atom_core::db::Database,
+        db: &Database,
         model: &str,
         field: Option<&str>,
         value: &str,
@@ -48,53 +52,33 @@ impl App {
     ) -> Result<Option<(Uuid, Option<Uuid>)>, ListError> {
         self.check_topic_model(model, field)?;
         let m = &self.schema().models[model];
-        let column = match field {
-            None => "id".to_string(),
-            Some(f) => ident(&m.fields[f].column),
-        };
-        let lite = db.kind() == atom_core::db::DatabaseKind::Sqlite;
-        let tenant_of = match &m.scope {
-            Scope::Global if lite => "NULL".to_string(),
-            Scope::Global => "NULL::uuid".to_string(),
-            Scope::TenantRoot => "t.id".to_string(),
-            Scope::Tenant { field } => format!("t.{}", ident(&m.fields[field].column)),
-        };
-        let live = match &m.soft_delete {
-            Some(c) => format!(" AND t.{} IS NULL", ident(c)),
-            None => String::new(),
-        };
-        let rows: Vec<(Uuid, Option<Uuid>)> = match db {
-            atom_core::db::Database::Postgres(pool) => {
-                let sql = format!(
-                    "SELECT t.id, {tenant_of} FROM {} t WHERE t.{column}::text = $1 AND ($2::uuid IS NULL OR {tenant_of} = $2){live} LIMIT 2",
-                    ident(&m.table)
-                );
-                sqlx::query_as(&sql)
-                    .bind(value)
-                    .bind(tenant)
-                    .fetch_all(pool)
-                    .await?
-            }
-            atom_core::db::Database::Sqlite(l) => {
-                // Ids are blobs: compare them as text, as PostgreSQL does.
-                let sql = format!(
-                    "SELECT t.id, {tenant_of} FROM {} t WHERE {} = ?1 AND (?2 IS NULL OR {tenant_of} = ?2){live} LIMIT 2",
-                    ident(&m.table),
-                    match field {
-                        None => "atom_text(t.id)".to_string(),
-                        Some(_) => format!("t.{column}"),
-                    }
-                );
-                sqlx::query_as(&sql)
-                    .bind(value)
-                    .bind(tenant)
-                    .fetch_all(&l.pool)
-                    .await?
-            }
+        let column = field.map(|f| ident(&m.fields[f].column));
+        let column = column.as_deref();
+        let rows = match db {
+            Database::Postgres(pool) => postgres::locate(pool, m, column, value, tenant).await?,
+            Database::Sqlite(lite) => sqlite::locate(&lite.pool, m, column, value, tenant).await?,
         };
         Ok(match rows.as_slice() {
             [one] => Some(*one),
             _ => None,
         })
+    }
+}
+
+/// The column of `t`, a record of `m`, its tenant is in; none for a global
+/// model.
+fn tenant_column(m: &Model) -> Option<String> {
+    match &m.scope {
+        Scope::Global => None,
+        Scope::TenantRoot => Some("t.id".into()),
+        Scope::Tenant { field } => Some(format!("t.{}", ident(&m.fields[field].column))),
+    }
+}
+
+/// The condition that `t`, a record of `m`, is not deleted, to add to others.
+fn and_live(m: &Model) -> String {
+    match &m.soft_delete {
+        Some(c) => format!(" AND t.{} IS NULL", ident(c)),
+        None => String::new(),
     }
 }

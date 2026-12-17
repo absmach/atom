@@ -151,6 +151,17 @@ pub(crate) async fn entities(
     sqlx::raw_sql(&sql).execute(pool).await.map(|_| ())
 }
 
+/// Add the platform's one record to `table`, unless it is there.
+pub(crate) async fn platform(pool: &SqlitePool, table: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "INSERT INTO {table} (id) SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"
+    ))
+    .bind(crate::PLATFORM)
+    .execute(pool)
+    .await
+    .map(|_| ())
+}
+
 /// The caller's kind; in `tenant` whether they are an active member and the
 /// roles they hold there; which of `platform` they hold; and whether the
 /// caller and `tenant` are active. As on PostgreSQL (`postgres::caller`), one

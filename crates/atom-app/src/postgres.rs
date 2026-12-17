@@ -243,6 +243,17 @@ pub(crate) async fn entities(pool: &PgPool, kinds: &[KindTable<'_>]) -> Result<(
     sqlx::raw_sql(&sql).execute(pool).await.map(|_| ())
 }
 
+/// Add the platform's one record to `table`, unless it is there.
+pub(crate) async fn platform(pool: &PgPool, table: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "INSERT INTO {table} (id) SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"
+    ))
+    .bind(crate::PLATFORM)
+    .execute(pool)
+    .await
+    .map(|_| ())
+}
+
 /// The caller's kind; in `tenant` whether they are an active member and the
 /// roles they hold there; which of `platform`, the platform roles the app's
 /// rules name, they hold; and whether the caller (with its own tenant) and

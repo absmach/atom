@@ -1,9 +1,55 @@
 //! Grants and custom roles on PostgreSQL.
 
+use std::collections::HashMap;
+
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::GrantRow;
+use super::{GrantRow, RecordRef};
+
+/// The grants of `tenant` on the record `r`, as JSON objects.
+pub(super) async fn on_record(
+    pool: &PgPool,
+    grants: &str,
+    tenant: Uuid,
+    r: &RecordRef,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT to_jsonb(g) FROM {grants} g
+         WHERE g.tenant_id = $1 AND g.resource_type = $2 AND g.resource_id = $3 ORDER BY g.id"
+    ))
+    .bind(tenant)
+    .bind(&r.model)
+    .bind(r.id)
+    .fetch_all(pool)
+    .await
+}
+
+/// The sets of roles the active members of `tenant` hold.
+pub(super) async fn role_sets(
+    pool: &PgPool,
+    memberships: &str,
+    tenant: Uuid,
+) -> Result<Vec<Vec<String>>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT DISTINCT roles FROM {memberships} WHERE tenant_id = $1 AND status = 'active'"
+    ))
+    .bind(tenant)
+    .fetch_all(pool)
+    .await
+}
+
+/// The names of the callers `ids`.
+pub(super) async fn names(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, sqlx::Error> {
+    let rows = sqlx::query_as("SELECT id, name FROM principal_info WHERE id = ANY($1)")
+        .bind(ids)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().collect())
+}
 
 /// Make the grant `g`; its id. An app without groups of callers has no columns
 /// for one.

@@ -351,21 +351,10 @@ impl App {
         }
         // The platform's one record, where the app declares it.
         if let Some(m) = self.schema.models.get(PLATFORM_MODEL) {
-            let sql = format!(
-                "INSERT INTO {} (id) SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM {} WHERE id = $1)",
-                sql::ident(&m.table),
-                sql::ident(&m.table)
-            );
+            let table = sql::ident(&m.table);
             match db {
-                Database::Postgres(pool) => {
-                    sqlx::query(&sql).bind(PLATFORM).execute(pool).await?;
-                }
-                Database::Sqlite(lite) => {
-                    sqlx::query(&sql.replace('$', "?"))
-                        .bind(PLATFORM)
-                        .execute(&lite.pool)
-                        .await?;
-                }
+                Database::Postgres(pool) => postgres::platform(pool, &table).await?,
+                Database::Sqlite(lite) => sqlite::platform(&lite.pool, &table).await?,
             }
         }
         Ok(applied)
