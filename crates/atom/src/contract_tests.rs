@@ -1407,10 +1407,6 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
 
     for (source, names) in [
         (
-            include_str!("../../atom-api/src/graphql/tenants.rs"),
-            &["restore_tenant", "purge_tenant"][..],
-        ),
-        (
             include_str!("../../atom-api/src/graphql/entities.rs"),
             &["restore_entity", "purge_entity"][..],
         ),
@@ -1429,6 +1425,21 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
             assert!(resolver.contains("require_auth(ctx)?"));
             assert!(resolver.contains("Check::platform(&auth, \"manage_platform\")"));
         }
+    }
+
+    // Tenants: the resolver signs the caller in, the service checks the rule.
+    let resolvers = include_str!("../../atom-api/src/graphql/tenants.rs");
+    let service = include_str!("../../atom-domain/src/tenants/service.rs");
+    for (resolver, operation) in [
+        ("delete_tenant", "set_status"),
+        ("restore_tenant", "restore"),
+        ("purge_tenant", "purge"),
+    ] {
+        let resolver = function_section(resolvers, resolver);
+        assert!(resolver.contains("require_auth(ctx)?"));
+        assert!(resolver.contains(&format!("service::{operation}(")));
+        assert!(top_level_async_function_section(service, operation)
+            .contains("Check::platform(auth, \"manage_platform\")"));
     }
 
     let operations = include_str!("../../atom-api/src/graphql/operations.rs");
