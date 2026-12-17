@@ -641,12 +641,12 @@ async fn error_event_count(pool: &Database, event: &str, target_id: Uuid) -> i64
            WHERE event = $1
              AND (payload->>'target_id')::uuid = $2
              AND payload->>'outcome' = 'error'
-             AND payload->'details'->>'transport' = 'graphql'"#,
+             AND payload->'details'->>'transport' = 'api'"#,
         r#"SELECT COUNT(*) FROM event_outbox
            WHERE event = $1
              AND atom_uuid((payload->>'target_id')) = $2
              AND payload->>'outcome' = 'error'
-             AND payload->'details'->>'transport' = 'graphql'"#,
+             AND payload->'details'->>'transport' = 'api'"#,
     )
     .bind(event)
     .bind(target_id)

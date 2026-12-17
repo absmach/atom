@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    auth::{AuthContext, Scope},
+    auth::AuthContext,
     error::AppError,
     identity::{repo, service},
     models::enums::{AuditOutcome, CredentialKind},
@@ -265,28 +265,6 @@ pub(crate) fn require_auth(ctx: &Context<'_>) -> Result<AuthContext> {
         .map_err(|_| gql_error(AppError::unauthorized("missing authentication")))
 }
 
-pub(crate) fn scope_for_tenant(tenant_id: Option<Uuid>) -> Scope {
-    match tenant_id {
-        Some(tenant_id) => Scope::Tenant(tenant_id),
-        None => Scope::Platform,
-    }
-}
-
-pub(crate) async fn require_any_capability(
-    pool: &crate::db::Database,
-    auth: &AuthContext,
-    checks: &[(&str, Scope)],
-) -> Result<()> {
-    // Delegate to the single core gate. A previous sequential-OR copy here
-    // evaluated each scope independently and returned on the first allow, so an
-    // exact-object deny was bypassed by a later tenant-wide allow. The core gate
-    // evaluates all scopes of an action together (cross-scope deny-override) and
-    // enforces tenant boundaries and fail-closed conditions.
-    crate::auth::require_any_capability(pool, auth, checks)
-        .await
-        .map_err(gql_error)
-}
-
 // Thin GraphQL adapters over the single core gate (map AppError → GraphQL error).
 // Keeping the logic in crate::auth avoids a divergent second copy.
 
@@ -306,23 +284,6 @@ pub(crate) async fn require_explain_access(
     auth: &AuthContext,
 ) -> Result<()> {
     crate::auth::require_explain_access(pool, auth)
-        .await
-        .map_err(gql_error)
-}
-
-/// GraphQL-facing wrapper over [`AuthContext::reject_scoped_credential_management`]:
-/// a scoped access token can never mint or rewrite credentials (self-escalation).
-pub(crate) fn deny_scoped_token(auth: &AuthContext) -> Result<()> {
-    auth.reject_scoped_credential_management()
-        .map_err(gql_error)
-}
-
-pub(crate) async fn require_credential_management(
-    state: &AppState,
-    auth: &AuthContext,
-    target_entity_id: Uuid,
-) -> Result<Option<Uuid>> {
-    crate::identity::credentials::require_management(state, auth, target_entity_id)
         .await
         .map_err(gql_error)
 }

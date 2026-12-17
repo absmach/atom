@@ -196,12 +196,19 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
     }
     // MCP tools and REST do GraphQL's operations, so they draw from the same
     // bucket.
-    let rest = ["/tenants", "/invitations", "/entities", "/access-tokens"]
-        .iter()
-        .any(|root| {
-            path.strip_prefix(root)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        });
+    let rest = [
+        "/tenants",
+        "/invitations",
+        "/entities",
+        "/access-tokens",
+        "/certificates",
+        "/authorities",
+    ]
+    .iter()
+    .any(|root| {
+        path.strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    });
     if rest || path == "/graphql" || path == "/mcp" {
         return Some(RateLimitCategory::Graphql);
     }

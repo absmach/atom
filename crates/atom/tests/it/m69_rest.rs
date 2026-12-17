@@ -613,3 +613,213 @@ async fn a_password_is_changed_with_the_current_one() {
     let throttled = ask(&w, &ada_t, 429, Method::POST, change, Some(right)).await;
     assert_eq!(throttled["code"], "RATE_LIMITED");
 }
+
+#[tokio::test]
+#[ignore]
+async fn certificates_and_authorities_are_managed_over_rest() {
+    use crate::common::pki;
+    let db = pool().await;
+    let w = World::start_with(db.clone(), |config| {
+        config.pki_generated_key_issuance_enabled = true;
+    })
+    .await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (_, bob_t) = w.person("bob").await;
+    make_platform_admin(&db, ada).await;
+    let tenant = pki::create_tenant(&db, "rest-pki").await;
+    let device = pki::create_entity(&db, tenant, "rest-pki-device").await;
+    let root = pki::test_root("REST Root");
+    let issuer = pki::provision_tenant_issuer(&db, &w.state.config, &root, tenant).await;
+
+    // Authorities show what GraphQL shows, never their keys.
+    let path = format!("/authorities?tenant_id={tenant}");
+    let list = ask(&w, &ada_t, 200, Method::GET, &path, None).await;
+    let listed = list.as_array().expect("authorities");
+    assert!(listed.iter().any(|a| a["id"] == json!(issuer.id)), "{list}");
+    let one = format!("/authorities/{}", issuer.id);
+    let authority = ask(&w, &ada_t, 200, Method::GET, &one, None).await;
+    assert_eq!(
+        (&authority["kind"], &authority["status"]),
+        (&json!("tenant_intermediate"), &json!("active"))
+    );
+    for secret in ["encrypted_private_key", "wrapped_dek", "key_reference"] {
+        assert!(authority.get(secret).is_none(), "{secret} shown");
+    }
+    ask(&w, &bob_t, 403, Method::GET, &one, None).await;
+
+    // A certificate with a one-time key: the key is shown once.
+    let generated = format!("/entities/{device}/certificates/generated");
+    let body = Some(json!({ "ttl_secs": 3600 }));
+    let issued = ask(&w, &ada_t, 201, Method::POST, &generated, body).await;
+    assert!(issued["private_key_pem"]
+        .as_str()
+        .is_some_and(|k| k.contains("PRIVATE KEY")));
+    let first = issued["certificate"]["credential_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let cert = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::GET,
+        &format!("/certificates/{first}"),
+        None,
+    )
+    .await;
+    assert_eq!(cert["status"], "active");
+    assert!(cert["renewal_due_at"].is_string(), "{cert}");
+    assert!(cert.get("private_key_pem").is_none());
+    let listed = format!("/certificates?entity_id={device}");
+    let list = ask(&w, &ada_t, 200, Method::GET, &listed, None).await;
+    assert_eq!(list["total"], 1);
+    ask(
+        &w,
+        &bob_t,
+        403,
+        Method::GET,
+        &format!("/certificates/{first}"),
+        None,
+    )
+    .await;
+    ask(
+        &w,
+        &ada_t,
+        400,
+        Method::GET,
+        "/certificates?expires_from=soon",
+        None,
+    )
+    .await;
+
+    // From a CSR: the same idempotency key answers the same certificate.
+    let key = rcgen::KeyPair::generate().unwrap();
+    let csr = rcgen::CertificateParams::default()
+        .serialize_request(&key)
+        .unwrap()
+        .pem()
+        .unwrap();
+    let from_csr = format!("/entities/{device}/certificates");
+    let body = json!({ "csr_pem": csr, "idempotency_key": "rest-1" });
+    let made = ask(&w, &ada_t, 201, Method::POST, &from_csr, Some(body.clone())).await;
+    let again = ask(&w, &ada_t, 200, Method::POST, &from_csr, Some(body)).await;
+    assert_eq!(
+        made["certificate"]["credential_id"],
+        again["certificate"]["credential_id"]
+    );
+    assert_eq!(again["idempotent_replay"], true);
+    assert!(made["private_key_pem"].is_null());
+
+    // Renewal with a new key, revoking the old certificate.
+    let renew = format!("/certificates/{first}/renew/generated");
+    let body = Some(json!({ "idempotency_key": "rest-renew", "revoke_old": true }));
+    let renewed = ask(&w, &ada_t, 201, Method::POST, &renew, body).await;
+    let second = renewed["certificate"]["credential_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(second, first);
+    let old = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::GET,
+        &format!("/certificates/{first}"),
+        None,
+    )
+    .await;
+    assert_eq!(old["status"], "revoked");
+
+    // A scoped token never renews or revokes, even the admin's own.
+    let scopes = json!([{ "model": "Device", "action": "update" }]);
+    let body = Some(json!({ "name": "pki", "scopes": scopes }));
+    let made = ask(&w, &ada_t, 201, Method::POST, "/access-tokens", body).await;
+    let scoped = made["token"].as_str().expect("token").to_string();
+    let by_id = Some(json!({ "credential_id": second }));
+    ask(
+        &w,
+        &scoped,
+        403,
+        Method::POST,
+        "/certificates/revoke",
+        by_id,
+    )
+    .await;
+    let again = format!("/certificates/{second}/renew/generated");
+    let body = Some(json!({ "idempotency_key": "scoped" }));
+    ask(&w, &scoped, 403, Method::POST, &again, body).await;
+    let body = Some(json!({ "tenant_id": tenant }));
+    ask(
+        &w,
+        &scoped,
+        403,
+        Method::POST,
+        "/certificates/bulk-revoke",
+        body,
+    )
+    .await;
+    ask(
+        &w,
+        &scoped,
+        403,
+        Method::POST,
+        &format!("{one}/retire"),
+        None,
+    )
+    .await;
+
+    // Revocation takes exactly one selector; Bob may not revoke.
+    let bad = ask(
+        &w,
+        &ada_t,
+        400,
+        Method::POST,
+        "/certificates/revoke",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(bad["code"], "BAD_REQUEST");
+    let by_id = Some(json!({ "credential_id": second }));
+    ask(
+        &w,
+        &bob_t,
+        403,
+        Method::POST,
+        "/certificates/revoke",
+        by_id.clone(),
+    )
+    .await;
+    let revoked = ask(&w, &ada_t, 200, Method::POST, "/certificates/revoke", by_id).await;
+    assert_eq!(revoked["certificate"]["status"], "revoked");
+    assert_eq!(revoked["idempotent_replay"], false);
+
+    // What the entity still holds goes at once.
+    let entity_revoke = format!("/entities/{device}/certificates/revoke");
+    let count = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::POST,
+        &entity_revoke,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(count, json!({ "count": 1 }));
+    let body = Some(json!({ "tenant_id": tenant }));
+    let batch = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::POST,
+        "/certificates/bulk-revoke",
+        body,
+    )
+    .await;
+    assert_eq!(batch["complete"], true);
+
+    // Retiring an authority.
+    let retire = format!("{one}/retire");
+    ask(&w, &bob_t, 403, Method::POST, &retire, None).await;
+    let retiring = ask(&w, &ada_t, 200, Method::POST, &retire, None).await;
+    assert_eq!(retiring["status"], "retiring");
+}

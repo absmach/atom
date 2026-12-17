@@ -651,6 +651,61 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
             None,
         ),
         "revokeCredential" => (Method::DELETE, format!("{entity}/credentials/{id}"), None),
+        "certificates" => (
+            Method::GET,
+            "/certificates?status=active&limit=5".into(),
+            None,
+        ),
+        "certificate" => (Method::GET, format!("/certificates/{id}"), None),
+        "issueGeneratedCertificateV2" => {
+            let body = json!({ "ttl_secs": 60 });
+            (Method::POST, entity + "/certificates/generated", Some(body))
+        }
+        "issueCertificateFromCsrV2" => {
+            let body = json!({ "csr_pem": "csr", "idempotency_key": "k" });
+            (Method::POST, entity + "/certificates", Some(body))
+        }
+        "renewCertificateFromCsrV2" => {
+            let body = json!({ "csr_pem": "csr", "idempotency_key": "k" });
+            (
+                Method::POST,
+                format!("/certificates/{id}/renew"),
+                Some(body),
+            )
+        }
+        "renewGeneratedCertificateV2" => {
+            let body = json!({ "idempotency_key": "k", "revoke_old": true });
+            (
+                Method::POST,
+                format!("/certificates/{id}/renew/generated"),
+                Some(body),
+            )
+        }
+        "revokeCertificateV2" => {
+            let body = json!({ "credential_id": id, "reason": "superseded" });
+            (Method::POST, "/certificates/revoke".into(), Some(body))
+        }
+        "revokeEntityCertificates" => (
+            Method::POST,
+            entity + "/certificates/revoke",
+            Some(json!({})),
+        ),
+        "bulkRevokeCertificates" => {
+            let body = json!({ "tenant_id": id, "limit": 10 });
+            (Method::POST, "/certificates/bulk-revoke".into(), Some(body))
+        }
+        "pkiAuthority" => (Method::GET, format!("/authorities/{id}"), None),
+        "pkiAuthorities" => (Method::GET, format!("/authorities?tenant_id={id}"), None),
+        "beginTenantAuthorityProvisioning" => (Method::POST, tenant + "/authority", None),
+        "provisionTenantAuthorityAutomatically" => {
+            (Method::POST, tenant + "/authority/automatic", None)
+        }
+        "beginAuthorityRetirement" => (Method::POST, format!("/authorities/{id}/retire"), None),
+        "completeAuthorityRetirement" => (
+            Method::POST,
+            format!("/authorities/{id}/retire/complete"),
+            None,
+        ),
         other => panic!("no REST request for {other}"),
     };
     (method, path, body)
@@ -891,12 +946,107 @@ async fn shared_operations_ask_their_callout_once() {
             both,
         ),
     ];
+    let on_id = |name: &str| serde_json::json!({ name: id });
+    let on_certificates = [
+        (
+            "certificates",
+            r#"{ certificates(status: "active", limit: 5) { total } }"#.to_string(),
+            serde_json::json!({ "status": "active", "limit": 5 }),
+        ),
+        (
+            "certificate",
+            format!(r#"{{ certificate(credentialId: "{id}") {{ serialNumber }} }}"#),
+            on_id("credentialId"),
+        ),
+        (
+            "issueGeneratedCertificateV2",
+            format!(
+                r#"mutation {{ issueGeneratedCertificateV2(input: {{ entityId: "{id}", ttlSecs: 60 }}) {{ idempotentReplay }} }}"#
+            ),
+            serde_json::json!({ "input": { "entityId": id, "ttlSecs": 60 } }),
+        ),
+        (
+            "issueCertificateFromCsrV2",
+            format!(
+                r#"mutation {{ issueCertificateFromCsrV2(input: {{ entityId: "{id}", csrPem: "csr", idempotencyKey: "k" }}) {{ idempotentReplay }} }}"#
+            ),
+            serde_json::json!({ "input": { "entityId": id, "csrPem": "csr", "idempotencyKey": "k" } }),
+        ),
+        (
+            "renewCertificateFromCsrV2",
+            format!(
+                r#"mutation {{ renewCertificateFromCsrV2(input: {{ credentialId: "{id}", csrPem: "csr", idempotencyKey: "k" }}) {{ idempotentReplay }} }}"#
+            ),
+            serde_json::json!({ "input": { "credentialId": id, "csrPem": "csr", "revokeOld": false, "idempotencyKey": "k" } }),
+        ),
+        (
+            "renewGeneratedCertificateV2",
+            format!(
+                r#"mutation {{ renewGeneratedCertificateV2(input: {{ credentialId: "{id}", revokeOld: true, idempotencyKey: "k" }}) {{ idempotentReplay }} }}"#
+            ),
+            serde_json::json!({ "input": { "credentialId": id, "revokeOld": true, "idempotencyKey": "k" } }),
+        ),
+        (
+            "revokeCertificateV2",
+            format!(
+                r#"mutation {{ revokeCertificateV2(input: {{ credentialId: "{id}", reason: "superseded" }}) {{ reason }} }}"#
+            ),
+            serde_json::json!({ "input": { "credentialId": id, "reason": "superseded" } }),
+        ),
+        (
+            "revokeEntityCertificates",
+            format!(r#"mutation {{ revokeEntityCertificates(entityId: "{id}") }}"#),
+            on_id("entityId"),
+        ),
+        (
+            "bulkRevokeCertificates",
+            format!(
+                r#"mutation {{ bulkRevokeCertificates(input: {{ tenantId: "{id}", limit: 10 }}) {{ complete }} }}"#
+            ),
+            serde_json::json!({ "input": { "tenantId": id, "limit": 10 } }),
+        ),
+        (
+            "pkiAuthority",
+            format!(r#"{{ pkiAuthority(id: "{id}") {{ id }} }}"#),
+            on_id("id"),
+        ),
+        (
+            "pkiAuthorities",
+            format!(r#"{{ pkiAuthorities(tenantId: "{id}") {{ id }} }}"#),
+            on_id("tenantId"),
+        ),
+        (
+            "beginTenantAuthorityProvisioning",
+            format!(
+                r#"mutation {{ beginTenantAuthorityProvisioning(tenantId: "{id}") {{ id }} }}"#
+            ),
+            on_id("tenantId"),
+        ),
+        (
+            "provisionTenantAuthorityAutomatically",
+            format!(
+                r#"mutation {{ provisionTenantAuthorityAutomatically(tenantId: "{id}") {{ succeeded }} }}"#
+            ),
+            on_id("tenantId"),
+        ),
+        (
+            "beginAuthorityRetirement",
+            format!(r#"mutation {{ beginAuthorityRetirement(authorityId: "{id}") {{ id }} }}"#),
+            on_id("authorityId"),
+        ),
+        (
+            "completeAuthorityRetirement",
+            format!(r#"mutation {{ completeAuthorityRetirement(authorityId: "{id}") {{ id }} }}"#),
+            on_id("authorityId"),
+        ),
+    ];
     let operations: Vec<_> = (operations.into_iter().chain(by_id))
         .chain(on_members)
         .chain(on_invitations)
         .chain(entity_by_id)
         .chain(on_entities)
         .chain(on_credentials)
+        .chain(on_certificates)
         .collect();
     let asked = operations
         .iter()

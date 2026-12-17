@@ -149,7 +149,7 @@ pub struct RevokeCertificateV2 {
     pub expected_tenant_id: Option<Uuid>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CertificateRevocationResult {
     pub certificate: CertificateRecord,
     pub issuer_fingerprint_sha256: Option<String>,
@@ -209,7 +209,7 @@ pub struct CertificateMetadata {
     pub revocation_reason: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CertificateRecord {
     pub credential_id: Uuid,
     pub issuer_id: Option<Uuid>,
@@ -260,15 +260,23 @@ impl OneTimePrivateKey {
     }
 }
 
+/// Serialized only into the answer that hands the key over.
+impl Serialize for OneTimePrivateKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.expose())
+    }
+}
+
 impl std::fmt::Debug for OneTimePrivateKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("OneTimePrivateKey([REDACTED])")
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct IssuedCertificate {
     pub certificate: CertificateRecord,
+    /// Shown once, in the answer to the request that generated it.
     pub private_key_pem: Option<OneTimePrivateKey>,
     pub chain_pem: Option<String>,
     pub idempotent_replay: bool,

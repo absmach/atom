@@ -272,6 +272,51 @@ pub fn create_router(state: AppState) -> Router {
             "/auth/password/change",
             post(rest::credentials::change_password),
         )
+        .route(
+            "/entities/:id/certificates",
+            post(rest::certificates::issue_from_csr),
+        )
+        .route(
+            "/entities/:id/certificates/generated",
+            post(rest::certificates::issue_generated),
+        )
+        .route(
+            "/entities/:id/certificates/revoke",
+            post(rest::certificates::revoke_entity),
+        )
+        .route("/certificates", get(rest::certificates::list))
+        .route("/certificates/revoke", post(rest::certificates::revoke))
+        .route(
+            "/certificates/bulk-revoke",
+            post(rest::certificates::bulk_revoke),
+        )
+        .route("/certificates/:id", get(rest::certificates::get))
+        .route(
+            "/certificates/:id/renew",
+            post(rest::certificates::renew_from_csr),
+        )
+        .route(
+            "/certificates/:id/renew/generated",
+            post(rest::certificates::renew_generated),
+        )
+        .route("/authorities", get(rest::certificates::authorities))
+        .route("/authorities/:id", get(rest::certificates::authority))
+        .route(
+            "/authorities/:id/retire",
+            post(rest::certificates::begin_retirement),
+        )
+        .route(
+            "/authorities/:id/retire/complete",
+            post(rest::certificates::complete_retirement),
+        )
+        .route(
+            "/tenants/:id/authority",
+            post(rest::certificates::begin_tenant_provisioning),
+        )
+        .route(
+            "/tenants/:id/authority/automatic",
+            post(rest::certificates::provision_tenant_automatically),
+        )
         .route("/entities/:id/owned", get(rest::entities::owned))
         .route(
             "/entities/:id/owned/:owned_id",

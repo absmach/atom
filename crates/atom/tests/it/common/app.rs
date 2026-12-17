@@ -27,11 +27,17 @@ impl World {
     /// Atom on `db`, with sign-up open. Events are on, so writes and grants go
     /// to the outbox; nothing delivers them.
     pub async fn start(db: Database) -> Self {
+        Self::start_with(db, |_| {}).await
+    }
+
+    /// As [`World::start`], with `configure` changing the configuration.
+    pub async fn start_with(db: Database, configure: impl FnOnce(&mut Config)) -> Self {
         let mut config = Config::for_tests();
         config.self_registration_enabled = true;
         config.dev_allow_unverified_email_login = true;
         config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
         config.events.amqp_url = Some("amqp://test.invalid".into());
+        configure(&mut config);
         let active = keys::rotate(&db, &config.signing_keys)
             .await
             .expect("signing key");

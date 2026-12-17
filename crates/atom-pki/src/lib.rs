@@ -9,7 +9,9 @@ use atom_platform::{audit, connection_limit, events, rate_limit, state};
 
 use crate::error::AppError;
 
+pub mod authorities;
 pub mod authority;
+pub mod certificates;
 pub mod enrollment;
 pub mod http;
 pub mod lifecycle;

@@ -47,6 +47,10 @@ tags:
     description: People, devices, services and agents; GraphQL's operations, by the same names
   - name: Credentials
     description: Passwords, shared keys and access tokens; GraphQL's operations, by the same names
+  - name: Certificates
+    description: Issuing, renewing and revoking certificates; GraphQL's operations, by the same names
+  - name: Authorities
+    description: The certificate authorities that issue them; GraphQL's operations, by the same names
   - name: GraphQL
     description: Domain and administrative GraphQL operations
   - name: MCP
@@ -2368,6 +2372,641 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /certificates:
+    get:
+      tags: [Certificates]
+      operationId: certificates
+      summary: The certificates the caller may read
+      description: >-
+        Of one entity; else of a tenant the caller reads, of every tenant for who reads the platform, or of the caller's tenant.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: entity_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: tenant_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: issuer_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: expires_from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: expires_before
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: A page of certificates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CertificateList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /certificates/revoke:
+    post:
+      tags: [Certificates]
+      operationId: revokeCertificateV2
+      summary: Revoke one certificate
+      description: >-
+        By exactly one of credential_id, fingerprint_sha256, or issuer_id with serial_number. A scoped token never may.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CertificateRevocationRequest"
+      responses:
+        "200":
+          description: Revoked, or already revoked (idempotent_replay)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CertificateRevocation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /certificates/bulk-revoke:
+    post:
+      tags: [Certificates]
+      operationId: bulkRevokeCertificates
+      summary: Revoke one batch of a fleet's certificates
+      description: >-
+        By exactly one of tenant_id, issuer_id and principal_group_id. Each item commits on its own; repeating the cursor after a crash is safe.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkRevocationRequest"
+      responses:
+        "200":
+          description: The batch, and the cursor to resume from
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkRevocationBatch"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /certificates/{id}:
+    get:
+      tags: [Certificates]
+      operationId: certificate
+      summary: One certificate
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The certificate
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Certificate"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /certificates/{id}/renew:
+    post:
+      tags: [Certificates]
+      operationId: renewCertificateFromCsrV2
+      summary: Renew a certificate from the subject's CSR
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CertificateRenewalFromCsr"
+      responses:
+        "201":
+          description: The new certificate
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedCertificate"
+        "200":
+          description: The same renewal again (idempotent_replay)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedCertificate"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /certificates/{id}/renew/generated:
+    post:
+      tags: [Certificates]
+      operationId: renewGeneratedCertificateV2
+      summary: Renew a certificate with a new one-time private key, shown once
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CertificateRenewal"
+      responses:
+        "201":
+          description: The new certificate
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedCertificate"
+        "200":
+          description: The same renewal again (idempotent_replay)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedCertificate"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /entities/{id}/certificates:
+    post:
+      tags: [Certificates]
+      operationId: issueCertificateFromCsrV2
+      summary: Issue a certificate from the subject's CSR
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CertificateFromCsr"
+      responses:
+        "201":
+          description: The certificate
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedCertificate"
+        "200":
+          description: The same request again (idempotent_replay)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedCertificate"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /entities/{id}/certificates/generated:
+    post:
+      tags: [Certificates]
+      operationId: issueGeneratedCertificateV2
+      summary: Issue a certificate with a one-time private key, shown once
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GeneratedCertificate"
+      responses:
+        "201":
+          description: The certificate and its key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedCertificate"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /entities/{id}/certificates/revoke:
+    post:
+      tags: [Certificates]
+      operationId: revokeEntityCertificates
+      summary: Revoke every active certificate of an entity
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EntityCertificateRevocation"
+      responses:
+        "200":
+          description: How many were revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokedCount"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /authorities:
+    get:
+      tags: [Authorities]
+      operationId: pkiAuthorities
+      summary: The platform's authorities, or a tenant's
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: tenant_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The authorities
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Authority"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /authorities/{id}:
+    get:
+      tags: [Authorities]
+      operationId: pkiAuthority
+      summary: One authority
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The authority
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Authority"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /authorities/{id}/retire:
+    post:
+      tags: [Authorities]
+      operationId: beginAuthorityRetirement
+      summary: Start retiring an authority
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The authority
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Authority"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /authorities/{id}/retire/complete:
+    post:
+      tags: [Authorities]
+      operationId: completeAuthorityRetirement
+      summary: Finish retiring an authority
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The authority
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Authority"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /tenants/{id}/authority:
+    post:
+      tags: [Authorities]
+      operationId: beginTenantAuthorityProvisioning
+      summary: Start a tenant's own authority, for a parent CA to sign
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The authority, with its CSR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Authority"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /tenants/{id}/authority/automatic:
+    post:
+      tags: [Authorities]
+      operationId: provisionTenantAuthorityAutomatically
+      summary: Provision a tenant's authority with the platform's online CA
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The outcome
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProvisionedAuthority"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /auth/public-config:
     get:
       tags: [Authentication]
@@ -4473,6 +5112,200 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AccessToken" }
         total: { type: integer }
+
+    Certificate:
+      type: object
+      required: [credential_id, entity_id, serial_number, status, certificate_pem, subject, dns_names, ip_addresses, fingerprint_sha256, renewal_due_at, created_at]
+      properties:
+        credential_id: { type: string, format: uuid }
+        issuer_id: { type: string, format: uuid, nullable: true }
+        entity_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid, nullable: true }
+        serial_number: { type: string }
+        status: { type: string }
+        certificate_pem: { type: string }
+        chain_pem: { type: string, nullable: true }
+        subject: { type: object }
+        dns_names: { type: array, items: { type: string } }
+        ip_addresses: { type: array, items: { type: string } }
+        fingerprint_sha256: { type: string }
+        profile_id: { type: string, format: uuid, nullable: true }
+        profile_name: { type: string, nullable: true }
+        identity_uri: { type: string, nullable: true }
+        renewed_from_credential_id: { type: string, format: uuid, nullable: true }
+        renewal_threshold_seconds: { type: integer, nullable: true }
+        renewal_due_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        revocation_reason: { type: string, nullable: true }
+
+    CertificateList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Certificate" }
+        total: { type: integer }
+
+    IssuedCertificate:
+      type: object
+      additionalProperties: false
+      required: [certificate, idempotent_replay]
+      properties:
+        certificate: { $ref: "#/components/schemas/Certificate" }
+        private_key_pem: { type: string, format: password, nullable: true, description: "The one-time key, in this answer only" }
+        chain_pem: { type: string, nullable: true }
+        idempotent_replay: { type: boolean }
+
+    GeneratedCertificate:
+      type: object
+      additionalProperties: false
+      properties:
+        ttl_secs: { type: integer, minimum: 1 }
+
+    CertificateFromCsr:
+      type: object
+      additionalProperties: false
+      required: [csr_pem, idempotency_key]
+      properties:
+        ttl_secs: { type: integer, minimum: 1 }
+        csr_pem: { type: string }
+        idempotency_key: { type: string }
+
+    CertificateRenewalFromCsr:
+      type: object
+      additionalProperties: false
+      required: [csr_pem, idempotency_key]
+      properties:
+        ttl_secs: { type: integer, minimum: 1 }
+        csr_pem: { type: string }
+        revoke_old: { type: boolean, default: false }
+        idempotency_key: { type: string }
+
+    CertificateRenewal:
+      type: object
+      additionalProperties: false
+      required: [idempotency_key]
+      properties:
+        ttl_secs: { type: integer, minimum: 1 }
+        revoke_old: { type: boolean, default: false }
+        idempotency_key: { type: string }
+
+    CertificateRevocationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        credential_id: { type: string, format: uuid }
+        fingerprint_sha256: { type: string }
+        issuer_id: { type: string, format: uuid }
+        serial_number: { type: string }
+        reason: { type: string }
+
+    CertificateRevocation:
+      type: object
+      additionalProperties: false
+      required: [certificate, reason, revoked_at, idempotent_replay]
+      properties:
+        certificate: { $ref: "#/components/schemas/Certificate" }
+        issuer_fingerprint_sha256: { type: string, nullable: true }
+        reason: { type: string }
+        actor_entity_id: { type: string, format: uuid, nullable: true }
+        revoked_at: { type: string, format: date-time }
+        idempotent_replay: { type: boolean }
+
+    EntityCertificateRevocation:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string }
+
+    RevokedCount:
+      type: object
+      additionalProperties: false
+      required: [count]
+      properties:
+        count: { type: integer }
+
+    BulkRevocationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        tenant_id: { type: string, format: uuid }
+        issuer_id: { type: string, format: uuid }
+        principal_group_id: { type: string, format: uuid }
+        reason: { type: string }
+        after_credential_id: { type: string, format: uuid }
+        snapshot_at: { type: string, format: date-time }
+        limit: { type: integer, minimum: 1, default: 100 }
+
+    BulkRevocationBatch:
+      type: object
+      additionalProperties: false
+      required: [items, snapshot_at, complete]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [credential_id, entity_id, outcome]
+            properties:
+              credential_id: { type: string, format: uuid }
+              issuer_id: { type: string, format: uuid, nullable: true }
+              entity_id: { type: string, format: uuid }
+              tenant_id: { type: string, format: uuid, nullable: true }
+              outcome: { type: string }
+              error_code: { type: string, nullable: true }
+        snapshot_at: { type: string, format: date-time, description: Pass it unchanged on every resumed page }
+        next_cursor: { type: string, format: uuid, nullable: true, description: Pass it as after_credential_id to resume }
+        complete: { type: boolean }
+
+    Authority:
+      type: object
+      additionalProperties: false
+      required: [id, kind, version, status, issuance_enabled, subject, key_backend, provisioning_mode, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid, nullable: true }
+        parent_id: { type: string, format: uuid, nullable: true }
+        kind: { type: string, enum: [root, platform_intermediate, platform_leaf_issuer, tenant_intermediate] }
+        version: { type: integer }
+        status: { type: string, enum: [provisioning, pending_signature, active, retiring, retired, revoked, expired, failed] }
+        issuance_enabled: { type: boolean }
+        subject: { type: string }
+        serial_number: { type: string, nullable: true }
+        fingerprint_sha256: { type: string, nullable: true }
+        subject_key_id: { type: string, nullable: true }
+        authority_key_id: { type: string, nullable: true }
+        certificate_pem: { type: string, nullable: true }
+        chain_pem: { type: string, nullable: true }
+        csr_pem: { type: string, nullable: true }
+        key_backend: { type: string, enum: [public_only, encrypted_database, pkcs11, kms] }
+        provisioning_mode: { type: string }
+        failure_reason: { type: string, nullable: true }
+        not_before: { type: string, format: date-time, nullable: true }
+        not_after: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        activated_at: { type: string, format: date-time, nullable: true }
+        retiring_at: { type: string, format: date-time, nullable: true }
+        retired_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time }
+        ocsp_url: { type: string, nullable: true }
+        ca_issuers_url: { type: string, nullable: true }
+        crl_distribution_point_url: { type: string, nullable: true }
+
+    ProvisionedAuthority:
+      type: object
+      additionalProperties: false
+      required: [authority, succeeded, replaced_authority_ids]
+      properties:
+        authority: { $ref: "#/components/schemas/Authority" }
+        succeeded: { type: boolean }
+        validation_error: { type: string, nullable: true }
+        replaced_authority_ids: { type: array, items: { type: string, format: uuid } }
 
     LiveStatus:
       type: object

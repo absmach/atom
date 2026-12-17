@@ -3,20 +3,13 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::{
-    audit,
-    auth::{has_capability_in_scope, AuthContext, Scope},
-    certs::{lifecycle, service},
-    db::DbTransaction,
-    error::{db_err, AppError},
-    models::enums::AuditOutcome,
+    certs::{certificates, lifecycle, service},
+    error::AppError,
     state::AppState,
 };
 
 use crate::graphql::{
-    auth::{
-        gql_error, require_any_capability, require_auth, require_credential_management,
-        scope_for_tenant,
-    },
+    auth::{gql_error, require_auth},
     types::parse_id,
 };
 
@@ -40,88 +33,52 @@ impl CertificateQuery {
     ) -> Result<CertificateList> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let entity_id = entity_id.map(|id| parse_id(id, "entityId")).transpose()?;
-        let tenant_id = tenant_id.map(|id| parse_id(id, "tenantId")).transpose()?;
-        let issuer_id = issuer_id.map(|id| parse_id(id, "issuerId")).transpose()?;
-        let expires_from = expires_from
-            .as_deref()
-            .map(|value| parse_timestamp(value, "expiresFrom"))
-            .transpose()?;
-        let expires_before = expires_before
-            .as_deref()
-            .map(|value| parse_timestamp(value, "expiresBefore"))
-            .transpose()?;
-        let tenant_filter = if let Some(entity_id) = entity_id {
-            require_entity_credential_read(state, &auth, entity_id).await?;
-            tenant_id
-        } else {
-            resolve_list_tenant_filter(state, &auth, auth.tenant_id, tenant_id).await?
+        let query = certificates::CertificateQuery {
+            entity_id: optional_id(entity_id, "entityId")?,
+            tenant_id: optional_id(tenant_id, "tenantId")?,
+            issuer_id: optional_id(issuer_id, "issuerId")?,
+            status,
+            expires_from: optional_timestamp(expires_from, "expiresFrom")?,
+            expires_before: optional_timestamp(expires_before, "expiresBefore")?,
+            limit,
+            offset,
         };
-        let certs = service::list_certificates_filtered(
-            state.pool(),
-            service::CertificateListFilter {
-                entity_id,
-                tenant_id: tenant_filter,
-                issuer_id,
-                status,
-                expires_from,
-                expires_before,
-                limit: limit.unwrap_or(20),
-                offset: offset.unwrap_or(0),
-            },
-        )
-        .await
-        .map_err(gql_error)?;
+        let page = certificates::list(state, &auth, query)
+            .await
+            .map_err(gql_error)?;
         Ok(CertificateList {
-            items: certs.items.into_iter().map(Certificate::from).collect(),
-            total: certs.total,
+            items: page.items.into_iter().map(Certificate::from).collect(),
+            total: page.total,
         })
     }
 
     async fn certificate(&self, ctx: &Context<'_>, credential_id: ID) -> Result<Certificate> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let cert =
-            service::certificate_by_id(state.pool(), parse_id(credential_id, "credentialId")?)
-                .await
-                .map_err(gql_error)?;
-        require_certificate_read(state, &auth, &cert).await?;
+        let id = parse_id(credential_id, "credentialId")?;
+        let cert = certificates::get(state, &auth, id)
+            .await
+            .map_err(gql_error)?;
         Ok(cert.into())
     }
 }
 
-fn parse_timestamp(value: &str, field: &str) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|value| value.with_timezone(&Utc))
-        .map_err(|_| async_graphql::Error::new(format!("{field} must be an RFC3339 timestamp")))
+fn optional_id(id: Option<ID>, field: &str) -> Result<Option<Uuid>> {
+    id.map(|id| parse_id(id, field)).transpose()
 }
 
-async fn commit_with_lifecycle_audit(
-    pool: &crate::db::Database,
-    tx: DbTransaction<'_>,
-    events_enabled: bool,
-    event: &audit::AuditEvent<'_>,
-) -> std::result::Result<(), AppError> {
-    let result = audit::commit_with_audit(pool, tx, events_enabled, event).await;
-    let operation = match event.event {
-        "certificate.issue" => Some("issuance"),
-        "certificate.renew" => Some("renewal"),
-        "certificate.revoke" | "certificate.revoke_entity" => Some("revocation"),
-        _ => None,
-    };
-    if let Some(operation) = operation {
-        service::record_lifecycle_commit(operation, &result);
-    }
-    result
-}
-
-async fn commit_lifecycle_replay(
-    tx: DbTransaction<'_>,
-    operation: &'static str,
-) -> std::result::Result<(), AppError> {
-    let result = tx.commit().await.map_err(AppError::Database);
-    service::record_lifecycle_commit(operation, &result);
-    result
+fn optional_timestamp(value: Option<String>, field: &str) -> Result<Option<DateTime<Utc>>> {
+    value
+        .map(|value| {
+            DateTime::parse_from_rfc3339(&value)
+                .map(|value| value.with_timezone(&Utc))
+                .map_err(|_| {
+                    gql_error(AppError::bad_request(format!(
+                        "{field} must be an RFC3339 timestamp"
+                    )))
+                })
+        })
+        .transpose()
 }
 
 #[derive(Default)]
@@ -138,98 +95,12 @@ impl CertificateMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let entity_id = parse_id(input.entity_id, "entityId")?;
-        let tenant_id = require_credential_management(state, &auth, entity_id).await?;
-        let error_meta = audit::AuditMeta {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id,
-            target_kind: "entity",
-            target_id: Some(entity_id),
-            event: "certificate.issue",
+        let request = certificates::IssueGenerated {
+            ttl_secs: input.ttl_secs,
         };
-        let error_details = serde_json::json!({
-            "csr": false,
-            "generated_key": true,
-            "managed": true,
-            "transport": "graphql",
-        });
-        let mut tx = match state.begin().await {
-            Ok(tx) => tx,
-            Err(error) => {
-                let error = db_err(error);
-                audit::observe_error(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    &error_meta,
-                    &error_details,
-                    &error,
-                )
-                .await;
-                return Err(gql_error(error));
-            }
-        };
-        let issued = match service::issue_generated_certificate_v2_in_tx(
-            &mut tx,
-            &state.config,
-            tenant_id,
-            service::IssueGeneratedCertificateV2 {
-                entity_id,
-                ttl_secs: input.ttl_secs,
-            },
-        )
-        .await
-        {
-            Ok(issued) => issued,
-            Err(error) => {
-                if let Err(rollback_error) = tx.rollback().await {
-                    tracing::warn!(
-                        "failed to roll back generated certificate issuance: {rollback_error}"
-                    );
-                }
-                audit::observe_error(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    &error_meta,
-                    &error_details,
-                    &error,
-                )
-                .await;
-                return Err(gql_error(error));
-            }
-        };
-        if let Err(error) = commit_with_lifecycle_audit(
-            state.pool(),
-            tx,
-            state.config.events.enabled(),
-            &audit::AuditEvent {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id,
-                target_kind: Some("entity"),
-                target_id: Some(entity_id),
-                event: "certificate.issue",
-                outcome: AuditOutcome::Allow,
-                details: serde_json::json!({
-                    "credential_id": issued.certificate.credential_id,
-                    "serial_number": issued.certificate.serial_number,
-                    "issuer_id": issued.certificate.issuer_id,
-                    "profile_id": issued.certificate.profile_id,
-                    "csr": false,
-                    "generated_key": true,
-                    "managed": true,
-                }),
-            },
-        )
-        .await
-        {
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &error_meta,
-                &error_details,
-                &error,
-            )
-            .await;
-            return Err(gql_error(error));
-        }
+        let issued = certificates::issue_generated(state, &auth, entity_id, request)
+            .await
+            .map_err(gql_error)?;
         Ok(issued.into())
     }
 
@@ -242,126 +113,14 @@ impl CertificateMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let entity_id = parse_id(input.entity_id, "entityId")?;
-        let tenant_id = require_credential_management(state, &auth, entity_id).await?;
-        let error_meta = audit::AuditMeta {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id,
-            target_kind: "entity",
-            target_id: Some(entity_id),
-            event: "certificate.issue",
+        let request = certificates::IssueFromCsr {
+            ttl_secs: input.ttl_secs,
+            csr_pem: input.csr_pem,
+            idempotency_key: input.idempotency_key,
         };
-        let error_details = serde_json::json!({
-            "csr": true,
-            "managed": true,
-            "transport": "graphql",
-        });
-        let mut tx = match state.begin().await {
-            Ok(tx) => tx,
-            Err(error) => {
-                let error = db_err(error);
-                audit::observe_error(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    &error_meta,
-                    &error_details,
-                    &error,
-                )
-                .await;
-                return Err(gql_error(error));
-            }
-        };
-        let issued = match service::issue_certificate_from_csr_v2_in_tx(
-            &mut tx,
-            &state.config,
-            tenant_id,
-            service::IssueCertificateFromCsrV2 {
-                entity_id,
-                ttl_secs: input.ttl_secs,
-                csr_pem: input.csr_pem,
-                idempotency_key: input.idempotency_key,
-            },
-        )
-        .await
-        {
-            Ok(issued) => issued,
-            Err(error) => {
-                if let Err(rollback_error) = tx.rollback().await {
-                    tracing::warn!(
-                        "failed to roll back CSR certificate issuance: {rollback_error}"
-                    );
-                }
-                audit::observe_error(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    &error_meta,
-                    &error_details,
-                    &error,
-                )
-                .await;
-                return Err(gql_error(error));
-            }
-        };
-        let details = serde_json::json!({
-            "credential_id": issued.certificate.credential_id,
-            "serial_number": issued.certificate.serial_number,
-            "issuer_id": issued.certificate.issuer_id,
-            "profile_id": issued.certificate.profile_id,
-            "csr": true,
-            "managed": true,
-            "replay": issued.idempotent_replay,
-        });
-        if issued.idempotent_replay {
-            if let Err(error) = commit_lifecycle_replay(tx, "issuance").await {
-                audit::observe_error(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    &error_meta,
-                    &error_details,
-                    &error,
-                )
-                .await;
-                return Err(gql_error(error));
-            }
-            audit::write(
-                state.pool(),
-                false,
-                audit::AuditEvent {
-                    actor_entity_id: Some(auth.entity_id),
-                    tenant_id,
-                    target_kind: Some("entity"),
-                    target_id: Some(entity_id),
-                    event: "certificate.issue_replayed",
-                    outcome: AuditOutcome::Allow,
-                    details,
-                },
-            )
-            .await;
-        } else if let Err(error) = commit_with_lifecycle_audit(
-            state.pool(),
-            tx,
-            state.config.events.enabled(),
-            &audit::AuditEvent {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id,
-                target_kind: Some("entity"),
-                target_id: Some(entity_id),
-                event: "certificate.issue",
-                outcome: AuditOutcome::Allow,
-                details,
-            },
-        )
-        .await
-        {
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &error_meta,
-                &error_details,
-                &error,
-            )
-            .await;
-            return Err(gql_error(error));
-        }
+        let issued = certificates::issue_from_csr(state, &auth, entity_id, request)
+            .await
+            .map_err(gql_error)?;
         Ok(issued.into())
     }
 
@@ -371,15 +130,13 @@ impl CertificateMutation {
         ctx: &Context<'_>,
         input: RenewCertificateFromCsrV2Input,
     ) -> Result<IssuedCertificate> {
-        renew_certificate_v2(
-            ctx,
-            parse_id(input.credential_id, "credentialId")?,
-            input.ttl_secs,
-            input.revoke_old.unwrap_or(false),
-            input.idempotency_key,
-            service::RenewalKeySource::Csr(input.csr_pem),
-        )
-        .await
+        let renewal = certificates::Renewal {
+            ttl_secs: input.ttl_secs,
+            csr_pem: Some(input.csr_pem),
+            revoke_old: input.revoke_old.unwrap_or(false),
+            idempotency_key: input.idempotency_key,
+        };
+        renew(ctx, input.credential_id, renewal).await
     }
 
     /// Exact-credential managed renewal with a new one-time private key.
@@ -388,15 +145,13 @@ impl CertificateMutation {
         ctx: &Context<'_>,
         input: RenewGeneratedCertificateV2Input,
     ) -> Result<IssuedCertificate> {
-        renew_certificate_v2(
-            ctx,
-            parse_id(input.credential_id, "credentialId")?,
-            input.ttl_secs,
-            input.revoke_old.unwrap_or(false),
-            input.idempotency_key,
-            service::RenewalKeySource::Generated,
-        )
-        .await
+        let renewal = certificates::Renewal {
+            ttl_secs: input.ttl_secs,
+            csr_pem: None,
+            revoke_old: input.revoke_old.unwrap_or(false),
+            idempotency_key: input.idempotency_key,
+        };
+        renew(ctx, input.credential_id, renewal).await
     }
 
     /// Issuer-aware revocation by exact credential, fingerprint, or issuer and serial.
@@ -405,34 +160,19 @@ impl CertificateMutation {
         ctx: &Context<'_>,
         input: RevokeCertificateV2Input,
     ) -> Result<CertificateRevocation> {
-        let selector = match (
-            input.credential_id,
-            input.fingerprint_sha256,
-            input.issuer_id,
-            input.serial_number,
-        ) {
-            (Some(credential_id), None, None, None) => {
-                service::CertificateRevocationSelector::CredentialId(parse_id(
-                    credential_id,
-                    "credentialId",
-                )?)
-            }
-            (None, Some(fingerprint), None, None) => {
-                service::CertificateRevocationSelector::FingerprintSha256(fingerprint)
-            }
-            (None, None, Some(issuer_id), Some(serial_number)) => {
-                service::CertificateRevocationSelector::IssuerSerial {
-                    issuer_id: parse_id(issuer_id, "issuerId")?,
-                    serial_number,
-                }
-            }
-            _ => {
-                return Err(async_graphql::Error::new(
-                    "provide exactly one selector: credentialId, fingerprintSha256, or issuerId with serialNumber",
-                ))
-            }
+        let auth = require_auth(ctx)?;
+        let state = ctx.data::<AppState>()?;
+        let request = certificates::Revocation {
+            credential_id: optional_id(input.credential_id, "credentialId")?,
+            fingerprint_sha256: input.fingerprint_sha256,
+            issuer_id: optional_id(input.issuer_id, "issuerId")?,
+            serial_number: input.serial_number,
+            reason: input.reason,
         };
-        revoke_certificate_exact(ctx, selector, input.reason).await
+        let revoked = certificates::revoke(state, &auth, request)
+            .await
+            .map_err(gql_error)?;
+        Ok(revoked.into())
     }
 
     async fn revoke_entity_certificates(
@@ -444,38 +184,11 @@ impl CertificateMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let entity_id = parse_id(entity_id, "entityId")?;
-        let tenant_id = require_credential_management(state, &auth, entity_id).await?;
-        let mut tx = state.begin().await.map_err(|e| gql_error(db_err(e)))?;
-        let revoked = service::revoke_entity_certificates_v2_in_tx(
-            &mut tx,
-            entity_id,
-            reason,
-            Some(auth.entity_id),
-        )
-        .await
-        .map_err(gql_error)?;
-        commit_with_lifecycle_audit(
-            state.pool(),
-            tx,
-            state.config.events.enabled(),
-            &audit::AuditEvent {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id,
-                target_kind: Some("entity"),
-                target_id: Some(entity_id),
-                event: "certificate.revoke_entity",
-                outcome: AuditOutcome::Allow,
-                details: serde_json::json!({
-                    "count": revoked.count,
-                    "credential_ids": revoked.credential_ids,
-                    "issuer_ids": revoked.issuer_ids,
-                    "reason": revoked.reason,
-                }),
-            },
-        )
-        .await
-        .map_err(gql_error)?;
-        Ok(revoked.count as i64)
+        let request = certificates::EntityRevocation { reason };
+        let revoked = certificates::revoke_entity(state, &auth, entity_id, request)
+            .await
+            .map_err(gql_error)?;
+        Ok(revoked.count)
     }
 
     /// Bounded, UUID-cursor fleet revocation by exactly one generic selector.
@@ -486,271 +199,34 @@ impl CertificateMutation {
         input: BulkRevokeCertificatesInput,
     ) -> Result<BulkRevokeCertificatesPayload> {
         let auth = require_auth(ctx)?;
-        crate::graphql::auth::deny_scoped_token(&auth)?;
         let state = ctx.data::<AppState>()?;
-        let selector = match (input.tenant_id, input.issuer_id, input.principal_group_id) {
-            (Some(id), None, None) => {
-                lifecycle::BulkRevocationSelector::Tenant(parse_id(id, "tenantId")?)
-            }
-            (None, Some(id), None) => {
-                lifecycle::BulkRevocationSelector::Issuer(parse_id(id, "issuerId")?)
-            }
-            (None, None, Some(id)) => {
-                lifecycle::BulkRevocationSelector::PrincipalGroup(parse_id(id, "principalGroupId")?)
-            }
-            _ => {
-                return Err(async_graphql::Error::new(
-                    "provide exactly one selector: tenantId, issuerId, or principalGroupId",
-                ))
-            }
+        let request = certificates::BulkRevocation {
+            tenant_id: optional_id(input.tenant_id, "tenantId")?,
+            issuer_id: optional_id(input.issuer_id, "issuerId")?,
+            principal_group_id: optional_id(input.principal_group_id, "principalGroupId")?,
+            reason: input.reason,
+            after_credential_id: optional_id(input.after_credential_id, "afterCredentialId")?,
+            snapshot_at: optional_timestamp(input.snapshot_at, "snapshotAt")?,
+            limit: input.limit,
         };
-        let selector_tenant = lifecycle::selector_tenant_id(state.pool(), selector)
+        let batch = certificates::bulk_revoke(state, &auth, request)
             .await
             .map_err(gql_error)?;
-        let scope = scope_for_tenant(selector_tenant);
-        require_any_capability(state.pool(), &auth, &[("revoke", scope), ("manage", scope)])
-            .await?;
-        let after = input
-            .after_credential_id
-            .map(|id| parse_id(id, "afterCredentialId"))
-            .transpose()?;
-        let snapshot_at = input
-            .snapshot_at
-            .as_deref()
-            .map(|value| parse_timestamp(value, "snapshotAt"))
-            .transpose()?;
-        lifecycle::bulk_revoke(
-            state,
-            selector,
-            auth.entity_id,
-            input.reason,
-            after,
-            snapshot_at,
-            input.limit.unwrap_or(100),
-        )
-        .await
-        .map(BulkRevokeCertificatesPayload::from)
-        .map_err(gql_error)
+        Ok(batch.into())
     }
 }
 
-async fn revoke_certificate_exact(
+async fn renew(
     ctx: &Context<'_>,
-    selector: service::CertificateRevocationSelector,
-    reason: Option<String>,
-) -> Result<CertificateRevocation> {
-    let auth = require_auth(ctx)?;
-    let state = ctx.data::<AppState>()?;
-    let cert = service::certificate_by_revocation_selector(state.pool(), &selector)
-        .await
-        .map_err(gql_error)?;
-    require_certificate_revoke(state, &auth, &cert).await?;
-    let selector_kind = selector.kind();
-    let mut tx = state.begin().await.map_err(|e| gql_error(db_err(e)))?;
-    let revoked = service::revoke_certificate_v2_in_tx(
-        &mut tx,
-        service::RevokeCertificateV2 {
-            selector,
-            reason,
-            actor_entity_id: Some(auth.entity_id),
-            expected_entity_id: cert.entity_id,
-            expected_tenant_id: cert.tenant_id,
-        },
-    )
-    .await
-    .map_err(gql_error)?;
-    let details = serde_json::json!({
-        "credential_id": revoked.certificate.credential_id,
-        "entity_id": revoked.certificate.entity_id,
-        "issuer_id": revoked.certificate.issuer_id,
-        "issuer_fingerprint_sha256": revoked.issuer_fingerprint_sha256,
-        "serial_number": revoked.certificate.serial_number,
-        "reason": revoked.reason,
-        "revoked_at": revoked.revoked_at,
-        "selector": selector_kind,
-        "idempotent_replay": revoked.idempotent_replay,
-    });
-    if revoked.idempotent_replay {
-        commit_lifecycle_replay(tx, "revocation")
-            .await
-            .map_err(gql_error)?;
-        audit::write(
-            state.pool(),
-            false,
-            audit::AuditEvent {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: revoked.certificate.tenant_id,
-                target_kind: Some("credential"),
-                target_id: Some(revoked.certificate.credential_id),
-                event: "certificate.revoke_replayed",
-                outcome: AuditOutcome::Allow,
-                details,
-            },
-        )
-        .await;
-    } else {
-        commit_with_lifecycle_audit(
-            state.pool(),
-            tx,
-            state.config.events.enabled(),
-            &audit::AuditEvent {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: revoked.certificate.tenant_id,
-                target_kind: Some("credential"),
-                target_id: Some(revoked.certificate.credential_id),
-                event: "certificate.revoke",
-                outcome: AuditOutcome::Allow,
-                details,
-            },
-        )
-        .await
-        .map_err(gql_error)?;
-    }
-    Ok(revoked.into())
-}
-
-async fn renew_certificate_v2(
-    ctx: &Context<'_>,
-    credential_id: Uuid,
-    ttl_secs: Option<u64>,
-    revoke_old: bool,
-    idempotency_key: String,
-    key_source: service::RenewalKeySource,
+    credential_id: ID,
+    renewal: certificates::Renewal,
 ) -> Result<IssuedCertificate> {
     let auth = require_auth(ctx)?;
     let state = ctx.data::<AppState>()?;
-    let old = service::certificate_by_id(state.pool(), credential_id)
+    let credential_id = parse_id(credential_id, "credentialId")?;
+    let issued = certificates::renew(state, &auth, credential_id, renewal)
         .await
         .map_err(gql_error)?;
-    require_certificate_rotate(state, &auth, &old).await?;
-    let key_mode = key_source.mode();
-    let error_meta = audit::AuditMeta {
-        actor_entity_id: Some(auth.entity_id),
-        tenant_id: old.tenant_id,
-        target_kind: "credential",
-        target_id: Some(old.credential_id),
-        event: "certificate.renew",
-    };
-    let error_details = serde_json::json!({
-        "key_mode": key_mode,
-        "revoke_old": revoke_old,
-        "managed": true,
-        "transport": "graphql",
-    });
-    let mut tx = match state.begin().await {
-        Ok(tx) => tx,
-        Err(error) => {
-            let error = db_err(error);
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &error_meta,
-                &error_details,
-                &error,
-            )
-            .await;
-            return Err(gql_error(error));
-        }
-    };
-    let issued = match service::renew_certificate_v2_in_tx(
-        &mut tx,
-        &state.config,
-        service::CertificateRenewalAuthorization::Operator {
-            actor_entity_id: Some(auth.entity_id),
-            expected_entity_id: old.entity_id,
-            expected_tenant_id: old.tenant_id,
-        },
-        service::RenewCertificateV2 {
-            credential_id,
-            ttl_secs,
-            key_source,
-            revoke_old,
-            idempotency_key,
-        },
-    )
-    .await
-    {
-        Ok(issued) => issued,
-        Err(error) => {
-            if let Err(rollback_error) = tx.rollback().await {
-                tracing::warn!("failed to roll back certificate renewal: {rollback_error}");
-            }
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &error_meta,
-                &error_details,
-                &error,
-            )
-            .await;
-            return Err(gql_error(error));
-        }
-    };
-    let details = serde_json::json!({
-        "old_credential_id": old.credential_id,
-        "new_credential_id": issued.certificate.credential_id,
-        "old_serial_number": old.serial_number,
-        "new_serial_number": issued.certificate.serial_number,
-        "old_issuer_id": old.issuer_id,
-        "new_issuer_id": issued.certificate.issuer_id,
-        "profile_id": issued.certificate.profile_id,
-        "key_mode": key_mode,
-        "revoke_old": revoke_old,
-        "replay": issued.idempotent_replay,
-        "managed": true,
-    });
-    if issued.idempotent_replay {
-        if let Err(error) = commit_lifecycle_replay(tx, "renewal").await {
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &error_meta,
-                &error_details,
-                &error,
-            )
-            .await;
-            return Err(gql_error(error));
-        }
-        audit::write(
-            state.pool(),
-            false,
-            audit::AuditEvent {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: old.tenant_id,
-                target_kind: Some("credential"),
-                target_id: Some(old.credential_id),
-                event: "certificate.renew_replayed",
-                outcome: AuditOutcome::Allow,
-                details,
-            },
-        )
-        .await;
-    } else if let Err(error) = commit_with_lifecycle_audit(
-        state.pool(),
-        tx,
-        state.config.events.enabled(),
-        &audit::AuditEvent {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: old.tenant_id,
-            target_kind: Some("credential"),
-            target_id: Some(old.credential_id),
-            event: "certificate.renew",
-            outcome: AuditOutcome::Allow,
-            details,
-        },
-    )
-    .await
-    {
-        audit::observe_error(
-            state.pool(),
-            state.config.events.enabled(),
-            &error_meta,
-            &error_details,
-            &error,
-        )
-        .await;
-        return Err(gql_error(error));
-    }
     Ok(issued.into())
 }
 
@@ -1028,15 +504,10 @@ impl Certificate {
     }
 
     async fn renewal_due_at(&self, ctx: &Context<'_>) -> Result<String> {
-        let due_at = match self.0.renewal_due_at {
-            Some(value) => value,
-            None => {
-                let state = ctx.data::<AppState>()?;
-                service::certificate_renewal_due_at(state.pool(), self.0.credential_id)
-                    .await
-                    .map_err(gql_error)?
-            }
-        };
+        let state = ctx.data::<AppState>()?;
+        let due_at = certificates::renewal_due_at(state, &self.0)
+            .await
+            .map_err(gql_error)?;
         Ok(due_at.to_rfc3339())
     }
 
@@ -1074,168 +545,12 @@ impl From<service::CertificateRecord> for Certificate {
     }
 }
 
-async fn require_entity_credential_read(
-    state: &AppState,
-    auth: &AuthContext,
-    entity_id: Uuid,
-) -> Result<()> {
-    let tenant_id = crate::certs::repo::entity_tenant_id(state.pool(), entity_id)
-        .await
-        .map_err(gql_error)?;
-    require_any_capability(
-        state.pool(),
-        auth,
-        &[
-            ("read", Scope::Object(entity_id)),
-            ("manage", Scope::Object(entity_id)),
-            ("read", scope_for_tenant(tenant_id)),
-            ("manage", scope_for_tenant(tenant_id)),
-        ],
-    )
-    .await
-}
-
-async fn resolve_list_tenant_filter(
-    state: &AppState,
-    auth: &AuthContext,
-    actor_tenant_id: Option<Uuid>,
-    requested_tenant_id: Option<Uuid>,
-) -> Result<Option<Uuid>> {
-    if let Some(tenant_id) = requested_tenant_id {
-        require_any_capability(
-            state.pool(),
-            auth,
-            &[
-                ("read", Scope::Tenant(tenant_id)),
-                ("manage", Scope::Tenant(tenant_id)),
-            ],
-        )
-        .await?;
-        return Ok(Some(tenant_id));
-    }
-
-    if crate::authz::proton::allowed(
-        state.pool(),
-        auth,
-        crate::authz::proton::Check::platform(auth, "read_platform"),
-    )
-    .await
-    .map_err(gql_error)?
-        || crate::authz::proton::allowed(
-            state.pool(),
-            auth,
-            crate::authz::proton::Check::platform(auth, "manage_platform"),
-        )
-        .await
-        .map_err(gql_error)?
-    {
-        return Ok(None);
-    }
-
-    if let Some(tenant_id) = actor_tenant_id {
-        require_any_capability(
-            state.pool(),
-            auth,
-            &[
-                ("read", Scope::Tenant(tenant_id)),
-                ("manage", Scope::Tenant(tenant_id)),
-            ],
-        )
-        .await?;
-        return Ok(Some(tenant_id));
-    }
-
-    Err(gql_error(crate::error::AppError::Forbidden))
-}
-
-async fn require_certificate_read(
-    state: &AppState,
-    auth: &AuthContext,
-    cert: &service::CertificateRecord,
-) -> Result<()> {
-    if has_capability_in_scope(
-        state.pool(),
-        auth,
-        "read",
-        Scope::Object(cert.credential_id),
-    )
-    .await
-    .map_err(gql_error)?
-        || has_capability_in_scope(
-            state.pool(),
-            auth,
-            "manage",
-            Scope::Object(cert.credential_id),
-        )
-        .await
-        .map_err(gql_error)?
-    {
-        return Ok(());
-    }
-    require_entity_credential_read(state, auth, cert.entity_id).await
-}
-
-async fn require_certificate_rotate(
-    state: &AppState,
-    auth: &AuthContext,
-    cert: &service::CertificateRecord,
-) -> Result<()> {
-    if has_capability_in_scope(
-        state.pool(),
-        auth,
-        "rotate",
-        Scope::Object(cert.credential_id),
-    )
-    .await
-    .map_err(gql_error)?
-        || has_capability_in_scope(
-            state.pool(),
-            auth,
-            "manage",
-            Scope::Object(cert.credential_id),
-        )
-        .await
-        .map_err(gql_error)?
-    {
-        return Ok(());
-    }
-    require_credential_management(state, auth, cert.entity_id).await?;
-    Ok(())
-}
-
-async fn require_certificate_revoke(
-    state: &AppState,
-    auth: &AuthContext,
-    cert: &service::CertificateRecord,
-) -> Result<()> {
-    if has_capability_in_scope(
-        state.pool(),
-        auth,
-        "revoke",
-        Scope::Object(cert.credential_id),
-    )
-    .await
-    .map_err(gql_error)?
-        || has_capability_in_scope(
-            state.pool(),
-            auth,
-            "manage",
-            Scope::Object(cert.credential_id),
-        )
-        .await
-        .map_err(gql_error)?
-    {
-        return Ok(());
-    }
-    require_credential_management(state, auth, cert.entity_id).await?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use async_graphql::Request;
 
     use super::*;
+    use crate::auth::AuthContext;
 
     #[tokio::test]
     async fn bulk_revocation_rejects_scoped_tokens_before_database_access() {

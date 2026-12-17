@@ -1,20 +1,15 @@
 use async_graphql::{Context, Object, Result, ID};
-use uuid::Uuid;
 
 use crate::{
-    audit,
-    auth::{require_capability, Scope},
-    db::DbTransaction,
-    error::{db_err, AppError},
+    certs::authorities,
     graphql::{
         auth::{gql_error, require_auth},
         types::parse_id,
     },
-    models::enums::AuditOutcome,
     state::AppState,
 };
 
-use crate::certs::authority::{provisioning, repo, AuthorityKind, AuthorityRecord};
+use crate::certs::authority::{provisioning, AuthorityKind, AuthorityRecord};
 
 #[derive(Default)]
 pub struct AuthorityQuery;
@@ -24,10 +19,10 @@ impl AuthorityQuery {
     async fn pki_authority(&self, ctx: &Context<'_>, id: ID) -> Result<Authority> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let authority = repo::authority_by_id(state.pool(), parse_id(id, "id")?)
+        let id = parse_id(id, "id")?;
+        let authority = authorities::get(state, &auth, id)
             .await
             .map_err(gql_error)?;
-        require_authority_access(state, &auth, &authority).await?;
         Ok(authority.into())
     }
 
@@ -39,11 +34,10 @@ impl AuthorityQuery {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = tenant_id.map(|id| parse_id(id, "tenantId")).transpose()?;
-        require_pki_capability(state, &auth, scope_for_authority(tenant_id)).await?;
-        repo::list_authorities(state.pool(), tenant_id)
+        let list = authorities::list(state, &auth, tenant_id)
             .await
-            .map(|items| items.into_iter().map(Authority::from).collect())
-            .map_err(gql_error)
+            .map_err(gql_error)?;
+        Ok(list.into_iter().map(Authority::from).collect())
     }
 }
 
@@ -60,41 +54,10 @@ impl AuthorityMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        let result = async {
-            require_mutation_access(state, &auth, Scope::Tenant(tenant_id)).await?;
-            let mut tx = state.begin().await.map_err(db_err)?;
-            let mut outcome = provisioning::begin_tenant_authority_mutation_in_tx(
-                &mut tx,
-                &state.config.pki_ca_keys,
-                tenant_id,
-            )
-            .await?;
-            commit_authority_mutation(
-                state,
-                tx,
-                &auth,
-                &outcome.value,
-                outcome.changed,
-                "pki.authority.provisioning_started",
-                "pki.authority.provisioning_replayed",
-                AuditOutcome::Allow,
-                lifecycle_details(&outcome.value),
-            )
-            .await?;
-            outcome.commit_generated_key();
-            Ok(outcome.value.into())
-        }
-        .await;
-        observe_authority_result(
-            state,
-            &auth,
-            Some(tenant_id),
-            None,
-            "pki.authority.provisioning_started",
-            serde_json::json!({"transport": "graphql", "kind": "tenant_intermediate"}),
-            result,
-        )
-        .await
+        let authority = authorities::begin_tenant_provisioning(state, &auth, tenant_id)
+            .await
+            .map_err(gql_error)?;
+        Ok(authority.into())
     }
 
     async fn provision_tenant_authority_automatically(
@@ -105,60 +68,10 @@ impl AuthorityMutation {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        let result = async {
-            auth.reject_scoped_credential_management()?;
-            require_capability(
-                state.pool(),
-                &auth,
-                "pki.provision",
-                Scope::Tenant(tenant_id),
-            )
-            .await?;
-            require_capability(
-                state.pool(),
-                &auth,
-                "pki.provision_automated",
-                Scope::Platform,
-            )
-            .await?;
-            let mut tx = state.begin().await.map_err(db_err)?;
-            let mut mutation = provisioning::provision_tenant_automatically_mutation_in_tx(
-                &mut tx,
-                &state.config.pki_ca_keys,
-                tenant_id,
-            )
-            .await?;
-            let outcome = &mutation.value;
-            commit_authority_mutation(
-                state,
-                tx,
-                &auth,
-                &outcome.authority,
-                mutation.changed,
-                "pki.authority.provisioned_automatically",
-                "pki.authority.automated_provisioning_replayed",
-                AuditOutcome::Allow,
-                serde_json::json!({
-                    "kind": authority_kind(&outcome.authority),
-                    "version": outcome.authority.version,
-                    "replaced_authorities": outcome.replaced_authorities.clone()
-                }),
-            )
-            .await?;
-            mutation.commit_generated_key();
-            Ok(mutation.value.into())
-        }
-        .await;
-        observe_authority_result(
-            state,
-            &auth,
-            Some(tenant_id),
-            None,
-            "pki.authority.provisioned_automatically",
-            serde_json::json!({"transport": "graphql"}),
-            result,
-        )
-        .await
+        let outcome = authorities::provision_tenant_automatically(state, &auth, tenant_id)
+            .await
+            .map_err(gql_error)?;
+        Ok(outcome.into())
     }
 
     async fn begin_authority_retirement(
@@ -166,7 +79,13 @@ impl AuthorityMutation {
         ctx: &Context<'_>,
         authority_id: ID,
     ) -> Result<Authority> {
-        self.transition_retirement(ctx, authority_id, false).await
+        let auth = require_auth(ctx)?;
+        let state = ctx.data::<AppState>()?;
+        let id = parse_id(authority_id, "authorityId")?;
+        let authority = authorities::begin_retirement(state, &auth, id)
+            .await
+            .map_err(gql_error)?;
+        Ok(authority.into())
     }
 
     async fn complete_authority_retirement(
@@ -174,67 +93,13 @@ impl AuthorityMutation {
         ctx: &Context<'_>,
         authority_id: ID,
     ) -> Result<Authority> {
-        self.transition_retirement(ctx, authority_id, true).await
-    }
-}
-
-impl AuthorityMutation {
-    async fn transition_retirement(
-        &self,
-        ctx: &Context<'_>,
-        authority_id: ID,
-        complete: bool,
-    ) -> Result<Authority> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let authority_id = parse_id(authority_id, "authorityId")?;
-        let event = if complete {
-            "pki.authority.retired"
-        } else {
-            "pki.authority.retiring"
-        };
-        let replay_event = if complete {
-            "pki.authority.retirement_completion_replayed"
-        } else {
-            "pki.authority.retirement_start_replayed"
-        };
-        let mut observed_tenant_id = auth.tenant_id;
-        let result = async {
-            let existing = repo::authority_by_id(state.pool(), authority_id).await?;
-            observed_tenant_id = existing.tenant_id;
-            require_mutation_access(state, &auth, authority_scope(&existing)).await?;
-            let mut tx = state.begin().await.map_err(db_err)?;
-            let mut outcome = if complete {
-                provisioning::complete_retirement_mutation_in_tx(&mut tx, authority_id).await?
-            } else {
-                provisioning::begin_retirement_mutation_in_tx(&mut tx, authority_id).await?
-            };
-            commit_authority_mutation(
-                state,
-                tx,
-                &auth,
-                &outcome.value,
-                outcome.changed,
-                event,
-                replay_event,
-                AuditOutcome::Allow,
-                lifecycle_details(&outcome.value),
-            )
-            .await?;
-            outcome.commit_generated_key();
-            Ok(outcome.value.into())
-        }
-        .await;
-        observe_authority_result(
-            state,
-            &auth,
-            observed_tenant_id,
-            Some(authority_id),
-            event,
-            serde_json::json!({"transport": "graphql"}),
-            result,
-        )
-        .await
+        let id = parse_id(authority_id, "authorityId")?;
+        let authority = authorities::complete_retirement(state, &auth, id)
+            .await
+            .map_err(gql_error)?;
+        Ok(authority.into())
     }
 }
 
@@ -398,142 +263,6 @@ impl From<provisioning::AuthorityImportOutcome> for AuthorityImportResult {
                 .collect(),
         }
     }
-}
-
-async fn require_authority_access(
-    state: &AppState,
-    auth: &crate::auth::AuthContext,
-    authority: &AuthorityRecord,
-) -> Result<()> {
-    require_pki_capability(state, auth, authority_scope(authority)).await
-}
-
-async fn require_mutation_access(
-    state: &AppState,
-    auth: &crate::auth::AuthContext,
-    scope: Scope,
-) -> std::result::Result<(), AppError> {
-    auth.reject_scoped_credential_management()?;
-    require_capability(state.pool(), auth, "pki.provision", scope).await
-}
-
-async fn require_pki_capability(
-    state: &AppState,
-    auth: &crate::auth::AuthContext,
-    scope: Scope,
-) -> Result<()> {
-    require_capability(state.pool(), auth, "pki.provision", scope)
-        .await
-        .map_err(gql_error)
-}
-
-fn authority_scope(authority: &AuthorityRecord) -> Scope {
-    scope_for_authority(authority.tenant_id)
-}
-
-fn scope_for_authority(tenant_id: Option<Uuid>) -> Scope {
-    tenant_id.map_or(Scope::Platform, Scope::Tenant)
-}
-
-async fn commit_authority_event(
-    state: &AppState,
-    tx: DbTransaction<'_>,
-    auth: &crate::auth::AuthContext,
-    authority: &AuthorityRecord,
-    event: &'static str,
-    outcome: AuditOutcome,
-    details: serde_json::Value,
-) -> std::result::Result<(), AppError> {
-    audit::commit_with_audit(
-        state.pool(),
-        tx,
-        state.config.events.enabled(),
-        &audit::AuditEvent {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: authority.tenant_id,
-            target_kind: Some("pki_authority"),
-            target_id: Some(authority.id),
-            event,
-            outcome,
-            details,
-        },
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn commit_authority_mutation(
-    state: &AppState,
-    tx: DbTransaction<'_>,
-    auth: &crate::auth::AuthContext,
-    authority: &AuthorityRecord,
-    changed: bool,
-    event: &'static str,
-    replay_event: &'static str,
-    outcome: AuditOutcome,
-    details: serde_json::Value,
-) -> std::result::Result<(), AppError> {
-    if changed {
-        return commit_authority_event(state, tx, auth, authority, event, outcome, details).await;
-    }
-
-    tx.commit().await.map_err(db_err)?;
-    let mut replay_details = details;
-    if let serde_json::Value::Object(ref mut object) = replay_details {
-        object.insert("replay".to_string(), serde_json::Value::Bool(true));
-    }
-    audit::write(
-        state.pool(),
-        false,
-        audit::AuditEvent {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: authority.tenant_id,
-            target_kind: Some("pki_authority"),
-            target_id: Some(authority.id),
-            event: replay_event,
-            outcome,
-            details: replay_details,
-        },
-    )
-    .await;
-    Ok(())
-}
-
-async fn observe_authority_result<T>(
-    state: &AppState,
-    auth: &crate::auth::AuthContext,
-    tenant_id: Option<Uuid>,
-    target_id: Option<Uuid>,
-    event: &'static str,
-    details: serde_json::Value,
-    result: std::result::Result<T, AppError>,
-) -> Result<T> {
-    if let Err(ref error) = result {
-        audit::observe_error(
-            state.pool(),
-            state.config.events.enabled(),
-            &audit::AuditMeta {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id,
-                target_kind: "pki_authority",
-                target_id,
-                event,
-            },
-            &details,
-            error,
-        )
-        .await;
-    }
-    result.map_err(gql_error)
-}
-
-fn lifecycle_details(authority: &AuthorityRecord) -> serde_json::Value {
-    serde_json::json!({
-        "kind": authority_kind(authority),
-        "version": authority.version,
-        "status": authority_status(authority),
-        "provisioning_mode": authority.provisioning_mode
-    })
 }
 
 fn authority_kind(authority: &AuthorityRecord) -> &'static str {

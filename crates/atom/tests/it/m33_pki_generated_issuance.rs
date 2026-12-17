@@ -301,7 +301,7 @@ async fn managed_generated_key_issuance_enforces_the_pr006_contract() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(failure, ("error".into(), "graphql".into()));
+    assert_eq!(failure, ("error".into(), "api".into()));
 
     private_key_pem.zeroize();
 }
@@ -392,12 +392,12 @@ async fn error_event_count(pool: &Database, event: &str, target_id: Uuid) -> i64
            WHERE event = $1
              AND (payload->>'target_id')::uuid = $2
              AND payload->>'outcome' = 'error'
-             AND payload->'details'->>'transport' = 'graphql'"#,
+             AND payload->'details'->>'transport' = 'api'"#,
         r#"SELECT COUNT(*) FROM event_outbox
            WHERE event = $1
              AND atom_uuid((payload->>'target_id')) = $2
              AND payload->>'outcome' = 'error'
-             AND payload->'details'->>'transport' = 'graphql'"#,
+             AND payload->'details'->>'transport' = 'api'"#,
     )
     .bind(event)
     .bind(target_id)
