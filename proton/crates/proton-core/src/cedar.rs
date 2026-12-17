@@ -450,6 +450,10 @@ fn cedar_help(schema: &Schema, msg: &str) -> Option<String> {
             None => format!("`{ty}` is one of {}", values.join(", ")),
         });
     }
+    if let Some(rest) = msg.split("unrecognized action `Action::\"").nth(1) {
+        let id = rest.split('"').next().filter(|id| !id.contains('.'))?;
+        return Some(action_help(schema, id));
+    }
     if let Some(rest) = msg.split("attribute `").nth(1) {
         let name = rest.split('`').next().unwrap_or_default();
         if msg.contains("not found") {
@@ -481,6 +485,37 @@ fn tr_fail<T>(msg: impl Into<String>) -> Result<T, TrError> {
     Err((msg.into(), None))
 }
 
+/// Why `id` is no action of `model`: other models may have it.
+fn unknown_action(schema: &Schema, model: &str, id: &str) -> TrError {
+    let has = |m: &&Model| m.actions.iter().any(|a| a == id);
+    let on: Vec<&str> = (schema.models.values().filter(has))
+        .map(|m| m.name.as_str())
+        .collect();
+    if !on.is_empty() {
+        return (
+            format!("`{model}` has no action `{id}`, only {}", on.join(", ")),
+            Some(format!(
+                "add `{model}` to the resource of `{id}` in the schema"
+            )),
+        );
+    }
+    (
+        format!("unknown action `{id}`"),
+        Some(action_help(schema, id)),
+    )
+}
+
+/// What to write instead of `id`, an action no model has.
+fn action_help(schema: &Schema, id: &str) -> String {
+    let own = (schema.models.values()).flat_map(|m| m.actions.iter().map(String::as_str));
+    match closest(id, own.chain(["read", "create", "update", "delete"])) {
+        Some(c) => format!("did you mean `{c}`?"),
+        None => format!(
+            "declare an action of your own in the schema: `action \"{id}\" appliesTo {{ ... }}`"
+        ),
+    }
+}
+
 /// The targets an action scope names: `action == Action::"read"`,
 /// `action in [...]`, or every record action when it is open.
 fn targets(schema: &Schema, model: &str, action: &Value) -> Result<Vec<Target>, TrError> {
@@ -497,10 +532,12 @@ fn targets(schema: &Schema, model: &str, action: &Value) -> Result<Vec<Target>, 
     };
     ids.into_iter()
         .map(|id| match id.split_once('.') {
-            None if schema.models[model].actions.iter().any(|a| a == id) => Ok(Target::Custom(id.to_string())),
+            None if schema.models[model].actions.iter().any(|a| a == id) => {
+                Ok(Target::Custom(id.to_string()))
+            }
             None => Action::parse(id)
                 .map(Target::Action)
-                .ok_or_else(|| (format!("unknown action `{id}`"), Some("actions are read, create, update and delete, or read.<field> and update.<field>".into()))),
+                .ok_or_else(|| unknown_action(schema, model, id)),
             Some((a, f)) => {
                 let fa = match a {
                     "read" => FieldAction::Read,
@@ -509,7 +546,8 @@ fn targets(schema: &Schema, model: &str, action: &Value) -> Result<Vec<Target>, 
                 };
                 let m = &schema.models[model];
                 if !m.fields.contains_key(f) {
-                    let help = closest(f, m.fields.keys().map(String::as_str)).map(|c| format!("did you mean `{a}.{c}`?"));
+                    let help = closest(f, m.fields.keys().map(String::as_str))
+                        .map(|c| format!("did you mean `{a}.{c}`?"));
                     return Err((format!("`{model}` has no field `{f}`"), help));
                 }
                 Ok(Target::Field(f.to_string(), fa))

@@ -363,13 +363,20 @@ pub(crate) fn schema_table(
             }
         }
         // Actions on a built-in the file does not declare (`manage_credentials`
-        // on Atom's `Human`) extend it.
+        // on Atom's `Human`) extend it; those on any other model are for the
+        // file that declares it.
+        let mut elsewhere = Table::new();
         for (name, actions) in std::mem::take(&mut custom) {
             if builtins.contains(&name.as_str()) {
                 let mut body = Table::new();
                 body.insert("actions".into(), Value::Array(actions));
                 extends.insert(name, Value::Table(body));
+            } else {
+                elsewhere.insert(name, Value::Array(actions));
             }
+        }
+        if !elsewhere.is_empty() {
+            out.insert("actions".into(), Value::Table(elsewhere));
         }
         if !roles.is_empty() {
             out.insert("roles".into(), Value::Array(roles));

@@ -404,6 +404,15 @@ impl Model {
     pub fn field(&self, name: &str) -> Option<&Field> {
         self.fields.get(name)
     }
+
+    /// Give it actions of the app's own, each once.
+    fn add_actions(&mut self, actions: Vec<String>) {
+        for a in actions {
+            if !self.actions.contains(&a) {
+                self.actions.push(a);
+            }
+        }
+    }
 }
 
 /// Snake-case a model or field name: `ProjectMember` -> `project_member`.
@@ -513,6 +522,9 @@ struct Resolver {
     project: IndexMap<String, RawModel>,
     prelude: IndexMap<String, RawModel>,
     extends: Vec<(String, String, Table)>,
+    /// Actions a file declares on models of other files: the file, the model
+    /// and the actions.
+    actions: Vec<(String, String, Vec<String>)>,
     /// The file each model was declared in, for diagnostics.
     files: BTreeMap<String, String>,
     /// Policies by model, from `.cedar` files.
@@ -561,6 +573,7 @@ impl Resolver {
             return;
         }
         self.apply_extends();
+        self.attach_actions();
         if self.runtime == Runtime::Atom {
             self.atom_principals();
         }
@@ -653,6 +666,12 @@ impl Resolver {
                             .at(format!("context.{action}")),
                     ),
                 }
+            }
+        }
+        if let Some(Value::Table(on)) = t.remove("actions") {
+            for (model, v) in on {
+                let actions = string_list(&v).unwrap_or_default();
+                self.actions.push((file.to_string(), model, actions));
             }
         }
         if let Some(Value::Table(ext)) = t.remove("extend") {
@@ -1140,11 +1159,28 @@ impl Resolver {
                     .and_then(string_list)
                     .unwrap_or_default(),
             );
-            model.actions.extend(
+            model.add_actions(
                 body.get("actions")
                     .and_then(string_list)
                     .unwrap_or_default(),
             );
+        }
+    }
+
+    /// Give every action to the models it names, whichever file declares them.
+    fn attach_actions(&mut self) {
+        for (file, name, actions) in std::mem::take(&mut self.actions) {
+            if let Some(m) = self.models.get_mut(&name) {
+                m.add_actions(actions);
+                continue;
+            }
+            let mut d = err("P0132", format!("action on unknown model `{name}`"))
+                .in_file(&file)
+                .at(format!("action {}", actions.join(", ")));
+            if let Some(c) = closest(&name, self.models.keys().map(String::as_str)) {
+                d = d.help(format!("did you mean `{c}`?"));
+            }
+            self.diags.push(d);
         }
     }
 
@@ -2104,6 +2140,91 @@ mod tests {
                 "{text}: {:?}",
                 c.diagnostics
             );
+        }
+    }
+
+    /// `core` declares models, `more` another, and one action for all of them.
+    fn two_files(resource: &str, policy: &str) -> Compiled {
+        let file = |name: &str, text: &str| Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        compile(&[
+            file(
+                "core.cedarschema",
+                "entity Channel { name: String, owner: User };
+                 entity Rule { name: String };
+                 action \"publish\" appliesTo { principal: [User], resource: [Channel] };",
+            ),
+            file(
+                "more.cedarschema",
+                &format!(
+                    "entity Dashboard {{ name: String }};
+                     action \"share\" appliesTo {{ principal: [User], resource: [{resource}] }};"
+                ),
+            ),
+            file("rules.cedar", policy),
+        ])
+    }
+
+    #[test]
+    fn an_action_applies_to_models_of_any_file() {
+        let policy = |model: &str, action: &str| {
+            format!(
+                "permit (principal is User, action == Action::\"{action}\", resource is {model});"
+            )
+        };
+        let c = two_files("Channel, Dashboard, Device", &policy("Channel", "share"));
+        assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
+        let models = c.schema.unwrap().models;
+        assert_eq!(models["Channel"].actions, ["publish", "share"]);
+        assert_eq!(models["Dashboard"].actions, ["share"]);
+        assert_eq!(models["Device"].actions, ["share"]);
+        assert!(models["Rule"].actions.is_empty());
+
+        // What cannot be meant is said where it is written.
+        for (resource, model, action, file, message, help) in [
+            (
+                "Chanel",
+                "Dashboard",
+                "read",
+                "more.cedarschema",
+                "action on unknown model `Chanel`",
+                "did you mean `Channel`?",
+            ),
+            (
+                "Channel, Dashboard",
+                "Rule",
+                "share",
+                "rules.cedar",
+                "`Rule` has no action `share`, only Channel, Dashboard",
+                "add `Rule` to the resource of `share` in the schema",
+            ),
+            (
+                "Channel",
+                "Channel",
+                "shrae",
+                "rules.cedar",
+                "Cedar: unrecognized action `Action::\"shrae\"`",
+                "did you mean `share`?",
+            ),
+            (
+                "Channel",
+                "Channel",
+                "archive",
+                "rules.cedar",
+                "Cedar: unrecognized action `Action::\"archive\"`",
+                "declare an action of your own in the schema: `action \"archive\" appliesTo { ... }`",
+            ),
+        ] {
+            let c = two_files(resource, &policy(model, action));
+            let [d] = &c.diagnostics[..] else {
+                panic!("{:?}", c.diagnostics)
+            };
+            assert_eq!(d.message, message);
+            assert_eq!(d.help.as_deref(), Some(help));
+            let at = format!("{:?} {:?}", d.file, d.path);
+            assert!(at.contains(file), "{at}");
         }
     }
 

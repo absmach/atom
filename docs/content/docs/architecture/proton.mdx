@@ -304,6 +304,7 @@ no Proton tool at runtime.
   `delete`, `manage_credentials`) and `File` (`read`, `update`, `delete`). An
   app with `@grant` templates also needs `manage_access` on the models they can
   point at: without it nobody makes grants there.
+  An action may be declared in any schema file, for models of any other.
   What the app leaves out is refused; at startup Atom logs a warning for each
   missing model and action, and with `ATOM_APP_STRICT=true` refuses to start.
   What an app leaves out on purpose, the deployment names in
