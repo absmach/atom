@@ -73,6 +73,7 @@ pub(crate) fn records(rows: &[ScopeRow], tenant: Option<Uuid>) -> Vec<ScopedReco
         .filter(|r| in_tenant(r, tenant))
         .filter_map(|r| {
             Some(ScopedRecord {
+                model: r.model.clone(),
                 action: Action::parse(&r.action)?,
                 id: proton_core::list::Value::Text(r.record?.to_string()),
             })
@@ -120,6 +121,7 @@ mod tests {
         assert_eq!(
             records(&rows, None),
             vec![ScopedRecord {
+                model: "Human".into(),
                 action: Action::Delete,
                 id: proton_core::list::Value::Text(one.to_string()),
             }]

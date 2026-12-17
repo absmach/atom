@@ -112,7 +112,7 @@ impl AccessContext {
         let ids: Vec<Value> = self
             .scoped_records
             .iter()
-            .filter(|r| r.action == action)
+            .filter(|r| r.model == model && r.action == action)
             .map(|r| r.id.clone())
             .collect();
         if ids.is_empty() {
@@ -160,10 +160,11 @@ fn id_literal(s: &str, d: Dialect) -> String {
     }
 }
 
-/// One record a scoped token reaches for `action`, of whichever model has
-/// it: a token limited to single records.
+/// One record of `model` a scoped token reaches for `action`: a token limited
+/// to single records. An id that is another model's reaches nothing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ScopedRecord {
+    pub model: String,
     pub action: Action,
     pub id: Value,
 }

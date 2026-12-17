@@ -301,12 +301,13 @@ async fn a_caller_in_many_tenants_lists_what_it_may_read_in_each() {
             }
         }
     };
-    let scope = |tenant, record| AccessTokenScope {
-        model: "Device".into(),
+    let scope_on = |model: &str, tenant, record| AccessTokenScope {
+        model: model.into(),
         action: "read".into(),
         tenant_id: tenant,
         record_id: record,
     };
+    let scope = |tenant, record| scope_on("Device", tenant, record);
     // One record in each tenant; where the caller reads none, neither does
     // the token. The last names a record of another tenant than its own.
     let mut scopes: Vec<_> = (0..99)
@@ -317,6 +318,14 @@ async fn a_caller_in_many_tenants_lists_what_it_may_read_in_each() {
         .filter_map(|i| seen_in(i).first().copied())
         .collect();
     assert_eq!(all(token(scopes).await).await, one_each);
+    // A record of the model the scope names, not of any that has the id.
+    let scopes = vec![
+        scope_on("Human", None, Some(caller)),
+        scope_on("Human", None, Some(devices[0].1)),
+        scope(None, Some(devices[0].2)),
+    ];
+    let named = BTreeSet::from([caller, devices[0].2]);
+    assert_eq!(all(token(scopes).await).await, named);
     // Every device, in two tenants only.
     let scopes = vec![
         scope(Some(devices[8].0), None),

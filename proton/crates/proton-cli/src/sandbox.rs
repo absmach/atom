@@ -1450,6 +1450,7 @@ mod tests {
             roles: req.roles.clone(),
             scopes: Some(Default::default()),
             scoped_records: vec![ScopedRecord {
+                model: "Device".into(),
                 action: Action::Read,
                 id: Value::Int(10),
             }],
@@ -1508,6 +1509,11 @@ mod tests {
                 .is_empty()
         };
         assert!(may(10, Action::Read) && !may(11, Action::Read) && !may(10, Action::Update));
+        // A scope on a record of one model reaches none of another's, whatever
+        // has that id.
+        let mut other = ctx.clone();
+        other.scoped_records[0].model = "Human".into();
+        assert!(rows(list_plan(&schema, &q, &other, Dialect::Sqlite).unwrap()).is_empty());
         let rename = [("name".to_string(), Some(Value::Text("x".into())))]
             .into_iter()
             .collect();
@@ -1525,6 +1531,7 @@ mod tests {
         .is_empty());
         let mut writer = ctx.clone();
         writer.scoped_records.push(ScopedRecord {
+            model: "Device".into(),
             action: Action::Update,
             id: Value::Int(10),
         });
