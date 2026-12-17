@@ -13,6 +13,7 @@ pub mod auth;
 pub mod authz;
 pub mod identity;
 pub mod managed_by;
+pub mod operation;
 pub mod platform_roles;
 pub mod purge;
 pub mod tenants;

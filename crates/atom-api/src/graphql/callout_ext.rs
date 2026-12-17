@@ -35,13 +35,16 @@ use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
 use crate::{
-    audit,
     auth::AuthContext,
     callout::{envelope::Actor, CalloutOutcome, Surface},
     identity::repo as identity_repo,
-    models::enums::AuditOutcome,
+    operation::audit_callout_deny,
     state::AppState,
 };
+
+/// The operations that ask their callout themselves, whichever API they are
+/// asked over (`operation::callout`): this extension leaves them alone.
+const ASK_THEMSELVES: [&str; 3] = ["tenants", "tenant", "myTenantRoles"];
 
 /// Factory registered on the schema builder. Reused across requests.
 pub struct CalloutExtensionFactory;
@@ -188,7 +191,8 @@ fn pending_callouts(
             match &item.node {
                 Selection::Field(field) => {
                     let name = field.node.name.node.as_str();
-                    if state.callouts.graphql_op(name).is_some() {
+                    let asks_itself = ASK_THEMSELVES.contains(&name);
+                    if !asks_itself && state.callouts.graphql_op(name).is_some() {
                         out.push(Pending {
                             resolver: name.to_string(),
                             args: field_args_to_json(&field.node, &variable),
@@ -250,41 +254,4 @@ async fn enrich_args(state: &AppState, resolver: &str, args: &mut JsonValue) {
             }
         }
     }
-}
-
-fn audit_callout_deny(
-    state: &AppState,
-    auth: &AuthContext,
-    operation: &str,
-    endpoint: &str,
-    reason: &str,
-) {
-    let pool = state.pool().clone();
-    let actor_id = (!auth.entity_id.is_nil()).then_some(auth.entity_id);
-    let tenant_id = auth.tenant_id;
-    let events_enabled = state.config.events.enabled();
-    let operation = operation.to_string();
-    let endpoint = endpoint.to_string();
-    let reason = reason.to_string();
-    state.background_tasks.spawn(async move {
-        audit::write(
-            &pool,
-            events_enabled,
-            audit::AuditEvent {
-                actor_entity_id: actor_id,
-                tenant_id,
-                target_kind: Some("callout"),
-                target_id: None,
-                event: "callout.deny",
-                outcome: AuditOutcome::Deny,
-                details: serde_json::json!({
-                    "operation": operation,
-                    "surface": "graphql",
-                    "endpoint": endpoint,
-                    "reason": reason,
-                }),
-            },
-        )
-        .await;
-    });
 }

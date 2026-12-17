@@ -17,6 +17,9 @@ pub enum AppError {
     Unauthorized(String),
     #[error("forbidden")]
     Forbidden,
+    /// Forbidden, with a reason meant for the caller.
+    #[error("{0}")]
+    Denied(String),
     #[error("{0}")]
     Conflict(String),
     #[error("{0}")]
@@ -41,7 +44,9 @@ impl AppError {
     pub fn audit_outcome(&self) -> crate::models::enums::AuditOutcome {
         use crate::models::enums::AuditOutcome;
         match self {
-            AppError::Unauthorized(_) | AppError::Forbidden => AuditOutcome::Deny,
+            AppError::Unauthorized(_) | AppError::Forbidden | AppError::Denied(_) => {
+                AuditOutcome::Deny
+            }
             _ => AuditOutcome::Error,
         }
     }
@@ -142,6 +147,7 @@ impl AppError {
                 Self::not_retryable(PublicErrorCode::Unauthenticated, m.clone())
             }
             AppError::Forbidden => Self::not_retryable(PublicErrorCode::Forbidden, "forbidden"),
+            AppError::Denied(m) => Self::not_retryable(PublicErrorCode::Forbidden, m.clone()),
             AppError::Conflict(m) => Self::not_retryable(PublicErrorCode::Conflict, m.clone()),
             AppError::PayloadTooLarge(m) => {
                 Self::not_retryable(PublicErrorCode::PayloadTooLarge, m.clone())
@@ -200,6 +206,7 @@ impl IntoResponse for AppError {
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m.clone()),
             AppError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, m.clone()),
             AppError::Forbidden => (StatusCode::FORBIDDEN, "forbidden".to_string()),
+            AppError::Denied(m) => (StatusCode::FORBIDDEN, m.clone()),
             AppError::Conflict(m) => (StatusCode::CONFLICT, m.clone()),
             AppError::PayloadTooLarge(m) => (StatusCode::PAYLOAD_TOO_LARGE, m.clone()),
             AppError::RateLimited {
@@ -271,6 +278,7 @@ impl From<AppError> for tonic::Status {
             AppError::BadRequest(msg) => tonic::Status::invalid_argument(msg),
             AppError::Unauthorized(msg) => tonic::Status::unauthenticated(msg),
             AppError::Forbidden => tonic::Status::permission_denied("forbidden"),
+            AppError::Denied(m) => tonic::Status::permission_denied(m),
             AppError::Conflict(msg) => tonic::Status::already_exists(msg),
             AppError::PayloadTooLarge(msg) => tonic::Status::invalid_argument(msg),
             AppError::RateLimited { message, .. } => tonic::Status::resource_exhausted(message),

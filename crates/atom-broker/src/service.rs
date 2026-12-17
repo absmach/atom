@@ -76,6 +76,7 @@ fn is_decision(err: &AppError) -> bool {
             | AppError::BadRequest(_)
             | AppError::Unauthorized(_)
             | AppError::Forbidden
+            | AppError::Denied(_)
             | AppError::Conflict(_)
             | AppError::RateLimited { .. }
     )

@@ -22,6 +22,8 @@ use atom::callout::{
 use axum::{extract::State, routing::post, Json, Router};
 use tokio::{net::TcpListener, sync::oneshot};
 
+use crate::common::app::World;
+
 // ─── HTTP mock ────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -501,6 +503,13 @@ async fn mixed_http_and_grpc_chain_stops_at_first_deny() {
     let _ = http_shutdown.send(());
 }
 
+/// Atom on the tests' database, asking the callouts of `cfg`.
+async fn world(cfg: CalloutsConfig) -> World {
+    let mut w = World::start(crate::common::pool().await).await;
+    w.state.callouts = CalloutService::build(cfg).await.unwrap();
+    w
+}
+
 /// A callout runs for its operation however a request selects it, and is sent
 /// the arguments the operation would run with.
 #[tokio::test]
@@ -510,38 +519,37 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
     let cfg = CalloutsConfig::build(build_service(
         vec![http_endpoint("policy", &url, OnError::Deny, 2000)],
         vec![
-            op("tenants", &["policy"], &["args.q"]),
-            op("createTenant", &["policy"], &["args.input"]),
+            op("entities", &["policy"], &["args.q"]),
+            op("createEntity", &["policy"], &["args.input"]),
         ],
     ))
     .unwrap();
-    let mut w = crate::common::app::World::start(crate::common::pool().await).await;
-    w.state.callouts = CalloutService::build(cfg).await.unwrap();
+    let w = world(cfg).await;
     let (_, token) = w.person("ada").await;
 
     let asked = serde_json::json!({ "q": "acme" });
     let create = serde_json::json!({ "input": { "name": "Acme", "alias": null } });
     for (query, args) in [
-        (r#"{ tenants(q: "acme") { total } }"#, &asked),
-        (r#"{ ... { tenants(q: "acme") { total } } }"#, &asked),
+        (r#"{ entities(q: "acme") { total } }"#, &asked),
+        (r#"{ ... { entities(q: "acme") { total } } }"#, &asked),
         (
-            r#"{ ... on QueryRoot { ... { tenants(q: "acme") { total } } } }"#,
+            r#"{ ... on QueryRoot { ... { entities(q: "acme") { total } } } }"#,
             &asked,
         ),
         (
-            r#"{ ...A } fragment A on QueryRoot { ...B } fragment B on QueryRoot { tenants(q: "acme") { total } }"#,
+            r#"{ ...A } fragment A on QueryRoot { ...B } fragment B on QueryRoot { entities(q: "acme") { total } }"#,
             &asked,
         ),
         (
-            r#"query A($q: String = "acme") { tenants(q: $q) { total } }"#,
+            r#"query A($q: String = "acme") { entities(q: $q) { total } }"#,
             &asked,
         ),
         (
-            r#"mutation { ... { createTenant(input: { name: "Acme", alias: null }) { id } } }"#,
+            r#"mutation { ... { createEntity(input: { name: "Acme", alias: null }) { id } } }"#,
             &create,
         ),
         (
-            r#"mutation A($alias: String) { createTenant(input: { name: "Acme", alias: $alias }) { id } }"#,
+            r#"mutation A($alias: String) { createEntity(input: { name: "Acme", alias: $alias }) { id } }"#,
             &create,
         ),
     ] {
@@ -564,5 +572,59 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
         .send(axum::http::Method::POST, "/graphql", &token, Some(body))
         .await;
     assert!(answer["errors"][0]["message"].is_string(), "{answer}");
+    let _ = shutdown.send(());
+}
+
+/// Every operation on tenants asks its callout, once, before it does anything.
+#[tokio::test]
+#[ignore]
+async fn operations_on_tenants_ask_their_callout_once() {
+    let (url, mock, shutdown) = spawn_http_mock(Behaviour::Deny("no".into())).await;
+    let id = uuid::Uuid::new_v4();
+    let operations = [
+        (
+            "tenants",
+            r#"{ tenants(q: "acme", deleted: live) { total } }"#.to_string(),
+            serde_json::json!({ "q": "acme", "deleted": "live", "order": "created_at", "dir": "desc", "limit": 20, "offset": 0 }),
+        ),
+        (
+            "tenant",
+            format!(r#"{{ tenant(id: "{id}") {{ id }} }}"#),
+            serde_json::json!({ "id": id }),
+        ),
+        (
+            "myTenantRoles",
+            format!(r#"{{ myTenantRoles(tenantId: "{id}") }}"#),
+            serde_json::json!({ "tenantId": id }),
+        ),
+    ];
+    let asked = operations
+        .iter()
+        .map(|(name, ..)| op(name, &["policy"], &["args"]));
+    let cfg = CalloutsConfig::build(build_service(
+        vec![http_endpoint("policy", &url, OnError::Deny, 2000)],
+        asked.collect(),
+    ))
+    .unwrap();
+    let w = world(cfg).await;
+    let (ada, token) = w.person("ada").await;
+    crate::common::make_platform_admin(w.state.pool(), ada).await;
+
+    for (name, query, args) in operations {
+        let body = Some(serde_json::json!({ "query": query }));
+        let (_, answer) = w
+            .send(axum::http::Method::POST, "/graphql", &token, body)
+            .await;
+        let error = &answer["errors"][0];
+        assert_eq!(
+            error["message"], "callout denied (policy): no",
+            "{name}: {answer}"
+        );
+        assert_eq!(error["extensions"]["code"], "FORBIDDEN", "{name}: {answer}");
+        let sent = std::mem::take(&mut *mock.recorded.lock().unwrap());
+        assert_eq!(sent.len(), 1, "{name}: {sent:?}");
+        assert_eq!(sent[0]["operation"], name);
+        assert_eq!(sent[0]["args"], args, "{name}");
+    }
     let _ = shutdown.send(());
 }

@@ -2,16 +2,12 @@ use async_graphql::{Context, Object, Result, ID};
 
 use crate::{
     audit,
-    auth::{has_capability_in_scope, AuthContext, Scope},
+    auth::Scope,
     authz::proton,
     error::AppError,
-    models::{
-        enums::{DeletedFilter, TenantStatus},
-        tenant as tenant_model,
-        tenant::ListTenants,
-    },
+    models::{enums::TenantStatus, tenant as tenant_model, tenant::ListTenants},
     state::AppState,
-    tenants::{email as tenant_email, repo as tenant_repo},
+    tenants::{email as tenant_email, repo as tenant_repo, service},
 };
 
 use super::{
@@ -50,7 +46,6 @@ impl TenantQuery {
     ) -> Result<TenantList> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let deleted = parse_deleted_filter(deleted);
         let params = ListTenants {
             id: parse_optional_id(id, "id")?,
             id_contains,
@@ -59,33 +54,15 @@ impl TenantQuery {
             alias,
             tags,
             status: parse_optional_tenant_status(status),
-            deleted,
+            deleted: parse_deleted_filter(deleted),
             limit: limit.map(i64::from).unwrap_or(20),
             offset: offset.map(i64::from).unwrap_or(0),
             order: parse_tenant_order(order),
             dir: parse_sort_dir(dir),
         };
-        let list = if deleted != DeletedFilter::Live {
-            crate::authz::proton::require(
-                state.pool(),
-                &auth,
-                crate::authz::proton::Check::platform(&auth, "manage_platform"),
-            )
+        let list = service::list(state, &auth, params)
             .await
             .map_err(gql_error)?;
-            tenant_repo::list_tenants(state.pool(), params)
-                .await
-                .map_err(gql_error)?
-        } else if can_list_all_tenants(state.pool(), &auth).await? {
-            tenant_repo::list_tenants(state.pool(), params)
-                .await
-                .map_err(gql_error)?
-        } else {
-            tenant_repo::list_tenants_for_entity(state.pool(), &auth, params)
-                .await
-                .map_err(gql_error)?
-        };
-
         Ok(TenantList {
             items: list.items.into_iter().map(Tenant::from).collect(),
             total: list.total,
@@ -96,10 +73,7 @@ impl TenantQuery {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let id = parse_id(id, "id")?;
-        require_tenant_read_access(state, &auth, id).await?;
-        let tenant = tenant_repo::get_tenant(state.pool(), id)
-            .await
-            .map_err(gql_error)?;
+        let tenant = service::get(state, &auth, id).await.map_err(gql_error)?;
         Ok(tenant.into())
     }
 
@@ -223,13 +197,9 @@ impl TenantQuery {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        require_tenant_read_access(state, &auth, tenant_id).await?;
-        Ok(
-            tenant_repo::member_roles(state.pool(), tenant_id, auth.entity_id)
-                .await
-                .map_err(gql_error)?
-                .unwrap_or_default(),
-        )
+        service::my_roles(state, &auth, tenant_id)
+            .await
+            .map_err(gql_error)
     }
 
     async fn my_tenant_invitations(
@@ -1055,43 +1025,6 @@ fn tenant_status_event(status: &TenantStatus) -> &'static str {
         TenantStatus::Frozen => "tenant.freeze",
         TenantStatus::Deleted => "tenant.delete",
     }
-}
-
-/// May the caller read `tenant_id`: whoever may list every tenant, a member
-/// (even of an inactive tenant), or whom the app's rules allow.
-async fn require_tenant_read_access(
-    state: &AppState,
-    auth: &AuthContext,
-    tenant_id: uuid::Uuid,
-) -> Result<()> {
-    if can_list_all_tenants(state.pool(), auth).await?
-        || tenant_repo::member_roles(state.pool(), tenant_id, auth.entity_id)
-            .await
-            .map_err(gql_error)?
-            .is_some()
-        || proton::allowed(
-            state.pool(),
-            auth,
-            proton::Check::tenant(auth, tenant_id, "read"),
-        )
-        .await
-        .map_err(gql_error)?
-    {
-        return Ok(());
-    }
-    Err(gql_error(AppError::Forbidden))
-}
-
-async fn can_list_all_tenants(pool: &crate::db::Database, auth: &AuthContext) -> Result<bool> {
-    for capability in ["read", "manage"] {
-        if has_capability_in_scope(pool, auth, capability, Scope::Platform)
-            .await
-            .map_err(gql_error)?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]

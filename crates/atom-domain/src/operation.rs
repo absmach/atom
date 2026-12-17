@@ -1,0 +1,79 @@
+//! What every operation does, whichever API asks for it.
+
+use serde_json::Value;
+
+use crate::{
+    audit::{self, AuditEvent},
+    auth::AuthContext,
+    callout::{envelope::Actor, CalloutOutcome, Surface},
+    error::AppError,
+    models::enums::AuditOutcome,
+    state::AppState,
+};
+
+/// Ask the callout configured for the operation `name`, if there is one, with
+/// the `args` the operation was given. An operation asks before it does
+/// anything, its own checks included.
+pub async fn callout(
+    state: &AppState,
+    auth: &AuthContext,
+    name: &str,
+    args: impl FnOnce() -> Value,
+) -> Result<(), AppError> {
+    if state.callouts.graphql_op(name).is_none() {
+        return Ok(());
+    }
+    let actor = Actor::from(auth);
+    let asked = state
+        .callouts
+        .check(Surface::GraphQL, name, actor, args())
+        .await;
+    match asked {
+        CalloutOutcome::Allow | CalloutOutcome::NotConfigured => Ok(()),
+        CalloutOutcome::Deny {
+            reason,
+            endpoint_id,
+        } => {
+            audit_callout_deny(state, auth, name, &endpoint_id, &reason);
+            Err(AppError::Denied(format!(
+                "callout denied ({endpoint_id}): {reason}"
+            )))
+        }
+    }
+}
+
+/// Record that the endpoint `endpoint` refused `operation`.
+pub fn audit_callout_deny(
+    state: &AppState,
+    auth: &AuthContext,
+    operation: &str,
+    endpoint: &str,
+    reason: &str,
+) {
+    let pool = state.pool().clone();
+    let actor_id = (!auth.entity_id.is_nil()).then_some(auth.entity_id);
+    let tenant_id = auth.tenant_id;
+    let events_enabled = state.config.events.enabled();
+    let details = serde_json::json!({
+        "operation": operation,
+        "surface": "graphql",
+        "endpoint": endpoint,
+        "reason": reason,
+    });
+    state.background_tasks.spawn(async move {
+        audit::write(
+            &pool,
+            events_enabled,
+            AuditEvent {
+                actor_entity_id: actor_id,
+                tenant_id,
+                target_kind: Some("callout"),
+                target_id: None,
+                event: "callout.deny",
+                outcome: AuditOutcome::Deny,
+                details,
+            },
+        )
+        .await;
+    });
+}
