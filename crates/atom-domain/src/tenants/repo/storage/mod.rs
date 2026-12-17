@@ -630,22 +630,17 @@ pub(super) async fn member_tenant_ids(
     pool: &Database,
     entity_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    let sql = "SELECT tenant_id FROM tenant_memberships
-               WHERE principal_id = $1 AND status = 'active'
-               ORDER BY tenant_id";
     match pool {
-        Database::Postgres(pool) => {
-            sqlx::query_scalar(sql)
-                .bind(entity_id)
-                .fetch_all(pool)
-                .await
-        }
-        Database::Sqlite(db) => {
-            sqlx::query_scalar(sql)
-                .bind(entity_id)
-                .fetch_all(&db.pool)
-                .await
-        }
+        Database::Postgres(pool) => postgres::member_tenant_ids(pool, entity_id).await,
+        Database::Sqlite(db) => sqlite::member_tenant_ids(&db.pool, entity_id).await,
+    }
+}
+
+/// The tenant whose alias is exactly `alias`, active or not.
+pub(super) async fn id_by_alias(pool: &Database, alias: &str) -> Result<Option<Uuid>, sqlx::Error> {
+    match pool {
+        Database::Postgres(pool) => postgres::id_by_alias(pool, alias).await,
+        Database::Sqlite(db) => sqlite::id_by_alias(&db.pool, alias).await,
     }
 }
 
@@ -658,28 +653,11 @@ pub(super) async fn set_member_roles(
     roles: &[String],
 ) -> Result<u64, sqlx::Error> {
     match tx {
-        DbTransaction::Postgres(conn) => sqlx::query(
-            "UPDATE tenant_memberships SET roles = $3
-             WHERE tenant_id = $1 AND principal_id = $2 AND roles IS DISTINCT FROM $3",
-        )
-        .bind(tenant_id)
-        .bind(entity_id)
-        .bind(roles)
-        .execute(&mut **conn)
-        .await
-        .map(|result| result.rows_affected()),
+        DbTransaction::Postgres(conn) => {
+            postgres::set_member_roles(conn, tenant_id, entity_id, roles).await
+        }
         DbTransaction::Sqlite(conn) => {
-            let roles = serde_json::to_string(roles).expect("role names serialize");
-            sqlx::query(
-                "UPDATE tenant_memberships SET roles = $3
-                 WHERE tenant_id = $1 AND principal_id = $2 AND roles IS NOT $3",
-            )
-            .bind(tenant_id)
-            .bind(entity_id)
-            .bind(roles)
-            .execute(&mut **conn)
-            .await
-            .map(|result| result.rows_affected())
+            sqlite::set_member_roles(conn, tenant_id, entity_id, roles).await
         }
     }
 }
@@ -691,22 +669,9 @@ pub(super) async fn member_roles(
     tenant_id: Uuid,
     entity_id: Uuid,
 ) -> Result<Option<Vec<String>>, sqlx::Error> {
-    let sql = "SELECT roles FROM tenant_memberships
-               WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'";
     match pool {
-        Database::Postgres(pool) => {
-            sqlx::query_scalar::<_, Vec<String>>(sql)
-                .bind(tenant_id)
-                .bind(entity_id)
-                .fetch_optional(pool)
-                .await
-        }
-        Database::Sqlite(db) => sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(sql)
-            .bind(tenant_id)
-            .bind(entity_id)
-            .fetch_optional(&db.pool)
-            .await
-            .map(|roles| roles.map(|roles| roles.0)),
+        Database::Postgres(pool) => postgres::member_roles(pool, tenant_id, entity_id).await,
+        Database::Sqlite(db) => sqlite::member_roles(&db.pool, tenant_id, entity_id).await,
     }
 }
 
@@ -718,24 +683,8 @@ pub(super) async fn member_roles_in_tx(
 ) -> Result<Option<Vec<String>>, sqlx::Error> {
     match tx {
         DbTransaction::Postgres(conn) => {
-            sqlx::query_scalar::<_, Vec<String>>(
-                "SELECT roles FROM tenant_memberships
-                 WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'
-                 FOR UPDATE",
-            )
-            .bind(tenant_id)
-            .bind(entity_id)
-            .fetch_optional(&mut **conn)
-            .await
+            postgres::member_roles_in_tx(conn, tenant_id, entity_id).await
         }
-        DbTransaction::Sqlite(conn) => sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
-            "SELECT roles FROM tenant_memberships
-             WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'",
-        )
-        .bind(tenant_id)
-        .bind(entity_id)
-        .fetch_optional(&mut **conn)
-        .await
-        .map(|roles| roles.map(|roles| roles.0)),
+        DbTransaction::Sqlite(conn) => sqlite::member_roles_in_tx(conn, tenant_id, entity_id).await,
     }
 }

@@ -1020,3 +1020,77 @@ fn tenant_order_by(order: TenantOrderField, dir: SortDir) -> &'static str {
         (TenantOrderField::Status, SortDir::Desc) => "status DESC, id ASC",
     }
 }
+
+pub(super) async fn member_tenant_ids(
+    pool: &sqlx::SqlitePool,
+    entity_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT tenant_id FROM tenant_memberships
+         WHERE principal_id = $1 AND status = 'active'
+         ORDER BY tenant_id",
+    )
+    .bind(entity_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub(super) async fn id_by_alias(
+    pool: &sqlx::SqlitePool,
+    alias: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM tenants WHERE alias = $1 AND deleted_at IS NULL")
+        .bind(alias)
+        .fetch_optional(pool)
+        .await
+}
+
+pub(super) async fn set_member_roles(
+    conn: &mut sqlx::SqliteConnection,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+    roles: &[String],
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        "UPDATE tenant_memberships SET roles = $3
+         WHERE tenant_id = $1 AND principal_id = $2 AND roles IS NOT $3",
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .bind(serde_json::to_string(roles).expect("role names serialize"))
+    .execute(conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+pub(super) async fn member_roles(
+    pool: &sqlx::SqlitePool,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+) -> Result<Option<Vec<String>>, sqlx::Error> {
+    sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
+        "SELECT roles FROM tenant_memberships
+         WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'",
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .fetch_optional(pool)
+    .await
+    .map(|roles| roles.map(|roles| roles.0))
+}
+
+pub(super) async fn member_roles_in_tx(
+    conn: &mut sqlx::SqliteConnection,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+) -> Result<Option<Vec<String>>, sqlx::Error> {
+    sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
+        "SELECT roles FROM tenant_memberships
+         WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'",
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .fetch_optional(conn)
+    .await
+    .map(|roles| roles.map(|roles| roles.0))
+}

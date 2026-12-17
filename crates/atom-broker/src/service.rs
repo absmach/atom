@@ -234,22 +234,9 @@ impl BrokerAuth {
             Some(segment) => match Uuid::parse_str(segment) {
                 Ok(id) => Some(id),
                 Err(_) => {
-                    let sql = "SELECT id FROM tenants WHERE alias = $1 AND deleted_at IS NULL";
-                    let id: Option<Uuid> = match pool {
-                        atom_core::db::Database::Postgres(p) => {
-                            sqlx::query_scalar(sql)
-                                .bind(segment)
-                                .fetch_optional(p)
-                                .await
-                        }
-                        atom_core::db::Database::Sqlite(l) => {
-                            sqlx::query_scalar(sql)
-                                .bind(segment)
-                                .fetch_optional(&l.pool)
-                                .await
-                        }
-                    }
-                    .map_err(|e| failed(e.to_string()))?;
+                    let id = atom_domain::tenants::repo::tenant_id_by_alias(pool, segment)
+                        .await
+                        .map_err(|e| failed(e.to_string()))?;
                     match id {
                         Some(id) => Some(id),
                         None => return Ok(Response::new(authz_denied("topic names no tenant"))),

@@ -195,10 +195,6 @@ pub async fn list_tenants(pool: &Database, params: ListTenants) -> Result<Tenant
     storage::list_tenants(pool, params, None).await
 }
 
-/// The tenants the caller may see: those it is an active member of whose
-/// `read` the app's rules allow it (a scoped token's scopes, an inactive
-/// tenant and the caller's own lifecycle included), filtered and paged by
-/// `params`.
 /// The tenants `entity_id` is an active member of.
 pub async fn active_member_tenant_ids(
     pool: &Database,
@@ -209,6 +205,15 @@ pub async fn active_member_tenant_ids(
         .map_err(db_err)
 }
 
+/// The tenant whose alias is exactly `alias`, active or not.
+pub async fn tenant_id_by_alias(pool: &Database, alias: &str) -> Result<Option<Uuid>, AppError> {
+    storage::id_by_alias(pool, alias).await.map_err(db_err)
+}
+
+/// The tenants the caller may see: those it is an active member of whose
+/// `read` the app's rules allow it (a scoped token's scopes, an inactive
+/// tenant and the caller's own lifecycle included), filtered and paged by
+/// `params`.
 pub async fn list_tenants_for_entity(
     pool: &Database,
     auth: &crate::auth::AuthContext,
