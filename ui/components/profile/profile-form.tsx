@@ -63,14 +63,14 @@ const UPDATE_ENTITY_MUTATION = `
 const CREDENTIALS_QUERY = `
   query ProfileCredentials($entityId: ID!) {
     credentials(entityId: $entityId) {
-      items { id kind }
+      items { id kind status }
     }
   }
 `;
 
-const REVOKE_CREDENTIAL_MUTATION = `
-  mutation RevokeProfileCredential($entityId: ID!, $credentialId: ID!) {
-    revokeCredential(entityId: $entityId, credentialId: $credentialId)
+const CHANGE_PASSWORD_MUTATION = `
+  mutation ChangeProfilePassword($currentPassword: String!, $newPassword: String!) {
+    changeOwnPassword(currentPassword: $currentPassword, newPassword: $newPassword)
   }
 `;
 
@@ -137,7 +137,7 @@ type EntityData = {
 };
 
 type CredentialsData = {
-  credentials: { items: { id: string; kind: string }[] };
+  credentials: { items: { id: string; kind: string; status: string }[] };
 };
 
 // One action on the records of one of the app's models, in every tenant or
@@ -225,6 +225,7 @@ const accountSchema = z.object({
 
 const passwordSchema = z
   .object({
+    currentPassword: z.string(),
     newPassword: z.string().min(1, "New password is required"),
     confirmPassword: z.string(),
   })
@@ -377,52 +378,101 @@ function AccountSection({
 }
 
 function PasswordSection({ entityId }: { entityId: string }) {
+  const queryClient = useQueryClient();
   const form = useForm<PasswordValues>({
     resolver: zodResolver(passwordSchema),
-    defaultValues: { newPassword: "", confirmPassword: "" },
+    defaultValues: {
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
+    },
   });
+
+  // Someone with a password changes it with the current one; someone signed
+  // in another way (OAuth) sets a first one.
+  const credentials = useQuery({
+    queryKey: ["profile-credentials", entityId],
+    queryFn: () =>
+      graphqlClient<CredentialsData>({
+        query: CREDENTIALS_QUERY,
+        variables: { entityId },
+      }),
+  });
+  const hasPassword =
+    credentials.data?.credentials?.items.some(
+      (c) => c.kind === "password" && c.status === "active",
+    ) ?? true;
 
   const changePassword = useMutation({
     mutationFn: async (values: PasswordValues) => {
-      const creds = await graphqlClient<CredentialsData>({
-        query: CREDENTIALS_QUERY,
-        variables: { entityId },
-      });
-      const passwordCred = creds.credentials.items.find(
-        (c) => c.kind === "password",
-      );
-      if (passwordCred) {
+      if (hasPassword) {
         await graphqlClient({
-          query: REVOKE_CREDENTIAL_MUTATION,
-          variables: { entityId, credentialId: passwordCred.id },
+          query: CHANGE_PASSWORD_MUTATION,
+          variables: {
+            currentPassword: values.currentPassword,
+            newPassword: values.newPassword,
+          },
+        });
+      } else {
+        await graphqlClient({
+          query: CREATE_PASSWORD_MUTATION,
+          variables: { entityId, password: values.newPassword },
         });
       }
-      await graphqlClient({
-        query: CREATE_PASSWORD_MUTATION,
-        variables: { entityId, password: values.newPassword },
-      });
     },
     onSuccess: () => {
-      toast.success("Password updated");
+      toast.success(hasPassword ? "Password changed" : "Password set");
       form.reset();
+      queryClient.invalidateQueries({
+        queryKey: ["profile-credentials", entityId],
+      });
     },
     onError: (err) => toast.error(err.message),
   });
 
+  const submit = (values: PasswordValues) => {
+    if (hasPassword && !values.currentPassword) {
+      form.setError("currentPassword", {
+        message: "Current password is required",
+      });
+      return;
+    }
+    changePassword.mutate(values);
+  };
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Change Password</CardTitle>
+        <CardTitle>
+          {hasPassword ? "Change Password" : "Set Password"}
+        </CardTitle>
         <CardDescription>
-          Setting a new password will invalidate your current one.
+          {hasPassword
+            ? "Your other signed-in sessions end when you change it."
+            : "Sign in with your email and this password too."}
         </CardDescription>
       </CardHeader>
       <CardContent>
         <Form {...form}>
-          <form
-            className="grid gap-4"
-            onSubmit={form.handleSubmit((v) => changePassword.mutate(v))}
-          >
+          <form className="grid gap-4" onSubmit={form.handleSubmit(submit)}>
+            {hasPassword ? (
+              <FormField
+                control={form.control}
+                name="currentPassword"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Current Password</FormLabel>
+                    <FormControl>
+                      <PasswordInput
+                        autoComplete="current-password"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : null}
             <FormField
               control={form.control}
               name="newPassword"
@@ -454,7 +504,7 @@ function PasswordSection({ entityId }: { entityId: string }) {
                 {changePassword.isPending ? (
                   <Loader2 className="animate-spin" />
                 ) : null}
-                Update password
+                {hasPassword ? "Change password" : "Set password"}
               </Button>
             </div>
           </form>

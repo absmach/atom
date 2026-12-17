@@ -328,3 +328,91 @@ describe("ProfileForm access tokens", () => {
     });
   });
 });
+
+describe("ProfileForm password", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  function answer(credentials: { id: string; kind: string; status: string }[]) {
+    mocks.graphqlClient.mockReset();
+    mocks.toastError.mockReset();
+    mocks.toastSuccess.mockReset();
+    mocks.graphqlClient.mockImplementation(async ({ query }) => {
+      if (query.includes("ProfileEntity")) return profileResponse;
+      if (query.includes("ProfileAccessTokens")) return tokensResponse;
+      if (query.includes("ProfileCredentials")) {
+        return { credentials: { items: credentials } };
+      }
+      if (query.includes("ChangeProfilePassword")) {
+        return { changeOwnPassword: true };
+      }
+      if (query.includes("CreateProfilePassword")) {
+        return { createPassword: true };
+      }
+      return {};
+    });
+  }
+
+  const sent = (name: string) =>
+    mocks.graphqlClient.mock.calls.filter(([request]) =>
+      request.query.includes(name),
+    );
+
+  it("changes a password with the current one, revoking nothing", async () => {
+    answer([{ id: "pw-1", kind: "password", status: "active" }]);
+    const user = userEvent.setup();
+    renderProfileForm();
+
+    await user.type(await screen.findByLabelText("Current Password"), "old");
+    await user.type(screen.getByLabelText("New Password"), "new-one");
+    await user.type(screen.getByLabelText("Confirm Password"), "new-one");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    await waitFor(() => {
+      expect(sent("ChangeProfilePassword")[0]?.[0].variables).toEqual({
+        currentPassword: "old",
+        newPassword: "new-one",
+      });
+    });
+    expect(sent("CreateProfilePassword")).toHaveLength(0);
+    expect(sent("revokeCredential")).toHaveLength(0);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Password changed");
+  });
+
+  it("asks for the current password before changing it", async () => {
+    answer([{ id: "pw-1", kind: "password", status: "active" }]);
+    const user = userEvent.setup();
+    renderProfileForm();
+
+    await screen.findByLabelText("Current Password");
+    await user.type(screen.getByLabelText("New Password"), "new-one");
+    await user.type(screen.getByLabelText("Confirm Password"), "new-one");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    expect(
+      await screen.findByText("Current password is required"),
+    ).toBeInTheDocument();
+    expect(sent("ChangeProfilePassword")).toHaveLength(0);
+  });
+
+  it("sets a first password for who has none", async () => {
+    answer([{ id: "pw-0", kind: "password", status: "revoked" }]);
+    const user = userEvent.setup();
+    renderProfileForm();
+
+    await screen.findByText("Set Password");
+    expect(screen.queryByLabelText("Current Password")).toBeNull();
+    await user.type(screen.getByLabelText("New Password"), "first-one");
+    await user.type(screen.getByLabelText("Confirm Password"), "first-one");
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+
+    await waitFor(() => {
+      expect(sent("CreateProfilePassword")[0]?.[0].variables).toEqual({
+        entityId: "entity-1",
+        password: "first-one",
+      });
+    });
+    expect(sent("ChangeProfilePassword")).toHaveLength(0);
+  });
+});
