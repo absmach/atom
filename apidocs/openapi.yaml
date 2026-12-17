@@ -260,6 +260,10 @@ paths:
                 model: { type: string }
                 id: { type: string, format: uuid }
                 action: { type: string }
+                context:
+                  type: object
+                  additionalProperties: { type: string }
+                  description: The request attributes the app declares on the action, such as a broker topic's `subtopic`. One not given is empty to the rules.
       responses:
         "200":
           description: Decided
@@ -279,7 +283,8 @@ paths:
       description: >
         The tenant guard, and every allow and deny of the rule for the action,
         each with whether it holds on the record. Allowed is the guard, some
-        allow, and no deny.
+        allow, and no deny: the answer of `/app/check` for the same request. A
+        caller or tenant that is not active is a step of its own.
       security:
         - bearerAuth: []
       requestBody:
@@ -294,6 +299,10 @@ paths:
                 model: { type: string }
                 id: { type: string, format: uuid }
                 action: { type: string }
+                context:
+                  type: object
+                  additionalProperties: { type: string }
+                  description: The request attributes the app declares on the action, such as a broker topic's `subtopic`. One not given is empty to the rules.
       responses:
         "200":
           description: The decision and its steps

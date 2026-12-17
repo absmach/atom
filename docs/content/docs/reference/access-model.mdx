@@ -91,7 +91,9 @@ actions are never allowed to a scoped token. See
 
 `authzExplain` (and `/app/explain`) returns the rule's steps: the tenant
 guard, each `permit` and `forbid`, and whether each holds. A refused lifecycle,
-an unknown caller or a token without the scope is a step of its own.
+an unknown caller or a token without the scope is a step of its own. Give it
+the `context` the check had, such as a broker topic's `subtopic`: an attribute
+not given is empty to the rules, so one that only tests `!=` may hold.
 
 ## What Changed
 

@@ -86,7 +86,8 @@ impl AuthzMutation {
         let state = ctx.data::<AppState>()?;
         require_explain_access(state.pool(), &auth).await?;
         let request = Request::parse(input)?;
-        let explained = proton::explain(state.pool(), &auth, request.check())
+        let context = request.context.clone();
+        let explained = proton::explain(state.pool(), &auth, request.check(), context)
             .await
             .map_err(gql_error)?;
         let response = AuthzExplainResponse::from(explained);

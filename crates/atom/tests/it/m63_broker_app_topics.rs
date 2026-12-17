@@ -261,6 +261,33 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
     assert!(!may(&by_id, bob, Action::Publish, &format!("{press}/control")).await);
     assert!(may(&by_id, bob, Action::Publish, &format!("{press}/controls")).await);
 
+    // An explanation given the same attributes comes out as the check does;
+    // an attribute not given is empty.
+    for (subtopic, expected) in [(Some("control"), false), (Some("temp"), true), (None, true)] {
+        let context: std::collections::BTreeMap<String, String> = subtopic
+            .map(|s| ("subtopic".to_string(), s.to_string()))
+            .into_iter()
+            .collect();
+        let allowed = app
+            .check_in_context(
+                &pool,
+                bob,
+                Some(acme),
+                "Line",
+                press,
+                "publish",
+                context.clone(),
+            )
+            .await
+            .expect("check");
+        let why = app
+            .explain(&pool, bob, Some(acme), "Line", press, "publish", context)
+            .await
+            .expect("explain");
+        assert_eq!(allowed, expected, "{subtopic:?}");
+        assert_eq!(why["allowed"], expected, "{subtopic:?}: {why}");
+    }
+
     // A route that is not one record, with no tenant to narrow it, is refused.
     let ambiguous = broker(&pool, app, "{resource}/#", "Line.route").await;
     assert!(!may(&ambiguous, bob, Action::Publish, "press/x").await);

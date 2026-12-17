@@ -29,8 +29,8 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
-    audit, auth::AuthContext, db::DbTransaction, error::AppError, models::enums::AuditOutcome,
-    state::AppState,
+    audit, auth::AuthContext, authz::proton, db::DbTransaction, error::AppError,
+    models::enums::AuditOutcome, state::AppState,
 };
 
 /// Commit a change to who may do what with its event, and audit it; a refusal
@@ -343,6 +343,10 @@ pub struct CheckRequest {
     id: Uuid,
     /// `read`, `update.name`, or one of the app's own actions (`publish`).
     action: String,
+    /// The request attributes the app declares on the action: a broker
+    /// topic's `subtopic`.
+    #[serde(default)]
+    context: std::collections::BTreeMap<String, String>,
 }
 
 /// `POST /app/check`: whether the caller may do an action on a record. In a
@@ -354,13 +358,14 @@ pub async fn check(
 ) -> Result<Json<Value>, AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
     let allowed = match app()?
-        .check(
+        .check_in_context(
             state.pool(),
             who(&auth)?,
             tenant,
             &req.model,
             req.id,
             &req.action,
+            req.context,
         )
         .await
     {
@@ -559,22 +564,21 @@ pub async fn members(
 
 /// `POST /app/explain`: why the caller may or may not do an action on a
 /// record: the tenant guard and each allow and deny, with whether it holds.
+/// A caller or tenant that is not active is a step of its own.
 pub async fn explain(
     State(state): State<AppState>,
     auth: AuthContext,
     Json(req): Json<CheckRequest>,
 ) -> Result<Json<Value>, AppError> {
     let tenant = req.tenant_id.or(auth.tenant_id);
-    let why = app()?
-        .explain(
-            state.pool(),
-            who(&auth)?,
-            tenant,
-            &req.model,
-            req.id,
-            &req.action,
-        )
-        .await
-        .map_err(list_error)?;
+    let check = proton::Check {
+        kind: "check",
+        subject: auth.entity_id,
+        model: &req.model,
+        id: req.id,
+        tenant,
+        action: &req.action,
+    };
+    let why = proton::explain(state.pool(), &auth, check, req.context).await?;
     Ok(Json(why))
 }

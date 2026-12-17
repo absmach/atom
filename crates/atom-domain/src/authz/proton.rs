@@ -322,12 +322,14 @@ async fn answer(
 }
 
 /// Why the app allows `check` or not: the tenant guard, and each allow and
-/// deny of the rule with whether it holds, as `{allowed, steps}`. An
+/// deny of the rule with whether it holds, as `{allowed, steps}`, for a
+/// request with the attributes of `context`, as in [`allowed_in_context`]. An
 /// inactive subject or tenant, or an unknown caller, is a step of its own.
 pub async fn explain(
     pool: &Database,
     auth: &AuthContext,
     check: Check<'_>,
+    context: std::collections::BTreeMap<String, String>,
 ) -> Result<serde_json::Value, AppError> {
     known(check.model, check.action)?;
     let refused = |kind: &str, rule: &str| {
@@ -340,7 +342,15 @@ pub async fn explain(
         return Ok(refused("token", "the token's credential is known"));
     };
     match project()?
-        .explain(pool, who, check.tenant, check.model, check.id, check.action)
+        .explain(
+            pool,
+            who,
+            check.tenant,
+            check.model,
+            check.id,
+            check.action,
+            context,
+        )
         .await
     {
         Ok(explained) => Ok(explained),

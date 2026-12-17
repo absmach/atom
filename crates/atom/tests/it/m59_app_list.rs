@@ -217,10 +217,17 @@ async fn the_directory_role_lists_the_people_of_a_tenant() {
     .expect("Acme is suspended");
     let (status, body) = send(&state, "/app/list", Some(&token), list(acme)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    let (status, body) = send(&state, "/app/check", Some(&token), read_acme).await;
+    let (status, body) = send(&state, "/app/check", Some(&token), read_acme.clone()).await;
     assert_eq!(
         (status, &body["allowed"]),
         (StatusCode::OK, &json!(false)),
+        "{body}"
+    );
+    // The explanation says so.
+    let (status, body) = send(&state, "/app/explain", Some(&token), read_acme).await;
+    assert_eq!(
+        (status, &body["allowed"], &body["steps"][0]["kind"]),
+        (StatusCode::OK, &json!(false), &json!("active")),
         "{body}"
     );
 }

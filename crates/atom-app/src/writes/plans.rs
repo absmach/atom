@@ -169,7 +169,9 @@ impl App {
 
     /// Why `caller` may or may not do `action` on record `id`: the tenant
     /// guard, and every allow and deny of the rule, each with whether it
-    /// holds. Allowed is the guard, some allow, and no deny.
+    /// holds. Allowed is the guard, some allow, and no deny: what
+    /// [`App::check_in_context`] answers with the same request attributes.
+    #[allow(clippy::too_many_arguments)]
     pub async fn explain(
         &self,
         db: &atom_core::db::Database,
@@ -178,10 +180,12 @@ impl App {
         model: &str,
         id: Uuid,
         action: &str,
+        context: std::collections::BTreeMap<String, String>,
     ) -> Result<serde_json::Value, ListError> {
         let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
-        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let mut ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        ctx.context = context;
         let plans = proton_core::contract::explain_plans(
             self.schema(),
             model,

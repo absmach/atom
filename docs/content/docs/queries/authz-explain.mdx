@@ -36,7 +36,7 @@ mutation {
 | `id` | Yes | The record |
 | `action` | Yes | The app's action on the model, for example `read` or `update` |
 | `tenantId` | No | The tenant the request is in. Without one, only records outside every tenant are reached |
-| `context` | No | Request attributes the app declares on the action, as an object of strings |
+| `context` | No | Request attributes the app declares on the action, as an object of strings. One not given is empty to the rules |
 
 A model or action the app does not have is a `BAD_REQUEST`. An inactive
 subject or tenant is allowed nothing.
