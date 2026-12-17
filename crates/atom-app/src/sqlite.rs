@@ -161,8 +161,31 @@ async fn caller(
     tenant: Option<uuid::Uuid>,
     platform: &[String],
 ) -> Result<Option<(crate::postgres::Caller, bool)>, sqlx::Error> {
-    let row: Option<(String, bool, String, String, bool)> = sqlx::query_as(
-        r#"SELECT p.kind,
+    let row: Option<Row> = sqlx::query_as(&caller_sql("(SELECT ?2 AS tenant) a"))
+        .bind(caller)
+        .bind(tenant)
+        .bind(serde_json::to_string(platform).expect("strings serialize"))
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(parsed).map(|(_, caller, active)| (caller, active)))
+}
+
+/// As on PostgreSQL (`postgres::Row`), with roles as JSON.
+type Row = (Option<uuid::Uuid>, String, bool, String, String, bool);
+
+/// A row's tenant, caller, and whether they are active.
+fn parsed(row: Row) -> (Option<uuid::Uuid>, crate::postgres::Caller, bool) {
+    let strings = |s: &str| serde_json::from_str::<Vec<String>>(s).unwrap_or_default();
+    let (tenant, kind, member, roles, platform, active) = row;
+    let caller = (kind, member, strings(&roles), strings(&platform));
+    (tenant, caller, active)
+}
+
+/// The query behind [`caller`], a row for each tenant of `asked`, which is
+/// `a (tenant)` made of `?2`.
+fn caller_sql(asked: &str) -> String {
+    format!(
+        r#"SELECT a.tenant, p.kind,
                   COALESCE(m.status = 'active', 0),
                   COALESCE(m.roles, '[]'),
                   (SELECT json_group_array(pr.role) FROM platform_roles pr
@@ -170,22 +193,14 @@ async fn caller(
                   COALESCE(e.status = 'active' AND e.deleted_at IS NULL
                       AND (e.tenant_id IS NULL OR EXISTS (SELECT 1 FROM tenants h
                            WHERE h.id = e.tenant_id AND h.status = 'active' AND h.deleted_at IS NULL))
-                      AND (?2 IS NULL OR EXISTS (SELECT 1 FROM tenants t
-                           WHERE t.id = ?2 AND t.status = 'active' AND t.deleted_at IS NULL)), 0)
+                      AND (a.tenant IS NULL OR EXISTS (SELECT 1 FROM tenants t
+                           WHERE t.id = a.tenant AND t.status = 'active' AND t.deleted_at IS NULL)), 0)
            FROM principals p
+           CROSS JOIN {asked}
            LEFT JOIN entities e ON e.id = p.id
-           LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = ?2
-           WHERE p.id = ?1"#,
+           LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = a.tenant
+           WHERE p.id = ?1"#
     )
-    .bind(caller)
-    .bind(tenant)
-    .bind(serde_json::to_string(platform).expect("strings serialize"))
-    .fetch_optional(pool)
-    .await?;
-    let strings = |s: &str| serde_json::from_str::<Vec<String>>(s).unwrap_or_default();
-    Ok(row.map(|(kind, member, roles, platform, active)| {
-        ((kind, member, strings(&roles), strings(&platform)), active)
-    }))
 }
 
 /// A scoped token's scopes. A token whose scopes are gone has none, and is
@@ -216,7 +231,42 @@ pub(crate) async fn context(
         Some(token) => Some(scopes(pool, token).await?),
         None => None,
     };
+    let scopes = scopes.as_deref();
     Ok(crate::postgres::access_context(who, tenant, row, scopes))
+}
+
+/// [`context`] in each of `tenants` where the caller is allowed anything.
+pub(crate) async fn contexts(
+    pool: &SqlitePool,
+    schema: &proton_core::schema::Schema,
+    who: crate::Who,
+    tenants: &[Option<uuid::Uuid>],
+) -> Result<Vec<proton_core::contract::AccessContext>, crate::ListError> {
+    let json = |v: serde_json::Value| v.to_string();
+    let hex: Vec<Option<String>> = tenants
+        .iter()
+        .map(|t| t.map(|t| t.simple().to_string()))
+        .collect();
+    let rows: Vec<Row> = sqlx::query_as(&caller_sql(
+        "(SELECT unhex(value) AS tenant FROM json_each(?2)) a",
+    ))
+    .bind(who.caller)
+    .bind(json(hex.into()))
+    .bind(json(schema.platform_roles().into_iter().collect()))
+    .fetch_all(pool)
+    .await?;
+    let scopes = match who.token {
+        Some(token) => Some(scopes(pool, token).await?),
+        None => None,
+    };
+    Ok(rows
+        .into_iter()
+        .map(parsed)
+        .filter(|(_, _, active)| *active)
+        .map(|(tenant, row, _)| {
+            crate::postgres::access_context(who, tenant, row, scopes.as_deref())
+        })
+        .collect())
 }
 
 /// A plan's SQL with its values bound by their types ([`crate::Param`]).

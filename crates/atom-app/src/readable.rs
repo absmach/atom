@@ -113,26 +113,17 @@ impl App {
         models: &[&str],
     ) -> Result<Readable, ListError> {
         let dialect = crate::dialect(db.kind());
-        let (mut parts, mut values) = (Vec::new(), Vec::new());
-        for tenant in tenants {
-            let ctx = match crate::context(db, self.schema(), who, *tenant).await {
-                Err(ListError::Inactive | ListError::UnknownCaller) => continue,
-                ctx => ctx?,
-            };
-            for model in models {
-                let q: crate::ListQuery =
-                    serde_json::from_value(serde_json::json!({ "model": model }))
-                        .map_err(|e| ListError::Plan(e.to_string()))?;
-                let plan = contract::ids_plan(self.schema(), &q, &ctx, dialect)
-                    .map_err(ListError::Plan)?;
-                parts.push(contract::shift(&plan.sql, dialect, values.len()));
-                values.extend(params(&plan.binds, db.kind())?);
-            }
-        }
+        let ctxs = crate::contexts(db, self.schema(), who, tenants).await?;
+        let plan =
+            contract::ids_plan(self.schema(), models, &ctxs, dialect).map_err(ListError::Plan)?;
+        let params = match &plan {
+            Some(plan) => params(&plan.binds, db.kind())?,
+            None => Vec::new(),
+        };
         Ok(Readable {
             dialect,
-            sql: (!parts.is_empty()).then(|| parts.join("\nUNION ALL\n")),
-            params: values,
+            sql: plan.map(|p| p.sql),
+            params,
         })
     }
 }

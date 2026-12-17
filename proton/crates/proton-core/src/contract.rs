@@ -271,24 +271,130 @@ pub fn count_plan(
     list_or_count(schema, q, ctx, d, Shape::Count)
 }
 
-/// The ids of every record of `q.model` the caller may read, filters
-/// applied, unordered and unpaged: one column, `id`, to use as a subquery
-/// (see [`shift`]) that puts what the caller may read into another query.
+/// The ids of every record of `models` the caller may read in the tenants of
+/// `ctxs`, the contexts of one caller, as one column `id`: a subquery (see
+/// [`shift`]) that puts what the caller may read into another query. None
+/// when it may read nothing.
+///
+/// Roles decide statically, so the tenants where the caller's roles and token
+/// come to the same share one SELECT, over the tenant records (which must
+/// exist): its size follows the role sets the caller holds, not its tenants.
 pub fn ids_plan(
     schema: &Schema,
-    q: &ListQuery,
-    ctx: &AccessContext,
+    models: &[&str],
+    ctxs: &[AccessContext],
     d: Dialect,
-) -> Result<Plan, String> {
-    list_or_count(schema, q, ctx, d, Shape::Ids)
+) -> Result<Option<Plan>, String> {
+    /// How many SELECTs go in one compound; SQLite takes no more than 500.
+    const TERMS: usize = 200;
+    /// The contexts, by place, in which one SELECT holds.
+    struct Group {
+        roles: BTreeSet<String>,
+        reach: Reach,
+        in_tenant: bool,
+        of: Vec<usize>,
+    }
+    let read = Target::Action(Action::Read);
+    let tenants = schema.tenant.as_ref().and_then(|t| schema.models.get(t));
+    let mut parts = Vec::new();
+    for model in models {
+        let m = schema
+            .models
+            .get(*model)
+            .ok_or_else(|| format!("unknown model `{model}`"))?;
+        let mut groups: Vec<Group> = Vec::new();
+        for (i, ctx) in ctxs.iter().enumerate() {
+            let reach = ctx.reach(model, &read);
+            let outsider = !ctx.admitted(schema) && m.scope != crate::schema::Scope::Global;
+            if outsider || reach == Reach::Nothing {
+                continue;
+            }
+            let roles = ctx.plan_roles(schema);
+            let in_tenant = ctx.tenant.is_some();
+            match groups
+                .iter_mut()
+                .find(|g| g.in_tenant == in_tenant && g.reach == reach && g.roles == roles)
+            {
+                Some(g) => g.of.push(i),
+                None => groups.push(Group {
+                    roles,
+                    reach,
+                    in_tenant,
+                    of: vec![i],
+                }),
+            }
+        }
+        for g in groups {
+            let mut from = format!("{} t", sql::ident(&m.table));
+            let mut wh = vec![list::readable(schema, m, Some(&g.roles), d)];
+            wh.extend(ctxs[g.of[0]].reach_sql(model, &read, "t", d));
+            if let Some(w) = tenants.filter(|_| g.in_tenant) {
+                from = format!("{} w CROSS JOIN {from}", sql::ident(&w.table));
+                wh[0] = list::substitute(&wh[0], |n| (n == "tenant").then(|| "w.id".into()));
+                let of: Vec<String> = g.of.iter().map(|i| format!(":tenant_{i}")).collect();
+                wh.push(format!("w.id IN ({})", of.join(", ")));
+            }
+            parts.push(format!(
+                "SELECT t.id FROM {from} WHERE ({})",
+                wh.join(") AND (")
+            ));
+        }
+    }
+    let Some(ctx) = ctxs.first().filter(|_| !parts.is_empty()) else {
+        return Ok(None);
+    };
+    while parts.len() > TERMS {
+        parts = parts
+            .chunks(TERMS)
+            .map(|c| format!("SELECT id FROM ({}) part", c.join("\nUNION ALL\n")))
+            .collect();
+    }
+    let (sql, binds) = bind(&parts.join("\nUNION ALL\n"), d, |name| {
+        let (source, value, ty) = match name {
+            "caller" => (Source::Caller, Some(ctx.caller.id.clone()), ColumnType::Id),
+            "caller_kind" => (
+                Source::CallerKind,
+                Some(Value::Text(ctx.caller.kind.clone())),
+                ColumnType::PrincipalKind,
+            ),
+            "now" => (
+                Source::Now,
+                Some(Value::Int(ctx.now)),
+                ColumnType::Scalar {
+                    scalar: Scalar::Timestamp,
+                },
+            ),
+            // Left in place only outside any tenant.
+            "tenant" => (Source::Tenant, None, ColumnType::Id),
+            _ => {
+                let of = name
+                    .strip_prefix("tenant_")
+                    .and_then(|i| ctxs.get(i.parse::<usize>().ok()?))
+                    .ok_or_else(|| missing(name))?;
+                (Source::Tenant, of.tenant.clone(), ColumnType::Id)
+            }
+        };
+        Ok(Bind { source, value, ty })
+    })?;
+    Ok(Some(Plan {
+        dialect: d,
+        sql,
+        binds,
+        columns: vec![PlanColumn {
+            name: "id".into(),
+            model: String::new(),
+            field: "id".into(),
+            ty: ColumnType::Id,
+            masked: false,
+        }],
+    }))
 }
 
-/// What a list plan returns: the page of rows, their count, or their ids.
+/// What a list plan returns: the page of rows, or their count.
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
     Rows,
     Count,
-    Ids,
 }
 
 /// `sql` with each placeholder (`$n` or `?n`, outside quoted strings) moved
@@ -360,13 +466,11 @@ fn list_or_count(
     let text = match (shape, scoped_out) {
         (Shape::Rows, false) => l.sql.clone(),
         (Shape::Count, false) => l.count_sql.clone(),
-        (Shape::Ids, false) => l.ids_sql.clone(),
         (Shape::Rows, true) => format!("SELECT * FROM ({}) scoped WHERE 1 = 0", l.sql),
         (Shape::Count, true) => format!(
             "SELECT count(*) AS count FROM ({}) scoped WHERE 1 = 0",
             l.count_sql
         ),
-        (Shape::Ids, true) => format!("SELECT id FROM ({}) scoped WHERE 1 = 0", l.ids_sql),
     };
     let text = &text;
     let (sql, binds) = bind(text, d, |name| {
@@ -401,20 +505,13 @@ fn list_or_count(
         Ok(Bind { source, value, ty })
     })?;
     if shape != Shape::Rows {
-        let (name, ty) = match shape {
-            Shape::Ids => ("id", ColumnType::Id),
-            _ => (
-                "count",
-                ColumnType::Scalar {
-                    scalar: Scalar::BigInt,
-                },
-            ),
-        };
         let columns = vec![PlanColumn {
-            name: name.into(),
+            name: "count".into(),
             model: q.model.clone(),
-            field: name.into(),
-            ty,
+            field: "count".into(),
+            ty: ColumnType::Scalar {
+                scalar: Scalar::BigInt,
+            },
             masked: false,
         }];
         return Ok(Plan {
@@ -1649,10 +1746,9 @@ SELECT"#,
             .unwrap()
             .sql
             .ends_with("scoped WHERE 1 = 0"));
-        assert!(ids_plan(&s, &list, &writer, d)
+        assert!(ids_plan(&s, &["Project"], &[writer.clone()], d)
             .unwrap()
-            .sql
-            .ends_with("scoped WHERE 1 = 0"));
+            .is_none());
         let guard = &explain_plans(&s, "Project", &id, &read, &writer, d).unwrap()[0];
         assert!(
             guard.2.sql.contains("1 = 0") && guard.1.contains("token"),
@@ -1663,23 +1759,30 @@ SELECT"#,
         assert!(open.scope_allows("Project", &Target::Custom("publish".into())));
     }
 
-    /// The ids plan reads the rows the count does, with no order or page, and
-    /// its placeholders shift past a query's own, outside quoted strings.
+    /// The ids plan has one SELECT for all tenants where the caller's roles
+    /// are the same, none where it may read nothing, and its placeholders
+    /// shift past a query's own, outside quoted strings.
     #[test]
     fn ids_plans_filter_other_queries() {
         let s = schema();
-        let list = q(r#"{"model":"Project","limit":5,"sort":{"field":"name"}}"#);
-        let c = ctx(true);
+        let within = |tenant: i64, role: &str, member: bool| {
+            let mut c = ctx(member);
+            c.tenant = Some(Value::Int(tenant));
+            c.roles = [role.to_string()].into();
+            c
+        };
+        let mut many: Vec<_> = (0..300).map(|t| within(t, "editor", true)).collect();
+        many.push(within(300, "admin", true));
+        many.push(within(301, "admin", false));
         for d in [Dialect::Postgres, Dialect::Sqlite] {
-            let count = count_plan(&s, &list, &c, d).unwrap();
-            let ids = ids_plan(&s, &list, &c, d).unwrap();
-            assert_eq!(
-                ids.sql.replacen("SELECT t.id", "SELECT count(*)", 1),
-                count.sql
-            );
-            assert_eq!(ids.binds, count.binds);
+            let ids = ids_plan(&s, &["Project"], &many, d).unwrap().unwrap();
+            assert_eq!(ids.sql.matches("SELECT t.id").count(), 2, "{}", ids.sql);
+            let tenants = ids.binds.iter().filter(|b| b.source == Source::Tenant);
+            assert_eq!(tenants.count(), 301, "each member tenant once");
             assert_eq!(ids.columns[0].ty, ColumnType::Id);
-            assert!(!ids.sql.contains("LIMIT") && !ids.sql.contains("ORDER"));
+            assert!(ids_plan(&s, &["Project"], &many[301..], d)
+                .unwrap()
+                .is_none());
         }
         assert_eq!(
             shift(

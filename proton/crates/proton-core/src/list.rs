@@ -100,9 +100,6 @@ pub struct ListSql {
     /// How many records the caller may read in all (filters applied, no
     /// page): the same rows as `sql`, counted.
     pub count_sql: String,
-    /// The ids of the same rows as `count_sql`, unordered and unpaged: to
-    /// filter another query by what the caller may read.
-    pub ids_sql: String,
     /// The query's own parameters (`:f0`, `:after_id`, …); the caller's
     /// (`:caller`, `:caller_kind`, `:tenant`, `:now`, `:role_*`) come on top.
     pub params: Vec<(String, Value)>,
@@ -202,6 +199,25 @@ pub fn list(
     list_as(schema, q, roles, None, d)
 }
 
+/// The records of `m` the caller may read, as a condition on alias `t`. A
+/// materialized model keeps who may read each record in its access table: one
+/// indexed lookup instead of the rule's paths.
+pub(crate) fn readable(
+    schema: &Schema,
+    m: &Model,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+) -> String {
+    match (&m.materialize, &m.scope) {
+        (true, crate::schema::Scope::Tenant { field }) => format!(
+            "(t.{} = :tenant) AND EXISTS (SELECT 1 FROM {} x WHERE x.record_id = t.id AND x.principal_kind = :caller_kind AND x.principal_id = :caller)",
+            ident(&m.fields[field].column),
+            ident(&crate::materialize::access_table(m))
+        ),
+        _ => sql::filter(schema, &m.name, &Target::Action(Action::Read), roles, d),
+    }
+}
+
 /// [`list`], with tenant membership folded in when `member` is known: a
 /// non-member sees no record of a model inside a tenant, listed or joined.
 pub fn list_as(
@@ -240,17 +256,7 @@ pub fn list_as(
         columns(schema, n, roles, d, &a, &format!("{j}."), &mut cols);
     }
 
-    // A materialized model keeps who may read each record in its access
-    // table: one indexed lookup instead of the rule's paths.
-    let read = match (&m.materialize, &m.scope) {
-        (true, crate::schema::Scope::Tenant { field }) => format!(
-            "(t.{} = :tenant) AND EXISTS (SELECT 1 FROM {} x WHERE x.record_id = t.id AND x.principal_kind = :caller_kind AND x.principal_id = :caller)",
-            ident(&m.fields[field].column),
-            ident(&crate::materialize::access_table(m))
-        ),
-        _ => sql::filter_on(schema, &m.name, &Target::Action(Action::Read), roles, d, "t"),
-    };
-    let mut wh = vec![read];
+    let mut wh = vec![readable(schema, m, roles, d)];
     if outsider(m) {
         wh.insert(0, "1 = 0".into());
     }
@@ -347,7 +353,6 @@ pub fn list_as(
             .join("\n  AND "),
     );
     let count_sql = format!("SELECT count(*)\n{from_where}");
-    let ids_sql = format!("SELECT t.id\n{from_where}");
     if let Some(c) = cursor {
         params.push((
             "after_id".into(),
@@ -371,7 +376,6 @@ pub fn list_as(
     Ok(ListSql {
         sql,
         count_sql,
-        ids_sql,
         params,
         columns: cols.into_iter().map(|c| c.1).collect(),
     })

@@ -253,39 +253,51 @@ pub(crate) async fn caller(
     tenant: Option<uuid::Uuid>,
     platform: &[String],
 ) -> Result<Option<(Caller, bool)>, sqlx::Error> {
-    let row: Option<Row> = sqlx::query_as(
-        r#"SELECT p.kind,
+    let row: Option<Row> = sqlx::query_as(&caller_sql("(SELECT $2::uuid AS tenant) a"))
+        .bind(caller)
+        .bind(tenant)
+        .bind(platform)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|(_, kind, member, roles, platform, active)| {
+        ((kind, member, roles, platform), active)
+    }))
+}
+
+/// The query behind [`caller`], a row for each tenant of `asked`, which is
+/// `a (tenant)` made of `$2`.
+fn caller_sql(asked: &str) -> String {
+    format!(
+        r#"SELECT a.tenant, p.kind,
                   COALESCE(m.status = 'active', false),
-                  COALESCE(m.roles, '{}'),
+                  COALESCE(m.roles, '{{}}'),
                   ARRAY(SELECT pr.role FROM platform_roles pr WHERE pr.principal_id = p.id AND pr.role = ANY($3)),
                   COALESCE(e.status = 'active' AND e.deleted_at IS NULL
                       AND (e.tenant_id IS NULL OR EXISTS (SELECT 1 FROM tenants h
                            WHERE h.id = e.tenant_id AND h.status = 'active' AND h.deleted_at IS NULL))
-                      AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM tenants t
-                           WHERE t.id = $2 AND t.status = 'active' AND t.deleted_at IS NULL)), false)
+                      AND (a.tenant IS NULL OR EXISTS (SELECT 1 FROM tenants t
+                           WHERE t.id = a.tenant AND t.status = 'active' AND t.deleted_at IS NULL)), false)
            FROM principals p
+           CROSS JOIN {asked}
            LEFT JOIN entities e ON e.id = p.id
-           LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = $2
-           WHERE p.id = $1"#,
-    )
-    .bind(caller)
-    .bind(tenant)
-    .bind(platform)
-    .fetch_optional(pool)
-    .await?;
-    Ok(
-        row.map(|(kind, member, roles, platform, active)| {
-            ((kind, member, roles, platform), active)
-        }),
+           LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = a.tenant
+           WHERE p.id = $1"#
     )
 }
 
 /// The caller's kind, membership, roles and platform roles.
 pub(crate) type Caller = (String, bool, Vec<String>, Vec<String>);
 
-/// [`Caller`], then whether the caller, its own tenant, and the tenant asked
-/// about are active.
-type Row = (String, bool, Vec<String>, Vec<String>, bool);
+/// The tenant asked about, [`Caller`], then whether the caller, its own
+/// tenant, and the tenant asked about are active.
+type Row = (
+    Option<uuid::Uuid>,
+    String,
+    bool,
+    Vec<String>,
+    Vec<String>,
+    bool,
+);
 
 /// The caller's row, or why the caller is allowed nothing: not registered,
 /// or (it, its own tenant, or `tenant`) not active. Lifecycle is Atom's, so
@@ -327,7 +339,35 @@ pub(crate) async fn context(
         Some(token) => Some(scopes(pool, token).await?),
         None => None,
     };
-    Ok(access_context(who, tenant, row, scopes))
+    Ok(access_context(who, tenant, row, scopes.as_deref()))
+}
+
+/// [`context`] in each of `tenants` where the caller is allowed anything.
+pub(crate) async fn contexts(
+    pool: &PgPool,
+    schema: &proton_core::schema::Schema,
+    who: crate::Who,
+    tenants: &[Option<uuid::Uuid>],
+) -> Result<Vec<proton_core::contract::AccessContext>, crate::ListError> {
+    let named: Vec<String> = schema.platform_roles().into_iter().collect();
+    let rows: Vec<Row> = sqlx::query_as(&caller_sql("unnest($2::uuid[]) a(tenant)"))
+        .bind(who.caller)
+        .bind(tenants)
+        .bind(named)
+        .fetch_all(pool)
+        .await?;
+    let scopes = match who.token {
+        Some(token) => Some(scopes(pool, token).await?),
+        None => None,
+    };
+    Ok(rows
+        .into_iter()
+        .filter(|row| row.5)
+        .map(|(tenant, kind, member, roles, platform, _)| {
+            let row = (kind, member, roles, platform);
+            access_context(who, tenant, row, scopes.as_deref())
+        })
+        .collect())
 }
 
 /// The caller's access context from what the database said: their kind,
@@ -336,13 +376,13 @@ pub(crate) fn access_context(
     who: crate::Who,
     tenant: Option<uuid::Uuid>,
     (kind, member, roles, platform_roles): Caller,
-    scopes: Option<Vec<crate::scopes::ScopeRow>>,
+    scopes: Option<&[crate::scopes::ScopeRow]>,
 ) -> proton_core::contract::AccessContext {
     let caller = who.caller;
     let (scopes, scoped_records) = match scopes {
         Some(rows) => (
-            Some(crate::scopes::scopes(&rows, tenant)),
-            crate::scopes::records(&rows, tenant),
+            Some(crate::scopes::scopes(rows, tenant)),
+            crate::scopes::records(rows, tenant),
         ),
         None => (None, Vec::new()),
     };

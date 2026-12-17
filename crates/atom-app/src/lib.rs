@@ -474,6 +474,20 @@ pub(crate) async fn context(
     }
 }
 
+/// The caller's access context in each of `tenants` (`None`: outside any)
+/// where it is allowed anything, as [`context`] says, in one query.
+pub(crate) async fn contexts(
+    db: &Database,
+    schema: &Schema,
+    who: Who,
+    tenants: &[Option<uuid::Uuid>],
+) -> Result<Vec<AccessContext>, ListError> {
+    match db {
+        Database::Postgres(pool) => postgres::contexts(pool, schema, who, tenants).await,
+        Database::Sqlite(lite) => sqlite::contexts(&lite.pool, schema, who, tenants).await,
+    }
+}
+
 /// Run a plan on Atom's database, or in a transaction open on it; each row as
 /// a JSON object.
 pub(crate) async fn run(
