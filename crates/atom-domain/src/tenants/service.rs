@@ -1,6 +1,8 @@
 //! Tenant operations, for every API: each asks its callout, checks the
 //! caller, makes the change with its event, and records a failure.
 
+pub mod members;
+
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 

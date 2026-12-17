@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::enums::{DeletedFilter, InvitationState, SortDir, TenantOrderField, TenantStatus};
+use super::enums::{
+    DeletedFilter, EntityStatus, InvitationState, SortDir, TenantOrderField, TenantStatus,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Tenant {
@@ -96,6 +98,18 @@ pub struct TenantInvitation {
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListTenantMembers {
+    pub q: Option<String>,
+    /// Part of the member's id.
+    pub id: Option<String>,
+    pub status: Option<EntityStatus>,
+    #[serde(default = "default_limit")]
+    pub limit: i64,
+    #[serde(default)]
+    pub offset: i64,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,11 +1,10 @@
 use async_graphql::{Context, Object, Result, ID};
 
 use crate::{
-    audit,
     authz::proton,
     models::{enums::TenantStatus, tenant as tenant_model, tenant::ListTenants},
     state::AppState,
-    tenants::{email as tenant_email, repo as tenant_repo, service},
+    tenants::{email as tenant_email, repo as tenant_repo, service, service::members},
 };
 
 use super::{
@@ -89,24 +88,15 @@ impl TenantQuery {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        proton::require(
-            state.pool(),
-            &auth,
-            proton::Check::members(&auth, tenant_id),
-        )
-        .await
-        .map_err(gql_error)?;
-        let list = tenant_repo::list_tenant_members(
-            state.pool(),
-            tenant_id,
+        let params = tenant_model::ListTenantMembers {
             q,
             id,
-            parse_optional_entity_status(status),
-            limit.map(i64::from).unwrap_or(20),
-            offset.map(i64::from).unwrap_or(0),
-        )
-        .await
-        .map_err(gql_error)?;
+            status: parse_optional_entity_status(status),
+            limit: limit.map(i64::from).unwrap_or(20),
+            offset: offset.map(i64::from).unwrap_or(0),
+        };
+        let list = members::list(state, &auth, tenant_id, params).await;
+        let list = list.map_err(gql_error)?;
 
         Ok(EntityList {
             items: list.items.into_iter().map(Into::into).collect(),
@@ -125,28 +115,10 @@ impl TenantQuery {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
-        let q = q.trim().to_string();
-        if q.len() < 3 {
-            return Err(gql_error(crate::error::AppError::bad_request(
-                "q must contain at least 3 characters",
-            )));
-        }
-        proton::require(
-            state.pool(),
-            &auth,
-            proton::Check::members(&auth, tenant_id),
-        )
-        .await
-        .map_err(gql_error)?;
-        let list = tenant_repo::list_tenant_assignable_entities(
-            state.pool(),
-            tenant_id,
-            q,
-            limit.map(i64::from).unwrap_or(20),
-            offset.map(i64::from).unwrap_or(0),
-        )
-        .await
-        .map_err(gql_error)?;
+        let limit = limit.map(i64::from).unwrap_or(20);
+        let offset = offset.map(i64::from).unwrap_or(0);
+        let list = members::assignable(state, &auth, tenant_id, &q, limit, offset).await;
+        let list = list.map_err(gql_error)?;
 
         Ok(EntityList {
             items: list.items.into_iter().map(Into::into).collect(),
@@ -432,43 +404,7 @@ impl TenantMutation {
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
         let entity_id = parse_id(entity_id, "entityId")?;
-        let result = async {
-            proton::require(
-                state.pool(),
-                &auth,
-                proton::Check::members(&auth, tenant_id),
-            )
-            .await?;
-            ({
-                tenant_repo::remove_tenant_member_with_audit(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    Some(auth.entity_id),
-                    tenant_id,
-                    entity_id,
-                )
-            })
-            .await
-        }
-        .await;
-        if let Err(ref err) = result {
-            let meta = audit::AuditMeta {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: Some(tenant_id),
-                target_kind: "tenant",
-                target_id: Some(tenant_id),
-                event: "tenant_member.remove",
-            };
-            let details = serde_json::json!({ "entity_id": entity_id });
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
+        let result = members::remove(state, &auth, tenant_id, entity_id).await;
         result.map(|_| true).map_err(gql_error)
     }
 
@@ -483,44 +419,7 @@ impl TenantMutation {
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
         let entity_id = parse_id(entity_id, "entityId")?;
-        let result = async {
-            proton::require(
-                state.pool(),
-                &auth,
-                proton::Check::members(&auth, tenant_id),
-            )
-            .await?;
-            ({
-                tenant_repo::add_tenant_member_with_audit(
-                    state.pool(),
-                    state.config.events.enabled(),
-                    Some(auth.entity_id),
-                    tenant_id,
-                    entity_id,
-                    roles.clone(),
-                )
-            })
-            .await
-        }
-        .await;
-        if let Err(ref err) = result {
-            let meta = audit::AuditMeta {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: Some(tenant_id),
-                target_kind: "tenant",
-                target_id: Some(tenant_id),
-                event: "tenant_member.add",
-            };
-            let details = serde_json::json!({ "entity_id": entity_id, "roles": roles });
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
+        let result = members::add(state, &auth, tenant_id, entity_id, roles).await;
         result.map(|_| true).map_err(gql_error)
     }
 
@@ -537,42 +436,7 @@ impl TenantMutation {
         let state = ctx.data::<AppState>()?;
         let tenant_id = parse_id(tenant_id, "tenantId")?;
         let entity_id = parse_id(entity_id, "entityId")?;
-        let result = async {
-            proton::require(
-                state.pool(),
-                &auth,
-                proton::Check::members(&auth, tenant_id),
-            )
-            .await?;
-            tenant_repo::set_tenant_member_roles_with_audit(
-                state.pool(),
-                state.config.events.enabled(),
-                Some(auth.entity_id),
-                tenant_id,
-                entity_id,
-                roles.clone(),
-            )
-            .await
-        }
-        .await;
-        if let Err(ref err) = result {
-            let meta = audit::AuditMeta {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: Some(tenant_id),
-                target_kind: "tenant",
-                target_id: Some(tenant_id),
-                event: "tenant_member.update",
-            };
-            let details = serde_json::json!({ "entity_id": entity_id, "roles": roles });
-            audit::observe_error(
-                state.pool(),
-                state.config.events.enabled(),
-                &meta,
-                &details,
-                err,
-            )
-            .await;
-        }
+        let result = members::set_roles(state, &auth, tenant_id, entity_id, roles).await;
         result.map(|_| true).map_err(gql_error)
     }
 }

@@ -622,7 +622,41 @@ async fn tenant_operations_ask_their_callout_once() {
         let query = format!(r#"mutation {{ {name}(id: "{id}") {fields} }}"#);
         (name, query, serde_json::json!({ "id": id }))
     });
-    let operations: Vec<_> = operations.into_iter().chain(by_id).collect();
+    let with_roles = serde_json::json!({ "tenantId": id, "entityId": id, "roles": ["admin"] });
+    let on_members = [
+        (
+            "tenantMembers",
+            format!(r#"{{ tenantMembers(tenantId: "{id}", q: "ada") {{ total }} }}"#),
+            serde_json::json!({ "tenantId": id, "q": "ada", "id": null, "status": null, "limit": 20, "offset": 0 }),
+        ),
+        (
+            "tenantAssignableEntities",
+            format!(r#"{{ tenantAssignableEntities(tenantId: "{id}", q: "ada") {{ total }} }}"#),
+            serde_json::json!({ "tenantId": id, "q": "ada", "limit": 20, "offset": 0 }),
+        ),
+        (
+            "addTenantMember",
+            format!(
+                r#"mutation {{ addTenantMember(tenantId: "{id}", entityId: "{id}", roles: ["admin"]) }}"#
+            ),
+            with_roles.clone(),
+        ),
+        (
+            "setTenantMemberRoles",
+            format!(
+                r#"mutation {{ setTenantMemberRoles(tenantId: "{id}", entityId: "{id}", roles: ["admin"]) }}"#
+            ),
+            with_roles,
+        ),
+        (
+            "removeTenantMember",
+            format!(r#"mutation {{ removeTenantMember(tenantId: "{id}", entityId: "{id}") }}"#),
+            serde_json::json!({ "tenantId": id, "entityId": id }),
+        ),
+    ];
+    let operations: Vec<_> = (operations.into_iter().chain(by_id))
+        .chain(on_members)
+        .collect();
     let asked = operations
         .iter()
         .map(|(name, ..)| op(name, &["policy"], &["args"]));
