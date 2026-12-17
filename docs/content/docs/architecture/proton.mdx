@@ -301,7 +301,9 @@ no Proton tool at runtime.
   `rotate_keys`, `check_access`, `provision_pki`), the model the app marks
   `@tenant` (`read`, `update`, `manage_members`, `check_access`,
   `provision_pki`, `call_endpoints`), each caller model (`read`, `update`,
-  `delete`, `manage_credentials`) and `File` (`read`, `update`, `delete`).
+  `delete`, `manage_credentials`) and `File` (`read`, `update`, `delete`). An
+  app with `@grant` templates also needs `manage_access` on the models they can
+  point at: without it nobody makes grants there.
   What the app leaves out is refused; at startup Atom logs a warning for each
   missing model and action, and with `ATOM_APP_STRICT=true` refuses to start.
   What an app leaves out on purpose, the deployment names in
@@ -427,7 +429,8 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   `publish`), `/app/create`, `/app/update`, `/app/delete` and `/app/members`
   (each one statement that writes only where the rules allow), `/app/grants`
   and `/app/roles` (runtime access: grants of the app's `@grant` templates and
-  custom roles, managed by whoever may update the record, audited), and
+  custom roles, managed by whoever the app's `manage_access` action on the
+  record allows, audited), and
   `/app/holders` (who may do an action on a record). Writes of records are
   audited (`app.record.update`, `.delete`, `.members`, allowed and refused)
   or observed (`app.record.create`), and go out as events when events are

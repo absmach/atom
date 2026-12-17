@@ -43,6 +43,14 @@ entity Channel in [Workspace, Group] {
 };
 action "publish", "subscribe" appliesTo { principal: [Device, Human], resource: [Channel] };
 
+// Who shares a record: makes and takes back grants on it, and sees them and
+// who may do what on it. On a group or the workspace it covers all in it.
+// Each schema file declares it on the models of its own.
+action "manage_access" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Workspace, Group, Device, Channel],
+};
+
 // What Atom's own APIs check (see Atom's app contract): the platform's one
 // record, a workspace's members, callers' credentials, the check API,
 // certificate authorities and custom API endpoints.

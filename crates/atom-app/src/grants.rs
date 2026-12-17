@@ -2,9 +2,11 @@
 //! templates (or of custom roles that bundle them), to a caller or a group of
 //! callers, on a record or on something records are in.
 //!
-//! Who may manage access on a record is one rule: whoever may update it.
-//! Custom roles are managed on the tenant record. Every check is a plan
-//! Proton compiles, so it is the rule the app's tests and proofs are about.
+//! Who may manage access on a record is the app's own action on its model,
+//! [`MANAGE_ACCESS`]: updating a record is no right to share it. On a model
+//! the app does not declare it on, nobody does. Custom roles are managed on
+//! the tenant record. Every check is a plan Proton compiles, so it is the
+//! rule the app's tests and proofs are about.
 
 use proton_core::schema::FieldType;
 use serde::Deserialize;
@@ -13,6 +15,10 @@ use uuid::Uuid;
 use crate::{App, ListError};
 
 mod store;
+
+/// The action of the app that managing access to a record is: making and
+/// taking back grants on it, and seeing them and who may do what on it.
+pub const MANAGE_ACCESS: &str = "manage_access";
 
 /// A record, by model and id: `{ "type": "Rack", "id": "…" }`.
 #[derive(Clone, Debug, Deserialize)]
@@ -45,7 +51,7 @@ pub enum GrantError {
     Invalid(String),
     #[error("grants are made inside a tenant: name one")]
     NoTenant,
-    #[error("only whoever may update a record manages access to it")]
+    #[error("the app's rules do not let the caller manage access to this record")]
     Forbidden,
     #[error("no such grant or role in this tenant")]
     NotFound,
@@ -53,6 +59,15 @@ pub enum GrantError {
     List(#[from] ListError),
     #[error("{0}")]
     Database(#[from] sqlx::Error),
+}
+
+impl App {
+    /// The models the app's grants may point at: those its `@grant` templates
+    /// name, what their records are in, and the tenant. None without
+    /// templates.
+    pub fn grantable(&self) -> &[String] {
+        values(self, proton_core::schema::GRANT, "resource_type")
+    }
 }
 
 /// The values an enum field of a generated grant model takes.

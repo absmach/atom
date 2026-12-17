@@ -1,7 +1,7 @@
 //! Access an admin gives at runtime, through Atom's default app: grants of
 //! its `@grant` templates on a device or the whole tenant, custom roles that
-//! bundle them, expiry and revocation. Whoever may update a record manages
-//! access to it. On PostgreSQL and SQLite.
+//! bundle them, expiry and revocation. Who manages access to a record is
+//! the app's `manage_access` action, not whoever may update it. On PostgreSQL and SQLite.
 
 use atom::{
     config::{Config, SecretBytes},
@@ -234,7 +234,7 @@ async fn admins_grant_access_at_runtime() {
     );
     assert!(w.devices(&bob_t, acme).await.is_empty());
 
-    // Only whoever may update a device grants on it: not Bob, not another
+    // Only whoever manages access to a device grants on it: not Bob, not another
     // tenant's admin, not on another tenant's device.
     let (status, _) = w.grant(&bob_t, viewer(bob, on("Device", d1))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a member grants himself");
@@ -291,7 +291,7 @@ async fn admins_grant_access_at_runtime() {
     );
     assert_eq!(w.devices(&carol_t, acme).await, ["press-1", "press-2"]);
 
-    // Who sees the grants on a device: whoever may update it.
+    // Who sees the grants on a device: whoever manages access to it.
     let path = format!("/app/grants?tenant_id={acme}&resource_type=Device&resource_id={d1}");
     let (status, body) = w.send(Method::GET, &path, &ada_t, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -301,7 +301,7 @@ async fn admins_grant_access_at_runtime() {
         StatusCode::FORBIDDEN
     );
 
-    // Custom roles are made by whoever may update the tenant: Ada, not Bob.
+    // Custom roles are made by whoever manages access to the tenant: Ada, not Bob.
     let ops = json!({ "tenant_id": acme, "name": "ops", "templates": ["device_operator"] });
     let (status, _) = w
         .send(Method::POST, "/app/roles", &bob_t, Some(ops.clone()))
@@ -328,18 +328,20 @@ async fn admins_grant_access_at_runtime() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Ops on press-2 lets Bob see and operate it, and so share it.
+    // Ops on press-2 lets Bob see and operate it, but not share it, or keep it
+    // past its expiry by a grant to himself.
     let (status, body) = w
         .grant(&ada_t, json!({ "tenant_id": acme, "role_id": role, "principal": to(bob), "resource": on("Device", d2) }))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(w.devices(&bob_t, acme).await, ["press-1", "press-2"]);
-    assert_eq!(
-        w.grant(&bob_t, viewer(carol, on("Device", d2))).await.0,
-        StatusCode::CREATED
-    );
+    let mut keep = viewer(bob, on("Device", d2));
+    keep["template"] = json!("device_operator");
+    for grant in [viewer(carol, on("Device", d2)), keep] {
+        assert_eq!(w.grant(&bob_t, grant).await.0, StatusCode::FORBIDDEN);
+    }
 
-    // Revoking: not by Bob (he may not update press-1), then by Ada.
+    // Revoking: not by Bob (he does not manage access to press-1), then by Ada.
     let revoke = format!("/app/grants/{bob_d1}?tenant_id={acme}");
     assert_eq!(
         w.send(Method::DELETE, &revoke, &bob_t, None).await.0,
@@ -653,6 +655,16 @@ async fn admins_grant_access_at_runtime() {
         .0,
         StatusCode::OK
     );
+
+    // No scoped token shares a record, though it may update it.
+    assert_eq!(
+        w.grant(&writes, viewer(bob, on("Device", d1))).await.0,
+        StatusCode::FORBIDDEN
+    );
+    // Nobody manages access to a model the app declares no such action on.
+    let nothing = format!("/app/grants?tenant_id={acme}&resource_type=Platform&resource_id={acme}");
+    let (status, body) = w.send(Method::GET, &nothing, &ada_t, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
     // Writes of records are audited, made and refused, with who wrote what.
     let audited: Vec<(String, String)> = crate::common::db::query_as(

@@ -1,9 +1,10 @@
 //! What Atom's own APIs ask of the app it runs.
 //!
 //! Atom decides on its own objects in the app ([`super::proton::Check`]): on
-//! the platform's one record, on a tenant, on a caller, on a file. An app
-//! that leaves out one of those models or actions still runs: every check on
-//! what it left out is refused. That may be meant (an app with no files, no
+//! the platform's one record, on a tenant, on a caller, on a file, and on
+//! whatever the app's grants may point at. An app that leaves out one of
+//! those models or actions still runs: every check on what it left out is
+//! refused. That may be meant (an app with no files, no
 //! PKI), or a mistake that would otherwise show only as refusals. Atom names
 //! at startup what is missing, and with `ATOM_APP_STRICT` refuses to start.
 //! What a deployment leaves out on purpose it names in `ATOM_APP_WITHOUT`
@@ -76,6 +77,8 @@ pub fn requirements(app: &App) -> Vec<Requirement> {
         all.extend(CALLER.iter().map(|a| req(&caller.name, a)));
     }
     all.extend(FILE.iter().map(|a| req(FILE_MODEL, a)));
+    let access = (atom_app::MANAGE_ACCESS, "grants and custom roles");
+    all.extend(app.grantable().iter().map(|m| req(m, &access)));
     all
 }
 

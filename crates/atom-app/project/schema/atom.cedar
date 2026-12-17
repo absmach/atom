@@ -28,8 +28,7 @@ when { resource == principal };
 
 permit (principal, action == Action::"read", resource is Tenant);
 
-// Admins manage the tenant (its custom roles), its people and its devices,
-// and so who may see or operate them.
+// Admins manage the tenant, its people and its devices.
 
 permit (principal, action == Action::"update", resource is Tenant)
 when { principal in resource.admin };
@@ -184,3 +183,31 @@ when { resource has tenant && principal in resource.tenant.admin };
 
 permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is File)
 when { context.platform_roles.contains("atom-admin") };
+
+// A tenant's admins manage who has access to its records, and so do Atom's
+// platform administrators. Whoever is granted a device, to operate it even,
+// does not pass it on.
+
+permit (principal, action == Action::"manage_access", resource is Tenant)
+when { principal in resource.admin || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_access", resource is Human)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_access", resource is Device)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_access", resource is ServiceAccount)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_access", resource is Workload)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_access", resource is Application)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_access", resource is Agent)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_access", resource is File)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };

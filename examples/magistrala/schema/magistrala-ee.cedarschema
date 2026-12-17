@@ -49,3 +49,8 @@ entity Alarm in [Workspace, Rule] {
   @type("timestamp") resolvedAt?: Long,
   @type("timestamp") createdAt: Long,
 };
+
+action "manage_access" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Rule, Alarm],
+};

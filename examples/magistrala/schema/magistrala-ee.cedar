@@ -47,6 +47,16 @@ forbid (
 );
 
 // Grants: on a rule (and so its alarms), a group, or the whole workspace.
+// Operators make them; a rule's owner too, on that rule.
+
+permit (principal, action == Action::"manage_access", resource is Rule)
+when {
+  principal in resource.workspace.operator ||
+  (principal in resource.workspace.member && resource.owner == principal)
+};
+
+permit (principal, action == Action::"manage_access", resource is Alarm)
+when { principal in resource.workspace.operator };
 
 @grant("rule_viewer")
 permit (principal in ?principal, action == Action::"read", resource is Rule in ?resource);

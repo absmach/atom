@@ -22,6 +22,9 @@ forbid (principal, action in [Action::"update.author", Action::"update.workspace
 permit (principal, action == Action::"update.share", resource is Dashboard)
 when { principal in resource.workspace.member && resource.author == principal };
 
+permit (principal, action == Action::"manage_access", resource is Dashboard)
+when { principal in resource.workspace.member && resource.author == principal };
+
 @grant("dashboard_viewer")
 permit (principal in ?principal, action == Action::"read", resource is Dashboard in ?resource);
 

@@ -211,7 +211,7 @@ docker rm -fv atom-magistrala-pg
   | the rules engine | `Rule` |
   | the alarms service | `Alarm`, created by the rules engine's service account, with the `engine` role |
   | the UI backend's dashboards | `Dashboard` |
-  | sharing a dashboard | `/app/grants` |
+  | sharing a dashboard | `/app/grants`, for whoever may `manage_access` (its author) |
 
   The import is meant for the moment a service switches over.
 - **Public dashboards.** A public dashboard (no sign-in) has no equivalent:

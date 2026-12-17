@@ -526,3 +526,75 @@ action = "update"
 field = "share"
 expect = true
 why = "its author shares it"
+
+[[case]]
+caller = "human:2"
+tenant = 1
+model = "Dashboard"
+id = 500
+action = "manage_access"
+expect = true
+why = "its author decides who else sees it"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Dashboard"
+id = 500
+action = "manage_access"
+expect = false
+why = "an editor does not pass it on"
+
+[[case]]
+caller = "human:1"
+tenant = 1
+model = "Dashboard"
+id = 500
+action = "manage_access"
+expect = false
+why = "nor does an admin share what is not theirs"
+
+[[case]]
+caller = "human:2"
+tenant = 1
+model = "Device"
+id = 102
+action = "manage_access"
+expect = true
+why = "operators manage who has access to devices"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Device"
+id = 102
+action = "manage_access"
+expect = false
+why = "managing the printer by a grant is no right to share it"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Rule"
+id = 301
+action = "manage_access"
+expect = true
+why = "a rule's owner shares it"
+
+[[case]]
+caller = "human:2"
+tenant = 1
+model = "Workspace"
+id = 1
+action = "manage_access"
+expect = false
+why = "only admins grant on the whole workspace"
+
+[[case]]
+caller = "human:1"
+tenant = 1
+model = "Workspace"
+id = 1
+action = "manage_access"
+expect = true
+why = "only admins grant on the whole workspace"

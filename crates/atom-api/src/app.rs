@@ -8,8 +8,9 @@
 //!
 //! `/app/grants` and `/app/roles` manage the access the app's admins give at
 //! runtime: grants of its `@grant` templates, and custom roles that bundle
-//! them. Whoever may update a record manages access to it; custom roles are
-//! managed on the tenant record.
+//! them. Who manages access to a record is the app's `manage_access` action on
+//! it, which no scoped token does; custom roles are managed on the tenant
+//! record.
 //!
 //! A scoped access token does here only what its ceiling names: an
 //! `object_type` limit of `app:<Model>` (object kind `app`) for one model, a

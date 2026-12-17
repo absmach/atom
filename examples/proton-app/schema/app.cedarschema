@@ -135,3 +135,6 @@ entity Review in [Marketplace] {
   @length("0,2000") comment?: String,
   @type("timestamp") createdAt: Long,
 };
+
+// Who makes and takes back grants on a business or one of its bookings.
+action "manage_access" appliesTo { principal: [Human], resource: [Business, Booking] };

@@ -18,7 +18,7 @@ mod writes;
 
 pub use writes::{values as write_values, REFUSED};
 
-pub use grants::{GrantError, NewGrant, RecordRef};
+pub use grants::{GrantError, NewGrant, RecordRef, MANAGE_ACCESS};
 pub use models::{FieldInfo, ModelInfo};
 pub use readable::{Param, Readable};
 pub use scopes::Who;

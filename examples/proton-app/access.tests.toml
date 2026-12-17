@@ -611,3 +611,30 @@ action = "read"
 field = "contactEmail"
 expect = false
 why = "another guest is not staff"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Business"
+id = 1
+action = "manage_access"
+expect = true
+why = "the owner takes on staff"
+
+[[case]]
+caller = "human:14"
+tenant = 1
+model = "Booking"
+id = 300
+action = "manage_access"
+expect = false
+why = "staff do not bring in more staff"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Booking"
+id = 300
+action = "manage_access"
+expect = true
+why = "the owner does"

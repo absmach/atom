@@ -169,6 +169,8 @@ update(mia_t, "Dashboard", overview, {"name": "mine now"}, 403, "mia renames ott
 s, _ = call("POST", "/app/grants", otto_t, {"tenant_id": T, "template": "dashboard_editor", "principal": {"type": "human", "id": mia}, "resource": {"type": "Dashboard", "id": overview}})
 expect("otto makes mia an editor of the overview", s, 201)
 update(mia_t, "Dashboard", overview, {"layout": '{"widgets": [{"channel": "telemetry"}]}'}, label="mia, an editor, changes its layout")
+s, _ = call("POST", "/app/grants", mia_t, {"tenant_id": T, "template": "dashboard_editor", "principal": {"type": "human", "id": ada}, "resource": {"type": "Dashboard", "id": overview}})
+expect("but does not pass it on", s, 403)
 update(mia_t, "Dashboard", overview, {"share": "private"}, 403, "mia unshares otto's dashboard")
 expect("ada (admin) sees both dashboards", names(ada_t, "Dashboard")[1], 2)
 update(ada_t, "Dashboard", mine, {"name": "renamed"}, 403, "ada edits mia's dashboard")
@@ -181,7 +183,7 @@ def holders(token, model, i, action):
 expect("who may publish on telemetry: press-1", holders(otto_t, "Channel", tele, "publish"), ["press-1"])
 everyone = [("admin", root), ("ada", ada_t), ("otto", otto_t), ("mia", mia_t), ("press-1", d1_t), ("press-2", d2_t), ("rules-engine", svc_t), ("reporting", other_t)]
 expect("who may read telemetry: exactly those whose check passes", holders(otto_t, "Channel", tele, "read"), sorted(n for n, t in everyone if check(t, "Channel", tele, "read") is True))
-expect("mia (may not update telemetry) may not ask", holders(mia_t, "Channel", tele, "read"), 403)
+expect("mia (may not manage access to telemetry) may not ask", holders(mia_t, "Channel", tele, "read"), 403)
 
 # A personal access token that reads channels in this workspace only, as
 # Magistrala's PATs scope an entity type and an operation to a domain.

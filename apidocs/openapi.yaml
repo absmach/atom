@@ -431,7 +431,7 @@ paths:
     get:
       tags: [Apps]
       operationId: appListGrants
-      summary: The grants on one record, for whoever may update it
+      summary: The grants on one record, for whoever may manage access to it
       security:
         - bearerAuth: []
       parameters:
@@ -448,7 +448,7 @@ paths:
                 properties:
                   items: { type: array, items: { type: object, additionalProperties: true } }
         "400": { description: Unknown model, or no tenant }
-        "403": { description: The caller may not update the record }
+        "403": { description: The caller may not manage access to the record }
         "408":
           $ref: "#/components/responses/RequestTimeout"
     post:
@@ -456,7 +456,8 @@ paths:
       operationId: appCreateGrant
       summary: Grant a template (or a custom role) to a caller or a group, on a record
       description: >
-        Whoever may update the record may grant access to it. Give either
+        For whoever the app's `manage_access` action on the record allows;
+        updating it is not enough, and no scoped token does it. Give either
         template or role_id, and either principal (a caller, its type its
         kind) or group (a group of callers).
       security:
@@ -482,8 +483,8 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { id: { type: string, format: uuid } } }
-        "400": { description: An unknown template, model or group, or no tenant }
-        "403": { description: The caller may not update the record }
+        "400": { description: "An unknown template, model or group, a model the app declares no `manage_access` on, or no tenant" }
+        "403": { description: The caller may not manage access to the record }
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
@@ -495,7 +496,8 @@ paths:
       description: >
         The tenant's active members whose rules allow `action` on the record,
         by id, a page at a time (`limit`, default 100, at most 500; `next` is
-        the `after` of the next page). For whoever may update the record.
+        the `after` of the next page). For whoever may manage access
+        to the record.
       security:
         - bearerAuth: []
       parameters:
@@ -523,14 +525,14 @@ paths:
                         name: { type: string, nullable: true }
                   next: { type: string, format: uuid, nullable: true }
         "400": { description: Unknown model or action, or no tenant }
-        "403": { description: The caller may not update the record }
+        "403": { description: The caller may not manage access to the record }
         "408":
           $ref: "#/components/responses/RequestTimeout"
   /app/grants/{id}:
     delete:
       tags: [Apps]
       operationId: appDeleteGrant
-      summary: Take a grant back, for whoever may update what it points at
+      summary: Take a grant back, for whoever may manage access to what it points at
       security:
         - bearerAuth: []
       parameters:
@@ -538,7 +540,7 @@ paths:
         - { name: tenant_id, in: query, schema: { type: string, format: uuid } }
       responses:
         "204": { description: Revoked }
-        "403": { description: The caller may not update the record }
+        "403": { description: The caller may not manage access to the record }
         "404": { description: No such grant in this tenant }
         "408":
           $ref: "#/components/responses/RequestTimeout"
@@ -547,7 +549,7 @@ paths:
     post:
       tags: [Apps]
       operationId: appCreateRole
-      summary: Make a custom role bundling grant templates, for whoever may update the tenant
+      summary: Make a custom role bundling grant templates, for whoever may manage access to the tenant
       security:
         - bearerAuth: []
       requestBody:

@@ -1,38 +1,14 @@
 //! Grants and custom roles, on the database Atom runs on.
 
 use atom_core::db::Database;
-use proton_core::policy::Action;
 use proton_core::schema::{GRANT, GRANT_ROLE, GRANT_ROLE_TEMPLATE};
 use uuid::Uuid;
 
-use super::{table, values, GrantError, NewGrant, RecordRef};
+use super::{table, values, GrantError, NewGrant, RecordRef, MANAGE_ACCESS};
 use crate::{App, ListError};
 
 impl App {
-    /// Whether `caller` may do `action` on record `id` of `model` in `tenant`.
-    pub async fn may(
-        &self,
-        db: &Database,
-        caller: impl Into<crate::Who>,
-        tenant: Option<Uuid>,
-        model: &str,
-        id: Uuid,
-        action: Action,
-    ) -> Result<bool, ListError> {
-        let caller: crate::Who = caller.into();
-        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
-        let plan = proton_core::contract::check_plan(
-            self.schema(),
-            model,
-            &proton_core::list::Value::Text(id.to_string()),
-            action,
-            &ctx,
-            crate::dialect(db.kind()),
-        )
-        .map_err(ListError::Plan)?;
-        Ok(!crate::run(db, &plan).await?.is_empty())
-    }
-
+    /// Refused unless `caller` may do [`MANAGE_ACCESS`] on `r`.
     async fn manages(
         &self,
         db: &Database,
@@ -44,13 +20,18 @@ impl App {
         if !self.schema().models.contains_key(&r.model) {
             return Err(GrantError::Invalid(format!("unknown model `{}`", r.model)));
         }
-        if self
-            .may(db, caller, Some(tenant), &r.model, r.id, Action::Update)
+        if self.target(&r.model, MANAGE_ACCESS).is_err() {
+            return Err(GrantError::Invalid(format!(
+                "the app declares no `{MANAGE_ACCESS}` on `{}`: nobody manages access to it",
+                r.model
+            )));
+        }
+        match self
+            .check(db, caller, Some(tenant), &r.model, r.id, MANAGE_ACCESS)
             .await?
         {
-            Ok(())
-        } else {
-            Err(GrantError::Forbidden)
+            true => Ok(()),
+            false => Err(GrantError::Forbidden),
         }
     }
 
@@ -143,7 +124,7 @@ impl App {
         })
     }
 
-    /// The grants on one record, for whoever may update it.
+    /// The grants on one record, for whoever manages access to it.
     pub async fn grants_on(
         &self,
         db: &Database,
@@ -211,8 +192,8 @@ impl App {
     }
 
     /// Who may do `action` on a record: the tenant's members whose rules
-    /// allow it, by id, `limit` at most, after `after`; for whoever may
-    /// update the record. Each is `{kind, id, name}`.
+    /// allow it, by id, `limit` at most, after `after`; for whoever
+    /// manages access to it. Each is `{kind, id, name}`.
     #[allow(clippy::too_many_arguments)]
     pub async fn holders(
         &self,
@@ -316,7 +297,8 @@ impl App {
             .collect())
     }
 
-    /// Take a grant back, for whoever may update what it points at.
+    /// Take a grant back, for whoever manages access to what it
+    /// points at.
     pub async fn revoke(
         &self,
         db: &Database,
@@ -375,8 +357,8 @@ impl App {
         Ok(())
     }
 
-    /// Make a custom role of `templates` in `tenant`, for whoever may update
-    /// the tenant record. Returns its id.
+    /// Make a custom role of `templates` in `tenant`, for whoever manages
+    /// access to the tenant. Returns its id.
     pub async fn create_role(
         &self,
         db: &Database,

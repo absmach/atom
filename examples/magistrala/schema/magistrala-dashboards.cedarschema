@@ -20,3 +20,8 @@ entity Dashboard in [Workspace] {
   @default("private") share: DashboardShare,
   @type("timestamp") createdAt: Long,
 };
+
+action "manage_access" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Dashboard],
+};

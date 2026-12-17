@@ -116,7 +116,14 @@ when { principal in resource.marketplace.member && resource.business.owner == pr
 
 // Staff: at runtime, the owner gives people (or a team) what they need to
 // work the business's bookings: who booked, how to reach them, and changing
-// them. A grant on the business covers all its bookings.
+// them. A grant on the business covers all its bookings. Only the owner makes
+// them: staff do not bring in more staff.
+permit (principal, action == Action::"manage_access", resource is Business)
+when { principal in resource.marketplace.member && resource.owner == principal };
+
+permit (principal, action == Action::"manage_access", resource is Booking)
+when { principal in resource.marketplace.member && resource.business.owner == principal };
+
 @grant("staff")
 permit (
   principal in ?principal,

@@ -26,6 +26,14 @@ action "manage_credentials" appliesTo {
   resource: [Human, Device, ServiceAccount, Workload, Application, Agent],
 };
 
+// Who shares a record: makes and takes back grants on it, and sees them and
+// who may do what on it. Updating a record is no right to share it. On the
+// tenant it covers everything in it, and the tenant's custom roles.
+action "manage_access" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Tenant, Human, Device, ServiceAccount, Workload, Application, Agent, File],
+};
+
 // The platform Atom runs: one record, what is done above any tenant is done
 // to it. Atom keeps the one row (see atom-app's `PLATFORM`).
 entity Platform;

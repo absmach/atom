@@ -34,10 +34,26 @@ when { principal is Device && resource.subscribers.contains(principal) };
 
 permit (principal, action == Action::"read", resource is Workspace);
 
-// Admins manage the workspace, and so its custom roles.
+// Admins manage the workspace.
 
 permit (principal, action == Action::"update", resource is Workspace)
 when { principal in resource.admin };
+
+// Operators manage who has access to groups, devices and channels; admins to
+// the whole workspace, and its custom roles. Whoever is granted a record, to
+// manage it even, does not pass it on.
+
+permit (principal, action == Action::"manage_access", resource is Group)
+when { principal in resource.workspace.operator };
+
+permit (principal, action == Action::"manage_access", resource is Device)
+when { resource has tenant && principal in resource.tenant.operator };
+
+permit (principal, action == Action::"manage_access", resource is Channel)
+when { principal in resource.workspace.operator };
+
+permit (principal, action == Action::"manage_access", resource is Workspace)
+when { principal in resource.admin || context.platform_roles.contains("atom-admin") };
 
 // What admins and operators grant at runtime, on one record, a group (and
 // everything in it), or the whole workspace.
