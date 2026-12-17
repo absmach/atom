@@ -2902,13 +2902,24 @@ pub async fn create_password(
     Ok(id)
 }
 
-/// The caller owns the commit, so an audited caller can bind the credential
-/// write and its domain event into one transaction via
-/// [`crate::audit::commit_with_audit`] instead of publishing after the fact.
+/// Set an entity's password: the one it had stops working. The caller owns the
+/// commit, so an audited caller can bind the credential write and its domain
+/// event into one transaction via [`crate::audit::commit_with_audit`].
 pub async fn create_password_in_tx(
     tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
     password: &str,
+) -> Result<Uuid, AppError> {
+    set_password_in_tx(tx, entity_id, password, false).await
+}
+
+/// Set an entity's password, as [`create_password_in_tx`]. With `first`, only
+/// when it has none: changing a password takes the current one.
+pub async fn set_password_in_tx(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+    password: &str,
+    first: bool,
 ) -> Result<Uuid, AppError> {
     let Some((kind, _)) = super::repo::lock_active_entity(tx, entity_id).await? else {
         return Err(AppError::not_found(format!(
@@ -2918,12 +2929,49 @@ pub async fn create_password_in_tx(
     ensure_no_active_config_managed_credential_in_tx(tx, entity_id, CredentialKind::Password)
         .await?;
     validate_password_for_kind(&kind, password)?;
-    let hash = hash_secret(password.as_bytes())?;
-    let id = Uuid::new_v4();
-
-    storage::insert_password(tx, id, entity_id, CredentialKind::Password, hash)
+    let active = CredentialStatus::Active;
+    let current = storage::active_password_hashes(tx, entity_id, CredentialKind::Password, active)
         .await
         .map_err(db_err)?;
+    if first && !current.is_empty() {
+        return Err(AppError::conflict(
+            "a password is already set: change it with the current password",
+        ));
+    }
+    replace_password_in_tx(tx, entity_id, password).await
+}
+
+/// Revoke the entity's passwords and store `password` in their place, under the
+/// entity's email, so that signing in with the email finds it.
+async fn replace_password_in_tx(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+    password: &str,
+) -> Result<Uuid, AppError> {
+    let identifier: Option<String> = storage::password_identifier(tx, entity_id)
+        .await
+        .map_err(db_err)?;
+    storage::revoke_unmanaged_passwords(
+        tx,
+        entity_id,
+        CredentialKind::Password,
+        CredentialStatus::Revoked,
+        CredentialStatus::Active,
+    )
+    .await
+    .map_err(db_err)?;
+    let hash = hash_secret(password.as_bytes())?;
+    let id = Uuid::new_v4();
+    storage::insert_changed_password(
+        tx,
+        id,
+        entity_id,
+        CredentialKind::Password,
+        identifier,
+        hash,
+    )
+    .await
+    .map_err(db_err)?;
     Ok(id)
 }
 
@@ -2961,34 +3009,87 @@ pub async fn change_own_password_in_tx(
         return Err(AppError::unauthorized("current password is incorrect"));
     }
 
-    let identifier: Option<String> = storage::password_identifier(tx, entity_id)
+    replace_password_in_tx(tx, entity_id, new_password).await
+}
+
+/// The caller changes its own password, given the current one. Its other
+/// sessions end; the one it changes the password from stays. Wrong current
+/// passwords count toward the sign-in throttle, so a held session cannot be used
+/// to guess the password.
+pub async fn change_own_password(
+    state: &AppState,
+    auth: &AuthContext,
+    current_password: &str,
+    new_password: &str,
+) -> Result<(), AppError> {
+    let pool = state.pool();
+    let cfg = &state.config;
+    let entity_id = auth.entity_id;
+    let attempt = format!("password-change:{entity_id}");
+    let (limit, window) = (cfg.login_failure_limit, cfg.login_failure_window_secs);
+    ensure_login_not_throttled(pool, &attempt, None, limit, window).await?;
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let changed =
+        change_own_password_in_tx(&mut tx, entity_id, current_password, new_password).await;
+    let credential_id = match changed {
+        Ok(id) => id,
+        Err(err) => {
+            // Ended before the attempt is written: SQLite has one writer.
+            if let Err(rollback) = tx.rollback().await {
+                tracing::warn!("password change rollback failed: {rollback}");
+            }
+            if let AppError::Unauthorized(_) = err {
+                record_login_attempt(pool, &attempt, None, false).await;
+            }
+            return Err(err);
+        }
+    };
+
+    // Enumerated under the entity lock the change took, which signing in takes
+    // too, so no session is created meanwhile and left in the cache.
+    let ended: Vec<String> = storage::active_session_ids(&mut tx, entity_id)
         .await
-        .map_err(db_err)?;
-
-    storage::revoke_unmanaged_passwords(
-        tx,
-        entity_id,
-        CredentialKind::Password,
-        CredentialStatus::Revoked,
-        CredentialStatus::Active,
-    )
-    .await
-    .map_err(db_err)?;
-
-    let hash = hash_secret(new_password.as_bytes())?;
-    let id = Uuid::new_v4();
-    storage::insert_changed_password(
-        tx,
-        id,
-        entity_id,
-        CredentialKind::Password,
-        identifier,
-        hash,
-    )
-    .await
-    .map_err(db_err)?;
-
-    Ok(id)
+        .map_err(db_err)?
+        .into_iter()
+        .filter(|id| Some(*id) != auth.session_id)
+        .map(crate::cache::keys::session)
+        .collect();
+    let lease = match state.cache.as_deref() {
+        Some(cache) => Some(
+            cache
+                .begin(crate::cache::CacheCategory::Session, &ended)
+                .await?,
+        ),
+        None => None,
+    };
+    let outcome = async {
+        storage::revoke_other_sessions(&mut tx, entity_id, auth.session_id)
+            .await
+            .map_err(db_err)?;
+        let event = audit::AuditEvent {
+            actor_entity_id: Some(entity_id),
+            tenant_id: auth.tenant_id,
+            target_kind: Some("credential"),
+            target_id: Some(credential_id),
+            event: "credential.create",
+            outcome: AuditOutcome::Allow,
+            details: serde_json::json!({
+                "entity_id": entity_id,
+                "kind": "password",
+                "self_service": true,
+                "sessions_ended": ended.len(),
+            }),
+        };
+        audit::commit_with_audit(pool, tx, cfg.events.enabled(), &event).await
+    }
+    .await;
+    if let (Some(cache), Some(lease)) = (state.cache.as_deref(), lease) {
+        cache.end(lease).await;
+    }
+    outcome?;
+    record_login_attempt(pool, &attempt, None, true).await;
+    Ok(())
 }
 
 fn validate_password_for_kind(kind: &EntityKind, password: &str) -> Result<(), AppError> {
@@ -3034,6 +3135,14 @@ pub async fn create_shared_key_in_tx(
     };
     ensure_no_active_config_managed_credential_in_tx(tx, entity_id, CredentialKind::SharedKey)
         .await?;
+    if req
+        .expires_at
+        .is_some_and(|expires_at| expires_at <= Utc::now())
+    {
+        return Err(AppError::bad_request(
+            "shared key expiration must be in the future",
+        ));
+    }
     if !CredentialKind::SharedKey.allowed_for(&kind) {
         return Err(AppError::bad_request(
             "shared keys cannot be created for human entities",
@@ -3471,7 +3580,7 @@ pub async fn revoke_credential(
     cred_id: Uuid,
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
-    revoke_credential_in_tx(&mut tx, entity_id, cred_id).await?;
+    revoke_credential_in_tx(&mut tx, entity_id, cred_id, false).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(())
 }
@@ -3482,10 +3591,14 @@ pub async fn revoke_credential(
 /// Config-managed credentials (`managed_by='config'`) are visible via the
 /// list APIs so the UI can flag them read-only; this mutation refuses with
 /// 409 conflict so rotation stays in the YAML.
+///
+/// With `keep_password`, a password is refused: a caller removes its own only by
+/// changing it, with the current one.
 pub async fn revoke_credential_in_tx(
     tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
     cred_id: Uuid,
+    keep_password: bool,
 ) -> Result<(), AppError> {
     let row: Option<(String, Option<String>)> =
         storage::lock_credential_owner(tx, cred_id, entity_id)
@@ -3503,6 +3616,11 @@ pub async fn revoke_credential_in_tx(
     if kind == "certificate" {
         return Err(AppError::bad_request(
             "use the exact certificate revocation API for certificate credentials",
+        ));
+    }
+    if keep_password && kind == "password" {
+        return Err(AppError::conflict(
+            "a password is changed with the current one, not revoked",
         ));
     }
     // Overwrite any prior revocation provenance (e.g. a `tenant_deleted` marker

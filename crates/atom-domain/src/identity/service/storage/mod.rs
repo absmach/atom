@@ -406,6 +406,18 @@ pub(super) async fn insert_replacement_password(
     }
 }
 
+/// End the entity's sessions, all but `keep`.
+pub(super) async fn revoke_other_sessions(
+    conn: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+    keep: Option<Uuid>,
+) -> Result<u64, sqlx::Error> {
+    match conn {
+        DbTransaction::Postgres(c) => postgres::revoke_other_sessions(c, entity_id, keep).await,
+        DbTransaction::Sqlite(c) => sqlite::revoke_other_sessions(c, entity_id, keep).await,
+    }
+}
+
 pub(super) async fn revoke_sessions(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
@@ -997,19 +1009,6 @@ pub(super) async fn insert_exchange_code(
             )
             .await
         }
-    }
-}
-
-pub(super) async fn insert_password(
-    conn: &mut DbTransaction<'_>,
-    id: Uuid,
-    entity_id: Uuid,
-    kind: CredentialKind,
-    hash: String,
-) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::insert_password(c, id, entity_id, kind, hash).await,
-        DbTransaction::Sqlite(c) => sqlite::insert_password(c, id, entity_id, kind, hash).await,
     }
 }
 

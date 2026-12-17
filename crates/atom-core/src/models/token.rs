@@ -8,6 +8,7 @@ use super::enums::CredentialStatus;
 /// `update` or `delete`) on the records of one of the app's models, in any
 /// tenant or only `tenant_id`, on every record or only `record_id`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AccessTokenScope {
     pub model: String,
     pub action: String,
@@ -63,8 +64,66 @@ pub struct SharedKeyResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateSharedKey {
     pub expires_at: Option<DateTime<Utc>>,
     pub description: Option<String>,
     pub key: Option<String>,
+}
+
+/// An access token to create: for the caller, or for `subject_id`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewAccessToken {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+    /// What a scoped token allows.
+    #[serde(default)]
+    pub scopes: Vec<AccessTokenScope>,
+    /// Who the token is for, when not the caller.
+    #[serde(default)]
+    pub subject_id: Option<Uuid>,
+    /// Whether the token allows only its scopes; otherwise it acts with its
+    /// owner's full authority and carries none.
+    #[serde(default = "scoped_by_default")]
+    pub scoped: bool,
+}
+
+fn scoped_by_default() -> bool {
+    true
+}
+
+/// A scoped token's new scopes.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccessTokenScopes {
+    pub scopes: Vec<AccessTokenScope>,
+}
+
+/// Which access tokens to list: the caller's, or `subject_id`'s.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccessTokenQuery {
+    pub subject_id: Option<Uuid>,
+    pub status: Option<CredentialStatus>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// An entity's new password. Not `Debug`, so that it is never logged.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewPassword {
+    pub password: String,
+}
+
+/// The caller's password change. Not `Debug`, so that it is never logged.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordChange {
+    pub current_password: String,
+    pub new_password: String,
 }

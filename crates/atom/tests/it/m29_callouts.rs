@@ -484,7 +484,11 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
         vec![http_endpoint("policy", &url, OnError::Deny, 2000)],
         vec![
             op("apiEndpoints", &["policy"], &["args.status"]),
-            op("createAccessToken", &["policy"], &["args.input"]),
+            op(
+                "createApiEndpoint",
+                &["policy"],
+                &["args.input.name", "args.input.description"],
+            ),
         ],
     ))
     .unwrap();
@@ -493,6 +497,7 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
 
     let asked = serde_json::json!({ "status": "acme" });
     let create = serde_json::json!({ "input": { "name": "Acme", "description": null } });
+    let endpoint = r#"key: "k", name: "Acme", method: "GET", path: "/acme", operationKind: "query", graphql: "{ health }""#;
     for (query, args) in [
         (r#"{ apiEndpoints(status: "acme") { total } }"#, &asked),
         (
@@ -512,11 +517,15 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
             &asked,
         ),
         (
-            r#"mutation { ... { createAccessToken(input: { name: "Acme", description: null }) { token } } }"#,
+            &format!(
+                r#"mutation {{ ... {{ createApiEndpoint(input: {{ {endpoint}, description: null }}) {{ id }} }} }}"#
+            ),
             &create,
         ),
         (
-            r#"mutation A($d: String) { createAccessToken(input: { name: "Acme", description: $d }) { token } }"#,
+            &format!(
+                r#"mutation A($d: String) {{ createApiEndpoint(input: {{ {endpoint}, description: $d }}) {{ id }} }}"#
+            ),
             &create,
         ),
     ] {
@@ -603,6 +612,45 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
         "ownedEntities" => (Method::GET, entity + "/owned", None),
         "addOwnership" => (Method::PUT, format!("{entity}/owned/{id}"), Some(json!({}))),
         "removeOwnership" => (Method::DELETE, format!("{entity}/owned/{id}"), None),
+        "credentials" => (Method::GET, entity + "/credentials", None),
+        "accessTokens" => (
+            Method::GET,
+            "/access-tokens?status=active&limit=5".into(),
+            None,
+        ),
+        "changeOwnPassword" => {
+            let body = json!({ "current_password": "old-one", "new_password": "new-one" });
+            (Method::POST, "/auth/password/change".into(), Some(body))
+        }
+        "createPassword" => {
+            let body = json!({ "password": "new-one" });
+            (Method::PUT, entity + "/password", Some(body))
+        }
+        "createAccessToken" => {
+            let scopes = json!([{ "model": "device", "action": "read" }]);
+            let body = json!({ "name": "ci", "scopes": scopes, "subject_id": id });
+            (Method::POST, "/access-tokens".into(), Some(body))
+        }
+        "replaceAccessTokenScopes" => {
+            let body =
+                json!({ "scopes": [{ "model": "device", "action": "read", "tenant_id": id }] });
+            (
+                Method::PUT,
+                format!("/access-tokens/{id}/scopes"),
+                Some(body),
+            )
+        }
+        "revokeAccessToken" => (Method::DELETE, format!("/access-tokens/{id}"), None),
+        "createSharedKey" => {
+            let body = json!({ "description": "pump", "key": "the-key" });
+            (Method::POST, entity + "/shared-keys", Some(body))
+        }
+        "revealSharedKey" => (
+            Method::POST,
+            format!("{entity}/shared-keys/{id}/reveal"),
+            None,
+        ),
+        "revokeCredential" => (Method::DELETE, format!("{entity}/credentials/{id}"), None),
         other => panic!("no REST request for {other}"),
     };
     (method, path, body)
@@ -780,11 +828,75 @@ async fn shared_operations_ask_their_callout_once() {
             serde_json::json!({ "ownerId": id, "ownedId": id }),
         ),
     ];
+    // A password or a key is never sent, whichever API it came over.
+    let both = serde_json::json!({ "entityId": id, "credentialId": id });
+    let on_credentials = [
+        (
+            "credentials",
+            format!(r#"{{ credentials(entityId: "{id}") {{ total }} }}"#),
+            serde_json::json!({ "entityId": id }),
+        ),
+        (
+            "accessTokens",
+            r#"{ accessTokens(status: "active", limit: 5) { total } }"#.to_string(),
+            serde_json::json!({ "status": "active", "limit": 5 }),
+        ),
+        (
+            "changeOwnPassword",
+            r#"mutation { changeOwnPassword(currentPassword: "old-one", newPassword: "new-one") }"#
+                .to_string(),
+            serde_json::json!({}),
+        ),
+        (
+            "createPassword",
+            format!(r#"mutation {{ createPassword(entityId: "{id}", password: "new-one") }}"#),
+            serde_json::json!({ "entityId": id }),
+        ),
+        (
+            "createAccessToken",
+            format!(
+                r#"mutation {{ createAccessToken(input: {{ name: "ci", scopes: [{{ model: "device", action: "read" }}], subjectId: "{id}" }}) {{ token }} }}"#
+            ),
+            serde_json::json!({ "input": { "name": "ci", "scopes": [{ "model": "device", "action": "read" }], "subjectId": id, "scoped": true } }),
+        ),
+        (
+            "replaceAccessTokenScopes",
+            format!(
+                r#"mutation {{ replaceAccessTokenScopes(credentialId: "{id}", scopes: [{{ model: "device", action: "read", tenantId: "{id}" }}]) }}"#
+            ),
+            serde_json::json!({ "credentialId": id, "scopes": [{ "model": "device", "action": "read", "tenantId": id }] }),
+        ),
+        (
+            "revokeAccessToken",
+            format!(r#"mutation {{ revokeAccessToken(credentialId: "{id}") }}"#),
+            serde_json::json!({ "credentialId": id }),
+        ),
+        (
+            "createSharedKey",
+            format!(
+                r#"mutation {{ createSharedKey(entityId: "{id}", input: {{ description: "pump", key: "the-key" }}) {{ key }} }}"#
+            ),
+            serde_json::json!({ "entityId": id, "input": { "description": "pump" } }),
+        ),
+        (
+            "revealSharedKey",
+            format!(
+                r#"mutation {{ revealSharedKey(entityId: "{id}", credentialId: "{id}") {{ key }} }}"#
+            ),
+            both.clone(),
+        ),
+        (
+            "revokeCredential",
+            format!(r#"mutation {{ revokeCredential(entityId: "{id}", credentialId: "{id}") }}"#),
+            both,
+        ),
+    ];
     let operations: Vec<_> = (operations.into_iter().chain(by_id))
         .chain(on_members)
         .chain(on_invitations)
         .chain(entity_by_id)
         .chain(on_entities)
+        .chain(on_credentials)
         .collect();
     let asked = operations
         .iter()

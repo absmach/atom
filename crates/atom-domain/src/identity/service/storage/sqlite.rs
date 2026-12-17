@@ -337,6 +337,22 @@ pub(super) async fn insert_replacement_password(
     .map(|r| r.rows_affected())
 }
 
+pub(super) async fn revoke_other_sessions(
+    conn: &mut sqlx::SqliteConnection,
+    entity_id: Uuid,
+    keep: Option<Uuid>,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE sessions SET revoked_at = now()
+           WHERE entity_id = $1 AND revoked_at IS NULL AND ($2 IS NULL OR id <> $2)"#,
+    )
+    .bind(entity_id)
+    .bind(keep)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected())
+}
+
 pub(super) async fn revoke_sessions(
     conn: &mut sqlx::SqliteConnection,
     entity_id: Uuid,
@@ -1091,25 +1107,6 @@ pub(super) async fn insert_exchange_code(
     .bind(expires_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
     .bind(client_state)
     .bind(email)
-    .execute(&mut *conn)
-    .await
-    .map(|r| r.rows_affected())
-}
-
-pub(super) async fn insert_password(
-    conn: &mut sqlx::SqliteConnection,
-    id: Uuid,
-    entity_id: Uuid,
-    kind: CredentialKind,
-    hash: String,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO credentials (id, entity_id, kind, secret_hash) VALUES ($1, $2, $3, $4)"#,
-    )
-    .bind(id)
-    .bind(entity_id)
-    .bind(kind)
-    .bind(hash)
     .execute(&mut *conn)
     .await
     .map(|r| r.rows_affected())

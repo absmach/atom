@@ -196,7 +196,7 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
     }
     // MCP tools and REST do GraphQL's operations, so they draw from the same
     // bucket.
-    let rest = ["/tenants", "/invitations", "/entities"]
+    let rest = ["/tenants", "/invitations", "/entities", "/access-tokens"]
         .iter()
         .any(|root| {
             path.strip_prefix(root)

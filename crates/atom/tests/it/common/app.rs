@@ -105,8 +105,17 @@ impl World {
 
     /// A person who signs up and logs in; returns their id and token.
     pub async fn person(&self, name: &str) -> (Uuid, String) {
+        let (id, token, _) = self.person_and_email(name).await;
+        (id, token)
+    }
+
+    /// The password every person signs up with.
+    pub const PASSWORD: &'static str = "Signup-Pass-4821!";
+
+    /// A person who signs up and logs in; returns their id, token and email.
+    pub async fn person_and_email(&self, name: &str) -> (Uuid, String, String) {
         let email = format!("{name}-{}@example.test", Uuid::new_v4());
-        let pass = "Signup-Pass-4821!";
+        let pass = Self::PASSWORD;
         let signup = |path: &str, body: Value| {
             let state = self.state.clone();
             let path = path.to_string();
@@ -138,7 +147,29 @@ impl World {
             json!({ "identifier": email, "secret": pass }),
         )
         .await;
-        (id, l["token"].as_str().expect("token").to_string())
+        (id, l["token"].as_str().expect("token").to_string(), email)
+    }
+
+    /// Sign in as `identifier` with `secret`: the answer, and the token on
+    /// success.
+    pub async fn sign_in(&self, identifier: &str, secret: &str) -> (StatusCode, Option<String>) {
+        let body = json!({ "identifier": identifier, "secret": secret });
+        let response = create_router(self.state.clone())
+            .oneshot(
+                Request::post("/auth/login")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .expect("request");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let token = answer["token"].as_str().map(str::to_string);
+        (status, token)
     }
 
     pub async fn tenant(&self, name: &str) -> Uuid {

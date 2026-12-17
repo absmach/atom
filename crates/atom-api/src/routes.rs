@@ -239,6 +239,39 @@ pub fn create_router(state: AppState) -> Router {
         .route("/entities/:id/disable", post(rest::entities::disable))
         .route("/entities/:id/restore", post(rest::entities::restore))
         .route("/entities/:id/purge", post(rest::entities::purge))
+        .route("/entities/:id/credentials", get(rest::credentials::list))
+        .route(
+            "/entities/:id/credentials/:credential_id",
+            delete(rest::credentials::revoke),
+        )
+        .route(
+            "/entities/:id/password",
+            put(rest::credentials::set_password),
+        )
+        .route(
+            "/entities/:id/shared-keys",
+            post(rest::credentials::create_shared_key),
+        )
+        .route(
+            "/entities/:id/shared-keys/:credential_id/reveal",
+            post(rest::credentials::reveal_shared_key),
+        )
+        .route(
+            "/access-tokens",
+            get(rest::credentials::access_tokens).post(rest::credentials::create_access_token),
+        )
+        .route(
+            "/access-tokens/:id",
+            delete(rest::credentials::revoke_access_token),
+        )
+        .route(
+            "/access-tokens/:id/scopes",
+            put(rest::credentials::replace_scopes),
+        )
+        .route(
+            "/auth/password/change",
+            post(rest::credentials::change_password),
+        )
         .route("/entities/:id/owned", get(rest::entities::owned))
         .route(
             "/entities/:id/owned/:owned_id",

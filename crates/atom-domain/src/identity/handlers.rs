@@ -9,10 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    auth::{
-        has_capability_in_scope, require_capability, require_read_access, scope_for_tenant,
-        AuthContext, Scope, AUTH_COOKIE_NAME,
-    },
+    auth::{require_read_access, AuthContext, AUTH_COOKIE_NAME},
     error::AppError,
     models::{
         enums::AuditOutcome,
@@ -27,33 +24,6 @@ use crate::{
 };
 
 use super::{repo, service};
-
-async fn require_credential_management(
-    state: &AppState,
-    auth: &AuthContext,
-    target_entity_id: Uuid,
-) -> Result<Option<Uuid>, AppError> {
-    auth.reject_scoped_credential_management()?;
-    let target = repo::get_entity(state.pool(), target_entity_id).await?;
-    if has_capability_in_scope(
-        state.pool(),
-        auth,
-        "manage",
-        Scope::Object(target_entity_id),
-    )
-    .await?
-    {
-        return Ok(target.tenant_id);
-    }
-    require_capability(
-        state.pool(),
-        auth,
-        "manage",
-        scope_for_tenant(target.tenant_id),
-    )
-    .await?;
-    Ok(target.tenant_id)
-}
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
@@ -397,105 +367,6 @@ fn clear_auth_cookie(secure: bool, domain: Option<&str>) -> String {
     format!(
         "{AUTH_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT{domain}{secure}"
     )
-}
-
-// ─── Credentials ──────────────────────────────────────────────────────────────
-
-pub async fn create_password(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(entity_id): Path<Uuid>,
-    Json(body): Json<serde_json::Value>,
-) -> Result<impl IntoResponse, AppError> {
-    let tenant_id = require_credential_management(&state, &auth, entity_id).await?;
-    let password = body
-        .get("password")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| AppError::bad_request("missing 'password' field"))?;
-    let mut tx = state.begin().await.map_err(crate::error::db_err)?;
-    let credential_id = service::create_password_in_tx(&mut tx, entity_id, password).await?;
-    audit::commit_with_audit(
-        state.pool(),
-        tx,
-        state.config.events.enabled(),
-        &audit::AuditEvent {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id,
-            target_kind: Some("credential"),
-            target_id: Some(credential_id),
-            event: "credential.create",
-            outcome: AuditOutcome::Allow,
-            details: serde_json::json!({
-                "entity_id": entity_id,
-                "kind": "password",
-            }),
-        },
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn list_credentials(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path(entity_id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    require_credential_management(&state, &auth, entity_id).await?;
-    let creds = service::list_credentials(state.pool(), entity_id).await?;
-    Ok(Json(serde_json::json!({"items": creds})))
-}
-
-pub async fn revoke_credential(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    Path((entity_id, cred_id)): Path<(Uuid, Uuid)>,
-) -> Result<impl IntoResponse, AppError> {
-    // Credential lifecycle is unscoped-only: a scoped access token must not revoke
-    // credentials even when its ceiling grants `revoke` on the object.
-    auth.reject_scoped_credential_management()?;
-    let tenant_id =
-        if has_capability_in_scope(state.pool(), &auth, "revoke", Scope::Object(cred_id)).await? {
-            credential_tenant_id(state.pool(), entity_id, cred_id).await?
-        } else {
-            require_credential_management(&state, &auth, entity_id).await?
-        };
-    // `revoke_credential` isn't kind-filtered — it can revoke an access-token
-    // credential too, not just password, so it must invalidate the same
-    // `atom:v1:credential:*` key `revoke_access_token` does.
-    crate::cache::invalidate::guarded_mutation(
-        state.cache.as_deref(),
-        crate::cache::CacheCategory::Credential,
-        std::slice::from_ref(&crate::cache::keys::credential(cred_id)),
-        || async {
-            let mut tx = state.begin().await.map_err(crate::error::db_err)?;
-            service::revoke_credential_in_tx(&mut tx, entity_id, cred_id).await?;
-            audit::commit_with_audit(
-                state.pool(),
-                tx,
-                state.config.events.enabled(),
-                &audit::AuditEvent {
-                    actor_entity_id: Some(auth.entity_id),
-                    tenant_id,
-                    target_kind: Some("entity"),
-                    target_id: Some(entity_id),
-                    event: "credential.revoke",
-                    outcome: AuditOutcome::Allow,
-                    details: serde_json::json!({"credential_id": cred_id}),
-                },
-            )
-            .await
-        },
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn credential_tenant_id(
-    pool: &crate::db::Database,
-    entity_id: Uuid,
-    credential_id: Uuid,
-) -> Result<Option<Uuid>, AppError> {
-    crate::identity::repo::credential_tenant_id(pool, entity_id, credential_id).await
 }
 
 // ─── Signing keys ─────────────────────────────────────────────────────────────

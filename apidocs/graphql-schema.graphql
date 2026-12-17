@@ -625,13 +625,26 @@ type MutationRoot {
 	updateApiEndpoint(id: ID!, input: UpdateApiEndpointInput!): ApiEndpoint!
 	enableApiEndpoint(id: ID!): ApiEndpoint!
 	disableApiEndpoint(id: ID!): ApiEndpoint!
+	"""
+	Change the caller's own password, given the current one. The caller's
+	other sessions end.
+	"""
 	changeOwnPassword(currentPassword: String!, newPassword: String!): Boolean!
+	"""
+	Set an entity's password; the one it had stops working. A caller sets
+	its own only when it has none, and otherwise changes it with
+	`changeOwnPassword`.
+	"""
 	createPassword(entityId: ID!, password: String!): Boolean!
 	createAccessToken(input: CreateAccessTokenInput!): AccessTokenResponse!
 	replaceAccessTokenScopes(credentialId: ID!, scopes: [AccessTokenScopeInput!]!): Boolean!
 	revokeAccessToken(credentialId: ID!): Boolean!
 	createSharedKey(entityId: ID!, input: CreateSharedKeyInput!): SharedKeyResponse!
 	revealSharedKey(entityId: ID!, credentialId: ID!): SharedKeyResponse!
+	"""
+	Revoke one of an entity's credentials. A caller's own password is
+	changed with `changeOwnPassword` instead.
+	"""
 	revokeCredential(entityId: ID!, credentialId: ID!): Boolean!
 	"""
 	Managed one-time key bootstrap.

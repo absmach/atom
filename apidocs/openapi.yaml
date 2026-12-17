@@ -45,6 +45,8 @@ tags:
     description: Tenants, their members and invitations; GraphQL's operations, by the same names
   - name: Entities
     description: People, devices, services and agents; GraphQL's operations, by the same names
+  - name: Credentials
+    description: Passwords, shared keys and access tokens; GraphQL's operations, by the same names
   - name: GraphQL
     description: Domain and administrative GraphQL operations
   - name: MCP
@@ -1975,6 +1977,397 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /entities/{id}/credentials:
+    get:
+      tags: [Credentials]
+      operationId: credentials
+      summary: An entity's credentials, without their secrets
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CredentialList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /entities/{id}/credentials/{credential_id}:
+    delete:
+      tags: [Credentials]
+      operationId: revokeCredential
+      summary: Revoke one of an entity's credentials
+      description: >-
+        A caller's own password is changed with the current one, not revoked (409). Certificates are revoked through PKI.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: credential_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Revoked
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /entities/{id}/password:
+    put:
+      tags: [Credentials]
+      operationId: createPassword
+      summary: Set an entity's password
+      description: >-
+        A caller sets its own only when it has none (409 otherwise): changing it takes the current one, at /auth/password/change.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewPassword"
+      responses:
+        "204":
+          description: Set, and the password before it stops working
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /entities/{id}/shared-keys:
+    post:
+      tags: [Credentials]
+      operationId: createSharedKey
+      summary: Create a shared key, shown now and revealed again on request
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSharedKey"
+      responses:
+        "201":
+          description: The key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SharedKey"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /entities/{id}/shared-keys/{credential_id}/reveal:
+    post:
+      tags: [Credentials]
+      operationId: revealSharedKey
+      summary: A shared key again, in plain text; every reveal is recorded
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: credential_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SharedKey"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /access-tokens:
+    get:
+      tags: [Credentials]
+      operationId: accessTokens
+      summary: The caller's access tokens, or another's whose credentials it manages
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: subject_id
+          in: query
+          description: Whose tokens; the caller's when absent
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, revocation_pending, revoked]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: A page of tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessTokenList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Credentials]
+      operationId: createAccessToken
+      summary: Create an access token, shown once
+      description: >-
+        A scoped token cannot create one. An unscoped token, or one for another entity, takes managing the owner's credentials.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewAccessToken"
+      responses:
+        "201":
+          description: The token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedAccessToken"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /access-tokens/{id}:
+    delete:
+      tags: [Credentials]
+      operationId: revokeAccessToken
+      summary: Revoke an access token, which stops working at once
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Revoked
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /access-tokens/{id}/scopes:
+    put:
+      tags: [Credentials]
+      operationId: replaceAccessTokenScopes
+      summary: Replace what a scoped token allows
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessTokenScopes"
+      responses:
+        "204":
+          description: Replaced
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /auth/password/change:
+    post:
+      tags: [Credentials]
+      operationId: changeOwnPassword
+      summary: Change the caller's own password, given the current one
+      description: >-
+        Wrong current passwords count toward the sign-in throttle (429).
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChange"
+      responses:
+        "204":
+          description: Changed, and the caller's other sessions end
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /auth/public-config:
     get:
       tags: [Authentication]
@@ -3950,6 +4343,136 @@ components:
         owned_id: { type: string, format: uuid }
         relation: { type: string }
         created_at: { type: string, format: date-time }
+
+    Credential:
+      type: object
+      additionalProperties: false
+      required: [id, kind, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [password, access_token, certificate, shared_key] }
+        identifier: { type: string, nullable: true }
+        status: { type: string, enum: [active, revocation_pending, revoked] }
+        expires_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        managed_by: { type: string, nullable: true, description: "config when the bootstrap file provisions it: read-only" }
+
+    CredentialList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Credential" }
+        total: { type: integer }
+
+    NewPassword:
+      type: object
+      additionalProperties: false
+      required: [password]
+      properties:
+        password: { type: string, format: password }
+
+    PasswordChange:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string, format: password }
+        new_password: { type: string, format: password }
+
+    CreateSharedKey:
+      type: object
+      additionalProperties: false
+      properties:
+        expires_at: { type: string, format: date-time, description: In the future }
+        description: { type: string }
+        key: { type: string, format: password, description: The key to keep; generated when absent }
+
+    SharedKey:
+      type: object
+      additionalProperties: false
+      required: [credential_id, key]
+      properties:
+        credential_id: { type: string, format: uuid }
+        key: { type: string, format: password }
+        expires_at: { type: string, format: date-time, nullable: true }
+
+    AccessTokenScope:
+      type: object
+      additionalProperties: false
+      required: [model, action]
+      properties:
+        model: { type: string, description: One of the app's models }
+        action: { type: string, enum: [read, create, update, delete] }
+        tenant_id: { type: string, format: uuid, nullable: true }
+        record_id: { type: string, format: uuid, nullable: true }
+
+    AccessTokenScopes:
+      type: object
+      additionalProperties: false
+      required: [scopes]
+      properties:
+        scopes:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/AccessTokenScope" }
+
+    NewAccessToken:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        expires_at: { type: string, format: date-time, description: In the future }
+        scopes:
+          type: array
+          description: What a scoped token allows; none for an unscoped one
+          items: { $ref: "#/components/schemas/AccessTokenScope" }
+        subject_id: { type: string, format: uuid, description: Who the token is for, when not the caller }
+        scoped: { type: boolean, default: true, description: "false: the token acts with its owner's full authority" }
+
+    CreatedAccessToken:
+      type: object
+      additionalProperties: false
+      required: [credential_id, token, name]
+      properties:
+        credential_id: { type: string, format: uuid }
+        token: { type: string, format: password, description: Shown once }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true }
+
+    AccessToken:
+      type: object
+      additionalProperties: false
+      required: [credential_id, name, status, scoped, scopes, created_at]
+      properties:
+        credential_id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        identifier: { type: string, nullable: true }
+        status: { type: string, enum: [active, revocation_pending, revoked] }
+        scoped: { type: boolean }
+        scopes:
+          type: array
+          items: { $ref: "#/components/schemas/AccessTokenScope" }
+        expires_at: { type: string, format: date-time, nullable: true }
+        last_used_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        managed_by: { type: string, nullable: true }
+
+    AccessTokenList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AccessToken" }
+        total: { type: integer }
 
     LiveStatus:
       type: object

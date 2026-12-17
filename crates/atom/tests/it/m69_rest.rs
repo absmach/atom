@@ -378,3 +378,238 @@ async fn a_bad_request_is_refused_in_json() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{answer}");
     assert_eq!(answer["code"], "UNAUTHENTICATED");
 }
+
+#[tokio::test]
+#[ignore]
+async fn an_entitys_credentials_are_managed_over_rest() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (_, bob_t) = w.person("bob").await;
+    make_platform_admin(&db, ada).await;
+    let name = format!("meter-{}", Uuid::new_v4());
+    let body = json!({ "kind": "device", "name": name });
+    let device = ask(&w, &ada_t, 201, Method::POST, "/entities", Some(body)).await;
+    let id = device["id"].as_str().expect("id");
+    let credentials = format!("/entities/{id}/credentials");
+    let password = format!("/entities/{id}/password");
+
+    // A password set again replaces the one before: only the last signs in.
+    for secret in ["first-secret", "second-secret"] {
+        let body = Some(json!({ "password": secret }));
+        ask(&w, &ada_t, 204, Method::PUT, &password, body).await;
+    }
+    assert_eq!(
+        w.sign_in(id, "first-secret").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(w.sign_in(id, "second-secret").await.0, StatusCode::OK);
+    let list = ask(&w, &ada_t, 200, Method::GET, &credentials, None).await;
+    let state = |item: &Value| (item["kind"].clone(), item["status"].clone());
+    let mut states: Vec<_> = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(state)
+        .collect();
+    states.sort_by_key(|s| s.1.to_string());
+    let password_in = |status: &str| (json!("password"), json!(status));
+    assert_eq!(states, vec![password_in("active"), password_in("revoked")]);
+    assert_eq!(list["total"], 2);
+
+    // A shared key is shown, revealed again, and revoked.
+    let keys = format!("/entities/{id}/shared-keys");
+    let body = Some(json!({ "description": "meter" }));
+    let made = ask(&w, &ada_t, 201, Method::POST, &keys, body).await;
+    let key_id = made["credential_id"].as_str().expect("credential_id");
+    let reveal = format!("{keys}/{key_id}/reveal");
+    let again = ask(&w, &ada_t, 200, Method::POST, &reveal, None).await;
+    assert_eq!(
+        (&again["key"], &again["credential_id"]),
+        (&made["key"], &made["credential_id"])
+    );
+
+    // A key that would be born expired, and a field there is not, are refused.
+    let past = Some(json!({ "expires_at": "2020-01-01T00:00:00Z" }));
+    let refused = ask(&w, &ada_t, 400, Method::POST, &keys, past).await;
+    assert_eq!(
+        refused["error"],
+        "shared key expiration must be in the future"
+    );
+    ask(
+        &w,
+        &ada_t,
+        400,
+        Method::POST,
+        &keys,
+        Some(json!({ "secret": "x" })),
+    )
+    .await;
+
+    // Bob manages none of it.
+    let forbidden = json!({ "error": "forbidden", "code": "FORBIDDEN" });
+    for (method, path, body) in [
+        (Method::GET, credentials.clone(), None),
+        (Method::POST, reveal.clone(), None),
+        (
+            Method::PUT,
+            password.clone(),
+            Some(json!({ "password": "bobs" })),
+        ),
+        (Method::DELETE, format!("{credentials}/{key_id}"), None),
+    ] {
+        assert_eq!(ask(&w, &bob_t, 403, method, &path, body).await, forbidden);
+    }
+
+    ask(
+        &w,
+        &ada_t,
+        204,
+        Method::DELETE,
+        &format!("{credentials}/{key_id}"),
+        None,
+    )
+    .await;
+    let revoked = ask(&w, &ada_t, 401, Method::POST, &reveal, None).await;
+    assert_eq!(revoked["error"], "shared key revoked");
+}
+
+#[tokio::test]
+#[ignore]
+async fn access_tokens_are_managed_over_rest() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (_, bob_t) = w.person("bob").await;
+
+    let reads = json!([{ "model": "Device", "action": "read" }]);
+    let body = Some(json!({ "name": "ci", "scopes": reads }));
+    let made = ask(&w, &ada_t, 201, Method::POST, "/access-tokens", body).await;
+    let token = made["token"].as_str().expect("token");
+    let id = made["credential_id"].as_str().expect("credential_id");
+    let one = format!("/access-tokens/{id}");
+
+    let list = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::GET,
+        "/access-tokens?status=active",
+        None,
+    )
+    .await;
+    assert_eq!(list["total"], 1);
+    let scope =
+        json!({ "model": "Device", "action": "read", "tenant_id": null, "record_id": null });
+    assert_eq!(list["items"][0]["scopes"], json!([scope]));
+    assert_eq!(list["items"][0]["scoped"], true);
+
+    let updates = json!({ "scopes": [{ "model": "Device", "action": "update" }] });
+    let scopes = format!("{one}/scopes");
+    ask(&w, &ada_t, 204, Method::PUT, &scopes, Some(updates.clone())).await;
+    let list = ask(&w, &ada_t, 200, Method::GET, "/access-tokens", None).await;
+    assert_eq!(list["items"][0]["scopes"][0]["action"], "update");
+
+    // The token cannot change itself, and Bob cannot touch it.
+    let forbidden = json!({ "error": "forbidden", "code": "FORBIDDEN" });
+    let theirs = format!("/access-tokens?subject_id={ada}");
+    for (who, method, path, body) in [
+        (token, Method::PUT, scopes.clone(), Some(updates.clone())),
+        (token, Method::DELETE, one.clone(), None),
+        (bob_t.as_str(), Method::GET, theirs, None),
+        (bob_t.as_str(), Method::DELETE, one.clone(), None),
+    ] {
+        assert_eq!(ask(&w, who, 403, method, &path, body).await, forbidden);
+    }
+
+    // An unscoped token carries no scopes.
+    let body = json!({ "name": "full", "scoped": false, "scopes": [{ "model": "Device", "action": "read" }] });
+    let refused = ask(&w, &ada_t, 400, Method::POST, "/access-tokens", Some(body)).await;
+    assert_eq!(
+        refused["error"],
+        "unscoped access token must not carry scopes"
+    );
+    let paged = "/access-tokens?status=gone";
+    ask(&w, &ada_t, 400, Method::GET, paged, None).await;
+
+    ask(&w, &ada_t, 204, Method::DELETE, &one, None).await;
+    ask(&w, token, 401, Method::GET, "/access-tokens", None).await;
+    let list = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::GET,
+        "/access-tokens?status=revoked",
+        None,
+    )
+    .await;
+    assert_eq!(list["total"], 1);
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_password_is_changed_with_the_current_one() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (ada, ada_t, email) = w.person_and_email("ada").await;
+    let (_, other) = w.sign_in(&email, World::PASSWORD).await;
+    let other = other.expect("second session");
+    let change = "/auth/password/change";
+
+    let wrong = json!({ "current_password": "not-it", "new_password": "Changed-Pass-1934!" });
+    let refused = ask(&w, &ada_t, 401, Method::POST, change, Some(wrong.clone())).await;
+    assert_eq!(refused["error"], "current password is incorrect");
+    let right =
+        json!({ "current_password": World::PASSWORD, "new_password": "Changed-Pass-1934!" });
+    ask(&w, &ada_t, 204, Method::POST, change, Some(right)).await;
+
+    // The session it was changed from stays; the other ends.
+    ask(&w, &ada_t, 200, Method::GET, "/access-tokens", None).await;
+    ask(&w, &other, 401, Method::GET, "/access-tokens", None).await;
+    assert_eq!(
+        w.sign_in(&email, World::PASSWORD).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        w.sign_in(&email, "Changed-Pass-1934!").await.0,
+        StatusCode::OK
+    );
+
+    // Who holds a session can neither set the password anew nor revoke it.
+    let password = format!("/entities/{ada}/password");
+    let body = Some(json!({ "password": "Taken-Over-4471!" }));
+    let refused = ask(&w, &ada_t, 409, Method::PUT, &password, body).await;
+    assert_eq!(
+        refused["error"],
+        "a password is already set: change it with the current password"
+    );
+    let credentials = format!("/entities/{ada}/credentials");
+    let list = ask(&w, &ada_t, 200, Method::GET, &credentials, None).await;
+    let active = list["items"].as_array().expect("items").iter();
+    let mut active = active.filter(|item| item["status"] == "active" && item["kind"] == "password");
+    let current = active.next().expect("active password")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(active.next().is_none());
+    let revoke = format!("{credentials}/{current}");
+    let refused = ask(&w, &ada_t, 409, Method::DELETE, &revoke, None).await;
+    assert_eq!(
+        refused["error"],
+        "a password is changed with the current one, not revoked"
+    );
+    assert_eq!(
+        w.sign_in(&email, "Changed-Pass-1934!").await.0,
+        StatusCode::OK
+    );
+
+    // Wrong guesses are throttled like sign-ins: then even the right one waits.
+    let limit = w.state.config.login_failure_limit;
+    for _ in 1..limit {
+        ask(&w, &ada_t, 401, Method::POST, change, Some(wrong.clone())).await;
+    }
+    let right =
+        json!({ "current_password": "Changed-Pass-1934!", "new_password": "Third-Pass-7702!" });
+    let throttled = ask(&w, &ada_t, 429, Method::POST, change, Some(right)).await;
+    assert_eq!(throttled["code"], "RATE_LIMITED");
+}

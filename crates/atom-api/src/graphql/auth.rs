@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    auth::{has_capability_in_scope, AuthContext, Scope},
+    auth::{AuthContext, Scope},
     error::AppError,
     identity::{repo, service},
     models::enums::{AuditOutcome, CredentialKind},
@@ -322,50 +322,7 @@ pub(crate) async fn require_credential_management(
     auth: &AuthContext,
     target_entity_id: Uuid,
 ) -> Result<Option<Uuid>> {
-    deny_scoped_token(auth)?;
-    let target = repo::get_entity(state.pool(), target_entity_id)
+    crate::identity::credentials::require_management(state, auth, target_entity_id)
         .await
-        .map_err(gql_error)?;
-    if auth.entity_id == target_entity_id {
-        return Ok(target.tenant_id);
-    }
-    let atom = has_capability_in_scope(
-        state.pool(),
-        auth,
-        "manage",
-        Scope::Object(target_entity_id),
-    )
-    .await
-    .map_err(gql_error)?
-        || has_capability_in_scope(
-            state.pool(),
-            auth,
-            "manage",
-            scope_for_tenant(target.tenant_id),
-        )
-        .await
-        .map_err(gql_error)?;
-    // Compared with, or decided by, the app's `manage_credentials` rules.
-    let kind =
-        serde_json::to_value(&target.kind).map_err(|e| gql_error(AppError::Internal(e.into())))?;
-    let allowed = match kind.as_str().and_then(crate::authz::proton::caller_model) {
-        None => atom,
-        Some(model) => {
-            let check = crate::authz::proton::Check {
-                kind: "credential",
-                subject: auth.entity_id,
-                model,
-                id: target_entity_id,
-                tenant: target.tenant_id,
-                action: "manage_credentials",
-            };
-            crate::authz::proton::allowed(state.pool(), auth, check)
-                .await
-                .map_err(gql_error)?
-        }
-    };
-    if !allowed {
-        return Err(gql_error(AppError::Forbidden));
-    }
-    Ok(target.tenant_id)
+        .map_err(gql_error)
 }
