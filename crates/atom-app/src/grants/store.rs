@@ -8,6 +8,21 @@ use uuid::Uuid;
 use super::{table, values, GrantError, NewGrant, RecordRef, MANAGE_ACCESS};
 use crate::{App, ListError};
 
+mod postgres;
+mod sqlite;
+
+/// A grant as it is stored: of a template or a custom role, to a caller or a
+/// group of callers.
+struct GrantRow<'a> {
+    tenant: Uuid,
+    template: Option<&'a String>,
+    role: Option<Uuid>,
+    principal: Option<&'a RecordRef>,
+    group: Option<&'a RecordRef>,
+    resource: &'a RecordRef,
+    expires_at: Option<i64>,
+}
+
 impl App {
     /// Refused unless `caller` may do [`MANAGE_ACCESS`] on `r`.
     async fn manages(
@@ -66,11 +81,9 @@ impl App {
                 g.resource.model
             )));
         }
-        let (who_kind, who_id, group_type, group_id) = match (&g.principal, &g.group) {
-            (Some(p), None) => (Some(p.model.clone()), Some(p.id), None, None),
-            (None, Some(gr)) if values(self, GRANT, "group_type").contains(&gr.model) => {
-                (None, None, Some(gr.model.clone()), Some(gr.id))
-            }
+        match (&g.principal, &g.group) {
+            (Some(_), None) => {}
+            (None, Some(gr)) if values(self, GRANT, "group_type").contains(&gr.model) => {}
             (None, Some(gr)) => {
                 return Err(GrantError::Invalid(format!(
                     "`{}` is not a group of callers",
@@ -82,47 +95,22 @@ impl App {
                     "give either a principal or a group".into(),
                 ))
             }
-        };
+        }
         self.manages(db, caller, tenant, &g.resource).await?;
         let with_groups = !values(self, GRANT, "group_type").is_empty();
-        let sql = if with_groups {
-            format!(
-                "INSERT INTO {grants} (tenant_id, \"grant\", role_id, principal_kind, principal_id, group_type, group_id, resource_type, resource_id, expires_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id"
-            )
-        } else {
-            format!(
-                "INSERT INTO {grants} (tenant_id, \"grant\", role_id, principal_kind, principal_id, resource_type, resource_id, expires_at)
-                 VALUES ($1, $2, $3, $4, $5, $8, $9, $10) RETURNING id"
-            )
+        let row = GrantRow {
+            tenant,
+            template: g.template.as_ref(),
+            role: g.role_id,
+            principal: g.principal.as_ref(),
+            group: g.group.as_ref(),
+            resource: &g.resource,
+            expires_at: g.expires_at,
         };
-        let sql = placeholders(db, &sql);
-        // Placeholders $6 and $7 are unused without groups; bind them anyway.
-        let (group_type, group_id) = match with_groups {
-            true => (group_type, group_id),
-            false => (None, None),
-        };
-        macro_rules! insert {
-            ($tx:expr) => {
-                sqlx::query_scalar::<_, Uuid>(&sql)
-                    .bind(tenant)
-                    .bind(&g.template)
-                    .bind(g.role_id)
-                    .bind(&who_kind)
-                    .bind(who_id)
-                    .bind(&group_type)
-                    .bind(group_id)
-                    .bind(&g.resource.model)
-                    .bind(g.resource.id)
-                    .bind(g.expires_at)
-                    .fetch_one(&mut **$tx)
-                    .await?
-            };
-        }
         let mut tx = db.begin().await?;
         let id = match &mut tx {
-            DbTransaction::Postgres(tx) => insert!(tx),
-            DbTransaction::Sqlite(tx) => insert!(tx),
+            DbTransaction::Postgres(tx) => postgres::insert(tx, &grants, with_groups, &row).await?,
+            DbTransaction::Sqlite(tx) => sqlite::insert(tx, &grants, with_groups, &row).await?,
         };
         Ok((id, tx))
     }
@@ -312,52 +300,20 @@ impl App {
         let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
-        let sql = placeholders(
-            db,
-            &format!(
-                "SELECT resource_type, resource_id FROM {grants} WHERE id = $1 AND tenant_id = $2"
-            ),
-        );
-        let found: Option<(String, Uuid)> = match db {
-            Database::Postgres(pool) => {
-                sqlx::query_as(&sql)
-                    .bind(id)
-                    .bind(tenant)
-                    .fetch_optional(pool)
-                    .await?
-            }
-            Database::Sqlite(lite) => {
-                sqlx::query_as(&sql)
-                    .bind(id)
-                    .bind(tenant)
-                    .fetch_optional(&lite.pool)
-                    .await?
-            }
+        let found = match db {
+            Database::Postgres(pool) => postgres::resource(pool, &grants, tenant, id).await?,
+            Database::Sqlite(lite) => sqlite::resource(&lite.pool, &grants, tenant, id).await?,
         };
         let (model, rid) = found.ok_or(GrantError::NotFound)?;
         self.manages(db, caller, tenant, &RecordRef { model, id: rid })
             .await?;
-        let sql = placeholders(
-            db,
-            &format!("DELETE FROM {grants} WHERE id = $1 AND tenant_id = $2"),
-        );
-        macro_rules! delete {
-            ($tx:expr) => {
-                sqlx::query(&sql)
-                    .bind(id)
-                    .bind(tenant)
-                    .execute(&mut **$tx)
-                    .await?
-                    .rows_affected()
-            };
-        }
         let mut tx = db.begin().await?;
         let gone = match &mut tx {
-            DbTransaction::Postgres(tx) => delete!(tx),
-            DbTransaction::Sqlite(tx) => delete!(tx),
+            DbTransaction::Postgres(tx) => postgres::delete(tx, &grants, tenant, id).await?,
+            DbTransaction::Sqlite(tx) => sqlite::delete(tx, &grants, tenant, id).await?,
         };
         // Someone else took it back first.
-        if gone == 0 {
+        if !gone {
             return Err(GrantError::NotFound);
         }
         Ok(tx)
@@ -388,35 +344,14 @@ impl App {
             return Err(GrantError::Invalid(format!("unknown template `{t}`")));
         }
         self.manages_tenant(db, caller, tenant).await?;
-        let role = placeholders(
-            db,
-            &format!("INSERT INTO {roles} (tenant_id, name) VALUES ($1, $2) RETURNING id"),
-        );
-        let bundle = placeholders(
-            db,
-            &format!("INSERT INTO {bundles} (role_id, \"grant\") VALUES ($1, $2)"),
-        );
-        macro_rules! create {
-            ($tx:expr) => {{
-                let id: Uuid = sqlx::query_scalar(&role)
-                    .bind(tenant)
-                    .bind(name)
-                    .fetch_one(&mut **$tx)
-                    .await?;
-                for t in templates {
-                    sqlx::query(&bundle)
-                        .bind(id)
-                        .bind(t)
-                        .execute(&mut **$tx)
-                        .await?;
-                }
-                id
-            }};
-        }
         let mut tx = db.begin().await?;
         let id = match &mut tx {
-            DbTransaction::Postgres(tx) => create!(tx),
-            DbTransaction::Sqlite(tx) => create!(tx),
+            DbTransaction::Postgres(tx) => {
+                postgres::insert_role(tx, &roles, &bundles, tenant, name, templates).await?
+            }
+            DbTransaction::Sqlite(tx) => {
+                sqlite::insert_role(tx, &roles, &bundles, tenant, name, templates).await?
+            }
         };
         Ok((id, tx))
     }
@@ -437,43 +372,19 @@ impl App {
             table(self, GRANT)?,
         );
         self.manages_tenant(db, caller, tenant).await?;
-        let (of_role, of_bundles, role) = (
-            placeholders(
-                db,
-                &format!("DELETE FROM {grants} WHERE role_id = $1 AND tenant_id = $2"),
-            ),
-            placeholders(db, &format!("DELETE FROM {bundles} WHERE role_id = $1")),
-            placeholders(
-                db,
-                &format!("DELETE FROM {roles} WHERE id = $1 AND tenant_id = $2"),
-            ),
-        );
-        macro_rules! delete {
-            ($tx:expr) => {{
-                sqlx::query(&of_role)
-                    .bind(id)
-                    .bind(tenant)
-                    .execute(&mut **$tx)
-                    .await?;
-                sqlx::query(&of_bundles)
-                    .bind(id)
-                    .execute(&mut **$tx)
-                    .await?;
-                let gone = sqlx::query(&role)
-                    .bind(id)
-                    .bind(tenant)
-                    .execute(&mut **$tx)
-                    .await?
-                    .rows_affected();
-                if gone == 0 {
-                    return Err(GrantError::NotFound);
-                }
-            }};
-        }
         let mut tx = db.begin().await?;
-        match &mut tx {
-            DbTransaction::Postgres(tx) => delete!(tx),
-            DbTransaction::Sqlite(tx) => delete!(tx),
+        let gone = match &mut tx {
+            DbTransaction::Postgres(tx) => {
+                postgres::empty_role(tx, &grants, &bundles, tenant, id).await?;
+                postgres::delete(tx, &roles, tenant, id).await?
+            }
+            DbTransaction::Sqlite(tx) => {
+                sqlite::empty_role(tx, &grants, &bundles, tenant, id).await?;
+                sqlite::delete(tx, &roles, tenant, id).await?
+            }
+        };
+        if !gone {
+            return Err(GrantError::NotFound);
         }
         Ok(tx)
     }
