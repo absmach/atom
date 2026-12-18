@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use proton_core::schema::{FieldType, Model, Scalar};
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use super::{GrantRow, RecordRef};
@@ -12,7 +12,7 @@ use super::{GrantRow, RecordRef};
 /// `grant`, the app's grant model, as PostgreSQL's `to_jsonb` gives it, with
 /// ids as text.
 pub(super) async fn on_record(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     grant: &Model,
     tenant: Uuid,
     r: &RecordRef,
@@ -44,7 +44,7 @@ pub(super) async fn on_record(
     .bind(tenant)
     .bind(&r.model)
     .bind(r.id)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
     Ok(rows
         .iter()
@@ -54,7 +54,7 @@ pub(super) async fn on_record(
 
 /// The sets of roles the active members of `tenant` hold.
 pub(super) async fn role_sets(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     memberships: &str,
     tenant: Uuid,
 ) -> Result<Vec<Vec<String>>, sqlx::Error> {
@@ -62,7 +62,7 @@ pub(super) async fn role_sets(
         "SELECT DISTINCT roles FROM {memberships} WHERE tenant_id = $1 AND status = 'active'"
     ))
     .bind(tenant)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
     Ok(sets
         .iter()
@@ -72,7 +72,7 @@ pub(super) async fn role_sets(
 
 /// The names of the callers `ids`.
 pub(super) async fn names(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, String>, sqlx::Error> {
     let mut names = HashMap::new();
@@ -80,7 +80,7 @@ pub(super) async fn names(
         let name: Option<String> =
             sqlx::query_scalar("SELECT name FROM principal_info WHERE id = $1")
                 .bind(id)
-                .fetch_optional(pool)
+                .fetch_optional(&mut *conn)
                 .await?;
         names.extend(name.map(|n| (*id, n)));
     }
@@ -124,7 +124,7 @@ pub(super) async fn insert(
 
 /// The model and id of the record the grant `id` of `tenant` points at.
 pub(super) async fn resource(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     grants: &str,
     tenant: Uuid,
     id: Uuid,
@@ -134,7 +134,7 @@ pub(super) async fn resource(
     ))
     .bind(id)
     .bind(tenant)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await
 }
 

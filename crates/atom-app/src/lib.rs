@@ -9,6 +9,7 @@
 
 mod broker;
 mod grants;
+mod history;
 mod models;
 mod postgres;
 mod readable;
@@ -406,12 +407,32 @@ impl App {
         tenant: Option<uuid::Uuid>,
         q: &ListQuery,
     ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, ListError> {
-        let ctx = context(db, self.schema(), caller.into(), tenant).await?;
+        Ok(self.page(db, caller.into(), tenant, q, false).await?.0)
+    }
+
+    /// Obtain the page and optional exact total with the same roles, token
+    /// scopes, evaluation time and visible records, even during a revocation.
+    pub async fn page(
+        &self,
+        db: &Database,
+        caller: Who,
+        tenant: Option<uuid::Uuid>,
+        q: &ListQuery,
+        total: bool,
+    ) -> Result<(Vec<serde_json::Map<String, serde_json::Value>>, Option<i64>), ListError> {
+        let mut tx = db.read_snapshot().await?;
+        let ctx = context(&mut tx, self.schema(), caller, tenant).await?;
         self.admit(&ctx, &q.model)?;
         let plan = self
             .list_plan(q, &ctx, db.kind())
             .map_err(ListError::Plan)?;
-        run(db, &plan).await
+        let items = run(&mut tx, &plan).await?;
+        let count = if total {
+            Some(self.count_in(&mut tx, q, &ctx).await?)
+        } else {
+            None
+        };
+        Ok((items, count))
     }
 
     /// How many records of `q.model` the caller may read in `tenant`, filters
@@ -423,12 +444,21 @@ impl App {
         tenant: Option<uuid::Uuid>,
         q: &ListQuery,
     ) -> Result<i64, ListError> {
-        let ctx = context(db, self.schema(), caller.into(), tenant).await?;
+        let mut tx = db.read_snapshot().await?;
+        let ctx = context(&mut tx, self.schema(), caller.into(), tenant).await?;
         self.admit(&ctx, &q.model)?;
-        let plan =
-            contract::count_plan_using(&self.schema, q, &ctx, dialect(db.kind()), self.lists)
-                .map_err(ListError::Plan)?;
-        let rows = run(db, &plan).await?;
+        self.count_in(&mut tx, q, &ctx).await
+    }
+
+    async fn count_in(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        q: &ListQuery,
+        ctx: &AccessContext,
+    ) -> Result<i64, ListError> {
+        let plan = contract::count_plan_using(&self.schema, q, ctx, dialect(tx.kind()), self.lists)
+            .map_err(ListError::Plan)?;
+        let rows = run(tx, &plan).await?;
         Ok(rows
             .first()
             .and_then(|r| r.get("count"))
@@ -513,14 +543,14 @@ fn migration_files(dir: &Path) -> std::io::Result<Vec<(String, String)>> {
 
 /// The caller's access context in `tenant`, read from Atom's database.
 pub(crate) async fn context(
-    db: &Database,
+    tx: &mut DbTransaction<'_>,
     schema: &Schema,
     who: Who,
     tenant: Option<uuid::Uuid>,
 ) -> Result<AccessContext, ListError> {
-    match db {
-        Database::Postgres(pool) => postgres::context(pool, schema, who, tenant).await,
-        Database::Sqlite(lite) => sqlite::context(&lite.pool, schema, who, tenant).await,
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::context(conn, schema, who, tenant).await,
+        DbTransaction::Sqlite(conn) => sqlite::context(conn, schema, who, tenant).await,
     }
 }
 

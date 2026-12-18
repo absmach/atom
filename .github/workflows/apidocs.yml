@@ -3,7 +3,7 @@ name: API Docs
 on:
   workflow_call:
   push:
-    branches: [main]
+    branches: [main, v2]
     paths:
       - "proto/**"
       - "apidocs/**"
@@ -19,7 +19,7 @@ on:
       - "buf.gen.yaml"
       - ".github/workflows/apidocs.yml"
   pull_request:
-    branches: [main, certificates]
+    branches: [main, certificates, v2]
 
 jobs:
   proto:

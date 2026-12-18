@@ -1,8 +1,14 @@
 name: Frontend
 
 on:
+  push:
+    branches: [v2]
+    paths:
+      - "ui/**"
+      - "docs/**"
+      - ".github/workflows/frontend.yml"
   pull_request:
-    branches: [main]
+    branches: [main, v2]
     paths:
       - "ui/**"
       - "docs/**"

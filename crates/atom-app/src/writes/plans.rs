@@ -12,16 +12,12 @@ use uuid::Uuid;
 use crate::{App, ListError};
 
 impl App {
-    /// Make a planned write; none when it wrote nothing. The transaction is
-    /// opened only now, so that no one holds one connection and waits for
-    /// another.
+    /// Return the authorized write transaction for the caller's outbox commit.
     async fn written(
-        &self,
-        db: &atom_core::db::Database,
+        mut tx: DbTransaction<'static>,
         plan: Result<proton_core::contract::Plan, String>,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let plan = plan.map_err(ListError::Plan)?;
-        let mut tx = db.begin().await?;
         let rows = crate::run(&mut tx, &plan).await?;
         Ok((!rows.is_empty()).then_some(tx))
     }
@@ -53,9 +49,24 @@ impl App {
         action: &str,
         context: std::collections::BTreeMap<String, String>,
     ) -> Result<bool, ListError> {
-        let caller: crate::Who = caller.into();
+        let mut tx = db.read_snapshot().await?;
+        self.check_in(&mut tx, caller.into(), tenant, model, id, action, context)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn check_in(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        caller: crate::Who,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        action: &str,
+        context: std::collections::BTreeMap<String, String>,
+    ) -> Result<bool, ListError> {
         let target = self.target(model, action)?;
-        let mut ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let mut ctx = crate::context(tx, self.schema(), caller, tenant).await?;
         ctx.context = context;
         let plan = proton_core::contract::check_target_plan(
             self.schema(),
@@ -63,10 +74,10 @@ impl App {
             &Value::Text(id.to_string()),
             &target,
             &ctx,
-            crate::dialect(db.kind()),
+            crate::dialect(tx.kind()),
         )
         .map_err(ListError::Plan)?;
-        Ok(!crate::run(db, &plan).await?.is_empty())
+        Ok(!crate::run(tx, &plan).await?.is_empty())
     }
 
     /// The ids of the records of `model` that `caller` may do `action` on in
@@ -84,7 +95,8 @@ impl App {
         limit: u32,
     ) -> Result<Vec<Uuid>, ListError> {
         let target = self.target(model, action)?;
-        let ctx = crate::context(db, self.schema(), caller.into(), tenant).await?;
+        let mut tx = db.read_snapshot().await?;
+        let ctx = crate::context(&mut tx, self.schema(), caller.into(), tenant).await?;
         let plan = proton_core::contract::allowed_plan(
             self.schema(),
             model,
@@ -95,7 +107,7 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        let rows = crate::run(db, &plan).await?;
+        let rows = crate::run(&mut tx, &plan).await?;
         Ok(rows
             .iter()
             .filter_map(|r| r.get("id")?.as_str()?.parse().ok())
@@ -112,7 +124,8 @@ impl App {
         values: &Values,
     ) -> Result<Option<(Uuid, DbTransaction<'static>)>, ListError> {
         let caller: crate::Who = caller.into();
-        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let mut tx = db.write_snapshot().await?;
+        let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         let plan = proton_core::write::create_plan(
             self.schema(),
             model,
@@ -121,7 +134,6 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        let mut tx = db.begin().await?;
         let rows = crate::run_returning_id(&mut tx, &plan).await?;
         Ok(rows.into_iter().next().map(|id| (id, tx)))
     }
@@ -140,11 +152,12 @@ impl App {
         values: &Values,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller: crate::Who = caller.into();
-        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let mut tx = db.write_snapshot().await?;
+        let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
         let d = crate::dialect(db.kind());
         let plan = proton_core::write::update_plan(self.schema(), model, &id, values, &ctx, d);
-        let Some(mut tx) = self.written(db, plan).await? else {
+        let Some(mut tx) = Self::written(tx, plan).await? else {
             return Ok(None);
         };
         let after = proton_core::contract::check_target_plan(
@@ -170,7 +183,8 @@ impl App {
         id: Uuid,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller: crate::Who = caller.into();
-        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let mut tx = db.write_snapshot().await?;
+        let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
         let plan = proton_core::write::delete_plan(
             self.schema(),
@@ -179,7 +193,7 @@ impl App {
             &ctx,
             crate::dialect(db.kind()),
         );
-        self.written(db, plan).await
+        Self::written(tx, plan).await
     }
 
     /// Add `member` to set field `field` of record `id`, or remove it.
@@ -196,7 +210,8 @@ impl App {
         add: bool,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller: crate::Who = caller.into();
-        let ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let mut tx = db.write_snapshot().await?;
+        let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         let plan = proton_core::write::member_plan(
             self.schema(),
             model,
@@ -207,7 +222,7 @@ impl App {
             &ctx,
             crate::dialect(db.kind()),
         );
-        self.written(db, plan).await
+        Self::written(tx, plan).await
     }
 
     /// Why `caller` may or may not do `action` on record `id`: the tenant
@@ -228,7 +243,8 @@ impl App {
     ) -> Result<serde_json::Value, ListError> {
         let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
-        let mut ctx = crate::context(db, self.schema(), caller, tenant).await?;
+        let mut tx = db.read_snapshot().await?;
+        let mut ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         ctx.context = context;
         let plans = proton_core::contract::explain_plans(
             self.schema(),
@@ -241,7 +257,7 @@ impl App {
         .map_err(ListError::Plan)?;
         let mut held = Vec::new();
         for step in &plans {
-            held.push(!crate::run(db, &step.plan).await?.is_empty());
+            held.push(!crate::run(&mut tx, &step.plan).await?.is_empty());
         }
         let allowed = proton_core::contract::verdict(plans.iter().zip(held.iter().copied()));
         let steps: Vec<_> = plans

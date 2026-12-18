@@ -330,6 +330,18 @@ no Proton tool at runtime.
 The order matters: Atom's own tables reference `principals` and `tenants`, so
 the app's migrations run first.
 
+**Application migration history.** Atom checks the ordered filenames and
+SHA-256 checksums of applied app migrations before running pending SQL.
+Keep applied files byte-for-byte unchanged and append forward migrations.
+Startup stops if a recorded file is missing, changed or displaced by a new
+earlier file. An older binary missing a newly applied migration will also
+refuse to start. Plan rollback with the full applied migration history.
+
+On the first upgrade from a name-only ledger, deploy the original SQL files
+from a trusted release. Atom checks the names and records those files as the
+initial checksum baseline. It cannot reconstruct previously executed SQL or
+detect manual changes to live tables from this history.
+
 **The `entities` view** is how Atom's existing code (identity, sign-in,
 GraphQL `entities`, bootstrap) keeps reading and writing callers while it moves
 to the kind tables. It selects from `principals` and takes each column from the
@@ -476,6 +488,15 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   event is committed with the write, so neither lasts without the other. A scoped access token
   reaches only the models and actions its scopes name (`Model:action`). Atom's
   own GraphQL and REST APIs still serve callers and tenants.
+- **App operation snapshots.** Each app record operation, grant operation
+  or custom role change reads caller roles, token scopes and records within
+  one database snapshot. A list and its requested total share that snapshot.
+  PostgreSQL uses repeatable read. SQLite uses deferred reads and immediate
+  writes. Changes committed before the snapshot apply to it. A revocation
+  does not cancel an operation already using an earlier snapshot. Separate
+  requests, including subsequent pages, get new snapshots. Authentication
+  happens before the operation. A conflicting PostgreSQL write can abort
+  the transaction, including its outbox insert.
 - **Tenant-scoped operations run in one tenant.** It is the one the request names
   (`tenant_id`), or the caller's own when the caller belongs to a tenant (a
   device, a person kept in one). A caller that belongs to a tenant naming

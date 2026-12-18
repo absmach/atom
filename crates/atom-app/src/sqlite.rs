@@ -8,23 +8,47 @@ pub(crate) async fn migrate(
     pool: &SqlitePool,
     migrations: &[(String, String)],
 ) -> Result<Vec<String>, sqlx::Error> {
+    let mut ledger = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS app_migrations (
            name TEXT PRIMARY KEY,
+           checksum BLOB NOT NULL,
            applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')
          )",
     )
-    .execute(pool)
+    .execute(&mut *ledger)
     .await?;
-    let done: Vec<String> = sqlx::query_scalar("SELECT name FROM app_migrations")
-        .fetch_all(pool)
+    let legacy = !sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('app_migrations') WHERE name = 'checksum')",
+    )
+    .fetch_one(&mut *ledger)
+    .await?;
+    if legacy {
+        sqlx::query("ALTER TABLE app_migrations ADD COLUMN checksum BLOB")
+            .execute(&mut *ledger)
+            .await?;
+    }
+    let mut done = sqlx::query_as("SELECT name, checksum FROM app_migrations")
+        .fetch_all(&mut *ledger)
         .await?;
+    crate::history::verify(migrations, &mut done, legacy)?;
+    if legacy {
+        for (name, sql) in &migrations[..done.len()] {
+            sqlx::query("UPDATE app_migrations SET checksum = $1 WHERE name = $2")
+                .bind(crate::history::checksum(sql))
+                .bind(name)
+                .execute(&mut *ledger)
+                .await?;
+        }
+    }
+    ledger.commit().await?;
     let mut applied = Vec::new();
-    for (name, sql) in migrations.iter().filter(|(n, _)| !done.contains(n)) {
+    for (name, sql) in &migrations[done.len()..] {
         let mut tx = pool.begin().await?;
         sqlx::raw_sql(sql).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO app_migrations (name) VALUES ($1)")
+        sqlx::query("INSERT INTO app_migrations (name, checksum) VALUES ($1, $2)")
             .bind(name)
+            .bind(crate::history::checksum(sql))
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -167,7 +191,7 @@ pub(crate) async fn platform(pool: &SqlitePool, table: &str) -> Result<(), sqlx:
 /// caller and `tenant` are active. As on PostgreSQL (`postgres::caller`), one
 /// round trip.
 async fn caller(
-    pool: &SqlitePool,
+    pool: &mut sqlx::SqliteConnection,
     caller: uuid::Uuid,
     tenant: Option<uuid::Uuid>,
     platform: &[String],
@@ -218,7 +242,7 @@ fn caller_sql(asked: &str) -> String {
 /// A scoped token's scopes. A token whose scopes are gone has none, and is
 /// allowed nothing.
 async fn scopes(
-    pool: &SqlitePool,
+    pool: impl sqlx::SqliteExecutor<'_>,
     token: uuid::Uuid,
 ) -> Result<Vec<crate::scopes::ScopeRow>, sqlx::Error> {
     let rows: Vec<crate::scopes::Row> = sqlx::query_as(
@@ -232,7 +256,7 @@ async fn scopes(
 
 /// The caller's access context in `tenant`, as on PostgreSQL.
 pub(crate) async fn context(
-    pool: &SqlitePool,
+    pool: &mut sqlx::SqliteConnection,
     schema: &proton_core::schema::Schema,
     who: crate::Who,
     tenant: Option<uuid::Uuid>,
@@ -356,4 +380,46 @@ pub(crate) async fn run(
         out.push(obj);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn legacy_history_is_baselined_once_before_new_migrations() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE app_migrations (name TEXT PRIMARY KEY);
+             INSERT INTO app_migrations VALUES ('001.sql');
+             CREATE TABLE original (id INTEGER);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut files = vec![
+            (
+                "001.sql".into(),
+                "CREATE TABLE original (id INTEGER);".into(),
+            ),
+            ("002.sql".into(), "CREATE TABLE second (id INTEGER);".into()),
+        ];
+        assert_eq!(migrate(&pool, &files).await.unwrap(), ["002.sql"]);
+        assert!(migrate(&pool, &files).await.unwrap().is_empty());
+        files[0].1.push_str(" -- edited");
+        files.push(("003.sql".into(), "DROP TABLE original;".into()));
+        assert!(migrate(&pool, &files)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("001.sql"));
+        sqlx::query("SELECT id FROM original")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
 }

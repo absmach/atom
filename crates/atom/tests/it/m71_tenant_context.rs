@@ -291,3 +291,42 @@ async fn sharing_events_and_suspension_stay_in_their_marketplace() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
     assert_eq!(listed(&w, &mia_t, b, "Business").await, vec![ivo_b]);
 }
+
+#[tokio::test]
+#[ignore]
+async fn app_snapshots_need_only_one_connection() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let tenant = w.tenant("snapshot").await;
+    let (owner, _) = w.person("owner").await;
+    w.join(tenant, owner, "provider").await;
+    let db = db
+        .with_max_connections(1, &atom::config::Config::for_tests().db_pool)
+        .await
+        .unwrap();
+    let app = atom_app::atom_project().unwrap();
+    let values =
+        atom_app::write_values(business("single-pool", owner).as_object().unwrap()).unwrap();
+    let query = serde_json::from_value(json!({"model": "Business"})).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let (id, tx) = app
+            .create(&db, owner, Some(tenant), "Business", &values)
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (rows, total) = app
+            .page(&db, owner.into(), Some(tenant), &query, true)
+            .await
+            .unwrap();
+        assert_eq!(total, Some(1));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], json!(id));
+        assert!(app
+            .check(&db, owner, Some(tenant), "Business", id, "read")
+            .await
+            .unwrap());
+    })
+    .await
+    .expect("an operation must not borrow a second pool connection");
+}

@@ -38,19 +38,39 @@ async fn apply(
     conn: &mut PgConnection,
     migrations: &[(String, String)],
 ) -> Result<Vec<String>, sqlx::Error> {
+    let mut ledger = conn.begin().await?;
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS app_migrations (
            name TEXT PRIMARY KEY,
+           checksum BYTEA NOT NULL,
            applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
          )",
     )
-    .execute(&mut *conn)
+    .execute(&mut *ledger)
     .await?;
-    let done: Vec<String> = sqlx::query_scalar("SELECT name FROM app_migrations")
-        .fetch_all(&mut *conn)
+    let legacy = !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'app_migrations'::regclass AND attname = 'checksum' AND NOT attisdropped)")
+        .fetch_one(&mut *ledger).await?;
+    if legacy {
+        sqlx::query("ALTER TABLE app_migrations ADD COLUMN checksum BYTEA")
+            .execute(&mut *ledger)
+            .await?;
+    }
+    let mut done = sqlx::query_as("SELECT name, checksum FROM app_migrations")
+        .fetch_all(&mut *ledger)
         .await?;
+    crate::history::verify(migrations, &mut done, legacy)?;
+    if legacy {
+        for (name, sql) in &migrations[..done.len()] {
+            sqlx::query("UPDATE app_migrations SET checksum = $1 WHERE name = $2")
+                .bind(crate::history::checksum(sql))
+                .bind(name)
+                .execute(&mut *ledger)
+                .await?;
+        }
+    }
+    ledger.commit().await?;
     let mut applied = Vec::new();
-    for (name, sql) in migrations.iter().filter(|(n, _)| !done.contains(n)) {
+    for (name, sql) in &migrations[done.len()..] {
         let outside = proton_core::migrate::statements(sql);
         for statement in outside.iter().flatten() {
             sqlx::raw_sql(statement).execute(&mut *conn).await?;
@@ -59,8 +79,9 @@ async fn apply(
         if outside.is_none() {
             sqlx::raw_sql(sql).execute(&mut *tx).await?;
         }
-        sqlx::query("INSERT INTO app_migrations (name) VALUES ($1)")
+        sqlx::query("INSERT INTO app_migrations (name, checksum) VALUES ($1, $2)")
             .bind(name)
+            .bind(crate::history::checksum(sql))
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -259,7 +280,7 @@ pub(crate) async fn platform(pool: &PgPool, table: &str) -> Result<(), sqlx::Err
 /// rules name, they hold; and whether the caller (with its own tenant) and
 /// `tenant` are active. One round trip.
 pub(crate) async fn caller(
-    pool: &PgPool,
+    pool: &mut sqlx::PgConnection,
     caller: uuid::Uuid,
     tenant: Option<uuid::Uuid>,
     platform: &[String],
@@ -325,7 +346,7 @@ pub(crate) fn live(row: Option<(Caller, bool)>) -> Result<Caller, crate::ListErr
 /// A scoped token's scopes. A token whose scopes are gone has none, and is
 /// allowed nothing.
 async fn scopes(
-    pool: &PgPool,
+    pool: impl sqlx::PgExecutor<'_>,
     token: uuid::Uuid,
 ) -> Result<Vec<crate::scopes::ScopeRow>, crate::ListError> {
     let rows: Vec<crate::scopes::Row> = sqlx::query_as(
@@ -339,7 +360,7 @@ async fn scopes(
 
 /// The caller's access context in `tenant`: kind, membership, roles, now.
 pub(crate) async fn context(
-    pool: &PgPool,
+    pool: &mut sqlx::PgConnection,
     schema: &proton_core::schema::Schema,
     who: crate::Who,
     tenant: Option<uuid::Uuid>,
@@ -519,7 +540,12 @@ mod tests {
             let text = format!(
                 "-- proton: no transaction\n-- index\n\nDROP INDEX CONCURRENTLY IF EXISTS {index};\n\nCREATE {unique}INDEX CONCURRENTLY {index}\n  ON {table} (n);\n"
             );
-            vec![(format!("{tag}.sql"), text)]
+            let mut files = crate::atom_project()
+                .unwrap()
+                .migrations(db.kind())
+                .unwrap();
+            files.push((format!("zz_{tag}.sql"), text));
+            files
         };
         let valid = || {
             sqlx::query_scalar::<_, bool>(
@@ -535,13 +561,21 @@ mod tests {
         // connection.
         let files = file("");
         let start = || async {
-            let db = crate::testing::single_connection_database().await;
+            let db = db
+                .with_max_connections(1, &atom_core::db::testing::pool_config())
+                .await
+                .unwrap();
             migrate(db.as_postgres(), &files).await.unwrap().len()
         };
         let (a, b, c) = tokio::join!(start(), start(), start());
         let applied = a + b + c;
         assert_eq!(applied, 1, "one of them applied it");
         assert_eq!(valid().await.unwrap(), Some(true));
+        sqlx::query("DELETE FROM app_migrations WHERE name = $1")
+            .bind(format!("zz_{tag}.sql"))
+            .execute(pool)
+            .await
+            .unwrap();
         sqlx::raw_sql(&format!("DROP TABLE {table};"))
             .execute(pool)
             .await

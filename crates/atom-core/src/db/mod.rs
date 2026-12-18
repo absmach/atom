@@ -246,6 +246,30 @@ impl Database {
         }
     }
 
+    /// Keep authorization inputs and data on the same snapshot. SQLite
+    /// readers start deferred so they do not reserve the writer slot.
+    pub async fn read_snapshot(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
+        match self {
+            Database::Postgres(pool) => Ok(DbTransaction::Postgres(
+                pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    .await?,
+            )),
+            Database::Sqlite(db) => Ok(DbTransaction::Sqlite(db.pool.begin().await?)),
+        }
+    }
+
+    /// Snapshot for an authorized mutation, including its outbox insert.
+    /// A PostgreSQL write conflict can abort the operation (SQLSTATE 40001).
+    pub async fn write_snapshot(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
+        match self {
+            Database::Postgres(pool) => Ok(DbTransaction::Postgres(
+                pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ")
+                    .await?,
+            )),
+            Database::Sqlite(_) => self.begin().await,
+        }
+    }
+
     /// A pooled connection outside any transaction, for read-only validation
     /// that must not open a write transaction.
     pub async fn acquire(&self) -> Result<DbConn, sqlx::Error> {

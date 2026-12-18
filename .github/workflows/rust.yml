@@ -1,8 +1,10 @@
 name: Rust
 
 on:
+  push:
+    branches: [v2]
   pull_request:
-    branches: [main, certificates]
+    branches: [main, certificates, v2]
   # Pushes to main and release tags run this through the image workflow, which
   # gates publishing on it. Keeping a separate push trigger here would just run
   # the same job twice for every one of those events.
@@ -114,6 +116,12 @@ jobs:
       # matching tables, views and indexes before behavioral tests run.
       - name: Database boundary and schema parity
         run: scripts/check-db-boundary.sh
+
+      - name: Check Proton compiler in its own workspace
+        working-directory: proton
+        run: |
+          cargo fmt -p proton-core --check
+          cargo test --locked -p proton-core
 
       - name: cargo fmt
         run: cargo fmt --check

@@ -2,14 +2,14 @@
 
 use std::collections::HashMap;
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{GrantRow, RecordRef};
 
 /// The grants of `tenant` on the record `r`, as JSON objects.
 pub(super) async fn on_record(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     grants: &str,
     tenant: Uuid,
     r: &RecordRef,
@@ -21,13 +21,13 @@ pub(super) async fn on_record(
     .bind(tenant)
     .bind(&r.model)
     .bind(r.id)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await
 }
 
 /// The sets of roles the active members of `tenant` hold.
 pub(super) async fn role_sets(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     memberships: &str,
     tenant: Uuid,
 ) -> Result<Vec<Vec<String>>, sqlx::Error> {
@@ -35,18 +35,18 @@ pub(super) async fn role_sets(
         "SELECT DISTINCT roles FROM {memberships} WHERE tenant_id = $1 AND status = 'active'"
     ))
     .bind(tenant)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await
 }
 
 /// The names of the callers `ids`.
 pub(super) async fn names(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, String>, sqlx::Error> {
     let rows = sqlx::query_as("SELECT id, name FROM principal_info WHERE id = ANY($1)")
         .bind(ids)
-        .fetch_all(pool)
+        .fetch_all(conn)
         .await?;
     Ok(rows.into_iter().collect())
 }
@@ -88,7 +88,7 @@ pub(super) async fn insert(
 
 /// The model and id of the record the grant `id` of `tenant` points at.
 pub(super) async fn resource(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     grants: &str,
     tenant: Uuid,
     id: Uuid,
@@ -98,7 +98,7 @@ pub(super) async fn resource(
     ))
     .bind(id)
     .bind(tenant)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await
 }
 

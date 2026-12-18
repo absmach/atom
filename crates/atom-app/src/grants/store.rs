@@ -27,7 +27,7 @@ impl App {
     /// Refused unless `caller` may do [`MANAGE_ACCESS`] on `r`.
     async fn manages(
         &self,
-        db: &Database,
+        tx: &mut DbTransaction<'_>,
         caller: impl Into<crate::Who>,
         tenant: Uuid,
         r: &RecordRef,
@@ -43,7 +43,15 @@ impl App {
             )));
         }
         match self
-            .check(db, caller, Some(tenant), &r.model, r.id, MANAGE_ACCESS)
+            .check_in(
+                tx,
+                caller,
+                Some(tenant),
+                &r.model,
+                r.id,
+                MANAGE_ACCESS,
+                Default::default(),
+            )
             .await?
         {
             true => Ok(()),
@@ -96,7 +104,6 @@ impl App {
                 ))
             }
         }
-        self.manages(db, caller, tenant, &g.resource).await?;
         // Validate the recipient in the INSERT snapshot. A global identity
         // must participate in this workspace before receiving a grant.
         let recipient = if let Some(group) = &g.group {
@@ -134,7 +141,8 @@ impl App {
             resource: &g.resource,
             expires_at: g.expires_at,
         };
-        let mut tx = db.begin().await?;
+        let mut tx = db.write_snapshot().await?;
+        self.manages(&mut tx, caller, tenant, &g.resource).await?;
         let id = match &mut tx {
             DbTransaction::Postgres(tx) => {
                 postgres::insert(tx, &grants, with_groups, &row, &recipient).await?
@@ -159,12 +167,13 @@ impl App {
         let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
-        self.manages(db, caller, tenant, r).await?;
-        Ok(match db {
-            Database::Postgres(pool) => postgres::on_record(pool, &grants, tenant, r).await?,
-            Database::Sqlite(lite) => {
+        let mut tx = db.read_snapshot().await?;
+        self.manages(&mut tx, caller, tenant, r).await?;
+        Ok(match &mut tx {
+            DbTransaction::Postgres(conn) => postgres::on_record(conn, &grants, tenant, r).await?,
+            DbTransaction::Sqlite(conn) => {
                 let grant = &self.schema().models[GRANT];
-                sqlite::on_record(&lite.pool, grant, tenant, r).await?
+                sqlite::on_record(conn, grant, tenant, r).await?
             }
         })
     }
@@ -186,7 +195,8 @@ impl App {
         let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let target = self.target(&r.model, action)?;
-        self.manages(db, caller, tenant, r).await?;
+        let mut tx = db.read_snapshot().await?;
+        self.manages(&mut tx, caller, tenant, r).await?;
         let memberships = self
             .schema()
             .models
@@ -194,9 +204,11 @@ impl App {
             .find(|m| m.membership)
             .map(|m| proton_core::sql::ident(&m.table))
             .ok_or_else(|| GrantError::Invalid("the app has no memberships".into()))?;
-        let sets = match db {
-            Database::Postgres(pool) => postgres::role_sets(pool, &memberships, tenant).await?,
-            Database::Sqlite(lite) => sqlite::role_sets(&lite.pool, &memberships, tenant).await?,
+        let sets = match &mut tx {
+            DbTransaction::Postgres(conn) => {
+                postgres::role_sets(conn, &memberships, tenant).await?
+            }
+            DbTransaction::Sqlite(conn) => sqlite::role_sets(conn, &memberships, tenant).await?,
         };
         let sets: Vec<std::collections::BTreeSet<String>> = sets
             .into_iter()
@@ -220,14 +232,14 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        let rows = crate::run(db, &plan).await?;
+        let rows = crate::run(&mut tx, &plan).await?;
         let ids: Vec<Uuid> = rows
             .iter()
             .filter_map(|r| r.get("id")?.as_str()?.parse().ok())
             .collect();
-        let names = match db {
-            Database::Postgres(pool) => postgres::names(pool, &ids).await?,
-            Database::Sqlite(lite) => sqlite::names(&lite.pool, &ids).await?,
+        let names = match &mut tx {
+            DbTransaction::Postgres(conn) => postgres::names(conn, &ids).await?,
+            DbTransaction::Sqlite(conn) => sqlite::names(conn, &ids).await?,
         };
         Ok(rows
             .into_iter()
@@ -251,14 +263,14 @@ impl App {
         let caller: crate::Who = caller.into();
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
-        let found = match db {
-            Database::Postgres(pool) => postgres::resource(pool, &grants, tenant, id).await?,
-            Database::Sqlite(lite) => sqlite::resource(&lite.pool, &grants, tenant, id).await?,
+        let mut tx = db.write_snapshot().await?;
+        let found = match &mut tx {
+            DbTransaction::Postgres(conn) => postgres::resource(conn, &grants, tenant, id).await?,
+            DbTransaction::Sqlite(conn) => sqlite::resource(conn, &grants, tenant, id).await?,
         };
         let (model, rid) = found.ok_or(GrantError::NotFound)?;
-        self.manages(db, caller, tenant, &RecordRef { model, id: rid })
+        self.manages(&mut tx, caller, tenant, &RecordRef { model, id: rid })
             .await?;
-        let mut tx = db.begin().await?;
         let gone = match &mut tx {
             DbTransaction::Postgres(tx) => postgres::delete(tx, &grants, tenant, id).await?,
             DbTransaction::Sqlite(tx) => sqlite::delete(tx, &grants, tenant, id).await?,
@@ -294,8 +306,8 @@ impl App {
         {
             return Err(GrantError::Invalid(format!("unknown template `{t}`")));
         }
-        self.manages_tenant(db, caller, tenant).await?;
-        let mut tx = db.begin().await?;
+        let mut tx = db.write_snapshot().await?;
+        self.manages_tenant(&mut tx, caller, tenant).await?;
         let id = match &mut tx {
             DbTransaction::Postgres(tx) => {
                 postgres::insert_role(tx, &roles, &bundles, tenant, name, templates).await?
@@ -322,8 +334,8 @@ impl App {
             table(self, GRANT_ROLE_TEMPLATE)?,
             table(self, GRANT)?,
         );
-        self.manages_tenant(db, caller, tenant).await?;
-        let mut tx = db.begin().await?;
+        let mut tx = db.write_snapshot().await?;
+        self.manages_tenant(&mut tx, caller, tenant).await?;
         let gone = match &mut tx {
             DbTransaction::Postgres(tx) => {
                 postgres::empty_role(tx, &grants, &bundles, tenant, id).await?;
@@ -342,13 +354,13 @@ impl App {
 
     async fn manages_tenant(
         &self,
-        db: &Database,
+        tx: &mut DbTransaction<'_>,
         caller: impl Into<crate::Who>,
         tenant: Uuid,
     ) -> Result<(), GrantError> {
         let caller: crate::Who = caller.into();
         let model = self.schema().tenant.clone().ok_or(GrantError::NoGrants)?;
-        self.manages(db, caller, tenant, &RecordRef { model, id: tenant })
+        self.manages(tx, caller, tenant, &RecordRef { model, id: tenant })
             .await
     }
 }

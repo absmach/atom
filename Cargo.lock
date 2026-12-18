@@ -546,6 +546,7 @@ version = "1.0.0"
 dependencies = [
  "atom-core",
  "proton-core",
+ "ring",
  "serde",
  "serde_json",
  "sqlx",

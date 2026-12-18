@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 atom-core = { workspace = true }
 proton-core = { workspace = true }
+ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }

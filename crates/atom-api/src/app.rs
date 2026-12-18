@@ -164,18 +164,14 @@ pub async fn list(
 ) -> Result<Json<Value>, AppError> {
     let app = app()?;
     let tenant = tenant_of(&auth, req.tenant_id, Some(&req.query.model))?;
-    let items = app
-        .list(state.pool(), who(&auth)?, tenant, &req.query)
+    let (items, total) = app
+        .page(state.pool(), who(&auth)?, tenant, &req.query, req.total)
         .await
         .map_err(list_error)?;
-    if !req.total {
-        return Ok(Json(json!({ "items": items })));
-    }
-    let total = app
-        .count(state.pool(), who(&auth)?, tenant, &req.query)
-        .await
-        .map_err(list_error)?;
-    Ok(Json(json!({ "items": items, "total": total })))
+    Ok(Json(match total {
+        Some(total) => json!({ "items": items, "total": total }),
+        None => json!({ "items": items }),
+    }))
 }
 
 #[derive(Deserialize)]
