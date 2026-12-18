@@ -19,6 +19,8 @@ type Rows = Vec<Vec<V>>;
 /// A request whose strategies disagree.
 #[derive(Clone, Debug, Serialize)]
 pub struct ListDiff {
+    /// The world's seed, to run it again.
+    pub seed: u64,
     pub caller: String,
     pub tenant: Option<i64>,
     pub model: String,
@@ -185,6 +187,7 @@ fn walk(
     let limit = q.limit.unwrap_or(list::DEFAULT_LIMIT) as usize;
     let mut count = None;
     // A world holds a few records: more pages than that is a loop.
+    let mut ended = false;
     for _ in 0..200 {
         let l: ListSql = list::list_using(schema, &q, Some(roles), Some(member), d, strategy)
             .map_err(anyhow::Error::msg)?;
@@ -208,9 +211,17 @@ fn walk(
         pages.push(rows);
         match next {
             Some(c) if full => q.after = Some(c),
-            _ => break,
+            _ => {
+                ended = true;
+                break;
+            }
         }
     }
+    anyhow::ensure!(
+        ended,
+        "{strategy:?}: the pages of {} did not end after 200",
+        serde_json::to_string(&q).unwrap_or_default()
+    );
     Ok((pages, count.unwrap_or_default()))
 }
 
@@ -288,6 +299,7 @@ pub fn differences(db: &mut dyn Db, schema: &Schema, suite: &Suite) -> Result<Co
                 }
                 let mut diff = |what: String, a: String, b: String| {
                     out.push(ListDiff {
+                        seed: 0,
                         caller: caller.clone(),
                         tenant,
                         model: m.name.clone(),

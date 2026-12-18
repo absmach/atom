@@ -529,15 +529,25 @@ fn run(cli: Cli) -> Result<bool> {
                         m.seed, m.caller, m.tenant, m.action, m.model, m.id, m.evaluator, m.sql, m.query
                     );
                 }
+                for d in out.list_mismatches.iter().take(10) {
+                    println!(
+                        "list differs (seed {}): {} in tenant {:?}, {} {}, {}: plain {}, candidates {}",
+                        d.seed, d.caller, d.tenant, d.model, d.query, d.what, d.plain, d.candidates
+                    );
+                }
                 println!(
-                    "{} worlds, {} decisions ({} allowed), {} differ",
+                    "{} worlds, {} decisions ({} allowed), {} differ; {} lists ({} rewritten, {} of them listing something), {} differ",
                     out.worlds,
                     out.decisions,
                     out.allowed,
-                    out.mismatches.len()
+                    out.mismatches.len(),
+                    out.lists,
+                    out.lists_rewritten,
+                    out.lists_rewritten_found,
+                    out.list_mismatches.len()
                 );
             }
-            Ok(out.mismatches.is_empty())
+            Ok(out.passed())
         }
         Cmd::Prove {
             dir,

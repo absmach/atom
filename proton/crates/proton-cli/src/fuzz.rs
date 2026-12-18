@@ -4,6 +4,7 @@
 //! references stay in its tenant. A difference is a translation bug, given
 //! with the seed that draws its world again.
 
+use crate::equivalence::ListDiff;
 use anyhow::Result;
 use proton_core::cases::{Case, Suite};
 use proton_core::eval::{Ent, Grant, Record, Val, World};
@@ -49,6 +50,13 @@ pub struct Outcome {
     pub lists_rewritten_found: usize,
     /// Those whose rows or totals differ.
     pub list_mismatches: Vec<crate::equivalence::ListDiff>,
+}
+
+impl Outcome {
+    /// Whether nothing differs: no decision, and no list either.
+    pub fn passed(&self) -> bool {
+        self.mismatches.is_empty() && self.list_mismatches.is_empty()
+    }
 }
 
 struct Rng(u64);
@@ -439,7 +447,12 @@ pub fn run(schema: &Schema, worlds: usize, seed: u64, pg: Option<Option<&str>>) 
         out.lists += compared.requests;
         out.lists_rewritten += compared.rewritten;
         out.lists_rewritten_found += compared.rewritten_found;
-        out.list_mismatches.extend(compared.differ);
+        out.list_mismatches.extend(
+            compared
+                .differ
+                .into_iter()
+                .map(|d| ListDiff { seed: s, ..d }),
+        );
         out.worlds += 1;
         out.decisions += results.len();
         out.allowed += results.iter().filter(|r| r.eval_allowed).count();
@@ -466,6 +479,26 @@ pub fn run(schema: &Schema, worlds: usize, seed: u64, pg: Option<Option<&str>>) 
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A list that differs fails a run as a decision does.
+    #[test]
+    fn a_list_difference_fails_the_run() {
+        let mut out = Outcome::default();
+        assert!(out.passed());
+        out.list_mismatches.push(ListDiff {
+            seed: 7,
+            caller: "user:1".into(),
+            tenant: Some(1),
+            model: "Task".into(),
+            query: "{}".into(),
+            what: "total".into(),
+            plain: "1".into(),
+            candidates: "0".into(),
+        });
+        assert!(!out.passed());
+    }
+
     /// The evaluator and the generated SQL agree on random worlds of every
     /// example app, and the worlds allow something; both list strategies
     /// return the same.
