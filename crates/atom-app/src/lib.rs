@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use atom_core::db::{Database, DatabaseKind, DbTransaction, IntoTarget, Target};
 use proton_core::contract::{self, AccessContext, Plan};
 pub use proton_core::list::ListQuery;
+use proton_core::list::Strategy;
 use proton_core::migrate::Snapshot;
 use proton_core::sql::{self, Dialect};
 use proton_core::{Diagnostic, Runtime, Schema, Source};
@@ -97,6 +98,8 @@ pub struct App {
     schema: Schema,
     /// The project's folder; `None` for Atom's default app.
     dir: Option<PathBuf>,
+    /// How lists find the caller's records: [`LISTS`].
+    lists: Strategy,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -118,6 +121,14 @@ pub fn atom_project() -> Result<&'static App, &'static LoadError> {
     .as_ref()
 }
 
+/// How lists find records, by the value of [`LISTS`].
+fn lists(setting: Option<&str>) -> Strategy {
+    match setting {
+        Some("plain") => Strategy::Plain,
+        _ => Strategy::Candidates,
+    }
+}
+
 /// The model of the platform Atom runs: one record, what is done above any
 /// tenant is done to it (`create_tenant`, `rotate_keys`, ...).
 pub const PLATFORM_MODEL: &str = "Platform";
@@ -134,6 +145,11 @@ pub const DEFAULT_TENANT_MODEL: &str = "Tenant";
 
 /// The environment variable naming the folder of the Proton app Atom runs.
 pub const APP_DIR: &str = "ATOM_APP_DIR";
+
+/// `plain` lists by checking the read rule on the records in order, as
+/// Proton did before it started from what the caller holds; anything else,
+/// or nothing, starts from what the caller holds. Both list the same.
+pub const LISTS: &str = "ATOM_APP_LISTS";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
@@ -255,7 +271,11 @@ impl App {
         }
         let compiled = proton_core::compile_for(sources, Runtime::Atom);
         match compiled.schema {
-            Some(schema) => Ok(Self { schema, dir }),
+            Some(schema) => Ok(Self {
+                schema,
+                dir,
+                lists: lists(std::env::var(LISTS).ok().as_deref()),
+            }),
             None => Err(LoadError::Invalid(compiled.diagnostics)),
         }
     }
@@ -387,8 +407,9 @@ impl App {
         q: &ListQuery,
     ) -> Result<i64, ListError> {
         let ctx = context(db, self.schema(), caller.into(), tenant).await?;
-        let plan = contract::count_plan(&self.schema, q, &ctx, dialect(db.kind()))
-            .map_err(ListError::Plan)?;
+        let plan =
+            contract::count_plan_using(&self.schema, q, &ctx, dialect(db.kind()), self.lists)
+                .map_err(ListError::Plan)?;
         let rows = run(db, &plan).await?;
         Ok(rows
             .first()
@@ -422,7 +443,7 @@ impl App {
         ctx: &AccessContext,
         db: DatabaseKind,
     ) -> Result<Plan, String> {
-        contract::list_plan(&self.schema, q, ctx, dialect(db))
+        contract::list_plan_using(&self.schema, q, ctx, dialect(db), self.lists)
     }
 }
 
@@ -519,6 +540,14 @@ mod tests {
 
     fn app() -> App {
         App::atom().expect("Atom's project compiles")
+    }
+
+    #[test]
+    fn lists_start_from_what_the_caller_holds_unless_told_plain() {
+        assert_eq!(lists(None), Strategy::Candidates);
+        assert_eq!(lists(Some("candidates")), Strategy::Candidates);
+        assert_eq!(lists(Some("")), Strategy::Candidates);
+        assert_eq!(lists(Some("plain")), Strategy::Plain);
     }
 
     fn ctx() -> AccessContext {

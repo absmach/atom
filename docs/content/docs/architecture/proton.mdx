@@ -392,6 +392,37 @@ column with its type, so Atom binds and decodes without guessing.
 `proton list --model Booking --as member my-app` prints the same SQL; without
 `--as` the roles stay parameters (`:role_member`).
 
+### Starting from what the caller holds
+
+Checking the rule on every record in order until a page is full is cheap
+when the caller's records come early, and slow when they come late or not at
+all: the database reads the whole tenant to find them. So a list starts from
+what the caller holds instead:
+
+1. Each part of the folded read rule names where its records are: the
+   caller's grants on the record or on a parent (a group, with the groups in
+   it), a set the record or a parent holds the caller in, a column of the
+   record or a parent equal to the caller. Each becomes a `SELECT` of ids the
+   database starts from the caller's side, through the indexes the rule
+   already needs.
+2. A part that holds for the whole tenant (a grant on the tenant itself)
+   becomes a condition on the request alone. Where it holds, the list reads
+   the tenant in order, as before; one statement chooses at run time.
+3. The rule is checked again, unchanged, on the records the `SELECT`s find,
+   with the filters, sort and cursor of the request. A record is never
+   listed that the rule would not list.
+4. Where some part of the rule names no such start, the list checks the rule
+   on the records in order, as before.
+
+Both ways list the same records, page by page, with the same fields and
+totals: `proton fuzz` runs both on random worlds of an app, on SQLite and
+Postgres, with page sizes, sorts and filters, page by page through the
+cursor. On a copy of Magistrala with 300,000 devices, the first page for a
+caller whose 1,000 devices come last took 40 ms checking in order and
+2 ms starting from the caller's grants; for a caller with no access, 38 ms and
+1 ms. `ATOM_APP_LISTS=plain` makes Atom check in order again;
+`proton list --strategy plain` prints that SQL.
+
 ## Checking an app
 
 | What | Where |
