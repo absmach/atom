@@ -423,6 +423,12 @@ caller whose 1,000 devices come last took 40 ms checking in order and
 1 ms. `ATOM_APP_LISTS=plain` makes Atom check in order again;
 `proton list --strategy plain` prints that SQL.
 
+PostgreSQL's JIT is off on Atom's connections (`ATOM_DB_JIT=false`). The
+planner prices the tenant-wide half as a scan of the whole tenant whether it
+runs or not, so with JIT on, a large table makes every list pay for compiling
+it: about 40 ms a page at three million records. `ATOM_DB_JIT=true` leaves JIT
+to the server's settings.
+
 ## Checking an app
 
 | What | Where |

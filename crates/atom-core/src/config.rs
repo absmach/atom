@@ -252,6 +252,13 @@ pub struct DbPoolConfig {
     pub connect_timeout_secs: u64,
     pub idle_timeout_secs: u64,
     pub max_lifetime_secs: u64,
+    /// PostgreSQL's JIT on Atom's connections. Off by default: Atom's queries
+    /// are short, and compiling one costs more than it saves. A list plan
+    /// also holds a half for callers who read the whole tenant, which the
+    /// planner prices as a full scan whether or not it runs; with JIT on, a
+    /// large table makes every such list pay for compiling it. `true` leaves
+    /// JIT to the server's own settings.
+    pub jit: bool,
 }
 
 impl Default for DbPoolConfig {
@@ -263,6 +270,7 @@ impl Default for DbPoolConfig {
             connect_timeout_secs: 10,
             idle_timeout_secs: 600,
             max_lifetime_secs: 1800,
+            jit: false,
         }
     }
 }
@@ -1430,6 +1438,7 @@ fn db_pool_from_env() -> Result<DbPoolConfig> {
         )?,
         idle_timeout_secs: env_parse("ATOM_DB_IDLE_TIMEOUT_SECS", default.idle_timeout_secs)?,
         max_lifetime_secs: env_parse("ATOM_DB_MAX_LIFETIME_SECS", default.max_lifetime_secs)?,
+        jit: env_bool_default("ATOM_DB_JIT", default.jit)?,
     };
     if cfg.max_connections == 0 {
         anyhow::bail!("ATOM_DB_MAX_CONNECTIONS must be greater than zero");
@@ -3230,6 +3239,7 @@ mod tests {
             "ATOM_DB_CONNECT_TIMEOUT_SECS",
             "ATOM_DB_IDLE_TIMEOUT_SECS",
             "ATOM_DB_MAX_LIFETIME_SECS",
+            "ATOM_DB_JIT",
             "ATOM_HTTP_MAX_CONNECTIONS",
             "ATOM_HTTP_MAX_CONNECTIONS_PER_IP",
             "ATOM_HTTP_HEADER_TIMEOUT_SECS",

@@ -75,8 +75,19 @@ pub fn pool_options(cfg: &DbPoolConfig) -> PgPoolOptions {
         .max_lifetime(Duration::from_secs(cfg.max_lifetime_secs))
 }
 
+/// How to open each of Atom's PostgreSQL connections: `url`, with JIT off
+/// unless `cfg` leaves it to the server (see [`DbPoolConfig::jit`]). The
+/// setting rides in the connection's startup message: no extra round trip.
+pub fn connect_options(url: &str, cfg: &DbPoolConfig) -> anyhow::Result<PgConnectOptions> {
+    let options: PgConnectOptions = url.parse()?;
+    Ok(match cfg.jit {
+        true => options,
+        false => options.options([("jit", "off")]),
+    })
+}
+
 pub async fn create_pool(url: &str, cfg: &DbPoolConfig) -> anyhow::Result<PgPool> {
-    let connect_options: PgConnectOptions = url.parse::<PgConnectOptions>()?;
+    let connect_options = connect_options(url, cfg)?;
     let pool = tokio::time::timeout(
         Duration::from_secs(cfg.connect_timeout_secs),
         pool_options(cfg).connect_with(connect_options),
@@ -370,6 +381,18 @@ impl<'c> DbTransaction<'c> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn jit_is_off_unless_left_to_the_server() {
+        let url = "postgres://atom:atom@localhost/atom_test";
+        let off = connect_options(url, &DbPoolConfig::default()).unwrap();
+        assert_eq!(off.get_options(), Some("-c jit=off"));
+        let server = DbPoolConfig {
+            jit: true,
+            ..DbPoolConfig::default()
+        };
+        assert_eq!(connect_options(url, &server).unwrap().get_options(), None);
+    }
+
     #[tokio::test]
     async fn pool_options_accept_configured_values() {
         let cfg = DbPoolConfig {
@@ -379,6 +402,7 @@ mod tests {
             connect_timeout_secs: 4,
             idle_timeout_secs: 5,
             max_lifetime_secs: 6,
+            jit: false,
         };
 
         let pool = pool_options(&cfg)

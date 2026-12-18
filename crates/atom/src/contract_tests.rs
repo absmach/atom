@@ -929,7 +929,7 @@ fn deployment_environment_surface_matches_v1_contract() {
     );
     assert_eq!(
         artifact_names.len(),
-        190,
+        191,
         "review any deployment API addition"
     );
 
@@ -1038,6 +1038,7 @@ fn deployment_environment_surface_matches_v1_contract() {
     );
     assert_eq!(default("ATOM_DB_IDLE_TIMEOUT_SECS"), db.idle_timeout_secs);
     assert_eq!(default("ATOM_DB_MAX_LIFETIME_SECS"), db.max_lifetime_secs);
+    assert_eq!(default("ATOM_DB_JIT"), db.jit);
 
     let http = crate::config::HttpServerConfig::default();
     assert_eq!(default("ATOM_HTTP_MAX_CONNECTIONS"), http.max_connections);

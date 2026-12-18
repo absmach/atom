@@ -113,3 +113,19 @@ async fn tenant_memberships_table_exists_and_supports_insert() {
     .execute(&p)
     .await;
 }
+
+/// Atom's PostgreSQL connections run without JIT (`ATOM_DB_JIT`): compiling a
+/// short query costs more than it saves.
+#[tokio::test]
+#[ignore]
+async fn postgres_connections_run_without_jit() {
+    let p = pool().await;
+    let atom::db::Database::Postgres(pg) = &p else {
+        return;
+    };
+    let jit: String = sqlx::query_scalar("SHOW jit")
+        .fetch_one(pg)
+        .await
+        .expect("show jit");
+    assert_eq!(jit, "off");
+}
