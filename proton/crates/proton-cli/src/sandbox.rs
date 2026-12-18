@@ -844,6 +844,46 @@ mod tests {
         assert!(replayed.iter().all(|a| *a), "SQL disagrees on an example");
     }
 
+    /// A sensor signs in, so a ticket's sensor is checked as a person is. Moving
+    /// the ticket to a sensor the writer holds a grant on keeps their access. No
+    /// rule reads the sensor, so the example has to invent where it moved.
+    #[test]
+    fn a_grant_on_where_a_record_moves_is_in_the_example() {
+        let source = |name: &str, text: &str| proton_core::schema::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let models = r#"
+            @tenant entity Shop { name: String, staff: Role };
+            @principal entity Sensor { shop: Shop, name: String };
+            entity Ticket in [Shop, Sensor] { shop: Shop, sensor: Sensor, title: String };
+            "#;
+        let rules = r#"
+            permit (principal, action in [Action::"read", Action::"update"], resource is Ticket)
+            when { principal in resource.shop.staff };
+            @grant("helper")
+            permit (principal in ?principal, action == Action::"read", resource is Ticket in ?resource);
+            "#;
+        let schema = proton_core::schema::compile(&[
+            source("t.cedarschema", models),
+            source("t.cedar", rules),
+        ])
+        .schema
+        .unwrap();
+        let z3 = proton_z3::Z3::default();
+        let mut fs = proton_core::verify::Verifier::new(&schema, &z3).builtins();
+        replay(&schema, &mut fs).unwrap();
+        let f = fs
+            .iter()
+            .find(|f| f.id == "builtin.no_self_grant.Ticket.sensor.read")
+            .expect("the property is checked");
+        let cx = f.counterexample.as_ref().expect("a counterexample");
+        let after = cx.decoded.after.as_ref().expect("the records after");
+        assert_eq!(after.grants[0].resource.model, "Sensor");
+        assert!(cx.replay_agrees && cx.cedar_agrees, "{:?}", cx.steps);
+        assert_eq!(cx.sql_agrees, Some(true), "{:?}", cx.steps);
+    }
+
     /// The projects example with Project and Task materialized.
     fn materialized() -> (Schema, Suite) {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");

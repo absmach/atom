@@ -1251,21 +1251,43 @@ impl Encoder {
             };
             let resource = match moved {
                 None => Some(record),
-                Some(f) => overrides
-                    .iter()
-                    .find(|(e, field, _)| *e == record && field == f)
-                    .and_then(|(_, _, v)| {
-                        let FieldType::Ref { target } = &schema.models[model].fields[f].ty else {
-                            return None;
-                        };
-                        match v {
-                            Val::Int(id) => Some(Ent {
-                                model: target.clone(),
-                                id: *id,
-                            }),
-                            _ => None,
+                Some(f) => {
+                    let FieldType::Ref { target } = &schema.models[model].fields[f].ty else {
+                        continue;
+                    };
+                    let w = after.get_or_insert_with(|| world.clone());
+                    // Rules that never read the field leave its new value
+                    // open: any parent other than those in the example.
+                    let parents = w.records.entry(target.clone()).or_default();
+                    let fresh = parents.keys().max().map_or(0, |id| id + 1);
+                    let moved_to = w
+                        .records
+                        .entry(record.model.clone())
+                        .or_default()
+                        .entry(record.id)
+                        .or_default()
+                        .entry(f.clone())
+                        .or_insert(Val::Int(fresh));
+                    let id = match moved_to {
+                        Val::Int(id) => Some(*id),
+                        _ => None,
+                    };
+                    id.map(|id| {
+                        let parents = w.records.entry(target.clone()).or_default();
+                        let parent = parents.entry(id).or_default();
+                        // A grant is kept in its record's tenant, and counts
+                        // in that one alone.
+                        if let (Some(field), Some(tenant)) =
+                            (schema.tenant_field(&schema.models[target]), req.tenant)
+                        {
+                            parent.entry(field.into()).or_insert(Val::Int(tenant));
                         }
-                    }),
+                        Ent {
+                            model: target.clone(),
+                            id,
+                        }
+                    })
+                }
             };
             if let Some(resource) = resource {
                 let g = crate::eval::Grant {

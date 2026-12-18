@@ -50,6 +50,16 @@ pub fn world(w: &World) -> String {
             out.push_str(&format!("      {model}#{id} {{ {} }}\n", fields.join(", ")));
         }
     }
+    for g in &w.grants {
+        let given = match (&g.grant, g.role) {
+            (Some(t), _) => t.clone(),
+            (None, role) => format!("role {}", role.unwrap_or_default()),
+        };
+        out.push_str(&format!(
+            "      grant {given} to {}#{} on {}#{}\n",
+            g.principal.model, g.principal.id, g.resource.model, g.resource.id
+        ));
+    }
     out
 }
 
