@@ -270,7 +270,7 @@ async fn sharing_events_and_suspension_stay_in_their_marketplace() {
     }
 
     // Suspended in A, Mia is an outsider there, as one who never joined:
-    // nothing is listed and nothing changes. B goes on as before.
+    // her lists and writes are refused. B goes on as before.
     query(
         "UPDATE tenant_memberships SET status = 'suspended' WHERE tenant_id = $1 AND principal_id = $2",
         "UPDATE tenant_memberships SET status = 'suspended' WHERE tenant_id = ?1 AND principal_id = ?2",
@@ -280,18 +280,11 @@ async fn sharing_events_and_suspension_stay_in_their_marketplace() {
     .execute(&db)
     .await
     .unwrap();
-    let (status, answer) = post(
-        &w,
-        &mia_t,
-        "/app/list",
-        json!({ "tenant_id": a, "model": "Business" }),
-    )
-    .await;
-    assert_eq!(
-        (status, &answer["items"]),
-        (StatusCode::OK, &json!([])),
-        "{answer}"
-    );
+    for total in [false, true] {
+        let body = json!({ "tenant_id": a, "model": "Business", "total": total });
+        let (status, answer) = post(&w, &mia_t, "/app/list", body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    }
     let rename =
         json!({ "tenant_id": a, "model": "Business", "id": mia_a, "values": { "name": "x" } });
     let (status, answer) = post(&w, &mia_t, "/app/update", rename).await;

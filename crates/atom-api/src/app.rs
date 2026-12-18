@@ -129,7 +129,7 @@ fn list_error(e: ListError) -> AppError {
     match e {
         ListError::Plan(_) | ListError::NotAnId(_) => AppError::bad_request(e.to_string()),
         ListError::UnknownCaller => AppError::unauthorized(e.to_string()),
-        ListError::Inactive => AppError::Forbidden,
+        ListError::Inactive | ListError::Outsider => AppError::Forbidden,
         ListError::Database(e) => AppError::Database(e),
     }
 }

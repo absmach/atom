@@ -221,7 +221,8 @@ paths:
         Takes Proton's list query (`model`, `filters`, `sort`, `joins`,
         `limit`, `after`) and `tenant_id`. A tenant-bound caller defaults to its
         home tenant and cannot select another. A global caller must select
-        a tenant for scoped models. Returns the records the caller may read, with the fields
+        a tenant for scoped models. A caller with no active membership in
+        the tenant (and no platform role that admits it) is refused (403). Returns the records the caller may read, with the fields
         they may not read as null. The SQL that runs is the plan Proton
         compiles for the caller. A scoped access token reaches only the models
         and actions its ceiling names (`object_type` `app:<Model>`, a

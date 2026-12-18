@@ -130,10 +130,9 @@ async fn admins_grant_access_at_runtime() {
     expired["expires_at"] = json!(1_000);
     assert_eq!(w.grant(&ada_t, expired).await.0, StatusCode::CREATED);
     assert_eq!(w.devices(&bob_t, acme).await, ["press-1"]);
-    assert!(
-        w.devices(&bob_t, other).await.is_empty(),
-        "not a member there"
-    );
+    let list = json!({ "model": "Device", "tenant_id": other });
+    let (status, body) = w.send(Method::POST, "/app/list", &bob_t, Some(list)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "not a member there: {body}");
 
     // A grant on the tenant covers every device in it.
     assert_eq!(
@@ -629,9 +628,14 @@ async fn platform_admins_reach_every_tenant_where_rules_name_them() {
         "the explanation says how it passed: {body}"
     );
 
-    assert!(
-        w.devices(&outsider_t, acme).await.is_empty(),
-        "an outsider sees nothing"
+    let list = json!({ "model": "Device", "tenant_id": acme });
+    let (status, body) = w
+        .send(Method::POST, "/app/list", &outsider_t, Some(list))
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "an outsider lists nothing: {body}"
     );
 }
 

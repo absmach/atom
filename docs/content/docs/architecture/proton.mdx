@@ -481,7 +481,9 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   device, a person kept in one). A caller that belongs to a tenant naming
   another is refused (403); a request about a model kept per tenant that
   names none, from a caller that belongs to none, is refused (400) rather
-  than answered with nothing. Each tenant's roles apply in it alone. An app
+  than answered with nothing. So is a list from a caller the tenant does not
+  admit: one with no active membership there (never joined, or suspended)
+  and no platform role that admits it (403). Each tenant's roles apply in it alone. An app
   runs inside tenants on Atom, even a single-tenant one: it marks one model
   `@tenant` and works in its one record (P0176 otherwise).
   The same tenant defaults and conflicts apply to REST, GraphQL and gRPC

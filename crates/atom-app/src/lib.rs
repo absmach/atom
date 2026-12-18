@@ -159,6 +159,11 @@ pub enum ListError {
     /// allowed nothing, whatever the app's rules say.
     #[error("the caller or the tenant is not active")]
     Inactive,
+    /// The caller is no active member of the tenant a list of a model kept
+    /// per tenant runs in, and holds no platform role that admits it: there
+    /// it could list nothing, which is a refusal, not an empty answer.
+    #[error("the caller is not a member of the tenant")]
+    Outsider,
     #[error("{0}")]
     Plan(String),
     #[error("`{0}` is not an id")]
@@ -402,6 +407,7 @@ impl App {
         q: &ListQuery,
     ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, ListError> {
         let ctx = context(db, self.schema(), caller.into(), tenant).await?;
+        self.admit(&ctx, &q.model)?;
         let plan = self
             .list_plan(q, &ctx, db.kind())
             .map_err(ListError::Plan)?;
@@ -418,6 +424,7 @@ impl App {
         q: &ListQuery,
     ) -> Result<i64, ListError> {
         let ctx = context(db, self.schema(), caller.into(), tenant).await?;
+        self.admit(&ctx, &q.model)?;
         let plan =
             contract::count_plan_using(&self.schema, q, &ctx, dialect(db.kind()), self.lists)
                 .map_err(ListError::Plan)?;
@@ -438,6 +445,14 @@ impl App {
 
     pub fn schema(&self) -> &Schema {
         &self.schema
+    }
+
+    /// Refuses a list of `model` to a caller the tenant does not admit.
+    fn admit(&self, ctx: &AccessContext, model: &str) -> Result<(), ListError> {
+        match self.per_tenant(Some(model)) && !ctx.admitted(&self.schema) {
+            true => Err(ListError::Outsider),
+            false => Ok(()),
+        }
     }
 
     /// Whether a request about `model` (any model, for none) runs inside a

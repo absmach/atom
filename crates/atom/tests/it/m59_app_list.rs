@@ -173,8 +173,11 @@ async fn the_directory_role_lists_the_people_of_a_tenant() {
     );
 
     let (status, body) = send(&state, "/app/list", Some(&token), list(other)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(names(&body).is_empty(), "not a member of Other: {body}");
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "not a member of Other: {body}"
+    );
 
     let (status, _) = send(&state, "/app/list", None, list(acme)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
