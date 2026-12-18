@@ -320,8 +320,8 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { allowed: { type: boolean } } }
-        "400": { description: An unknown model, field or action, or a value of the wrong kind }
-        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "400": { description: "An unknown model, field or action, or a value of the wrong kind" }
+        "403": { description: "The caller's rules do not allow it, or there is no such record" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
@@ -400,8 +400,8 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { id: { type: string, format: uuid } } }
-        "400": { description: An unknown model, field or action, or a value of the wrong kind }
-        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "400": { description: "An unknown model, field or action, or a value of the wrong kind" }
+        "403": { description: "The caller's rules do not allow it, or there is no such record" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "503":
@@ -462,7 +462,7 @@ paths:
       responses:
         "204": { description: Deleted }
         "400": { description: "An unknown model, or one of Atom's callers or tenants: deleteEntity and deleteTenant delete those" }
-        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "403": { description: "The caller's rules do not allow it, or there is no such record" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "503":
@@ -492,8 +492,8 @@ paths:
                 remove: { type: boolean }
       responses:
         "204": { description: Done }
-        "400": { description: An unknown model, field or action, or a value of the wrong kind }
-        "403": { description: The caller's rules do not allow it, or there is no such record }
+        "400": { description: "An unknown model, field or action, or a value of the wrong kind" }
+        "403": { description: "The caller's rules do not allow it, or there is no such record" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "503":
@@ -519,7 +519,7 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { type: object, additionalProperties: true } }
-        "400": { description: Unknown model, or no tenant }
+        "400": { description: "Unknown model, or no tenant" }
         "403": { description: The caller may not manage access to the record }
         "408":
           $ref: "#/components/responses/RequestTimeout"
@@ -599,7 +599,7 @@ paths:
                         id: { type: string, format: uuid }
                         name: { type: string, nullable: true }
                   next: { type: string, format: uuid, nullable: true }
-        "400": { description: Unknown model or action, or no tenant }
+        "400": { description: "Unknown model or action, or no tenant" }
         "403": { description: The caller may not manage access to the record }
         "408":
           $ref: "#/components/responses/RequestTimeout"
@@ -647,7 +647,7 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { id: { type: string, format: uuid } } }
-        "400": { description: An unknown template, or no tenant }
+        "400": { description: "An unknown template, or no tenant" }
         "403": { description: The caller may not update the tenant }
         "408":
           $ref: "#/components/responses/RequestTimeout"
@@ -5736,7 +5736,7 @@ components:
         alias: { type: string, nullable: true }
         status: { type: string, enum: [active, inactive, frozen, deleted] }
         tags: { type: array, items: { type: string } }
-        attributes: { nullable: true }
+        attributes: { description: "Any JSON value, null included" }
         created_by: { type: string, format: uuid, nullable: true }
         updated_by: { type: string, format: uuid, nullable: true }
         deleted_at: { type: string, format: date-time, nullable: true }
@@ -5795,7 +5795,7 @@ components:
         external_id: { type: string, nullable: true }
         tenant_id: { type: string, format: uuid, nullable: true }
         status: { type: string, enum: [active, inactive, suspended] }
-        attributes: { nullable: true }
+        attributes: { description: "Any JSON value, null included" }
         deleted_at: { type: string, format: date-time, nullable: true }
         deleted_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
@@ -5986,7 +5986,7 @@ components:
           type: array
           description: What a scoped token allows; none for an unscoped one
           items: { $ref: "#/components/schemas/AccessTokenScope" }
-        subject_id: { type: string, format: uuid, description: Who the token is for, when not the caller }
+        subject_id: { type: string, format: uuid, description: "Who the token is for, when not the caller" }
         scoped: { type: boolean, default: true, description: "false: the token acts with its owner's full authority" }
 
     CreatedAccessToken:

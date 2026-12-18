@@ -120,11 +120,11 @@
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | subject_id | [string](#string) |  |  |
-| action | [string](#string) |  | capability name, e.g. &#34;publish&#34; |
-| resource_id | [string](#string) |  | Legacy form: identifies a row in the `resources` table. Resolved with kind = `resources.kind`. Mutually exclusive with object_kind/object_id; if both are supplied, object_kind/object_id win. |
-| context | [CheckRequest.ContextEntry](#atom-v1-CheckRequest-ContextEntry) | repeated | Optional ABAC context — flat string key/value pairs injected into the evaluation context under the &#34;context&#34; key. Note: only string values are supported over gRPC; use the GraphQL authzCheck input when nested JSON context is required. |
-| object_kind | [string](#string) |  | Explicit form: identifies any first-class protected object. resource, tenant, entity, group, role, policy, credential, and api_endpoint require object_id. platform requires object_id to be empty. Supplying the explicit form takes precedence over the legacy resource_id field. |
-| object_id | [string](#string) |  |  |
+| action | [string](#string) |  | the app&#39;s action, e.g. &#34;read&#34;, &#34;publish&#34; |
+| context | [CheckRequest.ContextEntry](#atom-v1-CheckRequest-ContextEntry) | repeated | The request attributes the app declares on the action (for example a broker topic&#39;s `subtopic` on `publish`). |
+| model | [string](#string) |  | the app&#39;s model, e.g. &#34;Channel&#34; |
+| id | [string](#string) |  | the record&#39;s id (UUID) |
+| tenant_id | [string](#string) |  | The tenant the request is in (UUID); empty for none, which reaches only records outside any tenant. |
 
 
 
