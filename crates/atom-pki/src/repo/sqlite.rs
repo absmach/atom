@@ -469,7 +469,6 @@ pub(super) async fn count_certificates(
         r#"
         SELECT COUNT(*)
         FROM credentials c
-        JOIN entities e ON e.id = c.entity_id
         WHERE c.kind = 'certificate'
         "#,
     );
@@ -478,8 +477,9 @@ pub(super) async fn count_certificates(
         query.push_bind(entity_id);
     }
     if let Some(tenant_id) = filter.tenant_id {
-        query.push(" AND e.tenant_id = ");
+        query.push(" AND c.entity_id IN (SELECT id FROM entities WHERE tenant_id = ");
         query.push_bind(tenant_id);
+        query.push(")");
     }
     if let Some(issuer_id) = filter.issuer_id {
         query.push(" AND c.issuer_id = ");

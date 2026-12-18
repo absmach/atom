@@ -267,15 +267,17 @@ pub(super) async fn bulk_candidates(
                 SELECT c.id AS credential_id, c.issuer_id, c.entity_id, e.tenant_id
                 FROM credentials c
                 JOIN entities e ON e.id = c.entity_id
-                JOIN principal_group_members gm ON gm.entity_id = e.id
-                JOIN selected_groups sg ON sg.id = gm.group_id
                 CROSS JOIN root_group root
                 WHERE c.kind = 'certificate'
                   AND c.status = 'active'
                   AND c.created_at <= $3
                   AND e.tenant_id IS NOT DISTINCT FROM root.tenant_id
                   AND ($2 IS NULL OR c.id > $2)
-                GROUP BY c.id, c.issuer_id, c.entity_id, e.tenant_id
+                  AND c.entity_id IN (
+                      SELECT gm.entity_id
+                      FROM principal_group_members gm
+                      JOIN selected_groups sg ON sg.id = gm.group_id
+                  )
                 ORDER BY c.id ASC
                 LIMIT $4
                 "#,

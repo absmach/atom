@@ -26,7 +26,7 @@ async fn insert_user(db: &Database, id: Uuid) -> Result<(), sqlx::Error> {
         r#"INSERT INTO "human" (id, name) VALUES ($1, $2)"#,
     )
     .bind(id)
-    .bind("Ada")
+    .bind(format!("Ada {id}"))
     .execute(db)
     .await
     .map(|_| ())
@@ -79,4 +79,46 @@ async fn callers_live_in_their_own_tables_registered_in_principals() {
     .await
     .expect("count users");
     assert_eq!(left, 0, "deleting the principal deletes the user");
+}
+
+/// Reading `entities` `FOR UPDATE` locks nothing, so what must hold a caller
+/// still locks its registry row: a write of the caller then waits.
+#[tokio::test]
+#[ignore]
+async fn a_locked_caller_is_not_written() {
+    let db = crate::common::pool().await;
+    let Database::Postgres(pool) = &db else {
+        return; // SQLite has one writer at a time.
+    };
+    let ada = Uuid::new_v4();
+    register(&db, ada, "human").await;
+    insert_user(&db, ada).await.expect("a registered user");
+
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query(atom_app::LOCK_CALLERS)
+        .bind([ada].as_slice())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    let mut other = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '200ms'")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let refused = sqlx::query("UPDATE entities SET status = 'inactive' WHERE id = $1")
+        .bind(ada)
+        .execute(&mut *other)
+        .await
+        .expect_err("the caller is locked");
+    let code = refused.as_database_error().and_then(|e| e.code());
+    assert_eq!(code.as_deref(), Some("55P03"), "{refused}");
+    other.rollback().await.unwrap();
+
+    held.rollback().await.unwrap();
+    sqlx::query("UPDATE entities SET status = 'inactive' WHERE id = $1")
+        .bind(ada)
+        .execute(pool)
+        .await
+        .expect("the caller is free again");
 }

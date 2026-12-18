@@ -115,6 +115,10 @@ pub(super) async fn entity_state(
     entity_status: &EntityStatus,
     attributes: &Value,
 ) -> Result<Option<EntityState>, sqlx::Error> {
+    sqlx::query(atom_app::LOCK_CALLERS)
+        .bind([entity_id].as_slice())
+        .execute(&mut *conn)
+        .await?;
     sqlx::query_as::<_, EntityState>(
         // Callers keep no attributes (an app declares fields instead), so the
         // configured ones are what identity syncing reads: the login email
@@ -133,8 +137,7 @@ pub(super) async fn entity_state(
                   )
                   AND deleted_at IS NULL AS matches
            FROM entities
-           WHERE id = $1
-           FOR UPDATE"#,
+           WHERE id = $1"#,
     )
     .bind(entity_id)
     .bind(entity_kind)

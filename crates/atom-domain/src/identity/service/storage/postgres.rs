@@ -1001,9 +1001,9 @@ pub(super) async fn lock_oauth_email(
     sqlx::query_as::<_, OAuthEmail>(
         r#"SELECT ee.entity_id, ee.verified_at
          FROM entity_emails ee
-         JOIN entities e ON e.id = ee.entity_id
+         JOIN principals p ON p.id = ee.entity_id
          WHERE ee.email = $1 AND ee.deleted_at IS NULL
-         FOR UPDATE OF e, ee"#,
+         FOR UPDATE OF p, ee"#,
     )
     .bind(email)
     .fetch_optional(&mut *conn)

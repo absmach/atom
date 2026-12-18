@@ -131,6 +131,12 @@ fn lists(setting: Option<&str>) -> Strategy {
     }
 }
 
+/// PostgreSQL: lock the callers `$1` (an array of ids) until the transaction
+/// ends, in the order of their ids. Their writers serialize on the same rows of
+/// `principals`, so what a later statement reads of them does not change until
+/// then. Reading `entities` `FOR UPDATE` locks nothing.
+pub const LOCK_CALLERS: &str = "SELECT 1 FROM principals WHERE id = ANY($1) ORDER BY id FOR UPDATE";
+
 /// The model of the platform Atom runs: one record, what is done above any
 /// tenant is done to it (`create_tenant`, `rotate_keys`, ...).
 pub const PLATFORM_MODEL: &str = "Platform";
@@ -735,6 +741,25 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(admins, 1);
+        // Finding callers, and checking one, uses their tables' indexes.
+        for lookup in [
+            "SELECT id FROM entities WHERE name = ?1 AND deleted_at IS NULL".to_string(),
+            "SELECT e.id FROM sessions s JOIN entities e ON e.id = s.entity_id WHERE s.id = ?1"
+                .to_string(),
+            sqlite::caller_sql("(SELECT ?2 AS tenant) a"),
+        ] {
+            let plan: Vec<(i64, i64, i64, String)> =
+                sqlx::query_as(&format!("EXPLAIN QUERY PLAN {lookup}"))
+                    .fetch_all(&lite.pool)
+                    .await
+                    .unwrap();
+            let steps: Vec<String> = plan.into_iter().map(|p| p.3).collect();
+            assert!(
+                steps.iter().any(|s| s.starts_with("SEARCH k ")),
+                "{steps:?}"
+            );
+            assert!(!steps.iter().any(|s| s.starts_with("SCAN k")), "{steps:?}");
+        }
         // A caller written through the view lands in its kind's table.
         let id = uuid::Uuid::new_v4();
         sqlx::query("INSERT INTO entities (id, kind, name) VALUES (?1, 'device', 'press')")

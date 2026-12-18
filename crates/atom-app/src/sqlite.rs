@@ -58,51 +58,6 @@ pub(crate) async fn migrate(
     Ok(applied)
 }
 
-/// What Atom reads callers through on SQLite, as on PostgreSQL (see
-/// `postgres::entities_view`): `entities`, a view over `principals`, each
-/// column the caller's own from its kind's table; what Proton does not hold
-/// (attributes) has its default.
-fn entities_view(kinds: &[crate::postgres::KindTable<'_>]) -> String {
-    let own = |col: &str| {
-        let parts: Vec<String> = kinds
-            .iter()
-            .map(|k| {
-                let c = match (col, k.tenant_column) {
-                    ("tenant_id", Some(t)) => format!("k.\"{t}\""),
-                    ("tenant_id", None) => "NULL".into(),
-                    _ => format!("k.\"{col}\""),
-                };
-                format!("(SELECT {c} FROM \"{}\" k WHERE k.id = p.id)", k.table)
-            })
-            .collect();
-        // COALESCE needs two arguments; one kind is its own value.
-        match parts.len() {
-            1 => parts[0].clone(),
-            _ => format!("COALESCE({})", parts.join(", ")),
-        }
-    };
-    let columns = [
-        "p.id".to_string(),
-        "p.kind".to_string(),
-        format!("{} AS name", own("name")),
-        format!("{} AS tenant_id", own("tenant_id")),
-        format!("{} AS status", own("status")),
-        "'{}' AS attributes".to_string(),
-        format!("{} AS created_at", own("created_at")),
-        "NULL AS updated_at".to_string(),
-        format!("{} AS deleted_at", own("deleted_at")),
-        "NULL AS deleted_by".to_string(),
-        format!("{} AS alias", own("alias")),
-        format!("{} AS managed_by", own("managed_by")),
-        format!("{} AS external_id", own("external_id")),
-        format!("{} AS revision", own("revision")),
-    ];
-    format!(
-        "DROP VIEW IF EXISTS entities;\nCREATE VIEW entities AS\nSELECT {}\nFROM principals p;\n",
-        columns.join(",\n       ")
-    )
-}
-
 /// Writes through the `entities` view, as on PostgreSQL: an insert registers
 /// the caller in `principals` and adds it to its kind's table, an update
 /// changes its kind's table, a delete removes it from `principals`. SQLite
@@ -172,7 +127,8 @@ pub(crate) async fn entities(
     pool: &SqlitePool,
     kinds: &[crate::postgres::KindTable<'_>],
 ) -> Result<(), sqlx::Error> {
-    let sql = entities_view(kinds) + &entities_writes(kinds);
+    let sql =
+        crate::postgres::entities_view(kinds, "'{}'", "NULL", "NULL") + &entities_writes(kinds);
     sqlx::raw_sql(&sql).execute(pool).await.map(|_| ())
 }
 
@@ -219,24 +175,23 @@ fn parsed(row: Row) -> (Option<uuid::Uuid>, crate::postgres::Caller, bool) {
 
 /// The query behind [`caller`], a row for each tenant of `asked`, which is
 /// `a (tenant)` made of `?2`.
-fn caller_sql(asked: &str) -> String {
+pub(crate) fn caller_sql(asked: &str) -> String {
     format!(
-        r#"SELECT a.tenant, p.kind,
+        r#"SELECT a.tenant, e.kind,
                   COALESCE(m.status = 'active', 0),
                   COALESCE(m.roles, '[]'),
                   (SELECT json_group_array(pr.role) FROM platform_roles pr
-                   WHERE pr.principal_id = p.id AND pr.role IN (SELECT value FROM json_each(?3))),
+                   WHERE pr.principal_id = e.id AND pr.role IN (SELECT value FROM json_each(?3))),
                   COALESCE(e.status = 'active' AND e.deleted_at IS NULL
                       AND (a.tenant IS NULL OR e.tenant_id IS NULL OR e.tenant_id = a.tenant)
                       AND (e.tenant_id IS NULL OR EXISTS (SELECT 1 FROM tenants h
                            WHERE h.id = e.tenant_id AND h.status = 'active' AND h.deleted_at IS NULL))
                       AND (a.tenant IS NULL OR EXISTS (SELECT 1 FROM tenants t
                            WHERE t.id = a.tenant AND t.status = 'active' AND t.deleted_at IS NULL)), 0)
-           FROM principals p
+           FROM entities e
            CROSS JOIN {asked}
-           LEFT JOIN entities e ON e.id = p.id
-           LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = a.tenant
-           WHERE p.id = ?1"#
+           LEFT JOIN tenant_memberships m ON m.principal_id = e.id AND m.tenant_id = a.tenant
+           WHERE e.id = ?1"#
     )
 }
 

@@ -94,47 +94,33 @@ async fn apply(
 use sqlx::{Connection, PgConnection, PgPool};
 
 /// What Atom reads callers through until every reader moves to the kind
-/// tables: `entities`, as a view over `principals`. Each column is the
-/// caller's own, from its kind's table; what Proton does not hold
-/// (attributes) has its default. The view is dropped and created again, in
-/// the same batch as its triggers, so its columns can change. It selects from `principals` alone,
-/// so `FOR UPDATE` on it locks the caller's registry row.
-fn entities_view(kinds: &[KindTable<'_>]) -> String {
-    // The caller's own value, from whichever kind table holds it.
-    let own = |col: &str| {
-        let parts: Vec<String> = kinds
-            .iter()
-            .map(|k| {
-                let c = match (col, k.tenant_column) {
-                    ("tenant_id", Some(t)) => format!("k.\"{t}\""),
-                    ("tenant_id", None) => "NULL".into(),
-                    _ => format!("k.\"{col}\""),
-                };
-                format!("(SELECT {c} FROM \"{}\" k WHERE k.id = p.id)", k.table)
-            })
-            .collect();
-        format!("COALESCE({})", parts.join(", "))
-    };
-    // In the order of the `entities` table this view replaces.
-    let columns = [
-        "p.id".to_string(),
-        "p.kind".to_string(),
-        format!("{} AS name", own("name")),
-        format!("{} AS tenant_id", own("tenant_id")),
-        format!("{} AS status", own("status")),
-        "'{}'::jsonb AS attributes".to_string(),
-        format!("{} AS created_at", own("created_at")),
-        "NULL::timestamptz AS updated_at".to_string(),
-        format!("{} AS deleted_at", own("deleted_at")),
-        "NULL::uuid AS deleted_by".to_string(),
-        format!("{} AS alias", own("alias")),
-        format!("{} AS managed_by", own("managed_by")),
-        format!("{} AS external_id", own("external_id")),
-        format!("{} AS revision", own("revision")),
-    ];
+/// tables: `entities`, the rows of each kind's table, one after another, so
+/// that filters, sorts and joins reach those tables' indexes. What Proton does
+/// not hold (attributes) has its default. The view is dropped and created
+/// again, in the same batch as its triggers, so its columns can change.
+///
+/// `FOR UPDATE` on it locks nothing: use [`crate::LOCK_CALLERS`].
+pub(crate) fn entities_view(kinds: &[KindTable<'_>], empty: &str, time: &str, id: &str) -> String {
+    let rows: Vec<String> = kinds
+        .iter()
+        .map(|k| {
+            let tenant = k
+                .tenant_column
+                .map_or(id.to_string(), |t| format!("k.\"{t}\""));
+            // In the order of the `entities` table this view replaces.
+            format!(
+                "SELECT k.id, {kind} AS kind, k.name, {tenant} AS tenant_id, k.status, \
+                 {empty} AS attributes, k.created_at, {time} AS updated_at, k.deleted_at, \
+                 {id} AS deleted_by, k.alias, k.managed_by, k.external_id, k.revision\n\
+                 FROM \"{table}\" k",
+                kind = format_args!("CAST('{}' AS text)", k.kind),
+                table = k.table,
+            )
+        })
+        .collect();
     format!(
-        "DROP VIEW IF EXISTS entities;\nCREATE VIEW entities AS\nSELECT {}\nFROM principals p;\n",
-        columns.join(",\n       ")
+        "DROP VIEW IF EXISTS entities;\nCREATE VIEW entities AS\n{};\n",
+        rows.join("\nUNION ALL\n")
     )
 }
 
@@ -207,7 +193,7 @@ $$;
 CREATE OR REPLACE FUNCTION entities_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     -- Writers of a caller serialize on its registry row, which is what
-    -- `FOR UPDATE` on this view locks (a session being made, say).
+    -- `LOCK_CALLERS` locks (a session being made, say).
     PERFORM 1 FROM principals WHERE id = OLD.id FOR NO KEY UPDATE;
     IF NEW.kind IS DISTINCT FROM OLD.kind THEN
         RAISE EXCEPTION 'a caller''s kind does not change' USING ERRCODE = 'AT001';
@@ -261,7 +247,8 @@ $$;
 
 /// Put the `entities` view in place over the callers' tables, writable.
 pub(crate) async fn entities(pool: &PgPool, kinds: &[KindTable<'_>]) -> Result<(), sqlx::Error> {
-    let sql = entities_view(kinds) + &entities_writes(kinds);
+    let sql = entities_view(kinds, "'{}'::jsonb", "NULL::timestamptz", "NULL::uuid")
+        + &entities_writes(kinds);
     sqlx::raw_sql(&sql).execute(pool).await.map(|_| ())
 }
 
@@ -301,21 +288,20 @@ pub(crate) async fn caller(
 /// `a (tenant)` made of `$2`.
 fn caller_sql(asked: &str) -> String {
     format!(
-        r#"SELECT a.tenant, p.kind,
+        r#"SELECT a.tenant, e.kind,
                   COALESCE(m.status = 'active', false),
                   COALESCE(m.roles, '{{}}'),
-                  ARRAY(SELECT pr.role FROM platform_roles pr WHERE pr.principal_id = p.id AND pr.role = ANY($3)),
+                  ARRAY(SELECT pr.role FROM platform_roles pr WHERE pr.principal_id = e.id AND pr.role = ANY($3)),
                   COALESCE(e.status = 'active' AND e.deleted_at IS NULL
                       AND (a.tenant IS NULL OR e.tenant_id IS NULL OR e.tenant_id = a.tenant)
                       AND (e.tenant_id IS NULL OR EXISTS (SELECT 1 FROM tenants h
                            WHERE h.id = e.tenant_id AND h.status = 'active' AND h.deleted_at IS NULL))
                       AND (a.tenant IS NULL OR EXISTS (SELECT 1 FROM tenants t
                            WHERE t.id = a.tenant AND t.status = 'active' AND t.deleted_at IS NULL)), false)
-           FROM principals p
+           FROM entities e
            CROSS JOIN {asked}
-           LEFT JOIN entities e ON e.id = p.id
-           LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.tenant_id = a.tenant
-           WHERE p.id = $1"#
+           LEFT JOIN tenant_memberships m ON m.principal_id = e.id AND m.tenant_id = a.tenant
+           WHERE e.id = $1"#
     )
 }
 

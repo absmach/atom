@@ -6,8 +6,10 @@ use super::*;
 const TENANT_COLS: &str = "id, name, alias, status, '[]' AS tags, '{}' AS attributes, \
      NULL AS created_by, NULL AS updated_by, deleted_at, NULL AS deleted_by, \
      created_at, updated_at, managed_by";
+// The name is a subquery, not a left join: SQLite would read every caller into
+// a temporary table to left join the `entities` view.
 const INVITATION_COLS: &str =
-    "ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
+    "ti.id, ti.tenant_id, ti.invitee_user_id, (SELECT e.name FROM entities e WHERE e.id = ti.invitee_user_id AND e.deleted_at IS NULL) AS invitee_name, ti.invitee_email, ti.invited_by,
      ti.roles, ti.accepted_at, ti.rejected_at,
      ti.revoked_at, ti.created_at, ti.updated_at";
 
@@ -301,16 +303,18 @@ pub(super) async fn count_members(
     status: Option<EntityStatus>,
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar::<_, i64>(
+        // Not a join: counting over one, SQLite would read every caller.
         r#"SELECT COUNT(*)
            FROM tenant_memberships tm
-           JOIN entities e ON e.id = tm.principal_id
            WHERE tm.tenant_id = $1
              AND tm.status = 'active'
+             AND EXISTS (SELECT 1 FROM entities e
+             WHERE e.id = tm.principal_id
              AND e.deleted_at IS NULL
              AND e.kind = 'human'
              AND ($2 IS NULL OR e.name LIKE $2 OR atom_text(e.attributes) LIKE $2)
              AND ($3 IS NULL OR atom_text(e.id) LIKE $3)
-             AND ($4 IS NULL OR atom_text(e.status) = $4)"#,
+             AND ($4 IS NULL OR atom_text(e.status) = $4))"#,
     )
     .bind(tenant_id)
     .bind(q)
@@ -385,11 +389,10 @@ pub(super) async fn user_invitations(
     offset: i64,
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
-    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
+    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, (SELECT e.name FROM entities e WHERE e.id = ti.invitee_user_id AND e.deleted_at IS NULL) AS invitee_name, ti.invitee_email, ti.invited_by,
                   ti.roles, ti.accepted_at, ti.rejected_at,
                   ti.revoked_at, ti.created_at, ti.updated_at
            FROM tenant_invitations ti
-           LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
            WHERE (
                ti.invitee_user_id = $1
                OR EXISTS (
@@ -434,11 +437,10 @@ pub(super) async fn tenant_invitations(
     offset: i64,
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
-    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
+    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, (SELECT e.name FROM entities e WHERE e.id = ti.invitee_user_id AND e.deleted_at IS NULL) AS invitee_name, ti.invitee_email, ti.invited_by,
                   ti.roles, ti.accepted_at, ti.rejected_at,
                   ti.revoked_at, ti.created_at, ti.updated_at
            FROM tenant_invitations ti
-           LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
            WHERE ti.tenant_id = $1
              AND (
                $4 IS NULL
@@ -492,7 +494,12 @@ pub(super) async fn upsert_invitation(
             .await?
         }
     };
-    sqlx::query_as::<_, TenantInvitation>(&format!("SELECT {INVITATION_COLS} FROM tenant_invitations ti LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL WHERE ti.id = $1")).bind(id).fetch_one(&mut *conn).await
+    sqlx::query_as::<_, TenantInvitation>(&format!(
+        "SELECT {INVITATION_COLS} FROM tenant_invitations ti WHERE ti.id = $1"
+    ))
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]

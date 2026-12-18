@@ -333,7 +333,7 @@ no Proton tool at runtime.
   N-->>A: Schema IR (or diagnostics: stop)
   R->>A: validate required models and actions before database setup
   A->>D: app migrations not yet in app_migrations
-  A->>D: entities view over principals and the kind tables,<br/>INSTEAD OF triggers, cleanup triggers
+  A->>D: entities view over the kind tables,<br/>INSTEAD OF triggers, cleanup triggers
   R->>D: Atom's own migrations (sqlx)
   R->>R: start HTTP, GraphQL, gRPC`} />
 
@@ -354,8 +354,11 @@ detect manual changes to live tables from this history.
 
 **The `entities` view** is how Atom's existing code (identity, sign-in,
 GraphQL `entities`, bootstrap) keeps reading and writing callers while it moves
-to the kind tables. It selects from `principals` and takes each column from the
-caller's kind table. Writes go through `INSTEAD OF` triggers:
+to the kind tables. It is the kind tables one after another (`UNION ALL`), so
+filters, sorts and joins on it use their indexes. `SELECT ... FOR UPDATE` on it
+locks nothing: lock the caller's `principals` row (`LOCK_CALLERS`), which every
+write of a caller locks too. On SQLite, do not left join it: that reads every
+caller. Writes go through `INSTEAD OF` triggers:
 
 - an insert registers the id in `principals` and inserts into the kind's table;
   a kind the app has none of is refused with "this app has no callers of kind

@@ -33,7 +33,14 @@ pub(super) async fn locked_marker(
     id: Uuid,
 ) -> Result<Option<Option<String>>, AppError> {
     let sql = match table {
-        "entities" => "SELECT managed_by FROM entities WHERE id = $1 FOR UPDATE",
+        "entities" => {
+            sqlx::query(atom_app::LOCK_CALLERS)
+                .bind([id].as_slice())
+                .execute(&mut *conn)
+                .await
+                .map_err(db_err)?;
+            "SELECT managed_by FROM entities WHERE id = $1"
+        }
         "credentials" => "SELECT managed_by FROM credentials WHERE id = $1 FOR UPDATE",
         "tenants" => "SELECT managed_by FROM tenants WHERE id = $1 FOR UPDATE",
         "principal_groups" => "SELECT managed_by FROM principal_groups WHERE id = $1 FOR UPDATE",

@@ -360,12 +360,16 @@ pub(super) async fn lock_entity_update(
     id: Uuid,
     current_tenant_id: Option<Uuid>,
 ) -> Result<Option<LockedEntityUpdate>, AppError> {
+    sqlx::query(atom_app::LOCK_CALLERS)
+        .bind([id].as_slice())
+        .execute(&mut *conn)
+        .await
+        .map_err(db_err)?;
     sqlx::query_as::<_, LockedEntityUpdate>(
         r#"SELECT kind, name, attributes FROM entities
            WHERE id = $1
              AND tenant_id IS NOT DISTINCT FROM $2
-             AND deleted_at IS NULL
-           FOR UPDATE"#,
+             AND deleted_at IS NULL"#,
     )
     .bind(id)
     .bind(current_tenant_id)
@@ -450,12 +454,16 @@ pub(super) async fn lock_entity(
     entity_id: Uuid,
     tenant_id: Option<Uuid>,
 ) -> Result<Option<Uuid>, AppError> {
+    sqlx::query(atom_app::LOCK_CALLERS)
+        .bind([entity_id].as_slice())
+        .execute(&mut *conn)
+        .await
+        .map_err(db_err)?;
     sqlx::query_scalar(
         r#"SELECT id FROM entities
            WHERE id = $1
              AND tenant_id IS NOT DISTINCT FROM $2
-             AND deleted_at IS NULL
-           FOR UPDATE"#,
+             AND deleted_at IS NULL"#,
     )
     .bind(entity_id)
     .bind(tenant_id)
@@ -1117,13 +1125,17 @@ pub(super) async fn lock_active_member(
     entity_id: Uuid,
     entity_tenant_id: Option<Uuid>,
 ) -> Result<Option<Uuid>, AppError> {
+    sqlx::query(atom_app::LOCK_CALLERS)
+        .bind([entity_id].as_slice())
+        .execute(&mut *conn)
+        .await
+        .map_err(db_err)?;
     sqlx::query_scalar(
         r#"SELECT id FROM entities
            WHERE id = $1
              AND tenant_id IS NOT DISTINCT FROM $2
              AND status = 'active'
-             AND deleted_at IS NULL
-           FOR UPDATE"#,
+             AND deleted_at IS NULL"#,
     )
     .bind(entity_id)
     .bind(entity_tenant_id)
@@ -1331,10 +1343,15 @@ pub(super) async fn lock_ownership_entities(
     conn: &mut sqlx::PgConnection,
     entity_ids: &[Uuid],
 ) -> Result<Vec<Uuid>, AppError> {
+    sqlx::query(atom_app::LOCK_CALLERS)
+        .bind(entity_ids)
+        .execute(&mut *conn)
+        .await
+        .map_err(db_err)?;
     sqlx::query_scalar(
         r#"SELECT id FROM entities
            WHERE id = ANY($1::uuid[]) AND status = 'active' AND deleted_at IS NULL
-           ORDER BY id FOR UPDATE"#,
+           ORDER BY id"#,
     )
     .bind(entity_ids)
     .fetch_all(&mut *conn)
