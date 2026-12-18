@@ -8,6 +8,14 @@ can see or change them, and how the database enforces that result at scale.
 - Keep the runtime product-neutral. A webshop order, a Clara workspace and a
   Magistrala meter are examples for testing a design. Product models, role
   names and workflows belong in the app's Cedar schema and policies.
+- Keep Atom generic. Do not overfit it to one use case: no special cases,
+  defaults, limits, indexes or query strategies that only pay off for one
+  product's data or workflow. Judge a change against several different apps,
+  such as a webshop, a workspace tool, device fleets and a simple service.
+- If a task, request or finding would tune Atom to one use case, stop and
+  report it before implementing. Name the use case, what becomes specific to
+  it, the effect on other apps and the generic alternative, including
+  solving it in the app's schema and policies.
 - Atom owns authentication, sessions, credentials, tenant context, membership,
   persistence and API execution. Proton compiles the schema and Cedar rules
   into database migrations and authorized query plans. Keep one source of
