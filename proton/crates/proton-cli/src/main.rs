@@ -182,6 +182,14 @@ enum Cmd {
         /// Fold roles in, as if the caller held exactly this role.
         #[arg(long = "as")]
         as_role: Option<String>,
+        /// `candidates` (the default): start from what the caller holds;
+        /// `plain`: check the read rule on the records in order. Both list
+        /// the same.
+        #[arg(long, default_value = "candidates")]
+        strategy: String,
+        /// Print the count query too.
+        #[arg(long)]
+        count: bool,
         #[arg(long)]
         json: bool,
     },
@@ -364,6 +372,8 @@ fn run(cli: Cli) -> Result<bool> {
             joins,
             limit,
             as_role,
+            strategy,
+            count,
             json,
         } => {
             use proton_core::list::{self, Filter, ListQuery, Op, Sort, Value};
@@ -414,11 +424,20 @@ fn run(cli: Cli) -> Result<bool> {
                 after: None,
             };
             let roles = as_role.map(|r| schema.role_closure(&[r]));
-            let l = list::list(schema, &q, roles.as_ref(), d).map_err(anyhow::Error::msg)?;
+            let strategy = match strategy.as_str() {
+                "candidates" => list::Strategy::Candidates,
+                "plain" => list::Strategy::Plain,
+                other => anyhow::bail!("unknown strategy `{other}`: candidates or plain"),
+            };
+            let l = list::list_using(schema, &q, roles.as_ref(), None, d, strategy)
+                .map_err(anyhow::Error::msg)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&l)?);
             } else {
                 println!("{}", l.sql);
+                if count {
+                    println!(";\n{}", l.count_sql);
+                }
                 if !l.params.is_empty() {
                     println!(
                         "-- parameters: {}",

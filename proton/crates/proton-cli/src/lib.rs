@@ -3,6 +3,7 @@
 
 pub mod catalog;
 pub mod drift;
+pub mod equivalence;
 pub mod explain;
 pub mod fuzz;
 pub mod mcp;

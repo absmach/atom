@@ -836,7 +836,18 @@ the read filter plus columns: a field with a read rule of its own is
 `CASE WHEN <its rule> THEN col END`, a filter on it is guarded by its rule,
 a sort orders by the guarded value with unreadable values last, a join is
 a `LEFT JOIN` whose condition carries the joined model's read filter, and
-pages follow a keyset cursor. The SQLite sandbox lists every model for each
+pages follow a keyset cursor. The records are found from what the caller
+holds (`list::Strategy::Candidates`): each part of the folded read rule
+becomes a `SELECT` of ids from the caller's side (grants on the record or a
+parent, with nested groups; a set a record or parent holds the caller in; a
+column equal to the caller), a part that holds for the whole tenant becomes
+a condition on the request alone that sends the list back to reading the
+tenant in order, and the whole rule is checked again on what the `SELECT`s
+find. A rule with a part that has no such start is checked on every record
+in order (`Strategy::Plain`), as before. `proton fuzz` lists every model
+both ways for each caller and tenant of random worlds, with page sizes,
+sorts and filters, cursor by cursor, and compares rows and totals. The
+SQLite sandbox lists every model for each
 caller and tenant of the cases and compares records and hidden fields with
 the evaluator. The `no_hidden_read` property covers what masking cannot: a
 read rule that itself looks at a hidden field. `proton_core::advise` reads

@@ -471,6 +471,46 @@ impl PgSandbox {
     }
 }
 
+impl crate::equivalence::Db for PgSandbox {
+    fn dialect(&self) -> Dialect {
+        Dialect::Postgres
+    }
+
+    /// Values go in as literals, which Postgres types from where they stand
+    /// (an id read back is a UUID's text); the caller's and the tenant's
+    /// integer ids stand for [`uuid_of`] them. Every value comes back as
+    /// text.
+    fn rows(&mut self, sql: &str, params: &[(String, V)]) -> Result<Vec<Vec<V>>> {
+        let uuids = !self.uuids.is_empty();
+        let q = map_params(sql, |n| {
+            let (_, v) = params.iter().find(|(p, _)| p == n)?;
+            Some(match v {
+                V::Int(i) if uuids && matches!(n, "caller" | "tenant") => {
+                    format!("'{}'::uuid", uuid_of(*i))
+                }
+                V::Null if uuids && n == "tenant" => "NULL::uuid".into(),
+                V::Text(t) => format!("'{}'", t.replace('\'', "''")),
+                v => lit(v),
+            })
+        });
+        let mut out = Vec::new();
+        for m in self
+            .client
+            .simple_query(&q)
+            .with_context(|| format!("running\n{q}"))?
+        {
+            if let postgres::SimpleQueryMessage::Row(r) = m {
+                out.push(
+                    (0..r.len())
+                        .map(|i| r.get(i).map_or(V::Null, |s| V::Text(s.to_string())))
+                        .collect(),
+                );
+            }
+        }
+        Ok(out)
+    }
+}
+
 impl Drop for PgSandbox {
     fn drop(&mut self) {
         let _ = self

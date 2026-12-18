@@ -41,6 +41,14 @@ pub struct Outcome {
     /// agree for nothing.
     pub allowed: usize,
     pub mismatches: Vec<Mismatch>,
+    /// List requests run by both strategies ([`crate::equivalence`]).
+    pub lists: usize,
+    /// Of those, the ones the strategies run differently.
+    pub lists_rewritten: usize,
+    /// Of those, the ones that list something.
+    pub lists_rewritten_found: usize,
+    /// Those whose rows or totals differ.
+    pub list_mismatches: Vec<crate::equivalence::ListDiff>,
 }
 
 struct Rng(u64);
@@ -402,14 +410,18 @@ pub fn run(schema: &Schema, worlds: usize, seed: u64, pg: Option<Option<&str>>) 
     for w in 0..worlds as u64 {
         let s = seed.wrapping_add(w);
         let suite = suite(schema, s);
-        let results = match pg {
+        let (results, compared) = match pg {
             None => {
-                let sb = crate::sandbox::Sandbox::with_tables(&crate::sandbox::loose_ddl(
+                let mut sb = crate::sandbox::Sandbox::with_tables(&crate::sandbox::loose_ddl(
                     schema,
                     Dialect::Sqlite,
                 ))?;
                 sb.load(schema, &suite)?;
-                sb.run(schema, &suite)?
+                let results = sb.run(schema, &suite)?;
+                (
+                    results,
+                    crate::equivalence::differences(&mut sb, schema, &suite)?,
+                )
             }
             Some(url) => {
                 let mut sb = crate::pg::PgSandbox::new(
@@ -417,9 +429,17 @@ pub fn run(schema: &Schema, worlds: usize, seed: u64, pg: Option<Option<&str>>) 
                     &crate::sandbox::loose_ddl(schema, Dialect::Postgres),
                 )?;
                 sb.load(schema, &suite)?;
-                sb.run(schema, &suite)?
+                let results = sb.run(schema, &suite)?;
+                (
+                    results,
+                    crate::equivalence::differences(&mut sb, schema, &suite)?,
+                )
             }
         };
+        out.lists += compared.requests;
+        out.lists_rewritten += compared.rewritten;
+        out.lists_rewritten_found += compared.rewritten_found;
+        out.list_mismatches.extend(compared.differ);
         out.worlds += 1;
         out.decisions += results.len();
         out.allowed += results.iter().filter(|r| r.eval_allowed).count();
@@ -447,10 +467,13 @@ pub fn run(schema: &Schema, worlds: usize, seed: u64, pg: Option<Option<&str>>) 
 #[cfg(test)]
 mod tests {
     /// The evaluator and the generated SQL agree on random worlds of every
-    /// example app, and the worlds allow something.
+    /// example app, and the worlds allow something; both list strategies
+    /// return the same.
     #[test]
     fn random_worlds_decide_alike_in_sql() {
         let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        // Agreeing on lists that find nothing proves little.
+        let mut found = 0;
         for app in [
             "projects",
             "projects-fixed",
@@ -467,6 +490,19 @@ mod tests {
                 "{app}: {:?}",
                 out.mismatches.first()
             );
+            assert!(out.lists > 0, "{app}: no list compared");
+            eprintln!(
+                "{app}: {} lists, {} rewritten, {} of them listing something",
+                out.lists, out.lists_rewritten, out.lists_rewritten_found
+            );
+            found += out.lists_rewritten_found;
+            assert!(
+                out.list_mismatches.is_empty(),
+                "{app}: {} lists differ, first {:?}",
+                out.list_mismatches.len(),
+                out.list_mismatches.first()
+            );
         }
+        assert!(found > 0, "no rewritten list found anything");
     }
 }
