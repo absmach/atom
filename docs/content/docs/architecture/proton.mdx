@@ -583,6 +583,9 @@ onto the tables Proton generates, so a database made by `main` does not fit.
 - **Grant recipients.** A grant can name an active principal local to the
   workspace, an active global principal with active membership, or an existing
   group in the workspace. The insert verifies the recipient in its snapshot.
+- **Write inputs.** All three APIs require `model`. Create takes `values`,
+  update takes `id` and `values`, and delete takes only `id` alongside the
+  model and optional `tenant_id`. Extra fields are rejected before callouts.
 - **An update must leave a record its rule still allows.** `/app/update`
   checks the update rule on the record before the change and again after it,
   in the same transaction, as `proton rls` does (`UPDATE USING … WITH

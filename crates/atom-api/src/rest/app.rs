@@ -112,7 +112,7 @@ pub async fn check(
 pub async fn create(
     State(state): State<AppState>,
     auth: AuthContext,
-    Json(req): Json<app::WriteRequest>,
+    Json(req): Json<app::CreateRequest>,
 ) -> Result<(StatusCode, axum::Json<Value>), AppError> {
     Ok((
         StatusCode::CREATED,
@@ -123,7 +123,7 @@ pub async fn create(
 pub async fn update(
     State(state): State<AppState>,
     auth: AuthContext,
-    Json(req): Json<app::WriteRequest>,
+    Json(req): Json<app::UpdateRequest>,
 ) -> Result<axum::Json<Value>, AppError> {
     Ok(axum::Json(app::update(&state, &auth, req).await?))
 }
@@ -131,7 +131,7 @@ pub async fn update(
 pub async fn delete(
     State(state): State<AppState>,
     auth: AuthContext,
-    Json(req): Json<app::WriteRequest>,
+    Json(req): Json<app::DeleteRequest>,
 ) -> Result<StatusCode, AppError> {
     app::delete(&state, &auth, req).await?;
     Ok(StatusCode::NO_CONTENT)

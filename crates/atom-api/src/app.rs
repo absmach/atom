@@ -406,22 +406,34 @@ pub async fn check(
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct WriteRequest {
-    #[serde(default)]
+pub struct CreateRequest {
     tenant_id: Option<Uuid>,
     model: String,
-    /// The record to update or delete; none to create one.
-    #[serde(default)]
-    id: Option<Uuid>,
-    #[serde(default)]
     values: serde_json::Map<String, Value>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateRequest {
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
+    values: serde_json::Map<String, Value>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteRequest {
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
 }
 
 /// `POST /app/create`: create a record where the caller's rules allow it.
 pub async fn create(
     state: &AppState,
     auth: &AuthContext,
-    req: WriteRequest,
+    req: CreateRequest,
 ) -> Result<Value, AppError> {
     callout(state, auth, "appCreate", || json!({"input": &req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
@@ -432,7 +444,16 @@ pub async fn create(
         .map_err(list_error)?
         .unzip();
     let event = "app.record.create";
-    wrote(state, auth, tenant, event, id, fields(&req), tx).await?;
+    wrote(
+        state,
+        auth,
+        tenant,
+        event,
+        id,
+        fields(&req.model, &req.values),
+        tx,
+    )
+    .await?;
     Ok(json!({ "id": id }))
 }
 
@@ -481,31 +502,35 @@ async fn wrote(
     }
 }
 
-fn fields(req: &WriteRequest) -> Value {
-    json!({ "model": req.model, "fields": req.values.keys().collect::<Vec<_>>() })
-}
-
-fn target_id(req: &WriteRequest) -> Result<Uuid, AppError> {
-    req.id
-        .ok_or_else(|| AppError::bad_request("name the record: id"))
+fn fields(model: &str, values: &serde_json::Map<String, Value>) -> Value {
+    json!({ "model": model, "fields": values.keys().collect::<Vec<_>>() })
 }
 
 /// `POST /app/update`: update a record where the caller's rules allow it.
 pub async fn update(
     state: &AppState,
     auth: &AuthContext,
-    req: WriteRequest,
+    req: UpdateRequest,
 ) -> Result<Value, AppError> {
     callout(state, auth, "appUpdate", || json!({"input": &req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
-    let id = target_id(&req)?;
+    let id = req.id;
     let values = atom_app::write_values(&req.values).map_err(list_error)?;
     let written = app()?
         .update(state.pool(), who(auth)?, tenant, &req.model, id, &values)
         .await
         .map_err(list_error)?;
     let event = "app.record.update";
-    wrote(state, auth, tenant, event, Some(id), fields(&req), written).await?;
+    wrote(
+        state,
+        auth,
+        tenant,
+        event,
+        Some(id),
+        fields(&req.model, &req.values),
+        written,
+    )
+    .await?;
     Ok(json!({ "id": id }))
 }
 
@@ -514,11 +539,11 @@ pub async fn update(
 pub async fn delete(
     state: &AppState,
     auth: &AuthContext,
-    req: WriteRequest,
+    req: DeleteRequest,
 ) -> Result<(), AppError> {
     callout(state, auth, "appDelete", || json!({"input": &req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
-    let id = target_id(&req)?;
+    let id = req.id;
     let written = app()?
         .delete(state.pool(), who(auth)?, tenant, &req.model, id)
         .await
@@ -608,4 +633,25 @@ pub async fn explain(
     };
     let why = proton::explain(state.pool(), auth, check, req.context).await?;
     Ok(why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_accept_only_their_own_fields() {
+        let id = Uuid::new_v4();
+        let create = json!({"model":"Item","values":{}});
+        let update = json!({"model":"Item","id":id,"values":{}});
+        let delete = json!({"model":"Item","id":id});
+        assert!(serde_json::from_value::<CreateRequest>(create.clone()).is_ok());
+        assert!(serde_json::from_value::<UpdateRequest>(update.clone()).is_ok());
+        assert!(serde_json::from_value::<DeleteRequest>(delete.clone()).is_ok());
+        assert!(serde_json::from_value::<CreateRequest>(update.clone()).is_err());
+        assert!(serde_json::from_value::<CreateRequest>(json!({"model":"Item"})).is_err());
+        assert!(serde_json::from_value::<UpdateRequest>(create).is_err());
+        assert!(serde_json::from_value::<UpdateRequest>(delete).is_err());
+        assert!(serde_json::from_value::<DeleteRequest>(update).is_err());
+    }
 }

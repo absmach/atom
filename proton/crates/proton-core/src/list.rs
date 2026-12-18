@@ -225,14 +225,14 @@ pub(crate) fn readable(
     m: &Model,
     roles: Option<&BTreeSet<String>>,
     d: Dialect,
-) -> String {
+) -> sql::RowFilter {
     match (&m.materialize, &m.scope) {
-        (true, crate::schema::Scope::Tenant { field }) => format!(
+        (true, crate::schema::Scope::Tenant { field }) => sql::RowFilter { reads_grants: false, sql: format!(
             "(t.{} = :tenant) AND EXISTS (SELECT 1 FROM {} x WHERE x.record_id = t.id AND x.principal_kind = :caller_kind AND x.principal_id = :caller)",
             ident(&m.fields[field].column),
             ident(&crate::materialize::access_table(m))
-        ),
-        _ => sql::filter(schema, &m.name, &Target::Action(Action::Read), roles, d),
+        ) },
+        _ => sql::row_filter(schema, &m.name, &Target::Action(Action::Read), roles, d, "t"),
     }
 }
 
@@ -286,7 +286,7 @@ pub fn list_using(
         columns(schema, n, roles, d, &a, &format!("{j}."), &mut cols);
     }
 
-    let mut wh = vec![readable(schema, m, roles, d)];
+    let mut wh = vec![readable(schema, m, roles, d).sql];
     if outsider(m) {
         wh.insert(0, "1 = 0".into());
     }

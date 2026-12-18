@@ -164,7 +164,7 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
     };
     // The model at the end of `refs`, advising on the way an index for each
     // reference column a list comes back through.
-    let along = |refs: &[String], out: &mut Vec<Advice>| -> Option<&Model> {
+    let along = |refs: &[String], lists: bool, out: &mut Vec<Advice>| -> Option<&Model> {
         let mut owner = m;
         for seg in refs {
             let Some(FieldType::Ref { target }) = owner.fields.get(seg).map(|f| &f.ty) else {
@@ -204,7 +204,7 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
                     if refs.is_empty() {
                         compared(m, last, out);
                     } else if crate::sql::callers(b) {
-                        if let Some(o) = along(refs, out) {
+                        if let Some(o) = along(refs, lists, out) {
                             compared(o, last, out);
                         }
                     }
@@ -215,10 +215,11 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
             term: Term::Field { path },
             ..
         } if path.0.len() == 1 => compared(m, &path.0[0], out),
-        Pred::In { coll, .. } => {
+        Pred::In { elem, coll } => {
+            let lists = lists && crate::sql::callers(elem);
             // Follow the references to the record that owns the list.
             let (last, prefix) = coll.0.split_last().expect("non-empty path");
-            let Some(owner) = along(prefix, out) else {
+            let Some(owner) = along(prefix, lists, out) else {
                 return;
             };
             let Some(FieldType::Many {
@@ -375,6 +376,12 @@ mod tests {
                 .map(|a| a.fields)
                 .collect()
         };
+        let row = models("").replace("shop: Shop,", "shop: Shop, owner: Human,");
+        let owner = read.replace("contains(principal)", "contains(resource.owner)");
+        let suggestions = advice(&row, &owner);
+        assert_eq!(suggestions.len(), 1);
+        assert_eq!(suggestions[0].fields, ["item", "user"]);
+        assert!(!suggestions[0].reason.contains("caller"));
         let generated = "entity Item in [Shop] { shop: Shop, sharers: Set<Human> };";
         assert!(advice(generated, read).is_empty());
         let by_item = "@indexes(\"item, user\")";

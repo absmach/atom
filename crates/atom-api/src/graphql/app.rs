@@ -142,7 +142,7 @@ impl AppMutation {
     async fn app_create(
         &self,
         ctx: &Context<'_>,
-        input: Json<app::WriteRequest>,
+        input: Json<app::CreateRequest>,
     ) -> Result<Json<Value>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
@@ -155,7 +155,7 @@ impl AppMutation {
     async fn app_update(
         &self,
         ctx: &Context<'_>,
-        input: Json<app::WriteRequest>,
+        input: Json<app::UpdateRequest>,
     ) -> Result<Json<Value>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
@@ -165,7 +165,7 @@ impl AppMutation {
             .map_err(gql_error)
     }
 
-    async fn app_delete(&self, ctx: &Context<'_>, input: Json<app::WriteRequest>) -> Result<bool> {
+    async fn app_delete(&self, ctx: &Context<'_>, input: Json<app::DeleteRequest>) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         app::delete(state, &auth, input.0)

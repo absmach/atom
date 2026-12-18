@@ -665,9 +665,15 @@ pub fn pred_on(
             roles,
             d,
             n: 0,
+            reads_grants: false,
         }
         .pred(&p, m, alias),
     }
+}
+
+pub(crate) struct RowFilter {
+    pub sql: String,
+    pub reads_grants: bool,
 }
 
 pub fn filter_on(
@@ -678,6 +684,17 @@ pub fn filter_on(
     d: Dialect,
     alias: &str,
 ) -> String {
+    row_filter(schema, model, target, roles, d, alias).sql
+}
+
+pub(crate) fn row_filter(
+    schema: &Schema,
+    model: &str,
+    target: &Target,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+    alias: &str,
+) -> RowFilter {
     let t = alias;
     let m = &schema.models[model];
     let mut l = Lower {
@@ -685,6 +702,7 @@ pub fn filter_on(
         roles,
         d,
         n: 0,
+        reads_grants: false,
     };
     let mut parts = Vec::new();
     if let Some(c) = &m.soft_delete {
@@ -725,14 +743,19 @@ pub fn filter_on(
             }
         }
     }
-    if parts.is_empty() {
-        return "1 = 1".into();
+    let sql = if parts.is_empty() {
+        "1 = 1".into()
+    } else {
+        parts
+            .into_iter()
+            .map(|p| format!("({p})"))
+            .collect::<Vec<_>>()
+            .join("\n  AND ")
+    };
+    RowFilter {
+        sql,
+        reads_grants: l.reads_grants,
     }
-    parts
-        .into_iter()
-        .map(|p| format!("({p})"))
-        .collect::<Vec<_>>()
-        .join("\n  AND ")
 }
 
 /// The field's own read rule over `alias` (the record rule is not
@@ -752,6 +775,7 @@ pub fn field_guard(
         roles,
         d,
         n: 0,
+        reads_grants: false,
     };
     let folded = |p: &Pred| match roles {
         Some(rs) => crate::policy::fold(p, rs),
@@ -814,6 +838,7 @@ pub(crate) fn read_paths(
         roles,
         d,
         n: 0,
+        reads_grants: false,
     };
     // Each source is a term of one compound `SELECT`, which SQLite caps at
     // 500: past a budget, the rule's records are read in order instead.
@@ -928,6 +953,7 @@ struct GrantWay {
 }
 
 struct Lower<'a> {
+    reads_grants: bool,
     schema: &'a Schema,
     roles: Option<&'a BTreeSet<String>>,
     d: Dialect,
@@ -1398,6 +1424,7 @@ impl<'s> Lower<'s> {
     /// record (`ANY(ARRAY(...))` on Postgres, `IN (...)` on SQLite), so each
     /// way to the record is an index lookup rather than a lookup per row.
     fn granted(&mut self, grants: &[&str], m: &Model, t: &str) -> String {
+        self.reads_grants = true;
         let ways: Vec<String> = self
             .grant_ways(grants, m, t)
             .into_iter()
@@ -1880,6 +1907,26 @@ pub fn pretty(sql: &str) -> String {
     out
 }
 
+/// A Cedar `like` pattern as SQL's: `*` becomes `%`, `\\*` a star, and SQL's
+/// own wildcards are escaped.
+fn like_pattern(cedar: &str) -> String {
+    let mut out = String::new();
+    let mut chars = cedar.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some(n @ ('%' | '_' | '\\')) => out.extend(['\\', n]),
+                Some(n) => out.push(n),
+                None => out.push_str("\\\\"),
+            },
+            '*' => out.push('%'),
+            '%' | '_' => out.extend(['\\', c]),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod reading_tests {
     use super::*;
@@ -1938,24 +1985,4 @@ LIMIT 50"#;
             ]
         );
     }
-}
-
-/// A Cedar `like` pattern as SQL's: `*` becomes `%`, `\\*` a star, and SQL's
-/// own wildcards are escaped.
-fn like_pattern(cedar: &str) -> String {
-    let mut out = String::new();
-    let mut chars = cedar.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => match chars.next() {
-                Some(n @ ('%' | '_' | '\\')) => out.extend(['\\', n]),
-                Some(n) => out.push(n),
-                None => out.push_str("\\\\"),
-            },
-            '*' => out.push('%'),
-            '%' | '_' => out.extend(['\\', c]),
-            c => out.push(c),
-        }
-    }
-    out
 }

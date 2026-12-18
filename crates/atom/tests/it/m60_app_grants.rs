@@ -751,7 +751,10 @@ async fn writes_do_not_go_around_atoms_own_api() {
     assert_eq!(w.grant(&ada_t, operator).await.0, StatusCode::CREATED);
 
     let write = |path: &'static str, token: &str, model: &str, id: Uuid, values: Value| {
-        let body = json!({ "tenant_id": acme, "model": model, "id": id, "values": values });
+        let mut body = json!({ "tenant_id": acme, "model": model, "id": id });
+        if path != "/app/delete" {
+            body["values"] = values;
+        }
         let (w, token) = (&w, token.to_string());
         async move { w.send(Method::POST, path, &token, Some(body)).await.0 }
     };

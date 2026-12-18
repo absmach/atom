@@ -208,7 +208,8 @@ Tables reach the database through `migrations/<dialect>/NNNN_*.sql`. After a
 schema change, call `migrate` with `write: true` (or `proton migrate .
 --name "..."`) to write the next file, then read it: `-- review:` lines are
 changes Proton will not make on its own (dropping data, rebuilding a table);
-decide them with the user. You may edit migration files (indexes, column
+decide them with the user. Remove each marker or rename it to `-- reviewed:`
+after resolving it. You may edit migration files (indexes, column
 types, data backfills); `proton test . --sql` (or `--pg`) runs the cases on the
 tables they create. After editing migrations, call `check` with
 `migrations: true` (or `proton check . --migrations`): the files must still

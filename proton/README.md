@@ -334,7 +334,9 @@ since the last migration as a numbered file in `migrations/postgres/` or
 New tables, columns and indexes are written as SQL; anything that can lose
 data or needs a table rebuilt is written as a `-- review:` comment with the
 statement commented out. Atom does not start on a pending migration until
-each one has its SQL under it or is removed. Edit the files by hand or let an agent do it: Proton
+each marker is removed or renamed to `-- reviewed:` after resolving the
+change. Adding SQL alone does not clear a marker in newly generated files.
+Edit the files by hand or let an agent do it: Proton
 marks files changed since it wrote them, the next migration still contains
 only what the schema changed, and `proton test --sql` / `--pg` build their
 tables from these files, so your edits run against the test cases. Row

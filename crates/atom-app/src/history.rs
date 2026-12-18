@@ -38,7 +38,7 @@ pub(super) fn reviewed(pending: &[(String, String)]) -> Result<(), sqlx::Error> 
     for (name, sql) in pending {
         if let Some(note) = proton_core::migrate::unhandled(sql).first() {
             return Err(sqlx::Error::Protocol(format!(
-                "app migration {name} has a change left for you to make: {note}. Write its SQL under the `-- review:` line, or remove the line if nothing is needed"
+                "app migration {name} has a change left for you to make: {note}. Resolve the change and remove its `-- review:` marker"
             )));
         }
     }
@@ -68,6 +68,7 @@ mod tests {
         let file = |sql: &str| [("0002_x.sql".to_string(), sql.to_string())];
         let err = reviewed(&file("-- review: a changed\n-- to b\n\nSELECT 1;\n")).unwrap_err();
         assert!(err.to_string().contains("0002_x.sql") && err.to_string().contains("a changed"));
-        reviewed(&file("-- review: a changed\nUPDATE a SET b = 1;\n")).unwrap();
+        assert!(reviewed(&file("-- review: a changed\nUPDATE a SET b = 1;\n")).is_err());
+        reviewed(&file("-- reviewed: a changed\nUPDATE a SET b = 1;\n")).unwrap();
     }
 }

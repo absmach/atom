@@ -1309,7 +1309,7 @@ async fn shared_operations_ask_their_callout_once() {
             "app_create",
             Method::POST,
             "/app/create".into(),
-            json!({"tenant_id":id,"model":"Project","id":null,"values":{"my_field":"a"}}),
+            json!({"tenant_id":id,"model":"Project","values":{"my_field":"a"}}),
         ),
         (
             "appUpdate",
@@ -1323,7 +1323,7 @@ async fn shared_operations_ask_their_callout_once() {
             "app_delete",
             Method::POST,
             "/app/delete".into(),
-            json!({"tenant_id":id,"model":"Project","id":id,"values":{}}),
+            json!({"tenant_id":id,"model":"Project","id":id}),
         ),
         (
             "appMembers",
@@ -1433,9 +1433,6 @@ async fn shared_operations_ask_their_callout_once() {
     for (name, tool, method, path, expected) in app_cases {
         let mut input = expected.clone();
         input.as_object_mut().unwrap().retain(|_, v| !v.is_null());
-        if name == "appDelete" {
-            input.as_object_mut().unwrap().remove("values");
-        }
         let args = if name == "appModels" {
             json!({})
         } else {

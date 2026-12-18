@@ -349,33 +349,32 @@ pub fn ids_plan(
         }
         for g in groups {
             let mut from = format!("{} t", sql::ident(&m.table));
-            let mut wh = vec![list::readable(schema, m, Some(&g.roles), d)];
+            let filter = list::readable(schema, m, Some(&g.roles), d);
+            let mut wh = vec![filter.sql];
             wh.extend(ctxs[g.of[0]].reach_sql(model, &read, "t", d));
             if let Some(w) = tenants.filter(|_| g.in_tenant) {
                 let w = sql::ident(&w.table);
-                let of: Vec<String> = g.of.iter().map(|i| format!(":tenant_{i}")).collect();
-                let is = format!("w.id IN ({})", of.join(", "));
-                // The grants a rule reads must be read once a tenant, not once
-                // a record.
-                let tenant = match (d, of.as_slice()) {
-                    (Dialect::Sqlite, [one]) => one,
-                    _ => "w.id",
-                };
-                wh[0] = list::substitute(&wh[0], |n| (n == "tenant").then(|| tenant.into()));
-                match (d, of.len()) {
-                    // `OFFSET 0` keeps the subquery one.
-                    (Dialect::Postgres, _) => {
+                if let [one] = g.of.as_slice() {
+                    // A constant tenant lets both engines hoist grant lookups.
+                    // Keep the existence check even for a global record.
+                    let tenant = format!(":tenant_{one}");
+                    wh[0] = list::substitute(&wh[0], |n| (n == "tenant").then(|| tenant.clone()));
+                    wh.push(format!(
+                        "EXISTS (SELECT 1 FROM {w} w WHERE w.id = {tenant})"
+                    ));
+                } else {
+                    let of: Vec<String> = g.of.iter().map(|i| format!(":tenant_{i}")).collect();
+                    let is = format!("w.id IN ({})", of.join(", "));
+                    wh[0] = list::substitute(&wh[0], |n| (n == "tenant").then(|| "w.id".into()));
+                    if d == Dialect::Postgres && filter.reads_grants {
+                        // OFFSET 0 keeps the grant lookup inside the per-tenant subquery.
                         from = format!(
                             "{w} w CROSS JOIN LATERAL \
                              (SELECT t.id FROM {from} WHERE ({}) OFFSET 0) t",
                             wh.join(") AND (")
                         );
                         wh = vec![is];
-                    }
-                    (Dialect::Sqlite, 1) => {}
-                    // SQLite has no LATERAL, and a SELECT a tenant would grow
-                    // with the caller's tenants.
-                    (Dialect::Sqlite, _) => {
+                    } else {
                         from = format!("{w} w CROSS JOIN {from}");
                         wh.push(is);
                     }
@@ -1946,6 +1945,29 @@ SELECT"#,
         assert!(open.scope_allows("Project", &Target::Custom("publish".into())));
     }
 
+    #[test]
+    fn only_cross_tenant_grant_lookups_need_lateral() {
+        let src = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let s = crate::schema::compile(&[
+            src("app.cedarschema", "@tenant entity Shop { name: String, member: Role }; entity User; entity Item in [Shop] { shop: Shop, name: String };"),
+            src("app.cedar", r#"@grant("viewer")
+                permit (principal in ?principal, action == Action::"read", resource is Item in ?resource);"#),
+        ]).schema.unwrap();
+        let mut other = ctx(true);
+        other.tenant = Some(Value::Int(2));
+        let contexts = [ctx(true), other];
+        for d in [Dialect::Postgres, Dialect::Sqlite] {
+            let one = ids_plan(&s, &["Item"], &contexts[..1], d).unwrap().unwrap();
+            assert!(!one.sql.contains("LATERAL"));
+            assert!(one.sql.contains(" w WHERE w.id = "));
+            let both = ids_plan(&s, &["Item"], &contexts, d).unwrap().unwrap();
+            assert_eq!(both.sql.contains("LATERAL"), d == Dialect::Postgres);
+        }
+    }
+
     /// The ids plan has one SELECT for all tenants where the caller's roles
     /// are the same, none where it may read nothing, and its placeholders
     /// shift past a query's own, outside quoted strings.
@@ -1964,12 +1986,9 @@ SELECT"#,
         for d in [Dialect::Postgres, Dialect::Sqlite] {
             let ids = ids_plan(&s, &["Project"], &many, d).unwrap().unwrap();
             // Editor in 300 tenants and admin in one.
-            let (joined, lateral) = match d {
-                Dialect::Postgres => (2, 2),
-                Dialect::Sqlite => (1, 0),
-            };
-            assert_eq!(ids.sql.matches("w.id IN (").count(), joined, "{}", ids.sql);
-            assert_eq!(ids.sql.matches("LATERAL").count(), lateral, "{}", ids.sql);
+            assert_eq!(ids.sql.matches("w.id IN (").count(), 1, "{}", ids.sql);
+            assert!(ids.sql.contains(" w WHERE w.id = "), "{}", ids.sql);
+            assert!(!ids.sql.contains("LATERAL"), "{}", ids.sql);
             assert_eq!(ids.sql.matches("UNION ALL").count(), 1, "{}", ids.sql);
             let tenants = ids.binds.iter().filter(|b| b.source == Source::Tenant);
             assert_eq!(tenants.count(), 301, "each member tenant once");
