@@ -218,6 +218,16 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
             );
             continue;
         }
+        if let Some(f) = get("field").and_then(Value::as_str) {
+            if !schema.models[model].fields.contains_key(f) {
+                diags.push(
+                    Diagnostic::new("P0404", format!("`{model}` has no field `{f}`"))
+                        .in_file(file)
+                        .at(path),
+                );
+                continue;
+            }
+        }
         suite.cases.push(Case {
             caller: caller.to_string(),
             tenant: get("tenant").and_then(Value::as_integer),
@@ -518,5 +528,24 @@ mod tests {
             "{:?}",
             c.diagnostics
         );
+    }
+
+    /// A case about a field the model does not have is an error: decided by
+    /// the record's rule alone, a misspelt field would pass.
+    #[test]
+    fn a_case_names_a_field_the_model_has() {
+        let c = compile(&[Source {
+            name: "app.cedarschema".into(),
+            text: "@tenant entity Shop { name: String, member: Role };\nentity Rack in [Shop] { shop: Shop, name: String };".into(),
+        }]);
+        let schema = c.schema.expect("compiles");
+        let case = |field: &str| {
+            format!(
+                "[[case]]\ncaller = \"user:1\"\nmodel = \"Rack\"\nid = 1\naction = \"read\"\nfield = \"{field}\"\nexpect = false\n"
+            )
+        };
+        let diags = parse(&schema, "access.tests.toml", &case("nmae")).unwrap_err();
+        assert!(diags.iter().any(|d| d.code == "P0404"), "{diags:?}");
+        assert!(parse(&schema, "access.tests.toml", &case("name")).is_ok());
     }
 }

@@ -190,4 +190,32 @@ async fn a_decision_has_the_request_attributes_it_was_sent() {
             );
         }
     }
+    // A field the model does not have is refused, not decided by the
+    // record's rule alone; one it has is decided.
+    for (action, expected) in [
+        ("read.nonexistent", StatusCode::BAD_REQUEST),
+        ("read.name", StatusCode::OK),
+    ] {
+        let body =
+            json!({ "tenant_id": acme, "model": "Channel", "id": channel, "action": action });
+        for path in ["/app/check", "/app/explain"] {
+            let (status, answer) = post(&w, &ada_t, path, body.clone()).await;
+            assert_eq!(status, expected, "{path} {action}: {answer}");
+        }
+    }
+    let input = json!({ "subjectId": ada, "tenantId": acme, "model": "Channel", "id": channel, "action": "read.nonexistent" });
+    let query = "mutation($input: AuthzCheckInput!) { authzCheck(input: $input) { allowed } }";
+    let (_, answer) = post(
+        &w,
+        &ada_t,
+        "/graphql",
+        json!({ "query": query, "variables": { "input": input } }),
+    )
+    .await;
+    assert!(
+        answer["errors"][0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("no field")),
+        "{answer}"
+    );
 }

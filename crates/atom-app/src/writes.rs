@@ -47,12 +47,16 @@ impl App {
         if m.actions.iter().any(|a| a == action) {
             return Ok(Target::Custom(action.into()));
         }
-        match action.split_once('.') {
+        let target = match action.split_once('.') {
             None => Action::parse(action).map(Target::Action),
             Some(("read", f)) => Some(Target::Field(f.into(), FieldAction::Read)),
             Some(("update", f)) => Some(Target::Field(f.into(), FieldAction::Update)),
             _ => None,
         }
-        .ok_or_else(|| ListError::Plan(format!("`{model}` has no action `{action}`")))
+        .ok_or_else(|| ListError::Plan(format!("`{model}` has no action `{action}`")))?;
+        // A field it does not have has no rule of its own: only the
+        // record's would decide, and a typo would look allowed.
+        proton_core::contract::known(self.schema(), model, &target).map_err(ListError::Plan)?;
+        Ok(target)
     }
 }

@@ -44,6 +44,11 @@ pub fn explain(schema: &Schema, suite: &Suite, ask: Ask) -> Result<Explained> {
     );
     let target = match ask.field.filter(|f| !f.is_empty()) {
         Some(f) => {
+            ensure!(
+                schema.models[&ask.model].fields.contains_key(&f),
+                "`{}` has no field `{f}`",
+                ask.model
+            );
             let fa = if a == Action::Read {
                 FieldAction::Read
             } else {

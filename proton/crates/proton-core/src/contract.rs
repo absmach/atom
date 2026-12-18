@@ -602,6 +602,7 @@ pub fn check_target_plan(
         .models
         .get(model)
         .ok_or_else(|| format!("unknown model `{model}`"))?;
+    known(schema, model, target)?;
     let text = format!(
         "SELECT 1 FROM {} t WHERE t.id = :record AND ({})",
         sql::ident(&m.table),
@@ -614,6 +615,22 @@ pub fn check_target_plan(
         binds,
         columns: Vec::new(),
     })
+}
+
+/// Whether `target` names something `model` has: a field action needs the
+/// field. One it does not have would be decided by the record's rule alone,
+/// so a misspelt field would look allowed.
+pub fn known(schema: &Schema, model: &str, target: &Target) -> Result<(), String> {
+    let m = schema
+        .models
+        .get(model)
+        .ok_or_else(|| format!("unknown model `{model}`"))?;
+    match target {
+        Target::Field(f, _) if !m.fields.contains_key(f) => {
+            Err(format!("`{model}` has no field `{f}`"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The records of `model` the caller in `ctx` may do `target` on, among those
@@ -632,6 +649,7 @@ pub fn allowed_plan(
         .models
         .get(model)
         .ok_or_else(|| format!("unknown model `{model}`"))?;
+    known(schema, model, target)?;
     let read = Target::Action(Action::Read);
     let mut wh = vec![allowed(schema, m, &read, ctx, d)];
     if *target != read {
@@ -735,6 +753,7 @@ pub fn holders_plan(
         .models
         .get(model)
         .ok_or_else(|| format!("unknown model `{model}`"))?;
+    known(schema, model, target)?;
     if m.scope == crate::schema::Scope::Global {
         return Err(format!(
             "`{model}` is not inside the tenant: everyone is a candidate"
@@ -876,6 +895,7 @@ pub fn explain_plans(
         .models
         .get(model)
         .ok_or_else(|| format!("unknown model `{model}`"))?;
+    known(schema, model, target)?;
     let roles = ctx.plan_roles(schema);
     let resolve = |name: &str| request_bind(ctx, "record", id, name);
     let table = sql::ident(&m.table);
@@ -1653,6 +1673,20 @@ SELECT"#,
             "{}",
             users.sql
         );
+    }
+
+    #[test]
+    fn a_field_the_model_does_not_have_is_refused() {
+        let s = atom_schema();
+        let caller = ctx(true);
+        let id = Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into());
+        let unknown = Target::Field("nonexistent".into(), crate::policy::FieldAction::Read);
+        let err =
+            check_target_plan(&s, "Human", &id, &unknown, &caller, Dialect::Postgres).unwrap_err();
+        assert_eq!(err, "`Human` has no field `nonexistent`");
+        assert!(explain_plans(&s, "Human", &id, &unknown, &caller, Dialect::Postgres).is_err());
+        let name = Target::Field("name".into(), crate::policy::FieldAction::Read);
+        assert!(check_target_plan(&s, "Human", &id, &name, &caller, Dialect::Postgres).is_ok());
     }
 
     #[test]
