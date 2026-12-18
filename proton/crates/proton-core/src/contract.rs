@@ -352,10 +352,34 @@ pub fn ids_plan(
             let mut wh = vec![list::readable(schema, m, Some(&g.roles), d)];
             wh.extend(ctxs[g.of[0]].reach_sql(model, &read, "t", d));
             if let Some(w) = tenants.filter(|_| g.in_tenant) {
-                from = format!("{} w CROSS JOIN {from}", sql::ident(&w.table));
-                wh[0] = list::substitute(&wh[0], |n| (n == "tenant").then(|| "w.id".into()));
+                let w = sql::ident(&w.table);
                 let of: Vec<String> = g.of.iter().map(|i| format!(":tenant_{i}")).collect();
-                wh.push(format!("w.id IN ({})", of.join(", ")));
+                let is = format!("w.id IN ({})", of.join(", "));
+                // The grants a rule reads must be read once a tenant, not once
+                // a record.
+                let tenant = match (d, of.as_slice()) {
+                    (Dialect::Sqlite, [one]) => one,
+                    _ => "w.id",
+                };
+                wh[0] = list::substitute(&wh[0], |n| (n == "tenant").then(|| tenant.into()));
+                match (d, of.len()) {
+                    // `OFFSET 0` keeps the subquery one.
+                    (Dialect::Postgres, _) => {
+                        from = format!(
+                            "{w} w CROSS JOIN LATERAL \
+                             (SELECT t.id FROM {from} WHERE ({}) OFFSET 0) t",
+                            wh.join(") AND (")
+                        );
+                        wh = vec![is];
+                    }
+                    (Dialect::Sqlite, 1) => {}
+                    // SQLite has no LATERAL, and a SELECT a tenant would grow
+                    // with the caller's tenants.
+                    (Dialect::Sqlite, _) => {
+                        from = format!("{w} w CROSS JOIN {from}");
+                        wh.push(is);
+                    }
+                }
             }
             parts.push(format!(
                 "SELECT t.id FROM {from} WHERE ({})",
@@ -1939,7 +1963,14 @@ SELECT"#,
         many.push(within(301, "admin", false));
         for d in [Dialect::Postgres, Dialect::Sqlite] {
             let ids = ids_plan(&s, &["Project"], &many, d).unwrap().unwrap();
-            assert_eq!(ids.sql.matches("SELECT t.id").count(), 2, "{}", ids.sql);
+            // Editor in 300 tenants and admin in one.
+            let (joined, lateral) = match d {
+                Dialect::Postgres => (2, 2),
+                Dialect::Sqlite => (1, 0),
+            };
+            assert_eq!(ids.sql.matches("w.id IN (").count(), joined, "{}", ids.sql);
+            assert_eq!(ids.sql.matches("LATERAL").count(), lateral, "{}", ids.sql);
+            assert_eq!(ids.sql.matches("UNION ALL").count(), 1, "{}", ids.sql);
             let tenants = ids.binds.iter().filter(|b| b.source == Source::Tenant);
             assert_eq!(tenants.count(), 301, "each member tenant once");
             assert_eq!(ids.columns[0].ty, ColumnType::Id);
