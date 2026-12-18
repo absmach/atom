@@ -73,19 +73,21 @@ several minutes.
 To use Proton from Claude Code or Codex, after `make install`:
 
 ```sh
-# Claude Code: the plugin brings the proton-cedar skill and the MCP tools
+# Claude Code: the plugin brings the skills and the MCP tools
 claude plugin marketplace add absmach/proton   # or the path of your clone
 claude plugin install proton@proton
 ```
 
 Inside Claude Code, `/plugin install proton --marketplace absmach/proton`
-does both. The skill teaches the agent the Cedar format and annotations and
-the check, prove, fix loop; ask it, for example, to "add a Comment model to
-this Proton project with access rules, and prove them".
+does both. The proton-cedar skill teaches the agent the Cedar format and
+annotations and the check, prove, fix loop; ask it, for example, to "add a
+Comment model to this Proton project with access rules, and prove them". The
+proton-new-app skill starts an app: ask for one, and the agent interviews you
+before it writes anything.
 
 ```sh
-# Codex: the skill, and the MCP server in ~/.codex/config.toml
-mkdir -p ~/.codex/skills && cp -r plugin/skills/proton-cedar ~/.codex/skills/
+# Codex: the skills, and the MCP server in ~/.codex/config.toml
+mkdir -p ~/.codex/skills && cp -r plugin/skills/* ~/.codex/skills/
 codex mcp add proton -- proton mcp .
 ```
 
@@ -252,8 +254,9 @@ args = ["mcp", "/path/to/project"]
 
 `plugin/` is a Claude Code plugin with the **proton-cedar** skill (how to
 write and annotate the Cedar schema, policies, properties and tests, and how
-to fix what the proofs refute) and the MCP server above. This repository is
-also its marketplace:
+to fix what the proofs refute), the **proton-new-app** skill (the questions
+that start a new Atom app, and the rules every one needs) and the MCP server
+above. This repository is also its marketplace:
 
 ```sh
 /plugin install proton --marketplace absmach/proton
@@ -262,7 +265,7 @@ claude plugin marketplace add absmach/proton && claude plugin install proton@pro
 ```
 
 The plugin runs `proton` from PATH (`PROTON_BIN` overrides it). For
-Codex, copy the skill: `cp -r plugin/skills/proton-cedar ~/.codex/skills/`.
+Codex, copy the skills: `cp -r plugin/skills/* ~/.codex/skills/`.
 
 ## Desktop app
 
@@ -453,7 +456,7 @@ entity Project in [Workspace] { ... };
 | `crates/proton-z3` | Z3 as the solver (the system libz3, or compiled in with `bundled`) |
 | `crates/proton-cli` | the `proton` binary, the MCP server, the SQLite and Postgres sandboxes |
 | `apps/gpui` | Proton Studio, the native desktop app (GPUI, GPUI Kit) |
-| `plugin` | the Claude Code plugin: the proton-cedar skill and the MCP server |
+| `plugin` | the Claude Code plugin: its skills and the MCP server |
 
 `cargo test` runs the tests of the default crates, `make test` those of the
 app too. `apps/studio` and `apps/desktop` hold the earlier web UI and Tauri

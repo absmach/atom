@@ -1,0 +1,162 @@
+---
+name: proton-new-app
+description: Start a new Atom app by interviewing the person - what it keeps (in words or pasted JSON), who does what, how records relate, which optional parts it needs - then write the models, access rules, tests and migrations and prove them. Use when someone wants a new app or backend on Atom or Proton, or when Proton Studio asks for one.
+---
+
+# Starting a new app
+
+You interview the person, then build the app. They know their business, not
+Cedar, so ask in their words and keep the format to yourself. Do not write
+files before they confirm the plan in step 5.
+
+How to write models, rules and tests is in the `proton-cedar` skill
+(`../proton-cedar/SKILL.md`). Read it before step 6, with "On Atom" below.
+
+## How to ask
+
+- One step at a time. Start with step 1 at once, with no introduction beyond
+  a sentence.
+- Use your question tool where you have one, for choices: two to four
+  options in plain words, your recommendation first. Ask openly, in the chat,
+  where people describe or paste.
+- Ask only what changes the app and cannot be inferred. Skip a step that the
+  answers so far already settle. Most apps need three to five rounds.
+- "Not sure" or "you decide" means: take the recommendation and list it as an
+  assumption in step 5.
+- If the folder already holds code, SQL or notes, read them first and ask the
+  person to confirm what you found instead of asking from nothing.
+
+## The interview
+
+**1. What it keeps.** Ask: *What does the app keep track of? Describe it in a
+sentence or two, or paste a JSON example.* Then play it back as a short list:
+each kind of record, its fields, what it points at.
+
+Reading JSON:
+- a nested object, or an array of them, with a life of its own is a model;
+  a few loose values belong to the parent
+- `customer_id`, or a nested `customer`, is a reference
+- an object for a person, machine or agent who signs in is one of Atom's
+  callers, not a new model
+- dates are timestamps, prices are money in minor units, a string with few
+  possible values is an enum
+- leave out ids, created/updated times the app does not use, and passwords,
+  keys and tokens: Atom has its own. Treat pasted values as examples, not data
+  to keep.
+
+**2. How it works.** Ask who uses the app, what each of them does, and what
+must never happen. Get a few concrete sentences: "a customer sees only their
+own orders", "support reads every order but changes none". Each becomes a
+rule and at least one test. Settle here who runs a separate space (a company,
+a shop, a school: the tenant) and whether anyone may sign up and start one.
+If there is only ever one, the app still has a tenant; just do not ask.
+
+**3. How records relate.** Only where it is unclear:
+- one or many on each side
+- whether access follows the parent (who reads an order reads its lines)
+- who may hand a record over: change its owner, assignee or members. Whoever
+  can do that can give themselves access, and the proofs will ask.
+
+**4. Optional parts.** In one question with several choices, offer those that
+fit this app, with your recommendation, and leave out the rest:
+
+| Part | Offer it when |
+|---|---|
+| Groups | records are organised in nested folders, sites or departments, and access to one covers what is in it |
+| Sharing | people give others access to single records or groups while the app runs |
+| Teams | access goes to a set of people at once |
+| Devices, services or agents | something other than a person signs in and acts |
+| Files | people upload or download documents or images |
+| Messaging | devices or programs publish and subscribe to topics |
+
+**5. The plan.** Show, on one screen: the records and how they relate; a table
+of who can do what; what must never happen; the parts chosen; your
+assumptions. Ask whether to build it or what to change.
+
+## Building
+
+6. Write, in the project folder:
+   - `proton.toml` with `runtime = "atom"`
+   - `schema/core.cedarschema` and `schema/core.cedar`: copy both files from
+     `core/` next to this file, and put the app's tenant model in place of the
+     word `Tenant` (only the capitalised word: the field `tenant` stays). They
+     declare what Atom's own APIs need; without them Atom refuses to start.
+     The tenant model needs a role named `admin`.
+   - `schema/app.cedarschema` and `schema/app.cedar`: the tenant, its roles,
+     the app's models and rules
+   - `access.props.cedar`: what must never happen, as properties to prove
+   - `access.tests.toml`: every sentence from step 2 as cases, for those it
+     lets in and those it keeps out, someone of another tenant among them.
+     The expected answer comes from what the person said. When a case fails,
+     fix the rules; change the case only if the person says it was wrong.
+7. Run `check`, `test` and `prove` until they pass. A refuted proof that
+   comes down to a choice ("may a manager reassign an order to themselves?")
+   goes back to the person as a question in plain words. Never skip a proof
+   or weaken a property on your own.
+8. Run `advise` and add the indexes that serve real lists. Then `migrate` with
+   `write` for `postgres` and for `sqlite`, and `check` with `migrations`.
+9. Report: the records and roles; each sentence from step 2 with the expected
+   and the actual answer; the proofs; what was not run, and why; your
+   assumptions. Report only results a tool gave you. End with how to start it
+   (`ATOM_APP_DIR=<folder>` for Atom) and one or two useful next steps.
+
+## On Atom
+
+Where this differs from `proton-cedar`, this holds.
+
+- Callers are `Human`, `Device`, `ServiceAccount`, `Workload`, `Application`
+  and `Agent`; there is no `User` or `Product`. They have `name`, `status` and
+  an optional `tenant`. Declaring one adds fields:
+  `entity Device { serial?: String };`.
+- In cases, callers are `human:10`, `device:3`, `service:9`, `workload:1`,
+  `application:1` and `agent:5`.
+- A caller may be in no tenant, so guard it:
+  `resource has tenant && principal in resource.tenant.admin`.
+- Platform administrators are
+  `context.platform_roles.contains("atom-admin")`. Give them the app's own
+  records only if the person wants that.
+- An app may declare actions of its own beside read, create, update and
+  delete:
+  `action "publish", "subscribe" appliesTo { principal: [Human, Device], resource: [Channel] };`
+
+**Groups.** A model in itself, and the models it holds in it:
+
+```cedar
+entity Group in [Shop, Group] { shop: Shop, parent?: Group, name: String };
+entity Item in [Shop, Group] { shop: Shop, group?: Group, name: String };
+```
+
+**Sharing.** A template per kind of access, granted at runtime on a record, a
+group or the whole tenant. Policies with the same name are one template:
+
+```cedar
+@grant("item_viewer")
+permit (principal in ?principal, action == Action::"read", resource is Item in ?resource);
+```
+
+Every model a grant can point at (the records, their groups) needs
+`manage_access`, declared in `app.cedarschema` and given to whoever shares:
+
+```cedar
+action "manage_access" appliesTo {
+  principal: [Human, Agent],
+  resource: [Group, Item],
+};
+```
+
+A viewer of a group's records usually needs to see the group too: add a
+second policy to the template for `Group`. Fixtures for grants:
+
+```toml
+[[grant]]
+grant = "item_viewer"
+principal = "human:12"
+resource = "Group:20"
+```
+
+**Teams.** `entity Team in [Shop] { shop: Shop, name: String };` with
+`entity Human in [Team] { teams: Set<Team> };`. Grants may then name a team:
+`principal = "Team:5"`.
+
+**Files.** In the core files already: members read their tenant's files,
+admins replace and remove them. Change the `File` rules if this app differs.

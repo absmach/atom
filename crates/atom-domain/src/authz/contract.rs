@@ -247,6 +247,29 @@ mod tests {
         ));
     }
 
+    /// The files Proton's new-app skill starts every app from, with nothing
+    /// but a tenant added, pass strict.
+    #[test]
+    fn a_new_app_starts_with_everything_atom_checks() {
+        let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../proton/plugin/skills/proton-new-app/core");
+        let dir = std::env::temp_dir().join(format!("atom-new-app-{}", uuid::Uuid::new_v4()));
+        let schema = dir.join("schema");
+        std::fs::create_dir_all(&schema).unwrap();
+        for file in ["core.cedarschema", "core.cedar"] {
+            let text = std::fs::read_to_string(core.join(file)).unwrap();
+            std::fs::write(schema.join(file), text.replace("Tenant", "Shop")).unwrap();
+        }
+        std::fs::write(
+            schema.join("app.cedarschema"),
+            "@tenant\nentity Shop { @unique name: String, admin: Role };\n",
+        )
+        .unwrap();
+        let app = App::load(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(verify(&app.unwrap(), true, &[]).unwrap(), 0);
+    }
+
     #[test]
     fn an_app_without_the_platform_is_named_and_refused_when_strict() {
         let dir = std::env::temp_dir().join(format!("atom-contract-{}", uuid::Uuid::new_v4()));
