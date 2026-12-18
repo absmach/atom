@@ -21,9 +21,6 @@ This console operates on the running Atom app. Proton Studio in
   to pass the current selection to scoped calls. Global means no selection.
   Never send the UI sentinel as an ID or treat it as access to every tenant.
   In multi-tenant apps keep ordinary actions within the active tenant.
-  For apps declaring scope-free single-tenant mode, omit the picker and
-  tenant parameters. Only use this mode when supported by the runtime.
-  Never infer it from a missing selection or a list containing one tenant.
 - Treat agents as individual principals in identity, credential, role and
   grant screens. Show each agent's own permissions and audit identity.
   Never infer privileges from the agent kind or MCP access.

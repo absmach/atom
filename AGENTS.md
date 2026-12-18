@@ -196,19 +196,9 @@ ui/                  — Atom web console (also read ui/AGENTS.md)
 - **Multi-tenant apps** run every ordinary app action within one tenant.
   Carry it from the caller through authorization, SQL, grants and audit.
   Enforce this boundary independently of user filters.
-- **Single-tenant apps** must be able to run without tenant scope. Require
-  no tenant model, synthetic tenant row, selector, tenant ID or tenant
-  predicate in this mode. Keep identity, roles, policies and token limits.
-- Determine the mode from the app definition. A missing request parameter
-  or a deployment with just one tenant never disables tenant enforcement.
-
-### Current runtime constraints
-
-The Atom app loader in `crates/atom-app/src/lib.rs` still requires `@tenant`.
-Scope-free single-tenant support is a v2 goal. Implement it explicitly across
-schema, storage, plans, APIs and clients. Preserve existing scoped behavior
-in `app::tenant_of` and `checks::check_tenant` in atom-api.
-
+- The Atom app loader requires `@tenant`. Preserve tenant enforcement in
+  `app::tenant_of` and `checks::check_tenant` in atom-api, even when a
+  deployment has only one tenant.
 - Use the caller's home tenant when omitted. Reject a conflicting selection
   (HTTP 403). A global caller must name a tenant for a tenant-required model
   (HTTP 400 if missing). Resolve each bulk check independently. Never borrow
@@ -312,7 +302,7 @@ Order: `Debug`, `Clone`, `Copy` (if applicable), `PartialEq`, `Eq`, `Hash` (if a
 - Every feature needs focused tests. Cover normal behavior and relevant edge
   cases such as missing inputs, conflicting scope, revoked access, empty and
   boundary pages, concurrent updates and transaction rollback. Add regression
-  cases for fixes. Exercise both tenancy modes as support lands.
+  cases for fixes.
 - After major changes, routinely run representative end-to-end flows and
   performance comparisons. Prioritize authorization, storage, query planning
   and changes spanning APIs. For small iterations use focused tests. Full
