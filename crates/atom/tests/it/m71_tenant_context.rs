@@ -168,3 +168,133 @@ async fn a_request_without_its_tenant_or_with_another_is_refused() {
         }
     }
 }
+
+/// Whether `token`'s caller may update the booking `id`, asked in `tenant`.
+async fn updates(w: &World, token: &str, tenant: Uuid, id: Uuid) -> bool {
+    let body = json!({ "tenant_id": tenant, "model": "Booking", "id": id, "action": "update" });
+    let (status, answer) = post(w, token, "/app/check", body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    answer["allowed"].as_bool().expect("allowed")
+}
+
+/// How many `event` outbox rows of `outcome` `tenant` holds.
+async fn events(db: &atom::db::Database, tenant: Uuid, event: &str, outcome: &str) -> i64 {
+    let (n,): (i64,) = crate::common::db::query_as(
+        "SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND event = $2 AND payload->>'outcome' = $3",
+        "SELECT count(*) FROM event_outbox WHERE tenant_id = ?1 AND event = ?2 AND payload->>'outcome' = ?3",
+    )
+    .bind(tenant)
+    .bind(event)
+    .bind(outcome)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    n
+}
+
+#[tokio::test]
+#[ignore]
+async fn sharing_events_and_suspension_stay_in_their_marketplace() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (a, b) = (w.tenant("A").await, w.tenant("B").await);
+    let (mia, mia_t) = w.person("mia").await;
+    let (ivo, ivo_t) = w.person("ivo").await;
+    w.join(a, mia, "provider").await;
+    w.join(b, mia, "member").await;
+    w.join(a, ivo, "member").await;
+    w.join(b, ivo, "provider").await;
+
+    // Mia's business in A takes a booking; Ivo's in B.
+    let create = |tenant: Uuid, values: Value| json!({ "tenant_id": tenant, "model": "Business", "values": values });
+    let (_, made) = post(&w, &mia_t, "/app/create", create(a, business("mia-a", mia))).await;
+    let mia_a: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let (_, made) = post(&w, &ivo_t, "/app/create", create(b, business("ivo-b", ivo))).await;
+    let ivo_b = made["id"].as_str().unwrap().to_string();
+    let (service, booking) = (Uuid::new_v4(), Uuid::new_v4());
+    query(
+        "INSERT INTO service (id, marketplace_id, business_id, name, category, price, duration) VALUES ($1, $2, $3, 'cut', 'barber', 1000, 1800)",
+        "INSERT INTO service (id, marketplace_id, business_id, name, category, price, duration) VALUES (?1, ?2, ?3, 'cut', 'barber', 1000, 1800)",
+    )
+    .bind(service)
+    .bind(a)
+    .bind(mia_a)
+    .execute(&db)
+    .await
+    .unwrap();
+    query(
+        "INSERT INTO booking (id, marketplace_id, business_id, service_id, customer_id, starts_at, ends_at, contact_name, contact_email, created_at) VALUES ($1, $2, $3, $4, $5, 10, 20, 'Mia', 'mia@example.org', 1)",
+        "INSERT INTO booking (id, marketplace_id, business_id, service_id, customer_id, starts_at, ends_at, contact_name, contact_email, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 10, 20, 'Mia', 'mia@example.org', 1)",
+    )
+    .bind(booking)
+    .bind(a)
+    .bind(mia_a)
+    .bind(service)
+    .bind(mia)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // Both marketplaces at once, many times over: each answers with its own.
+    for _ in 0..10 {
+        let (in_a, in_b) = tokio::join!(
+            listed(&w, &mia_t, a, "Business"),
+            listed(&w, &mia_t, b, "Business")
+        );
+        assert_eq!((in_a, in_b), (vec![mia_a.to_string()], vec![ivo_b.clone()]));
+    }
+
+    // Shared in A, Ivo may update the booking there only. Named from B, the
+    // booking is out of reach to share or to take back.
+    let staff = |tenant: Uuid| json!({ "tenant_id": tenant, "template": "staff", "principal": { "type": "human", "id": ivo }, "resource": { "type": "Booking", "id": booking } });
+    assert!(!updates(&w, &ivo_t, a, booking).await);
+    let (status, answer) = w.grant(&mia_t, staff(b)).await;
+    assert!(status.is_client_error(), "{status} {answer}");
+    let (status, answer) = w.grant(&mia_t, staff(a)).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let grant = answer["id"].as_str().unwrap().to_string();
+    assert!(updates(&w, &ivo_t, a, booking).await);
+    assert!(!updates(&w, &ivo_t, b, booking).await);
+    let revoke = |tenant: Uuid| format!("/app/grants/{grant}?tenant_id={tenant}");
+    let (status, answer) = w.send(Method::DELETE, &revoke(b), &mia_t, None).await;
+    assert!(status.is_client_error(), "{status} {answer}");
+    assert!(updates(&w, &ivo_t, a, booking).await, "revoked from B");
+    let (status, answer) = w.send(Method::DELETE, &revoke(a), &mia_t, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert!(!updates(&w, &ivo_t, a, booking).await);
+
+    // The grant and its revocation are A's events; nothing of them went to B.
+    for event in ["app.grant", "app.revoke"] {
+        assert_eq!(events(&db, a, event, "allow").await, 1, "{event} in A");
+        assert_eq!(events(&db, b, event, "allow").await, 0, "{event} in B");
+    }
+
+    // Suspended in A, Mia is an outsider there, as one who never joined:
+    // nothing is listed and nothing changes. B goes on as before.
+    query(
+        "UPDATE tenant_memberships SET status = 'suspended' WHERE tenant_id = $1 AND principal_id = $2",
+        "UPDATE tenant_memberships SET status = 'suspended' WHERE tenant_id = ?1 AND principal_id = ?2",
+    )
+    .bind(a)
+    .bind(mia)
+    .execute(&db)
+    .await
+    .unwrap();
+    let (status, answer) = post(
+        &w,
+        &mia_t,
+        "/app/list",
+        json!({ "tenant_id": a, "model": "Business" }),
+    )
+    .await;
+    assert_eq!(
+        (status, &answer["items"]),
+        (StatusCode::OK, &json!([])),
+        "{answer}"
+    );
+    let rename =
+        json!({ "tenant_id": a, "model": "Business", "id": mia_a, "values": { "name": "x" } });
+    let (status, answer) = post(&w, &mia_t, "/app/update", rename).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(listed(&w, &mia_t, b, "Business").await, vec![ivo_b]);
+}
