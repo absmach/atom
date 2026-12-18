@@ -382,6 +382,26 @@ pub fn render(title: &str, changes: &[Change]) -> String {
     s
 }
 
+/// The `-- review:` notes of a migration that nobody has handled: no SQL
+/// follows the note before the next blank line.
+pub fn unhandled(text: &str) -> Vec<&str> {
+    let mut lines = text.lines().map(str::trim);
+    let mut out = Vec::new();
+    while let Some(line) = lines.next() {
+        let Some(note) = line.strip_prefix("-- review:") else {
+            continue;
+        };
+        let handled = lines
+            .by_ref()
+            .take_while(|l| !l.is_empty())
+            .any(|l| !l.starts_with("--"));
+        if !handled {
+            out.push(note.trim());
+        }
+    }
+    out
+}
+
 /// `0003_add_tasks.sql` for the third migration named "add tasks".
 pub fn file_name(number: usize, name: &str) -> String {
     let slug: String = name
@@ -467,6 +487,19 @@ mod tests {
         );
         let shrunk = diff(&grown, &old, Dialect::Postgres);
         assert!(shrunk.iter().all(|c| c.commented), "{shrunk:?}");
+    }
+
+    #[test]
+    fn a_review_note_is_handled_once_sql_follows_it() {
+        let change = |commented| review("`a` is gone".into(), "DROP TABLE a;".into(), commented);
+        assert_eq!(
+            unhandled(&render("0002_x", &[change(true), run("SELECT 1;".into())])),
+            ["`a` is gone"]
+        );
+        assert!(unhandled(&render("0002_x", &[change(false)])).is_empty());
+        // A person wrote the SQL under the note, or decided and removed it.
+        assert!(unhandled("-- review: b changed\n-- to c\n-- Keep rows.\nUPDATE b;\n").is_empty());
+        assert!(unhandled("-- DROP TABLE a;\n").is_empty());
     }
 
     #[test]

@@ -32,6 +32,7 @@ pub(crate) async fn migrate(
         .fetch_all(&mut *ledger)
         .await?;
     crate::history::verify(migrations, &mut done, legacy)?;
+    crate::history::reviewed(&migrations[done.len()..])?;
     if legacy {
         for (name, sql) in &migrations[..done.len()] {
             sqlx::query("UPDATE app_migrations SET checksum = $1 WHERE name = $2")
