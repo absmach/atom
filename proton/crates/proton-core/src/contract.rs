@@ -9,7 +9,7 @@
 //! SQL and every value it needs is already bound, so it cannot be run for
 //! anyone else, and running it needs no other check.
 
-use crate::list::{self, ListQuery, Value};
+use crate::list::{self, ListQuery, Strategy, Value};
 use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{FieldType, Scalar, Schema};
 use crate::sql::{self, Dialect};
@@ -258,7 +258,18 @@ pub fn list_plan(
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
-    list_or_count(schema, q, ctx, d, Shape::Rows)
+    list_or_count(schema, q, ctx, d, Shape::Rows, Strategy::default())
+}
+
+/// [`list_plan`], finding the records by `strategy`.
+pub fn list_plan_using(
+    schema: &Schema,
+    q: &ListQuery,
+    ctx: &AccessContext,
+    d: Dialect,
+    strategy: Strategy,
+) -> Result<Plan, String> {
+    list_or_count(schema, q, ctx, d, Shape::Rows, strategy)
 }
 
 /// How many records of `q.model` the caller may read in all, filters
@@ -269,7 +280,18 @@ pub fn count_plan(
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
-    list_or_count(schema, q, ctx, d, Shape::Count)
+    list_or_count(schema, q, ctx, d, Shape::Count, Strategy::default())
+}
+
+/// [`count_plan`], finding the records by `strategy`.
+pub fn count_plan_using(
+    schema: &Schema,
+    q: &ListQuery,
+    ctx: &AccessContext,
+    d: Dialect,
+    strategy: Strategy,
+) -> Result<Plan, String> {
+    list_or_count(schema, q, ctx, d, Shape::Count, strategy)
 }
 
 /// The ids of every record of `models` the caller may read in the tenants of
@@ -432,6 +454,7 @@ fn list_or_count(
     ctx: &AccessContext,
     d: Dialect,
     shape: Shape,
+    strategy: Strategy,
 ) -> Result<Plan, String> {
     // A role holds the roles it includes (`@includes`).
     let roles = ctx.plan_roles(schema);
@@ -453,7 +476,14 @@ fn list_or_count(
         }
         _ => q,
     };
-    let l = list::list_as(schema, q, Some(&roles), Some(ctx.admitted(schema)), d)?;
+    let l = list::list_using(
+        schema,
+        q,
+        Some(&roles),
+        Some(ctx.admitted(schema)),
+        d,
+        strategy,
+    )?;
     // A scoped token reads only the models it names: none of the listed
     // model, or a refusal for a related one asked for alongside it.
     if let Some(c) = l
@@ -1635,18 +1665,29 @@ SELECT"#,
             kind: "human".into(),
             id: Value::Text("0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e".into()),
         };
+        // The caller's kind and id, wherever the plan binds them.
+        let at = |p: &Plan| {
+            let n = |f: fn(&Source) -> bool| p.binds.iter().position(|b| f(&b.source)).unwrap() + 1;
+            (
+                n(|s| matches!(s, Source::CallerKind)),
+                n(|s| matches!(s, Source::Caller)),
+            )
+        };
         let me = list_plan(&s, &q(r#"{"model":"Human"}"#), &caller, Dialect::Postgres).unwrap();
         assert!(!me.sql.contains("1 = 0"), "{}", me.sql);
+        let (kind, id) = at(&me);
         assert!(
-            me.sql.contains("('human' = $2 AND t.id = $3)"),
+            me.sql
+                .contains(&format!("('human' = ${kind} AND t.id = ${id})")),
             "a person reads itself: {}",
             me.sql
         );
         let notes = list_plan(&s, &q(r#"{"model":"Note"}"#), &caller, Dialect::Postgres).unwrap();
+        let (kind, id) = at(&notes);
         assert!(
             notes
                 .sql
-                .contains(r#"('human' = $2 AND t."author_id" = $3)"#),
+                .contains(&format!(r#"('human' = ${kind} AND t."author_id" = ${id})"#)),
             "{}",
             notes.sql
         );

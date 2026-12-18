@@ -8,7 +8,7 @@
 //! is checked when the request starts, before any query runs.
 
 use crate::policy::Op;
-use crate::policy::{Pred, Target, Term};
+use crate::policy::{Action, Pred, Target, Term};
 use crate::schema::{FieldType, Lit, Model, Runtime, Scalar, Schema, Scope};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
@@ -778,6 +778,92 @@ pub fn field_guard(
     })
 }
 
+/// Where the records a read rule lets through can be found without reading
+/// every record of the request (see [`read_paths`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReadPaths {
+    /// Conditions on the request alone (no record column): where one holds,
+    /// the rule may let any record of the tenant through.
+    pub whole: Vec<String>,
+    /// `SELECT`s of record ids that, together, hold every record the rule
+    /// lets through when no `whole` condition holds. They may hold more: the
+    /// rule is checked again on what they find.
+    pub sources: Vec<String>,
+}
+
+/// [`ReadPaths`] for `model`'s read rule over alias `t`, with `roles` folded.
+/// None when a part of the rule has no such way to its records, or when there
+/// is nothing to gain: the rule lets every record through, or none.
+pub(crate) fn read_paths(
+    schema: &Schema,
+    model: &str,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+) -> Option<ReadPaths> {
+    let m = &schema.models[model];
+    let rule = m.access.action(Action::Read)?;
+    let allow = match roles {
+        Some(rs) => crate::policy::fold(rule.allow.as_ref()?, rs),
+        None => rule.allow.clone()?,
+    };
+    if matches!(allow, Pred::True | Pred::False) {
+        return None;
+    }
+    let mut l = Lower {
+        schema,
+        roles,
+        d,
+        n: 0,
+    };
+    l.paths(&allow, m)
+}
+
+/// A term that does not depend on the record.
+fn row_free_term(t: &Term) -> bool {
+    match t {
+        Term::Field { .. } | Term::Record => false,
+        Term::Caller | Term::CallerKind | Term::Lit { .. } | Term::Now => true,
+        Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => row_free_term(lhs) && row_free_term(rhs),
+    }
+}
+
+/// A predicate that does not depend on the record: the same for every row.
+fn row_free(p: &Pred) -> bool {
+    match p {
+        Pred::True
+        | Pred::False
+        | Pred::HasRole { .. }
+        | Pred::PlatformRole { .. }
+        | Pred::Context { .. } => true,
+        Pred::Cmp { lhs, rhs, .. } => row_free_term(lhs) && row_free_term(rhs),
+        Pred::InList { term, .. } => row_free_term(term),
+        Pred::And { args } | Pred::Or { args } => args.iter().all(row_free),
+        Pred::Not { arg } => row_free(arg),
+        Pred::IsSet { .. } | Pred::In { .. } | Pred::Granted { .. } => false,
+    }
+}
+
+/// The field `name` of the record, as a term.
+fn field_term(name: &str) -> Term {
+    Term::Field {
+        path: crate::policy::Path(vec![name.to_string()]),
+    }
+}
+
+/// The record itself, or a column of its own (not a set, not a parent's).
+fn own_column(m: &Model, t: &Term) -> bool {
+    match t {
+        Term::Record => true,
+        Term::Field { path } => {
+            path.0.len() == 1
+                && m.fields
+                    .get(&path.0[0])
+                    .is_some_and(|f| !matches!(f.ty, FieldType::Many { .. } | FieldType::Roles))
+        }
+        _ => false,
+    }
+}
+
 /// `SELECT` of the ids a caller may act on.
 pub fn select(
     schema: &Schema,
@@ -794,6 +880,35 @@ pub fn select(
     )
 }
 
+/// What a grant may point at: the record (an empty path), a parent held by
+/// a reference (an id), or a parent held by a set (a join table).
+enum Way {
+    Id {
+        /// The record's id, or the parent's id at the end of `path`.
+        expr: String,
+        path: Vec<String>,
+    },
+    Set {
+        join: String,
+        own: String,
+        other: String,
+        /// The id of the record holding the set (at the end of `path`).
+        owner: String,
+        path: Vec<String>,
+    },
+}
+
+/// One way a grant reaches the record.
+struct GrantWay {
+    way: Way,
+    /// What a parent's id is tested with: `= ANY(ARRAY(...))` or `IN (...)`.
+    test: String,
+    /// For a set, the ids of the records holding a granted member.
+    ids: Option<String>,
+    /// The condition on the record, as [`Lower::granted`] has it.
+    sql: String,
+}
+
 struct Lower<'a> {
     schema: &'a Schema,
     roles: Option<&'a BTreeSet<String>>,
@@ -808,7 +923,7 @@ struct Sv {
     nullable: bool,
 }
 
-impl Lower<'_> {
+impl<'s> Lower<'s> {
     fn alias(&mut self) -> String {
         self.n += 1;
         format!("a{}", self.n)
@@ -953,6 +1068,228 @@ impl Lower<'_> {
         }
     }
 
+    /// [`read_paths`] of an allow predicate (roles folded) over `m`.
+    fn paths(&mut self, p: &Pred, m: &Model) -> Option<ReadPaths> {
+        let t = "t";
+        if row_free(p) {
+            return Some(ReadPaths {
+                whole: vec![self.pred(p, m, t)],
+                sources: Vec::new(),
+            });
+        }
+        let table = ident(&m.table);
+        match p {
+            Pred::Or { args } => {
+                let mut out = ReadPaths::default();
+                // Templates that allow the same thing share one grant lookup,
+                // as in the rule itself.
+                let grants: Vec<&str> = args
+                    .iter()
+                    .filter_map(|a| match a {
+                        Pred::Granted { grant } => Some(grant.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                if !grants.is_empty() {
+                    let g = self.grant_paths(&grants, m)?;
+                    out.whole.extend(g.whole);
+                    out.sources.extend(g.sources);
+                }
+                for a in args.iter().filter(|a| !matches!(a, Pred::Granted { .. })) {
+                    let one = self.paths(a, m)?;
+                    out.whole.extend(one.whole);
+                    out.sources.extend(one.sources);
+                }
+                Some(out)
+            }
+            Pred::Granted { grant } => self.grant_paths(&[grant.as_str()], m),
+            // Every record of a conjunction passes each part: the paths of
+            // any one part hold them all. Sources alone are best.
+            Pred::And { args } => {
+                let found: Vec<ReadPaths> = args.iter().filter_map(|a| self.paths(a, m)).collect();
+                let best = found.iter().position(|f| f.whole.is_empty()).unwrap_or(0);
+                found.into_iter().nth(best)
+            }
+            // The record is the caller, or a column of its own holds a value
+            // of the request: an indexed lookup.
+            Pred::Cmp {
+                lhs,
+                cmp: Op::Eq,
+                rhs,
+            } if (own_column(m, lhs) && row_free_term(rhs))
+                || (own_column(m, rhs) && row_free_term(lhs)) =>
+            {
+                Some(ReadPaths {
+                    whole: Vec::new(),
+                    sources: vec![format!(
+                        "SELECT {t}.id FROM {table} {t} WHERE {}",
+                        self.pred(p, m, t)
+                    )],
+                })
+            }
+            // A parent's column holds a value of the request: the same test
+            // on the parent, joined back to the record.
+            Pred::Cmp {
+                lhs,
+                cmp: Op::Eq,
+                rhs,
+            } => {
+                let (path, other, flip) = match (lhs, rhs) {
+                    (Term::Field { path }, o) if row_free_term(o) => (path, o, false),
+                    (o, Term::Field { path }) if row_free_term(o) => (path, o, true),
+                    _ => return None,
+                };
+                let (last, refs) = path.0.split_last()?;
+                let (from, at, parent) = self.along(m, refs)?;
+                if !own_column(parent, &field_term(last)) {
+                    return None;
+                }
+                let (l, r) = (field_term(last), other.clone());
+                let (lhs, rhs) = if flip { (r, l) } else { (l, r) };
+                let test = self.pred(
+                    &Pred::Cmp {
+                        lhs,
+                        cmp: Op::Eq,
+                        rhs,
+                    },
+                    parent,
+                    &at,
+                );
+                Some(ReadPaths {
+                    whole: Vec::new(),
+                    sources: vec![format!("SELECT {t}.id FROM {from} WHERE {test}")],
+                })
+            }
+            Pred::InList { term, .. } if own_column(m, term) => Some(ReadPaths {
+                whole: Vec::new(),
+                sources: vec![format!(
+                    "SELECT {t}.id FROM {table} {t} WHERE {}",
+                    self.pred(p, m, t)
+                )],
+            }),
+            // The request's value is in a set the record holds: its join
+            // table, from the member's side.
+            Pred::In { elem, coll } if row_free_term(elem) => {
+                let (last, refs) = coll.0.split_last()?;
+                let (from, at, owner) = self.along(m, refs)?;
+                let FieldType::Many {
+                    target,
+                    through,
+                    self_column,
+                    target_column,
+                } = &owner.fields.get(last)?.ty
+                else {
+                    return None;
+                };
+                let e = self.term(elem, m, t);
+                let j = self.alias();
+                let mut cond = format!("{j}.{} = {}", ident(target_column), e.v);
+                if let (Some(k), Some(ek)) = (&self.schema.models[target].principal, &e.kind) {
+                    cond = format!("{ek} = '{}' AND {cond}", k.as_str());
+                }
+                let holders = format!(
+                    "SELECT {j}.{} FROM {} {j} WHERE {cond}",
+                    ident(self_column),
+                    ident(&self.schema.models[through].table)
+                );
+                Some(ReadPaths {
+                    whole: Vec::new(),
+                    sources: vec![if refs.is_empty() {
+                        holders
+                    } else {
+                        format!(
+                            "SELECT {t}.id FROM {from} WHERE {at}.id {}",
+                            self.any(&holders)
+                        )
+                    }],
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// [`read_paths`] of a grant of `grants`: each way to the record from the
+    /// grants' side. A grant on the record's tenant holds for the whole
+    /// tenant.
+    fn grant_paths(&mut self, grants: &[&str], m: &Model) -> Option<ReadPaths> {
+        let t = "t";
+        let tenant_field = match &m.scope {
+            Scope::Tenant { field } => Some(field.as_str()),
+            _ => None,
+        };
+        let mut out = ReadPaths::default();
+        for w in self.grant_ways(grants, m, t) {
+            let (from, cond) = match &w.way {
+                Way::Id { path, .. } if path.is_empty() => {
+                    out.sources.push(format!(
+                        "SELECT {t}.id FROM {} {t} WHERE {t}.id {}",
+                        ident(&m.table),
+                        w.test
+                    ));
+                    continue;
+                }
+                Way::Id { path, .. }
+                    if path.len() == 1 && Some(path[0].as_str()) == tenant_field =>
+                {
+                    out.whole.push(format!(":tenant {}", w.test));
+                    continue;
+                }
+                Way::Set { path, .. } if path.is_empty() => {
+                    out.sources.push(w.ids.clone()?);
+                    continue;
+                }
+                Way::Id { path, .. } => {
+                    let (last, refs) = path.split_last()?;
+                    let (from, at, parent) = self.along(m, refs)?;
+                    let column = &parent.fields.get(last)?.column;
+                    (from, format!("{at}.{} {}", ident(column), w.test))
+                }
+                Way::Set { path, .. } => {
+                    let (from, at, _) = self.along(m, path)?;
+                    (from, format!("{at}.id {}", self.any(&w.ids.clone()?)))
+                }
+            };
+            out.sources
+                .push(format!("SELECT {t}.id FROM {from} WHERE {cond}"));
+        }
+        Some(out)
+    }
+
+    /// The record joined to the parents `refs` lead to: the `FROM` clause,
+    /// the last parent's alias (`t` for none) and its model. None where a
+    /// step is not a reference.
+    fn along<'m>(&self, m: &'m Model, refs: &[String]) -> Option<(String, String, &'m Model)>
+    where
+        's: 'm,
+    {
+        let mut from = format!("{} t", ident(&m.table));
+        let (mut cur, mut at) = (m, "t".to_string());
+        for (i, seg) in refs.iter().enumerate() {
+            let f = cur.fields.get(seg)?;
+            let FieldType::Ref { target } = &f.ty else {
+                return None;
+            };
+            let next = &self.schema.models[target];
+            let a = format!("p{}", i + 1);
+            from.push_str(&format!(
+                " JOIN {} {a} ON {a}.id = {at}.{}",
+                ident(&next.table),
+                ident(&f.column)
+            ));
+            cur = next;
+            at = a;
+        }
+        Some((from, at, cur))
+    }
+
+    /// `= ANY(ARRAY(ids))` on Postgres, `IN (ids)` on SQLite.
+    fn any(&self, ids: &str) -> String {
+        match self.d {
+            Dialect::Postgres => format!("= ANY(ARRAY({ids}))"),
+            Dialect::Sqlite => format!("IN ({ids})"),
+        }
+    }
+
     fn eq(&self, a: &Sv, b: &Sv) -> String {
         let mut s = format!("{} = {}", a.v, b.v);
         if let (Some(ka), Some(kb)) = (&a.kind, &b.kind) {
@@ -1036,19 +1373,24 @@ impl Lower<'_> {
     /// record (`ANY(ARRAY(...))` on Postgres, `IN (...)` on SQLite), so each
     /// way to the record is an index lookup rather than a lookup per row.
     fn granted(&mut self, grants: &[&str], m: &Model, t: &str) -> String {
+        let ways: Vec<String> = self
+            .grant_ways(grants, m, t)
+            .into_iter()
+            .map(|w| w.sql)
+            .collect();
+        format!("({})", ways.join(" OR "))
+    }
+
+    /// [`Self::granted`], one way to the record at a time.
+    fn grant_ways(&mut self, grants: &[&str], m: &Model, t: &str) -> Vec<GrantWay> {
         let schema = self.schema;
-        // What a grant may point at: the record, a parent held by a
-        // reference (an id), or a parent held by a set (a join table).
-        enum Way {
-            Id(String),
-            Set {
-                join: String,
-                own: String,
-                other: String,
-                owner: String,
+        let mut on: Vec<(String, Way)> = vec![(
+            m.name.clone(),
+            Way::Id {
+                expr: format!("{t}.id"),
+                path: Vec::new(),
             },
-        }
-        let mut on: Vec<(String, Way)> = vec![(m.name.clone(), Way::Id(format!("{t}.id")))];
+        )];
         let mut stack: Vec<(&Model, Vec<String>)> = vec![(m, Vec::new())];
         while let Some((cur, path)) = stack.pop() {
             if path.len() >= 4 {
@@ -1066,7 +1408,14 @@ impl Lower<'_> {
                     {
                         let mut p = path.clone();
                         p.push(f.to_string());
-                        on.push((target.clone(), Way::Id(self.path(m, t, &p).v)));
+                        let expr = self.path(m, t, &p).v;
+                        on.push((
+                            target.clone(),
+                            Way::Id {
+                                expr,
+                                path: p.clone(),
+                            },
+                        ));
                         if *target != cur.name {
                             stack.push((&schema.models[target], p));
                         }
@@ -1089,6 +1438,7 @@ impl Lower<'_> {
                                 own: ident(self_column),
                                 other: ident(target_column),
                                 owner,
+                                path: path.clone(),
                             },
                         ));
                     }
@@ -1171,27 +1521,35 @@ impl Lower<'_> {
             }
         };
         let mut ways = Vec::new();
-        for (model, way) in &on {
-            let test = ids(self, model);
-            ways.push(match way {
-                Way::Id(expr) => format!("{expr} {test}"),
+        for (model, way) in on {
+            let test = ids(self, &model);
+            let (sql, ids) = match &way {
+                Way::Id { expr, .. } => (format!("{expr} {test}"), None),
                 Way::Set {
                     join,
                     own,
                     other,
                     owner,
+                    ..
                 } => {
                     let a = self.alias();
                     let inner =
                         format!("SELECT {a}.{own} FROM {join} {a} WHERE {a}.{other} {test}");
-                    match self.d {
+                    let sql = match self.d {
                         Dialect::Postgres => format!("{owner} = ANY(ARRAY({inner}))"),
                         Dialect::Sqlite => format!("{owner} IN ({inner})"),
-                    }
+                    };
+                    (sql, Some(inner))
                 }
+            };
+            ways.push(GrantWay {
+                way,
+                test,
+                ids,
+                sql,
             });
         }
-        format!("({})", ways.join(" OR "))
+        ways
     }
 
     /// The ids in set field `f` of the `m` record whose id is `owner`.

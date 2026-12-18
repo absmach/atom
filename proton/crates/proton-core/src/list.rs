@@ -17,6 +17,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 pub const DEFAULT_LIMIT: u32 = 50;
+
+/// How a list finds the records the caller may read. Both return the same
+/// rows, page by page, and the same totals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Strategy {
+    /// Start from what the caller holds (grants, sets, own columns) and check
+    /// the read rule on those records; read the tenant's records in order
+    /// only where the caller may read the whole tenant. Falls back to
+    /// [`Strategy::Plain`] where some part of the rule has no such start.
+    #[default]
+    Candidates,
+    /// Check the read rule on the records in order until the page is full.
+    Plain,
+}
 pub const MAX_LIMIT: u32 = 1000;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -227,6 +242,18 @@ pub fn list_as(
     member: Option<bool>,
     d: Dialect,
 ) -> Result<ListSql, String> {
+    list_using(schema, q, roles, member, d, Strategy::default())
+}
+
+/// [`list_as`], finding the records by `strategy`.
+pub fn list_using(
+    schema: &Schema,
+    q: &ListQuery,
+    roles: Option<&BTreeSet<String>>,
+    member: Option<bool>,
+    d: Dialect,
+    strategy: Strategy,
+) -> Result<ListSql, String> {
     let m = schema
         .models
         .get(&q.model)
@@ -344,15 +371,38 @@ pub fn list_as(
             q.after.as_ref().map(|_| "t.id > :after_id".to_string()),
         ),
     };
-    let from_where = format!(
-        "FROM {} t{joins}\nWHERE {}",
-        ident(&m.table),
+    // Where the caller's records are, when the rule says without reading
+    // every record (see `Strategy::Candidates`).
+    let paths = match strategy {
+        Strategy::Candidates if !m.materialize => sql::read_paths(schema, &m.name, roles, d),
+        _ => None,
+    };
+    let conds = |wh: &[String]| {
         wh.iter()
             .map(|w| format!("({w})"))
             .collect::<Vec<_>>()
-            .join("\n  AND "),
-    );
-    let count_sql = format!("SELECT count(*)\n{from_where}");
+            .join("\n  AND ")
+    };
+    let table = ident(&m.table);
+    let count_sql = match &paths {
+        None => format!(
+            "SELECT count(*)\nFROM {table} t{joins}\nWHERE {}",
+            conds(&wh)
+        ),
+        Some(p) => {
+            let narrow = format!(
+                "SELECT count(*)\nFROM {table} t{joins}\nWHERE {}",
+                conds(&[vec![held(p, d)], wh.clone()].concat())
+            );
+            match whole(p, d) {
+                None => narrow,
+                Some(w) => format!(
+                    "SELECT CASE WHEN {w}\nTHEN (SELECT count(*)\nFROM {table} t{joins}\nWHERE {})\nELSE ({narrow}) END",
+                    conds(&wh)
+                ),
+            }
+        }
+    };
     if let Some(c) = cursor {
         params.push((
             "after_id".into(),
@@ -361,24 +411,80 @@ pub fn list_as(
         wh.push(c);
     }
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let sql = format!(
-        "SELECT {}\nFROM {} t{joins}\nWHERE {}\nORDER BY {order}\nLIMIT {limit}",
-        cols.iter()
-            .map(|c| c.0.clone())
-            .collect::<Vec<_>>()
-            .join(",\n  "),
-        ident(&m.table),
-        wh.iter()
-            .map(|w| format!("({w})"))
-            .collect::<Vec<_>>()
-            .join("\n  AND "),
-    );
+    let select = cols
+        .iter()
+        .map(|c| c.0.clone())
+        .collect::<Vec<_>>()
+        .join(",\n  ");
+    let page = |wh: &[String], limit: &str| {
+        format!(
+            "SELECT {select}\nFROM {table} t{joins}\nWHERE {}\nORDER BY {order}\nLIMIT {limit}",
+            conds(wh)
+        )
+    };
+    let n = limit.to_string();
+    let sql = match &paths {
+        None => page(&wh, &n),
+        Some(p) => {
+            let narrow = page(&[vec![held(p, d)], wh.clone()].concat(), &n);
+            match whole(p, d) {
+                None => narrow,
+                // One of the two holds rows: the whole tenant in order where
+                // the caller may read all of it, what it holds otherwise.
+                // The wide half is limited to no rows where the caller may not
+                // read the whole tenant, so it does not even start (a filter
+                // would still have Postgres start parallel workers for it).
+                Some(w) => {
+                    let wide = page(&wh, &format!("CASE WHEN {w} THEN {limit} ELSE 0 END"));
+                    let narrow = page(
+                        &[vec![format!("NOT {w}")], vec![held(p, d)], wh.clone()].concat(),
+                        &n,
+                    );
+                    let outer = match &q.sort {
+                        Some(s) => {
+                            let f = format!("x.{}", ident(&s.field));
+                            let dir = if s.desc { " DESC" } else { "" };
+                            format!("({f}) IS NULL, {f}{dir}, x.\"id\"{dir}")
+                        }
+                        None => "x.\"id\"".into(),
+                    };
+                    format!(
+                        "SELECT * FROM (SELECT * FROM (\n{wide}\n) wide\nUNION ALL\nSELECT * FROM (\n{narrow}\n) narrow) x\nORDER BY {outer}"
+                    )
+                }
+            }
+        }
+    };
     Ok(ListSql {
         sql,
         count_sql,
         params,
         columns: cols.into_iter().map(|c| c.1).collect(),
     })
+}
+
+/// The request-wide conditions of `p` as one that is never NULL, or none.
+fn whole(p: &sql::ReadPaths, d: Dialect) -> Option<String> {
+    if p.whole.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "COALESCE(({}), {})",
+        p.whole.join(") OR ("),
+        d.bool_lit(false)
+    ))
+}
+
+/// The record is among those the sources of `p` find.
+fn held(p: &sql::ReadPaths, d: Dialect) -> String {
+    if p.sources.is_empty() {
+        return "1 = 0".into();
+    }
+    let ids = p.sources.join("\n  UNION ");
+    match d {
+        Dialect::Postgres => format!("t.id = ANY(ARRAY({ids}))"),
+        Dialect::Sqlite => format!("t.id IN ({ids})"),
+    }
 }
 
 /// `sql` with `:name` parameters replaced by literals (outside quoted
@@ -479,7 +585,7 @@ mod tests {
             l.sql
         );
         assert!(l.columns.iter().any(|c| c.name == "project.name"));
-        assert!(l.sql.ends_with("LIMIT 10"));
+        assert!(l.sql.contains("\nLIMIT 10\n") || l.sql.ends_with("LIMIT 10"));
         assert!(list(
             &s,
             &q(r#"{"model":"Task","joins":["title"]}"#),
