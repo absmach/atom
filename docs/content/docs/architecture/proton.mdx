@@ -476,7 +476,7 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   event is committed with the write, so neither lasts without the other. A scoped access token
   reaches only the models and actions its scopes name (`Model:action`). Atom's
   own GraphQL and REST APIs still serve callers and tenants.
-- **Every app operation runs in one tenant.** It is the one the request names
+- **Tenant-scoped operations run in one tenant.** It is the one the request names
   (`tenant_id`), or the caller's own when the caller belongs to a tenant (a
   device, a person kept in one). A caller that belongs to a tenant naming
   another is refused (403); a request about a model kept per tenant that
@@ -484,6 +484,18 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   than answered with nothing. Each tenant's roles apply in it alone. An app
   runs inside tenants on Atom, even a single-tenant one: it marks one model
   `@tenant` and works in its one record (P0176 otherwise).
+  The app data browser binds each list request and cache key to the selected
+  workspace. The same tenant defaults and conflicts apply to REST, GraphQL
+  and gRPC authorization checks. Bulk checks must share a tenant. A delegated
+  subject with a home tenant cannot exercise a role in a different tenant.
+- **Global identities.** A global caller can omit the tenant when asking
+  `/app/check` or `/app/explain` about reading its own identity. The model
+  policy and token scopes still apply. The authorization API can also
+  address outside-tenant rows of models with an optional tenant reference.
+  Omission never searches all workspaces.
+- **Grant recipients.** A grant can name an active principal local to the
+  workspace, an active global principal with active membership, or an existing
+  group in the workspace. The insert verifies the recipient in its snapshot.
 - **An update must leave a record its rule still allows.** `/app/update`
   checks the update rule on the record before the change and again after it,
   in the same transaction, as `proton rls` does (`UPDATE USING … WITH

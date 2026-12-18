@@ -58,14 +58,15 @@ pub(super) async fn insert(
     grants: &str,
     with_groups: bool,
     g: &GrantRow<'_>,
-) -> Result<Uuid, sqlx::Error> {
+    recipient: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
     let (columns, values) = match with_groups {
         true => (", group_type, group_id", ", $9, $10"),
         false => ("", ""),
     };
     let sql = format!(
         "INSERT INTO {grants} (tenant_id, \"grant\", role_id, principal_kind, principal_id, resource_type, resource_id, expires_at{columns})
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8{values}) RETURNING id"
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8{values} WHERE EXISTS ({recipient}) RETURNING id"
     );
     let insert = sqlx::query_scalar(&sql)
         .bind(g.tenant)
@@ -82,7 +83,7 @@ pub(super) async fn insert(
             .bind(g.group.map(|r| r.id)),
         false => insert,
     };
-    insert.fetch_one(conn).await
+    insert.fetch_optional(conn).await
 }
 
 /// The model and id of the record the grant `id` of `tenant` points at.

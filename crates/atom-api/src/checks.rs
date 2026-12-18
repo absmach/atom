@@ -34,6 +34,28 @@ pub struct CheckRequest {
     pub context: Option<BTreeMap<String, String>>,
 }
 
+/// The control plane can also address outside-tenant records on models
+/// with an optional tenant. A bound caller always uses its home tenant.
+pub(crate) fn check_tenant(
+    auth: &AuthContext,
+    named: Option<Uuid>,
+    model: &str,
+) -> Result<Option<Uuid>, AppError> {
+    if named.is_none() && auth.tenant_id.is_none() {
+        let app = atom_app::atom_project()
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom app: {e}")))?;
+        let schema = app.schema();
+        if schema
+            .models
+            .get(model)
+            .is_some_and(|m| schema.may_be_outside(m))
+        {
+            return Ok(None);
+        }
+    }
+    crate::app::tenant_of(auth, named, Some(model))
+}
+
 impl CheckRequest {
     fn check(&self) -> proton::Check<'_> {
         proton::Check {
@@ -134,8 +156,9 @@ pub fn reason(allowed: bool) -> &'static str {
 pub async fn authorized_ids(
     state: &AppState,
     auth: &AuthContext,
-    request: IdsRequest,
+    mut request: IdsRequest,
 ) -> Result<IdPage, AppError> {
+    request.tenant_id = check_tenant(auth, request.tenant_id, &request.model)?;
     let args = || json!({ "input": graphql_args(&request) });
     callout(state, auth, "authorizedObjectIds", args).await?;
     let (subject, tenant) = (request.subject_id, request.tenant_id);
@@ -162,8 +185,9 @@ pub async fn authorized_ids(
 pub async fn check(
     state: &AppState,
     auth: &AuthContext,
-    request: CheckRequest,
+    mut request: CheckRequest,
 ) -> Result<Decision, AppError> {
+    request.tenant_id = check_tenant(auth, request.tenant_id, &request.model)?;
     let args = || json!({ "input": graphql_args(&request) });
     callout(state, auth, "authzCheck", args).await?;
     decide(state, auth, &request, "api").await
@@ -174,18 +198,27 @@ pub async fn check(
 pub async fn bulk_check(
     state: &AppState,
     auth: &AuthContext,
-    requests: Vec<CheckRequest>,
+    mut requests: Vec<CheckRequest>,
 ) -> Result<Vec<Decision>, AppError> {
-    let args = || {
-        let input: Vec<_> = requests.iter().map(graphql_args).collect();
-        json!({ "input": input })
-    };
-    callout(state, auth, "authzBulkCheck", args).await?;
     if requests.len() > BULK_LIMIT {
         return Err(AppError::bad_request(format!(
             "input must contain at most {BULK_LIMIT} items"
         )));
     }
+    for request in &mut requests {
+        request.tenant_id = check_tenant(auth, request.tenant_id, &request.model)?;
+    }
+    if requests
+        .windows(2)
+        .any(|pair| pair[0].tenant_id != pair[1].tenant_id)
+    {
+        return Err(AppError::bad_request("bulk checks require one tenant"));
+    }
+    let args = || {
+        let input: Vec<_> = requests.iter().map(graphql_args).collect();
+        json!({ "input": input })
+    };
+    callout(state, auth, "authzBulkCheck", args).await?;
     let mut decisions = Vec::with_capacity(requests.len());
     for request in &requests {
         decisions.push(decide(state, auth, request, "api").await?);
@@ -197,8 +230,9 @@ pub async fn bulk_check(
 pub async fn explain(
     state: &AppState,
     auth: &AuthContext,
-    request: CheckRequest,
+    mut request: CheckRequest,
 ) -> Result<Explanation, AppError> {
+    request.tenant_id = check_tenant(auth, request.tenant_id, &request.model)?;
     let args = || json!({ "input": graphql_args(&request) });
     callout(state, auth, "authzExplain", args).await?;
     crate::auth::require_explain_access(state.pool(), auth).await?;

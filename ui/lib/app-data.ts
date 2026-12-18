@@ -103,3 +103,31 @@ export async function appRequest<T>(
   }
   return answer as T;
 }
+
+/** A data browser bound to one selection. The key and request always agree. */
+export function appDataClient(tenantId: string | null) {
+  return {
+    list(
+      model: string,
+      options: {
+        joins?: string[];
+        filters?: { field: string; op: string; value: string }[];
+        sort?: ReturnType<typeof defaultSort>;
+        limit?: number;
+        after?: Cursor;
+      } = {},
+    ) {
+      const body = {
+        ...options,
+        model,
+        tenant_id: tenantId ?? undefined,
+        total: true,
+      };
+      return {
+        queryKey: ["app-records", body] as const,
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          appRequest<AppRecords>("list", { body, signal }),
+      };
+    },
+  };
+}

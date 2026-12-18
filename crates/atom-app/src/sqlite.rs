@@ -202,6 +202,7 @@ fn caller_sql(asked: &str) -> String {
                   (SELECT json_group_array(pr.role) FROM platform_roles pr
                    WHERE pr.principal_id = p.id AND pr.role IN (SELECT value FROM json_each(?3))),
                   COALESCE(e.status = 'active' AND e.deleted_at IS NULL
+                      AND (a.tenant IS NULL OR e.tenant_id IS NULL OR e.tenant_id = a.tenant)
                       AND (e.tenant_id IS NULL OR EXISTS (SELECT 1 FROM tenants h
                            WHERE h.id = e.tenant_id AND h.status = 'active' AND h.deleted_at IS NULL))
                       AND (a.tenant IS NULL OR EXISTS (SELECT 1 FROM tenants t

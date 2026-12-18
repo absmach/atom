@@ -101,7 +101,7 @@ fn who(auth: &AuthContext) -> Result<atom_app::Who, AppError> {
 /// in it alone, and a request about a model kept per tenant (all of them, for
 /// an operation that names no model) must say which. An app with no tenant
 /// asks for none.
-fn tenant_of(
+pub(crate) fn tenant_of(
     auth: &AuthContext,
     named: Option<Uuid>,
     model: Option<&str>,
@@ -373,6 +373,18 @@ pub struct CheckRequest {
     context: std::collections::BTreeMap<String, String>,
 }
 
+impl CheckRequest {
+    // An identity may ask about itself outside any workspace. The normal
+    // policy and token ceiling still decide whether it may read the field.
+    fn tenant(&self, auth: &AuthContext) -> Result<Option<Uuid>, AppError> {
+        if self.id == auth.entity_id && (self.action == "read" || self.action.starts_with("read."))
+        {
+            return crate::checks::check_tenant(auth, self.tenant_id, &self.model);
+        }
+        tenant_of(auth, self.tenant_id, Some(&self.model))
+    }
+}
+
 /// `POST /app/check`: whether the caller may do an action on a record. In a
 /// tenant that is not active, nothing.
 pub async fn check(
@@ -380,7 +392,7 @@ pub async fn check(
     auth: AuthContext,
     Json(req): Json<CheckRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let tenant = tenant_of(&auth, req.tenant_id, Some(&req.model))?;
+    let tenant = req.tenant(&auth)?;
     let allowed = match app()?
         .check_in_context(
             state.pool(),
@@ -594,7 +606,7 @@ pub async fn explain(
     auth: AuthContext,
     Json(req): Json<CheckRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let tenant = tenant_of(&auth, req.tenant_id, Some(&req.model))?;
+    let tenant = req.tenant(&auth)?;
     let check = proton::Check {
         kind: "check",
         subject: auth.entity_id,

@@ -503,4 +503,39 @@ mod tests {
             "{steps} steps: the half that does not apply ran"
         );
     }
+
+    #[test]
+    fn unassigned_devices_do_not_force_a_fleet_scan() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/device-fleets");
+        let schema = proton_core::project::load(&dir).unwrap().schema.unwrap();
+        let sb = Sandbox::with_tables(&loose_ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.conn
+            .execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50000)
+             INSERT INTO device (id,tenant_id) SELECT i,1 FROM n;
+             CREATE INDEX fleet_devices ON device(fleet_id);
+             ANALYZE;",
+            )
+            .unwrap();
+        let q = ListQuery {
+            model: "Device".into(),
+            ..Default::default()
+        };
+        let roles = std::collections::BTreeSet::from(["member".to_string()]);
+        let l = list::list_using(
+            &schema,
+            &q,
+            Some(&roles),
+            Some(true),
+            Dialect::Sqlite,
+            Strategy::Candidates,
+        )
+        .unwrap();
+        let mut stmt = sb.conn.prepare(&l.sql).unwrap();
+        let params = rusqlite::named_params! {":tenant": 1, ":caller": 10, ":caller_kind":"human", ":now": 0};
+        assert!(stmt.query(params).unwrap().next().unwrap().is_none());
+        let steps = stmt.get_status(rusqlite::StatementStatus::VmStep);
+        assert!(steps < 5000, "{steps} steps for a caller with no grants");
+    }
 }

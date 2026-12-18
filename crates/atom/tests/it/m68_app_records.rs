@@ -237,3 +237,21 @@ async fn a_decision_has_the_request_attributes_it_was_sent() {
         "{answer}"
     );
 }
+
+#[tokio::test]
+#[ignore]
+async fn grant_recipients_belong_to_the_workspace() {
+    let w = World::start(pool().await).await;
+    let a = w.tenant("A").await;
+    let b = w.tenant("B").await;
+    let (user, token) = w.person("operator").await;
+    w.join(a, user, "admin").await;
+    w.join(b, user, "admin").await;
+    let device = w.device(a, "meter").await;
+    for (tenant, expected) in [(b, StatusCode::BAD_REQUEST), (a, StatusCode::CREATED)] {
+        let group = create(&w, &token, tenant, "Group", json!({"name":"street"})).await;
+        let body = json!({"tenant_id":a,"group":{"type":"Group","id":group},"resource":{"type":"Device","id":device},"template":"device_viewer"});
+        let (status, answer) = w.grant(&token, body).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+}

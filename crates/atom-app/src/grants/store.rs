@@ -97,6 +97,33 @@ impl App {
             }
         }
         self.manages(db, caller, tenant, &g.resource).await?;
+        // Validate the recipient in the INSERT snapshot. A global identity
+        // must participate in this workspace before receiving a grant.
+        let recipient = if let Some(group) = &g.group {
+            let schema = self.schema();
+            let m = schema
+                .models
+                .get(&group.model)
+                .ok_or(GrantError::NoGrants)?;
+            if matches!(m.scope, proton_core::schema::Scope::Global) {
+                return Err(GrantError::Invalid(
+                    "a recipient group must belong to the tenant".into(),
+                ));
+            }
+            let guard =
+                proton_core::sql::guard_on(schema, &group.model, "r").replace(":tenant", "$1");
+            format!(
+                "SELECT 1 FROM {} r WHERE r.id = $10 AND ({guard})",
+                table(self, &group.model)?
+            )
+        } else {
+            "SELECT 1 FROM entities e WHERE e.id = $5 AND e.kind = $4
+             AND e.deleted_at IS NULL AND e.status = 'active'
+             AND (e.tenant_id = $1 OR (e.tenant_id IS NULL AND EXISTS
+                 (SELECT 1 FROM tenant_memberships m WHERE m.tenant_id = $1
+                  AND m.principal_id = e.id AND m.status = 'active')))"
+                .to_string()
+        };
         let with_groups = !values(self, GRANT, "group_type").is_empty();
         let row = GrantRow {
             tenant,
@@ -109,9 +136,15 @@ impl App {
         };
         let mut tx = db.begin().await?;
         let id = match &mut tx {
-            DbTransaction::Postgres(tx) => postgres::insert(tx, &grants, with_groups, &row).await?,
-            DbTransaction::Sqlite(tx) => sqlite::insert(tx, &grants, with_groups, &row).await?,
+            DbTransaction::Postgres(tx) => {
+                postgres::insert(tx, &grants, with_groups, &row, &recipient).await?
+            }
+            DbTransaction::Sqlite(tx) => {
+                sqlite::insert(tx, &grants, with_groups, &row, &recipient).await?
+            }
         };
+        let id = id
+            .ok_or_else(|| GrantError::Invalid("recipient is unavailable in this tenant".into()))?;
         Ok((id, tx))
     }
 

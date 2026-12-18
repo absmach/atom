@@ -131,11 +131,10 @@ async fn the_apps_rules_answer_checks_for_the_caller_and_on_behalf_of_others() {
         check(&schema, ada, ada, "Tenant", tenant, "update", t).await,
         Ok(true)
     );
-    // Without the tenant, the request reaches only records outside any.
-    assert_eq!(
-        check(&schema, ada, ada, "Tenant", tenant, "update", None).await,
-        Ok(false)
-    );
+    // A global caller must name the tenant for a tenant-only model.
+    assert!(check(&schema, ada, ada, "Tenant", tenant, "update", None)
+        .await
+        .is_err_and(|code| code.contains("BAD_REQUEST")));
 
     // On behalf of another: the tenant's admin may ask about its member;
     // the member may not ask about its admin, nor an outsider about anyone.

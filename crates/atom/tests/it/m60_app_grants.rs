@@ -44,6 +44,26 @@ async fn admins_grant_access_at_runtime() {
     let d3 = w.device(other, "lathe-1").await;
     let viewer = |who: Uuid, resource: Value| json!({ "tenant_id": acme, "template": "device_viewer", "principal": to(who), "resource": resource });
 
+    for path in ["/app/check", "/app/explain"] {
+        let (status, answer) = w
+            .send(
+                Method::POST,
+                path,
+                &bob_t,
+                Some(json!({"model":"Human","id":bob,"action":"read"})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["allowed"], true);
+    }
+    let mut foreign = viewer(bob, on("Device", d1));
+    foreign["principal"] = on("device", d3);
+    assert_eq!(w.grant(&ada_t, foreign).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        w.grant(&ada_t, viewer(linus, on("Device", d1))).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
     // Devices are for admins: a member sees none.
     assert_eq!(w.devices(&ada_t, acme).await, ["press-1", "press-2"]);
     let (status, body) = w

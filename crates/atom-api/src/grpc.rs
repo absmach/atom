@@ -70,6 +70,7 @@ impl AuthzService for AtomAuthz {
             false => Some(uuid(&req.tenant_id, "tenant_id")?),
         };
 
+        let tenant = checks::check_tenant(&auth, tenant, &req.model).map_err(Status::from)?;
         operation::callout(&self.state, &auth, callout_ops::AUTHZ_CHECK, || {
             serde_json::json!({
                 "subject_id": subject,

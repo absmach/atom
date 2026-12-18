@@ -149,4 +149,22 @@ async fn a_request_without_its_tenant_or_with_another_is_refused() {
     let body = json!({ "tenant_id": b, "model": "Business" });
     let (status, answer) = post(&w, &dee_t, "/app/list", body).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+
+    for (tenant, expected) in [
+        (None, StatusCode::OK),
+        (Some(a), StatusCode::OK),
+        (Some(b), StatusCode::FORBIDDEN),
+    ] {
+        let mut body = json!({"tenant_id":tenant,"model":"Marketplace","action":"read","id":a});
+        for path in ["/app/check", "/authz/check"] {
+            if path == "/authz/check" {
+                body["subject_id"] = json!(dee);
+            }
+            let (status, answer) = post(&w, &dee_t, path, body.clone()).await;
+            assert_eq!(status, expected, "{path} {answer}");
+            if status == StatusCode::OK {
+                assert_eq!(answer["allowed"], true, "{path} {answer}");
+            }
+        }
+    }
 }

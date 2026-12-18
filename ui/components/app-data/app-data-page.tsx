@@ -34,7 +34,7 @@ import {
   type AppModel,
   type AppModels,
   type AppRecord,
-  type AppRecords,
+  appDataClient,
   appRequest,
   type Cursor,
   cursorAfter,
@@ -130,9 +130,7 @@ function ModelRecords({
   const [inspected, setInspected] = React.useState<AppRecord | null>(null);
 
   const sort = defaultSort(model);
-  const body = {
-    model: model.name,
-    tenant_id: tenantId ?? undefined,
+  const records = appDataClient(tenantId).list(model.name, {
     joins: namedReferences(model, models),
     filters: Object.entries(filters).map(([field, value]) => ({
       field,
@@ -142,11 +140,9 @@ function ModelRecords({
     sort,
     limit: PAGE_SIZE,
     after: cursors.at(-1),
-    total: true,
-  };
+  });
   const { data, error, isPlaceholderData } = useQuery({
-    queryKey: ["app-records", body],
-    queryFn: ({ signal }) => appRequest<AppRecords>("list", { body, signal }),
+    ...records,
     placeholderData: keepPreviousData,
     // Others write records too: show their changes without a reload.
     refetchInterval: REFRESH_MS,

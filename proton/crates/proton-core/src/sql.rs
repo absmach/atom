@@ -921,8 +921,8 @@ struct GrantWay {
     way: Way,
     /// What a parent's id is tested with: `= ANY(ARRAY(...))` or `IN (...)`.
     test: String,
-    /// For a set, the ids of the records holding a granted member.
-    ids: Option<String>,
+    /// Granted IDs, or the IDs holding a granted set member.
+    ids: String,
     /// The condition on the record, as [`Lower::granted`] has it.
     sql: String,
 }
@@ -1234,7 +1234,7 @@ impl<'s> Lower<'s> {
                     continue;
                 }
                 Way::Set { path, .. } if path.is_empty() => {
-                    let cond = format!("{t}.id {}", self.any(&w.ids.clone()?));
+                    let cond = format!("{t}.id {}", self.any(&w.ids));
                     out.sources
                         .push(self.scoped(m, &format!("{} {t}", ident(&m.table)), &cond));
                     continue;
@@ -1242,12 +1242,26 @@ impl<'s> Lower<'s> {
                 Way::Id { path, .. } => {
                     let (last, refs) = path.split_last()?;
                     let (from, at, parent) = self.along(m, refs)?;
-                    let column = &parent.fields.get(last)?.column;
-                    (from, format!("{at}.{} {}", ident(column), w.test))
+                    let column = ident(&parent.fields.get(last)?.column);
+                    if matches!(self.d, Dialect::Sqlite) && refs.is_empty() {
+                        // With many NULL parent IDs SQLite may scan the entire
+                        // table for an empty IN set. Drive this join from the
+                        // distinct granted parents, even after ANALYZE.
+                        let granted = format!(
+                            "(WITH parents(id) AS ({}) SELECT DISTINCT id FROM parents) granted",
+                            w.ids
+                        );
+                        (
+                            format!("{granted} CROSS JOIN {from}"),
+                            format!("{at}.{column} = granted.id"),
+                        )
+                    } else {
+                        (from, format!("{at}.{column} {}", w.test))
+                    }
                 }
                 Way::Set { path, .. } => {
                     let (from, at, _) = self.along(m, path)?;
-                    (from, format!("{at}.id {}", self.any(&w.ids.clone()?)))
+                    (from, format!("{at}.id {}", self.any(&w.ids)))
                 }
             };
             out.sources.push(self.scoped(m, &from, &cond));
@@ -1526,16 +1540,14 @@ impl<'s> Lower<'s> {
                     );
                 }
             }
-            match me.d {
-                Dialect::Postgres => format!("= ANY(ARRAY({sub}))"),
-                Dialect::Sqlite => format!("IN ({sub})"),
-            }
+            sub
         };
         let mut ways = Vec::new();
         for (model, way) in on {
-            let test = ids(self, &model);
+            let granted = ids(self, &model);
+            let test = self.any(&granted);
             let (sql, ids) = match &way {
-                Way::Id { expr, .. } => (format!("{expr} {test}"), None),
+                Way::Id { expr, .. } => (format!("{expr} {test}"), granted),
                 Way::Set {
                     join,
                     own,
@@ -1550,7 +1562,7 @@ impl<'s> Lower<'s> {
                         Dialect::Postgres => format!("{owner} = ANY(ARRAY({inner}))"),
                         Dialect::Sqlite => format!("{owner} IN ({inner})"),
                     };
-                    (sql, Some(inner))
+                    (sql, inner)
                 }
             };
             ways.push(GrantWay {
