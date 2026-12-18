@@ -20,9 +20,14 @@ can see or change them, and how the database enforces that result at scale.
   persistence and API execution. Proton compiles the schema and Cedar rules
   into database migrations and authorized query plans. Keep one source of
   authorization semantics across the control plane and application data.
+- Architecture, performance and quality matter more than backward
+  compatibility. Breaking an API, a contract or the app format is fine when
+  the result is better. Do not add shims, aliases or duplicate paths to keep
+  old behavior alive. Say what breaks, and update the callers, example apps,
+  contract files and docs in the same change.
 - Target v2 behavior. Do not revive the v1 generic resource store, permission
-  blocks or policy engine to preserve legacy behavior. Preserve current app
-  contracts and applied migrations.
+  blocks or policy engine. Change tables with a new migration: Atom refuses
+  to start when an applied one was edited.
 - Start with [Apps with Proton](docs/content/docs/architecture/proton.mdx).
   Check the implementation and tests when an older document disagrees.
 
