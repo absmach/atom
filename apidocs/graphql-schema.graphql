@@ -690,6 +690,14 @@ type MutationRoot {
 	"""
 	revokePlatformRole(principalId: ID!, role: String!): Boolean!
 	rotateSigningKeys: Boolean!
+	appCreateGrant(input: JSON!): JSON!
+	appDeleteGrant(input: JSON!): Boolean!
+	appCreateRole(input: JSON!): JSON!
+	appDeleteRole(input: JSON!): Boolean!
+	appCreate(input: JSON!): JSON!
+	appUpdate(input: JSON!): JSON!
+	appDelete(input: JSON!): Boolean!
+	appMembers(input: JSON!): Boolean!
 }
 
 type Ownership {
@@ -753,6 +761,12 @@ type QueryRoot {
 	platformRoles(principalId: ID): [PlatformRole!]!
 	systemStatus: SystemStatus!
 	signingKeys: [SigningKey!]!
+	appModels: JSON!
+	appList(input: JSON!): JSON!
+	appListGrants(input: JSON!): JSON!
+	appHolders(input: JSON!): JSON!
+	appCheck(input: JSON!): JSON!
+	appExplain(input: JSON!): JSON!
 }
 
 type RateLimitPolicyStatus {

@@ -319,9 +319,7 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Access {
     Read,
-    /// Changes access. Always `destructiveHint: true`, which the spec defines
-    /// as "not only additive". No tool changes access today.
-    #[allow(dead_code)]
+    /// Changes records, relationships or access. Advertise conservatively.
     Write,
 }
 
@@ -356,6 +354,258 @@ impl Tool {
 }
 
 const TOOLS: &[Tool] = &[
+    // Application data and access. JSON arguments match the REST payload.
+    Tool {
+        name: "app_models",
+        title: "App models",
+        description: "Discover the running app’s models and fields.",
+        input_schema: || object_schema(json!({}), &[]),
+        access: Access::Read,
+        query: "query McpAppModels { appModels }",
+        field: "appModels",
+        wrap_input: false,
+    },
+    Tool {
+        name: "app_list",
+        title: "App list",
+        description: "List authorized records. To fetch one record use an id filter with op eq.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "filters": {"type":"array","items":object_schema(json!({"field":{"type":"string"},"op":{"enum":["eq","ne","lt","le","gt","ge","in","is_null","not_null"]},"value":{},"values":{"type":"array"}}), &["field","op"])},
+                "sort": object_schema(json!({"field":{"type":"string"},"desc":{"type":"boolean"}}), &["field"]),
+                "joins": {"type":"array","items":{"type":"string"}},
+                "limit": {"type":"integer","minimum":1},
+                "after": object_schema(json!({"id":uuid("Last record id."),"sort":{}}), &["id"]),
+                "total": {"type":"boolean"}
+                }),
+                &["model"],
+            )
+        },
+        access: Access::Read,
+        query: "query McpAppList($input: JSON!) { appList(input: $input) }",
+        field: "appList",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_create_grant",
+        title: "App create grant",
+        description:
+            "Share a record using exactly one template or role_id and one principal or group.",
+        input_schema: || grant_schema(),
+        access: Access::Write,
+        query: "mutation McpAppCreateGrant($input: JSON!) { appCreateGrant(input: $input) }",
+        field: "appCreateGrant",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_list_grants",
+        title: "App list grants",
+        description: "List grants on a record. Requires manage_access.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "resource_type": {"type":"string"},
+                "resource_id": uuid("Record id.")
+                }),
+                &["resource_type", "resource_id"],
+            )
+        },
+        access: Access::Read,
+        query: "query McpAppListGrants($input: JSON!) { appListGrants(input: $input) }",
+        field: "appListGrants",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_holders",
+        title: "App holders",
+        description: "List callers who may perform an action. Requires manage_access.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "id": uuid("Record id."),
+                "action": {"type":"string"},
+                "after": uuid("Last caller id."),
+                "limit": {"type":"integer","minimum":1}
+                }),
+                &["model", "id", "action"],
+            )
+        },
+        access: Access::Read,
+        query: "query McpAppHolders($input: JSON!) { appHolders(input: $input) }",
+        field: "appHolders",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_delete_grant",
+        title: "App delete grant",
+        description: "Revoke a grant by its id.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "id": uuid("Record id.")
+                }),
+                &["id"],
+            )
+        },
+        access: Access::Write,
+        query: "mutation McpAppDeleteGrant($input: JSON!) { appDeleteGrant(input: $input) }",
+        field: "appDeleteGrant",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_create_role",
+        title: "App create role",
+        description: "Bundle grant templates into a custom role.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "name": {"type":"string"},
+                "templates": {"type":"array","items":{"type":"string"},"minItems":1}
+                }),
+                &["name", "templates"],
+            )
+        },
+        access: Access::Write,
+        query: "mutation McpAppCreateRole($input: JSON!) { appCreateRole(input: $input) }",
+        field: "appCreateRole",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_delete_role",
+        title: "App delete role",
+        description: "Delete a custom role and its grants.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "id": uuid("Record id.")
+                }),
+                &["id"],
+            )
+        },
+        access: Access::Write,
+        query: "mutation McpAppDeleteRole($input: JSON!) { appDeleteRole(input: $input) }",
+        field: "appDeleteRole",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_check",
+        title: "App check",
+        description: "Check your own access to a record.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "id": uuid("Record id."),
+                "action": {"type":"string"},
+                "context": {"type":"object","additionalProperties":{"type":"string"}}
+                }),
+                &["model", "id", "action"],
+            )
+        },
+        access: Access::Read,
+        query: "query McpAppCheck($input: JSON!) { appCheck(input: $input) }",
+        field: "appCheck",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_create",
+        title: "App create",
+        description: "Create a record and return its id.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "values": {"type":"object","description":"Fields and their new values."}
+                }),
+                &["model", "values"],
+            )
+        },
+        access: Access::Write,
+        query: "mutation McpAppCreate($input: JSON!) { appCreate(input: $input) }",
+        field: "appCreate",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_update",
+        title: "App update",
+        description: "Change fields of a record and return its id.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "id": uuid("Record id."),
+                "values": {"type":"object","description":"Fields and their new values."}
+                }),
+                &["model", "id", "values"],
+            )
+        },
+        access: Access::Write,
+        query: "mutation McpAppUpdate($input: JSON!) { appUpdate(input: $input) }",
+        field: "appUpdate",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_delete",
+        title: "App delete",
+        description: "Delete a record by id.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "id": uuid("Record id.")
+                }),
+                &["model", "id"],
+            )
+        },
+        access: Access::Write,
+        query: "mutation McpAppDelete($input: JSON!) { appDelete(input: $input) }",
+        field: "appDelete",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_members",
+        title: "App members",
+        description: "Add a member to a set field or remove it with remove=true.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "id": uuid("Record id."),
+                "field": {"type":"string"},
+                "member": uuid("Member id."),
+                "remove": {"type":"boolean"}
+                }),
+                &["model", "id", "field", "member"],
+            )
+        },
+        access: Access::Write,
+        query: "mutation McpAppMembers($input: JSON!) { appMembers(input: $input) }",
+        field: "appMembers",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_explain",
+        title: "App explain",
+        description: "Explain your own access to a record.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "id": uuid("Record id."),
+                "action": {"type":"string"},
+                "context": {"type":"object","additionalProperties":{"type":"string"}}
+                }),
+                &["model", "id", "action"],
+            )
+        },
+        access: Access::Read,
+        query: "query McpAppExplain($input: JSON!) { appExplain(input: $input) }",
+        field: "appExplain",
+        wrap_input: true,
+    },
     // --- Authorization -----------------------------------------------------
     Tool {
         name: "authz_check",
@@ -495,6 +745,37 @@ const TOOLS: &[Tool] = &[
         wrap_input: false,
     },
 ];
+
+fn app_schema(mut fields: Value, required: &[&str]) -> Value {
+    fields["tenant_id"] = uuid("Tenant for this operation. Defaults to the caller's home tenant.");
+    object_schema(fields, required)
+}
+
+fn app_ref() -> Value {
+    object_schema(
+        json!({"type":{"type":"string"},"id":uuid("Record or principal id.")}),
+        &["type", "id"],
+    )
+}
+
+fn grant_schema() -> Value {
+    let mut schema = app_schema(
+        json!({
+        "resource": app_ref(),
+        "principal": app_ref(),
+        "group": app_ref(),
+        "role_id": uuid("Custom role id."),
+        "template": {"type":"string"},
+        "expires_at": {"type":"integer","description":"Unix seconds."}
+        }),
+        &["resource"],
+    );
+    schema["allOf"] = json!([
+        {"oneOf":[{"required":["template"]},{"required":["role_id"]}]},
+        {"oneOf":[{"required":["principal"]},{"required":["group"]}]}
+    ]);
+    schema
+}
 
 fn object_schema(properties: Value, required: &[&str]) -> Value {
     json!({
@@ -1152,6 +1433,17 @@ mod tests {
     /// A minimal value of a JSON Schema's declared shape; for an object, only
     /// its required properties.
     fn sample(schema: &Value) -> Value {
+        if let Some(groups) = schema["allOf"].as_array() {
+            let mut base = schema.clone();
+            base.as_object_mut().unwrap().remove("allOf");
+            for group in groups {
+                base["required"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(group["oneOf"][0]["required"][0].clone());
+            }
+            return sample(&base);
+        }
         if let Some(first) = schema["enum"].get(0) {
             return first.clone();
         }

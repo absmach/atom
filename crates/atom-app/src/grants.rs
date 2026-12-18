@@ -9,7 +9,7 @@
 //! rule the app's tests and proofs are about.
 
 use proton_core::schema::FieldType;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{App, ListError};
@@ -21,7 +21,7 @@ mod store;
 pub const MANAGE_ACCESS: &str = "manage_access";
 
 /// A record, by model and id: `{ "type": "Rack", "id": "…" }`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RecordRef {
     #[serde(rename = "type")]
     pub model: String,
@@ -30,7 +30,7 @@ pub struct RecordRef {
 
 /// A grant to make: one template or one custom role, to one caller or one
 /// group of callers, on one record (or a parent of records).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct NewGrant {
     pub template: Option<String>,
     pub role_id: Option<Uuid>,

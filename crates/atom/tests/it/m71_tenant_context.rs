@@ -330,3 +330,57 @@ async fn app_snapshots_need_only_one_connection() {
     .await
     .expect("an operation must not borrow a second pool connection");
 }
+
+#[tokio::test]
+#[ignore]
+async fn app_records_share_scope_and_results_across_all_three_apis() {
+    let db = pool().await;
+    let w = World::start(db).await;
+    let tenant = w.tenant("operations").await;
+    let (owner, token) = w.person("owner").await;
+    w.join(tenant, owner, "provider").await;
+    let (outsider, other_token) = w.person("outsider").await;
+    w.join(w.tenant("other").await, outsider, "provider").await;
+
+    let create = json!({
+        "query": "mutation($input: JSON!) { appCreate(input: $input) }",
+        "variables": {"input": {
+            "tenant_id": tenant, "model": "Business", "values": business("shared", owner)
+        }}
+    });
+    let (_, created) = post(&w, &token, "/graphql", create).await;
+    assert!(created["errors"].is_null(), "{created}");
+    let id = created["data"]["appCreate"]["id"].as_str().unwrap();
+    let rpc = |tool: &str, input: Value| {
+        json!({
+            "jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":{"name":tool,"arguments":input}
+        })
+    };
+    let change = json!({"tenant_id":tenant,"model":"Business","id":id,"values":{"name":"Updated"}});
+    let (_, updated) = post(&w, &token, "/mcp", rpc("app_update", change)).await;
+    assert_eq!(
+        updated["result"]["structuredContent"]["id"], id,
+        "{updated}"
+    );
+
+    let list = json!({"tenant_id":tenant,"model":"Business","total":true,"limit":1});
+    let gql = json!({"query":"query($input: JSON!) { appList(input: $input) }","variables":{"input":list}});
+    for (caller, allowed) in [(&token, true), (&other_token, false)] {
+        let (status, rest) = post(&w, caller, "/app/list", list.clone()).await;
+        let (_, graphql) = post(&w, caller, "/graphql", gql.clone()).await;
+        let (_, mcp) = post(&w, caller, "/mcp", rpc("app_list", list.clone())).await;
+        if allowed {
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(rest["items"][0]["name"], "Updated");
+            assert_eq!(rest["total"], 1);
+            assert_eq!(graphql["data"]["appList"], rest);
+            assert_eq!(mcp["result"]["structuredContent"], rest);
+        } else {
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(graphql["errors"][0]["extensions"]["code"], "FORBIDDEN");
+            assert_eq!(mcp["result"]["isError"], true);
+            assert!(mcp["result"]["structuredContent"].is_null());
+        }
+    }
+}

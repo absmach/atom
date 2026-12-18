@@ -28,7 +28,7 @@ by path. A change to the compiler and the runtime that uses it is one commit.
 | Core | `proton/crates/proton-core`: the compiler, pure, no I/O | depends on it by path |
 | Tools | `proton` CLI, `proton-z3` prover, Proton Studio (`proton/apps/gpui`) | none of them: Atom never links Z3 or Studio |
 | App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
-| HTTP | none | `/app/{list,check,explain,create,update,delete,members,grants,holders,roles}` in `crates/atom-api/src/app.rs` |
+| Application operations | none | REST, GraphQL and MCP share `crates/atom-api/src/app.rs` |
 
 Build and test Proton from `proton/` (`cargo test`, `make run` for Studio);
 Atom's own commands are unchanged.
@@ -450,6 +450,54 @@ planner prices the tenant-wide half as a scan of the whole tenant whether it
 runs or not, so with JIT on, a large table makes every list pay for compiling
 it: about 40 ms a page at three million records. `ATOM_DB_JIT=true` leaves JIT
 to the server's settings.
+
+## Calling the app
+
+REST operation IDs are also GraphQL fields. MCP runs fixed GraphQL documents
+with the caller's bearer credentials. Each operation goes through the shared
+service once for callouts, tenant resolution, token scopes and execution.
+The service commits successful mutations with their events.
+
+| REST | GraphQL | MCP |
+| --- | --- | --- |
+| GET /app/models | appModels | app_models |
+| POST /app/list | appList | app_list |
+| POST /app/check | appCheck | app_check |
+| POST /app/explain | appExplain | app_explain |
+| POST /app/create | appCreate | app_create |
+| POST /app/update | appUpdate | app_update |
+| POST /app/delete | appDelete | app_delete |
+| POST /app/members | appMembers | app_members |
+| GET /app/grants | appListGrants | app_list_grants |
+| GET /app/holders | appHolders | app_holders |
+| POST /app/grants | appCreateGrant | app_create_grant |
+| DELETE /app/grants/`{id}` | appDeleteGrant | app_delete_grant |
+| POST /app/roles | appCreateRole | app_create_role |
+| DELETE /app/roles/`{id}` | appDeleteRole | app_delete_role |
+
+Use `query { appModels }` to discover the schema. All other fields take
+`input: JSON!` with REST field names, including `tenant_id`. Put path and
+query arguments in that object. A REST 204 corresponds to GraphQL `true`.
+Other successful operations return the same JSON as REST. App checks always
+evaluate the authenticated caller. Use the separate authorization API for
+delegated checks.
+
+```graphql
+query Records($input: JSON!) {
+  appList(input: $input)
+}
+```
+
+For example, on a project model the variables could be
+
+```json
+{"input":{"model":"Project","tenant_id":"f2e2c2c2-1a12-4cc5-9f03-563d4d09895d","limit":20,"total":true}}
+```
+
+Configure callouts by GraphQL field name. The arguments contain the parsed
+request under `input`, including defaults and any null fields. App-defined
+field names remain unchanged. `appModels` has no arguments. Limit the
+fields shared with external services because writes can include private data.
 
 ## Checking an app
 

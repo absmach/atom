@@ -1,0 +1,157 @@
+//! HTTP extraction and response codes for the shared app operations.
+use crate::{app, auth::AuthContext, error::AppError, state::AppState};
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    Json,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+pub struct TenantQuery {
+    tenant_id: Option<Uuid>,
+}
+
+pub async fn models(
+    State(state): State<AppState>,
+    auth: AuthContext,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(app::models(&state, &auth).await?))
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::ListRequest>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(app::list(&state, &auth, req).await?))
+}
+
+pub async fn create_grant(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::GrantRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(app::create_grant(&state, &auth, req).await?),
+    ))
+}
+
+pub async fn list_grants(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Query(q): Query<app::GrantsQuery>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(app::list_grants(&state, &auth, q).await?))
+}
+
+pub async fn holders(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Query(q): Query<app::HoldersQuery>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(app::holders(&state, &auth, q).await?))
+}
+
+pub async fn delete_grant(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TenantQuery>,
+) -> Result<StatusCode, AppError> {
+    app::delete_grant(
+        &state,
+        &auth,
+        app::DeleteAccessRequest {
+            id,
+            tenant_id: q.tenant_id,
+        },
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn create_role(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::RoleRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(app::create_role(&state, &auth, req).await?),
+    ))
+}
+
+pub async fn delete_role(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TenantQuery>,
+) -> Result<StatusCode, AppError> {
+    app::delete_role(
+        &state,
+        &auth,
+        app::DeleteAccessRequest {
+            id,
+            tenant_id: q.tenant_id,
+        },
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn check(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::CheckRequest>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(app::check(&state, &auth, req).await?))
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::WriteRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(app::create(&state, &auth, req).await?),
+    ))
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::WriteRequest>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(app::update(&state, &auth, req).await?))
+}
+
+pub async fn delete(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::WriteRequest>,
+) -> Result<StatusCode, AppError> {
+    app::delete(&state, &auth, req).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn members(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::MemberRequest>,
+) -> Result<StatusCode, AppError> {
+    app::members(&state, &auth, req).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn explain(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::CheckRequest>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(app::explain(&state, &auth, req).await?))
+}

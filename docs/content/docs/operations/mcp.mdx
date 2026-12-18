@@ -192,16 +192,41 @@ the token's scopes or the app's rules for the owner do not cover that tool.
 | `list_tenants` | Search tenants | read |
 | `list_audit_logs` | Search the audit trail by actor, target, event, outcome, time | read |
 | `expiring_credentials` | Credentials expiring soon or already expired (metadata only) | read |
+| `app_models` | Discover the running app's schema | read |
+| `app_list` | List records with filters, joins, sorting, a cursor and optional total | read |
+| `app_check` / `app_explain` | Check or explain the authenticated caller's own access | read |
+| `app_list_grants` / `app_holders` | Inspect access to a record | read |
+| `app_create` / `app_update` / `app_delete` | Change records | write |
+| `app_members` | Add or remove a member of a record's set field | write |
+| `app_create_grant` / `app_delete_grant` | Share a record or revoke a grant | write |
+| `app_create_role` / `app_delete_role` | Manage custom roles and their grants | write |
 
-Every tool is read-only and marked `readOnlyHint`, so clients can run them
-without asking. List tools page with `limit` / `offset` and return a `total`
-count.
+App tools accept the same field names as the REST request, including
+`tenant_id`. Supply path and query parameters as arguments. Start with
+`app_models` to find the available models. For a single record use an
+`id` equality filter on `app_list`. Request `total: true` only when needed.
 
-No tool returns a secret: there is no tool to mint a token, reveal a
-credential, or rotate keys, because tool output lands in the model's context
-and the client's logs. Credential revocation is not offered either: the
-revoke mutations refuse scoped access tokens by design, so it stays an
-administrator action in the admin UI or GraphQL API.
+```json
+{
+  "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+  "params": {
+    "name": "app_list",
+    "arguments": {
+      "tenant_id": "f2e2c2c2-1a12-4cc5-9f03-563d4d09895d",
+      "model": "Project", "limit": 20, "total": true
+    }
+  }
+}
+```
+
+Writes advertise `readOnlyHint: false` and `destructiveHint: true`. Review
+client approval settings before connecting a write-capable token. Discovery
+lists the tools regardless of permission. The caller's identity, token scopes
+and app rules determine what actually runs. Sharing requires `manage_access`.
+
+There are no tools for minting tokens, revealing credentials or rotating
+keys. App data returned to an agent can enter its context and logs, so
+restrict sensitive fields in the app policies.
 
 ## Prompts
 

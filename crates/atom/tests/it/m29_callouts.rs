@@ -1271,6 +1271,110 @@ async fn shared_operations_ask_their_callout_once() {
             serde_json::json!({}),
         ),
     ];
+    // App payloads are JSON. Each tool sends the same fields as REST and
+    // GraphQL, including model-specific keys and the caller's chosen tenant.
+    use serde_json::json;
+    let record = json!({"type":"Project","id":id});
+    let app_cases = [
+        (
+            "appModels",
+            "app_models",
+            Method::GET,
+            "/app/models".into(),
+            json!({}),
+        ),
+        (
+            "appList",
+            "app_list",
+            Method::POST,
+            "/app/list".into(),
+            json!({"tenant_id":id,"model":"Project","total":true,"filters":[],"joins":[],"sort":null,"after":null,"limit":10}),
+        ),
+        (
+            "appCheck",
+            "app_check",
+            Method::POST,
+            "/app/check".into(),
+            json!({"tenant_id":id,"model":"Project","id":id,"action":"read","context":{}}),
+        ),
+        (
+            "appExplain",
+            "app_explain",
+            Method::POST,
+            "/app/explain".into(),
+            json!({"tenant_id":id,"model":"Project","id":id,"action":"read","context":{}}),
+        ),
+        (
+            "appCreate",
+            "app_create",
+            Method::POST,
+            "/app/create".into(),
+            json!({"tenant_id":id,"model":"Project","id":null,"values":{"my_field":"a"}}),
+        ),
+        (
+            "appUpdate",
+            "app_update",
+            Method::POST,
+            "/app/update".into(),
+            json!({"tenant_id":id,"model":"Project","id":id,"values":{"my_field":null}}),
+        ),
+        (
+            "appDelete",
+            "app_delete",
+            Method::POST,
+            "/app/delete".into(),
+            json!({"tenant_id":id,"model":"Project","id":id,"values":{}}),
+        ),
+        (
+            "appMembers",
+            "app_members",
+            Method::POST,
+            "/app/members".into(),
+            json!({"tenant_id":id,"model":"Project","id":id,"field":"staff","member":id,"remove":false}),
+        ),
+        (
+            "appCreateGrant",
+            "app_create_grant",
+            Method::POST,
+            "/app/grants".into(),
+            json!({"tenant_id":id,"template":"edit","role_id":null,"group":null,"expires_at":null,"principal":{"type":"human","id":id},"resource":record}),
+        ),
+        (
+            "appListGrants",
+            "app_list_grants",
+            Method::GET,
+            format!("/app/grants?tenant_id={id}&resource_type=Project&resource_id={id}"),
+            json!({"tenant_id":id,"resource_type":"Project","resource_id":id}),
+        ),
+        (
+            "appDeleteGrant",
+            "app_delete_grant",
+            Method::DELETE,
+            format!("/app/grants/{id}?tenant_id={id}"),
+            json!({"tenant_id":id,"id":id}),
+        ),
+        (
+            "appHolders",
+            "app_holders",
+            Method::GET,
+            format!("/app/holders?tenant_id={id}&model=Project&id={id}&action=read&limit=5"),
+            json!({"tenant_id":id,"model":"Project","id":id,"action":"read","limit":5,"after":null}),
+        ),
+        (
+            "appCreateRole",
+            "app_create_role",
+            Method::POST,
+            "/app/roles".into(),
+            json!({"tenant_id":id,"name":"staff","templates":["edit"]}),
+        ),
+        (
+            "appDeleteRole",
+            "app_delete_role",
+            Method::DELETE,
+            format!("/app/roles/{id}?tenant_id={id}"),
+            json!({"tenant_id":id,"id":id}),
+        ),
+    ];
     let operations: Vec<_> = (operations.into_iter().chain(by_id))
         .chain(on_members)
         .chain(on_invitations)
@@ -1284,7 +1388,9 @@ async fn shared_operations_ask_their_callout_once() {
         .collect();
     let asked = operations
         .iter()
-        .map(|(name, ..)| op(name, &["policy"], &["args"]));
+        .map(|(name, ..)| name)
+        .chain(app_cases.iter().map(|(name, ..)| name))
+        .map(|name| op(name, &["policy"], &["args"]));
     let cfg = CalloutsConfig::build(build_service(
         vec![http_endpoint("policy", &url, OnError::Deny, 2000)],
         asked.collect(),
@@ -1293,7 +1399,11 @@ async fn shared_operations_ask_their_callout_once() {
     let (w, ada, token) = world(cfg).await;
     crate::common::make_platform_admin(w.state.pool(), ada).await;
 
-    let tested: BTreeSet<_> = operations.iter().map(|(name, ..)| *name).collect();
+    let tested: BTreeSet<_> = operations
+        .iter()
+        .map(|(name, ..)| *name)
+        .chain(app_cases.iter().map(|(name, ..)| *name))
+        .collect();
     assert_eq!(tested, BTreeSet::from(atom::operation::SHARED));
     for (name, query, args) in operations {
         let body = Some(serde_json::json!({ "query": query }));
@@ -1319,6 +1429,46 @@ async fn shared_operations_ask_their_callout_once() {
         assert_eq!(sent.len(), 1, "{name}: {sent:?}");
         assert_eq!(sent[0]["operation"], name);
         assert_eq!(sent[0]["args"], args, "{name}");
+    }
+    for (name, tool, method, path, expected) in app_cases {
+        let mut input = expected.clone();
+        input.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        if name == "appDelete" {
+            input.as_object_mut().unwrap().remove("values");
+        }
+        let args = if name == "appModels" {
+            json!({})
+        } else {
+            json!({"input":expected})
+        };
+        let document = match name {
+            "appModels" => "{ appModels }".into(),
+            "appList" | "appCheck" | "appExplain" | "appListGrants" | "appHolders" => {
+                format!("query($input: JSON!) {{ {name}(input: $input) }}")
+            }
+            _ => format!("mutation($input: JSON!) {{ {name}(input: $input) }}"),
+        };
+        let once = || {
+            let sent = std::mem::take(&mut *mock.recorded.lock().unwrap());
+            assert_eq!(sent.len(), 1, "{name}: {sent:?}");
+            assert_eq!(sent[0]["operation"], name);
+            assert_eq!(sent[0]["args"], args, "{name}");
+        };
+        let body = (method == Method::POST).then(|| input.clone());
+        let (status, _) = w.send(method, &path, &token, body).await;
+        assert_eq!(status, 403, "{name}");
+        once();
+        let gql = json!({"query":document,"variables":{"input":input}});
+        let (_, reply) = w.send(Method::POST, "/graphql", &token, Some(gql)).await;
+        assert_eq!(
+            reply["errors"][0]["extensions"]["code"], "FORBIDDEN",
+            "{name}: {reply}"
+        );
+        once();
+        let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":input}});
+        let (_, reply) = w.send(Method::POST, "/mcp", &token, Some(rpc)).await;
+        assert_eq!(reply["result"]["isError"], true, "{name}: {reply}");
+        once();
     }
     // Probes ask nothing: a refused `health` leaves liveness alone.
     let (status, _) = w.send(Method::GET, "/health/live", "", None).await;

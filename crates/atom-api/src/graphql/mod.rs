@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod api_endpoints;
+mod app;
 pub mod auth;
 pub mod authz;
 pub mod certificates;

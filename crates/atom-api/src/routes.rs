@@ -105,22 +105,22 @@ pub fn create_router(state: AppState) -> Router {
                 .layer(DefaultBodyLimit::max(custom_body_limit)),
         )
         // Apps on Atom: the models of Atom's Proton project
-        .route("/app/models", get(crate::app::models))
-        .route("/app/list", post(crate::app::list))
-        .route("/app/check", post(crate::app::check))
-        .route("/app/explain", post(crate::app::explain))
-        .route("/app/create", post(crate::app::create))
-        .route("/app/update", post(crate::app::update))
-        .route("/app/delete", post(crate::app::delete))
-        .route("/app/members", post(crate::app::members))
+        .route("/app/models", get(crate::rest::app::models))
+        .route("/app/list", post(crate::rest::app::list))
+        .route("/app/check", post(crate::rest::app::check))
+        .route("/app/explain", post(crate::rest::app::explain))
+        .route("/app/create", post(crate::rest::app::create))
+        .route("/app/update", post(crate::rest::app::update))
+        .route("/app/delete", post(crate::rest::app::delete))
+        .route("/app/members", post(crate::rest::app::members))
         .route(
             "/app/grants",
-            get(crate::app::list_grants).post(crate::app::create_grant),
+            get(crate::rest::app::list_grants).post(crate::rest::app::create_grant),
         )
-        .route("/app/grants/:id", delete(crate::app::delete_grant))
-        .route("/app/holders", get(crate::app::holders))
-        .route("/app/roles", post(crate::app::create_role))
-        .route("/app/roles/:id", delete(crate::app::delete_role))
+        .route("/app/grants/:id", delete(crate::rest::app::delete_grant))
+        .route("/app/holders", get(crate::rest::app::holders))
+        .route("/app/roles", post(crate::rest::app::create_role))
+        .route("/app/roles/:id", delete(crate::rest::app::delete_role))
         // Auth
         .route("/auth/public-config", get(identity::public_auth_config))
         .route(
