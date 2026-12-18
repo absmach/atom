@@ -69,9 +69,14 @@ At any point in time:
 Rotation requires `rotate_keys` on the platform, which Atom's default rules give callers holding `atom-admin`.
 
 ```bash
-curl -X POST http://localhost:8080/auth/keys/rotate \
+curl -X POST http://localhost:8080/signing-keys/rotate \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
+
+GraphQL's `rotateSigningKeys` does the same, through the same code: both ask
+the `rotateSigningKeys` callout, and both write a `signing_key.rotate` audit
+record, a refused or failed rotation included. `GET /signing-keys` (GraphQL
+`signingKeys`) lists the keys, without their key material.
 
 The rotation is:
 1. **Transactional** — retire standby, demote primary to standby, insert new primary in a single DB transaction.
@@ -85,7 +90,7 @@ Before rotation:
   primary  = K2 (signing new tokens)
   standby  = K1 (validating old tokens)
 
-POST /auth/keys/rotate
+POST /signing-keys/rotate
 
 After rotation:
   primary  = K3 (new key, signing new tokens)

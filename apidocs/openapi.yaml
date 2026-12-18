@@ -97,8 +97,11 @@ paths:
   /health/live:
     get:
       tags: [Health]
-      operationId: live
+      operationId: health
       summary: Process liveness
+      description: >-
+        GraphQL's health. Asks the callout for health when one is configured,
+        and is refused (403) when it denies.
       responses:
         "200":
           description: Process is alive
@@ -106,6 +109,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LiveStatus"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
@@ -4342,7 +4347,7 @@ paths:
   /auth/sessions/{id}:
     get:
       tags: [Authentication]
-      operationId: getSession
+      operationId: session
       summary: Read a session visible to the caller
       security:
         - bearerAuth: []
@@ -4369,17 +4374,66 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /auth/keys/rotate:
+  /auth/refresh:
     post:
       tags: [Authentication]
-      operationId: rotateSigningKeys
-      summary: Rotate ES256 signing keys
+      operationId: refreshToken
+      summary: Exchange a refresh token for a new access token and refresh token
+      description: >-
+        The refresh token is the credential: send no Authorization header. It
+        rotates: the one sent stops working, and sending it again ends its
+        session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: The new pair
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenPair"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/JsonUnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/session/refresh:
+    post:
+      tags: [Authentication]
+      operationId: refreshSession
+      summary: Extend the caller's session (deprecated)
+      deprecated: true
+      description: Use /auth/refresh. Needs a session token that has not expired; also resets the cookie.
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
-        "204":
-          description: Keys rotated
+        "200":
+          description: A new access token for the same session
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -6519,8 +6573,28 @@ components:
         email_verification_required: { type: boolean }
         dev_allow_unverified_email_login: { type: boolean }
 
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string, format: password }
+
+    TokenPair:
+      type: object
+      additionalProperties: false
+      required: [access_token, refresh_token, access_token_expires_at, refresh_token_expires_at, entity_id, session_id]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string, format: password }
+        access_token_expires_at: { type: string, format: date-time }
+        refresh_token_expires_at: { type: string, format: date-time }
+        entity_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+
     LoginRequest:
       type: object
+      additionalProperties: false
       required: [identifier, secret]
       properties:
         identifier: { type: string }

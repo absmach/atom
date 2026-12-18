@@ -466,16 +466,18 @@ async fn mixed_http_and_grpc_chain_stops_at_first_deny() {
     let _ = http_shutdown.send(());
 }
 
-/// Atom on the tests' database, asking the callouts of `cfg`.
-async fn world(cfg: CalloutsConfig) -> World {
+/// Atom on the tests' database with Ada signed in, then asking the callouts
+/// of `cfg`: signing in asks callouts too.
+async fn world(cfg: CalloutsConfig) -> (World, uuid::Uuid, String) {
     let mut w = World::start(crate::common::pool().await).await;
+    let (ada, token) = w.person("ada").await;
     w.state.callouts = CalloutService::build(cfg).await.unwrap();
-    w
+    (w, ada, token)
 }
 
-/// A callout runs for its operation however a request selects it, and is sent
-/// the arguments the operation would run with. Operations the APIs do not
-/// share yet are asked by the GraphQL extension.
+/// A callout runs once for its operation however a GraphQL request selects
+/// it, through fragments or variables, and is sent the arguments the
+/// operation runs with: nulls left out, as REST would send them.
 #[tokio::test]
 #[ignore]
 async fn graphql_callouts_run_however_the_operation_is_selected() {
@@ -492,11 +494,10 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
         ],
     ))
     .unwrap();
-    let w = world(cfg).await;
-    let (ada, token) = w.person("ada").await;
+    let (w, ada, token) = world(cfg).await;
 
     let asked = serde_json::json!({ "id": ada });
-    let unset = serde_json::json!({ "input": { "identifier": "ada", "tenantAlias": null } });
+    let unset = serde_json::json!({ "input": { "identifier": "ada" } });
     let login = |alias: &str| {
         format!(
             r#"login(input: {{ identifier: "ada", secret: "s", tenantAlias: {alias} }}) {{ accessToken }}"#
@@ -770,6 +771,22 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
         "systemStatus" => (Method::GET, "/system/status".into(), None),
         "signingKeys" => (Method::GET, "/signing-keys".into(), None),
         "rotateSigningKeys" => (Method::POST, "/signing-keys/rotate".into(), None),
+        "health" => (Method::GET, "/health/live".into(), None),
+        "session" => (Method::GET, format!("/auth/sessions/{id}"), None),
+        "login" => {
+            let body = json!({ "identifier": "ada", "secret": "s" });
+            (Method::POST, "/auth/login".into(), Some(body))
+        }
+        "signup" => {
+            let body = json!({ "name": "Ada", "email": "ada@example.test", "password": "p" });
+            (Method::POST, "/auth/signup".into(), Some(body))
+        }
+        "logout" => (Method::POST, "/auth/logout".into(), None),
+        "refreshToken" => {
+            let body = json!({ "refresh_token": "atom_rt_secret" });
+            (Method::POST, "/auth/refresh".into(), Some(body))
+        }
+        "refreshSession" => (Method::POST, "/auth/session/refresh".into(), None),
         other => panic!("no REST request for {other}"),
     };
     (method, path, body)
@@ -1224,6 +1241,36 @@ async fn shared_operations_ask_their_callout_once() {
             serde_json::json!({}),
         ),
     ];
+    let on_sign_in = [
+        ("health", "{ health }".to_string(), serde_json::json!({})),
+        (
+            "session",
+            format!(r#"{{ session(id: "{id}") {{ id }} }}"#),
+            on_id("id"),
+        ),
+        (
+            "login",
+            r#"mutation { login(input: { identifier: "ada", secret: "s" }) { accessToken } }"#.to_string(),
+            serde_json::json!({ "input": { "identifier": "ada", "kind": "password" } }),
+        ),
+        (
+            "signup",
+            r#"mutation { signup(input: { name: "Ada", email: "ada@example.test", password: "p" }) { entityId } }"#.to_string(),
+            serde_json::json!({ "input": { "name": "Ada", "email": "ada@example.test" } }),
+        ),
+        ("logout", "mutation { logout }".to_string(), serde_json::json!({})),
+        (
+            "refreshToken",
+            r#"mutation { refreshToken(input: { refreshToken: "atom_rt_secret" }) { accessToken } }"#.to_string(),
+            // The refresh token is a secret: never sent.
+            serde_json::json!({ "input": {} }),
+        ),
+        (
+            "refreshSession",
+            "mutation { refreshSession { accessToken } }".to_string(),
+            serde_json::json!({}),
+        ),
+    ];
     let operations: Vec<_> = (operations.into_iter().chain(by_id))
         .chain(on_members)
         .chain(on_invitations)
@@ -1233,6 +1280,7 @@ async fn shared_operations_ask_their_callout_once() {
         .chain(on_certificates)
         .chain(on_endpoints)
         .chain(on_platform)
+        .chain(on_sign_in)
         .collect();
     let asked = operations
         .iter()
@@ -1242,8 +1290,7 @@ async fn shared_operations_ask_their_callout_once() {
         asked.collect(),
     ))
     .unwrap();
-    let w = world(cfg).await;
-    let (ada, token) = w.person("ada").await;
+    let (w, ada, token) = world(cfg).await;
     crate::common::make_platform_admin(w.state.pool(), ada).await;
 
     let tested: BTreeSet<_> = operations.iter().map(|(name, ..)| *name).collect();

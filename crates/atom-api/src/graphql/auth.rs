@@ -1,16 +1,15 @@
 use async_graphql::{Context, ErrorExtensions, Object, Result, ID};
-use uuid::Uuid;
 
 use crate::{
-    audit,
     auth::AuthContext,
     error::AppError,
-    identity::{repo, service},
-    models::enums::{AuditOutcome, CredentialKind},
+    identity::sign_in,
+    models::{
+        enums::CredentialKind,
+        session::{LoginRequest, SignupRequest},
+    },
     state::AppState,
 };
-
-use crate::models::session::SignupRequest;
 
 use super::types::{
     parse_id, parse_optional_id, LoginInput, LoginResponse, RefreshTokenInput, Session,
@@ -20,25 +19,27 @@ use super::types::{
 #[derive(Default)]
 pub struct AuthQuery;
 
+/// The caller, or nobody: the sign-in operations are open.
+fn caller(ctx: &Context<'_>) -> AuthContext {
+    ctx.data_opt::<AuthContext>().cloned().unwrap_or_default()
+}
+
 #[Object]
 impl AuthQuery {
     async fn health(&self, ctx: &Context<'_>) -> Result<&'static str> {
-        let _state = ctx.data::<AppState>()?;
-        Ok("ok")
+        let state = ctx.data::<AppState>()?;
+        sign_in::health(state, &caller(ctx))
+            .await
+            .map_err(gql_error)
     }
 
     async fn session(&self, ctx: &Context<'_>, id: ID) -> Result<Session> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let session = repo::get_session(state.pool(), parse_id(id, "id")?)
+        let id = parse_id(id, "id")?;
+        let session = sign_in::session(state, &auth, id)
             .await
             .map_err(gql_error)?;
-        if session.entity_id != auth.entity_id {
-            let entity = repo::get_entity(state.pool(), session.entity_id)
-                .await
-                .map_err(gql_error)?;
-            require_read_access(state.pool(), &auth, entity.tenant_id, session.entity_id).await?;
-        }
         Ok(session.into())
     }
 }
@@ -49,103 +50,38 @@ pub struct AuthMutation;
 #[Object]
 impl AuthMutation {
     async fn login(&self, ctx: &Context<'_>, input: LoginInput) -> Result<LoginResponse> {
-        let credential_kind = parse_login_credential_kind(&input.kind)?;
-
         let state = ctx.data::<AppState>()?;
-        let keys = state.keys.read().await;
-        let response = service::login_credential_with_tenant(
-            state.pool(),
-            &state.config,
-            &keys.primary,
-            service::CredentialLoginRequest {
-                identifier: &input.identifier,
-                secret: &input.secret,
-                tenant_id: parse_optional_id(input.tenant_id, "tenantId")?,
-                tenant_alias: input.tenant_alias.as_deref(),
-                kind: credential_kind,
-            },
-        )
-        .await
-        .map_err(gql_error)?;
-
+        let request = LoginRequest {
+            kind: parse_login_credential_kind(&input.kind)?,
+            identifier: input.identifier,
+            secret: input.secret,
+            tenant_id: parse_optional_id(input.tenant_id, "tenantId")?,
+            tenant_alias: input.tenant_alias,
+        };
+        let response = sign_in::login(state, &caller(ctx), request)
+            .await
+            .map_err(gql_error)?;
         Ok(response.into())
     }
 
     async fn signup(&self, ctx: &Context<'_>, input: SignupInput) -> Result<SignupResponse> {
         let state = ctx.data::<AppState>()?;
-        if !state.config.self_registration_enabled {
-            // Matches the REST signup handler's AppError::Forbidden exactly —
-            // same operation, same code, across both transports.
-            return Err(gql_error(AppError::Forbidden));
-        }
-        let response = service::signup_human(
-            state.pool(),
-            &state.config,
-            SignupRequest {
-                name: input.name,
-                email: input.email,
-                password: input.password,
-                attributes: input.attributes.0,
-            },
-        )
-        .await
-        .map_err(gql_error)?;
+        let request = SignupRequest {
+            name: input.name,
+            email: input.email,
+            password: input.password,
+            attributes: input.attributes.0,
+        };
+        let response = sign_in::signup(state, &caller(ctx), request)
+            .await
+            .map_err(gql_error)?;
         Ok(response.into())
     }
 
     async fn logout(&self, ctx: &Context<'_>) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-
-        let event = audit::AuditEvent {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: auth.tenant_id,
-            target_kind: Some("entity"),
-            target_id: Some(auth.entity_id),
-            event: "auth.logout",
-            outcome: AuditOutcome::Allow,
-            details: serde_json::json!({}),
-        };
-
-        match auth.session_id {
-            Some(session_id) => {
-                // The barrier must span the revoke *and* its commit, not just
-                // the revoke: releasing it before `commit_with_audit`'s
-                // internal `tx.commit()` lets a concurrent reader load the
-                // still-uncommitted (pre-revoke) row from Postgres and
-                // repopulate the cache with it, right after the barrier
-                // that was supposed to block exactly that — see
-                // `src/cache/mod.rs`.
-                crate::cache::invalidate::guarded_mutation(
-                    state.cache.as_deref(),
-                    crate::cache::CacheCategory::Session,
-                    std::slice::from_ref(&crate::cache::keys::session(session_id)),
-                    || async {
-                        let mut tx = state.begin().await.map_err(crate::error::db_err)?;
-                        repo::revoke_session_in_tx(&mut tx, session_id).await?;
-                        audit::commit_with_audit(
-                            state.pool(),
-                            tx,
-                            state.config.events.enabled(),
-                            &event,
-                        )
-                        .await
-                    },
-                )
-                .await
-                .map_err(gql_error)?;
-            }
-            None => {
-                let tx = state
-                    .begin()
-                    .await
-                    .map_err(|e| gql_error(crate::error::db_err(e)))?;
-                audit::commit_with_audit(state.pool(), tx, state.config.events.enabled(), &event)
-                    .await
-                    .map_err(gql_error)?;
-            }
-        }
-
+        sign_in::logout(state, &auth).await.map_err(gql_error)?;
         Ok(true)
     }
 
@@ -159,28 +95,12 @@ impl AuthMutation {
         input: RefreshTokenInput,
     ) -> Result<TokenPairResponse> {
         let state = ctx.data::<AppState>()?;
-        if !state.config.refresh_tokens.enabled {
-            return Err(gql_error(AppError::unauthorized("invalid refresh token")));
-        }
-        let signer = {
-            let keys = state.keys.read().await;
-            crate::auth::JwtSigner::from_key(&keys.primary).map_err(gql_error)?
+        let request = sign_in::Refresh {
+            refresh_token: input.refresh_token,
         };
-
-        // Cache-barrier orchestration lives inside `exchange_refresh_token`
-        // itself: whether a barrier is needed at all depends on which branch
-        // the locked read takes (only replay-detection revokes the session),
-        // which isn't known until partway through that transaction.
-        let response = service::exchange_refresh_token(
-            state.pool(),
-            &state.config,
-            &signer,
-            state.cache.as_deref(),
-            &input.refresh_token,
-        )
-        .await
-        .map_err(gql_error)?;
-
+        let response = sign_in::refresh_token(state, &caller(ctx), request)
+            .await
+            .map_err(gql_error)?;
         Ok(response.into())
     }
 
@@ -190,43 +110,11 @@ impl AuthMutation {
     )]
     async fn refresh_session(&self, ctx: &Context<'_>) -> Result<LoginResponse> {
         let auth = require_auth(ctx)?;
-        let session_id = auth.session_id.ok_or_else(|| {
-            gql_error(AppError::unauthorized(
-                "session refresh requires a session token",
-            ))
-        })?;
         let state = ctx.data::<AppState>()?;
-        // Derive the signer under the read guard and release it immediately:
-        // cloning `LoadedKey` to escape the guard would put a copy of the raw
-        // PKCS8 private-key PEM on the heap for every refresh, dropped without
-        // zeroization. Holding the guard across the mutation instead would
-        // block key rotation for the length of a DB transaction.
-        let signer = {
-            let keys = state.keys.read().await;
-            crate::auth::JwtSigner::from_key(&keys.primary).map_err(gql_error)?
-        };
-
-        // Extends `expires_at` in place for the same session_id; without
-        // invalidating, a stale cached (shorter) expiry could cause a
-        // spurious "session expired" false-deny until the entry's own TTL
-        // catches up — not a security issue, but worth fixing.
-        crate::cache::invalidate::guarded_mutation(
-            state.cache.as_deref(),
-            crate::cache::CacheCategory::Session,
-            std::slice::from_ref(&crate::cache::keys::session(session_id)),
-            || {
-                service::refresh_session(
-                    state.pool(),
-                    &state.config,
-                    &signer,
-                    auth.entity_id,
-                    session_id,
-                )
-            },
-        )
-        .await
-        .map(Into::into)
-        .map_err(gql_error)
+        let response = sign_in::refresh_session(state, &auth)
+            .await
+            .map_err(gql_error)?;
+        Ok(response.into())
     }
 }
 
@@ -234,9 +122,9 @@ fn parse_login_credential_kind(value: &str) -> Result<CredentialKind> {
     match value.trim().to_ascii_lowercase().as_str() {
         "" | "password" => Ok(CredentialKind::Password),
         "shared_key" => Ok(CredentialKind::SharedKey),
-        other => Err(async_graphql::Error::new(format!(
+        other => Err(gql_error(AppError::bad_request(format!(
             "unsupported credential kind: {other}"
-        ))),
+        )))),
     }
 }
 
@@ -263,18 +151,4 @@ pub(crate) fn require_auth(ctx: &Context<'_>) -> Result<AuthContext> {
     ctx.data::<AuthContext>()
         .cloned()
         .map_err(|_| gql_error(AppError::unauthorized("missing authentication")))
-}
-
-// Thin GraphQL adapters over the single core gate (map AppError → GraphQL error).
-// Keeping the logic in crate::auth avoids a divergent second copy.
-
-pub(crate) async fn require_read_access(
-    pool: &crate::db::Database,
-    auth: &AuthContext,
-    tenant_id: Option<Uuid>,
-    object_id: Uuid,
-) -> Result<()> {
-    crate::auth::require_read_access(pool, auth, tenant_id, object_id)
-        .await
-        .map_err(gql_error)
 }

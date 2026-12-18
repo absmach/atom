@@ -42,6 +42,7 @@ pub struct LoginResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LoginRequest {
     pub identifier: String,
     pub secret: String,

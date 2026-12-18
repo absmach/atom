@@ -46,10 +46,10 @@ fn contract_openapi_inventory_matches_explicitly_mounted_application_methods() {
     );
 }
 
-/// Every GraphQL operation on tenants, their members, invitations and entities
-/// is a REST route too, documented under the same name.
+/// Every GraphQL operation is a REST route too, documented under the same
+/// name, and goes through the service every API shares.
 #[test]
-fn contract_every_shared_operation_has_a_rest_route() {
+fn contract_every_operation_has_a_rest_route() {
     let document = openapi_document();
     let documented: BTreeSet<_> = openapi_operations()
         .into_iter()
@@ -73,34 +73,12 @@ fn contract_every_shared_operation_has_a_rest_route() {
                 is_name.then(|| name.to_string())
             })
         })
-        .filter(|name| {
-            let about = name.to_lowercase();
-            let shared = [
-                "tenant",
-                "entit",
-                "owne",
-                "password",
-                "accesstoken",
-                "sharedkey",
-                "credential",
-                "certificate",
-                "authorit",
-                "apiendpoint",
-                "authz",
-                "authorized",
-                "audit",
-                "expiring",
-                "platformrole",
-                "systemstatus",
-                "signingkey",
-            ];
-            let shared = shared.iter().any(|x| about.contains(x));
-            // Those of other parts, which are not shared yet.
-            let other = ["reset"];
-            shared && !other.iter().any(|x| about.contains(x))
-        })
         .collect();
-    assert!(operations.len() >= 80, "{operations:?}");
+    assert_eq!(
+        operations.len(),
+        atom::operation::SHARED.len(),
+        "{operations:?}"
+    );
     for name in operations {
         assert!(documented.contains(&name), "{name} has no REST route");
         assert!(

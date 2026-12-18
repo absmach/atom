@@ -13,9 +13,9 @@ use uuid::Uuid;
 use super::config::OperationConfig;
 
 /// Hard denylist — keys named `key`, and keys whose names contain one of
-/// [`DENYLIST_WORDS`] (`newPassword`, `client_secret`), are stripped from the
-/// payload after include-filtering, regardless of whether the config asked for
-/// them. Applied at any depth (deep matching), so a nested `credentials.secret`
+/// [`DENYLIST_WORDS`] (`newPassword`, `client_secret`, `refreshToken`), are
+/// stripped from the payload after include-filtering, regardless of whether
+/// the config asked for them. Applied at any depth (deep matching), so a nested `credentials.secret`
 /// is also removed. Match is case-insensitive.
 ///
 /// Deliberately conservative: the goal is "impossible to accidentally leak the
@@ -23,7 +23,7 @@ use super::config::OperationConfig;
 pub const DENYLIST_KEYS: &[&str] = &["key"];
 
 /// Words that mark a key as secret wherever they appear in its name.
-pub const DENYLIST_WORDS: &[&str] = &["secret", "password"];
+pub const DENYLIST_WORDS: &[&str] = &["secret", "password", "token"];
 
 fn denylisted(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();

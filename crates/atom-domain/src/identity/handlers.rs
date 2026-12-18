@@ -8,17 +8,12 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::{
-    audit,
-    auth::{require_read_access, AuthContext, AUTH_COOKIE_NAME},
+    auth::{AuthContext, AUTH_COOKIE_NAME},
     error::AppError,
-    models::{
-        enums::AuditOutcome,
-        session::{
-            EmailChangeConfirmRequest, EmailChangeRequest, LoginRequest, OAuthCallbackQuery,
-            OAuthExchangeRequest, OAuthStartQuery, PasswordResetConfirmRequest,
-            PasswordResetRequest, PublicAuthConfigResponse, ResendVerificationRequest,
-            SignupRequest, VerifyEmailQuery,
-        },
+    models::session::{
+        EmailChangeConfirmRequest, EmailChangeRequest, LoginRequest, OAuthCallbackQuery,
+        OAuthExchangeRequest, OAuthStartQuery, PasswordResetConfirmRequest, PasswordResetRequest,
+        PublicAuthConfigResponse, ResendVerificationRequest, SignupRequest, VerifyEmailQuery,
     },
     state::AppState,
 };
@@ -48,57 +43,64 @@ pub async fn public_auth_config(State(state): State<AppState>) -> Json<PublicAut
     })
 }
 
+/// `POST /auth/login`: signs in, and sets the session cookie.
 pub async fn login(
     State(state): State<AppState>,
+    auth: Option<AuthContext>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Response, AppError> {
-    use crate::models::enums::CredentialKind;
-    match req.kind {
-        CredentialKind::Password | CredentialKind::SharedKey => {
-            let keys = state.keys.read().await;
-            let resp = service::login_credential_with_tenant(
-                state.pool(),
-                &state.config,
-                &keys.primary,
-                service::CredentialLoginRequest {
-                    identifier: &req.identifier,
-                    secret: &req.secret,
-                    tenant_id: req.tenant_id,
-                    tenant_alias: req.tenant_alias.as_deref(),
-                    kind: req.kind,
-                },
-            )
-            .await?;
-            let cookie = auth_cookie(
-                &resp.token,
-                resp.expires_at,
-                state.config.auth_cookie_secure,
-                state.config.auth_cookie_domain.as_deref(),
-            );
-            let mut response = (StatusCode::OK, Json(resp)).into_response();
-            response.headers_mut().append(
-                header::SET_COOKIE,
-                HeaderValue::from_str(&cookie)
-                    .map_err(|err| AppError::Internal(anyhow::anyhow!("set auth cookie: {err}")))?,
-            );
-            Ok(response)
-        }
-        other => Err(AppError::bad_request(format!(
-            "unsupported credential kind: {other:?}"
-        ))),
-    }
+    let resp = super::sign_in::login(&state, &auth.unwrap_or_default(), req).await?;
+    let cookie = auth_cookie(
+        &resp.token,
+        resp.expires_at,
+        state.config.auth_cookie_secure,
+        state.config.auth_cookie_domain.as_deref(),
+    );
+    with_cookie((StatusCode::OK, Json(resp)).into_response(), &cookie)
 }
 
+/// `POST /auth/signup`
 pub async fn signup(
     State(state): State<AppState>,
+    auth: Option<AuthContext>,
     Json(req): Json<SignupRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    if !state.config.self_registration_enabled {
-        return Err(AppError::Forbidden);
-    }
-
-    let resp = service::signup_human(state.pool(), &state.config, req).await?;
+    let resp = super::sign_in::signup(&state, &auth.unwrap_or_default(), req).await?;
     Ok((StatusCode::ACCEPTED, Json(resp)))
+}
+
+/// `POST /auth/refresh`: a new access token and refresh token for a refresh
+/// token, which is the credential: no `Authorization` header is needed.
+pub async fn refresh(
+    State(state): State<AppState>,
+    auth: Option<AuthContext>,
+    Json(req): Json<super::sign_in::Refresh>,
+) -> Result<impl IntoResponse, AppError> {
+    let resp = super::sign_in::refresh_token(&state, &auth.unwrap_or_default(), req).await?;
+    Ok(Json(resp))
+}
+
+/// `POST /auth/session/refresh`: extend the caller's session, and its cookie.
+/// Deprecated: `POST /auth/refresh` replaces it.
+pub async fn refresh_session(
+    State(state): State<AppState>,
+    auth: AuthContext,
+) -> Result<Response, AppError> {
+    let resp = super::sign_in::refresh_session(&state, &auth).await?;
+    let cookie = auth_cookie(
+        &resp.token,
+        resp.expires_at,
+        state.config.auth_cookie_secure,
+        state.config.auth_cookie_domain.as_deref(),
+    );
+    with_cookie(Json(resp).into_response(), &cookie)
+}
+
+fn with_cookie(mut response: Response, cookie: &str) -> Result<Response, AppError> {
+    let value = HeaderValue::from_str(cookie)
+        .map_err(|err| AppError::Internal(anyhow::anyhow!("set auth cookie: {err}")))?;
+    response.headers_mut().append(header::SET_COOKIE, value);
+    Ok(response)
 }
 
 pub async fn verify_email(
@@ -238,62 +240,20 @@ pub async fn oauth_verification(
     Ok(Json(result))
 }
 
+/// `POST /auth/logout`: ends the session, and clears its cookie.
 pub async fn logout(
     State(state): State<AppState>,
     auth: AuthContext,
 ) -> Result<Response, AppError> {
-    let event = audit::AuditEvent {
-        actor_entity_id: Some(auth.entity_id),
-        tenant_id: auth.tenant_id,
-        target_kind: Some("entity"),
-        target_id: Some(auth.entity_id),
-        event: "auth.logout",
-        outcome: AuditOutcome::Allow,
-        details: serde_json::json!({}),
-    };
-
-    match auth.session_id {
-        Some(session_id) => {
-            // The barrier must span the revoke *and* its commit, not just
-            // the revoke: releasing it before `commit_with_audit`'s internal
-            // `tx.commit()` lets a concurrent reader load the still-
-            // uncommitted (pre-revoke) row from Postgres and repopulate the
-            // cache with it, right after the barrier that was supposed to
-            // block exactly that — see `src/cache/mod.rs`.
-            crate::cache::invalidate::guarded_mutation(
-                state.cache.as_deref(),
-                crate::cache::CacheCategory::Session,
-                std::slice::from_ref(&crate::cache::keys::session(session_id)),
-                || async {
-                    let mut tx = state.begin().await.map_err(crate::error::db_err)?;
-                    repo::revoke_session_in_tx(&mut tx, session_id).await?;
-                    audit::commit_with_audit(
-                        state.pool(),
-                        tx,
-                        state.config.events.enabled(),
-                        &event,
-                    )
-                    .await
-                },
-            )
-            .await?;
-        }
-        None => {
-            let tx = state.begin().await.map_err(crate::error::db_err)?;
-            audit::commit_with_audit(state.pool(), tx, state.config.events.enabled(), &event)
-                .await?;
-        }
-    }
-    let mut response = Json(serde_json::json!({"authenticated": false})).into_response();
-    response.headers_mut().append(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&clear_auth_cookie(
-            state.config.auth_cookie_secure,
-            state.config.auth_cookie_domain.as_deref(),
-        ))
-        .map_err(|err| AppError::Internal(anyhow::anyhow!("clear auth cookie: {err}")))?,
+    super::sign_in::logout(&state, &auth).await?;
+    let cookie = clear_auth_cookie(
+        state.config.auth_cookie_secure,
+        state.config.auth_cookie_domain.as_deref(),
     );
-    Ok(response)
+    with_cookie(
+        Json(serde_json::json!({"authenticated": false})).into_response(),
+        &cookie,
+    )
 }
 
 pub async fn introspect(auth: AuthContext) -> Result<impl IntoResponse, AppError> {
@@ -330,17 +290,23 @@ pub async fn current_session(
     })))
 }
 
+/// `GET /auth/sessions/:id`
 pub async fn get_session(
     State(state): State<AppState>,
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = repo::get_session(state.pool(), id).await?;
-    if session.entity_id != auth.entity_id {
-        let entity = repo::get_entity(state.pool(), session.entity_id).await?;
-        require_read_access(state.pool(), &auth, entity.tenant_id, session.entity_id).await?;
-    }
-    Ok(Json(session))
+    Ok(Json(super::sign_in::session(&state, &auth, id).await?))
+}
+
+/// `GET /health/live`: Atom answers. Asks the `health` callout when one is
+/// configured, like GraphQL's `health`.
+pub async fn health(
+    State(state): State<AppState>,
+    auth: Option<AuthContext>,
+) -> Result<impl IntoResponse, AppError> {
+    let status = super::sign_in::health(&state, &auth.unwrap_or_default()).await?;
+    Ok(Json(serde_json::json!({ "status": status })))
 }
 
 fn auth_cookie(
@@ -375,20 +341,4 @@ fn clear_auth_cookie(secure: bool, domain: Option<&str>) -> String {
 pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
     let keys = state.keys.read().await;
     Json(keys.to_jwks())
-}
-
-/// POST /auth/keys/rotate — requires signing-key rotation permission.
-pub async fn rotate_keys(
-    State(state): State<AppState>,
-    auth: AuthContext,
-) -> Result<impl IntoResponse, AppError> {
-    crate::authz::proton::require(
-        state.pool(),
-        &auth,
-        crate::authz::proton::Check::platform(&auth, "rotate_keys"),
-    )
-    .await?;
-    let new_keys = crate::keys::rotate(state.pool(), &state.config.signing_keys).await?;
-    *state.keys.write().await = new_keys;
-    Ok(StatusCode::NO_CONTENT)
 }

@@ -80,6 +80,8 @@ impl World {
         .expect("accept events");
     }
 
+    /// `method path` with `body`, signed in with `token`; no one when it is
+    /// empty.
     pub async fn send(
         &self,
         method: Method,
@@ -87,10 +89,10 @@ impl World {
         token: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"));
+        let mut request = Request::builder().method(method).uri(path);
+        if !token.is_empty() {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
         if body.is_some() {
             request = request.header(header::CONTENT_TYPE, "application/json");
         }

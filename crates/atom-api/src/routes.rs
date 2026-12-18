@@ -67,7 +67,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/.well-known/jwks.json", get(identity::jwks))
         // Health
         .route("/health", get(health::legacy_health))
-        .route("/health/live", get(health::live))
+        .route("/health/live", get(identity::health))
         .route("/health/ready", get(health::ready))
         // Public PKI artifacts (v2 managed only — per-issuer)
         .route(
@@ -175,8 +175,12 @@ pub fn create_router(state: AppState) -> Router {
         .route("/auth/session", get(identity::current_session))
         .route("/auth/sessions/:id", get(identity::get_session))
         .route(
-            "/auth/keys/rotate",
-            post(identity::rotate_keys).layer(DefaultBodyLimit::max(auth_body_limit)),
+            "/auth/refresh",
+            post(identity::refresh).layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
+        .route(
+            "/auth/session/refresh",
+            post(identity::refresh_session).layer(DefaultBodyLimit::max(auth_body_limit)),
         );
 
     // GraphQL's operations over REST, on the same body limit.

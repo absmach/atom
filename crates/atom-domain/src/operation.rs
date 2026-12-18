@@ -12,9 +12,9 @@ use crate::{
     state::AppState,
 };
 
-/// The operations every API shares, by their GraphQL names: each asks its own
-/// callout, and REST serves it too.
-pub const SHARED: [&str; 80] = [
+/// Every operation, by its GraphQL name: each asks its own callout, from the
+/// service every API calls, and REST serves it too.
+pub const SHARED: [&str; 87] = [
     "tenants",
     "tenant",
     "myTenantRoles",
@@ -95,6 +95,13 @@ pub const SHARED: [&str; 80] = [
     "systemStatus",
     "signingKeys",
     "rotateSigningKeys",
+    "health",
+    "session",
+    "login",
+    "signup",
+    "logout",
+    "refreshToken",
+    "refreshSession",
 ];
 
 /// `value`'s fields as GraphQL names them (`tenant_id` is `tenantId`),

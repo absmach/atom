@@ -9,3 +9,4 @@ pub mod refresh_tokens;
 pub mod repo;
 pub mod self_profile;
 pub mod service;
+pub mod sign_in;

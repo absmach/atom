@@ -18,7 +18,7 @@ use super::envelope::{Actor, CalloutRequest, CalloutResponse, Decision};
 use super::grpc::GrpcCallout;
 use super::http::HttpCallout;
 
-/// Outcome returned to the caller (GraphQL extension / gRPC handler).
+/// Outcome returned to the caller (`operation::callout`).
 #[derive(Debug, Clone)]
 pub enum CalloutOutcome {
     Allow,

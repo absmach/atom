@@ -66,11 +66,17 @@ mutation {
 }
 ```
 
+Over REST it is `POST /auth/refresh` with `{"refresh_token": "atom_rt_..."}`,
+answering the same pair in snake_case.
+
 Send this request **without an `Authorization` header** — the refresh token itself is the credential, and the normal request wrapper would otherwise reject an expired JWT before this resolver runs (the same reason `refreshSession`, below, cannot recover from an already-expired token).
 
 Each exchange consumes the presented token and returns a new access JWT plus a new refresh token for the same session; the previous refresh token stops working immediately. `refreshTokenExpiresAt` is the family's fixed absolute deadline — it never moves forward on rotation, so a session cannot be kept alive indefinitely by repeated refreshing. Presenting an already-consumed token is treated as token theft: it revokes the session and every token in its family, not just the one presented.
 
-`refreshSession` (the older, JWT-authenticated session-extension mutation) is deprecated but unchanged, and still requires a currently valid access JWT.
+`refreshSession` (the older, JWT-authenticated session-extension mutation, `POST /auth/session/refresh` over REST) is deprecated but unchanged, and still requires a currently valid access JWT.
+
+A callout configured for `refreshToken` is never sent the refresh token: it is
+a secret.
 
 ## Verification flow (Atom-internal)
 

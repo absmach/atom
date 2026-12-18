@@ -1219,3 +1219,90 @@ async fn the_platform_is_run_over_rest() {
     // Ada still signs in after the rotation: the old key still validates.
     ask(&w, &ada_t, 200, Method::GET, "/platform-roles", None).await;
 }
+
+#[tokio::test]
+#[ignore]
+async fn signing_in_and_out_works_over_rest() {
+    let db = pool().await;
+    let w = World::start_with(db.clone(), |config| {
+        config.refresh_tokens.enabled = true;
+    })
+    .await;
+    let (ada, _, email) = w.person_and_email("ada").await;
+    let (_, bob_t) = w.person("bob").await;
+
+    assert_eq!(
+        ask(&w, "", 200, Method::GET, "/health/live", None).await,
+        json!({ "status": "ok" })
+    );
+    // The old key rotation route is gone: /signing-keys/rotate audits it.
+    ask(&w, &bob_t, 404, Method::POST, "/auth/keys/rotate", None).await;
+
+    let body = json!({ "identifier": email, "secret": World::PASSWORD });
+    let mut odd = body.clone();
+    odd["remember"] = json!(true);
+    ask(&w, "", 422, Method::POST, "/auth/login", Some(odd)).await;
+    let mut wrong = body.clone();
+    wrong["secret"] = json!("not-it");
+    ask(&w, "", 401, Method::POST, "/auth/login", Some(wrong)).await;
+    let signed = ask(&w, "", 200, Method::POST, "/auth/login", Some(body.clone())).await;
+    let token = signed["token"].as_str().expect("token").to_string();
+    let session = signed["session_id"].as_str().expect("session").to_string();
+    let refresh = signed["refresh_token"]
+        .as_str()
+        .expect("refresh token")
+        .to_string();
+    assert_eq!(signed["entity_id"], json!(ada));
+
+    // Sessions: one's own, or one of an entity the caller reads.
+    let one = format!("/auth/sessions/{session}");
+    let seen = ask(&w, &token, 200, Method::GET, &one, None).await;
+    assert_eq!(seen["entity_id"], json!(ada));
+    ask(&w, &bob_t, 403, Method::GET, &one, None).await;
+
+    // A refresh token works once; sent again, it ends its session.
+    let pair = json!({ "refresh_token": refresh });
+    let fresh = ask(
+        &w,
+        "",
+        200,
+        Method::POST,
+        "/auth/refresh",
+        Some(pair.clone()),
+    )
+    .await;
+    assert_ne!(fresh["refresh_token"], json!(refresh));
+    assert_eq!(fresh["session_id"], json!(session));
+    ask(
+        &w,
+        "",
+        422,
+        Method::POST,
+        "/auth/refresh",
+        Some(json!({ "token": refresh })),
+    )
+    .await;
+    ask(&w, "", 401, Method::POST, "/auth/refresh", Some(pair)).await;
+    let ended = fresh["access_token"].as_str().unwrap();
+    ask(&w, ended, 401, Method::GET, &one, None).await;
+
+    // The deprecated session refresh, then logout.
+    let signed = ask(&w, "", 200, Method::POST, "/auth/login", Some(body)).await;
+    let token = signed["token"].as_str().expect("token").to_string();
+    let extended = ask(&w, &token, 200, Method::POST, "/auth/session/refresh", None).await;
+    assert_eq!(extended["session_id"], signed["session_id"]);
+    ask(&w, "", 401, Method::POST, "/auth/session/refresh", None).await;
+    let token = extended["token"].as_str().unwrap().to_string();
+    let out = ask(&w, &token, 200, Method::POST, "/auth/logout", None).await;
+    assert_eq!(out, json!({ "authenticated": false }));
+    let mine = format!("/auth/sessions/{}", signed["session_id"].as_str().unwrap());
+    ask(&w, &token, 401, Method::GET, &mine, None).await;
+
+    // Signing up is the operator's choice.
+    let off = World::start_with(db.clone(), |config| {
+        config.self_registration_enabled = false;
+    })
+    .await;
+    let new = json!({ "name": "Cy", "email": "cy@example.test", "password": World::PASSWORD });
+    ask(&off, "", 403, Method::POST, "/auth/signup", Some(new)).await;
+}

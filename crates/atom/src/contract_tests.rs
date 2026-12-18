@@ -1395,7 +1395,10 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
     assert!(function_section(auth_source, "logout").contains("require_auth(ctx)?"));
     let refresh = function_section(auth_source, "refresh_session");
     assert!(refresh.contains("require_auth(ctx)?"));
-    assert!(refresh.contains("auth.session_id.ok_or_else"));
+    assert!(refresh.contains("sign_in::refresh_session(state, &auth)"));
+    let sign_in = include_str!("../../atom-domain/src/identity/sign_in.rs");
+    assert!(top_level_async_function_section(sign_in, "refresh_session")
+        .contains("session refresh requires a session token"));
 
     // API endpoints: the resolver signs the caller in, the service checks
     // that the caller manages the platform.

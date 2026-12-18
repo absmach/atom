@@ -6,7 +6,7 @@ Lightweight replacement for Keycloak — single Rust binary backed by PostgreSQL
 
 - **Language:** Rust (edition 2021)
 - **HTTP framework:** Axum 0.7
-- **APIs:** GraphQL (async-graphql `=7.2.1`, depth/complexity/introspection limits) + gRPC (Tonic 0.12 + tonic-health). REST covers tenants, members, invitations, entities, credentials, certificates, authorities, API endpoints, audit, platform roles, status, signing keys and checks so far (`/tenants`, `/invitations`, `/entities`, `/access-tokens`, `/auth/password/change`, `/certificates`, `/authorities`, `/api-endpoints`, `/audit-logs`, `/credentials/expiring`, `/platform-roles`, `/system/status`, `/signing-keys`, `/authz/*`), next to auth, `/app/*` and files.
+- **APIs:** GraphQL (async-graphql `=7.2.1`, depth/complexity/introspection limits) + gRPC (Tonic 0.12 + tonic-health). REST covers tenants, members, invitations, entities, credentials, certificates, authorities, API endpoints, audit, platform roles, status, signing keys, checks and sign-in: every GraphQL operation (`/tenants`, `/invitations`, `/entities`, `/access-tokens`, `/auth/password/change`, `/certificates`, `/authorities`, `/api-endpoints`, `/audit-logs`, `/credentials/expiring`, `/platform-roles`, `/system/status`, `/signing-keys`, `/authz/*`, `/auth/*`, `/health/live`), next to auth, `/app/*` and files.
 - **Database:** PostgreSQL or SQLite via sqlx 0.8.6, selected by `DATABASE_URL`. Private per-domain adapters execute native SQL for each backend (dynamic `query`/`query_as`; the `macros` feature is enabled only for `migrate!` — query macros are not used, so no compile-time DB is required). SQLite uses persistent local storage and permits one Atom process per database.
 - **Auth:** argon2 (password hashing); keyed HMAC-SHA256 under the deployment KEK for access-token and shared-key verification (argon2 fallback for access tokens without a KEK); **ES256** JWTs via `p256` with `kid` rotation + JWKS (tokens carry identity/session, never permissions)
 - **PKI:** `rcgen`/`ring`/`ocsp`/`x509-parser` (certificate issuance, CSR, renewal, CRL, OCSP)
@@ -353,8 +353,9 @@ middlewares.
 - **Field selection.** Each operation entry has an `include:` list of
   dot-paths (`actor.entity_id`, `args.input.name`) — a whitelist. `extra:` is
   a static payload merged in from config. Independent of `include:`, a hard
-  denylist strips keys named `key`, and keys whose names contain `secret` or
-  `password` (`newPassword`), at any depth as a safety net.
+  denylist strips keys named `key`, and keys whose names contain `secret`,
+  `password` or `token` (`newPassword`, `refreshToken`), at any depth as a
+  safety net.
 - **Chain semantics.** Multiple endpoints per operation run **sequentially,
   fail-fast** — all must ALLOW for the operation to proceed. First non-ALLOW
   short-circuits with the endpoint's reason. Transport error / timeout
@@ -362,18 +363,15 @@ middlewares.
   atom's default-deny invariant).
 - **Where it runs in the request pipeline.** For every API:
   authn → **callout** → scope gates (`RequireManage` / `require_any_capability`) →
-  PDP → repo mutation. The extension owns the "before" hook only; overrides
-  and post-hooks are deliberately out of scope for v1 (post-execution
-  notifications remain the AMQP event outbox's job).
-- **Shared operations** (`operation::SHARED` in atom-domain: tenants, members,
-  invitations, entities) ask for themselves through `operation::callout`, so GraphQL and
-  REST ask the same question. A new one goes in that list.
-- **GraphQL wiring**, for the rest: `graphql::callout_ext::CalloutExtensionFactory`
-  registered on the schema builder. `parse_query` walks the parsed document,
-  resolves variables, and records one pending callout per top-level field
-  that has a matching entry in `CalloutService`. `execute` runs the chain
-  and returns `Response::from_errors(...)` on the first DENY. Adding a new
-  GraphQL op to callouts is config-only.
+  PDP → repo mutation. Callouts own the "before" hook only; overrides and
+  post-hooks are deliberately out of scope (post-execution notifications
+  remain the AMQP event outbox's job).
+- **Every operation asks for itself.** `operation::SHARED` in atom-domain
+  lists all of them by GraphQL name; each one's service calls
+  `operation::callout` first, with its arguments in GraphQL's shape (nulls
+  left out), so GraphQL, REST and MCP ask the same question once, however a
+  GraphQL document selects the field. A new operation asks in its service
+  and goes in that list; `m29_callouts` checks both.
 - **gRPC wiring**: each of the ~6 gRPC methods in `crates/atom-api/src/grpc.rs`
   calls `operation::callout(...)` too, keyed by a `const`
   operation name (`callout_ops::*`). Adding a *new* gRPC method to callouts
@@ -410,9 +408,8 @@ non-retryable. Two paths construct GraphQL errors directly and must set
 `code`/`retryable` themselves rather than rely on that default: the
 pre-execution transport failures in `graphql::graphql_error` (bad token,
 untrusted cookie origin — these run *before* `schema.execute` and so never
-reach any extension hook at all) and the callout-deny short-circuit in
-`graphql::callout_ext` (an external policy decision, correctly `FORBIDDEN`,
-not the generic default).
+reach any extension hook at all). A callout denial is an `AppError::Denied`
+like any other, so `gql_error` maps it to `FORBIDDEN`.
 
 `crates/atom-core/src/request_id.rs` owns `X-Request-ID`: generation, validating an incoming
 client-supplied one (bounded length, `[A-Za-z0-9._-]` only — anything else
