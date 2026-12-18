@@ -1,7 +1,7 @@
-// Groups: members see them; operators shape them.
+// Groups: operators see and shape them; others see what they are granted.
 
 permit (principal, action == Action::"read", resource is Group)
-when { principal in resource.workspace.member };
+when { principal in resource.workspace.operator };
 
 permit (principal, action in [Action::"create", Action::"update", Action::"delete"], resource is Group)
 when { principal in resource.workspace.operator };
@@ -56,19 +56,33 @@ permit (principal, action == Action::"manage_access", resource is Workspace)
 when { principal in resource.admin || context.platform_roles.contains("atom-admin") };
 
 // What admins and operators grant at runtime, on one record, a group (and
-// everything in it), or the whole workspace.
+// everything in it), or the whole workspace. A viewer or manager of a group's
+// devices or channels sees that group and the groups in it; one of a single
+// device or channel sees no group.
 
 @grant("device_viewer")
 permit (principal in ?principal, action == Action::"read", resource is Device in ?resource);
 
+@grant("device_viewer")
+permit (principal in ?principal, action == Action::"read", resource is Group in ?resource);
+
 @grant("device_manager")
 permit (principal in ?principal, action in [Action::"read", Action::"update"], resource is Device in ?resource);
+
+@grant("device_manager")
+permit (principal in ?principal, action == Action::"read", resource is Group in ?resource);
 
 @grant("channel_viewer")
 permit (principal in ?principal, action == Action::"read", resource is Channel in ?resource);
 
+@grant("channel_viewer")
+permit (principal in ?principal, action == Action::"read", resource is Group in ?resource);
+
 @grant("channel_manager")
 permit (principal in ?principal, action in [Action::"read", Action::"update"], resource is Channel in ?resource);
+
+@grant("channel_manager")
+permit (principal in ?principal, action == Action::"read", resource is Group in ?resource);
 
 // A person (a dashboard, a test client) may be granted messaging too.
 @grant("channel_publisher")

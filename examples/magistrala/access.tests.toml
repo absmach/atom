@@ -424,7 +424,25 @@ model = "Group"
 id = 16
 action = "read"
 expect = true
-why = "members see groups"
+why = "mia sees the plant's channels, and the slot is deep inside the plant"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Group"
+id = 12
+action = "read"
+expect = false
+why = "mia manages the printer in the office, not the office"
+
+[[case]]
+caller = "human:2"
+tenant = 1
+model = "Group"
+id = 12
+action = "read"
+expect = true
+why = "operators see every group"
 
 [[case]]
 caller = "human:3"
