@@ -13,9 +13,11 @@ use atom_platform::{audit, cache, keys, rate_limit, state};
 
 pub mod api_endpoints;
 pub mod app;
+pub mod checks;
 pub mod graphql;
 pub mod grpc;
 pub mod health;
 pub mod mcp;
+pub mod platform;
 pub mod rest;
 pub mod routes;

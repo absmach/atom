@@ -483,11 +483,11 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
     let cfg = CalloutsConfig::build(build_service(
         vec![http_endpoint("policy", &url, OnError::Deny, 2000)],
         vec![
-            op("auditLogs", &["policy"], &["args.event", "args.targetKind"]),
+            op("session", &["policy"], &["args.id"]),
             op(
-                "grantPlatformRole",
+                "login",
                 &["policy"],
-                &["args.principalId", "args.role"],
+                &["args.input.identifier", "args.input.tenantAlias"],
             ),
         ],
     ))
@@ -495,40 +495,40 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
     let w = world(cfg).await;
     let (ada, token) = w.person("ada").await;
 
-    let asked = serde_json::json!({ "event": "acme" });
-    let unset = serde_json::json!({ "event": "acme", "targetKind": null });
-    let grant = serde_json::json!({ "principalId": ada, "role": "atom-admin" });
+    let asked = serde_json::json!({ "id": ada });
+    let unset = serde_json::json!({ "input": { "identifier": "ada", "tenantAlias": null } });
+    let login = |alias: &str| {
+        format!(
+            r#"login(input: {{ identifier: "ada", secret: "s", tenantAlias: {alias} }}) {{ accessToken }}"#
+        )
+    };
     for (query, args) in [
-        (r#"{ auditLogs(event: "acme") { total } }"#.to_string(), &asked),
+        (format!(r#"{{ session(id: "{ada}") {{ id }} }}"#), &asked),
         (
-            r#"{ ... { auditLogs(event: "acme") { total } } }"#.to_string(),
+            format!(r#"{{ ... {{ session(id: "{ada}") {{ id }} }} }}"#),
             &asked,
         ),
         (
-            r#"{ ... on QueryRoot { ... { auditLogs(event: "acme") { total } } } }"#.to_string(),
+            format!(r#"{{ ... on QueryRoot {{ ... {{ session(id: "{ada}") {{ id }} }} }} }}"#),
             &asked,
-        ),
-        (
-            r#"{ ...A } fragment A on QueryRoot { ...B } fragment B on QueryRoot { auditLogs(event: "acme") { total } }"#.to_string(),
-            &asked,
-        ),
-        (
-            r#"query A($q: String = "acme") { auditLogs(event: $q) { total } }"#.to_string(),
-            &asked,
-        ),
-        (
-            r#"{ auditLogs(event: "acme", targetKind: null) { total } }"#.to_string(),
-            &unset,
-        ),
-        (
-            r#"query A($k: String) { auditLogs(event: "acme", targetKind: $k) { total } }"#.to_string(),
-            &unset,
         ),
         (
             format!(
-                r#"mutation {{ ... {{ grantPlatformRole(principalId: "{ada}", role: "atom-admin") }} }}"#
+                r#"{{ ...A }} fragment A on QueryRoot {{ ...B }} fragment B on QueryRoot {{ session(id: "{ada}") {{ id }} }}"#
             ),
-            &grant,
+            &asked,
+        ),
+        (
+            format!(r#"query A($q: ID! = "{ada}") {{ session(id: $q) {{ id }} }}"#),
+            &asked,
+        ),
+        (
+            format!("mutation {{ ... {{ {} }} }}", login("null")),
+            &unset,
+        ),
+        (
+            format!("mutation A($t: String) {{ {} }}", login("$t")),
+            &unset,
         ),
     ] {
         let body = Some(serde_json::json!({ "query": query }));
@@ -737,6 +737,39 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
         }
         "enableApiEndpoint" => (Method::POST, format!("/api-endpoints/{id}/enable"), None),
         "disableApiEndpoint" => (Method::POST, format!("/api-endpoints/{id}/disable"), None),
+        "authorizedObjectIds" => {
+            let body = json!({ "subject_id": id, "model": "Device", "action": "read", "limit": 5 });
+            (Method::POST, "/authz/authorized-ids".into(), Some(body))
+        }
+        "authzCheck" | "authzExplain" => {
+            let body = json!({ "subject_id": id, "model": "Device", "id": id, "action": "read" });
+            let path = match name {
+                "authzCheck" => "/authz/check",
+                _ => "/authz/explain",
+            };
+            (Method::POST, path.into(), Some(body))
+        }
+        "authzBulkCheck" => {
+            let body = json!([{ "subject_id": id, "model": "Device", "id": id, "action": "read" }]);
+            (Method::POST, "/authz/check/bulk".into(), Some(body))
+        }
+        "auditLogs" => (Method::GET, "/audit-logs?event=acme&limit=5".into(), None),
+        "entityAuditLogs" => (Method::GET, entity + "/audit-logs", None),
+        "expiringCredentials" => (Method::GET, "/credentials/expiring?days=7".into(), None),
+        "platformRoles" => (
+            Method::GET,
+            format!("/platform-roles?principal_id={id}"),
+            None,
+        ),
+        "grantPlatformRole" => (Method::PUT, format!("/platform-roles/{id}/auditor"), None),
+        "revokePlatformRole" => (
+            Method::DELETE,
+            format!("/platform-roles/{id}/auditor"),
+            None,
+        ),
+        "systemStatus" => (Method::GET, "/system/status".into(), None),
+        "signingKeys" => (Method::GET, "/signing-keys".into(), None),
+        "rotateSigningKeys" => (Method::POST, "/signing-keys/rotate".into(), None),
         other => panic!("no REST request for {other}"),
     };
     (method, path, body)
@@ -1118,6 +1151,79 @@ async fn shared_operations_ask_their_callout_once() {
             on_id("id"),
         ),
     ];
+    let check =
+        serde_json::json!({ "subjectId": id, "model": "Device", "id": id, "action": "read" });
+    let check_gql =
+        format!(r#"{{ subjectId: "{id}", model: "Device", id: "{id}", action: "read" }}"#);
+    let on_platform = [
+        (
+            "authorizedObjectIds",
+            format!(
+                r#"{{ authorizedObjectIds(input: {{ subjectId: "{id}", model: "Device", action: "read", limit: 5 }}) {{ ids }} }}"#
+            ),
+            serde_json::json!({ "input": { "subjectId": id, "model": "Device", "action": "read", "limit": 5 } }),
+        ),
+        (
+            "authzCheck",
+            format!("mutation {{ authzCheck(input: {check_gql}) {{ allowed }} }}"),
+            serde_json::json!({ "input": check }),
+        ),
+        (
+            "authzExplain",
+            format!("mutation {{ authzExplain(input: {check_gql}) {{ allowed }} }}"),
+            serde_json::json!({ "input": check }),
+        ),
+        (
+            "authzBulkCheck",
+            format!("mutation {{ authzBulkCheck(input: [{check_gql}]) {{ allowed }} }}"),
+            serde_json::json!({ "input": [check] }),
+        ),
+        (
+            "auditLogs",
+            r#"{ auditLogs(event: "acme", limit: 5) { total } }"#.to_string(),
+            serde_json::json!({ "event": "acme", "limit": 5 }),
+        ),
+        (
+            "entityAuditLogs",
+            format!(r#"{{ entityAuditLogs(entityId: "{id}") {{ total }} }}"#),
+            on_id("entityId"),
+        ),
+        (
+            "expiringCredentials",
+            "{ expiringCredentials(days: 7) { id } }".to_string(),
+            serde_json::json!({ "days": 7 }),
+        ),
+        (
+            "platformRoles",
+            format!(r#"{{ platformRoles(principalId: "{id}") {{ role }} }}"#),
+            on_id("principalId"),
+        ),
+        (
+            "grantPlatformRole",
+            format!(r#"mutation {{ grantPlatformRole(principalId: "{id}", role: "auditor") }}"#),
+            serde_json::json!({ "principalId": id, "role": "auditor" }),
+        ),
+        (
+            "revokePlatformRole",
+            format!(r#"mutation {{ revokePlatformRole(principalId: "{id}", role: "auditor") }}"#),
+            serde_json::json!({ "principalId": id, "role": "auditor" }),
+        ),
+        (
+            "systemStatus",
+            "{ systemStatus { version } }".to_string(),
+            serde_json::json!({}),
+        ),
+        (
+            "signingKeys",
+            "{ signingKeys { kid } }".to_string(),
+            serde_json::json!({}),
+        ),
+        (
+            "rotateSigningKeys",
+            "mutation { rotateSigningKeys }".to_string(),
+            serde_json::json!({}),
+        ),
+    ];
     let operations: Vec<_> = (operations.into_iter().chain(by_id))
         .chain(on_members)
         .chain(on_invitations)
@@ -1126,6 +1232,7 @@ async fn shared_operations_ask_their_callout_once() {
         .chain(on_credentials)
         .chain(on_certificates)
         .chain(on_endpoints)
+        .chain(on_platform)
         .collect();
     let asked = operations
         .iter()

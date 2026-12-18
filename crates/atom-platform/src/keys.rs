@@ -45,7 +45,8 @@ pub struct ActiveKeys {
     pub standby: Option<LoadedKey>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SigningKeyStorageMode {
     Encrypted,
     Plaintext,
@@ -60,7 +61,8 @@ impl SigningKeyStorageMode {
     }
 }
 
-#[derive(Debug, Clone)]
+/// A signing key, without its key material.
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct SigningKeyMetadata {
     pub kid: String,
     pub algorithm: String,

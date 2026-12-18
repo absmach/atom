@@ -5,7 +5,9 @@ description: Find credentials that are about to expire.
 
 The `expiringCredentials` query lists active credentials that expire within a
 number of days, so they can be rotated before integrations break. It needs the
-`manage_platform` action on the platform.
+`manage_platform` action on the platform. Over REST it is
+`GET /credentials/expiring?days=&entity_id=&kind=&limit=&offset=`, which also
+answers the `total`.
 
 ## Arguments
 

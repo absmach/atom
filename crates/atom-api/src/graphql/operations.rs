@@ -1,9 +1,9 @@
 use async_graphql::{Context, Enum, Object, Result, SimpleObject};
 
 use crate::{
-    audit, health,
+    health,
     keys::{self, SigningKeyStorageMode},
-    models::enums::AuditOutcome,
+    platform,
     state::AppState,
 };
 
@@ -122,31 +122,19 @@ impl OperationsQuery {
     async fn system_status(&self, ctx: &Context<'_>) -> Result<GqlSystemStatus> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        crate::authz::proton::require(
-            state.pool(),
-            &auth,
-            crate::authz::proton::Check::platform(&auth, "manage_platform"),
-        )
-        .await
-        .map_err(gql_error)?;
-        let (_, axum::Json(status)) = health::readiness(state).await;
+        let status = platform::system_status(state, &auth)
+            .await
+            .map_err(gql_error)?;
         Ok(status.into())
     }
 
     async fn signing_keys(&self, ctx: &Context<'_>) -> Result<Vec<GqlSigningKey>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        crate::authz::proton::require(
-            state.pool(),
-            &auth,
-            crate::authz::proton::Check::platform(&auth, "read_platform"),
-        )
-        .await
-        .map_err(gql_error)?;
-        keys::list_metadata(state.pool())
+        let keys = platform::signing_keys(state, &auth)
             .await
-            .map(|keys| keys.into_iter().map(GqlSigningKey::from).collect())
-            .map_err(gql_error)
+            .map_err(gql_error)?;
+        Ok(keys.into_iter().map(GqlSigningKey::from).collect())
     }
 }
 
@@ -155,40 +143,9 @@ impl OperationsMutation {
     async fn rotate_signing_keys(&self, ctx: &Context<'_>) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        crate::authz::proton::require(
-            state.pool(),
-            &auth,
-            crate::authz::proton::Check::platform(&auth, "rotate_keys"),
-        )
-        .await
-        .map_err(gql_error)?;
-        let mut tx = state
-            .begin()
-            .await
-            .map_err(|e| gql_error(crate::error::db_err(e)))?;
-        let new_keys = keys::rotate_in_tx(&mut tx, &state.config.signing_keys)
+        platform::rotate_signing_keys(state, &auth)
             .await
             .map_err(gql_error)?;
-        audit::commit_with_audit(
-            state.pool(),
-            tx,
-            state.config.events.enabled(),
-            &audit::AuditEvent {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: None,
-                target_kind: Some("signing_key"),
-                target_id: None,
-                event: "signing_key.rotate",
-                outcome: AuditOutcome::Allow,
-                details: serde_json::json!({"transport": "graphql"}),
-            },
-        )
-        .await
-        .map_err(gql_error)?;
-        // Only swap the in-memory key set once the rotation is durably
-        // committed — otherwise a rolled-back rotation would leave the process
-        // signing with a primary key no longer in the database.
-        *state.keys.write().await = new_keys;
         Ok(true)
     }
 }

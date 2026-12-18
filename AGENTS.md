@@ -6,7 +6,7 @@ Lightweight replacement for Keycloak — single Rust binary backed by PostgreSQL
 
 - **Language:** Rust (edition 2021)
 - **HTTP framework:** Axum 0.7
-- **APIs:** GraphQL (async-graphql `=7.2.1`, depth/complexity/introspection limits) + gRPC (Tonic 0.12 + tonic-health). REST covers tenants, members, invitations, entities, credentials, certificates, authorities and API endpoints so far (`/tenants`, `/invitations`, `/entities`, `/access-tokens`, `/auth/password/change`, `/certificates`, `/authorities`, `/api-endpoints`), next to auth, `/app/*` and files.
+- **APIs:** GraphQL (async-graphql `=7.2.1`, depth/complexity/introspection limits) + gRPC (Tonic 0.12 + tonic-health). REST covers tenants, members, invitations, entities, credentials, certificates, authorities, API endpoints, audit, platform roles, status, signing keys and checks so far (`/tenants`, `/invitations`, `/entities`, `/access-tokens`, `/auth/password/change`, `/certificates`, `/authorities`, `/api-endpoints`, `/audit-logs`, `/credentials/expiring`, `/platform-roles`, `/system/status`, `/signing-keys`, `/authz/*`), next to auth, `/app/*` and files.
 - **Database:** PostgreSQL or SQLite via sqlx 0.8.6, selected by `DATABASE_URL`. Private per-domain adapters execute native SQL for each backend (dynamic `query`/`query_as`; the `macros` feature is enabled only for `migrate!` — query macros are not used, so no compile-time DB is required). SQLite uses persistent local storage and permits one Atom process per database.
 - **Auth:** argon2 (password hashing); keyed HMAC-SHA256 under the deployment KEK for access-token and shared-key verification (argon2 fallback for access tokens without a KEK); **ES256** JWTs via `p256` with `kid` rotation + JWKS (tokens carry identity/session, never permissions)
 - **PKI:** `rcgen`/`ring`/`ocsp`/`x509-parser` (certificate issuance, CSR, renewal, CRL, OCSP)
@@ -63,12 +63,15 @@ crates/
   │                     JWKS, health/live, health/ready, cert artifacts (rate limit + CORS)
   │  graphql/          schema + per-domain resolvers (the live admin/API surface)
   │  rest/             REST routes for tenants, members, invitations, entities, credentials,
-  │                     certificates, authorities, API endpoints; like their
-  │                     resolvers they only call the services in atom-domain
+  │                     certificates, authorities, API endpoints, platform, checks; like their
+  │                     resolvers they only call the services (atom-domain, atom-pki,
+  │                     and in this crate api_endpoints/service.rs, platform.rs, checks.rs)
   │  grpc.rs           Tonic services: AuthService, AuthzService.Check, CertificateService
   │  mcp.rs            MCP server (`POST /mcp`, stateless Streamable HTTP, Bearer-only):
   │                     each tool is a fixed GraphQL document run with the caller's
   │                     AuthContext, so it inherits every gate/audit path
+  │  platform.rs       audit, expiring credentials, platform roles, status, signing keys
+  │  checks.rs         the check API (check, bulk, explain, authorized ids), gRPC's too
   │  health.rs, api_endpoints/
   atom/              — the binary:
      main.rs, runtime.rs  startup: config, DB, migrations, bootstrap, servers

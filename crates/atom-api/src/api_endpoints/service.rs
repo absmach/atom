@@ -2,7 +2,7 @@
 //! checks the caller, makes the change with its event, and records a failure.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::repo;
@@ -15,7 +15,7 @@ use crate::{
         ApiEndpoint, ApiEndpointExecutionList, ApiEndpointList, CreateApiEndpoint,
         ListApiEndpointExecutions, ListApiEndpoints, UpdateApiEndpoint,
     },
-    operation::{audited, callout},
+    operation::{audited, callout, graphql_args},
     state::AppState,
 };
 
@@ -74,34 +74,6 @@ pub struct EndpointChanges {
     pub request_schema: Option<Value>,
     pub response_mapping: Option<Value>,
     pub status: Option<String>,
-}
-
-/// `value`'s fields as GraphQL names them, nulls left out.
-fn graphql_args(value: &impl Serialize) -> Value {
-    let Ok(Value::Object(fields)) = serde_json::to_value(value) else {
-        return json!({});
-    };
-    let camel = |name: &str| {
-        let mut out = String::with_capacity(name.len());
-        let mut upper = false;
-        for c in name.chars() {
-            if c == '_' {
-                upper = true;
-            } else if upper {
-                out.extend(c.to_uppercase());
-                upper = false;
-            } else {
-                out.push(c);
-            }
-        }
-        out
-    };
-    let fields: Map<String, Value> = fields
-        .into_iter()
-        .filter(|(_, value)| !value.is_null())
-        .map(|(name, value)| (camel(&name), value))
-        .collect();
-    Value::Object(fields)
 }
 
 /// Endpoints are the platform's to manage.

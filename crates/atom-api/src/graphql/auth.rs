@@ -278,12 +278,3 @@ pub(crate) async fn require_read_access(
         .await
         .map_err(gql_error)
 }
-
-pub(crate) async fn require_explain_access(
-    pool: &crate::db::Database,
-    auth: &AuthContext,
-) -> Result<()> {
-    crate::auth::require_explain_access(pool, auth)
-        .await
-        .map_err(gql_error)
-}

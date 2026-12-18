@@ -44,6 +44,20 @@ subject or tenant is allowed nothing.
 gRPC `AuthzService.Check` takes the same fields: `subject_id`, `model`, `id`,
 `action`, `tenant_id` and `context`.
 
+Over REST, `POST /authz/check` takes them in its body, snake_case, and answers
+`{"allowed": false, "reason": "..."}`:
+
+```bash
+curl -X POST http://localhost:8080/authz/check \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"subject_id": "subject-id", "model": "Tenant", "id": "tenant-id", "action": "update", "tenant_id": "tenant-id"}'
+```
+
+Every API asks the same rules through the same code, and audits the check
+with the API that asked in its `transport` detail: `api` for GraphQL and REST,
+`grpc` for gRPC.
+
 ## authzExplain
 
 `authzExplain` takes the same input and returns each step of the decision:
@@ -92,3 +106,12 @@ query {
 
 Ids come in order. Pass `nextAfter` as `after` for the next page; it is empty
 on the last page. The records are found among those the subject may read.
+
+## Over REST
+
+| GraphQL | REST |
+|---|---|
+| `authzCheck` | `POST /authz/check` |
+| `authzBulkCheck` | `POST /authz/check/bulk`, a JSON array of checks |
+| `authzExplain` | `POST /authz/explain` |
+| `authorizedObjectIds` | `POST /authz/authorized-ids` |

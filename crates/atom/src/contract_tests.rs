@@ -1446,13 +1446,21 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
             .contains("Check::platform(auth, \"manage_platform\")"));
     }
 
-    let operations = include_str!("../../atom-api/src/graphql/operations.rs");
-    assert!(function_section(operations, "system_status")
-        .contains("Check::platform(&auth, \"manage_platform\")"));
-    assert!(function_section(operations, "signing_keys")
-        .contains("Check::platform(&auth, \"read_platform\")"));
-    assert!(function_section(operations, "rotate_signing_keys")
-        .contains("Check::platform(&auth, \"rotate_keys\")"));
+    // Status and keys: the resolver signs the caller in, the service checks
+    // the rule.
+    let resolvers = include_str!("../../atom-api/src/graphql/operations.rs");
+    let service = include_str!("../../atom-api/src/platform.rs");
+    for (operation, action) in [
+        ("system_status", "manage_platform"),
+        ("signing_keys", "read_platform"),
+        ("rotate_signing_keys", "rotate_keys"),
+    ] {
+        let resolver = function_section(resolvers, operation);
+        assert!(resolver.contains("require_auth(ctx)?"));
+        assert!(resolver.contains(&format!("platform::{operation}(state, &auth)")));
+        assert!(top_level_async_function_section(service, operation)
+            .contains(&format!("require(state, auth, \"{action}\").await?")));
+    }
 
     let access = include_str!("../../atom-domain/src/authz/access.rs");
     assert!(access.contains("if auth.entity_id == subject_id"));

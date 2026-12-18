@@ -9,6 +9,15 @@ Reads audit log entries that Atom writes for authorization checks, logins, logou
 
 Successful high-volume `authz.check`, `auth.login`, and gRPC credential-authentication allow events are not written to `audit_logs` by default. Atom counts them in metrics and emits traces instead. Set `ATOM_AUDIT_HOT_PATH_ALLOW_DB_ENABLED=true` to persist those allow events too. Deny/error audit events, explicit `authz.explain` calls, admin mutations, lifecycle events, and credential changes remain durable DB audit.
 
+Over REST: `GET /audit-logs` takes the same arguments as query parameters,
+snake_case (`actor_entity_id`, `tenant_id`, `target_kind`, `target_id`,
+`event`, `outcome`, `from`, `to`, `limit`, `offset`), and
+`GET /entities/{id}/audit-logs` answers `entityAuditLogs`.
+
+Who reads what: who reads or manages the platform reads every row; a tenant's
+admins read their tenant's rows, and asking for another tenant is
+`FORBIDDEN`.
+
 ## Arguments
 
 | Parameter | Type | Default | Description |

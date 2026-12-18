@@ -204,6 +204,12 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
         "/certificates",
         "/authorities",
         "/api-endpoints",
+        "/audit-logs",
+        "/credentials",
+        "/platform-roles",
+        "/system",
+        "/signing-keys",
+        "/authz",
     ]
     .iter()
     .any(|root| {

@@ -8,6 +8,7 @@ pub mod credentials;
 pub mod entities;
 pub mod invitations;
 pub mod members;
+pub mod platform;
 pub mod tenants;
 
 use axum::{

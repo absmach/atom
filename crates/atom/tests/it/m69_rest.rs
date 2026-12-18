@@ -984,3 +984,238 @@ async fn api_endpoints_are_managed_over_rest() {
     )
     .await;
 }
+
+#[tokio::test]
+#[ignore]
+async fn the_platform_is_run_over_rest() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, bob_t) = w.person("bob").await;
+    make_platform_admin(&db, ada).await;
+
+    // Bob administers a tenant of his own: he reads its audit, and no other.
+    let name = format!("Audit {}", Uuid::new_v4());
+    let made = ask(
+        &w,
+        &bob_t,
+        201,
+        Method::POST,
+        "/tenants",
+        Some(json!({ "name": name })),
+    )
+    .await;
+    let tenant = made["id"].as_str().expect("id").to_string();
+    let other = format!("Other {}", Uuid::new_v4());
+    let made = ask(
+        &w,
+        &ada_t,
+        201,
+        Method::POST,
+        "/tenants",
+        Some(json!({ "name": other })),
+    )
+    .await;
+    let theirs = made["id"].as_str().expect("id").to_string();
+    let event = format!("rest.audit.{}", Uuid::new_v4().simple());
+    for (tenant, outcome) in [(&tenant, "allow"), (&theirs, "deny")] {
+        crate::common::db::query_shared(
+            "INSERT INTO audit_logs (tenant_id, event, outcome) VALUES ($1, $2, $3)",
+        )
+        .bind(Uuid::parse_str(tenant).unwrap())
+        .bind(&event)
+        .bind(outcome)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let mine = format!("/audit-logs?event={event}");
+    let logs = ask(&w, &bob_t, 200, Method::GET, &mine, None).await;
+    assert_eq!(logs["total"], 1, "{logs}");
+    assert_eq!(logs["items"][0]["tenant_id"], json!(tenant));
+    let all = ask(&w, &ada_t, 200, Method::GET, &mine, None).await;
+    assert_eq!(all["total"], 2, "{all}");
+    let denied = format!("{mine}&outcome=deny");
+    let denied = ask(&w, &ada_t, 200, Method::GET, &denied, None).await;
+    assert_eq!(denied["items"][0]["tenant_id"], json!(theirs));
+    let not_mine = format!("/audit-logs?tenant_id={theirs}");
+    ask(&w, &bob_t, 403, Method::GET, &not_mine, None).await;
+    ask(
+        &w,
+        &ada_t,
+        400,
+        Method::GET,
+        "/audit-logs?outcome=maybe",
+        None,
+    )
+    .await;
+    ask(&w, &ada_t, 400, Method::GET, "/audit-logs?actor=me", None).await;
+    let entity = format!("/entities/{bob}/audit-logs");
+    ask(&w, &ada_t, 200, Method::GET, &entity, None).await;
+
+    // Credentials nearing expiry are the platform's to see.
+    let expiring = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::GET,
+        "/credentials/expiring?days=7",
+        None,
+    )
+    .await;
+    assert!(
+        expiring["items"].is_array() && expiring["total"].is_i64(),
+        "{expiring}"
+    );
+    ask(&w, &bob_t, 403, Method::GET, "/credentials/expiring", None).await;
+
+    // Platform roles: a caller sees its own; changing them is the platform's.
+    let own = format!("/platform-roles?principal_id={bob}");
+    assert_eq!(
+        ask(&w, &bob_t, 200, Method::GET, &own, None).await,
+        json!([])
+    );
+    ask(&w, &bob_t, 403, Method::GET, "/platform-roles", None).await;
+    let role = format!("/platform-roles/{bob}/auditor");
+    let grant = ask(&w, &ada_t, 200, Method::PUT, &role, None).await;
+    assert_eq!(grant, json!({ "changed": true }));
+    let again = ask(&w, &ada_t, 200, Method::PUT, &role, None).await;
+    assert_eq!(again, json!({ "changed": false }));
+    let held = ask(&w, &bob_t, 200, Method::GET, &own, None).await;
+    assert_eq!(held[0]["role"], "auditor");
+    ask(
+        &w,
+        &ada_t,
+        400,
+        Method::PUT,
+        &format!("/platform-roles/{bob}/Auditor"),
+        None,
+    )
+    .await;
+    let self_grant = format!("/platform-roles/{bob}/atom-admin");
+    ask(&w, &bob_t, 403, Method::PUT, &self_grant, None).await;
+    let revoked = ask(&w, &ada_t, 200, Method::DELETE, &role, None).await;
+    assert_eq!(revoked, json!({ "changed": true }));
+    let gone = ask(&w, &ada_t, 200, Method::DELETE, &role, None).await;
+    assert_eq!(gone, json!({ "changed": false }));
+
+    // A refused change is recorded, as a granted one is.
+    let refused: i64 = crate::common::db::query_scalar(
+        r#"SELECT COUNT(*) FROM event_outbox
+           WHERE event = 'platform_role.grant' AND actor_entity_id = $1
+             AND payload->>'outcome' = 'deny'"#,
+        r#"SELECT COUNT(*) FROM event_outbox
+           WHERE event = 'platform_role.grant' AND actor_entity_id = $1
+             AND json_extract(payload, '$.outcome') = 'deny'"#,
+    )
+    .bind(bob)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(refused, 1);
+
+    // Status and keys.
+    let status = ask(&w, &ada_t, 200, Method::GET, "/system/status", None).await;
+    assert!(
+        status["version"].is_string() && status["database"]["status"].is_string(),
+        "{status}"
+    );
+    ask(&w, &bob_t, 403, Method::GET, "/system/status", None).await;
+    let keys = ask(&w, &ada_t, 200, Method::GET, "/signing-keys", None).await;
+    let before = keys.as_array().expect("keys").len();
+    assert!(
+        keys[0]["kid"].is_string() && keys[0]["storage_mode"].is_string(),
+        "{keys}"
+    );
+    assert!(keys[0].get("private_key_pem").is_none());
+    ask(&w, &bob_t, 403, Method::POST, "/signing-keys/rotate", None).await;
+    ask(&w, &ada_t, 204, Method::POST, "/signing-keys/rotate", None).await;
+    let keys = ask(&w, &ada_t, 200, Method::GET, "/signing-keys", None).await;
+    assert!(keys.as_array().unwrap().len() > before.min(1), "{keys}");
+
+    // Checks: who may ask about whom, and how many at once.
+    let record = Uuid::new_v4();
+    let about_bob = json!({ "subject_id": bob, "model": "Device", "id": record, "action": "read" });
+    let decision = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::POST,
+        "/authz/check",
+        Some(about_bob.clone()),
+    )
+    .await;
+    assert_eq!(decision["allowed"], false);
+    assert!(decision["reason"].is_string());
+    let about_ada = json!({ "subject_id": ada, "model": "Device", "id": record, "action": "read" });
+    ask(
+        &w,
+        &bob_t,
+        403,
+        Method::POST,
+        "/authz/check",
+        Some(about_ada),
+    )
+    .await;
+    let mut unknown = about_bob.clone();
+    unknown["model"] = json!("Nothing");
+    ask(&w, &ada_t, 400, Method::POST, "/authz/check", Some(unknown)).await;
+    let mut odd = about_bob.clone();
+    odd["context"] = json!({ "ip": 4 });
+    ask(&w, &ada_t, 400, Method::POST, "/authz/check", Some(odd)).await;
+    let three = json!([about_bob, about_bob, about_bob]);
+    let answers = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::POST,
+        "/authz/check/bulk",
+        Some(three),
+    )
+    .await;
+    assert_eq!(answers.as_array().unwrap().len(), 3);
+    let many = Value::Array(vec![about_bob.clone(); 21]);
+    ask(
+        &w,
+        &ada_t,
+        400,
+        Method::POST,
+        "/authz/check/bulk",
+        Some(many),
+    )
+    .await;
+    let explained = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::POST,
+        "/authz/explain",
+        Some(about_bob.clone()),
+    )
+    .await;
+    assert_eq!(explained["allowed"], false);
+    assert!(explained["steps"].is_array(), "{explained}");
+    ask(
+        &w,
+        &bob_t,
+        403,
+        Method::POST,
+        "/authz/explain",
+        Some(about_bob),
+    )
+    .await;
+    let ids = json!({ "subject_id": bob, "model": "Device", "action": "read" });
+    let page = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::POST,
+        "/authz/authorized-ids",
+        Some(ids),
+    )
+    .await;
+    assert_eq!(page, json!({ "ids": [], "next_after": null }));
+
+    // Ada still signs in after the rotation: the old key still validates.
+    ask(&w, &ada_t, 200, Method::GET, "/platform-roles", None).await;
+}

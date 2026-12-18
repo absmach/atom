@@ -304,6 +304,33 @@ pub fn create_router(state: AppState) -> Router {
             "/api-endpoints/:id/disable",
             post(rest::api_endpoints::disable),
         )
+        .route("/audit-logs", get(rest::platform::audit_logs))
+        .route(
+            "/entities/:id/audit-logs",
+            get(rest::platform::entity_audit_logs),
+        )
+        .route(
+            "/credentials/expiring",
+            get(rest::platform::expiring_credentials),
+        )
+        .route("/platform-roles", get(rest::platform::platform_roles))
+        .route(
+            "/platform-roles/:principal_id/:role",
+            put(rest::platform::grant_platform_role).delete(rest::platform::revoke_platform_role),
+        )
+        .route("/system/status", get(rest::platform::system_status))
+        .route("/signing-keys", get(rest::platform::signing_keys))
+        .route(
+            "/signing-keys/rotate",
+            post(rest::platform::rotate_signing_keys),
+        )
+        .route("/authz/check", post(rest::platform::check))
+        .route("/authz/check/bulk", post(rest::platform::bulk_check))
+        .route("/authz/explain", post(rest::platform::explain))
+        .route(
+            "/authz/authorized-ids",
+            post(rest::platform::authorized_ids),
+        )
         .route("/certificates", get(rest::certificates::list))
         .route("/certificates/revoke", post(rest::certificates::revoke))
         .route(
@@ -417,9 +444,6 @@ mod tests {
             ("GET", "/capabilities"),
             ("GET", "/policies"),
             ("GET", "/profiles"),
-            ("POST", "/authz/check"),
-            ("POST", "/authz/check/bulk"),
-            ("POST", "/authz/explain"),
             ("GET", "/audit"),
             ("GET", "/admin/orphan-policies"),
             ("GET", "/admin/unprotected-resources"),

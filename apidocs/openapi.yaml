@@ -53,6 +53,10 @@ tags:
     description: The certificate authorities that issue them; GraphQL's operations, by the same names
   - name: API endpoints
     description: Managing custom API endpoints, which /api/custom serves; GraphQL's operations, by the same names
+  - name: Platform
+    description: The audit trail, credentials nearing expiry, platform roles, status and signing keys; GraphQL's operations, by the same names
+  - name: Authorization checks
+    description: May a subject do an action on a record, as the app's rules answer; GraphQL's operations, by the same names
   - name: GraphQL
     description: Domain and administrative GraphQL operations
   - name: MCP
@@ -3298,6 +3302,498 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "409":
           $ref: "#/components/responses/Conflict"
+  /audit-logs:
+    get:
+      tags: [Platform]
+      operationId: auditLogs
+      summary: The audit rows the caller may read, newest first
+      description: >-
+        All of them for who reads or manages the platform; else those of the tenants the caller administers.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: actor_entity_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: tenant_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: target_kind
+          in: query
+          schema:
+            type: string
+        - name: target_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: event
+          in: query
+          schema:
+            type: string
+        - name: outcome
+          in: query
+          schema:
+            type: string
+            enum: [allow, deny, error]
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: A page of audit rows
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /entities/{id}/audit-logs:
+    get:
+      tags: [Platform]
+      operationId: entityAuditLogs
+      summary: The most recent 50 audit rows about an entity
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Audit rows
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /credentials/expiring:
+    get:
+      tags: [Platform]
+      operationId: expiringCredentials
+      summary: Credentials nearing expiry, or expired already
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: days
+          in: query
+          schema:
+            type: integer
+            default: 30
+        - name: entity_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: kind
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: A page of credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpiringCredentialList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /platform-roles:
+    get:
+      tags: [Platform]
+      operationId: platformRoles
+      summary: The platform roles held
+      description: >-
+        A caller sees its own; seeing anyone's is reading the platform.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: principal_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The roles
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PlatformRole"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /platform-roles/{principal_id}/{role}:
+    put:
+      tags: [Platform]
+      operationId: grantPlatformRole
+      summary: Grant a platform role
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: principal_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: role
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9_-]*$'
+      responses:
+        "200":
+          description: Whether it was not held already
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleChange"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Platform]
+      operationId: revokePlatformRole
+      summary: Revoke a platform role
+      description: >-
+        One the bootstrap file provisions changes only there (409).
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: principal_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: role
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9_-]*$'
+      responses:
+        "200":
+          description: Whether it was held
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleChange"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /system/status:
+    get:
+      tags: [Platform]
+      operationId: systemStatus
+      summary: How the platform is
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Its components, pool, keys, retention and limits
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformStatus"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /signing-keys:
+    get:
+      tags: [Platform]
+      operationId: signingKeys
+      summary: The signing keys, without their key material
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The keys
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SigningKeyMetadata"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /signing-keys/rotate:
+    post:
+      tags: [Platform]
+      operationId: rotateSigningKeys
+      summary: Make a new primary signing key
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Rotated; the old key still validates the tokens it signed
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /authz/check:
+    post:
+      tags: [Authorization checks]
+      operationId: authzCheck
+      summary: May a subject do an action on a record?
+      description: >-
+        A caller may ask about itself; about another, it needs check_access in the tenant or on the platform.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthzCheckRequest"
+      responses:
+        "200":
+          description: The decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthzDecision"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /authz/check/bulk:
+    post:
+      tags: [Authorization checks]
+      operationId: authzBulkCheck
+      summary: At most 20 checks, answered in order
+      description: >-
+        One check the caller may not ask fails them all.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              maxItems: 20
+              items:
+                $ref: "#/components/schemas/AuthzCheckRequest"
+      responses:
+        "200":
+          description: The decisions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AuthzDecision"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /authz/explain:
+    post:
+      tags: [Authorization checks]
+      operationId: authzExplain
+      summary: How the app's rules answer a check
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthzCheckRequest"
+      responses:
+        "200":
+          description: The explanation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthzExplanation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /authz/authorized-ids:
+    post:
+      tags: [Authorization checks]
+      operationId: authorizedObjectIds
+      summary: The records a subject may do an action on
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthorizedIdsRequest"
+      responses:
+        "200":
+          description: A page of record ids
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthorizedIdPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /auth/public-config:
     get:
       tags: [Authentication]
@@ -5651,6 +6147,143 @@ components:
           items: { $ref: "#/components/schemas/ApiEndpointExecution" }
         total: { type: integer }
 
+    AuditLog:
+      type: object
+      additionalProperties: false
+      required: [id, event, outcome, details, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor_entity_id: { type: string, format: uuid, nullable: true }
+        tenant_id: { type: string, format: uuid, nullable: true }
+        target_kind: { type: string, nullable: true }
+        target_id: { type: string, format: uuid, nullable: true }
+        event: { type: string }
+        outcome: { type: string, enum: [allow, deny, error] }
+        details: { type: object }
+        created_at: { type: string, format: date-time }
+
+    AuditLogList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AuditLog" }
+        total: { type: integer }
+
+    ExpiringCredentialList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, entity_id, entity_name, entity_kind, kind, status, expires_at, days_remaining, created_at]
+            properties:
+              id: { type: string, format: uuid }
+              entity_id: { type: string, format: uuid }
+              entity_name: { type: string }
+              entity_kind: { type: string }
+              kind: { type: string }
+              status: { type: string }
+              expires_at: { type: string, format: date-time }
+              days_remaining: { type: integer }
+              created_at: { type: string, format: date-time }
+        total: { type: integer }
+
+    PlatformRole:
+      type: object
+      additionalProperties: false
+      required: [principal_id, role, created_at]
+      properties:
+        principal_id: { type: string, format: uuid }
+        role: { type: string }
+        managed_by: { type: string, nullable: true, description: "config when the bootstrap file provisions it" }
+        created_at: { type: string, format: date-time }
+
+    RoleChange:
+      type: object
+      additionalProperties: false
+      required: [changed]
+      properties:
+        changed: { type: boolean }
+
+    SigningKeyMetadata:
+      type: object
+      additionalProperties: false
+      required: [kid, algorithm, status, created_at, storage_mode]
+      properties:
+        kid: { type: string }
+        algorithm: { type: string }
+        status: { type: string }
+        created_at: { type: string, format: date-time }
+        storage_mode: { type: string, enum: [encrypted, plaintext] }
+        key_encryption_key_id: { type: string, nullable: true }
+
+    AuthzCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [subject_id, model, id, action]
+      properties:
+        subject_id: { type: string, format: uuid }
+        model: { type: string }
+        id: { type: string, format: uuid }
+        action: { type: string }
+        tenant_id: { type: string, format: uuid, description: Without one only records outside any tenant are reached }
+        context:
+          type: object
+          additionalProperties: { type: string }
+          description: The request attributes the app declares on the action
+
+    AuthzDecision:
+      type: object
+      additionalProperties: false
+      required: [allowed, reason]
+      properties:
+        allowed: { type: boolean }
+        reason: { type: string }
+
+    AuthzExplanation:
+      type: object
+      additionalProperties: false
+      required: [allowed, steps]
+      properties:
+        allowed: { type: boolean }
+        steps:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, rule, holds]
+            properties:
+              kind: { type: string }
+              rule: { type: string }
+              holds: { type: boolean }
+
+    AuthorizedIdsRequest:
+      type: object
+      additionalProperties: false
+      required: [subject_id, model, action]
+      properties:
+        subject_id: { type: string, format: uuid }
+        model: { type: string }
+        action: { type: string }
+        tenant_id: { type: string, format: uuid }
+        limit: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+        after: { type: string, format: uuid, description: The next_after of the previous page }
+
+    AuthorizedIdPage:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids: { type: array, items: { type: string, format: uuid } }
+        next_after: { type: string, format: uuid, nullable: true }
+
     Authority:
       type: object
       additionalProperties: false
@@ -5786,6 +6419,42 @@ components:
       additionalProperties: false
       required: [status, http_ready, grpc_ready, database, migrations, signing_keys, certificate_issuer, cache, db_pool, signing_key_state, audit_retention, rate_limits]
       properties:
+        status:
+          $ref: "#/components/schemas/ComponentStatus"
+        http_ready:
+          $ref: "#/components/schemas/ComponentCheck"
+        grpc_ready:
+          $ref: "#/components/schemas/ComponentCheck"
+        database:
+          $ref: "#/components/schemas/ComponentCheck"
+        migrations:
+          $ref: "#/components/schemas/ComponentCheck"
+        signing_keys:
+          $ref: "#/components/schemas/ComponentCheck"
+        certificate_issuer:
+          $ref: "#/components/schemas/ComponentCheck"
+        cache:
+          $ref: "#/components/schemas/ComponentCheck"
+        db_pool:
+          $ref: "#/components/schemas/DbPoolStatus"
+        signing_key_state:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/SigningKeyStatus"
+          nullable: true
+        audit_retention:
+          $ref: "#/components/schemas/AuditRetentionStatus"
+        rate_limits:
+          $ref: "#/components/schemas/RateLimitStatus"
+
+    PlatformStatus:
+      description: SystemStatus with the build, for who manages the platform
+      type: object
+      additionalProperties: false
+      required: [version, revision, status, http_ready, grpc_ready, database, migrations, signing_keys, certificate_issuer, cache, db_pool, signing_key_state, audit_retention, rate_limits]
+      properties:
+        version: { type: string }
+        revision: { type: string }
         status:
           $ref: "#/components/schemas/ComponentStatus"
         http_ready:

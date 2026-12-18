@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// One caller holding one platform role.
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
 pub struct PlatformRole {
     pub principal_id: Uuid,
     pub role: String,

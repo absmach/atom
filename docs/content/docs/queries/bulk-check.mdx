@@ -19,6 +19,9 @@ mutation {
 }
 ```
 
+Over REST, `POST /authz/check/bulk` takes the same checks as a JSON array,
+snake_case, and answers an array of decisions.
+
 Each input is checked, and audited, as `authzCheck` checks it. One refused
 input (asking on behalf of another without `check_access`, or an unknown
 model or action) fails the whole call.

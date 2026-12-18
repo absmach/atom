@@ -1,6 +1,7 @@
 //! What every operation does, whichever API asks for it.
 
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{json, Map, Value};
 
 use crate::{
     audit::{self, AuditEvent, AuditMeta},
@@ -13,7 +14,7 @@ use crate::{
 
 /// The operations every API shares, by their GraphQL names: each asks its own
 /// callout, and REST serves it too.
-pub const SHARED: [&str; 67] = [
+pub const SHARED: [&str; 80] = [
     "tenants",
     "tenant",
     "myTenantRoles",
@@ -81,7 +82,49 @@ pub const SHARED: [&str; 67] = [
     "updateApiEndpoint",
     "enableApiEndpoint",
     "disableApiEndpoint",
+    "authorizedObjectIds",
+    "authzCheck",
+    "authzBulkCheck",
+    "authzExplain",
+    "auditLogs",
+    "entityAuditLogs",
+    "expiringCredentials",
+    "platformRoles",
+    "grantPlatformRole",
+    "revokePlatformRole",
+    "systemStatus",
+    "signingKeys",
+    "rotateSigningKeys",
 ];
+
+/// `value`'s fields as GraphQL names them (`tenant_id` is `tenantId`),
+/// nulls left out: the arguments a callout is sent.
+pub fn graphql_args(value: &impl Serialize) -> Value {
+    let Ok(Value::Object(fields)) = serde_json::to_value(value) else {
+        return json!({});
+    };
+    let camel = |name: &str| {
+        let mut out = String::with_capacity(name.len());
+        let mut upper = false;
+        for c in name.chars() {
+            if c == '_' {
+                upper = true;
+            } else if upper {
+                out.extend(c.to_uppercase());
+                upper = false;
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    };
+    let fields: Map<String, Value> = fields
+        .into_iter()
+        .filter(|(_, value)| !value.is_null())
+        .map(|(name, value)| (camel(&name), value))
+        .collect();
+    Value::Object(fields)
+}
 
 /// Ask the callout configured for the operation `name`, if there is one, with
 /// the `args` the operation was given. A refusal is recorded. An operation asks before it does

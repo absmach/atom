@@ -5,13 +5,7 @@
 
 use async_graphql::{Context, Object, Result, SimpleObject, ID};
 
-use crate::{
-    audit,
-    authz::proton::{self, Check},
-    models::enums::AuditOutcome,
-    platform_roles,
-    state::AppState,
-};
+use crate::{platform, platform_roles, state::AppState};
 
 use super::auth::{gql_error, require_auth};
 use super::types::parse_id;
@@ -57,18 +51,10 @@ impl PlatformQuery {
         let principal = principal_id
             .map(|id| parse_id(id, "principalId"))
             .transpose()?;
-        // A caller sees its own; seeing anyone's is reading the platform.
-        if principal != Some(auth.entity_id) {
-            proton::require(state.pool(), &auth, Check::platform(&auth, "read_platform"))
-                .await
-                .map_err(gql_error)?;
-        }
-        Ok(platform_roles::list(state.pool(), principal)
+        let roles = platform::platform_roles(state, &auth, principal)
             .await
-            .map_err(gql_error)?
-            .into_iter()
-            .map(Into::into)
-            .collect())
+            .map_err(gql_error)?;
+        Ok(roles.into_iter().map(Into::into).collect())
     }
 }
 
@@ -82,7 +68,13 @@ impl PlatformMutation {
         principal_id: ID,
         role: String,
     ) -> Result<bool> {
-        change(ctx, principal_id, role, true).await
+        let auth = require_auth(ctx)?;
+        let state = ctx.data::<AppState>()?;
+        let principal = parse_id(principal_id, "principalId")?;
+        let changed = platform::grant_platform_role(state, &auth, principal, role)
+            .await
+            .map_err(gql_error)?;
+        Ok(changed.changed)
     }
 
     /// Take the platform role `role` from `principalId`. True when it held
@@ -93,54 +85,12 @@ impl PlatformMutation {
         principal_id: ID,
         role: String,
     ) -> Result<bool> {
-        change(ctx, principal_id, role, false).await
+        let auth = require_auth(ctx)?;
+        let state = ctx.data::<AppState>()?;
+        let principal = parse_id(principal_id, "principalId")?;
+        let changed = platform::revoke_platform_role(state, &auth, principal, role)
+            .await
+            .map_err(gql_error)?;
+        Ok(changed.changed)
     }
-}
-
-async fn change(ctx: &Context<'_>, principal_id: ID, role: String, grant: bool) -> Result<bool> {
-    let auth = require_auth(ctx)?;
-    let state = ctx.data::<AppState>()?;
-    let principal = parse_id(principal_id, "principalId")?;
-    if !platform_roles::valid_role(&role) {
-        return Err(gql_error(crate::error::AppError::bad_request(
-            "a platform role is lowercase letters, digits, `_` and `-`, starting with a letter",
-        )));
-    }
-    proton::require(
-        state.pool(),
-        &auth,
-        Check::platform(&auth, "manage_platform"),
-    )
-    .await
-    .map_err(gql_error)?;
-    let mut tx = state
-        .begin()
-        .await
-        .map_err(|e| gql_error(crate::error::db_err(e)))?;
-    let changed = match grant {
-        true => platform_roles::grant_in_tx(&mut tx, principal, &role, None).await,
-        false => platform_roles::revoke_in_tx(&mut tx, principal, &role).await,
-    }
-    .map_err(gql_error)?;
-    audit::commit_with_audit(
-        state.pool(),
-        tx,
-        state.config.events.enabled(),
-        &audit::AuditEvent {
-            actor_entity_id: Some(auth.entity_id),
-            tenant_id: None,
-            target_kind: Some("entity"),
-            target_id: Some(principal),
-            event: if grant {
-                "platform_role.grant"
-            } else {
-                "platform_role.revoke"
-            },
-            outcome: AuditOutcome::Allow,
-            details: serde_json::json!({ "role": role, "changed": changed }),
-        },
-    )
-    .await
-    .map_err(gql_error)?;
-    Ok(changed)
 }

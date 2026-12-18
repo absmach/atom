@@ -12,9 +12,8 @@ use uuid::Uuid;
 use crate::{
     audit,
     auth::{authenticate_token, require_any_capability, scope_for_tenant, AuthContext, Scope},
-    authz::{access, proton},
     broker_auth::{service::BrokerAuthServiceServer, BrokerAuth},
-    certs,
+    certs, checks,
     identity::service as identity_service,
     models::enums::{AuditOutcome, CredentialKind},
     operation,
@@ -82,52 +81,18 @@ impl AuthzService for AtomAuthz {
         })
         .await?;
 
-        // The caller's token caps its right to ask on behalf of another.
-        access::require_authz_check_access(self.state.pool(), &auth, subject, tenant)
-            .await
-            .map_err(Status::from)?;
-        proton::known(&req.model, &req.action).map_err(Status::from)?;
-        let check = proton::Check {
-            kind: "check",
-            subject,
-            model: &req.model,
+        let request = checks::CheckRequest {
+            subject_id: subject,
+            model: req.model,
             id,
-            tenant,
-            action: &req.action,
+            action: req.action,
+            tenant_id: tenant,
+            context: Some(req.context.into_iter().collect()),
         };
-        let context = req.context.clone().into_iter().collect();
-        let allowed = proton::allowed_in_context(self.state.pool(), &auth, check, context)
+        let decision = checks::decide(&self.state, &auth, &request, "grpc")
             .await
             .map_err(Status::from)?;
-        let reason = crate::graphql::authz::reason(allowed).to_string();
-        audit::write_hot_path(
-            self.state.pool(),
-            self.state.config.audit_policy,
-            self.state.config.events.enabled(),
-            audit::HotPathAuditKind::AuthzCheck,
-            audit::AuditEvent {
-                actor_entity_id: Some(auth.entity_id),
-                tenant_id: tenant,
-                target_kind: Some("record"),
-                target_id: Some(id),
-                event: "authz.check",
-                outcome: if allowed {
-                    AuditOutcome::Allow
-                } else {
-                    AuditOutcome::Deny
-                },
-                details: serde_json::json!({
-                    "subject_id": subject,
-                    "model": req.model,
-                    "id": id,
-                    "action": req.action,
-                    "reason": reason,
-                    "transport": "grpc",
-                }),
-            },
-        )
-        .await;
-
+        let (allowed, reason) = (decision.allowed, decision.reason.to_string());
         Ok(Response::new(CheckResponse { allowed, reason }))
     }
 }
