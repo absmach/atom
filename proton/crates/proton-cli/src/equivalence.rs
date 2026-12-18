@@ -387,4 +387,120 @@ mod tests {
             assert_eq!(plain, cand, "{held}");
         }
     }
+
+    /// A rule of more alternatives than SQLite takes terms in one compound
+    /// `SELECT` (500) is read in order: it lists, and lists the same.
+    #[test]
+    fn a_rule_of_many_alternatives_lists_on_sqlite() {
+        let fields: Vec<String> = (0..501).map(|i| format!("u{i}: User")).collect();
+        let alternatives: Vec<String> = (0..501)
+            .map(|i| {
+                format!(
+                    "permit (principal, action == Action::\"read\", resource is Doc) when {{ resource.u{i} == principal }};"
+                )
+            })
+            .collect();
+        let c = proton_core::schema::compile(&[
+            proton_core::Source {
+                name: "schema/app.cedarschema".into(),
+                text: format!(
+                    "@tenant entity Shop {{ name: String, member: Role }};\nentity User;\nentity Doc in [Shop] {{ shop: Shop, {} }};",
+                    fields.join(", ")
+                ),
+            },
+            proton_core::Source {
+                name: "schema/access.cedar".into(),
+                text: alternatives.join("\n"),
+            },
+        ]);
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let mut sb = Sandbox::with_tables(&loose_ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.conn
+            .execute_batch(
+                "INSERT INTO doc (id, shop_id, u7_id) VALUES (1, 1, 10), (2, 1, 11), (3, 2, 10);",
+            )
+            .unwrap();
+        let roles = std::collections::BTreeSet::from(["member".to_string()]);
+        let caller = vec![
+            ("caller".to_string(), V::Int(10)),
+            ("caller_kind".to_string(), V::Text("user".into())),
+            ("tenant".to_string(), V::Int(1)),
+            ("now".to_string(), V::Int(0)),
+        ];
+        let q = ListQuery {
+            model: "Doc".into(),
+            ..Default::default()
+        };
+        let plain = walk(&mut sb, &schema, &q, &roles, true, &caller, Strategy::Plain).unwrap();
+        let cand = walk(
+            &mut sb,
+            &schema,
+            &q,
+            &roles,
+            true,
+            &caller,
+            Strategy::Candidates,
+        )
+        .unwrap();
+        // Doc 1 alone: doc 2 is another's, doc 3 in another shop.
+        assert_eq!(plain.0[0].len(), 1, "{:?}", plain.0);
+        assert_eq!(plain.0[0][0][0], V::Int(1));
+        assert_eq!(plain, cand);
+    }
+
+    /// On SQLite the half of a list that does not apply is not run: a caller
+    /// holding nothing among 50,000 projects of its workspace costs far fewer
+    /// steps than reading them (where the owner column is indexed, as the
+    /// rule needs).
+    #[test]
+    fn sqlite_skips_the_half_that_does_not_apply() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        let schema = proton_core::project::load(&dir).unwrap().schema.unwrap();
+        let sb = Sandbox::with_tables(&loose_ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.conn
+            .execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000)
+                 INSERT INTO project (id, workspace_id, name, owner_id, status)
+                 SELECT i, 1, 'p' || i, 11, 'active' FROM n;
+                 -- What `proton advise` asks of the owner rule.
+                 CREATE INDEX project_owner ON project (owner_id);",
+            )
+            .unwrap();
+        let roles = std::collections::BTreeSet::from(["nobody".to_string()]);
+        let q = ListQuery {
+            model: "Project".into(),
+            ..Default::default()
+        };
+        let l = list::list_using(
+            &schema,
+            &q,
+            Some(&roles),
+            Some(true),
+            Dialect::Sqlite,
+            Strategy::Candidates,
+        )
+        .unwrap();
+        let mut stmt = sb.conn.prepare(&l.sql).unwrap();
+        let params: Vec<(&str, Sq)> = vec![
+            (":caller", Sq::Integer(10)),
+            (":caller_kind", Sq::Text("user".into())),
+            (":tenant", Sq::Integer(1)),
+        ];
+        let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params
+            .iter()
+            .filter(|(n, _)| crate::sandbox::uses(&l.sql, n))
+            .map(|(n, v)| (*n, v as &dyn rusqlite::ToSql))
+            .collect();
+        let found = stmt
+            .query(refs.as_slice())
+            .unwrap()
+            .mapped(|_| Ok(()))
+            .count();
+        let steps = stmt.get_status(rusqlite::StatementStatus::VmStep);
+        assert_eq!(found, 0);
+        assert!(
+            steps < 5_000,
+            "{steps} steps: the half that does not apply ran"
+        );
+    }
 }

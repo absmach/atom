@@ -436,8 +436,19 @@ pub fn list_using(
                 // the half that does not apply is skipped whole (a condition
                 // inside would still have Postgres plan and start it).
                 Some(w) => {
-                    let wide = page(&wh, &n);
-                    let narrow = page(&[vec![held(p, d)], wh.clone()].concat(), &n);
+                    // SQLite runs a subquery whatever the condition outside
+                    // it: there each half is limited to no rows where it does
+                    // not apply, and so not read. Postgres skips it on the
+                    // condition alone, and would still plan it otherwise.
+                    let (wide_n, narrow_n) = match d {
+                        Dialect::Sqlite => (
+                            format!("CASE WHEN {w} THEN {limit} ELSE 0 END"),
+                            format!("CASE WHEN {w} THEN 0 ELSE {limit} END"),
+                        ),
+                        Dialect::Postgres => (n.clone(), n.clone()),
+                    };
+                    let wide = page(&wh, &wide_n);
+                    let narrow = page(&[vec![held(p, d)], wh.clone()].concat(), &narrow_n);
                     let outer = match &q.sort {
                         Some(s) => {
                             let f = format!("x.{}", ident(&s.field));
@@ -446,8 +457,14 @@ pub fn list_using(
                         }
                         None => "x.\"id\"".into(),
                     };
+                    let (on_wide, on_narrow) = match d {
+                        Dialect::Postgres => (format!(" WHERE {w}"), format!(" WHERE NOT {w}")),
+                        // The limits already say; each copy of the
+                        // condition would be counted again.
+                        Dialect::Sqlite => (String::new(), String::new()),
+                    };
                     format!(
-                        "SELECT * FROM (SELECT * FROM (\n{wide}\n) wide WHERE {w}\nUNION ALL\nSELECT * FROM (\n{narrow}\n) narrow WHERE NOT {w}) x\nORDER BY {outer}"
+                        "SELECT * FROM (SELECT * FROM (\n{wide}\n) wide{on_wide}\nUNION ALL\nSELECT * FROM (\n{narrow}\n) narrow{on_narrow}) x\nORDER BY {outer}"
                     )
                 }
             }
@@ -600,7 +617,14 @@ mod tests {
             l.sql
         );
         assert!(l.columns.iter().any(|c| c.name == "project.name"));
-        assert!(l.sql.contains("\nLIMIT 10\n") || l.sql.ends_with("LIMIT 10"));
+        // The page's limit, or on SQLite each half's.
+        assert!(
+            l.sql.contains("\nLIMIT 10\n")
+                || l.sql.ends_with("LIMIT 10")
+                || l.sql.contains("THEN 10 ELSE 0 END"),
+            "{}",
+            l.sql
+        );
         assert!(list(
             &s,
             &q(r#"{"model":"Task","joins":["title"]}"#),

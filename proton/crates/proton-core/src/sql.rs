@@ -815,8 +815,13 @@ pub(crate) fn read_paths(
         d,
         n: 0,
     };
-    l.paths(&allow, m)
+    // Each source is a term of one compound `SELECT`, which SQLite caps at
+    // 500: past a budget, the rule's records are read in order instead.
+    l.paths(&allow, m).filter(|p| p.sources.len() <= SOURCES)
 }
+
+/// The most sources a rule's records are gathered from.
+const SOURCES: usize = 200;
 
 /// A term that does not depend on the record.
 fn row_free_term(t: &Term) -> bool {
