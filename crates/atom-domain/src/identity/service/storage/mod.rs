@@ -677,17 +677,6 @@ pub(super) async fn canonical_login_identity(
     }
 }
 
-pub(super) async fn legacy_login_identities(
-    pool: &Database,
-    email: &str,
-    tenant_id: Option<Uuid>,
-) -> Result<Vec<StoredLoginIdentity>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::legacy_login_identities(p, email, tenant_id).await,
-        Database::Sqlite(d) => sqlite::legacy_login_identities(&d.pool, email, tenant_id).await,
-    }
-}
-
 pub(super) async fn password_credential(
     pool: &Database,
     entity_id: Uuid,

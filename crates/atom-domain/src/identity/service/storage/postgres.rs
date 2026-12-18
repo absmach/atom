@@ -183,7 +183,8 @@ pub(super) async fn unverified_email_owner(
            FROM entity_emails ee
            JOIN entities e ON e.id = ee.entity_id
            LEFT JOIN tenants t ON t.id = e.tenant_id
-           WHERE ee.email = $1
+           WHERE lower(ee.email) = lower($1)
+             AND ee.deleted_at IS NULL
              AND ee.verified_at IS NULL
              AND e.kind = 'human'
              AND e.status = 'active'
@@ -227,7 +228,8 @@ pub(super) async fn password_reset_email_owner(
            FROM entity_emails ee
            JOIN entities e ON e.id = ee.entity_id
            LEFT JOIN tenants t ON t.id = e.tenant_id
-           WHERE ee.email = $1
+           WHERE lower(ee.email) = lower($1)
+             AND ee.deleted_at IS NULL
              AND e.kind = 'human'
              AND e.status = 'active'
              AND e.deleted_at IS NULL
@@ -412,7 +414,7 @@ pub(super) async fn email_is_taken(
     new_email: &str,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS (SELECT 1 FROM entity_emails WHERE email = $1 AND deleted_at IS NULL)"#,
+        r#"SELECT EXISTS (SELECT 1 FROM entity_emails WHERE lower(email) = lower($1) AND deleted_at IS NULL)"#,
     )
     .bind(new_email)
     .fetch_one(pool)
@@ -651,7 +653,7 @@ pub(super) async fn canonical_login_identity(
         r#"SELECT e.id, e.tenant_id, e.status, ee.verified_at
            FROM entity_emails ee
            JOIN entities e ON e.id = ee.entity_id
-           WHERE ee.email = $1
+           WHERE lower(ee.email) = lower($1)
              AND ee.deleted_at IS NULL
              AND e.deleted_at IS NULL
              AND ($2::uuid IS NULL OR e.tenant_id = $2)"#,
@@ -659,25 +661,6 @@ pub(super) async fn canonical_login_identity(
     .bind(email)
     .bind(tenant_id)
     .fetch_optional(pool)
-    .await
-}
-
-pub(super) async fn legacy_login_identities(
-    pool: &sqlx::PgPool,
-    email: &str,
-    tenant_id: Option<Uuid>,
-) -> Result<Vec<StoredLoginIdentity>, sqlx::Error> {
-    sqlx::query_as::<_, StoredLoginIdentity>(
-        r#"SELECT e.id, e.tenant_id, e.status
-           FROM entities e
-           WHERE lower(btrim(e.attributes->>'email')) = $1
-             AND e.deleted_at IS NULL
-             AND ($2::uuid IS NULL OR e.tenant_id = $2)
-           LIMIT 2"#,
-    )
-    .bind(email)
-    .bind(tenant_id)
-    .fetch_all(pool)
     .await
 }
 
@@ -1002,7 +985,7 @@ pub(super) async fn lock_oauth_email(
         r#"SELECT ee.entity_id, ee.verified_at
          FROM entity_emails ee
          JOIN principals p ON p.id = ee.entity_id
-         WHERE ee.email = $1 AND ee.deleted_at IS NULL
+         WHERE lower(ee.email) = lower($1) AND ee.deleted_at IS NULL
          FOR UPDATE OF p, ee"#,
     )
     .bind(email)

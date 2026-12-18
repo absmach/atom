@@ -2079,44 +2079,15 @@ async fn login_identity_by_email(
     email: &str,
     tenant_id: Option<Uuid>,
 ) -> Result<Option<LoginIdentity>, AppError> {
-    let canonical = storage::canonical_login_identity(pool, email, tenant_id)
+    let row = storage::canonical_login_identity(pool, email, tenant_id)
         .await
         .map_err(db_err)?;
-
-    if let Some(row) = canonical {
-        let verified_at: Option<DateTime<Utc>> = row.verified_at;
-        return Ok(Some(LoginIdentity {
-            entity_id: row.id,
-            tenant_id: row.tenant_id,
-            status: row.status,
-            email_verified: Some(verified_at.is_some()),
-            credential_identifier: Some(email.to_string()),
-        }));
-    }
-
-    let mut rows = storage::legacy_login_identities(pool, email, tenant_id)
-        .await
-        .map_err(db_err)?;
-
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    if rows.len() > 1 {
-        let message = if tenant_id.is_none() {
-            "tenant_id or tenant_alias required for this identifier"
-        } else {
-            "invalid credentials"
-        };
-        return Err(AppError::unauthorized(message));
-    }
-
-    let row = rows.remove(0);
-    Ok(Some(LoginIdentity {
+    Ok(row.map(|row| LoginIdentity {
         entity_id: row.id,
         tenant_id: row.tenant_id,
         status: row.status,
-        email_verified: None,
-        credential_identifier: None,
+        email_verified: Some(row.verified_at.is_some()),
+        credential_identifier: Some(email.to_string()),
     }))
 }
 
