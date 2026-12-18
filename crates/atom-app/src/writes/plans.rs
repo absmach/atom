@@ -4,12 +4,33 @@
 //! caller to commit with what must go with it (its event). Dropped, it is
 //! undone.
 
-use atom_core::db::DbTransaction;
+use std::future::Future;
+
+use atom_core::{db::DbTransaction, error::is_write_conflict};
 use proton_core::list::Value;
 use proton_core::write::Values;
 use uuid::Uuid;
 
 use crate::{App, ListError};
+
+/// How often a write is tried when others change the same record first.
+const ATTEMPTS: usize = 3;
+
+/// Run `write`, again when PostgreSQL undid it for another write of the same
+/// rows. Each run takes a new snapshot, so the caller's roles and the rules
+/// are read again on what the other write left.
+async fn retried<T, F>(write: impl Fn() -> F) -> Result<T, ListError>
+where
+    F: Future<Output = Result<T, ListError>>,
+{
+    for _ in 1..ATTEMPTS {
+        match write().await {
+            Err(ListError::Database(e)) if is_write_conflict(&e) => {}
+            done => return done,
+        }
+    }
+    write().await
+}
 
 impl App {
     /// Return the authorized write transaction for the caller's outbox commit.
@@ -152,7 +173,19 @@ impl App {
         id: Uuid,
         values: &Values,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
-        let caller: crate::Who = caller.into();
+        let caller = caller.into();
+        retried(|| self.update_once(db, caller, tenant, model, id, values)).await
+    }
+
+    async fn update_once(
+        &self,
+        db: &atom_core::db::Database,
+        caller: crate::Who,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        values: &Values,
+    ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let mut tx = db.write_snapshot().await?;
         let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
@@ -186,7 +219,18 @@ impl App {
         model: &str,
         id: Uuid,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
-        let caller: crate::Who = caller.into();
+        let caller = caller.into();
+        retried(|| self.delete_once(db, caller, tenant, model, id)).await
+    }
+
+    async fn delete_once(
+        &self,
+        db: &atom_core::db::Database,
+        caller: crate::Who,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+    ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let mut tx = db.write_snapshot().await?;
         let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
@@ -213,7 +257,22 @@ impl App {
         member: Uuid,
         add: bool,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
-        let caller: crate::Who = caller.into();
+        let caller = caller.into();
+        retried(|| self.member_once(db, caller, tenant, model, id, field, member, add)).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn member_once(
+        &self,
+        db: &atom_core::db::Database,
+        caller: crate::Who,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        field: &str,
+        member: Uuid,
+        add: bool,
+    ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let mut tx = db.write_snapshot().await?;
         let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         let plan = proton_core::write::member_plan(

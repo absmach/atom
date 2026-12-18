@@ -260,7 +260,8 @@ impl Database {
     }
 
     /// Snapshot for an authorized mutation, including its outbox insert.
-    /// A PostgreSQL write conflict can abort the operation (SQLSTATE 40001).
+    /// PostgreSQL undoes it when another write changed the same rows first
+    /// (SQLSTATE 40001, [`crate::error::is_write_conflict`]).
     pub async fn write_snapshot(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
         let timer = crate::metrics::AppTimer::start(self.kind(), "write_snapshot");
         timer.finish(match self {

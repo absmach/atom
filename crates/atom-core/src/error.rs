@@ -183,6 +183,15 @@ impl AppError {
                     tracing::warn!("check violation: {e}");
                     Self::not_retryable(PublicErrorCode::BadRequest, "invalid value")
                 }
+                None if is_busy(e) => {
+                    tracing::warn!("database busy: {e}");
+                    PublicError {
+                        code: PublicErrorCode::ServiceUnavailable,
+                        message: BUSY.into(),
+                        retryable: true,
+                        retry_after_secs: None,
+                    }
+                }
                 None => {
                     tracing::error!("db error: {e}");
                     Self::not_retryable(PublicErrorCode::Internal, "database error")
@@ -251,9 +260,11 @@ impl From<AppError> for tonic::Status {
                         tracing::warn!("check violation: {e}");
                         return tonic::Status::invalid_argument("invalid value");
                     }
-                    DatabaseErrorKind::NotFound
-                    | DatabaseErrorKind::Busy
-                    | DatabaseErrorKind::Internal => {}
+                    DatabaseErrorKind::Busy => {
+                        tracing::warn!("database busy: {e}");
+                        return tonic::Status::unavailable(BUSY);
+                    }
+                    DatabaseErrorKind::NotFound | DatabaseErrorKind::Internal => {}
                 }
                 tracing::error!("db error: {e}");
                 tonic::Status::internal("database error")
@@ -266,12 +277,14 @@ impl From<AppError> for tonic::Status {
     }
 }
 
+const BUSY: &str = "database is busy; retry shortly";
+
 pub fn db_err(e: sqlx::Error) -> AppError {
     match classify_database_error(&e) {
         DatabaseErrorKind::NotFound => AppError::NotFound("not found".to_string()),
         DatabaseErrorKind::Busy => {
             tracing::warn!("database busy: {e}");
-            AppError::ServiceUnavailable("database is busy; retry shortly".to_string())
+            AppError::ServiceUnavailable(BUSY.to_string())
         }
         DatabaseErrorKind::Unique
         | DatabaseErrorKind::ForeignKey
@@ -291,8 +304,9 @@ pub enum DatabaseErrorKind {
     Unique,
     ForeignKey,
     Check,
-    /// SQLite could not take its write lock within the busy timeout; the
-    /// request fails closed as "service unavailable" instead of hanging.
+    /// SQLite could not take its write lock within the busy timeout, or
+    /// PostgreSQL undid the transaction for another's ([`is_write_conflict`]).
+    /// Nothing was written: the caller may ask again.
     Busy,
     Internal,
 }
@@ -361,15 +375,35 @@ fn database_constraint_violation_code(code: Option<&str>) -> Option<DatabaseCons
     }
 }
 
-/// SQLite `SQLITE_BUSY` / `SQLITE_LOCKED` (primary codes 5 and 6, and their
-/// extended variants).
+fn database_code(e: &sqlx::Error) -> Option<std::borrow::Cow<'_, str>> {
+    match e {
+        sqlx::Error::Database(db) => db.code(),
+        _ => None,
+    }
+}
+
 fn is_busy(e: &sqlx::Error) -> bool {
-    let sqlx::Error::Database(db) = e else {
-        return false;
-    };
-    db.code()
-        .and_then(|code| code.parse::<i32>().ok())
-        .is_some_and(|code| matches!(code & 0xff, 5 | 6))
+    database_code(e).is_some_and(|code| is_write_conflict_code(&code) || is_sqlite_busy_code(&code))
+}
+
+/// SQLite `SQLITE_BUSY` / `SQLITE_LOCKED` (primary codes 5 and 6, and their
+/// extended variants). A SQLSTATE has five characters, SQLite's codes fewer.
+fn is_sqlite_busy_code(code: &str) -> bool {
+    code.len() < 5
+        && code
+            .parse::<i32>()
+            .is_ok_and(|code| matches!(code & 0xff, 5 | 6))
+}
+
+/// PostgreSQL's serialization failure and deadlock.
+fn is_write_conflict_code(code: &str) -> bool {
+    matches!(code, "40001" | "40P01")
+}
+
+/// True when PostgreSQL undid a transaction because another one changed the
+/// same rows first. Run again from its start, it sees what the other left.
+pub fn is_write_conflict(e: &sqlx::Error) -> bool {
+    database_code(e).is_some_and(|code| is_write_conflict_code(&code))
 }
 
 /// True for a uniqueness (or primary-key) violation on either backend.
@@ -458,8 +492,8 @@ pub fn entity_write_conflict(e: sqlx::Error) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::{
-        classify_database_error, database_constraint_violation_code, db_err,
-        DatabaseConstraintViolation, DatabaseErrorKind,
+        classify_database_error, database_constraint_violation_code, db_err, is_sqlite_busy_code,
+        is_write_conflict_code, DatabaseConstraintViolation, DatabaseErrorKind,
     };
     use crate::error::AppError;
     use axum::response::IntoResponse;
@@ -513,6 +547,23 @@ mod tests {
         );
         assert_eq!(database_constraint_violation_code(Some("40001")), None);
         assert_eq!(database_constraint_violation_code(None), None);
+    }
+
+    #[test]
+    fn only_locks_and_write_conflicts_are_busy() {
+        for code in ["5", "6", "261", "517"] {
+            assert!(is_sqlite_busy_code(code), "{code}");
+        }
+        for code in ["40001", "40P01"] {
+            assert!(is_write_conflict_code(code) && !is_sqlite_busy_code(code));
+        }
+        // PostgreSQL's "permission denied" ends in the bits of SQLITE_BUSY.
+        for code in ["42501", "23505", "1"] {
+            assert!(
+                !is_sqlite_busy_code(code) && !is_write_conflict_code(code),
+                "{code}"
+            );
+        }
     }
 
     // Issue #101: `public_contract()` is the one exhaustive AppError -> public

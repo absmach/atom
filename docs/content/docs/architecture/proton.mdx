@@ -553,8 +553,11 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   writes. Changes committed before the snapshot apply to it. A revocation
   does not cancel an operation already using an earlier snapshot. Separate
   requests, including subsequent pages, get new snapshots. Authentication
-  happens before the operation. A conflicting PostgreSQL write can abort
-  the transaction, including its outbox insert.
+  happens before the operation. When PostgreSQL undoes an update, a delete or
+  a member change because another write changed the same rows first, Atom
+  runs it again on a new snapshot, up to three times in all. What still
+  conflicts, and any other conflicting write, answers 503 and may be sent
+  again: nothing was written, its event neither.
 - **Tenant-scoped operations run in one tenant.** It is the one the request names
   (`tenant_id`), or the caller's own when the caller belongs to a tenant (a
   device, a person kept in one). A caller that belongs to a tenant naming

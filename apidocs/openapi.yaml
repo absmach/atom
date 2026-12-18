@@ -371,6 +371,8 @@ paths:
         "403": { description: The caller's rules do not allow it, or there is no such record }
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /app/update:
     post:
@@ -401,6 +403,8 @@ paths:
         "403": { description: "The caller's rules do not allow it, the bootstrap configuration manages the record, or there is no such record" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /app/delete:
     post:
@@ -426,6 +430,8 @@ paths:
         "403": { description: The caller's rules do not allow it, or there is no such record }
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /app/members:
     post:
@@ -454,6 +460,8 @@ paths:
         "403": { description: The caller's rules do not allow it, or there is no such record }
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /app/grants:
     get:
@@ -515,6 +523,8 @@ paths:
         "403": { description: The caller may not manage access to the record }
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /app/holders:
     get:
@@ -572,6 +582,8 @@ paths:
         "404": { description: No such grant in this tenant }
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /app/roles:
     post:
@@ -601,6 +613,8 @@ paths:
         "403": { description: The caller may not update the tenant }
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /app/roles/{id}:
     delete:
@@ -618,6 +632,8 @@ paths:
         "404": { description: No such role in this tenant }
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /tenants:
     get:

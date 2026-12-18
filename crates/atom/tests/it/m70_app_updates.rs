@@ -113,3 +113,88 @@ async fn an_update_leaves_a_record_its_rule_still_allows() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+/// Wait until a write on PostgreSQL waits for another's lock. SQLite queues
+/// writers before they begin, where nothing shows it: wait a moment.
+async fn a_write_waits(db: &atom::db::Database) {
+    let atom::db::Database::Postgres(pool) = db else {
+        return tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    };
+    for _ in 0..200 {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("activity");
+        if waiting {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the second write never waited for the first");
+}
+
+/// Two writes of one record at once: the second waits for the first, then
+/// runs on the record the first left, under the rules as they now are.
+#[tokio::test]
+#[ignore]
+async fn a_write_that_waited_for_another_runs_on_what_it_left() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let market = w.tenant("Market").await;
+    let (mia, mia_t) = w.person("mia").await;
+    w.join(market, mia, "provider").await;
+    let slug = format!("studio-{}", Uuid::new_v4());
+    let studio = create(
+        &w,
+        &mia_t,
+        market,
+        "Business",
+        json!({ "owner": mia, "slug": slug, "name": "Studio", "category": "hairdresser" }),
+    )
+    .await;
+    let off = create(
+        &w,
+        &mia_t,
+        market,
+        "TimeOff",
+        json!({ "business": studio, "startsAt": 100, "endsAt": 200 }),
+    )
+    .await;
+    let app = atom_app::atom_project().expect("app");
+    let change = |values: Value| atom_app::write_values(values.as_object().unwrap()).unwrap();
+    let body = |model: &str, id: Uuid, values: Value| json!({ "tenant_id": market, "model": model, "id": id, "values": values });
+
+    // Each changes its own field; neither is lost.
+    let name = change(json!({ "name": "First" }));
+    let first = app
+        .update(&db, mia, Some(market), "Business", studio, &name)
+        .await
+        .expect("first update")
+        .expect("allowed");
+    let category = body("Business", studio, json!({ "category": "barber" }));
+    let ((status, answer), ()) = tokio::join!(post(&w, &mia_t, "/app/update", category), async {
+        a_write_waits(&db).await;
+        first.commit().await.expect("commit");
+    });
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let list = json!({ "tenant_id": market, "model": "Business", "filters": [{ "field": "id", "op": "eq", "value": studio }] });
+    let (_, page) = post(&w, &mia_t, "/app/list", list).await;
+    assert_eq!(page["items"][0]["name"], "First", "{page}");
+    assert_eq!(page["items"][0]["category"], "barber", "{page}");
+
+    // The first leaves nothing the second may update: refused, not an error.
+    let gone = app
+        .delete(&db, mia, Some(market), "TimeOff", off)
+        .await
+        .expect("delete")
+        .expect("allowed");
+    let later = body("TimeOff", off, json!({ "endsAt": 300 }));
+    let ((status, answer), ()) = tokio::join!(post(&w, &mia_t, "/app/update", later), async {
+        a_write_waits(&db).await;
+        gone.commit().await.expect("commit");
+    });
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+}
