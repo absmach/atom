@@ -89,6 +89,13 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether there is no app here yet: no schema file.
+    pub fn is_empty(&self) -> bool {
+        self.project
+            .as_ref()
+            .is_some_and(|p| !p.sources.iter().any(|s| s.name.ends_with(".cedarschema")))
+    }
+
     /// The input files, by role: schema, access policies, properties, tests.
     pub fn inputs(&self) -> Vec<InputFile> {
         let Some(p) = &self.project else {

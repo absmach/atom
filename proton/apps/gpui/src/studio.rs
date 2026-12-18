@@ -303,6 +303,7 @@ impl Studio {
         let theme = cx.theme().clone();
         let ws = self.workspace.read(cx);
         let status = match &ws.project {
+            _ if ws.is_empty() => div().child("no app yet").into_any_element(),
             Some(p) if p.diagnostics.is_empty() => div()
                 .text_color(theme.success)
                 .child("● compiles")
@@ -419,6 +420,10 @@ impl Render for Studio {
             Tab::Tests => vec![main("Tests", self.tests.clone().into_any_element())],
             Tab::Inspect => vec![main("Inspect", self.inspect.clone().into_any_element())],
         };
+        // With no app there is nothing to show but the agent that starts one.
+        if self.workspace.read(cx).is_empty() {
+            panes.clear();
+        }
         panes.push((
             PaneId::Agent,
             "Agent",

@@ -94,6 +94,17 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
     s
 }
 
+/// The request that starts a new app in an empty folder: the agent interviews
+/// the person, then writes it. Codex has no plugins, so it gets the skill by path.
+pub fn new_app(dir: &Path, plugin: &Path) -> String {
+    format!(
+        "Start a new Atom app in {}, which has none yet. Interview me first, then build it, as the \
+         proton-new-app skill says. If you do not have that skill, read and follow {}.",
+        dir.display(),
+        plugin.join("skills/proton-new-app/SKILL.md").display()
+    )
+}
+
 /// The brief followed by the task.
 pub fn request(brief: &str, task: &str) -> String {
     format!("{brief}\nTask: {task}")
@@ -101,7 +112,16 @@ pub fn request(brief: &str, task: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::brief;
+    use super::{brief, new_app};
+
+    #[test]
+    fn a_new_app_names_a_skill_that_is_there() {
+        let plugin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
+        let text = new_app(std::path::Path::new("/tmp/shop"), &plugin);
+        let skill = text.split("follow ").nth(1).unwrap().trim_end_matches('.');
+        let body = std::fs::read_to_string(skill).unwrap();
+        assert!(body.contains("\nname: proton-new-app\n"), "{text}");
+    }
 
     #[test]
     fn briefs_the_model_and_the_rules() {

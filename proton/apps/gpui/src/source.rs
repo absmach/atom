@@ -141,7 +141,13 @@ impl SourceView {
     /// After a reload: new file list; the open file follows the disk unless
     /// it has unsaved edits.
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.files.get(self.current).map(|f| f.name.clone());
+        // A new app just appeared: open its schema.
+        let had_schema = self.files.iter().any(|f| f.name.ends_with(".cedarschema"));
+        let name = self
+            .files
+            .get(self.current)
+            .filter(|_| had_schema)
+            .map(|f| f.name.clone());
         self.files = self.workspace.read(cx).inputs();
         self.update_names(cx);
         let labels: Vec<SharedString> = self.files.iter().map(|f| f.label.clone().into()).collect();

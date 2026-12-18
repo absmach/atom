@@ -1,5 +1,5 @@
 //! Proton Studio, native (GPUI). `proton-gpui [project]` opens the project
-//! (default: the current folder); `proton-gpui mcp [project]` is Proton's
+//! (default: the current folder; made when missing); `proton-gpui mcp [project]` is Proton's
 //! MCP server, so agents started from the app need nothing else installed.
 
 mod agent;
@@ -52,6 +52,11 @@ fn main() {
     let dir = args
         .first()
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
+    // A folder that is not there yet is where a new app goes.
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("error: {}: {e}", dir.display());
+        std::process::exit(2);
+    }
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)

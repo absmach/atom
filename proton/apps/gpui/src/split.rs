@@ -160,7 +160,8 @@ impl Split {
                         d.child(maximize(id, title, max.is_some(), &theme, cx))
                     });
                 let s = pane.style();
-                s.flex_grow = Some(self.panes[&id].weight);
+                // Flexbox leaves room over when the weights sum to less than 1.
+                s.flex_grow = Some(self.panes[&id].weight / open_weight.max(0.01));
                 s.flex_shrink = Some(1.);
                 s.flex_basis = Some(px(0.).into());
                 pane.into_any_element()
