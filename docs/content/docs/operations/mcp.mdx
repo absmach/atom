@@ -224,6 +224,12 @@ client approval settings before connecting a write-capable token. Discovery
 lists the tools regardless of permission. The caller's identity, token scopes
 and app rules determine what actually runs. Sharing requires `manage_access`.
 
+A scoped access token never holds `manage_access`, so `app_create_grant`,
+`app_delete_grant`, `app_list_grants`, `app_holders`, `app_create_role` and
+`app_delete_role` are refused with one, whatever its owner may do. An agent that
+shares records signs in (`login`) and sends its session token instead. That
+token carries all the agent may do, so give such an agent only the roles it needs.
+
 There are no tools for minting tokens, revealing credentials or rotating
 keys. App data returned to an agent can enter its context and logs, so
 restrict sensitive fields in the app policies.

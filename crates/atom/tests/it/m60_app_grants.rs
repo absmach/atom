@@ -1038,3 +1038,187 @@ async fn a_misspelled_field_is_refused() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
 }
+
+/// Two agents of one tenant, each with its own credentials, over MCP alone:
+/// the app's rules and an admin's grants decide what each does on the same
+/// records, not that it is an agent or which tools it is shown.
+#[tokio::test]
+#[ignore]
+async fn two_agents_hold_only_their_own_rights_over_mcp() {
+    let db = crate::common::pool().await;
+    let w = World::start(db.clone()).await;
+    let acme = w.tenant("Acme").await;
+    let other = w.tenant("Other").await;
+    let (ada, ada_t) = w.person("ada").await;
+    w.join(acme, ada, "admin").await;
+    crate::common::make_platform_admin(&db, ada).await;
+    let press = w.device(acme, "press").await;
+    let lathe = w.device(acme, "lathe").await;
+    let foreign = w.device(other, "foreign").await;
+
+    let graphql = |query: &'static str, variables: Value| {
+        let (w, token) = (&w, &ada_t);
+        async move {
+            let body = json!({ "query": query, "variables": variables });
+            let (_, answer) = w.send(Method::POST, "/graphql", token, Some(body)).await;
+            assert!(answer["errors"].is_null(), "{answer}");
+            answer["data"].clone()
+        }
+    };
+    // An admin provisions each: an identity, a role, and credentials.
+    let agent = |name: &'static str, role: &'static str| async move {
+        let made = graphql(
+            "mutation($input: CreateEntityInput!) { createEntity(input: $input) { id } }",
+            json!({ "input": { "name": format!("{name}-{}", Uuid::new_v4()), "kind": "agent", "tenantId": acme } }),
+        )
+        .await;
+        let id = made["createEntity"]["id"].as_str().unwrap().to_string();
+        graphql(
+            "mutation($tenant: ID!, $id: ID!, $roles: [String!]!) { addTenantMember(tenantId: $tenant, entityId: $id, roles: $roles) }",
+            json!({ "tenant": acme, "id": id, "roles": [role] }),
+        )
+        .await;
+        id
+    };
+    let token = |agent: String| async move {
+        let scope = |action: &str| json!({ "model": "Device", "action": action });
+        let made = graphql(
+            "mutation($input: CreateAccessTokenInput!) { createAccessToken(input: $input) { credentialId token } }",
+            json!({ "input": { "subjectId": agent, "name": "mcp", "scopes": [scope("read"), scope("update")] } }),
+        )
+        .await;
+        let text = |key: &str| made["createAccessToken"][key].as_str().unwrap().to_string();
+        (text("token"), text("credentialId"))
+    };
+    // The worker holds an access token, which reads and updates devices at
+    // most. The planner signs in: sharing is for a session, not a token.
+    let planner = agent("planner", "admin").await;
+    let worker = agent("worker", "member").await;
+    let (worker_t, worker_credential) = token(worker.clone()).await;
+    let (narrow_t, _) = token(planner.clone()).await;
+    graphql(
+        "mutation($id: ID!, $password: String!) { createPassword(entityId: $id, password: $password) }",
+        json!({ "id": planner, "password": World::PASSWORD }),
+    )
+    .await;
+    let (status, planner_t) = w.sign_in(&planner, World::PASSWORD).await;
+    assert_eq!(status, StatusCode::OK);
+    let planner_t = planner_t.expect("session");
+
+    // The tool's JSON answer, or the message it was refused with.
+    let call = |token: &str, tool: &'static str, arguments: Value| {
+        let (w, token) = (&w, token.to_string());
+        async move {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments } });
+            let (status, answer) = w.send(Method::POST, "/mcp", &token, Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let text = answer["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{answer}"));
+            match answer["result"]["isError"].as_bool().unwrap() {
+                true => Err(text.to_string()),
+                false => Ok(serde_json::from_str::<Value>(text).expect("JSON")),
+            }
+        }
+    };
+    let devices = |token: &str| {
+        let listed = call(
+            token,
+            "app_list",
+            json!({ "tenant_id": acme, "model": "Device", "total": true }),
+        );
+        async move {
+            let page = listed.await.expect("list");
+            let mut names: Vec<_> = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d["name"].as_str().unwrap().to_string())
+                .collect();
+            names.sort();
+            assert_eq!(page["total"], names.len(), "{page}");
+            names
+        }
+    };
+    let rename = |id: Uuid, name: &str| json!({ "tenant_id": acme, "model": "Device", "id": id, "values": { "name": name } });
+    let share = |template: &str, id: Uuid| json!({ "tenant_id": acme, "template": template, "principal": { "type": "agent", "id": worker }, "resource": on("Device", id) });
+    let forbidden = || Err("forbidden".to_string());
+
+    // The planner is an admin of the tenant; the worker was given nothing,
+    // and cannot give itself anything.
+    assert_eq!(devices(&planner_t).await, ["lathe", "press"]);
+    assert_eq!(devices(&worker_t).await, Vec::<String>::new());
+    for token in [&worker_t, &narrow_t] {
+        let own = share("device_operator", press);
+        assert_eq!(call(token, "app_create_grant", own).await, forbidden());
+    }
+
+    // The planner shares one device to operate and one to look at.
+    let operate = call(
+        &planner_t,
+        "app_create_grant",
+        share("device_operator", press),
+    );
+    let operate = operate.await.expect("grant")["id"].clone();
+    let look = share("device_viewer", lathe);
+    call(&planner_t, "app_create_grant", look)
+        .await
+        .expect("grant");
+    assert_eq!(devices(&worker_t).await, ["lathe", "press"]);
+
+    // On the same records the worker changes one, and the planner both.
+    call(&worker_t, "app_update", rename(press, "press-1"))
+        .await
+        .expect("an operator updates");
+    let refused = call(&worker_t, "app_update", rename(lathe, "mine")).await;
+    assert_eq!(refused, forbidden());
+    assert_eq!(devices(&planner_t).await, ["lathe", "press-1"]);
+    call(&planner_t, "app_update", rename(lathe, "lathe-1"))
+        .await
+        .expect("an admin updates");
+
+    // Taken back, the share is gone at once, and only that one.
+    let grant = json!({ "tenant_id": acme, "id": operate });
+    let refused = call(&worker_t, "app_delete_grant", grant.clone()).await;
+    assert_eq!(refused, forbidden());
+    call(&planner_t, "app_delete_grant", grant)
+        .await
+        .expect("revoke");
+    assert_eq!(devices(&worker_t).await, ["lathe-1"]);
+    let refused = call(&worker_t, "app_update", rename(press, "mine")).await;
+    assert_eq!(refused, forbidden());
+
+    // Another tenant is out of reach of both: naming it, or its record.
+    for token in [&planner_t, &worker_t] {
+        let list = json!({ "tenant_id": other, "model": "Device" });
+        assert_eq!(call(token, "app_list", list).await, forbidden());
+        let change = call(token, "app_update", rename(foreign, "mine")).await;
+        assert_eq!(change, forbidden());
+    }
+
+    // The audit trail names the agent that wrote, and the one refused.
+    for (who, id, outcome, count) in [
+        (&worker, press, "allow", 1),
+        (&worker, press, "deny", 1),
+        (&worker, lathe, "deny", 1),
+        (&worker, lathe, "allow", 0),
+        (&planner, lathe, "allow", 1),
+    ] {
+        let asked = json!({ "tenantId": acme, "actorEntityId": who, "targetId": id, "event": "app.record.update", "outcome": outcome });
+        let logs = call(&planner_t, "list_audit_logs", asked)
+            .await
+            .expect("an admin reads the tenant's audit trail");
+        assert_eq!(logs["total"], count, "{who} {id} {outcome}: {logs}");
+    }
+
+    // One agent's token revoked, it is no one; the other goes on.
+    graphql(
+        "mutation($id: ID!) { revokeAccessToken(credentialId: $id) }",
+        json!({ "id": worker_credential }),
+    )
+    .await;
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let (status, _) = w.send(Method::POST, "/mcp", &worker_t, Some(list)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(devices(&planner_t).await, ["lathe-1", "press-1"]);
+}
