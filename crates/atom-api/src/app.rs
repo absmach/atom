@@ -96,6 +96,30 @@ fn who(auth: &AuthContext) -> Result<atom_app::Who, AppError> {
     })
 }
 
+/// The tenant an operation runs in: the one the request names, or the
+/// caller's own when it belongs to one. A caller that belongs to a tenant acts
+/// in it alone, and a request about a model kept per tenant (all of them, for
+/// an operation that names no model) must say which. An app with no tenant
+/// asks for none.
+fn tenant_of(
+    auth: &AuthContext,
+    named: Option<Uuid>,
+    model: Option<&str>,
+) -> Result<Option<Uuid>, AppError> {
+    if let (Some(own), Some(named)) = (auth.tenant_id, named) {
+        if own != named {
+            return Err(AppError::Forbidden);
+        }
+    }
+    let tenant = named.or(auth.tenant_id);
+    if tenant.is_none() && app()?.per_tenant(model) {
+        return Err(AppError::bad_request(
+            "this is kept per tenant: name the tenant (tenant_id)",
+        ));
+    }
+    Ok(tenant)
+}
+
 fn app() -> Result<&'static atom_app::App, AppError> {
     atom_app::atom_project()
         .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Proton project: {e}")))
@@ -139,7 +163,7 @@ pub async fn list(
     Json(req): Json<ListRequest>,
 ) -> Result<Json<Value>, AppError> {
     let app = app()?;
-    let tenant = req.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, req.tenant_id, Some(&req.query.model))?;
     let items = app
         .list(state.pool(), who(&auth)?, tenant, &req.query)
         .await
@@ -168,7 +192,7 @@ pub async fn create_grant(
     auth: AuthContext,
     Json(req): Json<GrantRequest>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    let tenant = req.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, req.tenant_id, None)?;
     let result = app()?
         .grant(state.pool(), who(&auth)?, tenant, &req.grant)
         .await;
@@ -199,7 +223,7 @@ pub async fn list_grants(
     auth: AuthContext,
     Query(q): Query<GrantsQuery>,
 ) -> Result<Json<Value>, AppError> {
-    let tenant = q.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, q.tenant_id, None)?;
     let r = RecordRef {
         model: q.resource_type,
         id: q.resource_id,
@@ -231,7 +255,7 @@ pub async fn holders(
     auth: AuthContext,
     Query(q): Query<HoldersQuery>,
 ) -> Result<Json<Value>, AppError> {
-    let tenant = q.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, q.tenant_id, Some(&q.model))?;
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
     let r = RecordRef {
         model: q.model,
@@ -268,7 +292,7 @@ pub async fn delete_grant(
     Path(id): Path<Uuid>,
     Query(q): Query<TenantQuery>,
 ) -> Result<StatusCode, AppError> {
-    let tenant = q.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, q.tenant_id, None)?;
     let result = app()?
         .revoke(state.pool(), who(&auth)?, tenant, id)
         .await
@@ -300,7 +324,7 @@ pub async fn create_role(
     auth: AuthContext,
     Json(req): Json<RoleRequest>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    let tenant = req.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, req.tenant_id, None)?;
     let result = app()?
         .create_role(state.pool(), who(&auth)?, tenant, &req.name, &req.templates)
         .await;
@@ -317,7 +341,7 @@ pub async fn delete_role(
     Path(id): Path<Uuid>,
     Query(q): Query<TenantQuery>,
 ) -> Result<StatusCode, AppError> {
-    let tenant = q.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, q.tenant_id, None)?;
     let result = app()?
         .delete_role(state.pool(), who(&auth)?, tenant, id)
         .await
@@ -356,7 +380,7 @@ pub async fn check(
     auth: AuthContext,
     Json(req): Json<CheckRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let tenant = req.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, req.tenant_id, Some(&req.model))?;
     let allowed = match app()?
         .check_in_context(
             state.pool(),
@@ -393,7 +417,7 @@ pub async fn create(
     auth: AuthContext,
     Json(req): Json<WriteRequest>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    let tenant = req.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, req.tenant_id, Some(&req.model))?;
     let values = atom_app::write_values(&req.values).map_err(list_error)?;
     let (id, tx) = app()?
         .create(state.pool(), who(&auth)?, tenant, &req.model, &values)
@@ -465,7 +489,7 @@ pub async fn update(
     auth: AuthContext,
     Json(req): Json<WriteRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let tenant = req.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, req.tenant_id, Some(&req.model))?;
     let id = target_id(&req)?;
     let values = atom_app::write_values(&req.values).map_err(list_error)?;
     let written = app()?
@@ -493,7 +517,7 @@ pub async fn delete(
     auth: AuthContext,
     Json(req): Json<WriteRequest>,
 ) -> Result<StatusCode, AppError> {
-    let tenant = req.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, req.tenant_id, Some(&req.model))?;
     let id = target_id(&req)?;
     let written = app()?
         .delete(state.pool(), who(&auth)?, tenant, &req.model, id)
@@ -534,7 +558,7 @@ pub async fn members(
     auth: AuthContext,
     Json(req): Json<MemberRequest>,
 ) -> Result<StatusCode, AppError> {
-    let tenant = req.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, req.tenant_id, Some(&req.model))?;
     let written = app()?
         .member(
             state.pool(),
@@ -570,7 +594,7 @@ pub async fn explain(
     auth: AuthContext,
     Json(req): Json<CheckRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let tenant = req.tenant_id.or(auth.tenant_id);
+    let tenant = tenant_of(&auth, req.tenant_id, Some(&req.model))?;
     let check = proton::Check {
         kind: "check",
         subject: auth.entity_id,

@@ -270,6 +270,17 @@ impl App {
             )]));
         }
         let compiled = proton_core::compile_for(sources, Runtime::Atom);
+        // Atom keeps its tenants, their members and invitations in the app's
+        // tenant model's table: an app runs inside tenants, even one.
+        if compiled.schema.as_ref().is_some_and(|s| s.tenant.is_none()) {
+            return Err(LoadError::Invalid(vec![Diagnostic::new(
+                "P0176",
+                "Atom runs an app inside tenants: mark one model @tenant",
+            )
+            .help(
+                "a single-tenant app declares its tenant and works in its one record of it",
+            )]));
+        }
         match compiled.schema {
             Some(schema) => Ok(Self {
                 schema,
@@ -427,6 +438,20 @@ impl App {
 
     pub fn schema(&self) -> &Schema {
         &self.schema
+    }
+
+    /// Whether a request about `model` (any model, for none) runs inside a
+    /// tenant: its records are kept per tenant, or it is a tenant. An app
+    /// with no tenant has no such model.
+    pub fn per_tenant(&self, model: Option<&str>) -> bool {
+        match model {
+            Some(m) => self
+                .schema
+                .models
+                .get(m)
+                .is_some_and(|m| m.scope != proton_core::schema::Scope::Global),
+            None => self.schema.tenant.is_some(),
+        }
     }
 
     /// The model whose records are Atom's tenants: the one the app marks
@@ -697,6 +722,20 @@ mod tests {
     fn a_project_that_does_not_compile_is_refused() {
         let empty = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         assert!(matches!(App::load(&empty), Err(LoadError::Invalid(_))));
+        // An app with no tenant model.
+        let global = std::env::temp_dir().join(format!("atom-app-global-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&global);
+        std::fs::create_dir_all(global.join("schema")).unwrap();
+        std::fs::write(
+            global.join("schema/app.cedarschema"),
+            "entity Note { owner: Human, body: String };",
+        )
+        .unwrap();
+        match App::load(&global) {
+            Err(LoadError::Invalid(d)) => assert_eq!(d[0].code, "P0176", "{d:?}"),
+            other => panic!("an app with no tenant loaded: {:?}", other.map(|_| ())),
+        }
+        let _ = std::fs::remove_dir_all(&global);
     }
 
     #[test]
