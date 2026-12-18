@@ -53,11 +53,13 @@ scoped = true
 
 # Who belongs to which tenant, with which roles: Atom's tenant_memberships,
 # one per caller and tenant. Atom gives a caller's membership and roles in the
-# access context, so plans never read it.
+# access context, so plans never read it. Atom looks up the tenants a caller is
+# in by the caller alone, which the key, led by the tenant, does not serve.
 [model.Membership]
 membership = true
 table = "tenant_memberships"
 scoped = true
+indexes = [["principal"]]
 [model.Membership.fields]
 principal = { type = "principal", unique = true }
 roles     = "roles"

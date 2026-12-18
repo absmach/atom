@@ -50,7 +50,7 @@ const ATOM_PROJECT: [(&str, &str); 2] = [
 
 /// The default app's data-model migrations, as `proton migrate` wrote them
 /// into `project/migrations/`. A test keeps this list in step with the files.
-const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 5] = [
+const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 6] = [
     (
         "0001_init.sql",
         include_str!("../project/migrations/postgres/0001_init.sql"),
@@ -71,8 +71,12 @@ const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 5] = [
         "0005_index_names.sql",
         include_str!("../project/migrations/postgres/0005_index_names.sql"),
     ),
+    (
+        "0006_member_index.sql",
+        include_str!("../project/migrations/postgres/0006_member_index.sql"),
+    ),
 ];
-const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 4] = [
+const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 5] = [
     (
         "0001_init.sql",
         include_str!("../project/migrations/sqlite/0001_init.sql"),
@@ -88,6 +92,10 @@ const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 4] = [
     (
         "0004_index_names.sql",
         include_str!("../project/migrations/sqlite/0004_index_names.sql"),
+    ),
+    (
+        "0005_member_index.sql",
+        include_str!("../project/migrations/sqlite/0005_member_index.sql"),
     ),
 ];
 /// What the default app's migrations give, as `proton migrate` recorded it.

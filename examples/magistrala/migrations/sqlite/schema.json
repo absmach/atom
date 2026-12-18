@@ -592,7 +592,12 @@
         "UNIQUE (\"tenant_id\", \"principal_id\")",
         "UNIQUE (\"tenant_id\", id)"
       ],
-      "indexes": []
+      "indexes": [
+        [
+          "tenant_memberships_principal_id_ix",
+          "CREATE INDEX \"tenant_memberships_principal_id_ix\" ON \"tenant_memberships\" (\"principal_id\");"
+        ]
+      ]
     },
     {
       "name": "dashboard",
@@ -1095,7 +1100,8 @@
     "0003_dashboards.sql": "66b49cc22a1117fd",
     "0004_agents.sql": "8dab1fa91fc20bef",
     "0005_platform.sql": "ed811bd8f7c494d3",
-    "0006_index_names.sql": "bd1969e5c3dbc4ed"
+    "0006_index_names.sql": "bd1969e5c3dbc4ed",
+    "0007_member_index.sql": "55ffd01bcce4c931"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }
