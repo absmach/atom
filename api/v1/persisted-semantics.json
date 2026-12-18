@@ -171,7 +171,7 @@
     "chainEvaluation": "ordered_all_must_allow_fail_fast",
     "actorScope": ["", "session", "access_token"],
     "redactedFieldNamesCaseInsensitive": ["key"],
-    "redactedFieldNameWordsCaseInsensitive": ["secret", "password", "token"]
+    "redactedFieldNameWordsCaseInsensitive": ["secret", "password"]
   },
   "customEndpoint": {
     "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"],

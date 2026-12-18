@@ -1231,9 +1231,14 @@ async fn signing_in_and_out_works_over_rest() {
     let (ada, _, email) = w.person_and_email("ada").await;
     let (_, bob_t) = w.person("bob").await;
 
+    let ok = json!({ "status": "ok" });
+    assert_eq!(
+        ask(&w, "", 200, Method::GET, "/system/health", None).await,
+        ok
+    );
     assert_eq!(
         ask(&w, "", 200, Method::GET, "/health/live", None).await,
-        json!({ "status": "ok" })
+        ok
     );
     // The old key rotation route is gone: /signing-keys/rotate audits it.
     ask(&w, &bob_t, 404, Method::POST, "/auth/keys/rotate", None).await;
@@ -1297,6 +1302,21 @@ async fn signing_in_and_out_works_over_rest() {
     assert_eq!(out, json!({ "authenticated": false }));
     let mine = format!("/auth/sessions/{}", signed["session_id"].as_str().unwrap());
     ask(&w, &token, 401, Method::GET, &mine, None).await;
+
+    // Unknown fields are refused before anything runs.
+    for (path, body) in [
+        (
+            "/auth/email/resend",
+            json!({ "email": "a@example.test", "x": 1 }),
+        ),
+        (
+            "/auth/password/reset",
+            json!({ "token": "t", "password": "p", "x": 1 }),
+        ),
+        ("/auth/oauth/exchange", json!({ "code": "c", "x": 1 })),
+    ] {
+        ask(&w, "", 422, Method::POST, path, Some(body)).await;
+    }
 
     // Signing up is the operator's choice.
     let off = World::start_with(db.clone(), |config| {

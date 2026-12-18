@@ -299,8 +299,8 @@ pub async fn get_session(
     Ok(Json(super::sign_in::session(&state, &auth, id).await?))
 }
 
-/// `GET /health/live`: Atom answers. Asks the `health` callout when one is
-/// configured, like GraphQL's `health`.
+/// `GET /system/health`: GraphQL's `health`. Atom answers, unless the callout
+/// for `health` refuses. Probes use `/health/live`, which asks nothing.
 pub async fn health(
     State(state): State<AppState>,
     auth: Option<AuthContext>,

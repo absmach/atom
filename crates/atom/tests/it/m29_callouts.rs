@@ -771,7 +771,7 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
         "systemStatus" => (Method::GET, "/system/status".into(), None),
         "signingKeys" => (Method::GET, "/signing-keys".into(), None),
         "rotateSigningKeys" => (Method::POST, "/signing-keys/rotate".into(), None),
-        "health" => (Method::GET, "/health/live".into(), None),
+        "health" => (Method::GET, "/system/health".into(), None),
         "session" => (Method::GET, format!("/auth/sessions/{id}"), None),
         "login" => {
             let body = json!({ "identifier": "ada", "secret": "s" });
@@ -1320,5 +1320,9 @@ async fn shared_operations_ask_their_callout_once() {
         assert_eq!(sent[0]["operation"], name);
         assert_eq!(sent[0]["args"], args, "{name}");
     }
+    // Probes ask nothing: a refused `health` leaves liveness alone.
+    let (status, _) = w.send(Method::GET, "/health/live", "", None).await;
+    assert_eq!(status, 200);
+    assert!(mock.recorded.lock().unwrap().is_empty());
     let _ = shutdown.send(());
 }

@@ -469,8 +469,10 @@ async fn lifecycle_automation_enforces_the_pr015_contract() {
     assert!(!snapshot_first["complete"].as_bool().unwrap());
     let snapshot_cursor = Uuid::parse_str(snapshot_first["nextCursor"].as_str().unwrap()).unwrap();
     let snapshot_at = snapshot_first["snapshotAt"].as_str().unwrap().to_string();
+    // The cursor is the lower of two random UUIDs: 32 tries missed it about
+    // once in 550 runs; 256 miss it about once in 33,000.
     let mut issued_during_scan = None;
-    for index in 0..32 {
+    for index in 0..256 {
         let issued = issue(
             &pool,
             &config,

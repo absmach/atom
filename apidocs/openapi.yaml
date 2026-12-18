@@ -97,11 +97,9 @@ paths:
   /health/live:
     get:
       tags: [Health]
-      operationId: health
+      operationId: live
       summary: Process liveness
-      description: >-
-        GraphQL's health. Asks the callout for health when one is configured,
-        and is refused (403) when it denies.
+      description: Shallow, for probes. Asks nothing and checks nothing.
       responses:
         "200":
           description: Process is alive
@@ -109,8 +107,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LiveStatus"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
@@ -3585,6 +3581,28 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "409":
           $ref: "#/components/responses/Conflict"
+  /system/health:
+    get:
+      tags: [Platform]
+      operationId: health
+      summary: GraphQL's health over REST
+      description: >-
+        Asks the callout for health when one is configured, and is refused
+        (403) when it denies. Probes use /health/live.
+      responses:
+        "200":
+          description: Atom answers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LiveStatus"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /system/status:
     get:
       tags: [Platform]
@@ -6730,6 +6748,7 @@ components:
 
     EmailRequest:
       type: object
+      additionalProperties: false
       required: [email]
       properties:
         email: { type: string, format: email }
@@ -6743,6 +6762,7 @@ components:
 
     PasswordResetConfirmRequest:
       type: object
+      additionalProperties: false
       required: [token, password]
       properties:
         token: { type: string }
@@ -6765,6 +6785,7 @@ components:
 
     OAuthExchangeRequest:
       type: object
+      additionalProperties: false
       required: [code]
       properties:
         code: { type: string }

@@ -85,6 +85,7 @@ pub struct VerifyEmailQuery {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ResendVerificationRequest {
     pub email: String,
 }
@@ -96,6 +97,7 @@ pub struct PasswordResetRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PasswordResetConfirmRequest {
     pub token: String,
     pub password: String,
@@ -138,6 +140,7 @@ impl OAuthCallbackQuery {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OAuthExchangeRequest {
     pub code: String,
     pub client_state: Option<String>,

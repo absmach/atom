@@ -6,7 +6,7 @@ Lightweight replacement for Keycloak — single Rust binary backed by PostgreSQL
 
 - **Language:** Rust (edition 2021)
 - **HTTP framework:** Axum 0.7
-- **APIs:** GraphQL (async-graphql `=7.2.1`, depth/complexity/introspection limits) + gRPC (Tonic 0.12 + tonic-health). REST covers tenants, members, invitations, entities, credentials, certificates, authorities, API endpoints, audit, platform roles, status, signing keys, checks and sign-in: every GraphQL operation (`/tenants`, `/invitations`, `/entities`, `/access-tokens`, `/auth/password/change`, `/certificates`, `/authorities`, `/api-endpoints`, `/audit-logs`, `/credentials/expiring`, `/platform-roles`, `/system/status`, `/signing-keys`, `/authz/*`, `/auth/*`, `/health/live`), next to auth, `/app/*` and files.
+- **APIs:** GraphQL (async-graphql `=7.2.1`, depth/complexity/introspection limits) + gRPC (Tonic 0.12 + tonic-health). REST covers tenants, members, invitations, entities, credentials, certificates, authorities, API endpoints, audit, platform roles, status, signing keys, checks and sign-in: every GraphQL operation (`/tenants`, `/invitations`, `/entities`, `/access-tokens`, `/auth/password/change`, `/certificates`, `/authorities`, `/api-endpoints`, `/audit-logs`, `/credentials/expiring`, `/platform-roles`, `/system/status`, `/signing-keys`, `/authz/*`, `/auth/*`, `/system/health`), next to auth, `/app/*` and files.
 - **Database:** PostgreSQL or SQLite via sqlx 0.8.6, selected by `DATABASE_URL`. Private per-domain adapters execute native SQL for each backend (dynamic `query`/`query_as`; the `macros` feature is enabled only for `migrate!` — query macros are not used, so no compile-time DB is required). SQLite uses persistent local storage and permits one Atom process per database.
 - **Auth:** argon2 (password hashing); keyed HMAC-SHA256 under the deployment KEK for access-token and shared-key verification (argon2 fallback for access tokens without a KEK); **ES256** JWTs via `p256` with `kid` rotation + JWKS (tokens carry identity/session, never permissions)
 - **PKI:** `rcgen`/`ring`/`ocsp`/`x509-parser` (certificate issuance, CSR, renewal, CRL, OCSP)
@@ -353,9 +353,11 @@ middlewares.
 - **Field selection.** Each operation entry has an `include:` list of
   dot-paths (`actor.entity_id`, `args.input.name`) — a whitelist. `extra:` is
   a static payload merged in from config. Independent of `include:`, a hard
-  denylist strips keys named `key`, and keys whose names contain `secret`,
-  `password` or `token` (`newPassword`, `refreshToken`), at any depth as a
-  safety net.
+  denylist strips keys named `key`, and keys whose names contain `secret` or
+  `password` (`newPassword`), at any depth as a safety net; it covers the
+  static `extra:` payload too. Operations whose arguments are secrets leave
+  them out of their callout arguments (`refreshToken`,
+  `acceptTenantInvitationToken`).
 - **Chain semantics.** Multiple endpoints per operation run **sequentially,
   fail-fast** — all must ALLOW for the operation to proceed. First non-ALLOW
   short-circuits with the endpoint's reason. Transport error / timeout
@@ -370,8 +372,11 @@ middlewares.
   lists all of them by GraphQL name; each one's service calls
   `operation::callout` first, with its arguments in GraphQL's shape (nulls
   left out), so GraphQL, REST and MCP ask the same question once, however a
-  GraphQL document selects the field. A new operation asks in its service
-  and goes in that list; `m29_callouts` checks both.
+  GraphQL document selects the field. A GraphQL document of several fields
+  asks each field's callout as that field runs: mutations run in order, so
+  fields before a denied one have committed, and the denied one fails alone
+  with `FORBIDDEN`, like any other field error. A new operation asks in its
+  service and goes in that list; `m29_callouts` checks both.
 - **gRPC wiring**: each of the ~6 gRPC methods in `crates/atom-api/src/grpc.rs`
   calls `operation::callout(...)` too, keyed by a `const`
   operation name (`callout_ops::*`). Adding a *new* gRPC method to callouts

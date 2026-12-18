@@ -67,7 +67,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/.well-known/jwks.json", get(identity::jwks))
         // Health
         .route("/health", get(health::legacy_health))
-        .route("/health/live", get(identity::health))
+        .route("/health/live", get(health::live))
         .route("/health/ready", get(health::ready))
         // Public PKI artifacts (v2 managed only — per-issuer)
         .route(
@@ -323,6 +323,7 @@ pub fn create_router(state: AppState) -> Router {
             put(rest::platform::grant_platform_role).delete(rest::platform::revoke_platform_role),
         )
         .route("/system/status", get(rest::platform::system_status))
+        .route("/system/health", get(identity::health))
         .route("/signing-keys", get(rest::platform::signing_keys))
         .route(
             "/signing-keys/rotate",
