@@ -29,7 +29,9 @@ async fn pool() -> atom::db::Database {
         write(
             "schema/inspect.cedar",
             r#"permit (principal, action == Action::"inspect", resource is Channel)
-               when { principal in resource.workspace.member && context.reason == "audit" };"#,
+               when { principal in resource.workspace.member && context.reason == "audit" };
+               permit (principal, action == Action::"read.route", resource is Channel)
+               when { principal in resource.workspace.admin };"#,
         );
         std::env::set_var(atom_app::APP_DIR, &dir);
         let app = atom_app::atom_project().unwrap_or_else(|e| panic!("{e}"));
@@ -190,6 +192,22 @@ async fn a_decision_has_the_request_attributes_it_was_sent() {
             );
         }
     }
+    // A field with a rule of its own needs both rules, in the check and in
+    // its explanation alike: an operator reads the channel, not its route.
+    let (bob, bob_t) = w.person("bob").await;
+    w.join(acme, bob, "operator").await;
+    for (token, route) in [(&ada_t, true), (&bob_t, false)] {
+        for (action, allowed) in [("read", true), ("read.route", route)] {
+            let body =
+                json!({ "tenant_id": acme, "model": "Channel", "id": channel, "action": action });
+            for path in ["/app/check", "/app/explain"] {
+                let (status, answer) = post(&w, token, path, body.clone()).await;
+                assert_eq!(status, StatusCode::OK, "{path} {action}: {answer}");
+                assert_eq!(answer["allowed"], allowed, "{path} {action}: {answer}");
+            }
+        }
+    }
+
     // A field the model does not have is refused, not decided by the
     // record's rule alone; one it has is decided.
     for (action, expected) in [

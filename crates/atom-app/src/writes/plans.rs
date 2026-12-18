@@ -201,9 +201,10 @@ impl App {
     }
 
     /// Why `caller` may or may not do `action` on record `id`: the tenant
-    /// guard, and every allow and deny of the rule, each with whether it
-    /// holds. Allowed is the guard, some allow, and no deny: what
-    /// [`App::check_in_context`] answers with the same request attributes.
+    /// guard, and every allow and deny of the rules that apply (the record's,
+    /// and a field's own), each with whether it holds. Allowed is the guard,
+    /// an allow of each rule, and no deny: what [`App::check_in_context`]
+    /// answers with the same request attributes.
     #[allow(clippy::too_many_arguments)]
     pub async fn explain(
         &self,
@@ -228,17 +229,18 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        let (mut guard, mut allow, mut deny) = (false, false, false);
-        let mut steps = Vec::new();
-        for (kind, rule, plan) in plans {
-            let holds = !crate::run(db, &plan).await?.is_empty();
-            match kind.as_str() {
-                "guard" => guard = holds,
-                "allow" => allow |= holds,
-                _ => deny |= holds,
-            }
-            steps.push(serde_json::json!({ "kind": kind, "rule": rule, "holds": holds }));
+        let mut held = Vec::new();
+        for step in &plans {
+            held.push(!crate::run(db, &step.plan).await?.is_empty());
         }
-        Ok(serde_json::json!({ "allowed": guard && allow && !deny, "steps": steps }))
+        let allowed = proton_core::contract::verdict(plans.iter().zip(held.iter().copied()));
+        let steps: Vec<_> = plans
+            .iter()
+            .zip(&held)
+            .map(|(s, holds)| {
+                serde_json::json!({ "kind": s.kind, "part": s.part, "rule": s.rule, "holds": holds })
+            })
+            .collect();
+        Ok(serde_json::json!({ "allowed": allowed, "steps": steps }))
     }
 }

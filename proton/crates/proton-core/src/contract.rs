@@ -15,7 +15,7 @@ use crate::schema::{FieldType, Scalar, Schema};
 use crate::sql::{self, Dialect};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Who is asking, as the runtime established it. Never taken from the client.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -880,9 +880,39 @@ pub fn holders_plan(
     })
 }
 
+/// One thing an explanation checks on the record: the tenant guard, or one
+/// alternative of a rule's allow or deny, as a plan returning one row when it
+/// holds.
+#[derive(Clone, Debug)]
+pub struct Step {
+    /// `guard`, `allow` or `deny`.
+    pub kind: String,
+    /// The rule it belongs to: `record` (the action's), or `field` (a field
+    /// action's own rule, which applies on top of the record's).
+    pub part: String,
+    pub rule: String,
+    pub plan: Plan,
+}
+
+/// The decision steps add up to, given whether each holds: the guard, an
+/// allow of every rule that applies, and no deny. The same decision the
+/// check plan makes.
+pub fn verdict<'a>(steps: impl IntoIterator<Item = (&'a Step, bool)>) -> bool {
+    let (mut guard, mut deny) = (false, false);
+    let mut allowed: BTreeMap<&str, bool> = BTreeMap::new();
+    for (step, holds) in steps {
+        match step.kind.as_str() {
+            "guard" => guard = holds,
+            "allow" => *allowed.entry(step.part.as_str()).or_default() |= holds,
+            _ => deny |= holds,
+        }
+    }
+    guard && !deny && allowed.contains_key("record") && allowed.values().all(|a| *a)
+}
+
 /// Why a decision comes out as it does: the tenant guard, and each policy
-/// that allows or denies the target, each as a plan returning one row when it
-/// holds on the record. The decision is the guard, some allow, and no deny.
+/// that allows or denies the target, as [`Step`]s; [`verdict`] adds them up.
+/// A rule that allows nothing has one allow step that never holds.
 pub fn explain_plans(
     schema: &Schema,
     model: &str,
@@ -890,7 +920,7 @@ pub fn explain_plans(
     target: &Target,
     ctx: &AccessContext,
     d: Dialect,
-) -> Result<Vec<(String, String, Plan)>, String> {
+) -> Result<Vec<Step>, String> {
     let m = schema
         .models
         .get(model)
@@ -937,21 +967,44 @@ pub fn explain_plans(
     } else {
         format!("the record is in the request tenant, and {who}")
     };
-    let mut out = vec![(
-        "guard".to_string(),
-        guard,
-        plan(format!(
+    let mut out = vec![Step {
+        kind: "guard".into(),
+        part: "record".into(),
+        rule: guard,
+        plan: plan(format!(
             "{member} AND {}",
             sql::guard_on(schema, model, "t")
         ))?,
-    )];
-    // A field action needs its record action too.
-    let mut rules = Vec::new();
-    if let Target::Field(_, fa) = target {
-        rules.push(m.access.action(fa.as_action()));
-    }
-    rules.push(m.access.rule(target));
-    for rule in rules.into_iter().flatten() {
+    }];
+    // A field action needs its record action too, and its own rule where
+    // it has one; the record's rule always applies.
+    let rules = match target {
+        Target::Field(_, fa) => vec![
+            ("record", m.access.action(fa.as_action()), true),
+            ("field", m.access.rule(target), false),
+        ],
+        _ => vec![("record", m.access.rule(target), true)],
+    };
+    for (part, rule, needed) in rules {
+        let Some(rule) = rule else {
+            if needed {
+                out.push(Step {
+                    kind: "allow".into(),
+                    part: part.into(),
+                    rule: "no rule allows it".into(),
+                    plan: plan("1 = 0".into())?,
+                });
+            }
+            continue;
+        };
+        if rule.allow.is_none() {
+            out.push(Step {
+                kind: "allow".into(),
+                part: part.into(),
+                rule: "no rule allows it".into(),
+                plan: plan("1 = 0".into())?,
+            });
+        }
         for (kind, p) in [("allow", &rule.allow), ("deny", &rule.deny)] {
             let Some(p) = p else { continue };
             let alternatives = match p {
@@ -959,11 +1012,12 @@ pub fn explain_plans(
                 p => vec![p.clone()],
             };
             for a in alternatives {
-                out.push((
-                    kind.to_string(),
-                    a.to_string(),
-                    plan(sql::pred_on(schema, model, &a, Some(&roles), d, "t"))?,
-                ));
+                out.push(Step {
+                    kind: kind.into(),
+                    part: part.into(),
+                    rule: a.to_string(),
+                    plan: plan(sql::pred_on(schema, model, &a, Some(&roles), d, "t"))?,
+                });
             }
         }
     }
@@ -1860,7 +1914,7 @@ SELECT"#,
             .is_none());
         let guard = &explain_plans(&s, "Project", &id, &read, &writer, d).unwrap()[0];
         assert!(
-            guard.2.sql.contains("1 = 0") && guard.1.contains("token"),
+            guard.plan.sql.contains("1 = 0") && guard.rule.contains("token"),
             "{guard:?}"
         );
         // An app's own action is one no token names.

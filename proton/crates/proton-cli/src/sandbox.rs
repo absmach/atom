@@ -1704,9 +1704,6 @@ mod tests {
             let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
             sb.load(&schema, &suite).unwrap();
             for (c, r) in suite.cases.iter().zip(cases::run(&schema, &suite)) {
-                if c.field.is_some() {
-                    continue;
-                }
                 let req =
                     cases::request(&schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap();
                 let kind = schema.models[&req.caller.model]
@@ -1729,8 +1726,7 @@ mod tests {
                     platform_roles: Default::default(),
                     context: Default::default(),
                 };
-                let (mut guard, mut allow, mut deny) = (false, false, false);
-                for (kind, _, plan) in explain_plans(
+                let steps = explain_plans(
                     &schema,
                     &c.model,
                     &Value::Int(c.id),
@@ -1738,9 +1734,11 @@ mod tests {
                     &ctx,
                     Dialect::Sqlite,
                 )
-                .unwrap()
-                {
-                    let params: Vec<Sq> = plan
+                .unwrap();
+                let mut held = Vec::new();
+                for step in &steps {
+                    let params: Vec<Sq> = step
+                        .plan
                         .binds
                         .iter()
                         .map(|b| match &b.value {
@@ -1750,20 +1748,16 @@ mod tests {
                             _ => Sq::Null,
                         })
                         .collect();
-                    let holds = sb
-                        .conn
-                        .prepare(&plan.sql)
-                        .unwrap()
-                        .exists(rusqlite::params_from_iter(params))
-                        .unwrap();
-                    match kind.as_str() {
-                        "guard" => guard = holds,
-                        "allow" => allow |= holds,
-                        _ => deny |= holds,
-                    }
+                    held.push(
+                        sb.conn
+                            .prepare(&step.plan.sql)
+                            .unwrap()
+                            .exists(rusqlite::params_from_iter(params))
+                            .unwrap(),
+                    );
                 }
                 assert_eq!(
-                    guard && allow && !deny,
+                    proton_core::contract::verdict(steps.iter().zip(held.iter().copied())),
                     r.decision.allowed,
                     "{example}: {} {} {}#{}",
                     c.caller,
