@@ -49,7 +49,7 @@ impl Db for Sandbox {
         let bound: Vec<(String, Sq)> = params
             .iter()
             .map(|(n, v)| (format!(":{n}"), to_sq(v)))
-            .filter(|(n, _)| sql.contains(n.as_str()))
+            .filter(|(n, _)| crate::sandbox::uses(sql, n))
             .collect();
         let refs: Vec<(&str, &dyn rusqlite::ToSql)> = bound
             .iter()

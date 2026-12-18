@@ -500,6 +500,17 @@ pub fn map_params(q: &str, mut f: impl FnMut(&str) -> Option<String>) -> String 
     out
 }
 
+/// Whether `sql` names the parameter `name` (`:caller`), as a whole name:
+/// `:caller_kind` does not name `:caller`.
+pub(crate) fn uses(sql: &str, name: &str) -> bool {
+    sql.match_indices(name).any(|(i, _)| {
+        !sql[i + name.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
 /// SQLite in memory.
 pub struct Sandbox {
     pub conn: Connection,
@@ -667,7 +678,7 @@ impl Sandbox {
                     (":tenant".into(), tenant.map_or(Sq::Null, Sq::Integer)),
                     (":now".into(), Sq::Integer(suite.now)),
                 ];
-                params.retain(|(n, _)| l.sql.contains(n.as_str()));
+                params.retain(|(n, _)| uses(&l.sql, n));
                 let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params
                     .iter()
                     .map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql))
@@ -779,6 +790,15 @@ pub(crate) fn add_regexp(conn: &Connection) -> rusqlite::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_parameter_is_named_whole() {
+        let sql = "WHERE :caller_kind = 'human' AND t.id > :after_id";
+        assert!(!super::uses(sql, ":caller"));
+        assert!(super::uses(sql, ":caller_kind"));
+        assert!(super::uses(sql, ":after_id"));
+        assert!(super::uses("t.id = :caller", ":caller"));
+    }
+
     use super::*;
 
     #[test]
