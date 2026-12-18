@@ -184,6 +184,25 @@ async fn the_apps_rules_answer_checks_for_the_caller_and_on_behalf_of_others() {
         .map(|a| a["allowed"].as_bool().expect("allowed"))
         .collect();
     assert_eq!(answers, [true, false]);
+
+    // Each check of a bulk request is in its own tenant.
+    let (other, _, _) = tenant_with_people(&pool).await;
+    let bulk = format!(
+        r#"mutation {{ authzBulkCheck(input: [
+            {{ subjectId: "{ada}", model: "Tenant", id: "{tenant}", action: "update", tenantId: "{tenant}" }},
+            {{ subjectId: "{ada}", model: "Tenant", id: "{other}", action: "update", tenantId: "{other}" }}
+        ]) {{ allowed }} }}"#
+    );
+    let response = schema.execute(as_caller(ada, bulk)).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().expect("json");
+    let answers: Vec<bool> = data["authzBulkCheck"]
+        .as_array()
+        .expect("list")
+        .iter()
+        .map(|a| a["allowed"].as_bool().expect("allowed"))
+        .collect();
+    assert_eq!(answers, [true, false]);
 }
 
 #[tokio::test]

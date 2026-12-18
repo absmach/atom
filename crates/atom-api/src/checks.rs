@@ -208,12 +208,6 @@ pub async fn bulk_check(
     for request in &mut requests {
         request.tenant_id = check_tenant(auth, request.tenant_id, &request.model)?;
     }
-    if requests
-        .windows(2)
-        .any(|pair| pair[0].tenant_id != pair[1].tenant_id)
-    {
-        return Err(AppError::bad_request("bulk checks require one tenant"));
-    }
     let args = || {
         let input: Vec<_> = requests.iter().map(graphql_args).collect();
         json!({ "input": input })

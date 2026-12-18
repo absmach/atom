@@ -484,9 +484,8 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   than answered with nothing. Each tenant's roles apply in it alone. An app
   runs inside tenants on Atom, even a single-tenant one: it marks one model
   `@tenant` and works in its one record (P0176 otherwise).
-  The app data browser binds each list request and cache key to the selected
-  workspace. The same tenant defaults and conflicts apply to REST, GraphQL
-  and gRPC authorization checks. Bulk checks must share a tenant. A delegated
+  The same tenant defaults and conflicts apply to REST, GraphQL and gRPC
+  authorization checks, to each check of a bulk request alike. A delegated
   subject with a home tenant cannot exercise a role in a different tenant.
 - **Global identities.** A global caller can omit the tenant when asking
   `/app/check` or `/app/explain` about reading its own identity. The model
