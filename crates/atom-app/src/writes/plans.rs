@@ -14,11 +14,12 @@ use crate::{App, ListError};
 impl App {
     /// Return the authorized write transaction for the caller's outbox commit.
     async fn written(
+        stage: &'static str,
         mut tx: DbTransaction<'static>,
         plan: Result<proton_core::contract::Plan, String>,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let plan = plan.map_err(ListError::Plan)?;
-        let rows = crate::run(&mut tx, &plan).await?;
+        let rows = crate::run(&mut tx, &plan, stage).await?;
         Ok((!rows.is_empty()).then_some(tx))
     }
 
@@ -77,7 +78,7 @@ impl App {
             crate::dialect(tx.kind()),
         )
         .map_err(ListError::Plan)?;
-        Ok(!crate::run(tx, &plan).await?.is_empty())
+        Ok(!crate::run(tx, &plan, "check_sql").await?.is_empty())
     }
 
     /// The ids of the records of `model` that `caller` may do `action` on in
@@ -107,7 +108,7 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        let rows = crate::run(&mut tx, &plan).await?;
+        let rows = crate::run(&mut tx, &plan, "allowed_ids_sql").await?;
         Ok(rows
             .iter()
             .filter_map(|r| r.get("id")?.as_str()?.parse().ok())
@@ -157,7 +158,7 @@ impl App {
         let id = Value::Text(id.to_string());
         let d = crate::dialect(db.kind());
         let plan = proton_core::write::update_plan(self.schema(), model, &id, values, &ctx, d);
-        let Some(mut tx) = Self::written(tx, plan).await? else {
+        let Some(mut tx) = Self::written("update_sql", tx, plan).await? else {
             return Ok(None);
         };
         let after = proton_core::contract::check_target_plan(
@@ -170,7 +171,10 @@ impl App {
         )
         .map_err(ListError::Plan)?;
         // Dropped, the transaction is undone.
-        Ok((!crate::run(&mut tx, &after).await?.is_empty()).then_some(tx))
+        Ok((!crate::run(&mut tx, &after, "update_check_sql")
+            .await?
+            .is_empty())
+        .then_some(tx))
     }
 
     /// Delete record `id` of `model`, where allowed.
@@ -193,7 +197,7 @@ impl App {
             &ctx,
             crate::dialect(db.kind()),
         );
-        Self::written(tx, plan).await
+        Self::written("delete_sql", tx, plan).await
     }
 
     /// Add `member` to set field `field` of record `id`, or remove it.
@@ -222,7 +226,7 @@ impl App {
             &ctx,
             crate::dialect(db.kind()),
         );
-        Self::written(tx, plan).await
+        Self::written("member_sql", tx, plan).await
     }
 
     /// Why `caller` may or may not do `action` on record `id`: the tenant
@@ -257,7 +261,11 @@ impl App {
         .map_err(ListError::Plan)?;
         let mut held = Vec::new();
         for step in &plans {
-            held.push(!crate::run(&mut tx, &step.plan).await?.is_empty());
+            held.push(
+                !crate::run(&mut tx, &step.plan, "explain_sql")
+                    .await?
+                    .is_empty(),
+            );
         }
         let allowed = proton_core::contract::verdict(plans.iter().zip(held.iter().copied()));
         let steps: Vec<_> = plans

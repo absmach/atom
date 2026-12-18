@@ -26,7 +26,8 @@ pub use scopes::Who;
 
 use std::path::{Path, PathBuf};
 
-use atom_core::db::{Database, DatabaseKind, DbTransaction, IntoTarget, Target};
+use atom_core::db::{Database, DatabaseKind, DbTransaction};
+use atom_core::metrics::AppTimer;
 use proton_core::contract::{self, AccessContext, Plan};
 pub use proton_core::list::ListQuery;
 use proton_core::list::Strategy;
@@ -423,10 +424,10 @@ impl App {
         let mut tx = db.read_snapshot().await?;
         let ctx = context(&mut tx, self.schema(), caller, tenant).await?;
         self.admit(&ctx, &q.model)?;
-        let plan = self
-            .list_plan(q, &ctx, db.kind())
+        let plan = AppTimer::start(db.kind(), "list_plan")
+            .finish(self.list_plan(q, &ctx, db.kind()))
             .map_err(ListError::Plan)?;
-        let items = run(&mut tx, &plan).await?;
+        let items = run(&mut tx, &plan, "list_sql").await?;
         let count = if total {
             Some(self.count_in(&mut tx, q, &ctx).await?)
         } else {
@@ -456,9 +457,16 @@ impl App {
         q: &ListQuery,
         ctx: &AccessContext,
     ) -> Result<i64, ListError> {
-        let plan = contract::count_plan_using(&self.schema, q, ctx, dialect(tx.kind()), self.lists)
+        let plan = AppTimer::start(tx.kind(), "count_plan")
+            .finish(contract::count_plan_using(
+                &self.schema,
+                q,
+                ctx,
+                dialect(tx.kind()),
+                self.lists,
+            ))
             .map_err(ListError::Plan)?;
-        let rows = run(tx, &plan).await?;
+        let rows = run(tx, &plan, "count_sql").await?;
         Ok(rows
             .first()
             .and_then(|r| r.get("count"))
@@ -548,10 +556,11 @@ pub(crate) async fn context(
     who: Who,
     tenant: Option<uuid::Uuid>,
 ) -> Result<AccessContext, ListError> {
-    match tx {
+    let timer = AppTimer::start(tx.kind(), "context");
+    timer.finish(match tx {
         DbTransaction::Postgres(conn) => postgres::context(conn, schema, who, tenant).await,
         DbTransaction::Sqlite(conn) => sqlite::context(conn, schema, who, tenant).await,
-    }
+    })
 }
 
 /// The caller's access context in each of `tenants` (`None`: outside any)
@@ -562,24 +571,24 @@ pub(crate) async fn contexts(
     who: Who,
     tenants: &[Option<uuid::Uuid>],
 ) -> Result<Vec<AccessContext>, ListError> {
-    match db {
+    let timer = AppTimer::start(db.kind(), "contexts");
+    timer.finish(match db {
         Database::Postgres(pool) => postgres::contexts(pool, schema, who, tenants).await,
         Database::Sqlite(lite) => sqlite::contexts(&lite.pool, schema, who, tenants).await,
-    }
+    })
 }
 
-/// Run a plan on Atom's database, or in a transaction open on it; each row as
-/// a JSON object.
+/// Execute the plan on the same snapshot used to resolve its context.
 pub(crate) async fn run(
-    on: impl IntoTarget<'_>,
+    tx: &mut DbTransaction<'_>,
     plan: &Plan,
+    stage: &'static str,
 ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, ListError> {
-    match on.into_target() {
-        Target::PoolPostgres(pool) => postgres::run(pool, plan).await,
-        Target::ConnectionPostgres(conn) => postgres::run(conn, plan).await,
-        Target::PoolSqlite(pool) => sqlite::run(pool, plan).await,
-        Target::ConnectionSqlite(conn) => sqlite::run(conn, plan).await,
-    }
+    let timer = AppTimer::start(tx.kind(), stage);
+    timer.finish(match tx {
+        DbTransaction::Postgres(conn) => postgres::run(&mut **conn, plan).await,
+        DbTransaction::Sqlite(conn) => sqlite::run(&mut **conn, plan).await,
+    })
 }
 
 /// Run a write plan in an open transaction; the ids it returns.
@@ -587,10 +596,11 @@ pub(crate) async fn run_returning_id(
     tx: &mut DbTransaction<'_>,
     plan: &Plan,
 ) -> Result<Vec<uuid::Uuid>, ListError> {
-    match tx {
+    let timer = AppTimer::start(tx.kind(), "create_sql");
+    timer.finish(match tx {
         DbTransaction::Postgres(tx) => postgres::run_returning_id(&mut **tx, plan).await,
         DbTransaction::Sqlite(tx) => sqlite::run_returning_id(&mut **tx, plan).await,
-    }
+    })
 }
 
 /// Proton's SQL dialect for the database Atom runs on.

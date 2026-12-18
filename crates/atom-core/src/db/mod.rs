@@ -249,25 +249,27 @@ impl Database {
     /// Keep authorization inputs and data on the same snapshot. SQLite
     /// readers start deferred so they do not reserve the writer slot.
     pub async fn read_snapshot(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
-        match self {
-            Database::Postgres(pool) => Ok(DbTransaction::Postgres(
-                pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                    .await?,
-            )),
-            Database::Sqlite(db) => Ok(DbTransaction::Sqlite(db.pool.begin().await?)),
-        }
+        let timer = crate::metrics::AppTimer::start(self.kind(), "read_snapshot");
+        timer.finish(match self {
+            Database::Postgres(pool) => pool
+                .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                .await
+                .map(DbTransaction::Postgres),
+            Database::Sqlite(db) => db.pool.begin().await.map(DbTransaction::Sqlite),
+        })
     }
 
     /// Snapshot for an authorized mutation, including its outbox insert.
     /// A PostgreSQL write conflict can abort the operation (SQLSTATE 40001).
     pub async fn write_snapshot(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
-        match self {
-            Database::Postgres(pool) => Ok(DbTransaction::Postgres(
-                pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ")
-                    .await?,
-            )),
+        let timer = crate::metrics::AppTimer::start(self.kind(), "write_snapshot");
+        timer.finish(match self {
+            Database::Postgres(pool) => pool
+                .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ")
+                .await
+                .map(DbTransaction::Postgres),
             Database::Sqlite(_) => self.begin().await,
-        }
+        })
     }
 
     /// A pooled connection outside any transaction, for read-only validation

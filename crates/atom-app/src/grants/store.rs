@@ -232,7 +232,7 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        let rows = crate::run(&mut tx, &plan).await?;
+        let rows = crate::run(&mut tx, &plan, "holders_sql").await?;
         let ids: Vec<Uuid> = rows
             .iter()
             .filter_map(|r| r.get("id")?.as_str()?.parse().ok())

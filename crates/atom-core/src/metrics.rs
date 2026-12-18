@@ -34,6 +34,42 @@ pub struct AuthorityMetricRow {
     pub seconds: f64,
 }
 
+/// Time spent in individual stages of a Proton operation. Only fixed
+/// stage names and database kinds are labels, never app or caller data.
+pub const APP_STAGE_DURATION: &str = "atom_app_stage_duration_seconds";
+
+pub struct AppTimer {
+    #[cfg(feature = "metrics")]
+    start: Option<(std::time::Instant, crate::db::DatabaseKind, &'static str)>,
+}
+
+impl AppTimer {
+    #[inline]
+    pub fn start(db: crate::db::DatabaseKind, stage: &'static str) -> Self {
+        #[cfg(not(feature = "metrics"))]
+        let _ = (db, stage);
+        Self {
+            #[cfg(feature = "metrics")]
+            start: enabled().then(|| (std::time::Instant::now(), db, stage)),
+        }
+    }
+
+    /// A completed query can legitimately return no visible records. This
+    /// measures execution errors, not the caller's authorization verdict.
+    #[inline]
+    pub fn finish<T, E>(self, result: Result<T, E>) -> Result<T, E> {
+        #[cfg(feature = "metrics")]
+        if let Some((start, db, stage)) = self.start {
+            let elapsed = start.elapsed().as_secs_f64();
+            let outcome = if result.is_ok() { "ok" } else { "error" };
+            metrics::histogram!(APP_STAGE_DURATION, "backend" => db.as_str(),
+                "stage" => stage, "result" => outcome)
+            .record(elapsed);
+        }
+        result
+    }
+}
+
 /// Histogram (seconds) of the app's decision latency, labelled by `result`.
 pub const DECISION_DURATION: &str = "atom_authz_decision_duration_seconds";
 /// Counter of calls to deprecated API fields, labelled by `api`
