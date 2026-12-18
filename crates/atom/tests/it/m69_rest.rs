@@ -823,3 +823,164 @@ async fn certificates_and_authorities_are_managed_over_rest() {
     let retiring = ask(&w, &ada_t, 200, Method::POST, &retire, None).await;
     assert_eq!(retiring["status"], "retiring");
 }
+
+#[tokio::test]
+#[ignore]
+async fn api_endpoints_are_managed_over_rest() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (_, bob_t) = w.person("bob").await;
+    make_platform_admin(&db, ada).await;
+
+    let path = format!("/api/custom/rest-{}", Uuid::new_v4().simple());
+    let body = json!({
+        "key": format!("rest-{}", Uuid::new_v4().simple()),
+        "name": "Health",
+        "method": "get",
+        "path": path,
+        "operation_kind": "query",
+        "graphql": "{ health }",
+    });
+    ask(
+        &w,
+        &bob_t,
+        403,
+        Method::POST,
+        "/api-endpoints",
+        Some(body.clone()),
+    )
+    .await;
+    let mut odd = body.clone();
+    odd["owner"] = json!("me");
+    ask(&w, &ada_t, 400, Method::POST, "/api-endpoints", Some(odd)).await;
+    let made = ask(&w, &ada_t, 201, Method::POST, "/api-endpoints", Some(body)).await;
+    assert_eq!(
+        (&made["method"], &made["status"], &made["auth_mode"]),
+        (&json!("GET"), &json!("draft"), &json!("caller_context"))
+    );
+    assert_eq!(made["variables_mapping"], json!({}));
+    let id = made["id"].as_str().expect("id").to_string();
+    let one = format!("/api-endpoints/{id}");
+
+    // Platform-wide endpoints are for who reads the platform.
+    assert_eq!(
+        ask(&w, &ada_t, 200, Method::GET, &one, None).await["path"],
+        json!(path)
+    );
+    ask(&w, &bob_t, 403, Method::GET, &one, None).await;
+    let list = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::GET,
+        "/api-endpoints?status=draft&limit=200",
+        None,
+    )
+    .await;
+    assert!(list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["id"] == json!(id)));
+    let theirs = ask(&w, &bob_t, 200, Method::GET, "/api-endpoints", None).await;
+    assert_eq!(theirs["total"], 0, "{theirs}");
+    ask(
+        &w,
+        &ada_t,
+        400,
+        Method::GET,
+        "/api-endpoints?status=gone",
+        None,
+    )
+    .await;
+
+    // A service-context endpoint needs its service.
+    let change = Some(json!({ "auth_mode": "service_context" }));
+    ask(&w, &ada_t, 400, Method::PATCH, &one, change).await;
+    let renamed = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::PATCH,
+        &one,
+        Some(json!({ "name": "Up" })),
+    )
+    .await;
+    assert_eq!(renamed["name"], "Up");
+    ask(
+        &w,
+        &bob_t,
+        403,
+        Method::PATCH,
+        &one,
+        Some(json!({ "name": "Mine" })),
+    )
+    .await;
+
+    // Enabled, it answers callers, and what it ran is listed.
+    ask(
+        &w,
+        &bob_t,
+        403,
+        Method::POST,
+        &format!("{one}/enable"),
+        None,
+    )
+    .await;
+    let enabled = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::POST,
+        &format!("{one}/enable"),
+        None,
+    )
+    .await;
+    assert_eq!(enabled["status"], "active");
+    ask(&w, &ada_t, 200, Method::GET, &path, None).await;
+    let runs = format!("{one}/executions?limit=5");
+    let ran = ask(&w, &ada_t, 200, Method::GET, &runs, None).await;
+    assert_eq!(ran["total"], 1, "{ran}");
+    assert_eq!(ran["items"][0]["status"], "success");
+    ask(&w, &bob_t, 403, Method::GET, &runs, None).await;
+    let disabled = ask(
+        &w,
+        &ada_t,
+        200,
+        Method::POST,
+        &format!("{one}/disable"),
+        None,
+    )
+    .await;
+    assert_eq!(disabled["status"], "disabled");
+
+    // Activating by an update checks what enabling checks: a query stored
+    // before a rule was added does not go live.
+    crate::common::db::query_shared("UPDATE api_endpoints SET graphql = $1 WHERE id = $2")
+        .bind("{ __schema { types { name } } }")
+        .bind(Uuid::parse_str(&id).unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+    let live = Some(json!({ "status": "active" }));
+    ask(&w, &ada_t, 400, Method::PATCH, &one, live).await;
+    ask(
+        &w,
+        &ada_t,
+        400,
+        Method::POST,
+        &format!("{one}/enable"),
+        None,
+    )
+    .await;
+    ask(
+        &w,
+        &ada_t,
+        404,
+        Method::GET,
+        &format!("/api-endpoints/{}", Uuid::new_v4()),
+        None,
+    )
+    .await;
+}

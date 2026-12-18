@@ -1397,20 +1397,23 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
     assert!(refresh.contains("require_auth(ctx)?"));
     assert!(refresh.contains("auth.session_id.ok_or_else"));
 
-    for (source, names) in [(
-        include_str!("../../atom-api/src/graphql/api_endpoints.rs"),
-        &[
-            "create_api_endpoint",
-            "update_api_endpoint",
-            "enable_api_endpoint",
-            "disable_api_endpoint",
-        ][..],
-    )] {
-        for name in names {
-            let resolver = function_section(source, name);
-            assert!(resolver.contains("require_auth(ctx)?"));
-            assert!(resolver.contains("Check::platform(&auth, \"manage_platform\")"));
-        }
+    // API endpoints: the resolver signs the caller in, the service checks
+    // that the caller manages the platform.
+    let resolvers = include_str!("../../atom-api/src/graphql/api_endpoints.rs");
+    let service = include_str!("../../atom-api/src/api_endpoints/service.rs");
+    assert!(top_level_async_function_section(service, "require_manage")
+        .contains("Check::platform(auth, \"manage_platform\")"));
+    for (resolver, operation) in [
+        ("create_api_endpoint", "create"),
+        ("update_api_endpoint", "update"),
+        ("enable_api_endpoint", "enable"),
+        ("disable_api_endpoint", "disable"),
+    ] {
+        let resolver = function_section(resolvers, resolver);
+        assert!(resolver.contains("require_auth(ctx)?"));
+        assert!(resolver.contains(&format!("service::{operation}(state, &auth")));
+        assert!(top_level_async_function_section(service, operation)
+            .contains("require_manage(state, auth).await?"));
     }
 
     // Entities: the resolver signs the caller in, the service checks the rule.

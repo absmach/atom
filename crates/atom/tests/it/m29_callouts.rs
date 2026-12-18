@@ -483,50 +483,52 @@ async fn graphql_callouts_run_however_the_operation_is_selected() {
     let cfg = CalloutsConfig::build(build_service(
         vec![http_endpoint("policy", &url, OnError::Deny, 2000)],
         vec![
-            op("apiEndpoints", &["policy"], &["args.status"]),
+            op("auditLogs", &["policy"], &["args.event", "args.targetKind"]),
             op(
-                "createApiEndpoint",
+                "grantPlatformRole",
                 &["policy"],
-                &["args.input.name", "args.input.description"],
+                &["args.principalId", "args.role"],
             ),
         ],
     ))
     .unwrap();
     let w = world(cfg).await;
-    let (_, token) = w.person("ada").await;
+    let (ada, token) = w.person("ada").await;
 
-    let asked = serde_json::json!({ "status": "acme" });
-    let create = serde_json::json!({ "input": { "name": "Acme", "description": null } });
-    let endpoint = r#"key: "k", name: "Acme", method: "GET", path: "/acme", operationKind: "query", graphql: "{ health }""#;
+    let asked = serde_json::json!({ "event": "acme" });
+    let unset = serde_json::json!({ "event": "acme", "targetKind": null });
+    let grant = serde_json::json!({ "principalId": ada, "role": "atom-admin" });
     for (query, args) in [
-        (r#"{ apiEndpoints(status: "acme") { total } }"#, &asked),
+        (r#"{ auditLogs(event: "acme") { total } }"#.to_string(), &asked),
         (
-            r#"{ ... { apiEndpoints(status: "acme") { total } } }"#,
+            r#"{ ... { auditLogs(event: "acme") { total } } }"#.to_string(),
             &asked,
         ),
         (
-            r#"{ ... on QueryRoot { ... { apiEndpoints(status: "acme") { total } } } }"#,
+            r#"{ ... on QueryRoot { ... { auditLogs(event: "acme") { total } } } }"#.to_string(),
             &asked,
         ),
         (
-            r#"{ ...A } fragment A on QueryRoot { ...B } fragment B on QueryRoot { apiEndpoints(status: "acme") { total } }"#,
+            r#"{ ...A } fragment A on QueryRoot { ...B } fragment B on QueryRoot { auditLogs(event: "acme") { total } }"#.to_string(),
             &asked,
         ),
         (
-            r#"query A($q: String = "acme") { apiEndpoints(status: $q) { total } }"#,
+            r#"query A($q: String = "acme") { auditLogs(event: $q) { total } }"#.to_string(),
             &asked,
         ),
         (
-            &format!(
-                r#"mutation {{ ... {{ createApiEndpoint(input: {{ {endpoint}, description: null }}) {{ id }} }} }}"#
+            r#"{ auditLogs(event: "acme", targetKind: null) { total } }"#.to_string(),
+            &unset,
+        ),
+        (
+            r#"query A($k: String) { auditLogs(event: "acme", targetKind: $k) { total } }"#.to_string(),
+            &unset,
+        ),
+        (
+            format!(
+                r#"mutation {{ ... {{ grantPlatformRole(principalId: "{ada}", role: "atom-admin") }} }}"#
             ),
-            &create,
-        ),
-        (
-            &format!(
-                r#"mutation A($d: String) {{ createApiEndpoint(input: {{ {endpoint}, description: $d }}) {{ id }} }}"#
-            ),
-            &create,
+            &grant,
         ),
     ] {
         let body = Some(serde_json::json!({ "query": query }));
@@ -706,6 +708,35 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
             format!("/authorities/{id}/retire/complete"),
             None,
         ),
+        "apiEndpoints" => (
+            Method::GET,
+            "/api-endpoints?status=active&limit=5".into(),
+            None,
+        ),
+        "apiEndpoint" => (Method::GET, format!("/api-endpoints/{id}"), None),
+        "apiEndpointExecutions" => (
+            Method::GET,
+            format!("/api-endpoints/{id}/executions?limit=5"),
+            None,
+        ),
+        "createApiEndpoint" => {
+            let body = json!({
+                "key": "k",
+                "name": "Acme",
+                "method": "GET",
+                "path": "/api/custom/acme",
+                "operation_kind": "query",
+                "graphql": "{ health }",
+                "variables_mapping": { "a": "b" },
+            });
+            (Method::POST, "/api-endpoints".into(), Some(body))
+        }
+        "updateApiEndpoint" => {
+            let body = json!({ "name": "Acme", "service_entity_id": id });
+            (Method::PATCH, format!("/api-endpoints/{id}"), Some(body))
+        }
+        "enableApiEndpoint" => (Method::POST, format!("/api-endpoints/{id}/enable"), None),
+        "disableApiEndpoint" => (Method::POST, format!("/api-endpoints/{id}/disable"), None),
         other => panic!("no REST request for {other}"),
     };
     (method, path, body)
@@ -1040,6 +1071,53 @@ async fn shared_operations_ask_their_callout_once() {
             on_id("authorityId"),
         ),
     ];
+    let on_endpoints = [
+        (
+            "apiEndpoints",
+            r#"{ apiEndpoints(status: "active", limit: 5) { total } }"#.to_string(),
+            serde_json::json!({ "status": "active", "limit": 5 }),
+        ),
+        (
+            "apiEndpoint",
+            format!(r#"{{ apiEndpoint(id: "{id}") {{ key }} }}"#),
+            on_id("id"),
+        ),
+        (
+            "apiEndpointExecutions",
+            format!(r#"{{ apiEndpointExecutions(endpointId: "{id}", limit: 5) {{ total }} }}"#),
+            serde_json::json!({ "endpointId": id, "limit": 5 }),
+        ),
+        (
+            "createApiEndpoint",
+            r#"mutation { createApiEndpoint(input: { key: "k", name: "Acme", method: "GET", path: "/api/custom/acme", operationKind: "query", graphql: "{ health }", variablesMapping: { a: "b" } }) { id } }"#.to_string(),
+            // A field named `key` never leaves: it may be a secret.
+            serde_json::json!({ "input": {
+                "name": "Acme",
+                "method": "GET",
+                "path": "/api/custom/acme",
+                "operationKind": "query",
+                "graphql": "{ health }",
+                "variablesMapping": { "a": "b" },
+            } }),
+        ),
+        (
+            "updateApiEndpoint",
+            format!(
+                r#"mutation {{ updateApiEndpoint(id: "{id}", input: {{ name: "Acme", serviceEntityId: "{id}" }}) {{ id }} }}"#
+            ),
+            serde_json::json!({ "id": id, "input": { "name": "Acme", "serviceEntityId": id } }),
+        ),
+        (
+            "enableApiEndpoint",
+            format!(r#"mutation {{ enableApiEndpoint(id: "{id}") {{ id }} }}"#),
+            on_id("id"),
+        ),
+        (
+            "disableApiEndpoint",
+            format!(r#"mutation {{ disableApiEndpoint(id: "{id}") {{ id }} }}"#),
+            on_id("id"),
+        ),
+    ];
     let operations: Vec<_> = (operations.into_iter().chain(by_id))
         .chain(on_members)
         .chain(on_invitations)
@@ -1047,6 +1125,7 @@ async fn shared_operations_ask_their_callout_once() {
         .chain(on_entities)
         .chain(on_credentials)
         .chain(on_certificates)
+        .chain(on_endpoints)
         .collect();
     let asked = operations
         .iter()

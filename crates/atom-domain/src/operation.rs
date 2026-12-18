@@ -13,7 +13,7 @@ use crate::{
 
 /// The operations every API shares, by their GraphQL names: each asks its own
 /// callout, and REST serves it too.
-pub const SHARED: [&str; 60] = [
+pub const SHARED: [&str; 67] = [
     "tenants",
     "tenant",
     "myTenantRoles",
@@ -74,6 +74,13 @@ pub const SHARED: [&str; 60] = [
     "provisionTenantAuthorityAutomatically",
     "beginAuthorityRetirement",
     "completeAuthorityRetirement",
+    "apiEndpoints",
+    "apiEndpoint",
+    "apiEndpointExecutions",
+    "createApiEndpoint",
+    "updateApiEndpoint",
+    "enableApiEndpoint",
+    "disableApiEndpoint",
 ];
 
 /// Ask the callout configured for the operation `name`, if there is one, with

@@ -141,6 +141,10 @@ pub async fn update_api_endpoint_with_audit(
     }
 
     let existing = get_api_endpoint(pool, id).await?;
+    // Activating here runs what `enable_api_endpoint` checks.
+    if req.status.as_deref() == Some("active") && req.graphql.is_none() {
+        validate_graphql_endpoint(&existing.graphql)?;
+    }
     let auth_mode = req
         .auth_mode
         .clone()

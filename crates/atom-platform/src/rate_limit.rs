@@ -203,6 +203,7 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
         "/access-tokens",
         "/certificates",
         "/authorities",
+        "/api-endpoints",
     ]
     .iter()
     .any(|root| {

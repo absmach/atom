@@ -2,6 +2,7 @@
 //! answer; what the operation does, and who may do it, is the service's, the
 //! same as over GraphQL.
 
+pub mod api_endpoints;
 pub mod certificates;
 pub mod credentials;
 pub mod entities;

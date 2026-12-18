@@ -284,6 +284,26 @@ pub fn create_router(state: AppState) -> Router {
             "/entities/:id/certificates/revoke",
             post(rest::certificates::revoke_entity),
         )
+        .route(
+            "/api-endpoints",
+            get(rest::api_endpoints::list).post(rest::api_endpoints::create),
+        )
+        .route(
+            "/api-endpoints/:id",
+            get(rest::api_endpoints::get).patch(rest::api_endpoints::update),
+        )
+        .route(
+            "/api-endpoints/:id/executions",
+            get(rest::api_endpoints::executions),
+        )
+        .route(
+            "/api-endpoints/:id/enable",
+            post(rest::api_endpoints::enable),
+        )
+        .route(
+            "/api-endpoints/:id/disable",
+            post(rest::api_endpoints::disable),
+        )
         .route("/certificates", get(rest::certificates::list))
         .route("/certificates/revoke", post(rest::certificates::revoke))
         .route(

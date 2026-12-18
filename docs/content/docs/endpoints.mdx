@@ -62,13 +62,13 @@ All executions are recorded in the `api_endpoint_executions` table and queryable
 
 ## Status lifecycle
 
-| Status | Callable | Editable |
-|--------|----------|----------|
-| `draft` | No | Yes |
-| `active` | Yes | Yes |
-| `disabled` | No | No (must re-enable first) |
+| Status | Callable |
+|--------|----------|
+| `draft` | No |
+| `active` | Yes |
+| `disabled` | No |
 
-Only `active` endpoints are matched when a request arrives. Transitions: `draft` → `active` (enable) → `disabled` (disable) → `active` (re-enable).
+Only `active` endpoints are matched when a request arrives. Transitions: `draft` → `active` (enable) → `disabled` (disable) → `active` (re-enable). An endpoint can be edited in any status, so a disabled one can be fixed before it is enabled again. Making it `active`, by enabling it or by an update, checks its GraphQL against the [operation rules](#graphql-operation-rules) as they are now.
 
 ---
 
@@ -283,7 +283,7 @@ If the GraphQL execution returns errors, the endpoint returns **400**. Error det
 ### Queries
 
 ```graphql
-# List endpoints (platform manage required)
+# List endpoints: all of them for who reads the platform, else those of the tenants the caller reads
 query ApiEndpoints($tenantId: ID, $status: String, $limit: Int, $offset: Int) {
   apiEndpoints(tenantId: $tenantId, status: $status, limit: $limit, offset: $offset) {
     total
@@ -347,6 +347,33 @@ mutation DisableApiEndpoint($id: ID!) {
 ```
 
 All management mutations require the caller to hold `manage` on the platform scope.
+
+### Over REST
+
+The same operations, through the same service: the same callout, checks,
+audit records and errors. Bodies and answers use snake_case.
+
+| GraphQL | REST |
+|---|---|
+| `apiEndpoints` | `GET /api-endpoints?tenant_id=&status=&limit=&offset=` |
+| `apiEndpoint` | `GET /api-endpoints/{id}` |
+| `apiEndpointExecutions` | `GET /api-endpoints/{id}/executions?limit=&offset=` |
+| `createApiEndpoint` | `POST /api-endpoints` (`201`) |
+| `updateApiEndpoint` | `PATCH /api-endpoints/{id}` |
+| `enableApiEndpoint` | `POST /api-endpoints/{id}/enable` |
+| `disableApiEndpoint` | `POST /api-endpoints/{id}/disable` |
+
+```bash
+curl -X POST http://localhost:8080/api-endpoints \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"key": "online-devices", "name": "Online devices", "method": "GET",
+       "path": "/api/custom/devices/online", "operation_kind": "query",
+       "graphql": "query { entities(kind: device, status: active) { total } }"}'
+```
+
+A callout for these operations is never sent a field named `key`, the
+endpoint's key included: callouts drop any field that may hold a secret.
 
 ---
 

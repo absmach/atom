@@ -51,6 +51,8 @@ tags:
     description: Issuing, renewing and revoking certificates; GraphQL's operations, by the same names
   - name: Authorities
     description: The certificate authorities that issue them; GraphQL's operations, by the same names
+  - name: API endpoints
+    description: Managing custom API endpoints, which /api/custom serves; GraphQL's operations, by the same names
   - name: GraphQL
     description: Domain and administrative GraphQL operations
   - name: MCP
@@ -3007,6 +3009,295 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api-endpoints:
+    get:
+      tags: [API endpoints]
+      operationId: apiEndpoints
+      summary: The custom API endpoints the caller may read
+      description: >-
+        All of them for who reads the platform; else those of the tenants the caller reads.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: tenant_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, active, disabled]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: A page of endpoints
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEndpointList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [API endpoints]
+      operationId: createApiEndpoint
+      summary: Create a custom API endpoint
+      description: >-
+        Managing endpoints is the platform's. It starts as a draft unless status says otherwise.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewApiEndpoint"
+      responses:
+        "201":
+          description: The endpoint
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEndpoint"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api-endpoints/{id}:
+    get:
+      tags: [API endpoints]
+      operationId: apiEndpoint
+      summary: One custom API endpoint
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The endpoint
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEndpoint"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    patch:
+      tags: [API endpoints]
+      operationId: updateApiEndpoint
+      summary: Change a custom API endpoint
+      description: >-
+        A field left out stays. Setting status to active checks what enabling checks.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiEndpointChanges"
+      responses:
+        "200":
+          description: The endpoint
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEndpoint"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api-endpoints/{id}/executions:
+    get:
+      tags: [API endpoints]
+      operationId: apiEndpointExecutions
+      summary: What a custom API endpoint ran, newest first
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: A page of executions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEndpointExecutionList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api-endpoints/{id}/enable:
+    post:
+      tags: [API endpoints]
+      operationId: enableApiEndpoint
+      summary: Let callers reach a custom API endpoint
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The endpoint
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEndpoint"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api-endpoints/{id}/disable:
+    post:
+      tags: [API endpoints]
+      operationId: disableApiEndpoint
+      summary: Stop callers reaching a custom API endpoint
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The endpoint
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEndpoint"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /auth/public-config:
     get:
       tags: [Authentication]
@@ -5262,6 +5553,103 @@ components:
         snapshot_at: { type: string, format: date-time, description: Pass it unchanged on every resumed page }
         next_cursor: { type: string, format: uuid, nullable: true, description: Pass it as after_credential_id to resume }
         complete: { type: boolean }
+
+    ApiEndpoint:
+      type: object
+      additionalProperties: false
+      required: [id, key, name, method, path, operation_kind, graphql, auth_mode, variables_mapping, request_schema, response_mapping, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid, nullable: true }
+        key: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        method: { type: string, enum: [GET, POST, PUT, PATCH, DELETE] }
+        path: { type: string }
+        operation_kind: { type: string, enum: [query, mutation] }
+        graphql: { type: string }
+        auth_mode: { type: string, enum: [caller_context, service_context] }
+        service_entity_id: { type: string, format: uuid, nullable: true }
+        variables_mapping: { type: object }
+        request_schema: { type: object }
+        response_mapping: { type: object }
+        status: { type: string, enum: [draft, active, disabled] }
+        created_by: { type: string, format: uuid, nullable: true }
+        updated_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    ApiEndpointList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ApiEndpoint" }
+        total: { type: integer }
+
+    NewApiEndpoint:
+      type: object
+      additionalProperties: false
+      required: [key, name, method, path, operation_kind, graphql]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        key: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        method: { type: string, enum: [GET, POST, PUT, PATCH, DELETE], description: Any case }
+        path: { type: string, description: "Starts with /api/custom/" }
+        operation_kind: { type: string, enum: [query, mutation] }
+        graphql: { type: string }
+        auth_mode: { type: string, enum: [caller_context, service_context] }
+        service_entity_id: { type: string, format: uuid, description: Required by service_context }
+        variables_mapping: { type: object }
+        request_schema: { type: object }
+        response_mapping: { type: object }
+        status: { type: string, enum: [draft, active, disabled] }
+
+    ApiEndpointChanges:
+      type: object
+      additionalProperties: false
+      properties:
+        key: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        method: { type: string, enum: [GET, POST, PUT, PATCH, DELETE], description: Any case }
+        path: { type: string, description: "Starts with /api/custom/" }
+        operation_kind: { type: string, enum: [query, mutation] }
+        graphql: { type: string }
+        auth_mode: { type: string, enum: [caller_context, service_context] }
+        service_entity_id: { type: string, format: uuid, description: Required by service_context }
+        variables_mapping: { type: object }
+        request_schema: { type: object }
+        response_mapping: { type: object }
+        status: { type: string, enum: [draft, active, disabled] }
+
+    ApiEndpointExecution:
+      type: object
+      additionalProperties: false
+      required: [id, status, request_summary, response_summary, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        endpoint_id: { type: string, format: uuid, nullable: true }
+        caller_entity_id: { type: string, format: uuid, nullable: true }
+        status: { type: string, enum: [success, error, denied] }
+        request_summary: { type: object }
+        response_summary: { type: object }
+        error: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    ApiEndpointExecutionList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ApiEndpointExecution" }
+        total: { type: integer }
 
     Authority:
       type: object

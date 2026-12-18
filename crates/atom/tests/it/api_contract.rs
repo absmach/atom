@@ -85,6 +85,7 @@ fn contract_every_shared_operation_has_a_rest_route() {
                 "credential",
                 "certificate",
                 "authorit",
+                "apiendpoint",
             ];
             let shared = shared.iter().any(|x| about.contains(x));
             // Those of other parts, which are not shared yet.
@@ -92,7 +93,7 @@ fn contract_every_shared_operation_has_a_rest_route() {
             shared && !other.iter().any(|x| about.contains(x))
         })
         .collect();
-    assert!(operations.len() >= 60, "{operations:?}");
+    assert!(operations.len() >= 67, "{operations:?}");
     for name in operations {
         assert!(documented.contains(&name), "{name} has no REST route");
         assert!(
@@ -262,6 +263,7 @@ fn contract_primary_http_middleware_statuses_are_documented() {
                 || path.starts_with("/access-tokens")
                 || path.starts_with("/certificates")
                 || path.starts_with("/authorities")
+                || path.starts_with("/api-endpoints")
                 || path == "/.well-known/jwks.json"
                 || path.starts_with("/auth/")
                 || path.starts_with("/certs/")
