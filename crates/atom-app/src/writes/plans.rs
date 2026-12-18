@@ -126,7 +126,10 @@ impl App {
         Ok(rows.into_iter().next().map(|id| (id, tx)))
     }
 
-    /// Update record `id` of `model` with `values`, where allowed.
+    /// Update record `id` of `model` with `values`, where allowed: the
+    /// update rule holds on the record before the change and after it, as
+    /// Proton's row-level security has it (`USING … WITH CHECK`). A change
+    /// the rule would not allow on the result is undone.
     pub async fn update(
         &self,
         db: &atom_core::db::Database,
@@ -139,15 +142,22 @@ impl App {
         let caller: crate::Who = caller.into();
         let ctx = crate::context(db, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
-        let plan = proton_core::write::update_plan(
+        let d = crate::dialect(db.kind());
+        let plan = proton_core::write::update_plan(self.schema(), model, &id, values, &ctx, d);
+        let Some(mut tx) = self.written(db, plan).await? else {
+            return Ok(None);
+        };
+        let after = proton_core::contract::check_target_plan(
             self.schema(),
             model,
             &id,
-            values,
+            &proton_core::policy::Target::Action(proton_core::policy::Action::Update),
             &ctx,
-            crate::dialect(db.kind()),
-        );
-        self.written(db, plan).await
+            d,
+        )
+        .map_err(ListError::Plan)?;
+        // Dropped, the transaction is undone.
+        Ok((!crate::run(&mut tx, &after).await?.is_empty()).then_some(tx))
     }
 
     /// Delete record `id` of `model`, where allowed.

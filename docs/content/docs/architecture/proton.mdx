@@ -476,6 +476,13 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   event is committed with the write, so neither lasts without the other. A scoped access token
   reaches only the models and actions its scopes name (`Model:action`). Atom's
   own GraphQL and REST APIs still serve callers and tenants.
+- **An update must leave a record its rule still allows.** `/app/update`
+  checks the update rule on the record before the change and again after it,
+  in the same transaction, as `proton rls` does (`UPDATE USING … WITH
+  CHECK`): time off whose end would come before its start is refused, and so
+  is an update that takes a record out of its editor's own reach, such as an
+  owner handing a business to someone else. Such a hand-over needs a rule
+  that allows the result, an admin's for example.
 - **What the app's write API leaves to Atom's.** An update never moves a record
   to another tenant. On callers and tenants, `status`, `managed_by` and
   `revision` are not written through `/app/*` (400): Atom's own API changes a
