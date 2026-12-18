@@ -431,15 +431,13 @@ pub fn list_using(
                 None => narrow,
                 // One of the two holds rows: the whole tenant in order where
                 // the caller may read all of it, what it holds otherwise.
-                // The wide half is limited to no rows where the caller may not
-                // read the whole tenant, so it does not even start (a filter
-                // would still have Postgres start parallel workers for it).
+                // Each half is checked outside its limited page: a database
+                // does not move a condition into a subquery with a limit, so
+                // the half that does not apply is skipped whole (a condition
+                // inside would still have Postgres plan and start it).
                 Some(w) => {
-                    let wide = page(&wh, &format!("CASE WHEN {w} THEN {limit} ELSE 0 END"));
-                    let narrow = page(
-                        &[vec![format!("NOT {w}")], vec![held(p, d)], wh.clone()].concat(),
-                        &n,
-                    );
+                    let wide = page(&wh, &n);
+                    let narrow = page(&[vec![held(p, d)], wh.clone()].concat(), &n);
                     let outer = match &q.sort {
                         Some(s) => {
                             let f = format!("x.{}", ident(&s.field));
@@ -449,7 +447,7 @@ pub fn list_using(
                         None => "x.\"id\"".into(),
                     };
                     format!(
-                        "SELECT * FROM (SELECT * FROM (\n{wide}\n) wide\nUNION ALL\nSELECT * FROM (\n{narrow}\n) narrow) x\nORDER BY {outer}"
+                        "SELECT * FROM (SELECT * FROM (\n{wide}\n) wide WHERE {w}\nUNION ALL\nSELECT * FROM (\n{narrow}\n) narrow WHERE NOT {w}) x\nORDER BY {outer}"
                     )
                 }
             }
