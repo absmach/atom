@@ -859,6 +859,7 @@ type SystemStatus {
 	grpcReady: ComponentCheck!
 	database: ComponentCheck!
 	migrations: ComponentCheck!
+	appContract: ComponentCheck!
 	signingKeys: ComponentCheck!
 	certificateIssuer: ComponentCheck!
 	cache: ComponentCheck!

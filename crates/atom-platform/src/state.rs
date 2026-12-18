@@ -60,6 +60,8 @@ pub struct AppState {
     /// Tracks database work that can outlive a request during runtime drain.
     pub background_tasks: tokio_util::task::TaskTracker,
     pub config: Config,
+    /// Unexpected missing declarations accepted at startup in warning mode.
+    pub missing_app_requirements: usize,
     pub keys: Arc<RwLock<ActiveKeys>>,
     pub rate_limiter: Arc<RateLimiter>,
     /// Delivers domain events out of the outbox (see `src/events/mod.rs`).
@@ -93,6 +95,7 @@ impl AppState {
         let grpc_status = GrpcRuntimeStatus::starting(config.grpc_addr.clone());
         AppState {
             db: db.into(),
+            missing_app_requirements: 0,
             background_tasks: tokio_util::task::TaskTracker::new(),
             config,
             keys: Arc::new(RwLock::new(keys)),

@@ -16,7 +16,7 @@ export ATOM_PKI_CA_KEY_ENCRYPTION_KEY=$(openssl rand -base64 32) ATOM_PKI_CA_KEY
 export ADMIN_SECRET="Scenario-$(openssl rand -hex 8)"
 export DATABASE_URL=$PG/$DB LISTEN_ADDR=127.0.0.1:$PORT GRPC_ADDR=127.0.0.1:$((PORT + 1))
 export ATOM_ALLOW_UNVERIFIED_EMAIL_LOGIN=true ATOM_SELF_REGISTRATION_ENABLED=true ATOM_RATE_LIMIT_ENABLED=false RUST_LOG=warn
-export ATOM_APP_DIR=$HERE
+export ATOM_APP_DIR=$HERE ATOM_APP_WITHOUT=files
 "$BIN" > "${TMPDIR:-/tmp}/atom-magistrala-scenario.log" 2>&1 &
 PID=$!
 for _ in $(seq 1 90); do curl -sf -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 1; done

@@ -181,7 +181,8 @@ ui/                  — Atom web console (also read ui/AGENTS.md)
 - `ATOM_APP_DIR` selects a complete app in place of the embedded
   `crates/atom-app/project/`. Never silently add default permits. Check
   `crates/atom-domain/src/authz/contract.rs` when adding control-plane actions.
-  Missing requirements warn at startup or stop startup under `ATOM_APP_STRICT`.
+  Missing requirements stop startup before migrations by default.
+  Use `ATOM_APP_STRICT=false` for development with incomplete declarations.
   `ATOM_APP_WITHOUT` suppresses diagnostics for intentionally omitted features.
   Neither setting grants access.
 - Use `atom-domain/src/authz/proton.rs` for control-plane decisions and

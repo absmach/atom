@@ -45,6 +45,10 @@ describe("SystemHealthPage", () => {
         },
         database: { status: "ok", message: "database reachable" },
         migrations: { status: "ok", message: "2 migrations applied" },
+        appContract: {
+          status: "degraded",
+          message: "2 missing app declarations accepted in warning mode",
+        },
         signingKeys: { status: "ok", message: "signing keys loaded" },
         certificateIssuer: {
           status: "disabled",
@@ -97,6 +101,15 @@ describe("SystemHealthPage", () => {
     expect(await screen.findByText("gRPC")).toBeInTheDocument();
     expect(
       screen.getByText("gRPC server exited on 127.0.0.1:8081: bind failed"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows incomplete app declarations in warning mode", async () => {
+    renderSystemHealthPage();
+
+    expect(await screen.findByText("App contract")).toBeInTheDocument();
+    expect(
+      screen.getByText("2 missing app declarations accepted in warning mode"),
     ).toBeInTheDocument();
   });
 

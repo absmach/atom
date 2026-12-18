@@ -47,8 +47,8 @@ pub struct Config {
     pub jwt_issuer: String,
     pub jwt_audience: String,
     /// Refuse to start when the app lacks a model or action Atom's APIs check
-    /// (`ATOM_APP_STRICT`). Off by default: Atom names what is missing and
-    /// refuses only those checks.
+    /// (`ATOM_APP_STRICT`). Enabled by default. Explicit false permits
+    /// development with incomplete declarations, which still deny access.
     pub app_strict: bool,
     /// What the app leaves out on purpose (`ATOM_APP_WITHOUT`, comma-separated:
     /// `files`, `pki`, `endpoints`, `check`): neither warned of nor refused.
@@ -1168,7 +1168,7 @@ impl Config {
             jwt_expiry_secs,
             jwt_audience: std::env::var("ATOM_JWT_AUDIENCE").unwrap_or_else(|_| jwt_issuer.clone()),
             jwt_issuer,
-            app_strict: env_bool_default("ATOM_APP_STRICT", false)?,
+            app_strict: env_bool_default("ATOM_APP_STRICT", true)?,
             app_without: comma_list("ATOM_APP_WITHOUT"),
             refresh_tokens,
             admin_entity_id: env_parse("ADMIN_ENTITY_ID", ADMIN_ENTITY_ID)?,
@@ -1284,7 +1284,7 @@ impl Config {
             jwt_expiry_secs: 3600,
             jwt_issuer: "http://localhost:8080".to_string(),
             jwt_audience: "http://localhost:8080".to_string(),
-            app_strict: false,
+            app_strict: true,
             app_without: Vec::new(),
             refresh_tokens: RefreshTokenConfig::default_with(3600),
             admin_entity_id: ADMIN_ENTITY_ID,

@@ -20,6 +20,17 @@ use crate::{
 /// Initializes persisted state; callers own logging and the process runtime.
 pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     metrics::init(cfg.metrics.enabled);
+    match std::env::var(atom_app::APP_DIR) {
+        Ok(dir) => tracing::info!(dir, "running the Proton app"),
+        Err(_) => tracing::info!("running Atom's default Proton app"),
+    }
+    // The project is cached for the process lifetime. Compile it off the
+    // async executor and reject incomplete deployments before any DB writes.
+    let app = tokio::task::spawn_blocking(atom_app::atom_project)
+        .await
+        .context("load Atom's Proton app")?
+        .map_err(|err| atom_app::StartError::Load(err.to_string()))?;
+    let missing = crate::authz::contract::verify(app, cfg.app_strict, &cfg.app_without)?;
     let database = db::Database::connect(&cfg.database_url, &cfg.db_pool).await?;
     match db::location(&cfg.database_url) {
         Ok(loc) => tracing::info!(backend = %loc.kind, location = %loc, "database connected"),
@@ -34,16 +45,8 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     // The app's Proton project holds the tables policies see (callers,
     // tenants, memberships and the app's own); Atom's migrations reference
     // them, so the app's migrations go first.
-    match std::env::var(atom_app::APP_DIR) {
-        Ok(dir) => tracing::info!(dir, "running the Proton app"),
-        Err(_) => tracing::info!("running Atom's default Proton app"),
-    }
     let applied = atom_app::migrate(&database).await?;
     tracing::info!(app_migrations = applied.len(), "migrations applied");
-    if let Ok(app) = atom_app::atom_project() {
-        crate::authz::contract::verify(app, cfg.app_strict, &cfg.app_without)?;
-    }
-
     certs::authority::key_provider::validate_startup(&pool, &cfg.pki_ca_keys).await?;
 
     if let Some(ref path) = cfg.pki_root_cert_path {
@@ -98,6 +101,7 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
     let mut state = state::AppState::new(database, cfg.clone(), active_keys, cache)
         .with_callouts(callout_service)
         .with_storage(storage);
+    state.missing_app_requirements = missing;
     if cfg.events.enabled() {
         // Atom starts without the broker: the first delivery tick connects,
         // and events wait in the outbox until it is reachable. Only a

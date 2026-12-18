@@ -40,6 +40,7 @@ type SystemStatus = {
   grpcReady: ComponentCheck;
   database: ComponentCheck;
   migrations: ComponentCheck;
+  appContract: ComponentCheck;
   signingKeys: ComponentCheck;
   certificateIssuer: ComponentCheck;
   dbPool: {
@@ -91,6 +92,7 @@ const SYSTEM_STATUS_QUERY = `
       grpcReady { status message }
       database { status message }
       migrations { status message }
+      appContract { status message }
       signingKeys { status message }
       certificateIssuer { status message }
       dbPool {
@@ -159,6 +161,7 @@ export function SystemHealthPage() {
     { label: "gRPC", icon: RadioTower, check: status.grpcReady },
     { label: "Database", icon: Database, check: status.database },
     { label: "Migrations", icon: CheckCircle2, check: status.migrations },
+    { label: "App contract", icon: ShieldCheck, check: status.appContract },
     { label: "Signing Keys", icon: KeyRound, check: status.signingKeys },
     {
       label: "Certificate Issuer",
@@ -354,7 +357,15 @@ function MetricGrid({ items }: { items: Array<[string, string | number]> }) {
 }
 
 function SystemHealthSkeleton() {
-  const skeletonCards = ["http", "grpc", "db", "migrations", "keys", "certs"];
+  const skeletonCards = [
+    "http",
+    "grpc",
+    "db",
+    "migrations",
+    "contract",
+    "keys",
+    "certs",
+  ];
 
   return (
     <div className="grid gap-6">

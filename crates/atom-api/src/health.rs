@@ -78,6 +78,7 @@ pub struct SystemStatus {
     pub grpc_ready: ComponentCheck,
     pub database: ComponentCheck,
     pub migrations: ComponentCheck,
+    pub app_contract: ComponentCheck,
     pub signing_keys: ComponentCheck,
     pub certificate_issuer: ComponentCheck,
     pub cache: ComponentCheck,
@@ -131,6 +132,7 @@ pub async fn readiness(state: &AppState) -> (StatusCode, Json<SystemStatus>) {
         grpc_ready,
         database,
         migrations,
+        app_contract: app_contract_check(state.missing_app_requirements),
         signing_keys,
         certificate_issuer,
         cache,
@@ -145,6 +147,22 @@ pub async fn readiness(state: &AppState) -> (StatusCode, Json<SystemStatus>) {
         StatusCode::SERVICE_UNAVAILABLE
     };
     (status_code, Json(response))
+}
+
+// Strict mode rejects incomplete apps before serving. An explicit warning
+// mode keeps the process available and exposes no policy names publicly.
+fn app_contract_check(missing: usize) -> ComponentCheck {
+    if missing == 0 {
+        ComponentCheck {
+            status: ComponentStatus::Ok,
+            message: "required app declarations present".into(),
+        }
+    } else {
+        ComponentCheck {
+            status: ComponentStatus::Degraded,
+            message: format!("{missing} missing app declarations accepted in warning mode"),
+        }
+    }
 }
 
 fn readiness_ok(
@@ -449,8 +467,8 @@ async fn database_ping(pool: &crate::db::Database) -> Result<(), sqlx::Error> {
 #[cfg(test)]
 mod tests {
     use super::{
-        certificate_issuer_config_check, readiness_ok, AuditRetentionStatus, ComponentCheck,
-        ComponentStatus, DbPoolStatus, SystemStatus,
+        app_contract_check, certificate_issuer_config_check, readiness_ok, AuditRetentionStatus,
+        ComponentCheck, ComponentStatus, DbPoolStatus, SystemStatus,
     };
     use crate::{
         certs::authority::AuthorityKeyBackend,
@@ -466,6 +484,15 @@ mod tests {
     }
 
     #[test]
+    fn contract_status_reflects_unexpected_omissions() {
+        assert!(matches!(app_contract_check(0).status, ComponentStatus::Ok));
+        assert!(matches!(
+            app_contract_check(1).status,
+            ComponentStatus::Degraded
+        ));
+    }
+
+    #[test]
     fn serialized_status_omits_build_identity() {
         let status = SystemStatus {
             version: "v9.9.9",
@@ -475,6 +502,7 @@ mod tests {
             grpc_ready: check(ComponentStatus::Ok),
             database: check(ComponentStatus::Ok),
             migrations: check(ComponentStatus::Ok),
+            app_contract: app_contract_check(0),
             signing_keys: check(ComponentStatus::Ok),
             certificate_issuer: check(ComponentStatus::Ok),
             cache: check(ComponentStatus::Disabled),

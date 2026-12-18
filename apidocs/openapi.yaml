@@ -6491,7 +6491,7 @@ components:
     SystemStatus:
       type: object
       additionalProperties: false
-      required: [status, http_ready, grpc_ready, database, migrations, signing_keys, certificate_issuer, cache, db_pool, signing_key_state, audit_retention, rate_limits]
+      required: [status, http_ready, grpc_ready, database, migrations, app_contract, signing_keys, certificate_issuer, cache, db_pool, signing_key_state, audit_retention, rate_limits]
       properties:
         status:
           $ref: "#/components/schemas/ComponentStatus"
@@ -6502,6 +6502,8 @@ components:
         database:
           $ref: "#/components/schemas/ComponentCheck"
         migrations:
+          $ref: "#/components/schemas/ComponentCheck"
+        app_contract:
           $ref: "#/components/schemas/ComponentCheck"
         signing_keys:
           $ref: "#/components/schemas/ComponentCheck"
@@ -6525,7 +6527,7 @@ components:
       description: SystemStatus with the build, for who manages the platform
       type: object
       additionalProperties: false
-      required: [version, revision, status, http_ready, grpc_ready, database, migrations, signing_keys, certificate_issuer, cache, db_pool, signing_key_state, audit_retention, rate_limits]
+      required: [version, revision, status, http_ready, grpc_ready, database, migrations, app_contract, signing_keys, certificate_issuer, cache, db_pool, signing_key_state, audit_retention, rate_limits]
       properties:
         version: { type: string }
         revision: { type: string }
@@ -6538,6 +6540,8 @@ components:
         database:
           $ref: "#/components/schemas/ComponentCheck"
         migrations:
+          $ref: "#/components/schemas/ComponentCheck"
+        app_contract:
           $ref: "#/components/schemas/ComponentCheck"
         signing_keys:
           $ref: "#/components/schemas/ComponentCheck"

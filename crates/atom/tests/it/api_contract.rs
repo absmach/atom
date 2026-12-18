@@ -1047,6 +1047,7 @@ fn contract_public_runtime_dtos_validate_against_openapi_components() {
         grpc_ready: component_check(ComponentStatus::Ok),
         database: component_check(ComponentStatus::Ok),
         migrations: component_check(ComponentStatus::Ok),
+        app_contract: component_check(ComponentStatus::Ok),
         signing_keys: component_check(ComponentStatus::Ok),
         certificate_issuer: component_check(ComponentStatus::Ok),
         cache: component_check(ComponentStatus::Disabled),

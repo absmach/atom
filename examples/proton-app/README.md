@@ -53,10 +53,12 @@ the project extends, and a `Membership` its test fixtures name. The `@tenant`
 model is Atom's own `tenants`, and the roles it declares are the ones Atom
 keeps on a membership.
 
-Run Atom with this app:
+This example focuses on marketplace policies and omits some Atom
+administrative actions. Run it locally in warning mode. Those operations
+remain denied and the app contract reports degraded status.
 
 ```bash
-ATOM_APP_DIR=examples/proton-app cargo run
+ATOM_APP_STRICT=false ATOM_APP_DIR=examples/proton-app cargo run
 ```
 
 Atom installs the app's tables at startup and serves its models at

@@ -305,12 +305,21 @@ no Proton tool at runtime.
   app with `@grant` templates also needs `manage_access` on the models they can
   point at: without it nobody makes grants there.
   An action may be declared in any schema file, for models of any other.
-  What the app leaves out is refused; at startup Atom logs a warning for each
-  missing model and action, and with `ATOM_APP_STRICT=true` refuses to start.
-  What an app leaves out on purpose, the deployment names in
-  `ATOM_APP_WITHOUT` (`files`, `pki`, `endpoints`, `check`): Atom neither
-  warns of it nor refuses to start. The Magistrala example declares all but
-  `File`, and runs with `ATOM_APP_STRICT=true` and `ATOM_APP_WITHOUT=files`.
+  Atom validates these declarations before connecting to the database or
+  applying migrations. Strict validation is the default. Missing requirements
+  stop startup and the error lists the affected actions and operations.
+  Passing this check says the actions exist. The app's policies still decide
+  whether a caller may perform them.
+- **Optional features.** List intentional omissions in `ATOM_APP_WITHOUT`
+  (`files`, `pki`, `endpoints`, `check`, comma-separated). Unknown names
+  stop startup in either mode. This setting only changes validation. It
+  neither disables routes nor grants access. The Magistrala example sets
+  `ATOM_APP_WITHOUT=files`.
+- **Development.** With `ATOM_APP_STRICT=false`, unexpected omissions generate
+  warnings and the affected checks remain denied. The `app_contract` component
+  in `/health/ready` and `/system/status` reports `degraded` with a count.
+  This alone does not cause HTTP 503. GraphQL exposes `systemStatus.appContract`.
+  Consult startup logs for the individual requirements.
 
 ## Startup
 
@@ -322,6 +331,7 @@ no Proton tool at runtime.
   R->>A: migrate(database)
   A->>N: compile_for(app sources, Atom)
   N-->>A: Schema IR (or diagnostics: stop)
+  R->>A: validate required models and actions before database setup
   A->>D: app migrations not yet in app_migrations
   A->>D: entities view over principals and the kind tables,<br/>INSTEAD OF triggers, cleanup triggers
   R->>D: Atom's own migrations (sqlx)
