@@ -827,6 +827,19 @@ fn row_free_term(t: &Term) -> bool {
     }
 }
 
+/// A term naming the caller: what makes a path start from what the caller
+/// holds. A path whose value is a constant (`listed == true`) holds for many
+/// records whoever asks; gathering them costs more than reading in order.
+fn callers(t: &Term) -> bool {
+    match t {
+        Term::Caller => true,
+        Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => {
+            (callers(lhs) || callers(rhs)) && row_free_term(lhs) && row_free_term(rhs)
+        }
+        _ => false,
+    }
+}
+
 /// A predicate that does not depend on the record: the same for every row.
 fn row_free(p: &Pred) -> bool {
     match p {
@@ -1116,15 +1129,11 @@ impl<'s> Lower<'s> {
                 lhs,
                 cmp: Op::Eq,
                 rhs,
-            } if (own_column(m, lhs) && row_free_term(rhs))
-                || (own_column(m, rhs) && row_free_term(lhs)) =>
-            {
+            } if (own_column(m, lhs) && callers(rhs)) || (own_column(m, rhs) && callers(lhs)) => {
+                let cond = self.pred(p, m, t);
                 Some(ReadPaths {
                     whole: Vec::new(),
-                    sources: vec![format!(
-                        "SELECT {t}.id FROM {table} {t} WHERE {}",
-                        self.pred(p, m, t)
-                    )],
+                    sources: vec![self.scoped(m, &format!("{table} {t}"), &cond)],
                 })
             }
             // A parent's column holds a value of the request: the same test
@@ -1135,8 +1144,8 @@ impl<'s> Lower<'s> {
                 rhs,
             } => {
                 let (path, other, flip) = match (lhs, rhs) {
-                    (Term::Field { path }, o) if row_free_term(o) => (path, o, false),
-                    (o, Term::Field { path }) if row_free_term(o) => (path, o, true),
+                    (Term::Field { path }, o) if callers(o) => (path, o, false),
+                    (o, Term::Field { path }) if callers(o) => (path, o, true),
                     _ => return None,
                 };
                 let (last, refs) = path.0.split_last()?;
@@ -1157,19 +1166,12 @@ impl<'s> Lower<'s> {
                 );
                 Some(ReadPaths {
                     whole: Vec::new(),
-                    sources: vec![format!("SELECT {t}.id FROM {from} WHERE {test}")],
+                    sources: vec![self.scoped(m, &from, &test)],
                 })
             }
-            Pred::InList { term, .. } if own_column(m, term) => Some(ReadPaths {
-                whole: Vec::new(),
-                sources: vec![format!(
-                    "SELECT {t}.id FROM {table} {t} WHERE {}",
-                    self.pred(p, m, t)
-                )],
-            }),
             // The request's value is in a set the record holds: its join
             // table, from the member's side.
-            Pred::In { elem, coll } if row_free_term(elem) => {
+            Pred::In { elem, coll } if callers(elem) => {
                 let (last, refs) = coll.0.split_last()?;
                 let (from, at, owner) = self.along(m, refs)?;
                 let FieldType::Many {
@@ -1192,16 +1194,10 @@ impl<'s> Lower<'s> {
                     ident(self_column),
                     ident(&self.schema.models[through].table)
                 );
+                let cond = format!("{at}.id {}", self.any(&holders));
                 Some(ReadPaths {
                     whole: Vec::new(),
-                    sources: vec![if refs.is_empty() {
-                        holders
-                    } else {
-                        format!(
-                            "SELECT {t}.id FROM {from} WHERE {at}.id {}",
-                            self.any(&holders)
-                        )
-                    }],
+                    sources: vec![self.scoped(m, &from, &cond)],
                 })
             }
             _ => None,
@@ -1221,11 +1217,9 @@ impl<'s> Lower<'s> {
         for w in self.grant_ways(grants, m, t) {
             let (from, cond) = match &w.way {
                 Way::Id { path, .. } if path.is_empty() => {
-                    out.sources.push(format!(
-                        "SELECT {t}.id FROM {} {t} WHERE {t}.id {}",
-                        ident(&m.table),
-                        w.test
-                    ));
+                    let cond = format!("{t}.id {}", w.test);
+                    out.sources
+                        .push(self.scoped(m, &format!("{} {t}", ident(&m.table)), &cond));
                     continue;
                 }
                 Way::Id { path, .. }
@@ -1235,7 +1229,9 @@ impl<'s> Lower<'s> {
                     continue;
                 }
                 Way::Set { path, .. } if path.is_empty() => {
-                    out.sources.push(w.ids.clone()?);
+                    let cond = format!("{t}.id {}", self.any(&w.ids.clone()?));
+                    out.sources
+                        .push(self.scoped(m, &format!("{} {t}", ident(&m.table)), &cond));
                     continue;
                 }
                 Way::Id { path, .. } => {
@@ -1249,10 +1245,20 @@ impl<'s> Lower<'s> {
                     (from, format!("{at}.id {}", self.any(&w.ids.clone()?)))
                 }
             };
-            out.sources
-                .push(format!("SELECT {t}.id FROM {from} WHERE {cond}"));
+            out.sources.push(self.scoped(m, &from, &cond));
         }
         Some(out)
+    }
+
+    /// A source: the ids of `m`'s records (alias `t`, joined in `from`) where
+    /// `cond` holds, in the request's tenant and not deleted. The read rule
+    /// is checked again on what it finds; the guard keeps it from gathering,
+    /// and the probe from counting, other tenants' records.
+    fn scoped(&self, m: &Model, from: &str, cond: &str) -> String {
+        format!(
+            "SELECT t.id FROM {from} WHERE ({cond}) AND ({})",
+            guard_on(self.schema, &m.name, "t")
+        )
     }
 
     /// The record joined to the parents `refs` lead to: the `FROM` clause,

@@ -335,3 +335,56 @@ pub fn differences(db: &mut dyn Db, schema: &Schema, suite: &Suite) -> Result<Co
     compared.differ = out;
     Ok(compared)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::{loose_ddl, Sandbox};
+
+    /// Around the probe's cutoff (more than 10,000 held reads the tenant in
+    /// order), both ways list and count the same: a caller owning 9,999,
+    /// 10,000 or 10,001 projects in one workspace, beside another
+    /// workspace's.
+    #[test]
+    fn both_ways_agree_around_the_probes_cutoff() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        let schema = proton_core::project::load(&dir).unwrap().schema.unwrap();
+        let roles = std::collections::BTreeSet::from(["nobody".to_string()]);
+        let caller = vec![
+            ("caller".to_string(), V::Int(10)),
+            ("caller_kind".to_string(), V::Text("user".into())),
+            ("tenant".to_string(), V::Int(1)),
+            ("now".to_string(), V::Int(0)),
+        ];
+        for held in [9_999, 10_000, 10_001] {
+            let mut sb = Sandbox::with_tables(&loose_ddl(&schema, Dialect::Sqlite)).unwrap();
+            sb.conn
+                .execute_batch(&format!(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {held} + 20)
+                     INSERT INTO project (id, workspace_id, name, owner_id, status)
+                     SELECT i, CASE WHEN i % 2 = 0 OR i > {held} THEN 2 ELSE 1 END, 'p' || i,
+                            CASE WHEN i <= {held} THEN 10 ELSE 11 END, 'active' FROM n;
+                     UPDATE project SET workspace_id = 1 WHERE owner_id = 10;"
+                ))
+                .unwrap();
+            let q = ListQuery {
+                model: "Project".into(),
+                limit: Some(list::MAX_LIMIT),
+                ..Default::default()
+            };
+            let plain = walk(&mut sb, &schema, &q, &roles, true, &caller, Strategy::Plain).unwrap();
+            let cand = walk(
+                &mut sb,
+                &schema,
+                &q,
+                &roles,
+                true,
+                &caller,
+                Strategy::Candidates,
+            )
+            .unwrap();
+            assert_eq!(plain.1, vec![vec![V::Int(held)]], "{held}: total");
+            assert_eq!(plain, cand, "{held}");
+        }
+    }
+}

@@ -617,6 +617,36 @@ mod tests {
         .is_err());
     }
 
+    /// Where a caller's records are looked for, and counted for the probe,
+    /// is the request's tenant: another tenant's records neither fill the
+    /// candidates nor tip the probe.
+    #[test]
+    fn candidates_are_looked_for_in_the_request_tenant() {
+        let s = schema();
+        let nobody = BTreeSet::from(["nobody".to_string()]);
+        let l = list(
+            &s,
+            &q(r#"{"model":"Project"}"#),
+            Some(&nobody),
+            Dialect::Sqlite,
+        )
+        .unwrap();
+        let sources = l
+            .sql
+            .matches(r#"SELECT t.id FROM "project" t WHERE"#)
+            .count();
+        let guarded = l
+            .sql
+            .matches(r#") AND (t."workspace_id" = :tenant)"#)
+            .count();
+        assert!(
+            sources >= 4,
+            "owned and member-of, in the probe and the candidates: {}",
+            l.sql
+        );
+        assert_eq!(sources, guarded, "{}", l.sql);
+    }
+
     #[test]
     fn pages_by_keyset() {
         let s = schema();
