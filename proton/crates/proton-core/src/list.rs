@@ -461,17 +461,34 @@ pub fn list_using(
     })
 }
 
-/// The request-wide conditions of `p` as one that is never NULL, or none.
+/// When a list reads the tenant in order: the request-wide conditions of
+/// `p` (the caller may read the whole tenant), as one never NULL; none when
+/// it never does.
+///
+/// A caller holding more than [`MANY`] records takes the same way: gathering
+/// them all costs more than reading the tenant in order (about a second for
+/// a million), and a probe that stops at `MANY + 1` tells.
 fn whole(p: &sql::ReadPaths, d: Dialect) -> Option<String> {
-    if p.whole.is_empty() {
+    let mut gate = p.whole.clone();
+    if !p.sources.is_empty() {
+        gate.push(format!(
+            "(SELECT count(*) FROM (SELECT 1 FROM ({}) held LIMIT {}) probe) > {MANY}",
+            p.sources.join("\n  UNION ALL "),
+            MANY + 1
+        ));
+    }
+    if gate.is_empty() {
         return None;
     }
     Some(format!(
         "COALESCE(({}), {})",
-        p.whole.join(") OR ("),
+        gate.join(") OR ("),
         d.bool_lit(false)
     ))
 }
+
+/// Past this many records held, a list reads the tenant in order instead.
+const MANY: u32 = 10_000;
 
 /// The record is among those the sources of `p` find.
 fn held(p: &sql::ReadPaths, d: Dialect) -> String {
