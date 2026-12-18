@@ -172,7 +172,7 @@ curl -s https://atom.example.com/mcp \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
         "name":"authz_check",
-        "arguments":{"subjectId":"<entity-id>","action":"read","resourceId":"<resource-id>"}}}' \
+        "arguments":{"subjectId":"<entity-id>","model":"Device","id":"<record-id>","action":"read"}}}' \
   | jq .result
 ```
 

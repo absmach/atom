@@ -477,7 +477,8 @@ The service commits successful mutations with their events.
 
 Use `query { appModels }` to discover the schema. All other fields take
 `input: JSON!` with REST field names, including `tenant_id`. Put path and
-query arguments in that object. A REST 204 corresponds to GraphQL `true`.
+query arguments in that object. A field Atom does not know is refused over
+every API, so a misspelled `expires_at` makes no grant. A REST 204 corresponds to GraphQL `true`.
 Other successful operations return the same JSON as REST. App checks always
 evaluate the authenticated caller. Use the separate authorization API for
 delegated checks.

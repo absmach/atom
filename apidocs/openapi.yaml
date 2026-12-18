@@ -236,12 +236,42 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [model]
               properties:
                 model: { type: string }
                 tenant_id: { type: string, format: uuid }
                 total: { type: boolean, description: "Also count every record the caller may read" }
-              additionalProperties: true
+                filters:
+                  type: array
+                  items:
+                    type: object
+                    required: [field, op]
+                    additionalProperties: false
+                    properties:
+                      field: { type: string }
+                      op: { type: string, enum: [eq, ne, lt, le, gt, ge, in, is_null, not_null] }
+                      value: { description: "A string, integer or boolean" }
+                      values: { type: array, items: {}, description: "For `in`" }
+                sort:
+                  type: object
+                  nullable: true
+                  required: [field]
+                  additionalProperties: false
+                  properties:
+                    field: { type: string }
+                    desc: { type: boolean }
+                joins: { type: array, items: { type: string }, description: "Reference fields whose records come along" }
+                limit: { type: integer, minimum: 1 }
+                after:
+                  type: object
+                  nullable: true
+                  description: The last record of the previous page
+                  required: [id]
+                  additionalProperties: false
+                  properties:
+                    id: { type: string, format: uuid }
+                    sort: { description: "Its value of the sort field" }
       responses:
         "200":
           description: The records the caller may read
@@ -273,6 +303,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [model, id, action]
               properties:
                 tenant_id: { type: string, format: uuid }
@@ -312,6 +343,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [model, id, action]
               properties:
                 tenant_id: { type: string, format: uuid }
@@ -356,6 +388,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [model, values]
               properties:
                 tenant_id: { type: string, format: uuid }
@@ -387,6 +420,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [model, id]
               properties:
                 tenant_id: { type: string, format: uuid }
@@ -419,6 +453,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [model, id]
               properties:
                 tenant_id: { type: string, format: uuid }
@@ -446,6 +481,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [model, id, field, member]
               properties:
                 tenant_id: { type: string, format: uuid }
@@ -504,6 +540,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [resource]
               properties:
                 tenant_id: { type: string, format: uuid }
@@ -598,6 +635,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [name, templates]
               properties:
                 tenant_id: { type: string, format: uuid }
@@ -5471,7 +5509,7 @@ components:
     RequestTimeout:
       description: The listener's total request deadline expired
     ServiceUnavailable:
-      description: A dependency (such as the object store) is unavailable, or a required key is not configured
+      description: A dependency (such as the object store) is unavailable, a required key is not configured, or the database is busy with other writes; nothing was written
       content:
         application/json:
           schema:
@@ -5590,6 +5628,7 @@ components:
   schemas:
     AppRecordRef:
       type: object
+      additionalProperties: false
       required: [type, id]
       properties:
         type: { type: string, description: "A model of the app, or for a caller its kind" }

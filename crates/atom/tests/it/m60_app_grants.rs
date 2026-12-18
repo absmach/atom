@@ -928,3 +928,113 @@ async fn a_write_whose_event_is_not_kept_is_undone() {
     }
     assert_eq!(state().await, ("renamed".into(), 1, 1, 7));
 }
+
+/// A field Atom does not know is refused, over REST and GraphQL as over MCP:
+/// ignored, a misspelled expiry would make a grant that never ends, and a
+/// misspelled filter would list everything.
+#[tokio::test]
+#[ignore]
+async fn a_misspelled_field_is_refused() {
+    let db = crate::common::pool().await;
+    let w = World::start(db.clone()).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, _) = w.person("bob").await;
+    w.join(acme, ada, "admin").await;
+    w.join(acme, bob, "member").await;
+    let press = w.device(acme, "press-1").await;
+    let grant = || json!({ "tenant_id": acme, "template": "device_viewer", "principal": to(bob), "resource": on("Device", press) });
+    let list = || json!({ "tenant_id": acme, "model": "Device" });
+    let record = || json!({ "tenant_id": acme, "model": "Device", "id": press, "action": "read" });
+    let by_id = json!([{ "field": "id", "op": "eq", "value": press }]);
+    let with = |mut body: Value, at: &str, value: Value| {
+        let (parent, key) = at.rsplit_once('/').unwrap();
+        body.pointer_mut(parent).unwrap()[key] = value;
+        body
+    };
+    let cases = [
+        (
+            "grants",
+            "appCreateGrant",
+            with(grant(), "/expiresAt", json!(1)),
+        ),
+        (
+            "grants",
+            "appCreateGrant",
+            with(grant(), "/resource/kind", json!("x")),
+        ),
+        ("list", "appList", with(list(), "/filter", by_id.clone())),
+        ("list", "appList", with(list(), "/tenantId", json!(acme))),
+        (
+            "list",
+            "appList",
+            with(
+                with(list(), "/filters", by_id),
+                "/filters/0/not",
+                json!(true),
+            ),
+        ),
+        (
+            "list",
+            "appList",
+            with(
+                list(),
+                "/sort",
+                json!({ "field": "name", "descending": true }),
+            ),
+        ),
+        (
+            "check",
+            "appCheck",
+            with(record(), "/tenantId", json!(acme)),
+        ),
+        (
+            "members",
+            "appMembers",
+            json!({ "tenant_id": acme, "model": "Device", "id": press, "field": "x", "member": bob, "removed": true }),
+        ),
+    ];
+    for (path, operation, body) in cases {
+        let path = format!("/app/{path}");
+        let (status, answer) = w
+            .send(Method::POST, &path, &ada_t, Some(body.clone()))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(answer["code"], "BAD_REQUEST", "{body}: {answer}");
+        assert!(
+            answer["error"].as_str().unwrap().contains("unknown field"),
+            "{answer}"
+        );
+        let root = match operation {
+            "appList" | "appCheck" => "query",
+            _ => "mutation",
+        };
+        let document = format!("{root}($input: JSON!) {{ {operation}(input: $input) }}");
+        let request = json!({ "query": document, "variables": { "input": body } });
+        let (_, answer) = w
+            .send(Method::POST, "/graphql", &ada_t, Some(request))
+            .await;
+        let error = &answer["errors"][0];
+        assert_eq!(
+            error["extensions"]["code"], "BAD_REQUEST",
+            "{body}: {answer}"
+        );
+        assert!(
+            error["message"].as_str().unwrap().contains("unknown field"),
+            "{answer}"
+        );
+    }
+    let path = format!("/app/grants?tenant_id={acme}&resource_type=Device&resource_id={press}");
+    let (status, answer) = w.send(Method::GET, &path, &ada_t, None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["items"], json!([]), "none of them made a grant");
+    let (status, answer) = w
+        .send(Method::GET, &format!("{path}&limit=1"), &ada_t, None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    // Spelled right, they pass.
+    let (status, answer) = w
+        .grant(&ada_t, with(grant(), "/expires_at", json!(4102444800i64)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+}

@@ -51,6 +51,7 @@ pub struct ListQuery {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Filter {
     pub field: String,
     pub op: Op,
@@ -84,6 +85,7 @@ pub enum Value {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Sort {
     pub field: String,
     #[serde(default)]
@@ -93,6 +95,7 @@ pub struct Sort {
 /// Where the previous page ended: its last row's sort value (none when it
 /// was NULL or there is no sort) and id.
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Cursor {
     #[serde(default)]
     pub sort: Option<Value>,

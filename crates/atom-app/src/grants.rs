@@ -22,6 +22,7 @@ pub const MANAGE_ACCESS: &str = "manage_access";
 
 /// A record, by model and id: `{ "type": "Rack", "id": "…" }`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecordRef {
     #[serde(rename = "type")]
     pub model: String,

@@ -51,6 +51,7 @@ async fn record(
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListRequest {
     #[serde(default)]
     tenant_id: Option<Uuid>,
@@ -157,6 +158,7 @@ pub async fn list(
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct GrantRequest {
     #[serde(default)]
     tenant_id: Option<Uuid>,
@@ -189,6 +191,7 @@ pub async fn create_grant(
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct GrantsQuery {
     #[serde(default)]
     tenant_id: Option<Uuid>,
@@ -216,6 +219,7 @@ pub async fn list_grants(
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct HoldersQuery {
     #[serde(default)]
     tenant_id: Option<Uuid>,
@@ -261,6 +265,7 @@ pub async fn holders(
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeleteAccessRequest {
     pub id: Uuid,
     #[serde(default)]
@@ -294,6 +299,7 @@ pub async fn delete_grant(
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RoleRequest {
     #[serde(default)]
     tenant_id: Option<Uuid>,
@@ -345,6 +351,7 @@ pub async fn delete_role(
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct CheckRequest {
     #[serde(default)]
     tenant_id: Option<Uuid>,
@@ -398,6 +405,7 @@ pub async fn check(
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct WriteRequest {
     #[serde(default)]
     tenant_id: Option<Uuid>,
@@ -530,6 +538,7 @@ pub async fn delete(
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct MemberRequest {
     #[serde(default)]
     tenant_id: Option<Uuid>,
