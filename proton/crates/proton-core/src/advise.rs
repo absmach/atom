@@ -5,7 +5,9 @@
 //!   wants an index, after the tenant column when the model lives in a
 //!   tenant, since every filter starts with the tenant.
 //! - A membership check (`resource.members.contains(principal)`) looks up
-//!   the join table by both its columns, whatever the rule decides.
+//!   the join table by both its columns, whatever the rule decides. A list
+//!   starts from the caller instead, so for a read rule the caller's column
+//!   comes first; such an index serves the checks too.
 //! - A read rule that follows references (`resource.post.author`) lists by
 //!   starting from the records at the end and coming back through each
 //!   reference column, which wants an index. The id it holds is in one
@@ -229,6 +231,10 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
                 return;
             };
             let t = &schema.models[through];
+            // A generated join table has its indexes, by either end.
+            if t.join {
+                return;
+            }
             let by_column = |c: &str| {
                 t.fields
                     .values()
@@ -236,15 +242,31 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
                     .map(|f| f.name.clone())
             };
             if let (Some(a), Some(b)) = (by_column(self_column), by_column(target_column)) {
+                let by_caller = vec![b.clone(), a.clone()];
+                let checked = |x: &[String]| x.starts_with(&by_caller);
+                if !lists
+                    && (existing(t).iter().any(|ix| checked(ix))
+                        || out.iter().any(|x| x.model == t.name && checked(&x.fields)))
+                {
+                    return;
+                }
                 out.push(Advice {
                     model: t.name.clone(),
-                    fields: vec![a, b.clone()],
+                    fields: match lists {
+                        true => by_caller,
+                        false => vec![a, b.clone()],
+                    },
                     reason: format!(
-                        "{rule} of {} checks membership in {}.{last}",
-                        m.name, owner.name
+                        "{rule} of {} checks membership in {}.{last}{}",
+                        m.name,
+                        owner.name,
+                        match lists {
+                            true => ", and lists start from the caller's",
+                            false => "",
+                        }
                     ),
                     has: leading_with(t, &b),
-                    declarable: !t.join,
+                    declarable: true,
                 });
             }
         }
@@ -263,7 +285,7 @@ mod tests {
         let a = advise(&s);
         let has = |m: &str, f: &[&str]| a.iter().any(|x| x.model == m && x.fields == f);
         assert!(has("Project", &["workspace", "owner"]), "{a:#?}");
-        assert!(has("ProjectMember", &["project", "user"]), "{a:#?}");
+        assert!(has("ProjectMember", &["user", "project"]), "{a:#?}");
         // Declared already (@indexes("status")) or a key: not advised.
         assert!(!a
             .iter()
@@ -335,6 +357,39 @@ mod tests {
         assert_eq!(advice(&models(""), &listed).len(), 1);
         // Asked about one record, the path is followed from it: no advice.
         assert!(advice(&models(""), &rule.replace("\"read\"", "\"update\"")).is_empty());
+    }
+
+    #[test]
+    fn a_list_by_membership_wants_the_caller_first() {
+        let models = |ix: &str| {
+            format!(
+                "entity Item in [Shop] {{ shop: Shop, @through(\"Share\") sharers: Set<Human> }};
+                 {ix} entity Share {{ item: Item, user: Human }};"
+            )
+        };
+        let read = "permit (principal is Human, action == Action::\"read\", resource is Item) when { resource.sharers.contains(principal) };";
+        let update = read.replace("\"read\"", "\"update\"");
+        let fields = |ix: &str, rules: &str| -> Vec<Vec<String>> {
+            advice(&models(ix), rules)
+                .into_iter()
+                .map(|a| a.fields)
+                .collect()
+        };
+        let generated = "entity Item in [Shop] { shop: Shop, sharers: Set<Human> };";
+        assert!(advice(generated, read).is_empty());
+        let by_item = "@indexes(\"item, user\")";
+        let by_user = "@indexes(\"user, item\")";
+        for ix in ["", by_item] {
+            // One index, for the lists and the checks.
+            let both = format!("{read}\n{update}");
+            assert_eq!(fields(ix, &both), [["user", "item"]], "{ix}");
+        }
+        assert!(fields(by_user, read).is_empty());
+        // Asked about one record, either order does.
+        assert_eq!(fields("", &update), [["item", "user"]]);
+        for ix in [by_item, by_user] {
+            assert!(fields(ix, &update).is_empty(), "{ix}");
+        }
     }
 
     #[test]

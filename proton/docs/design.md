@@ -852,7 +852,8 @@ caller and tenant of the cases and compares records and hidden fields with
 the evaluator. The `no_hidden_read` property covers what masking cannot: a
 read rule that itself looks at a hidden field. `proton_core::advise` reads
 the indexes off the rules (compared fields after the tenant column, both
-columns of a join table a rule checks membership in); Studio writes them as
+columns of a join table a rule checks membership in, the caller's first when
+lists use it); Studio writes them as
 `@indexes` and runs `EXPLAIN` on a connected database.
 `proton_core::rls` writes Postgres row-level security: a `SECURITY
 DEFINER` check function per model and action (so lookups inside it are not
