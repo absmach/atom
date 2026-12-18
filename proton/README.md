@@ -392,7 +392,8 @@ whether they can read the record, or listing the records reveals it. The
 **Index advice** (`proton advise`, the `advise` tool, the SQL view). The
 indexes the row filters and lists lean on, read off the rules: a compared
 field after the tenant column, both columns of a join table a rule checks
-membership in. The rules of other actions are asked about one record, found
+membership in, and each reference column a list comes back through when a
+rule follows references to the caller (`resource.post.author == principal`). The rules of other actions are asked about one record, found
 by its id, so only their membership checks count. Advice says when an index
 on the field alone is there, which may be enough; filters and sorts of your
 own are not in the rules, so declare indexes for them yourself. Studio's **Add to schema** writes it as `@indexes`, and the

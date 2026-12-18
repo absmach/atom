@@ -6,6 +6,10 @@
 //!   tenant, since every filter starts with the tenant.
 //! - A membership check (`resource.members.contains(principal)`) looks up
 //!   the join table by both its columns, whatever the rule decides.
+//! - A read rule that follows references (`resource.post.author`) lists by
+//!   starting from the records at the end and coming back through each
+//!   reference column, which wants an index. The id it holds is in one
+//!   tenant, so an index led by the column alone, or after the tenant's, does.
 //!
 //! The rules of other actions are asked about one record, found by its id,
 //! so what they compare on that record wants no index.
@@ -134,20 +138,55 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
         (true, field) => format!("the read rule of `{field}`"),
         (false, action) => format!("the `{action}` rule"),
     };
-    let compared = |f: &str, out: &mut Vec<Advice>| {
-        let tenant = tenant_field(m);
-        if !lists || tenant.as_deref() == Some(f) || !m.fields.contains_key(f) {
+    let compared = |o: &Model, f: &str, out: &mut Vec<Advice>| {
+        let tenant = tenant_field(o);
+        if !lists || tenant.as_deref() == Some(f) || !o.fields.contains_key(f) {
             return;
         }
         let mut fields: Vec<String> = tenant.into_iter().collect();
         fields.push(f.to_string());
+        let what = match o.name == m.name {
+            true => format!("`{f}`"),
+            false => format!("`{}.{f}`", o.name),
+        };
         out.push(Advice {
-            model: m.name.clone(),
+            model: o.name.clone(),
             fields,
-            reason: format!("{rule} of {} compares `{f}`, so lists filter on it", m.name),
-            has: leading_with(m, f),
-            declarable: !m.join,
+            reason: format!(
+                "{rule} of {} compares {what}, so lists filter on it",
+                m.name
+            ),
+            has: leading_with(o, f),
+            declarable: !o.join,
         });
+    };
+    // The model at the end of `refs`, advising on the way an index for each
+    // reference column a list comes back through.
+    let along = |refs: &[String], out: &mut Vec<Advice>| -> Option<&Model> {
+        let mut owner = m;
+        for seg in refs {
+            let Some(FieldType::Ref { target }) = owner.fields.get(seg).map(|f| &f.ty) else {
+                return None;
+            };
+            let led = |ix: &Vec<String>| {
+                ix.first() == Some(seg)
+                    || (tenant_field(owner).as_ref() == ix.first() && ix.get(1) == Some(seg))
+            };
+            if lists && !existing(owner).iter().any(led) {
+                out.push(Advice {
+                    model: owner.name.clone(),
+                    fields: vec![seg.clone()],
+                    reason: format!(
+                        "{rule} of {} follows `{}.{seg}`, so lists come back through it",
+                        m.name, owner.name
+                    ),
+                    has: None,
+                    declarable: !owner.join,
+                });
+            }
+            owner = &schema.models[target];
+        }
+        Some(owner)
     };
     match p {
         Pred::And { args } | Pred::Or { args } => args
@@ -156,9 +195,16 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
         Pred::Not { arg } => visit(schema, m, what, lists, arg, out),
         Pred::Cmp { lhs, rhs, .. } => {
             for (a, b) in [(lhs, rhs), (rhs, lhs)] {
+                // Past a reference only a comparison with the caller is
+                // listed from the other end; any other is checked per row.
                 if let (Term::Field { path }, false) = (a, matches!(b, Term::Field { .. })) {
-                    if path.0.len() == 1 {
-                        compared(&path.0[0], out);
+                    let (last, refs) = path.0.split_last().expect("non-empty path");
+                    if refs.is_empty() {
+                        compared(m, last, out);
+                    } else if crate::sql::callers(b) {
+                        if let Some(o) = along(refs, out) {
+                            compared(o, last, out);
+                        }
                     }
                 }
             }
@@ -166,17 +212,13 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
         Pred::InList {
             term: Term::Field { path },
             ..
-        } if path.0.len() == 1 => compared(&path.0[0], out),
+        } if path.0.len() == 1 => compared(m, &path.0[0], out),
         Pred::In { coll, .. } => {
             // Follow the references to the record that owns the list.
             let (last, prefix) = coll.0.split_last().expect("non-empty path");
-            let mut owner = m;
-            for seg in prefix {
-                match owner.fields.get(seg).map(|f| &f.ty) {
-                    Some(FieldType::Ref { target }) => owner = &schema.models[target],
-                    _ => return,
-                }
-            }
+            let Some(owner) = along(prefix, out) else {
+                return;
+            };
             let Some(FieldType::Many {
                 through,
                 self_column,
@@ -265,6 +307,34 @@ mod tests {
         let alone = advice(&item("@indexes(\"owner\")"), READ);
         assert_eq!(alone[0].has, Some(vec!["owner".to_string()]));
         assert!(advice(&item("@indexes(\"shop, owner\")"), READ).is_empty());
+    }
+
+    #[test]
+    fn a_list_through_a_reference_wants_the_reference_indexed() {
+        let models = |ix: &str| {
+            format!(
+                "@indexes(\"shop, owner\") entity Order in [Shop] {{ shop: Shop, owner: Human }};
+                 {ix} entity Line in [Shop] {{ shop: Shop, order: Order }};"
+            )
+        };
+        let rule = "permit (principal, action == Action::\"read\", resource is Line) when { resource.order.owner == principal };";
+        let a = advice(&models(""), rule);
+        assert_eq!(a.len(), 1, "{a:#?}");
+        assert_eq!(
+            (&a[0].model[..], &a[0].fields[..]),
+            ("Line", &["order".to_string()][..])
+        );
+        for ix in ["@indexes(\"order\")", "@indexes(\"shop, order\")"] {
+            assert!(advice(&models(ix), rule).is_empty(), "{ix}");
+        }
+        // Compared with a value, the path is checked per row: no advice.
+        let listed = rule.replace(
+            "principal }",
+            "principal && resource.order.shop.name == \"x\" }",
+        );
+        assert_eq!(advice(&models(""), &listed).len(), 1);
+        // Asked about one record, the path is followed from it: no advice.
+        assert!(advice(&models(""), &rule.replace("\"read\"", "\"update\"")).is_empty());
     }
 
     #[test]

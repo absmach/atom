@@ -835,7 +835,7 @@ fn row_free_term(t: &Term) -> bool {
 /// A term naming the caller: what makes a path start from what the caller
 /// holds. A path whose value is a constant (`listed == true`) holds for many
 /// records whoever asks; gathering them costs more than reading in order.
-fn callers(t: &Term) -> bool {
+pub(crate) fn callers(t: &Term) -> bool {
     match t {
         Term::Caller => true,
         Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => {
