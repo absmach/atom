@@ -1,13 +1,14 @@
 //! Run the app: Atom on the project's folder, with a database of its own,
-//! and Atom's console beside it. When the schema, policies or migrations
-//! change, Atom starts again on them, but only once they would work: until
-//! then the last version that did keeps running.
+//! Atom's console beside it, and the app's own UI when it has one. When the
+//! schema, policies or migrations change, Atom starts again on them, but only
+//! once they would work: until then the last version that did keeps running.
 
 pub mod console;
 pub mod database;
 pub mod gateway;
 pub mod http;
 pub mod process;
+mod web;
 
 use crate::migrations;
 use anyhow::{bail, ensure, Result};
@@ -22,6 +23,7 @@ use std::time::Duration;
 use process::{Log, Process};
 
 pub use console::sign_in_url;
+pub use web::ADDRESS as UI_ADDRESS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -38,6 +40,10 @@ pub enum Event {
     Console(String),
     /// There is no console, why.
     NoConsole(String),
+    /// The app's own UI is ready at this address, with Atom under `/atom`.
+    Ui(String),
+    /// The app's UI does not run, why.
+    NoUi(String),
     /// A line Atom or the console printed, or a step of the run.
     Log(String),
 }
@@ -72,11 +78,13 @@ impl Runner {
     ) -> Result<Self> {
         let dir = dir.canonicalize()?;
         let stopping = Arc::new(AtomicBool::new(false));
+        let ports = [process::free_port()?, process::free_port()?];
         let mut run = Run {
             stopping: stopping.clone(),
-            dir,
             atom: process::atom()?,
-            ports: [process::free_port()?, process::free_port()?],
+            web: web::Web::start(&dir, ports[0])?,
+            ports,
+            dir,
             server: None,
             ran: Vec::new(),
             tell: Arc::new(tell),
@@ -87,6 +95,7 @@ impl Runner {
             let mut seen = inputs(&run.dir);
             run.launch(options.fresh);
             loop {
+                run.web.follow(&run.dir, &run.tell);
                 match inbox.recv_timeout(Duration::from_millis(400)) {
                     Ok(Order::Reset) => {
                         seen = inputs(&run.dir);
@@ -178,6 +187,7 @@ struct Run {
     stopping: Arc<AtomicBool>,
     /// HTTP and gRPC, the same for the whole run.
     ports: [u16; 2],
+    web: web::Web,
     server: Option<Process>,
     /// The migrations the database has, with their checksums.
     ran: Vec<(String, String)>,
@@ -267,6 +277,10 @@ impl Run {
             .env("LISTEN_ADDR", format!("127.0.0.1:{http}"))
             .env("GRPC_ADDR", format!("127.0.0.1:{grpc}"))
             .env("ATOM_PUBLIC_BASE_URL", self.address())
+            .env(
+                "ATOM_CORS_ALLOWED_ORIGINS",
+                format!("{},{}", self.address(), self.web.address()),
+            )
             .env("ADMIN_SECRET", database::PASSWORD)
             .env("ATOM_RATE_LIMIT_ENABLED", "false")
             .env("ATOM_STORAGE_BACKEND", "local")

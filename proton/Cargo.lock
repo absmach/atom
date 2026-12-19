@@ -6125,6 +6125,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-stream",
+ "toml 0.8.23",
  "tower-http",
 ]
 

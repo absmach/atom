@@ -1,6 +1,6 @@
 //! The Run view: the app on Atom, with a database of its own, started again
-//! whenever the project changes and would work; and the people to sign in to
-//! Atom's console as.
+//! whenever the project changes and would work; and the people to sign in as,
+//! to the app's own UI or to Atom's console.
 
 use crate::next::Running;
 use crate::workspace::Workspace;
@@ -12,6 +12,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::run::database::{Person, FILE, PASSWORD};
+use proton_cli::run::gateway;
 use proton_cli::run::{sign_in_url, Event, Options, Runner};
 use std::collections::VecDeque;
 
@@ -29,6 +30,8 @@ pub struct RunView {
     /// What Atom does: starting, running at an address, or why not.
     state: Option<Event>,
     console: Console,
+    /// The app's own UI: its address, or why there is none.
+    web: Result<String, String>,
     people: Vec<Person>,
     log: VecDeque<String>,
     show_log: bool,
@@ -55,6 +58,7 @@ impl RunView {
             runner: None,
             state: None,
             console: Console::Starting,
+            web: Err(String::new()),
             people: Vec::new(),
             log: VecDeque::new(),
             show_log: false,
@@ -79,6 +83,7 @@ impl RunView {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         self.state = Some(Event::Starting);
         self.console = Console::Starting;
+        self.web = Err(String::new());
         self.people.clear();
         self.log.clear();
         match Runner::start(&dir, Options::default(), move |e| {
@@ -102,6 +107,8 @@ impl RunView {
             Event::People(p) => self.people = p,
             Event::Console(url) => self.console = Console::Ready(url),
             Event::NoConsole(why) => self.console = Console::Missing(why),
+            Event::Ui(url) => self.web = Ok(url),
+            Event::NoUi(why) => self.web = Err(why),
             Event::Log(line) => {
                 self.log.push_back(line);
                 if self.log.len() > LOG_LINES {
@@ -216,10 +223,7 @@ impl RunView {
         let (url, note) = match &self.console {
             Console::Ready(url) => (
                 up.then_some(url),
-                format!(
-                    "Opens Atom's console in your browser with the form filled in. \
-                     Everyone's password here is {PASSWORD}."
-                ),
+                format!("Opens in your browser. Everyone's password here is {PASSWORD}."),
             ),
             Console::Starting => (
                 None,
@@ -227,12 +231,27 @@ impl RunView {
             ),
             Console::Missing(why) => (None, format!("The console is not running: {why}")),
         };
+        // An app without a UI of its own needs no word about it.
+        let planned = self
+            .workspace
+            .read(cx)
+            .dir
+            .join(proton_cli::ui::GUIDE)
+            .exists();
+        let no_ui = self.web.as_ref().err().filter(|w| planned && !w.is_empty());
         let rows = self.people.iter().enumerate().map(|(i, p)| {
             let link = url.map(|u| sign_in_url(u, &p.identifier));
+            // The administrator runs the platform, and is no user of the app.
+            let app = self
+                .web
+                .as_ref()
+                .ok()
+                .filter(|_| up && !p.tenants.is_empty());
+            let app = app.map(|u| gateway::sign_in_url(u, &p.identifier, "/"));
             let what = match (i, p.tenants.is_empty()) {
                 (0, true) => "runs the platform".to_string(),
                 (_, true) => "in no tenant".to_string(),
-                _ => p.tenants.join(" · "),
+                _ => p.summary(" · "),
             };
             div()
                 .flex()
@@ -249,11 +268,22 @@ impl RunView {
                         .child(p.name.clone())
                         .child(muted().child(what)),
                 )
+                .when_some(app, |d, app| {
+                    d.child(
+                        Button::new(("open-app", i))
+                            .small()
+                            .primary()
+                            .label("Open the app")
+                            .tooltip("The app's own UI, signed in")
+                            .on_click(move |_, _, cx| cx.open_url(&app)),
+                    )
+                })
                 .child(
                     Button::new(("sign-in", i))
                         .small()
                         .outline()
-                        .label("Sign in")
+                        .label("Console")
+                        .tooltip("Atom's console, with the form filled in")
                         .disabled(link.is_none())
                         .on_click(move |_, _, cx| {
                             if let Some(l) = &link {
@@ -268,6 +298,9 @@ impl RunView {
             .gap_2()
             .child(div().font_weight(FontWeight::BOLD).child("Sign in as"))
             .child(muted().child(note))
+            .children(
+                no_ui.map(|why| muted().child(format!("The app's own UI is not running: {why}"))),
+            )
             .children(rows)
             .when(self.people.len() == 1, |d| {
                 d.child(muted().child(

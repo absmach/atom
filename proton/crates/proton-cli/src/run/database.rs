@@ -22,7 +22,33 @@ pub struct Person {
     pub identifier: String,
     pub name: String,
     /// Each tenant they belong to, with their roles in it.
-    pub tenants: Vec<String>,
+    pub tenants: Vec<Membership>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Membership {
+    pub id: String,
+    pub name: String,
+    pub roles: Vec<String>,
+}
+
+/// `Acme: admin, support`
+impl std::fmt::Display for Membership {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.name)?;
+        if !self.roles.is_empty() {
+            write!(f, ": {}", self.roles.join(", "))?;
+        }
+        Ok(())
+    }
+}
+
+impl Person {
+    /// Their tenants and roles in one line.
+    pub fn summary(&self, between: &str) -> String {
+        let all: Vec<String> = self.tenants.iter().map(ToString::to_string).collect();
+        all.join(between)
+    }
 }
 
 pub fn path(dir: &Path) -> PathBuf {
@@ -148,7 +174,8 @@ pub fn people(dir: &Path) -> Result<Vec<Person>> {
     let rows = c.query(
         "SELECT lower(hex(e.id)), e.name, coalesce(t.name, ''),
                 coalesce((SELECT group_concat(value, ', ') FROM json_each(m.roles)), ''),
-                (SELECT count(*) FROM entities o WHERE o.name = e.name AND o.deleted_at IS NULL)
+                (SELECT count(*) FROM entities o WHERE o.name = e.name AND o.deleted_at IS NULL),
+                coalesce(lower(hex(t.id)), '')
          FROM entities e
          LEFT JOIN tenant_memberships m ON m.principal_id = e.id AND m.status = 'active'
          LEFT JOIN tenants t ON t.id = m.tenant_id
@@ -157,7 +184,7 @@ pub fn people(dir: &Path) -> Result<Vec<Person>> {
     )?;
     let mut people: Vec<(String, Person)> = Vec::new();
     for row in rows.1 {
-        let Ok([id, name, tenant, roles, called]) = <[String; 5]>::try_from(row) else {
+        let Ok([id, name, tenant, roles, called, tenant_id]) = <[String; 6]>::try_from(row) else {
             bail!("reading the people to sign in as")
         };
         if people.last().is_none_or(|p| p.0 != id) {
@@ -178,10 +205,14 @@ pub fn people(dir: &Path) -> Result<Vec<Person>> {
             ));
         }
         if let Some((_, p)) = people.last_mut().filter(|_| !tenant.is_empty()) {
-            p.tenants.push(if roles.is_empty() {
-                tenant
-            } else {
-                format!("{tenant}: {roles}")
+            p.tenants.push(Membership {
+                id: uuid(&tenant_id),
+                name: tenant,
+                roles: roles
+                    .split(", ")
+                    .filter(|r| !r.is_empty())
+                    .map(String::from)
+                    .collect(),
             });
         }
     }
@@ -257,7 +288,7 @@ mod tests {
                 "00000000-0000-0000-0000-000000000013"
             ]
         );
-        assert_eq!(people[1].tenants, ["Acme: admin, support", "Bolt"]);
+        assert_eq!(people[1].summary("; "), "Acme: admin, support; Bolt");
         assert!(people[2].tenants.is_empty());
     }
 }
