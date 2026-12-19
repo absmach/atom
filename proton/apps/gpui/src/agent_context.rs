@@ -18,7 +18,8 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
          storage annotations), schema/*.cedar the access policies, access.props.cedar the properties to \
          prove (never weaken them to make a proof pass), access.tests.toml the fixtures and expected \
          decisions, migrations/<dialect>/ the SQL migrations (editable), seeds/<dialect>/ seed data. \
-         Use the proton MCP tools (check, prove, test, explain, matrix, list, advise, migrate, rls, materialize, cedar) to check \
+         Use the proton MCP tools (check, prove, test, explain, matrix, list, advise, migrate, rls, materialize, cedar; ui_check, ui_prepare and ui_test for the app's own UI in ui/, which \
+         ui/AGENTS.md describes) to check \
          your work; in Claude Code the proton-cedar skill describes the format. Access lives in the \
          policies: never put row filters or access checks in SQL.\n",
     );

@@ -3,6 +3,7 @@
 
 use crate::agent::{AgentEvent, AgentPane};
 use crate::agent_context;
+use crate::build::{BuildEvent, BuildView};
 use crate::database::DatabaseEvent;
 use crate::db_dialog::DatabaseDialog;
 use crate::graph::{GraphEvent, GraphView};
@@ -77,7 +78,7 @@ const TABS: [(Tab, &str, &str); 5] = [
         "Who may do what, and the checks on it",
     ),
     (Tab::Run, "Run", "Start the app and sign in to it"),
-    (Tab::Ui, "UI", "Which screens the app needs, and for whom"),
+    (Tab::Ui, "UI", "Plan the app's own UI, and have it built"),
 ];
 
 const DESIGN_VIEWS: [(DesignView, &str, &str); 2] = [
@@ -108,11 +109,30 @@ const ACCESS_VIEWS: [(AccessView, &str, &str); 4] = [
     ),
 ];
 
+const UI_VIEWS: [(UiView, &str, &str); 3] = [
+    (
+        UiView::Screens,
+        "1. Screens",
+        "Which screens the app needs, and for whom",
+    ),
+    (
+        UiView::Look,
+        "2. Look",
+        "How it should look, and what it is built with",
+    ),
+    (
+        UiView::Build,
+        "3. Build",
+        "Have the agent build it, and check it in a browser",
+    ),
+];
+
 pub struct Studio {
     workspace: Entity<Workspace>,
     tab: Tab,
     design: DesignView,
     access: AccessView,
+    ui: UiView,
     source: Entity<SourceView>,
     graph: Entity<GraphView>,
     cedar: Entity<EditorState>,
@@ -123,6 +143,7 @@ pub struct Studio {
     inspect: Entity<InspectView>,
     run: Entity<RunView>,
     screens: Entity<ScreensView>,
+    build: Entity<BuildView>,
     agent: Entity<AgentPane>,
     database: Entity<DatabaseDialog>,
     split: Split,
@@ -147,6 +168,7 @@ impl Studio {
         let inspect = cx.new(|cx| InspectView::new(workspace.clone(), window, cx));
         let run = cx.new(|cx| RunView::new(workspace.clone(), cx));
         let screens = cx.new(|cx| ScreensView::new(workspace.clone(), matrix.clone(), window, cx));
+        let build = cx.new(|cx| BuildView::new(workspace.clone(), matrix.clone(), window, cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
@@ -186,6 +208,11 @@ impl Studio {
             cx.observe(&tests, |_, _, cx| cx.notify()),
             cx.observe(&run, |_, _, cx| cx.notify()),
             cx.observe(&screens, |_, _, cx| cx.notify()),
+            cx.observe(&build, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&build, window, |this, _, ev: &BuildEvent, window, cx| {
+                let BuildEvent::Ask(task) = ev;
+                this.ask_agent(task, window, cx);
+            }),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
                 this.remember(cx);
@@ -206,6 +233,7 @@ impl Studio {
             tab: Tab::Design,
             design: DesignView::Model,
             access: AccessView::Who,
+            ui: UiView::Screens,
             source,
             graph,
             cedar,
@@ -216,6 +244,7 @@ impl Studio {
             inspect,
             run,
             screens,
+            build,
             agent,
             split: Split::default(),
             remembered: false,
@@ -280,7 +309,7 @@ impl Studio {
                 .as_ref()
                 .is_some_and(|p| p.runtime == Runtime::Atom),
             running: self.run.read(cx).running(),
-            screens: self.screens.read(cx).state(),
+            screens: self.build.read(cx).state(self.screens.read(cx).state()),
         }
     }
 
@@ -289,6 +318,9 @@ impl Studio {
         if let Some(view) = to.access {
             self.access = view;
         }
+        if let Some(view) = to.ui {
+            self.ui = view;
+        }
     }
 
     /// The line under the header: what to do next, and a button to get there.
@@ -296,9 +328,11 @@ impl Studio {
         let theme = cx.theme().clone();
         let step = facts.next();
         // No button to where we are.
-        let go = step
-            .go
-            .filter(|(_, p)| self.tab != p.tab || p.access.is_some_and(|a| a != self.access));
+        let go = step.go.filter(|(_, p)| {
+            self.tab != p.tab
+                || p.access.is_some_and(|a| a != self.access)
+                || p.ui.is_some_and(|u| u != self.ui)
+        });
         div()
             .flex()
             .items_center()
@@ -581,7 +615,19 @@ impl Render for Studio {
                 vec![(PaneId::Main, "Access", view)]
             }
             Tab::Run => vec![(PaneId::Main, "Run", self.run.clone().into_any_element())],
-            Tab::Ui => vec![(PaneId::Main, "UI", self.screens.clone().into_any_element())],
+            Tab::Ui => {
+                let view = match self.ui {
+                    UiView::Screens => self.screens.clone().into_any_element(),
+                    UiView::Look => self.build.update(cx, |b, cx| b.look(cx)),
+                    UiView::Build => {
+                        let plan = self.screens.read(cx).state();
+                        self.build.update(cx, |b, cx| b.building(&plan, cx))
+                    }
+                };
+                let pick = |this: &mut Self, v| this.ui = v;
+                let view = self.with_views(UI_VIEWS, self.ui, pick, view, cx);
+                vec![(PaneId::Main, "UI", view)]
+            }
         };
         // With no app there is nothing to show but the agent that starts one.
         if self.workspace.read(cx).is_empty() {
