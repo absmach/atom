@@ -9,7 +9,7 @@ use proton_z3::Z3;
 use std::fs;
 use std::path::Path;
 
-fn matrix(schema: &Schema) -> Matrix {
+pub fn matrix(schema: &Schema) -> Matrix {
     Verifier::new(schema, &Z3::default()).matrix()
 }
 

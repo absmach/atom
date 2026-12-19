@@ -15,5 +15,5 @@ pub mod report;
 pub mod reset;
 pub mod run;
 pub mod sandbox;
-pub mod screens;
 pub mod studio;
+pub mod ui;

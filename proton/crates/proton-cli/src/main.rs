@@ -1,6 +1,4 @@
-use proton_cli::{
-    drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, screens,
-};
+use proton_cli::{drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, ui};
 use proton_core::sql::Dialect;
 
 use anyhow::{bail, Context, Result};
@@ -479,13 +477,13 @@ fn run(cli: Cli) -> Result<bool> {
             cmd: UiCmd::Plan { dir, force, json },
         } => {
             let p = load(&dir)?;
-            screens::plan(&dir, schema_of(&p)?, force, json)
+            ui::plan::plan(&dir, schema_of(&p)?, force, json)
         }
         Cmd::Ui {
             cmd: UiCmd::Check { dir, json },
         } => {
             let p = load(&dir)?;
-            screens::check(&dir, schema_of(&p)?, json)
+            ui::plan::check(&dir, schema_of(&p)?, json)
         }
         Cmd::Run {
             dir,

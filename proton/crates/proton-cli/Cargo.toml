@@ -21,6 +21,7 @@ proton-core.workspace = true
 proton-z3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 clap.workspace = true
 anyhow.workspace = true
 rusqlite.workspace = true
