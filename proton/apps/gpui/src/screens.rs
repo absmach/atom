@@ -186,6 +186,27 @@ impl ScreensView {
         });
     }
 
+    fn select(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = Some(id.into());
+        self.refresh(window, cx);
+    }
+
+    /// A choice to turn on or off.
+    fn choice(
+        &self,
+        id: String,
+        label: &str,
+        on: bool,
+        cx: &mut Context<Self>,
+        click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Button {
+        crate::ui::chosen(Button::new(SharedString::from(id)), on, cx)
+            .small()
+            .label(label.to_string())
+            .disabled(self.waiting)
+            .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
+    }
+
     /// Nothing planned yet: what the plan would be, and a button to make it.
     fn start(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
@@ -254,6 +275,129 @@ impl ScreensView {
                     .child(s.roles.join(", ")),
             )
     }
+
+    fn list(&self, plan: &Screens, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let rows = plan.screens.iter().enumerate().map(|(i, s)| {
+            let id = s.id.clone();
+            let open = self.open.as_ref() == Some(&s.id);
+            let bad = self.problems().any(|f| f.screen.as_ref() == Some(&s.id));
+            div()
+                .id(("screen", i))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .cursor_pointer()
+                .when(open, |d| d.bg(theme.secondary_active))
+                .hover(|s| s.bg(theme.secondary))
+                .on_click(cx.listener(move |this, _, window, cx| this.select(&id, window, cx)))
+                .child(self.line(s, cx))
+                .when(bad, |d| d.child(div().text_color(theme.danger).child("●")))
+        });
+        let out = self.suggested.screens.iter().enumerate().filter(|(_, s)| {
+            let there = |o: &Screen| o.id == s.id;
+            !plan.screens.iter().any(there)
+        });
+        let left_out: Vec<_> = out
+            .map(|(i, s)| {
+                let s = s.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .child(self.line(&s, cx))
+                    .child(
+                        Button::new(("add", i))
+                            .small()
+                            .outline()
+                            .label("Add")
+                            .disabled(self.waiting)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open = Some(s.id.clone());
+                                this.change(window, cx, |plan, _, _| plan.add(s.clone()));
+                            })),
+                    )
+            })
+            .collect();
+        div()
+            .id("screens-list")
+            .w(px(320.))
+            .flex_shrink_0()
+            .h_full()
+            .overflow_y_scroll()
+            .p_2()
+            .border_r_1()
+            .border_color(theme.border)
+            .children(rows)
+            .when(!left_out.is_empty(), |d| {
+                d.child(crate::ui::heading("Left out").px_3())
+                    .children(left_out)
+            })
+    }
+
+    fn top(&self, plan: &Screens, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let people: Vec<_> = self
+            .people
+            .clone()
+            .into_iter()
+            .map(|r| {
+                let on = plan.screens.iter().any(|s| s.roles.contains(&r));
+                self.choice(
+                    format!("person-{r}"),
+                    &r.clone(),
+                    on,
+                    cx,
+                    move |this, w, cx| {
+                        this.change(w, cx, |plan, suggested, rules| {
+                            plan.toggle_person(&r, suggested, rules)
+                        })
+                    },
+                )
+                .tooltip("Give this role its screens, or none")
+            })
+            .collect();
+        let problems = self.problems().count();
+        let (color, says) = match problems {
+            _ if self.waiting => (theme.warning, "Checking the access rules…".to_string()),
+            0 => (
+                theme.success,
+                format!("{} screens, all within the rules", plan.screens.len()),
+            ),
+            1 => (theme.danger, "1 problem".into()),
+            n => (theme.danger, format!("{n} problems")),
+        };
+        let general = self.found.iter().filter(|f| f.screen.is_none());
+        div()
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::BOLD).child("Who uses it"))
+                    .children(people)
+                    .child(div().flex_1())
+                    .child(div().text_sm().text_color(color).child(says)),
+            )
+            .children(general.map(|f| {
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{}.", f.message))
+            }))
+    }
 }
 
 fn kind(k: Kind) -> &'static str {
@@ -275,7 +419,9 @@ impl Render for ScreensView {
         let Some(plan) = self.plan.clone() else {
             return body.overflow_y_scroll().child(self.start(cx));
         };
-        body.p_6()
-            .children(plan.screens.iter().map(|s| self.line(s, cx)))
+        body.flex()
+            .flex_col()
+            .child(self.top(&plan, cx))
+            .child(div().flex_1().min_h_0().flex().child(self.list(&plan, cx)))
     }
 }
