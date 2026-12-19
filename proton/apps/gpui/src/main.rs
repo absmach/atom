@@ -4,6 +4,8 @@
 
 mod agent;
 mod agent_context;
+#[cfg(test)]
+mod answers;
 mod condition;
 mod database;
 mod db;
