@@ -13,8 +13,10 @@ use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures::StreamExt as _;
 use gpui_kit::component::theme::ActiveTheme as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 const FONT_SIZE: f32 = 13.;
@@ -61,6 +63,10 @@ pub struct TerminalView {
     term: Arc<FairMutex<Term<Listener>>>,
     sender: EventLoopSender,
     focus: FocusHandle,
+    /// Where the cells are drawn, and the size of one.
+    cells: Rc<Cell<(Bounds<Pixels>, gpui_kit::Size<Pixels>)>>,
+    /// Part of a line the wheel has turned, until it makes a whole one.
+    turned: f32,
     pub exited: bool,
     _events: Task<()>,
 }
@@ -131,6 +137,8 @@ impl TerminalView {
             term,
             sender,
             focus: cx.focus_handle(),
+            cells: Rc::default(),
+            turned: 0.,
             exited: false,
             _events: events,
         }
@@ -187,11 +195,25 @@ impl TerminalView {
     }
 
     fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let lines = f32::from(ev.delta.pixel_delta(px(FONT_SIZE * 1.3)).y) / (FONT_SIZE * 1.3);
-        let n = lines.round() as i32;
-        if n != 0 {
-            self.term.lock().scroll_display(Scroll::Delta(n));
-            cx.notify();
+        self.turned += f32::from(ev.delta.pixel_delta(px(FONT_SIZE * 1.3)).y) / (FONT_SIZE * 1.3);
+        let n = self.turned.trunc() as i32;
+        if n == 0 {
+            return;
+        }
+        self.turned -= n as f32;
+        cx.stop_propagation();
+        let mode = *self.term.lock().mode();
+        let (bounds, cell) = self.cells.get();
+        let at = ev.position - bounds.origin;
+        let col = (at.x / cell.width).max(0.) as usize;
+        let row = (at.y / cell.height).max(0.) as usize;
+        // With Shift, always the terminal's own history.
+        match wheel_bytes(n, mode, col, row).filter(|_| !ev.modifiers.shift) {
+            Some(bytes) => self.write(bytes),
+            None => {
+                self.term.lock().scroll_display(Scroll::Delta(n));
+                cx.notify();
+            }
         }
     }
 }
@@ -209,6 +231,35 @@ fn window_size(s: Size, cw: f32, ch: f32) -> WindowSize {
         cell_width: cw as u16,
         cell_height: ch as u16,
     }
+}
+
+/// What turning the wheel `n` lines up (or down, below zero) over a cell sends
+/// to a program that scrolls by itself: wheel buttons when it asked for the
+/// mouse, as agents do, arrow keys when it only fills the screen, as `less`
+/// does. None when the terminal scrolls its history.
+fn wheel_bytes(n: i32, mode: TermMode, col: usize, row: usize) -> Option<Vec<u8>> {
+    let times = n.unsigned_abs() as usize;
+    if mode.intersects(TermMode::MOUSE_MODE) {
+        let button = if n > 0 { 64 } else { 65 };
+        let one = if mode.contains(TermMode::SGR_MOUSE) {
+            format!("\x1b[<{button};{};{}M", col + 1, row + 1).into_bytes()
+        } else {
+            // A byte each, from 32 up: cells further out cannot be told.
+            let at = |v: usize| (v + 33).min(255) as u8;
+            vec![0x1b, b'[', b'M', 32 + button, at(col), at(row)]
+        };
+        return Some(one.repeat(times));
+    }
+    if !mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+        return None;
+    }
+    let lead = if mode.contains(TermMode::APP_CURSOR) {
+        "\x1bO"
+    } else {
+        "\x1b["
+    };
+    let key = if n > 0 { "A" } else { "B" };
+    Some(format!("{lead}{key}").repeat(times).into_bytes())
 }
 
 /// The bytes a key sends to a terminal program.
@@ -347,7 +398,7 @@ impl Render for TerminalView {
             theme.mono_font_family.clone(),
         );
         let focused = self.focus.is_focused(window);
-        let (term, sender) = (self.term.clone(), self.sender.clone());
+        let (term, sender, cells) = (self.term.clone(), self.sender.clone(), self.cells.clone());
         let surface = canvas(
             {
                 let (mono, term) = (mono.clone(), term.clone());
@@ -366,6 +417,7 @@ impl Render for TerminalView {
                         .shape_line("M".into(), font_size, &[run], None)
                         .width;
                     let ch = font_size * 1.3;
+                    cells.set((bounds, size(cw, ch)));
                     let size = Size {
                         cols: (f32::from(bounds.size.width) / f32::from(cw))
                             .floor()
@@ -536,10 +588,24 @@ impl Render for TerminalView {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_bytes, Keystroke};
+    use super::{key_bytes, wheel_bytes, Keystroke, TermMode};
 
     fn key(s: &'static str) -> Keystroke {
         Keystroke::parse(s).unwrap()
+    }
+
+    #[test]
+    fn the_wheel_goes_to_a_program_that_scrolls_by_itself() {
+        let agent = TermMode::ALT_SCREEN | TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+        assert_eq!(
+            wheel_bytes(2, agent, 4, 0).unwrap(),
+            b"\x1b[<64;5;1M\x1b[<64;5;1M"
+        );
+        assert_eq!(wheel_bytes(-1, agent, 4, 0).unwrap(), b"\x1b[<65;5;1M");
+        let less = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL;
+        assert_eq!(wheel_bytes(-2, less, 0, 0).unwrap(), b"\x1b[B\x1b[B");
+        // A shell keeps its history in the terminal.
+        assert!(wheel_bytes(1, TermMode::ALTERNATE_SCROLL, 0, 0).is_none());
     }
 
     #[test]
