@@ -166,6 +166,7 @@ pub struct SqlView {
     note: SharedString,
     schema: Entity<SchemaView>,
     show_schema: bool,
+    scroll: ScrollHandle,
     query: Entity<QueryView>,
     pub database: Entity<DatabaseView>,
     /// The folding sections that are open.
@@ -239,6 +240,7 @@ impl SqlView {
             squash_asked: false,
             schema,
             show_schema: false,
+            scroll: ScrollHandle::new(),
             query,
             database,
             open: HashSet::new(),
@@ -396,11 +398,13 @@ impl SqlView {
                         .gap_2()
                         .pl_3()
                         .text_sm()
-                        .child(div().flex_1().font_family(mono.clone()).child(if edited {
-                            format!("{name} ✎")
-                        } else {
-                            name.clone()
-                        }))
+                        .child(div().flex_1().min_w_0().font_family(mono.clone()).child(
+                            if edited {
+                                format!("{name} ✎")
+                            } else {
+                                name.clone()
+                            },
+                        ))
                         .when_some(applied, |el, a| {
                             el.child(
                                 div()
@@ -504,6 +508,7 @@ impl SqlView {
         div()
             .pl_3()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .child(
@@ -554,14 +559,22 @@ impl SqlView {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
+                        .justify_between()
                         .gap_2()
                         .child(div().text_sm().text_color(if findings.is_empty() { theme.success } else if errors > 0 { theme.danger } else { theme.warning }).child(if findings.is_empty() {
                             "● They give the tables the model describes".to_string()
                         } else {
-                            format!("{errors} error(s), {} warning(s): the migrations differ from Cedar", findings.len() - errors)
+                            let count = |n: usize, one: &str| match n {
+                                0 => None,
+                                1 => Some(format!("1 {one}")),
+                                n => Some(format!("{n} {one}s")),
+                            };
+                            let counts = [count(errors, "error"), count(findings.len() - errors, "warning")];
+                            let counts: Vec<String> = counts.into_iter().flatten().collect();
+                            format!("The migrations differ from Cedar: {}", counts.join(", "))
                         }))
-                        .child(div().flex_1())
                         .when(!findings.is_empty(), |d| {
                             d.child(Button::new("ask-drift").small().label("Ask the agent to fix the drift").tooltip("Hand these differences to the agent, to write a migration that fixes them").on_click(cx.listener(
                                 move |_, _, _, cx| cx.emit(SqlEvent::Ask(task.clone())),
@@ -572,12 +585,18 @@ impl SqlView {
                     let path = f.file.as_ref().map(|file| dir.join(file));
                     div()
                         .flex()
-                        .items_center()
+                        .items_start()
                         .gap_2()
                         .text_sm()
                         .child(div().text_color(if f.error { theme.danger } else { theme.warning }).child(f.code))
-                        .child(div().flex_1().child(f.message.clone()))
-                        .child(div().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(f.file.clone().unwrap_or_else(|| "not in a migration yet".into())))
+                        .child(
+                            div().flex_1().min_w_0().child(f.message.clone()).child(
+                                div()
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_color(theme.muted_foreground)
+                                    .child(f.file.clone().unwrap_or_else(|| "not in a migration yet".into())),
+                            ),
+                        )
                         .when_some(path, |d, path| {
                             d.child(Button::new(("drift-open", i)).small().ghost().label("Open").tooltip("Open the migration that brought this in").on_click(cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx))))
                         })
@@ -658,7 +677,7 @@ impl SqlView {
                             .gap_2()
                             .text_xs()
                             .child(div().font_family(mono.clone()).child(format!("{} ({})", a.model, a.fields.join(", "))))
-                            .child(div().flex_1().text_color(theme.muted_foreground).child(a.reason.clone()))
+                            .child(div().flex_1().min_w_0().text_color(theme.muted_foreground).child(a.reason.clone()))
                             .map(|el| {
                                 if a.declarable {
                                     el.child(Button::new(("index", i)).tooltip("Add this index to the model's @indexes in the schema").small().label("Add to schema").on_click(cx.listener(move |this, _, _, cx| this.add_index(&model, &fields, cx))))
@@ -743,6 +762,9 @@ impl SqlView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let q = pick.clone();
                         this.query.update(cx, |v, cx| v.set_query(q, window, cx));
+                        // The query box is at the top.
+                        this.scroll.set_offset(point(px(0.), px(0.)));
+                        cx.notify();
                     }))
                     .child(div().flex().gap_2().text_sm().child(div().font_weight(FontWeight::BOLD).child(f.model.clone())).child(div().font_family(mono.clone()).child(f.target.clone())))
                     .child(crate::ui::sql(&f.sql, true, cx))
@@ -835,7 +857,8 @@ impl Render for SqlView {
                 // Beside each other where there is room, else one below the other.
                 let half = || div().flex_1().min_w(px(400.)).flex().flex_col().gap_5();
                 let tables = half().child(self.database.clone()).child(self.files(d, cx));
-                let mut main = half().child(self.query.clone()).child(self.fold(
+                // Long, and wide as SQL is: below both, over the whole width.
+                let mut below = div().flex().flex_col().gap_5().child(self.fold(
                     "filters",
                     format!("Row filters and list queries ({})", d.filters.len()),
                     || filters,
@@ -843,11 +866,11 @@ impl Render for SqlView {
                 ));
                 if let Some(rls) = d.rls.clone() {
                     let body = script(rls, "The same rules enforced by Postgres on every query: the application sets proton.caller, proton.caller_kind and proton.tenant; membership and roles come from the membership table. Apply it as the tables' owner.", cx);
-                    main = main.child(self.fold("rls", "Row-level security".into(), || body, cx));
+                    below = below.child(self.fold("rls", "Row-level security".into(), || body, cx));
                 }
                 if let Some(m) = d.materialize.clone() {
                     let body = script(m, "Who may read each record of the @materialize models, kept in access tables by triggers; their list queries look it up.", cx);
-                    main = main.child(self.fold(
+                    below = below.child(self.fold(
                         "materialize",
                         "Materialized access".into(),
                         || body,
@@ -860,16 +883,22 @@ impl Render for SqlView {
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
                     .child(
                         div()
                             .flex()
+                            .flex_shrink_0()
                             .flex_wrap()
                             .items_start()
                             .gap_6()
                             .child(tables)
-                            .child(main),
+                            .child(half().child(self.query.clone())),
                     )
+                    .child(below.flex_shrink_0())
                     .into_any_element()
             }
         };
