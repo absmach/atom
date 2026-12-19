@@ -7,9 +7,7 @@ mod agent_context;
 mod answers;
 mod condition;
 mod database;
-mod db;
 mod db_dialog;
-mod docker_pg;
 mod graph;
 mod inspect;
 mod layout;
@@ -33,6 +31,7 @@ mod ui;
 mod workspace;
 
 use gpui_kit::*;
+use proton_cli::{db, docker_pg};
 use std::path::PathBuf;
 
 fn main() {

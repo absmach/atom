@@ -176,7 +176,7 @@ mod tests {
         );
     }
 
-    /// Needs Docker: `cargo test -p proton-gpui -- --ignored docker`.
+    /// Needs Docker: `cargo test -p proton-cli -- --ignored docker`.
     #[test]
     #[ignore]
     fn docker_starts_purges_and_removes() {

@@ -2,6 +2,8 @@
 //! desktop app), the MCP server and the SQLite and Postgres sandboxes.
 
 pub mod catalog;
+pub mod db;
+pub mod docker_pg;
 pub mod drift;
 pub mod equivalence;
 pub mod explain;

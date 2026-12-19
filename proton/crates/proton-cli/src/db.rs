@@ -155,7 +155,7 @@ impl Conn {
     }
 }
 
-pub use proton_cli::catalog::{Column, Shape, TableShape};
+pub use crate::catalog::{Column, Shape, TableShape};
 
 /// An empty SQLite database in memory, to replay migrations into.
 pub fn memory() -> Result<Conn> {
@@ -166,7 +166,7 @@ pub fn memory() -> Result<Conn> {
 /// A fresh schema in the local Postgres container (the one `proton test
 /// --pg` uses), started when needed; drop it with [`Conn::drop_scratch`].
 pub fn scratch_pg() -> Result<Conn> {
-    let url = proton_cli::pg::local_url().context("starting the local Postgres container")?;
+    let url = crate::pg::local_url().context("starting the local Postgres container")?;
     let mut c = connect_pg(&url)?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
@@ -182,7 +182,7 @@ impl Conn {
     /// The tables as they stand, read from the database's own catalog.
     pub fn shape(&mut self) -> Result<Shape> {
         let d = self.dialect();
-        proton_cli::catalog::shape(d, &mut |q| self.query(q))
+        crate::catalog::shape(d, &mut |q| self.query(q))
     }
 
     /// Drop a Postgres scratch schema; nothing for SQLite in memory.
@@ -323,7 +323,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// Needs Docker: `cargo test -p proton-gpui -- --ignored`.
+    /// Needs Docker: `cargo test -p proton-cli -- --ignored`.
     #[test]
     #[ignore]
     fn reads_the_shape_of_a_postgres_schema() {
