@@ -1,4 +1,4 @@
-use proton_cli::{drift, explain, mcp, migrations, pg, report, reset, sandbox};
+use proton_cli::{drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox};
 use proton_core::sql::Dialect;
 
 use anyhow::{bail, Context, Result};
@@ -92,6 +92,23 @@ enum Cmd {
     Db {
         #[command(subcommand)]
         cmd: DbCmd,
+    },
+    /// Run the app: Atom on this folder with a database of its own
+    /// (.proton/atom.sqlite, from the migrations and seeds), and Atom's
+    /// console. Atom starts again when the schema, policies or migrations
+    /// change. For development: everyone signs in with the same password.
+    Run {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Build the database anew first.
+        #[arg(long)]
+        fresh: bool,
+        /// Atom alone, without its console.
+        #[arg(long)]
+        no_console: bool,
+        /// Print what Atom and the console print.
+        #[arg(long, short)]
+        verbose: bool,
     },
     /// Run access.tests.toml through the evaluator (and SQLite with --sql,
     /// Postgres with --pg).
@@ -268,6 +285,44 @@ fn main() -> ExitCode {
     }
 }
 
+/// Wait for Ctrl-C, or to be asked to end.
+async fn stop_signal() -> Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut term = signal(SignalKind::terminate())?;
+        tokio::select! {
+            r = tokio::signal::ctrl_c() => r?,
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await?;
+    Ok(())
+}
+
+fn print_run(e: app::Event, verbose: bool) {
+    use app::{database::PASSWORD, Event};
+    match e {
+        Event::Starting => println!("starting Atom"),
+        Event::Running(url) => println!("\x1b[32mrunning\x1b[0m at {url}"),
+        Event::Kept(why) => {
+            println!("\x1b[33mthe last version still runs\x1b[0m; the change does not: {why}");
+        }
+        Event::Failed(why) => println!("\x1b[31mnot running\x1b[0m: {why}"),
+        Event::Console(url) => println!("console at {url}"),
+        Event::NoConsole(why) => println!("no console: {why}"),
+        Event::People(people) => {
+            println!("sign in with the password `{PASSWORD}` as");
+            for p in people {
+                println!("  {}  {}", p.identifier, p.tenants.join("; "));
+            }
+        }
+        Event::Log(line) if verbose => println!("  {line}"),
+        Event::Log(_) => {}
+    }
+}
+
 /// The drift of one dialect's migrations, one line per finding.
 fn print_drift(r: &drift::Report) {
     let d = match r.dialect {
@@ -387,6 +442,22 @@ fn run(cli: Cli) -> Result<bool> {
                     println!("  {table} {n}");
                 }
             }
+            Ok(true)
+        }
+        Cmd::Run {
+            dir,
+            fresh,
+            no_console,
+            verbose,
+        } => {
+            let options = app::Options { fresh, no_console };
+            let runner = app::Runner::start(&dir, options, move |e| print_run(e, verbose))?;
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(stop_signal())?;
+            println!("stopping");
+            drop(runner);
             Ok(true)
         }
         Cmd::Cedar { dir, out } => {

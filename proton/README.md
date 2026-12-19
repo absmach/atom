@@ -222,6 +222,7 @@ caller's role (`"member"` for a member with none).
 | `proton cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
 | `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
+| `proton run [dir]` | run the app: Atom on a database of its own, and Atom's console; starts again when the project changes |
 | `proton db reset [dir] --dialect postgres` | wipe the project's development database, apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
@@ -308,7 +309,9 @@ when a condition holds, said in words beside the table; **Tests** runs
 `access.tests.toml` through Cedar, the evaluator and SQLite, and checks every list query; **Inspect**
 picks a caller from the fixtures, shows every record and action it may
 touch, and explains any one decision (which rules held, what Cedar
-matched, what each field allows), saving it as a test case if you like.
+matched, what each field allows), saving it as a test case if you like. **Run**
+starts the app and lets you sign in to it as anyone in its database
+([Run the app](#run-the-app)).
 
 The **Agent** pane runs your own Claude Code or Codex in a terminal in the
 project folder, with Proton's tools for that run only; while it runs, the
@@ -403,6 +406,37 @@ container a database is named after the project's folder, so two projects
 whose folders have the same name share one. Row-level security and access
 tables applied by hand need applying again, and a program that has the SQLite
 file open must open it again.
+
+## Run the app
+
+**Run the app** in Studio's Run view, or `proton run [dir]`, starts Atom on a
+project with `runtime = "atom"`, and Atom's console beside it. It makes a
+database of its own, `.proton/atom.sqlite`, from `migrations/sqlite/` and
+`seeds/sqlite/`.
+
+```sh
+proton run                # Ctrl-C stops everything it started
+proton run --fresh        # with the database built anew
+proton run --no-console   # Atom alone
+```
+
+When the schema, the policies, `proton.toml` or a SQLite migration changes,
+Atom starts again on it. A change that would not work, such as a policy that
+does not compile or a model change with no migration yet, leaves the last
+version running and says why. A changed seed file, or an edited migration that
+was already applied, needs **Reset and reseed** (`--fresh`).
+
+Studio lists the people in the database. **Sign in** opens the console in your
+browser with the form filled in for one of them. Everyone has the same
+password, `atom-development`, which is written to the run's database only. The
+console fills the form in only on a development server, never in a production
+build.
+
+Atom comes from its repository: `cargo build` there makes the server, and
+`pnpm install` in `ui/` prepares the console. `ATOM_BIN` and `ATOM_UI_DIR`
+name others. The console is a Next.js development server, so it may rewrite
+`ui/AGENTS.md` and `ui/next-env.d.ts`, and only one can run in a folder at a
+time.
 
 ## Lists, indexes and the database
 
