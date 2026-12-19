@@ -868,13 +868,13 @@ async fn oauth_style_auto_link_lookup_blocks_on_a_concurrent_email_change_lock_h
         crate::common::db::query(
             "SELECT ee.entity_id, ee.verified_at
              FROM entity_emails ee
-             JOIN entities e ON e.id = ee.entity_id
-             WHERE ee.email = $1 AND ee.deleted_at IS NULL
-             FOR UPDATE OF e, ee",
+             JOIN principals p ON p.id = ee.entity_id
+             WHERE lower(ee.email) = lower($1) AND ee.deleted_at IS NULL
+             FOR UPDATE OF p, ee",
             r#"SELECT ee.entity_id, ee.verified_at
              FROM entity_emails ee
-             JOIN entities e ON e.id = ee.entity_id
-             WHERE ee.email = $1 AND ee.deleted_at IS NULL"#,
+             JOIN principals p ON p.id = ee.entity_id
+             WHERE lower(ee.email) = lower($1) AND ee.deleted_at IS NULL"#,
         )
         .locked()
         .bind(&email2)
@@ -1146,8 +1146,8 @@ async fn concurrent_requests_serialize_on_the_entity_lock_and_leave_one_pending_
 
     let mut holder = pool.begin().await.expect("begin holder tx");
     crate::common::db::query(
-        "SELECT id FROM entities WHERE id = $1 FOR UPDATE",
-        r#"SELECT id FROM entities WHERE id = $1"#,
+        "SELECT id FROM principals WHERE id = $1 FOR UPDATE",
+        r#"SELECT id FROM principals WHERE id = $1"#,
     )
     .locked()
     .bind(entity_id)

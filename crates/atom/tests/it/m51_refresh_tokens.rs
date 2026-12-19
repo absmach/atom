@@ -366,7 +366,7 @@ async fn postgres_concurrent_refresh_exchanges_allow_audit_foreign_key_locks() {
         panic!("PostgreSQL-only lock regression");
     };
     let mut audit_fk = pg.begin().await.expect("begin audit foreign-key check");
-    sqlx::query("SELECT id FROM entities WHERE id = $1 FOR KEY SHARE")
+    sqlx::query("SELECT id FROM principals WHERE id = $1 FOR KEY SHARE")
         .bind(entity_id)
         .fetch_one(&mut *audit_fk)
         .await
