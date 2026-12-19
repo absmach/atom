@@ -315,9 +315,10 @@ the folder changes, whoever changed it.
 
 The line under the header says what to do next, and takes you there: fix the
 source, then the access rules, then write or apply a migration, then run the
-app. The dots on the tabs show where something is wrong or waits.
+app and plan its screens. The dots on the tabs show where something is wrong
+or waits.
 
-It has four tabs, and the agent beside them:
+It has five tabs, and the agent beside them:
 
 - **Design** shows the Cedar sources beside the model graph. The editor
   colours Cedar and completes its keywords, Proton's annotations after `@`,
@@ -348,6 +349,11 @@ It has four tabs, and the agent beside them:
   as a test case if you like.
 - **Run** starts the app and lets you sign in to it as anyone in its database
   ([Run the app](#run-the-app)).
+- **UI** plans the app's [screens](#screens). It starts from what the rules
+  call for; choose who uses the app, which screens to keep, and what each
+  shows and offers. Only what a role may do can be turned on, and a later
+  change of the rules marks the screens it breaks. Each change is written to
+  `ui/screens.toml`, without any comments you added there.
 
 The **Database** dialog, from the Data tab, gets a database: pick Postgres or
 SQLite. Postgres is a server Studio runs in Docker for you (one

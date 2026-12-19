@@ -340,6 +340,161 @@ impl ScreensView {
             })
     }
 
+    /// The open screen: everything it could have, with what it has turned on.
+    fn editor(&self, s: &Screen, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let muted = |text: String| {
+            div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(text)
+        };
+        let row = || div().flex().flex_wrap().items_center().gap_2();
+        let section = |title: &str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().font_weight(FontWeight::BOLD).child(title.to_string()))
+        };
+        // What the file names stays visible, so that it can be turned off.
+        let or_named = |could: &[String], named: &[String]| {
+            let extra = named.iter().filter(|n| !could.contains(n));
+            could.iter().chain(extra).cloned().collect::<Vec<_>>()
+        };
+        let roles = or_named(&self.choices.roles, &s.roles)
+            .into_iter()
+            .map(|r| {
+                let on = s.roles.contains(&r);
+                self.choice(
+                    format!("role-{r}"),
+                    &r.clone(),
+                    on,
+                    cx,
+                    move |this, w, cx| this.edit(w, cx, |s, rules| s.toggle_role(&r, rules)),
+                )
+            })
+            .collect::<Vec<_>>();
+        let could: Vec<String> = self.choices.fields.iter().map(|f| f.0.clone()).collect();
+        let fields = or_named(&could, &s.fields)
+            .into_iter()
+            .map(|f| {
+                let on = s.fields.contains(&f);
+                let must = on && self.choices.required.contains(&f);
+                let label = match s.only.get(&f) {
+                    Some(who) => format!("{f} (only {})", who.join(", ")),
+                    None => f.clone(),
+                };
+                let b = self.choice(format!("field-{f}"), &label, on, cx, move |this, w, cx| {
+                    this.edit(w, cx, |s, rules| s.toggle_field(&f, rules))
+                });
+                if must {
+                    b.disabled(true)
+                        .tooltip("A record cannot be made without it")
+                } else {
+                    b
+                }
+            })
+            .collect::<Vec<_>>();
+        let names: Vec<String> = self.choices.actions.iter().map(|a| a.0.clone()).collect();
+        let offered: Vec<String> = s.actions.keys().cloned().collect();
+        let actions = or_named(&names, &offered)
+            .into_iter()
+            .map(|a| {
+                let has = s.actions.get(&a).cloned().unwrap_or_default();
+                let can = self.choices.actions.iter().find(|c| c.0 == a);
+                let who = or_named(can.map_or(&[][..], |c| &c.1), &has);
+                let buttons = who.into_iter().map(|r| {
+                    let (on, a) = (has.contains(&r), a.clone());
+                    let id = format!("action-{a}-{r}");
+                    self.choice(id, &r.clone(), on, cx, move |this, w, cx| {
+                        this.edit(w, cx, |s, _| s.toggle_action(&a, &r))
+                    })
+                });
+                let buttons: Vec<_> = buttons.collect();
+                row().child(div().w(px(90.)).child(a)).children(buttons)
+            })
+            .collect::<Vec<_>>();
+        let parts = or_named(&self.choices.parts, &s.parts)
+            .into_iter()
+            .map(|p| {
+                let on = s.parts.contains(&p);
+                self.choice(
+                    format!("part-{p}"),
+                    &p.clone(),
+                    on,
+                    cx,
+                    move |this, w, cx| this.edit(w, cx, |s, _| s.toggle_part(&p)),
+                )
+            })
+            .collect::<Vec<_>>();
+        let preset = s.preset.iter().map(|(f, v)| match v.as_str() {
+            "caller" => format!("{f} is whoever fills in the form."),
+            "now" => format!("{f} is the time it is sent."),
+            v => format!("{f} is {v}."),
+        });
+        let found = self
+            .found
+            .iter()
+            .filter(|f| f.screen.as_ref() == Some(&s.id))
+            .map(|f| {
+                let color = match f.level {
+                    Level::Problem => theme.danger,
+                    Level::Note => theme.warning,
+                };
+                div().text_sm().text_color(color).child(f.message.clone())
+            });
+        let id = s.id.clone();
+        div()
+            .id("screen-editor")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().w(px(320.)).child(Input::new(&self.title)))
+                    .child(muted(format!("{} {}", s.model, kind(s.kind))))
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("leave-out")
+                            .small()
+                            .outline()
+                            .label("Leave out")
+                            .tooltip("Plan the app without this screen")
+                            .disabled(self.waiting)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.change(window, cx, |plan, _, _| plan.remove(&id));
+                            })),
+                    ),
+            )
+            .children(found)
+            .child(section("Who opens it").child(row().children(roles)))
+            .child(
+                section(match s.kind {
+                    Kind::List => "Columns",
+                    Kind::Detail => "What it shows",
+                    Kind::Create => "What it asks for",
+                    Kind::Edit => "What can be changed",
+                })
+                .child(row().children(fields))
+                .children(preset.map(muted)),
+            )
+            .when(!actions.is_empty(), |d| {
+                d.child(section("What it offers, to whom").children(actions))
+            })
+            .when(!parts.is_empty(), |d| {
+                d.child(section("Also lists").child(row().children(parts)))
+            })
+    }
+
     fn top(&self, plan: &Screens, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let people: Vec<_> = self
@@ -419,9 +574,14 @@ impl Render for ScreensView {
         let Some(plan) = self.plan.clone() else {
             return body.overflow_y_scroll().child(self.start(cx));
         };
-        body.flex()
-            .flex_col()
-            .child(self.top(&plan, cx))
-            .child(div().flex_1().min_h_0().flex().child(self.list(&plan, cx)))
+        let editor = self.opened().cloned();
+        body.flex().flex_col().child(self.top(&plan, cx)).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(self.list(&plan, cx))
+                .when_some(editor, |d, s| d.child(self.editor(&s, cx))),
+        )
     }
 }
