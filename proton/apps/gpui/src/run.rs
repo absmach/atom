@@ -35,7 +35,7 @@ pub struct RunView {
     /// Reset was clicked once: the next click does it.
     confirm_reset: bool,
     _events: Option<Task<()>>,
-    _quit: Subscription,
+    _ended: [Subscription; 2],
 }
 
 impl RunView {
@@ -44,6 +44,11 @@ impl RunView {
         let quit = cx.on_app_quit(|this: &mut Self, _| {
             drop(this.runner.take());
             async {}
+        });
+        // Closing one window of several must not hold up the others.
+        let closed = cx.on_release(|this, cx| {
+            let runner = this.runner.take();
+            cx.background_spawn(async move { drop(runner) }).detach();
         });
         Self {
             workspace,
@@ -55,7 +60,7 @@ impl RunView {
             show_log: false,
             confirm_reset: false,
             _events: None,
-            _quit: quit,
+            _ended: [quit, closed],
         }
     }
 

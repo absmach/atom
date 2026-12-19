@@ -15,6 +15,7 @@ mod matrix;
 mod model_edit;
 mod new_app;
 mod next;
+mod projects;
 mod proofs;
 mod query;
 mod run;
@@ -32,7 +33,6 @@ mod theme;
 mod ui;
 mod workspace;
 
-use gpui_kit::*;
 use proton_cli::{db, docker_pg};
 use std::path::PathBuf;
 
@@ -67,20 +67,12 @@ fn main() {
             gpui_kit::init(cx);
             theme::init(cx);
             source::init(cx);
-            let workspace = cx.new(|cx| workspace::Workspace::new(dir, cx));
-            let title = format!("Proton Studio · {}", workspace.read(cx).dir.display());
-            let options = WindowOptions {
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.into()),
-                    ..Default::default()
-                }),
-                window_bounds: Some(WindowBounds::centered(None, size(px(1480.), px(920.)), cx)),
-                ..Default::default()
-            };
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| studio::Studio::new(workspace, window, cx))
+            projects::open(dir, cx).expect("failed to open window");
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
             })
-            .expect("failed to open window");
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            .detach();
         });
 }

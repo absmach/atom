@@ -114,6 +114,8 @@ pub struct Studio {
     agent: Entity<AgentPane>,
     database: Entity<DatabaseDialog>,
     split: Split,
+    /// The project is among the recent ones.
+    remembered: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -172,6 +174,7 @@ impl Studio {
             cx.observe(&run, |_, _, cx| cx.notify()),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
+                this.remember(cx);
                 cx.notify();
             }),
             cx.subscribe_in(&graph, window, |this, _, ev: &GraphEvent, window, cx| {
@@ -200,10 +203,21 @@ impl Studio {
             run,
             agent,
             split: Split::default(),
+            remembered: false,
             _subs: subs,
         };
         s.update_cedar(window, cx);
+        s.remember(cx);
         s
+    }
+
+    /// Count the project as a recent one, once there is an app in it.
+    fn remember(&mut self, cx: &App) {
+        let ws = self.workspace.read(cx);
+        if !self.remembered && !ws.is_empty() {
+            crate::projects::remember(&ws.dir);
+            self.remembered = true;
+        }
     }
 
     /// Hand the agent a task, after a brief on the project as it stands:
@@ -455,16 +469,6 @@ impl Studio {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let ws = self.workspace.read(cx);
-        let root = ws.dir.display().to_string();
-        let short: String = root
-            .rsplit('/')
-            .take(2)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join("/");
         let nav = div()
             .flex()
             .items_center()
@@ -488,12 +492,7 @@ impl Studio {
             .child(div().font_weight(FontWeight::BOLD).child("◉ Proton Studio"))
             .child(nav)
             .child(div().flex_1())
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(short),
-            )
+            .child(crate::projects::menu(&self.workspace.read(cx).dir))
             .child(
                 Button::new("theme")
                     .tooltip(if theme.is_dark() {
