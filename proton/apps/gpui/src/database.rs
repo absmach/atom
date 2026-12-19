@@ -12,6 +12,7 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use proton_cli::reset::{self, Target};
 use proton_core::sql::{self, Dialect};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -51,6 +52,8 @@ pub struct DatabaseView {
     plans: Option<Result<Vec<Plan>, String>>,
     message: Option<SharedString>,
     busy: bool,
+    /// Reset was clicked once: the next click does it.
+    confirm_reset: bool,
     /// Studio's Postgres container, as last looked at.
     pub docker: Option<crate::docker_pg::State>,
     /// The open database is the project's, in Studio's container.
@@ -63,7 +66,7 @@ impl DatabaseView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = cx.new(|cx| {
             let mut s = InputState::new(window, cx);
-            s.set_value(".proton/dev.sqlite", window, cx);
+            s.set_value(reset::SQLITE, window, cx);
             s
         });
         let url = cx.new(|cx| {
@@ -80,6 +83,7 @@ impl DatabaseView {
             plans: None,
             message: None,
             busy: false,
+            confirm_reset: false,
             docker: None,
             on_docker: false,
             _task: None,
@@ -152,6 +156,7 @@ impl DatabaseView {
 
     fn open(&mut self, opened: anyhow::Result<Conn>, cx: &mut Context<Self>) {
         self.on_docker = false;
+        self.confirm_reset = false;
         match opened {
             Ok(c) => {
                 // A file in the project reads best relative to it.
@@ -168,13 +173,16 @@ impl DatabaseView {
     }
 
     pub fn open_sqlite(&mut self, cx: &mut Context<Self>) {
-        let p = self.path.read(cx).value().trim().to_string();
-        let path = self.workspace.read(cx).dir.join(if p.is_empty() {
-            ".proton/dev.sqlite"
-        } else {
-            &p
-        });
+        let path = self.workspace.read(cx).dir.join(self.sqlite_file(cx));
         self.open(db::open_sqlite(&path), cx);
+    }
+
+    /// The file in the path box, or the usual one.
+    fn sqlite_file(&self, cx: &App) -> PathBuf {
+        match self.path.read(cx).value().trim() {
+            "" => reset::SQLITE.into(),
+            p => p.into(),
+        }
     }
 
     pub fn docker_database(&self, cx: &App) -> String {
@@ -244,19 +252,6 @@ impl DatabaseView {
         self.docker_step(
             format!("Start Postgres in Docker, database {db}"),
             move || crate::docker_pg::start(&db).map(Some),
-            cx,
-        );
-    }
-
-    /// Empty the project's database in the container: drop it, make it again.
-    pub fn purge_docker(&mut self, cx: &mut Context<Self>) {
-        let db = self.docker_database(cx);
-        if self.on_docker {
-            self.conn = None;
-        }
-        self.docker_step(
-            format!("Purge database {db}"),
-            move || crate::docker_pg::purge(&db).map(Some),
             cx,
         );
     }
@@ -387,21 +382,63 @@ impl DatabaseView {
         );
     }
 
-    /// The SQLite file in the path box, deleted and opened again empty.
+    /// Start the project's database in the container over.
+    pub fn reset_docker(&mut self, cx: &mut Context<Self>) {
+        self.reset(Target::Docker, cx);
+    }
+
+    /// Start the SQLite file in the path box over.
     pub fn reset_sqlite(&mut self, cx: &mut Context<Self>) {
-        let p = self.path.read(cx).value().trim().to_string();
-        let path = self.workspace.read(cx).dir.join(if p.is_empty() {
-            ".proton/dev.sqlite"
-        } else {
-            &p
-        });
-        if matches!(self.conn.as_ref().and_then(|c| c.lock().ok()).as_deref(), Some(Conn::Sqlite(_, open)) if *open == path)
-        {
-            self.conn = None;
+        self.reset(Target::Sqlite(self.sqlite_file(cx)), cx);
+    }
+
+    /// The open database as one to reset; a server of your own is not.
+    fn open_target(&self) -> Option<Target> {
+        match &*self.conn.as_ref()?.lock().ok()? {
+            Conn::Sqlite(_, path) => Some(Target::Sqlite(path.clone())),
+            Conn::Pg(..) => self.on_docker.then_some(Target::Docker),
         }
-        let _ = std::fs::remove_file(&path);
-        self.open(db::open_sqlite(&path), cx);
-        self.message = Some("started fresh: an empty database; apply the migrations".into());
+    }
+
+    /// Wipe, migrate and seed off the UI thread, then use the new database.
+    /// When a file fails, the old one stays in use.
+    fn reset(&mut self, target: Target, cx: &mut Context<Self>) {
+        let dir = self.workspace.read(cx).dir.clone();
+        let docker = matches!(target, Target::Docker);
+        // Close the SQLite file before another takes its place.
+        let reopen = match self.open_target() {
+            Some(Target::Sqlite(p)) if !docker => {
+                self.conn = None;
+                Some(p)
+            }
+            _ => None,
+        };
+        self.busy = true;
+        self.message = Some("Reset and reseed…".into());
+        let job = cx.background_spawn(async move { reset::reset(&dir, &target) });
+        self._task = Some(cx.spawn(async move |this, cx| {
+            let r = job.await;
+            let _ = this.update(cx, |v, cx| {
+                v.busy = false;
+                let message = match r {
+                    Ok((c, filled)) => {
+                        v.open(Ok(c), cx);
+                        v.on_docker = docker;
+                        format!("Started over: {}", filled.summary())
+                    }
+                    Err(e) => {
+                        if let Some(p) = reopen.filter(|p| p.exists()) {
+                            v.open(db::open_sqlite(&p), cx);
+                        }
+                        format!("Not reset: {e:#}")
+                    }
+                };
+                v.message = Some(message.into());
+                v.refresh_docker(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     /// Run every model's list query through the database's planner, with
@@ -607,6 +644,21 @@ impl Render for DatabaseView {
                                 .label(if s.seeds.is_empty() { "No seeds yet".to_string() } else { format!("Load {} seed file(s)", s.seeds.len()) })
                                 .on_click(cx.listener(|this, _, _, cx| this.seed(cx))),
                         )
+                        .when_some(self.open_target(), |d, target| {
+                            let asked = self.confirm_reset;
+                            d.child(
+                                Button::new("reset").tooltip("Wipe this database, apply every migration and load every seed file; if one fails, the old database stays").small().disabled(self.busy)
+                                    .map(|b| if asked { b.danger() } else { b.outline() })
+                                    .label(if asked { "Wipe every row? Click again" } else { "Reset and reseed" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.confirm_reset = !this.confirm_reset;
+                                        if !this.confirm_reset {
+                                            this.reset(target.clone(), cx);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                        })
                         .child(Button::new("ask-seed").tooltip("Have the agent write seed data that exercises the access rules").small().label("Ask the agent for seed data").on_click(cx.listener(|this, _, _, cx| this.ask_seed(cx))))
                         .child(Button::new("explain").tooltip("Run every list query through the database's planner and flag whole-table scans").small().label("Explain lists").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.explain(cx))))
                         .when(self.materialized(cx), |d| {

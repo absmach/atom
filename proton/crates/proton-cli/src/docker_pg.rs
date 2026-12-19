@@ -174,18 +174,6 @@ pub fn drop_database(db: &str) -> Result<()> {
     Ok(admin(serve()?)?.batch_execute(&drop_sql(db))?)
 }
 
-/// Drop the project's database and create it empty again.
-pub fn purge(db: &str) -> Result<String> {
-    let State::Running { port } = state() else {
-        bail!("the container is not running")
-    };
-    let mut c = admin(port)?;
-    // Each on its own: DROP DATABASE cannot run inside a transaction.
-    c.batch_execute(&format!("DROP DATABASE IF EXISTS \"{db}\" WITH (FORCE)"))?;
-    c.batch_execute(&format!("CREATE DATABASE \"{db}\""))?;
-    Ok(url(port, db))
-}
-
 /// Remove the container and its volume: every project's data in it.
 pub fn remove() -> Result<()> {
     docker(&["rm", "-f", CONTAINER])?;

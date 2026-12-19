@@ -270,7 +270,7 @@ impl Studio {
         let dialog = self.database.clone();
         div()
             .id("database-chip")
-            .tooltip(crate::ui::tip("Set up, purge or change the database"))
+            .tooltip(crate::ui::tip("Set up, reset or change the database"))
             .flex()
             .items_center()
             .gap_1()

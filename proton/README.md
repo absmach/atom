@@ -222,6 +222,7 @@ caller's role (`"member"` for a member with none).
 | `proton cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
 | `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
+| `proton db reset [dir] --dialect postgres` | wipe the project's development database, apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
 | `proton rls [dir]` | the Postgres row-level security script |
@@ -295,8 +296,9 @@ list queries, apply row-level security, build access tables). The
 Postgres or SQLite. Postgres is a server Studio runs in Docker for you (one
 `proton-studio-postgres` container, its data in the `proton-studio-pgdata`
 volume, a database per project named after its folder; a server of your own
-is under Advanced); SQLite is a file in the project. Either starts fresh
-with one click, then the dialog applies the migrations and loads the seeds.
+is under Advanced); SQLite is a file in the project. **Reset and
+reseed** there, or beside the open database, starts either over (see
+[Development database](#development-database)).
 There is also one query box for the sandbox or the
 database, with completion and Ctrl+Enter. Row filters and list queries
 (click one to put it in the query box) and the generated scripts fold below.
@@ -380,6 +382,27 @@ columns that may be NULL or have a default. A constraint Cedar does not have
 is stricter than the rules and is a warning. Each difference names the
 migration that brought it in, so an agent's edits keep the guarantees the
 proofs give.
+
+## Development database
+
+**Reset and reseed** in Studio, or `proton db reset [dir]`, wipes the
+project's development database, applies every migration, loads every file in
+`seeds/<dialect>/` and says what it holds. Use it after editing a migration
+that was already applied, or to get the seed rows back.
+
+```sh
+proton db reset                    # Postgres, in Studio's Docker container
+proton db reset --dialect sqlite   # .proton/dev.sqlite
+```
+
+The new database is built beside the old one and takes its place only when
+every file worked, so a mistake in one leaves the old database as it was. An
+open `-- review:` marker in a migration stops the reset. Only the project's
+own databases can be reset, never a Postgres server of your own. In the
+container a database is named after the project's folder, so two projects
+whose folders have the same name share one. Row-level security and access
+tables applied by hand need applying again, and a program that has the SQLite
+file open must open it again.
 
 ## Lists, indexes and the database
 
