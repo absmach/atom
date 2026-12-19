@@ -12,5 +12,6 @@ pub mod mcp;
 pub mod migrations;
 pub mod pg;
 pub mod report;
+pub mod reset;
 pub mod sandbox;
 pub mod studio;

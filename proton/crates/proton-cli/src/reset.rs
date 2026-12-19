@@ -1,0 +1,357 @@
+//! Start the project's development database over: a new one with every
+//! migration applied and every seed file loaded. It is built beside the old
+//! one and takes its place only once that worked, so a broken migration or
+//! seed file costs nothing. Only the project's own databases can be reset: a
+//! SQLite file in its folder, or its database in Studio's Postgres container.
+
+use crate::db::{self, Conn};
+use crate::docker_pg;
+use anyhow::{bail, ensure, Context as _, Result};
+use proton_core::migrate;
+use proton_core::sql::Dialect;
+use std::io::Read as _;
+use std::path::{Component, Path, PathBuf};
+
+/// Where the SQLite database is unless told otherwise.
+pub const SQLITE: &str = ".proton/dev.sqlite";
+
+#[derive(Debug, Clone)]
+pub enum Target {
+    /// A file, relative to the project.
+    Sqlite(PathBuf),
+    /// The project's database in Studio's container, started when needed.
+    Docker,
+}
+
+/// What the new database was given.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Filled {
+    pub database: String,
+    pub migrations: usize,
+    pub seeds: usize,
+    /// Rows per table.
+    pub rows: Vec<(String, i64)>,
+}
+
+impl Filled {
+    pub fn summary(&self) -> String {
+        let rows: i64 = self.rows.iter().map(|r| r.1).sum();
+        let seeds = match self.seeds {
+            0 => "no seed files yet".to_string(),
+            n => format!("{n} seed file(s)"),
+        };
+        format!(
+            "{} migration(s), {seeds}, {rows} row(s) in {} table(s)",
+            self.migrations,
+            self.rows.len()
+        )
+    }
+}
+
+/// The SQL that makes the database, read and checked before anything else.
+struct Scripts {
+    migrations: Vec<(String, String)>,
+    seeds: Vec<(String, String)>,
+}
+
+impl Scripts {
+    fn read(dir: &Path, d: Dialect) -> Result<Self> {
+        let of = |kind: &str| db::sql_files(&dir.join(kind).join(db::dialect_dir(d)));
+        let (migrations, seeds) = (of("migrations"), of("seeds"));
+        let name = db::dialect_dir(d);
+        ensure!(
+            !migrations.is_empty(),
+            "no migrations in migrations/{name}: write one first (`proton migrate --dialect {name}`)"
+        );
+        for (file, text) in &migrations {
+            if let Some(note) = migrate::unhandled(text).first() {
+                bail!("migrations/{name}/{file} has a change left for you to make: {note}");
+            }
+        }
+        Ok(Self { migrations, seeds })
+    }
+
+    fn fill(&self, c: &mut Conn) -> Result<Filled> {
+        c.applied()?;
+        for (name, text) in &self.migrations {
+            c.apply(name, text)?;
+        }
+        for (name, text) in &self.seeds {
+            c.batch(text).with_context(|| format!("loading {name}"))?;
+        }
+        let mut rows = Vec::new();
+        for t in c.shape()? {
+            let n = c.query(&format!(
+                "SELECT count(*) FROM \"{}\"",
+                t.name.replace('"', "\"\"")
+            ))?;
+            let n = n.1.first().and_then(|r| r.first()?.parse().ok());
+            rows.push((t.name, n.unwrap_or(0)));
+        }
+        Ok(Filled {
+            database: String::new(),
+            migrations: self.migrations.len(),
+            seeds: self.seeds.len(),
+            rows,
+        })
+    }
+}
+
+/// Reset the database and connect to the new one. Close your own connection
+/// to a SQLite file first; Postgres closes the others itself.
+pub fn reset(dir: &Path, target: &Target) -> Result<(Conn, Filled)> {
+    let (conn, mut filled) = match target {
+        Target::Sqlite(file) => {
+            let path = project_file(dir, file)?;
+            let scripts = Scripts::read(dir, Dialect::Sqlite)?;
+            let filled = replace_sqlite(&path, &scripts)?;
+            (db::open_sqlite(&path)?, filled)
+        }
+        Target::Docker => {
+            let scripts = Scripts::read(dir, Dialect::Postgres)?;
+            let (url, filled) = docker_pg::replace(&docker_pg::database(dir), |url| {
+                scripts.fill(&mut db::connect_pg(url)?)
+            })?;
+            (db::connect_pg(&url)?, filled)
+        }
+    };
+    filled.database = conn.describe();
+    Ok((conn, filled))
+}
+
+/// The file's full path, if it is one a reset may replace: in the project,
+/// and a SQLite database when it exists.
+fn project_file(dir: &Path, file: &Path) -> Result<PathBuf> {
+    let dir = dir
+        .canonicalize()
+        .with_context(|| format!("reading {}", dir.display()))?;
+    let path = dir.join(file);
+    let outside = || {
+        format!(
+            "{} is outside the project: only its own files can be reset",
+            path.display()
+        )
+    };
+    ensure!(
+        path.starts_with(&dir) && !path.components().any(|c| c == Component::ParentDir),
+        outside()
+    );
+    let folder = path.parent().context("not a file")?;
+    // A folder on the way may be a link to somewhere else.
+    let real = folder.ancestors().find_map(|p| p.canonicalize().ok());
+    ensure!(real.is_some_and(|p| p.starts_with(&dir)), outside());
+    if path.exists() {
+        let mut head = Vec::new();
+        std::fs::File::open(&path)
+            .and_then(|f| f.take(16).read_to_end(&mut head))
+            .with_context(|| format!("reading {}", path.display()))?;
+        ensure!(
+            head.is_empty() || head == b"SQLite format 3\0",
+            "{} is not a SQLite database",
+            path.display()
+        );
+    }
+    Ok(path)
+}
+
+/// `path` with `suffix` after its name.
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut s = path.as_os_str().to_os_string();
+    s.push(suffix);
+    s.into()
+}
+
+/// Remove a SQLite file's journals, which belong to the file they lie beside.
+fn remove_journals(path: &Path) {
+    for s in ["-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(beside(path, s));
+    }
+}
+
+fn replace_sqlite(path: &Path, scripts: &Scripts) -> Result<Filled> {
+    let new = beside(path, ".new");
+    let clean = || {
+        let _ = std::fs::remove_file(&new);
+        remove_journals(&new);
+    };
+    clean();
+    let filled = db::open_sqlite(&new).and_then(|mut c| {
+        let filled = scripts.fill(&mut c)?;
+        // One file to move: a migration may have turned the WAL on.
+        c.query("PRAGMA journal_mode = DELETE")?;
+        Ok(filled)
+    });
+    let filled = filled.inspect_err(|_| clean())?;
+    remove_journals(path);
+    std::fs::rename(&new, path).with_context(|| format!("replacing {}", path.display()))?;
+    Ok(filled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A project folder of its own, removed when dropped.
+    struct Project(PathBuf);
+
+    impl Project {
+        fn new(name: &str, dialect: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("proton_reset_{name}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let p = Self(dir);
+            p.write(
+                &format!("migrations/{dialect}/0001_init.sql"),
+                "CREATE TABLE org (id INTEGER PRIMARY KEY);\n\
+                 CREATE TABLE note (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES org (id));",
+            );
+            p.write(
+                &format!("seeds/{dialect}/0001_seed.sql"),
+                "INSERT INTO org VALUES (1); INSERT INTO note VALUES (1, 1), (2, 1);",
+            );
+            p
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+    }
+
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sqlite() -> Target {
+        Target::Sqlite(SQLITE.into())
+    }
+
+    fn notes(c: &mut Conn) -> String {
+        c.query("SELECT count(*) FROM note").unwrap().1[0][0].clone()
+    }
+
+    #[test]
+    fn starts_over_with_the_files_as_they_are_now() {
+        let p = Project::new("again", "sqlite");
+        let (mut c, filled) = reset(&p.0, &sqlite()).unwrap();
+        assert_eq!(
+            filled.summary(),
+            "1 migration(s), 1 seed file(s), 3 row(s) in 2 table(s)"
+        );
+        c.query("PRAGMA journal_mode = WAL").unwrap();
+        c.batch("INSERT INTO note VALUES (3, 1)").unwrap();
+        drop(c);
+        // An applied migration may be edited: the new database never saw it.
+        p.write(
+            "migrations/sqlite/0001_init.sql",
+            "PRAGMA foreign_keys = ON; CREATE TABLE org (id INTEGER PRIMARY KEY);\n\
+             CREATE TABLE note (id INTEGER PRIMARY KEY, org_id INTEGER, body TEXT);",
+        );
+        p.write(
+            "seeds/sqlite/0001_seed.sql",
+            "INSERT INTO note VALUES (1, 1, 'x');",
+        );
+        let (mut c, _) = reset(&p.0, &sqlite()).unwrap();
+        assert_eq!(notes(&mut c), "1");
+        assert_eq!(c.applied().unwrap(), ["0001_init.sql"]);
+        let left: Vec<_> = std::fs::read_dir(p.0.join(".proton"))
+            .unwrap()
+            .map(|f| f.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["dev.sqlite"]);
+    }
+
+    #[test]
+    fn a_failure_keeps_the_old_database() {
+        let p = Project::new("kept", "sqlite");
+        reset(&p.0, &sqlite()).unwrap();
+        for (file, text, why) in [
+            (
+                "seeds/sqlite/0002_bad.sql",
+                "INSERT INTO note VALUES (9, 99);",
+                "0002_bad.sql",
+            ),
+            (
+                "migrations/sqlite/0002_bad.sql",
+                "CREATE TABLE org (id INTEGER);",
+                "0002_bad.sql",
+            ),
+            (
+                "migrations/sqlite/0002_bad.sql",
+                "-- review: pick a default\n-- SELECT 1;\n",
+                "pick a default",
+            ),
+        ] {
+            p.write(file, text);
+            let Err(e) = reset(&p.0, &sqlite()) else {
+                panic!("{file} should fail")
+            };
+            assert!(format!("{e:#}").contains(why), "{e:#}");
+            std::fs::remove_file(p.0.join(file)).unwrap();
+            let mut c = db::open_sqlite(&p.0.join(SQLITE)).unwrap();
+            assert_eq!(notes(&mut c), "2");
+            assert!(!p.0.join(".proton/dev.sqlite.new").exists());
+        }
+    }
+
+    #[test]
+    fn needs_migrations_but_no_seeds() {
+        let p = Project::new("seedless", "sqlite");
+        std::fs::remove_dir_all(p.0.join("seeds")).unwrap();
+        let (_, filled) = reset(&p.0, &sqlite()).unwrap();
+        assert!(filled.summary().contains("no seed files yet, 0 row(s)"));
+        std::fs::remove_dir_all(p.0.join("migrations")).unwrap();
+        assert!(reset(&p.0, &sqlite()).is_err());
+        assert!(p.0.join(SQLITE).exists());
+    }
+
+    #[test]
+    fn touches_only_databases_in_the_project() {
+        let p = Project::new("inside", "sqlite");
+        let other = Project::new("outside", "sqlite");
+        other.write("theirs.sqlite", "");
+        for file in [
+            other.0.join("theirs.sqlite"),
+            Path::new("..")
+                .join(other.0.file_name().unwrap())
+                .join("theirs.sqlite"),
+        ] {
+            let Err(e) = reset(&p.0, &Target::Sqlite(file)) else {
+                panic!("outside the project")
+            };
+            assert!(e.to_string().contains("outside the project"), "{e}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&other.0, p.0.join("link")).unwrap();
+            assert!(reset(&p.0, &Target::Sqlite("link/theirs.sqlite".into())).is_err());
+        }
+        p.write("proton.toml", "runtime = \"atom\"\n");
+        assert!(reset(&p.0, &Target::Sqlite("proton.toml".into())).is_err());
+        assert!(p.0.join("proton.toml").exists());
+    }
+
+    /// Needs Docker: `cargo test -p proton-cli -- --ignored docker`. Leaves
+    /// the container as it was, without the test's database.
+    #[test]
+    #[ignore]
+    fn docker_database_is_replaced_only_by_one_that_works() {
+        let p = Project::new("docker", "postgres");
+        let (mut c, filled) = reset(&p.0, &Target::Docker).unwrap();
+        assert_eq!(filled.rows.iter().map(|r| r.1).sum::<i64>(), 3);
+        c.batch("INSERT INTO note VALUES (3, 1)").unwrap();
+        // Connected throughout: a failed reset leaves this connection alone.
+        p.write("seeds/postgres/0002_bad.sql", "SELECT nothing;");
+        assert!(reset(&p.0, &Target::Docker).is_err());
+        assert_eq!(notes(&mut c), "3");
+        std::fs::remove_file(p.0.join("seeds/postgres/0002_bad.sql")).unwrap();
+        let (mut new, _) = reset(&p.0, &Target::Docker).unwrap();
+        assert_eq!(notes(&mut new), "2");
+        assert!(c.query("SELECT 1").is_err(), "the old one is gone");
+        drop(new);
+        docker_pg::drop_database(&docker_pg::database(&p.0)).unwrap();
+    }
+}

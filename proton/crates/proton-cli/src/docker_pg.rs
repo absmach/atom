@@ -106,9 +106,8 @@ fn admin(port: u16) -> Result<postgres::Client> {
     }
 }
 
-/// Start the container (creating it the first time), create the project's
-/// database when missing, and return its URL.
-pub fn start(db: &str) -> Result<String> {
+/// Start the container, creating it the first time; the port it listens on.
+fn serve() -> Result<u16> {
     match state() {
         State::NoDocker(e) => bail!("{e}"),
         State::Missing => {
@@ -131,7 +130,13 @@ pub fn start(db: &str) -> Result<String> {
         }
         State::Running { .. } => {}
     }
-    let port = port()?;
+    port()
+}
+
+/// Start the container, create the project's database when missing, and
+/// return its URL.
+pub fn start(db: &str) -> Result<String> {
+    let port = serve()?;
     let mut c = admin(port)?;
     let exists = !c
         .query("SELECT 1 FROM pg_database WHERE datname = $1", &[&db])?
@@ -140,6 +145,33 @@ pub fn start(db: &str) -> Result<String> {
         c.batch_execute(&format!("CREATE DATABASE \"{db}\""))?;
     }
     Ok(url(port, db))
+}
+
+/// Put a new database in the place of the project's. `fill` gets the new
+/// one's URL; when it fails, the new one goes and the old one stays.
+pub fn replace<T>(db: &str, fill: impl FnOnce(&str) -> Result<T>) -> Result<(String, T)> {
+    let port = serve()?;
+    let mut c = admin(port)?;
+    // No project's database has a dot in its name.
+    let new = format!("new.{db}");
+    // Each on its own: these cannot run inside a transaction.
+    c.batch_execute(&drop_sql(&new))?;
+    c.batch_execute(&format!("CREATE DATABASE \"{new}\""))?;
+    let filled = fill(&url(port, &new)).inspect_err(|_| {
+        let _ = c.batch_execute(&drop_sql(&new));
+    })?;
+    c.batch_execute(&drop_sql(db))?;
+    c.batch_execute(&format!("ALTER DATABASE \"{new}\" RENAME TO \"{db}\""))?;
+    Ok((url(port, db), filled))
+}
+
+fn drop_sql(db: &str) -> String {
+    format!("DROP DATABASE IF EXISTS \"{db}\" WITH (FORCE)")
+}
+
+#[cfg(test)]
+pub fn drop_database(db: &str) -> Result<()> {
+    Ok(admin(serve()?)?.batch_execute(&drop_sql(db))?)
 }
 
 /// Drop the project's database and create it empty again.
@@ -174,27 +206,5 @@ mod tests {
             url(5432, "booking"),
             "postgres://postgres:proton@127.0.0.1:5432/booking"
         );
-    }
-
-    /// Needs Docker: `cargo test -p proton-cli -- --ignored docker`.
-    #[test]
-    #[ignore]
-    fn docker_starts_purges_and_removes() {
-        let db = "proton_studio_test";
-        start(db).unwrap();
-        let url = purge(db).unwrap();
-        let mut c = postgres::Client::connect(&url, postgres::NoTls).unwrap();
-        c.batch_execute("CREATE TABLE t (id int); INSERT INTO t VALUES (1);")
-            .unwrap();
-        drop(c);
-        purge(db).unwrap();
-        let mut c = postgres::Client::connect(&url, postgres::NoTls).unwrap();
-        assert!(
-            c.query("SELECT 1 FROM t", &[]).is_err(),
-            "purged: the table is gone"
-        );
-        drop(c);
-        remove().unwrap();
-        assert_eq!(state(), State::Missing);
     }
 }

@@ -1,4 +1,4 @@
-use proton_cli::{drift, explain, mcp, migrations, pg, report, sandbox};
+use proton_cli::{drift, explain, mcp, migrations, pg, report, reset, sandbox};
 use proton_core::sql::Dialect;
 
 use anyhow::{bail, Context, Result};
@@ -87,6 +87,11 @@ enum Cmd {
         force: bool,
         #[arg(long)]
         json: bool,
+    },
+    /// The project's development database.
+    Db {
+        #[command(subcommand)]
+        cmd: DbCmd,
     },
     /// Run access.tests.toml through the evaluator (and SQLite with --sql,
     /// Postgres with --pg).
@@ -236,6 +241,22 @@ enum Cmd {
     },
 }
 
+#[derive(Subcommand)]
+enum DbCmd {
+    /// Wipe the development database, apply every migration and load every
+    /// seed file. Only the database Studio uses for this project: the one in
+    /// its Docker container, or .proton/dev.sqlite. When a file fails, the
+    /// old database stays.
+    Reset {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value = "postgres")]
+        dialect: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(true) => ExitCode::SUCCESS,
@@ -345,6 +366,28 @@ fn run(cli: Cli) -> Result<bool> {
                 print_drift(r);
             }
             Ok(!drifted)
+        }
+        Cmd::Db {
+            cmd: DbCmd::Reset { dir, dialect, json },
+        } => {
+            let target = match Dialect::parse(&dialect).context("dialect is postgres or sqlite")? {
+                Dialect::Postgres => reset::Target::Docker,
+                Dialect::Sqlite => reset::Target::Sqlite(reset::SQLITE.into()),
+            };
+            // Its name says which project's database it is: `.` has none.
+            let dir = dir
+                .canonicalize()
+                .with_context(|| format!("reading {}", dir.display()))?;
+            let (_, filled) = reset::reset(&dir, &target)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&filled)?);
+            } else {
+                println!("{}: {}", filled.database, filled.summary());
+                for (table, n) in &filled.rows {
+                    println!("  {table} {n}");
+                }
+            }
+            Ok(true)
         }
         Cmd::Cedar { dir, out } => {
             let p = load(&dir)?;
