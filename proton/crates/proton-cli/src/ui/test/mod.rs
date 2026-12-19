@@ -2,6 +2,7 @@
 //! and compare what they see with the plan and with what Atom allows them.
 
 mod api;
+mod page;
 
 use serde::{Deserialize, Serialize};
 use std::fs;
