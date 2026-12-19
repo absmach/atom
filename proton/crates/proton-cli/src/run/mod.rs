@@ -1,5 +1,302 @@
-//! Run the app: Atom on a database of its own, and its console.
+//! Run the app: Atom on the project's folder, with a database of its own,
+//! and Atom's console beside it. When the schema, policies or migrations
+//! change, Atom starts again on them, but only once they would work: until
+//! then the last version that did keeps running.
 
 pub mod console;
 pub mod database;
 pub mod process;
+
+use crate::migrations;
+use anyhow::{bail, ensure, Result};
+use database::Person;
+use proton_core::project;
+use proton_core::sql::Dialect;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+use process::{Log, Process};
+
+pub use console::sign_in_url;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Starting,
+    /// Atom runs the project as it is now, at this address.
+    Running(String),
+    /// The project changed but would not run, why: the last version still does.
+    Kept(String),
+    /// Nothing runs, why. A change or a reset tries again.
+    Failed(String),
+    /// Who can sign in.
+    People(Vec<Person>),
+    /// The console is ready at this address.
+    Console(String),
+    /// There is no console, why.
+    NoConsole(String),
+    /// A line Atom or the console printed, or a step of the run.
+    Log(String),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Build the database anew first.
+    pub fresh: bool,
+    /// Atom alone, without its console.
+    pub no_console: bool,
+}
+
+enum Order {
+    Reset,
+    Stop,
+}
+
+/// A run. Dropping it stops everything it started.
+pub struct Runner {
+    orders: mpsc::Sender<Order>,
+    /// Cuts short whatever is waiting for a program to start.
+    stopping: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Runner {
+    /// Start the app in `dir`; `tell` hears what happens, on other threads.
+    pub fn start(
+        dir: &Path,
+        options: Options,
+        tell: impl Fn(Event) + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let dir = dir.canonicalize()?;
+        let stopping = Arc::new(AtomicBool::new(false));
+        let mut run = Run {
+            stopping: stopping.clone(),
+            dir,
+            atom: process::atom()?,
+            ports: [process::free_port()?, process::free_port()?],
+            server: None,
+            ran: Vec::new(),
+            tell: Arc::new(tell),
+        };
+        let (orders, inbox) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let _console = (!options.no_console).then(|| run.console());
+            let mut seen = inputs(&run.dir);
+            run.launch(options.fresh);
+            loop {
+                match inbox.recv_timeout(Duration::from_millis(400)) {
+                    Ok(Order::Reset) => {
+                        seen = inputs(&run.dir);
+                        run.launch(true);
+                    }
+                    Ok(Order::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let now = inputs(&run.dir);
+                        if now != seen {
+                            // Let an editor or agent finish writing.
+                            std::thread::sleep(Duration::from_millis(200));
+                            seen = inputs(&run.dir);
+                            run.reload();
+                        } else if run.server.as_mut().is_some_and(Process::ended) {
+                            let why = run.server.take().map(|s| s.why()).unwrap_or_default();
+                            run.tell(Event::Failed(format!("Atom stopped: {why}")));
+                        }
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            orders,
+            stopping,
+            thread: Some(thread),
+        })
+    }
+
+    /// Build the database anew from the migrations and seeds, and run on it.
+    pub fn reset(&self) {
+        let _ = self.orders.send(Order::Reset);
+    }
+}
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        let _ = self.orders.send(Order::Stop);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// The files a run depends on. Tests, properties and seeds are not.
+fn inputs(dir: &Path) -> Vec<(String, String)> {
+    let sources = project::read_sources(dir).unwrap_or_default();
+    let mut all: Vec<_> = sources.into_iter().map(|s| (s.name, s.text)).collect();
+    all.extend(database::migrations(dir));
+    let config = std::fs::read_to_string(dir.join("proton.toml")).unwrap_or_default();
+    all.push(("proton.toml".into(), config));
+    all
+}
+
+/// Whether Atom would run the project: it compiles for Atom, and its
+/// migrations give its tables.
+fn check(dir: &Path) -> Result<()> {
+    let p = project::load(dir)?;
+    if let Some(d) = p.diagnostics.iter().find(|d| {
+        !matches!(
+            d.file.as_deref(),
+            Some("access.tests.toml" | "access.props.cedar")
+        )
+    }) {
+        bail!("{d}");
+    }
+    let Some(schema) = &p.schema else {
+        bail!("the project does not compile")
+    };
+    ensure!(
+        p.runtime == proton_core::schema::Runtime::Atom,
+        "this project is not for Atom: put `runtime = \"atom\"` in proton.toml"
+    );
+    for (name, text) in database::migrations(dir) {
+        if let Some(note) = proton_core::migrate::unhandled(&text).first() {
+            bail!("migrations/sqlite/{name} has a change left for you to make: {note}");
+        }
+    }
+    ensure!(
+        migrations::load(dir, schema, Dialect::Sqlite)?.up_to_date(),
+        "the model changed: write a migration for it (`proton migrate --dialect sqlite`)"
+    );
+    Ok(())
+}
+
+struct Run {
+    dir: PathBuf,
+    atom: PathBuf,
+    stopping: Arc<AtomicBool>,
+    /// HTTP and gRPC, the same for the whole run.
+    ports: [u16; 2],
+    server: Option<Process>,
+    /// The migrations the database has, with their checksums.
+    ran: Vec<(String, String)>,
+    tell: Arc<dyn Fn(Event) + Send + Sync>,
+}
+
+impl Run {
+    fn tell(&self, e: Event) {
+        (self.tell)(e);
+    }
+
+    fn log(&self) -> Log {
+        let tell = self.tell.clone();
+        Arc::new(move |line| tell(Event::Log(line)))
+    }
+
+    /// Run the project as it is now, if it would work.
+    fn reload(&mut self) {
+        let ok = check(&self.dir)
+            .and_then(|()| database::check_history(&self.ran, &database::migrations(&self.dir)));
+        match ok {
+            Ok(()) => self.launch(false),
+            Err(e) if self.server.is_some() => self.tell(Event::Kept(format!("{e:#}"))),
+            Err(e) => self.tell(Event::Failed(format!("{e:#}"))),
+        }
+    }
+
+    fn launch(&mut self, fresh: bool) {
+        self.tell(Event::Starting);
+        match self.try_launch(fresh) {
+            Ok(()) => self.tell(Event::Running(self.address())),
+            Err(e) => {
+                self.server = None;
+                self.tell(Event::Failed(format!("{e:#}")));
+            }
+        }
+    }
+
+    fn try_launch(&mut self, fresh: bool) -> Result<()> {
+        check(&self.dir)?;
+        // Atom holds the database: stop it before touching the file.
+        self.server = None;
+        if fresh || !database::path(&self.dir).exists() {
+            let filled = database::build(&self.dir)?;
+            self.tell(Event::Log(format!(
+                "New run database: {}",
+                filled.summary()
+            )));
+        }
+        self.ran = database::applied(&self.dir)?;
+        let files = database::migrations(&self.dir);
+        database::check_history(&self.ran, &files)?;
+        if !database::give_passwords(&self.dir)? {
+            // Atom's first start makes its own tables.
+            drop(self.serve()?);
+            database::give_passwords(&self.dir)?;
+        }
+        self.tell(Event::People(database::people(&self.dir)?));
+        self.server = Some(self.serve()?);
+        self.ran = database::checksums(&files);
+        Ok(())
+    }
+
+    fn address(&self) -> String {
+        format!("http://127.0.0.1:{}", self.ports[0])
+    }
+
+    /// Start Atom and wait until it answers.
+    fn serve(&self) -> Result<Process> {
+        let [http, grpc] = self.ports;
+        let local = self.dir.join(".proton");
+        let mut c = process::command(&self.atom);
+        // Only these settings: not this shell's, nor a `.env` further up.
+        c.env_clear()
+            .envs(
+                ["PATH", "HOME"]
+                    .iter()
+                    .filter_map(|k| Some((k, std::env::var_os(k)?))),
+            )
+            .current_dir(std::env::temp_dir())
+            .env("ATOM_APP_DIR", &self.dir)
+            .env("ATOM_APP_STRICT", "false")
+            .env(
+                "DATABASE_URL",
+                format!("sqlite://{}", database::path(&self.dir).display()),
+            )
+            .env("LISTEN_ADDR", format!("127.0.0.1:{http}"))
+            .env("GRPC_ADDR", format!("127.0.0.1:{grpc}"))
+            .env("ATOM_PUBLIC_BASE_URL", self.address())
+            .env("ADMIN_SECRET", database::PASSWORD)
+            .env("ATOM_RATE_LIMIT_ENABLED", "false")
+            .env("ATOM_STORAGE_BACKEND", "local")
+            .env("ATOM_STORAGE_LOCAL_PATH", local.join("files"))
+            // The development keys of Atom's .env.example.
+            .env(
+                "ATOM_KEY_ENCRYPTION_KEY",
+                "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+            )
+            .env(
+                "ATOM_PKI_CA_KEY_ENCRYPTION_KEY",
+                "YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=",
+            );
+        std::fs::create_dir_all(local.join("files"))?;
+        let mut p = Process::start(c, &self.log())?;
+        p.ready(
+            http,
+            "/health/ready",
+            Duration::from_secs(60),
+            &self.stopping,
+        )?;
+        Ok(p)
+    }
+
+    fn console(&self) -> console::Console {
+        let tell = self.tell.clone();
+        let ready = move |url: Result<String>| {
+            tell(match url {
+                Ok(url) => Event::Console(url),
+                Err(e) => Event::NoConsole(format!("{e:#}")),
+            });
+        };
+        console::Console::start(self.address(), self.log(), self.stopping.clone(), ready)
+    }
+}
