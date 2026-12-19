@@ -56,6 +56,7 @@ pub struct Facts {
     /// Atom can run the project.
     pub runs: bool,
     pub running: Running,
+    pub screens: Screens,
 }
 
 /// Where a step is done.
@@ -147,6 +148,14 @@ impl Facts {
                 Some(("Go to Data", at(Tab::Data))),
             );
         }
+        if let Screens::Broken(n) = self.screens {
+            let n = count(n, "problem", "problems");
+            return step(
+                Tone::Bad,
+                format!("The rules do not allow the screens as planned: {n}."),
+                Some(("Show me", at(Tab::Ui))),
+            );
+        }
         let run = |label| Some((label, at(Tab::Run)));
         if !self.runs {
             return step(
@@ -162,6 +171,11 @@ impl Facts {
                 run("Go to Run"),
             ),
             Running::Starting => step(Tone::Wait, "The app is starting…".into(), None),
+            Running::Yes if self.screens == Screens::None => step(
+                Tone::Good,
+                "The app runs. Try it as someone, then plan its own screens.".into(),
+                Some(("Plan the UI", at(Tab::Ui))),
+            ),
             Running::Yes => step(
                 Tone::Good,
                 "The app runs. Sign in as someone to try it; it follows your changes.".into(),
@@ -185,12 +199,17 @@ impl Facts {
             Tab::Design if self.problems > 0 => Tone::Bad,
             Tab::Design => Tone::Good,
             // The checks are of the last version that compiled.
-            Tab::Data | Tab::Access if self.problems > 0 => Tone::Quiet,
+            Tab::Data | Tab::Access | Tab::Ui if self.problems > 0 => Tone::Quiet,
             Tab::Data if !self.migrations || self.changed || self.to_apply > 0 => Tone::Wait,
             Tab::Data => Tone::Good,
             Tab::Access if self.refuted + self.failing_tests > 0 => Tone::Bad,
             Tab::Access if self.checking || self.undecided > 0 => Tone::Wait,
             Tab::Access => Tone::Good,
+            Tab::Ui => match self.screens {
+                Screens::None => Tone::Quiet,
+                Screens::Good => Tone::Good,
+                Screens::Broken(_) => Tone::Bad,
+            },
             Tab::Run => match self.running {
                 Running::No => Tone::Quiet,
                 Running::Yes => Tone::Good,
@@ -248,5 +267,18 @@ mod tests {
         assert_eq!(f.tone(Tab::Data), Tone::Good);
         f.runs = false;
         assert_eq!(f.next().go, None);
+    }
+
+    #[test]
+    fn the_screens_come_after_the_app_runs() {
+        let mut f = fine();
+        assert_eq!(goes(&f), Some(Tab::Run));
+        f.running = Running::Yes;
+        assert_eq!(goes(&f), Some(Tab::Ui));
+        f.screens = Screens::Good;
+        assert_eq!(goes(&f), Some(Tab::Run));
+        f.screens = Screens::Broken(1);
+        assert_eq!(goes(&f), Some(Tab::Ui));
+        assert_eq!(f.tone(Tab::Ui), Tone::Bad);
     }
 }

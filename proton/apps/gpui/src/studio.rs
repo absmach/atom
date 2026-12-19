@@ -1,5 +1,5 @@
-//! The window: a header with the four tabs (Design, Data, Access, Run), the
-//! views inside Design and Access, and the agent beside them.
+//! The window: a header with the five tabs (Design, Data, Access, Run, UI),
+//! the views inside Design and Access, and the agent beside them.
 
 use crate::agent::{AgentEvent, AgentPane};
 use crate::agent_context;
@@ -11,6 +11,7 @@ use crate::matrix::MatrixView;
 use crate::next::{Facts, Place, Tone};
 use crate::proofs::{ProofsEvent, ProofsView};
 use crate::run::RunView;
+use crate::screens::ScreensView;
 use crate::source::SourceView;
 use crate::split::{HasSplit, PaneId, Split};
 use crate::sql::{SqlEvent, SqlView};
@@ -33,6 +34,7 @@ pub enum Tab {
     Data,
     Access,
     Run,
+    Ui,
 }
 
 /// What Design shows beside the source.
@@ -50,7 +52,7 @@ pub enum AccessView {
     Why,
 }
 
-const TABS: [(Tab, &str, &str); 4] = [
+const TABS: [(Tab, &str, &str); 5] = [
     (
         Tab::Design,
         "Design",
@@ -67,6 +69,7 @@ const TABS: [(Tab, &str, &str); 4] = [
         "Who may do what, and the checks on it",
     ),
     (Tab::Run, "Run", "Start the app and sign in to it"),
+    (Tab::Ui, "UI", "Which screens the app needs, and for whom"),
 ];
 
 const DESIGN_VIEWS: [(DesignView, &str, &str); 2] = [
@@ -111,6 +114,7 @@ pub struct Studio {
     tests: Entity<TestsView>,
     inspect: Entity<InspectView>,
     run: Entity<RunView>,
+    screens: Entity<ScreensView>,
     agent: Entity<AgentPane>,
     database: Entity<DatabaseDialog>,
     split: Split,
@@ -134,6 +138,7 @@ impl Studio {
         let tests = cx.new(|cx| TestsView::new(workspace.clone(), window, cx));
         let inspect = cx.new(|cx| InspectView::new(workspace.clone(), window, cx));
         let run = cx.new(|cx| RunView::new(workspace.clone(), cx));
+        let screens = cx.new(|cx| ScreensView::new(workspace.clone(), matrix.clone(), window, cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
@@ -172,6 +177,7 @@ impl Studio {
             cx.observe(&proofs, |_, _, cx| cx.notify()),
             cx.observe(&tests, |_, _, cx| cx.notify()),
             cx.observe(&run, |_, _, cx| cx.notify()),
+            cx.observe(&screens, |_, _, cx| cx.notify()),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
                 this.remember(cx);
@@ -201,6 +207,7 @@ impl Studio {
             tests,
             inspect,
             run,
+            screens,
             agent,
             split: Split::default(),
             remembered: false,
@@ -265,6 +272,7 @@ impl Studio {
                 .as_ref()
                 .is_some_and(|p| p.runtime == Runtime::Atom),
             running: self.run.read(cx).running(),
+            screens: self.screens.read(cx).state(),
         }
     }
 
@@ -565,6 +573,7 @@ impl Render for Studio {
                 vec![(PaneId::Main, "Access", view)]
             }
             Tab::Run => vec![(PaneId::Main, "Run", self.run.clone().into_any_element())],
+            Tab::Ui => vec![(PaneId::Main, "UI", self.screens.clone().into_any_element())],
         };
         // With no app there is nothing to show but the agent that starts one.
         if self.workspace.read(cx).is_empty() {
