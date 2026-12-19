@@ -8,6 +8,7 @@ pub mod guide;
 pub mod plan;
 pub mod settings;
 mod tab;
+pub mod test;
 
 use anyhow::{bail, Context as _, Result};
 use proton_core::schema::Schema;
