@@ -49,13 +49,13 @@ impl Filled {
 }
 
 /// The SQL that makes the database, read and checked before anything else.
-struct Scripts {
+pub(crate) struct Scripts {
     migrations: Vec<(String, String)>,
     seeds: Vec<(String, String)>,
 }
 
 impl Scripts {
-    fn read(dir: &Path, d: Dialect) -> Result<Self> {
+    pub(crate) fn read(dir: &Path, d: Dialect) -> Result<Self> {
         let of = |kind: &str| db::sql_files(&dir.join(kind).join(db::dialect_dir(d)));
         let (migrations, seeds) = (of("migrations"), of("seeds"));
         let name = db::dialect_dir(d);
@@ -104,7 +104,7 @@ pub fn reset(dir: &Path, target: &Target) -> Result<(Conn, Filled)> {
         Target::Sqlite(file) => {
             let path = project_file(dir, file)?;
             let scripts = Scripts::read(dir, Dialect::Sqlite)?;
-            let filled = replace_sqlite(&path, &scripts)?;
+            let filled = replace_sqlite(&path, &scripts, |_| Ok(()))?;
             (db::open_sqlite(&path)?, filled)
         }
         Target::Docker => {
@@ -121,7 +121,7 @@ pub fn reset(dir: &Path, target: &Target) -> Result<(Conn, Filled)> {
 
 /// The file's full path, if it is one a reset may replace: in the project,
 /// and a SQLite database when it exists.
-fn project_file(dir: &Path, file: &Path) -> Result<PathBuf> {
+pub(crate) fn project_file(dir: &Path, file: &Path) -> Result<PathBuf> {
     let dir = dir
         .canonicalize()
         .with_context(|| format!("reading {}", dir.display()))?;
@@ -168,7 +168,13 @@ fn remove_journals(path: &Path) {
     }
 }
 
-fn replace_sqlite(path: &Path, scripts: &Scripts) -> Result<Filled> {
+/// Fill a new file and put it in the place of `path`; `finish` has the last
+/// word on the new one.
+pub(crate) fn replace_sqlite(
+    path: &Path,
+    scripts: &Scripts,
+    finish: impl FnOnce(&mut Conn) -> Result<()>,
+) -> Result<Filled> {
     let new = beside(path, ".new");
     let clean = || {
         let _ = std::fs::remove_file(&new);
@@ -177,6 +183,7 @@ fn replace_sqlite(path: &Path, scripts: &Scripts) -> Result<Filled> {
     clean();
     let filled = db::open_sqlite(&new).and_then(|mut c| {
         let filled = scripts.fill(&mut c)?;
+        finish(&mut c)?;
         // One file to move: a migration may have turned the WAL on.
         c.query("PRAGMA journal_mode = DELETE")?;
         Ok(filled)
