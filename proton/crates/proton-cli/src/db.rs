@@ -22,6 +22,8 @@ pub fn open_sqlite(path: &Path) -> Result<Conn> {
     let c =
         rusqlite::Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
     c.execute_batch("PRAGMA foreign_keys = ON;")?;
+    // The generated tables check patterns with it.
+    crate::sandbox::add_regexp(&c)?;
     Ok(Conn::Sqlite(c, path.to_path_buf()))
 }
 
@@ -49,6 +51,26 @@ pub fn connect_pg(url: &str) -> Result<Conn> {
     Ok(Conn::Pg(client, name))
 }
 
+/// SQLite's error for a bad statement quotes the whole script: keep what is
+/// wrong and where.
+fn short(e: rusqlite::Error) -> anyhow::Error {
+    match e {
+        rusqlite::Error::SqlInputError {
+            msg, sql, offset, ..
+        } => {
+            let at = usize::try_from(offset).ok().and_then(|o| sql.get(o..));
+            match at.and_then(|s| s.lines().next()).map(str::trim) {
+                Some(near) if !near.is_empty() => {
+                    let near: String = near.chars().take(80).collect();
+                    anyhow::anyhow!("{msg}, near: {near}")
+                }
+                _ => anyhow::anyhow!(msg),
+            }
+        }
+        e => e.into(),
+    }
+}
+
 impl Conn {
     pub fn dialect(&self) -> Dialect {
         match self {
@@ -67,7 +89,7 @@ impl Conn {
     /// Run a script of statements.
     pub fn batch(&mut self, sql: &str) -> Result<()> {
         match self {
-            Conn::Sqlite(c, _) => c.execute_batch(sql)?,
+            Conn::Sqlite(c, _) => c.execute_batch(sql).map_err(short)?,
             Conn::Pg(c, _) => c.batch_execute(sql)?,
         }
         Ok(())
@@ -160,6 +182,7 @@ pub use crate::catalog::{Column, Shape, TableShape};
 /// An empty SQLite database in memory, to replay migrations into.
 pub fn memory() -> Result<Conn> {
     let c = rusqlite::Connection::open_in_memory()?;
+    crate::sandbox::add_regexp(&c)?;
     Ok(Conn::Sqlite(c, PathBuf::from(":memory:")))
 }
 
@@ -256,6 +279,22 @@ mod tests {
         assert_eq!(rows, [["1", "hi"], ["2", "there"]]);
         drop(c);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sqlite_checks_patterns_and_names_the_mistake() {
+        let mut c = memory().unwrap();
+        c.batch("CREATE TABLE shop (slug TEXT CHECK (slug REGEXP '^[a-z-]+$'));")
+            .unwrap();
+        c.batch("INSERT INTO shop VALUES ('my-shop');").unwrap();
+        assert!(c.batch("INSERT INTO shop VALUES ('My shop');").is_err());
+        let e = c
+            .batch("CREATE TABLE a (id INTEGER);\nSELECT missing FROM shop;\nSELECT 1;")
+            .unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "no such column: missing, near: missing FROM shop;"
+        );
     }
 
     #[test]
