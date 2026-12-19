@@ -8,7 +8,7 @@ use crate::db_dialog::DatabaseDialog;
 use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
-use crate::next::{Facts, Tone};
+use crate::next::{Facts, Place, Tone};
 use crate::proofs::{ProofsEvent, ProofsView};
 use crate::run::RunView;
 use crate::source::SourceView;
@@ -24,6 +24,7 @@ use gpui_kit::component::{
     Icon, Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use proton_core::schema::Runtime;
 use proton_core::verify::Status;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,8 +42,8 @@ enum DesignView {
     Cedar,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AccessView {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AccessView {
     Who,
     Proofs,
     Tests,
@@ -228,15 +229,75 @@ impl Studio {
         let (migrations, changed) = sql.migrated();
         Facts {
             problems: problems.len() + usize::from(ws.error.is_some()),
+            problem: ws.error.clone().unwrap_or_else(|| {
+                problems
+                    .first()
+                    .map(|d| d.message.clone())
+                    .unwrap_or_default()
+            }),
             checking,
             refuted: of(Status::Refuted).count(),
+            refuted_title: of(Status::Refuted)
+                .next()
+                .map(|f| f.title.clone())
+                .unwrap_or_default(),
             undecided: of(Status::Unknown).count(),
             failing_tests: self.tests.read(cx).failing(),
             migrations,
             changed,
             to_apply: sql.database.read(cx).pending().map_or(0, <[_]>::len),
+            runs: ws
+                .project
+                .as_ref()
+                .is_some_and(|p| p.runtime == Runtime::Atom),
             running: self.run.read(cx).running(),
         }
+    }
+
+    fn go(&mut self, to: Place) {
+        self.tab = to.tab;
+        if let Some(view) = to.access {
+            self.access = view;
+        }
+    }
+
+    /// The line under the header: what to do next, and a button to get there.
+    fn next_line(&self, facts: &Facts, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let step = facts.next();
+        // No button to where we are.
+        let go = step
+            .go
+            .filter(|(_, p)| self.tab != p.tab || p.access.is_some_and(|a| a != self.access));
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .min_h(px(40.))
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.secondary.opacity(0.5))
+            .text_sm()
+            .child(
+                div()
+                    .text_color(tone(step.tone, &theme))
+                    .font_weight(FontWeight::BOLD)
+                    .child("Next"),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(step.text))
+            .when_some(go, |d, (label, place)| {
+                d.child(
+                    Button::new("next")
+                        .primary()
+                        .small()
+                        .label(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.go(place);
+                            cx.notify();
+                        })),
+                )
+            })
     }
 
     /// The effective Cedar: the generated schema and the policy set.
@@ -532,6 +593,7 @@ impl Render for Studio {
             .bg(theme.background)
             .text_color(theme.foreground)
             .child(self.header(edges, facts.as_ref(), cx))
+            .when_some(facts.as_ref(), |d, f| d.child(self.next_line(f, cx)))
             .child(div().flex_1().min_h_0().child(self.split.render(panes, cx)))
     }
 }

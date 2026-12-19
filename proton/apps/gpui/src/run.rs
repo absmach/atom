@@ -64,7 +64,7 @@ impl RunView {
             Some(Event::Starting) => Running::Starting,
             Some(Event::Running(_)) => Running::Yes,
             Some(Event::Kept(_)) => Running::Behind,
-            Some(Event::Failed(_)) => Running::Failed,
+            Some(Event::Failed(why)) => Running::Failed(why.clone()),
             _ => Running::No,
         }
     }

@@ -1,6 +1,7 @@
-//! How the project stands: the dot on each tab.
+//! What to do next on the project as it stands: the one line under the
+//! header, and the dot on each tab.
 
-use crate::studio::Tab;
+use crate::studio::{AccessView, Tab};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
@@ -19,18 +20,20 @@ pub enum Running {
     Yes,
     /// The last version that works runs, not the project as it is.
     Behind,
-    Failed,
+    Failed(String),
 }
 
 /// What the views know, gathered for one decision.
 #[derive(Clone, Default)]
 pub struct Facts {
-    /// Problems in the sources.
+    /// Problems in the sources, and the first one's message.
     pub problems: usize,
+    pub problem: String,
     /// The proofs or tests still run on the latest change.
     pub checking: bool,
-    /// Checks with a counterexample.
+    /// Checks with a counterexample, and the first one's title.
     pub refuted: usize,
+    pub refuted_title: String,
     /// Checks the solver could not decide.
     pub undecided: usize,
     pub failing_tests: usize,
@@ -40,10 +43,133 @@ pub struct Facts {
     pub changed: bool,
     /// Migrations the open database has not applied.
     pub to_apply: usize,
+    /// Atom can run the project.
+    pub runs: bool,
     pub running: Running,
 }
 
+/// Where a step is done.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Place {
+    pub tab: Tab,
+    pub access: Option<AccessView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Step {
+    pub text: String,
+    pub tone: Tone,
+    /// Where to go, and what the button says.
+    pub go: Option<(&'static str, Place)>,
+}
+
+fn count(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
 impl Facts {
+    /// The first thing that stands in the way, from the sources to the run.
+    pub fn next(&self) -> Step {
+        let at = |tab| Place { tab, access: None };
+        let access = |view| Place {
+            tab: Tab::Access,
+            access: Some(view),
+        };
+        let step = |tone, text: String, go| Step { text, tone, go };
+        if self.problems > 0 {
+            let n = count(self.problems, "problem", "problems");
+            return step(
+                Tone::Bad,
+                format!("Fix {n} in the source: {}", self.problem),
+                Some(("Show me", at(Tab::Design))),
+            );
+        }
+        if self.refuted > 0 {
+            let n = count(self.refuted, "access check fails", "access checks fail");
+            return step(
+                Tone::Bad,
+                format!("{n}: “{}”", self.refuted_title),
+                Some(("Show me", access(AccessView::Proofs))),
+            );
+        }
+        if self.failing_tests > 0 {
+            let n = count(self.failing_tests, "access test fails", "access tests fail");
+            return step(
+                Tone::Bad,
+                format!("{n}."),
+                Some(("Show me", access(AccessView::Tests))),
+            );
+        }
+        if self.checking {
+            return step(Tone::Wait, "Checking the access rules…".into(), None);
+        }
+        if self.undecided > 0 {
+            let n = count(self.undecided, "access check", "access checks");
+            return step(
+                Tone::Wait,
+                format!("{n} could not be decided."),
+                Some(("Show me", access(AccessView::Proofs))),
+            );
+        }
+        if !self.migrations {
+            return step(
+                Tone::Wait,
+                "The rules hold. Write the first migration, to make the tables.".into(),
+                Some(("Go to Data", at(Tab::Data))),
+            );
+        }
+        if self.changed {
+            return step(
+                Tone::Wait,
+                "The model changed. Write a migration, to change the tables too.".into(),
+                Some(("Go to Data", at(Tab::Data))),
+            );
+        }
+        if self.to_apply > 0 {
+            let n = count(self.to_apply, "migration", "migrations");
+            return step(
+                Tone::Wait,
+                format!("Apply {n} to the open database."),
+                Some(("Go to Data", at(Tab::Data))),
+            );
+        }
+        let run = |label| Some((label, at(Tab::Run)));
+        if !self.runs {
+            return step(
+                Tone::Good,
+                "The rules hold and the tables match.".into(),
+                None,
+            );
+        }
+        match &self.running {
+            Running::No => step(
+                Tone::Good,
+                "The rules hold and the tables match. Run the app and sign in to try it.".into(),
+                run("Go to Run"),
+            ),
+            Running::Starting => step(Tone::Wait, "The app is starting…".into(), None),
+            Running::Yes => step(
+                Tone::Good,
+                "The app runs. Sign in as someone to try it; it follows your changes.".into(),
+                run("Go to Run"),
+            ),
+            Running::Behind => step(
+                Tone::Wait,
+                "The app runs an earlier version: the last change would not work.".into(),
+                run("Show me"),
+            ),
+            Running::Failed(why) => step(
+                Tone::Bad,
+                format!("The app does not run: {}", why.lines().next().unwrap_or("")),
+                run("Show me"),
+            ),
+        }
+    }
+
     pub fn tone(&self, tab: Tab) -> Tone {
         match tab {
             Tab::Design if self.problems > 0 => Tone::Bad,
@@ -59,8 +185,58 @@ impl Facts {
                 Running::No => Tone::Quiet,
                 Running::Yes => Tone::Good,
                 Running::Starting | Running::Behind => Tone::Wait,
-                Running::Failed => Tone::Bad,
+                Running::Failed(_) => Tone::Bad,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fine() -> Facts {
+        Facts {
+            migrations: true,
+            runs: true,
+            ..Facts::default()
+        }
+    }
+
+    fn goes(f: &Facts) -> Option<Tab> {
+        f.next().go.map(|g| g.1.tab)
+    }
+
+    #[test]
+    fn the_source_comes_before_the_checks_and_the_run() {
+        let mut f = Facts {
+            problems: 2,
+            problem: "no such type".into(),
+            refuted: 1,
+            running: Running::Behind,
+            ..fine()
+        };
+        assert_eq!(f.next().text, "Fix 2 problems in the source: no such type");
+        assert_eq!(f.tone(Tab::Access), Tone::Quiet);
+        f.problems = 0;
+        let place = f.next().go.map(|g| g.1);
+        assert_eq!(place.and_then(|p| p.access), Some(AccessView::Proofs));
+        f.refuted = 0;
+        assert_eq!(goes(&f), Some(Tab::Run));
+    }
+
+    #[test]
+    fn tables_come_before_the_run() {
+        let mut f = fine();
+        f.migrations = false;
+        assert_eq!(goes(&f), Some(Tab::Data));
+        f.migrations = true;
+        f.changed = true;
+        assert_eq!(goes(&f), Some(Tab::Data));
+        f.changed = false;
+        assert_eq!(goes(&f), Some(Tab::Run));
+        assert_eq!(f.tone(Tab::Data), Tone::Good);
+        f.runs = false;
+        assert_eq!(f.next().go, None);
     }
 }

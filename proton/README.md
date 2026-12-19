@@ -277,6 +277,10 @@ Proton Studio is a native desktop app built with
 project with Proton's own crates, in process, and reloads whenever a file in
 the folder changes, whoever changed it.
 
+The line under the header says what to do next, and takes you there: fix the
+source, then the access rules, then write or apply a migration, then run the
+app. The dots on the tabs show where something is wrong or waits.
+
 It has four tabs, and the agent beside them:
 
 - **Design** shows the Cedar sources beside the model graph. The editor
