@@ -14,11 +14,20 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::run::database::{Person, FILE, PASSWORD};
 use proton_cli::run::gateway;
 use proton_cli::run::{sign_in_url, Event, Options, Runner};
+use proton_cli::ui::{settings::Settings, GUIDE};
 use std::collections::VecDeque;
 
 const LOG_LINES: usize = 200;
 
 enum Console {
+    Starting,
+    Ready(String),
+    Missing(String),
+}
+
+/// The app's own UI.
+enum Web {
+    None,
     Starting,
     Ready(String),
     Missing(String),
@@ -30,8 +39,7 @@ pub struct RunView {
     /// What Atom does: starting, running at an address, or why not.
     state: Option<Event>,
     console: Console,
-    /// The app's own UI: its address, or why there is none.
-    web: Result<String, String>,
+    web: Web,
     people: Vec<Person>,
     log: VecDeque<String>,
     show_log: bool,
@@ -58,7 +66,7 @@ impl RunView {
             runner: None,
             state: None,
             console: Console::Starting,
-            web: Err(String::new()),
+            web: Web::None,
             people: Vec::new(),
             log: VecDeque::new(),
             show_log: false,
@@ -83,7 +91,7 @@ impl RunView {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         self.state = Some(Event::Starting);
         self.console = Console::Starting;
-        self.web = Err(String::new());
+        self.web = Web::None;
         self.people.clear();
         self.log.clear();
         match Runner::start(&dir, Options::default(), move |e| {
@@ -107,8 +115,9 @@ impl RunView {
             Event::People(p) => self.people = p,
             Event::Console(url) => self.console = Console::Ready(url),
             Event::NoConsole(why) => self.console = Console::Missing(why),
-            Event::Ui(url) => self.web = Ok(url),
-            Event::NoUi(why) => self.web = Err(why),
+            Event::UiStarting => self.web = Web::Starting,
+            Event::Ui(url) => self.web = Web::Ready(url),
+            Event::NoUi(why) => self.web = Web::Missing(why),
             Event::Log(line) => {
                 self.log.push_back(line);
                 if self.log.len() > LOG_LINES {
@@ -189,8 +198,13 @@ impl RunView {
                 theme.muted_foreground,
                 "Not running",
                 format!(
-                    "Run Atom on this project, with the rows of seeds/sqlite in a database of \
-                     its own ({FILE}), and sign in to its console as anyone there."
+                    "Run {} on this project, with the rows of seeds/sqlite in a database of \
+                     its own ({FILE}), and sign in as anyone there.",
+                    if self.has_ui(cx) {
+                        "the app's UI and Atom"
+                    } else {
+                        "Atom"
+                    }
                 ),
             ),
         };
@@ -216,10 +230,71 @@ impl RunView {
             })
     }
 
+    /// Whether `ui/ui.toml` says how to start a UI of the app's own.
+    fn has_ui(&self, cx: &App) -> bool {
+        Settings::load(&self.workspace.read(cx).dir).is_ok_and(|s| !s.dev.trim().is_empty())
+    }
+
+    fn up(&self) -> bool {
+        matches!(self.state, Some(Event::Running(_) | Event::Kept(_)))
+    }
+
+    /// The app's own UI: that it starts, where it is, or why it does not run.
+    fn app(&self, cx: &App) -> Option<Div> {
+        let theme = cx.theme();
+        let muted = |text: String| {
+            div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(text)
+        };
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().font_weight(FontWeight::BOLD).child("The app's UI"));
+        Some(match &self.web {
+            Web::Starting => card.child(muted(
+                "Starting… The first time, its packages are installed too.".into(),
+            )),
+            Web::Ready(url) => {
+                // The administrator runs the platform, and is no user of the app.
+                let user = self.people.iter().find(|p| !p.tenants.is_empty());
+                let (link, says) = match user {
+                    Some(p) => (
+                        gateway::sign_in_url(url, &p.identifier, "/"),
+                        format!("{url}, signed in as {} ({})", p.name, p.summary(" · ")),
+                    ),
+                    None => (url.clone(), format!("{url}, at its sign-in page")),
+                };
+                card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            Button::new("open-ui")
+                                .primary()
+                                .label("Open the app")
+                                .tooltip("The app's own UI, in your browser")
+                                .disabled(!self.up())
+                                .on_click(move |_, _, cx| cx.open_url(&link)),
+                        )
+                        .child(muted(says).flex_1().min_w_0()),
+                )
+            }
+            // An app without a UI of its own needs no word about it.
+            Web::Missing(why) if self.workspace.read(cx).dir.join(GUIDE).exists() => {
+                card.child(muted(format!("Not running: {why}")))
+            }
+            _ => return None,
+        })
+    }
+
     fn sign_in(&self, cx: &App) -> Div {
         let theme = cx.theme();
         let muted = || div().text_sm().text_color(theme.muted_foreground);
-        let up = matches!(self.state, Some(Event::Running(_) | Event::Kept(_)));
+        let up = self.up();
         let (url, note) = match &self.console {
             Console::Ready(url) => (
                 up.then_some(url),
@@ -231,23 +306,14 @@ impl RunView {
             ),
             Console::Missing(why) => (None, format!("The console is not running: {why}")),
         };
-        // An app without a UI of its own needs no word about it.
-        let planned = self
-            .workspace
-            .read(cx)
-            .dir
-            .join(proton_cli::ui::GUIDE)
-            .exists();
-        let no_ui = self.web.as_ref().err().filter(|w| planned && !w.is_empty());
         let rows = self.people.iter().enumerate().map(|(i, p)| {
             let link = url.map(|u| sign_in_url(u, &p.identifier));
-            // The administrator runs the platform, and is no user of the app.
-            let app = self
-                .web
-                .as_ref()
-                .ok()
-                .filter(|_| up && !p.tenants.is_empty());
-            let app = app.map(|u| gateway::sign_in_url(u, &p.identifier, "/"));
+            let app = match &self.web {
+                Web::Ready(u) if up && !p.tenants.is_empty() => {
+                    Some(gateway::sign_in_url(u, &p.identifier, "/"))
+                }
+                _ => None,
+            };
             let what = match (i, p.tenants.is_empty()) {
                 (0, true) => "runs the platform".to_string(),
                 (_, true) => "in no tenant".to_string(),
@@ -272,8 +338,8 @@ impl RunView {
                     d.child(
                         Button::new(("open-app", i))
                             .small()
-                            .primary()
-                            .label("Open the app")
+                            .outline()
+                            .label("App")
                             .tooltip("The app's own UI, signed in")
                             .on_click(move |_, _, cx| cx.open_url(&app)),
                     )
@@ -298,9 +364,6 @@ impl RunView {
             .gap_2()
             .child(div().font_weight(FontWeight::BOLD).child("Sign in as"))
             .child(muted().child(note))
-            .children(
-                no_ui.map(|why| muted().child(format!("The app's own UI is not running: {why}"))),
-            )
             .children(rows)
             .when(self.people.len() == 1, |d| {
                 d.child(muted().child(
@@ -359,6 +422,7 @@ impl Render for RunView {
                 .gap_5()
                 .child(self.status(cx))
                 .child(self.controls(cx))
+                .children(self.runner.as_ref().and_then(|_| self.app(cx)))
                 .when(people, |d| d.child(self.sign_in(cx)))
                 .when(!self.log.is_empty(), |d| d.child(self.log(cx))),
         )

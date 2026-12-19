@@ -360,6 +360,7 @@ fn print_run(e: app::Event, verbose: bool) {
         Event::Failed(why) => println!("\x1b[31mnot running\x1b[0m: {why}"),
         Event::Console(url) => println!("console at {url}"),
         Event::NoConsole(why) => println!("no console: {why}"),
+        Event::UiStarting => println!("starting the app's UI…"),
         Event::Ui(url) => println!("\x1b[32mthe app's UI\x1b[0m at {url}"),
         Event::NoUi(why) => println!("no UI of the app's own: {why}"),
         Event::People(people) => {

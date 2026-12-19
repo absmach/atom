@@ -40,6 +40,8 @@ pub enum Event {
     Console(String),
     /// There is no console, why.
     NoConsole(String),
+    /// The app's own UI is being installed or started.
+    UiStarting,
     /// The app's own UI is ready at this address, with Atom under `/atom`.
     Ui(String),
     /// The app's UI does not run, why.

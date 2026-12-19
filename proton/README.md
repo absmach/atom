@@ -539,11 +539,12 @@ version running and says why. A changed seed file, or an edited migration that
 was already applied, needs **Reset and reseed** (`--fresh`).
 
 When `ui/ui.toml` says how to start [the app's own UI](#build-the-ui), the run
-serves it too, with Atom under `/atom/`, and follows its changes.
+installs and serves it too, with Atom under `/atom/`, and follows its changes.
+The agent that builds the UI fills that in. **Open the app** then opens it in
+your browser, signed in as the first of the app's users.
 
-Studio lists the people in the database. **Open the app** opens the app's own
-UI signed in as one of them, **Console** Atom's console in your browser with
-the form filled in. Everyone has the same
+Studio lists the people in the database. **App** opens the app's own UI signed
+in as one of them, **Console** Atom's console with the form filled in. Everyone has the same
 password, `atom-development`, which is written to the run's database only. The
 console fills the form in only on a development server, never in a production
 build.

@@ -60,6 +60,7 @@ impl Web {
         if commands[1].is_empty() {
             return tell(Event::NoUi("ui/ui.toml has no `dev` command yet".into()));
         }
+        tell(Event::UiStarting);
         let (dir, tell, url) = (dir.to_path_buf(), tell.clone(), self.address());
         let (atom, port, address) = (self.atom, self.port, self.address.clone());
         self.server = Some(Beside::start(move |stopping| {
