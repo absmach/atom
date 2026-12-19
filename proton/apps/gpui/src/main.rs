@@ -21,6 +21,7 @@ mod run;
 mod sandbox;
 mod schema_edit;
 mod schema_view;
+mod screens;
 mod source;
 mod split;
 mod sql;

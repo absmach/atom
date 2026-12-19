@@ -73,6 +73,13 @@ impl MatrixView {
         cx.notify();
     }
 
+    /// The matrix of the sources as they are, once computed.
+    pub fn current(&self) -> Option<&Matrix> {
+        self.matrix
+            .as_ref()
+            .filter(|_| !self.running && self.error.is_none())
+    }
+
     fn cell(&self, model: &str, target: &str, role: &str) -> Option<&Cell> {
         self.matrix
             .as_ref()?

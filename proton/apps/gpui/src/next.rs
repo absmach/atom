@@ -23,6 +23,16 @@ pub enum Running {
     Failed(String),
 }
 
+/// The plan of the app's screens.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub enum Screens {
+    #[default]
+    None,
+    Good,
+    /// This many problems under the rules.
+    Broken(usize),
+}
+
 /// What the views know, gathered for one decision.
 #[derive(Clone, Default)]
 pub struct Facts {
