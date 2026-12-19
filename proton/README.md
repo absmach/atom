@@ -225,6 +225,8 @@ caller's role (`"member"` for a member with none).
 | `proton run [dir]` | run the app: Atom on a database of its own, and Atom's console; starts again when the project changes |
 | `proton ui plan [dir]` | suggest the screens of the app's UI from the models and the access rules, and write them to `ui/screens.toml` for you to change |
 | `proton ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
+| `proton ui prepare [dir]` | write what an agent needs to build the UI: `ui/AGENTS.md` and `ui/app.openapi.json` ([Build the UI](#build-the-ui)) |
+| `proton ui test [dir]` | open each screen in a browser as a seeded person of each role and compare it with the plan and the rules; `--screen <id>` for one |
 | `proton db reset [dir] --dialect postgres` | wipe the project's development database, apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
@@ -269,11 +271,66 @@ record's page. Change the file as you like and run `proton ui check`: it fails
 when a screen cannot work under the rules. Who may do an app's own actions
 (`publish`) is not checked yet.
 
+## Build the UI
+
+Proton does not write the UI and does not mind what it is built with. It
+gives whoever writes it, a person or any coding agent, a fixed frame, and
+checks the result in a browser:
+
+1. `proton ui plan`, then change `ui/screens.toml`.
+2. Say how it should look and what it is built with in `ui/ui.toml`, or in
+   Studio's UI tab:
+
+   ```toml
+   technology = "React, Vite and TypeScript"  # or anything else
+   style = "Calm"
+   color = "#0f766e"
+   device = "desktop"                         # or phone: designed for first
+   notes = ""
+   # Filled in by whoever builds it, run in ui/:
+   install = "npm install"
+   dev = "npm run dev"                        # serves on $PORT
+   check = "npm run check"
+   build = "npm run build"
+   ```
+3. `proton ui prepare` writes `ui/app.openapi.json`, the app's API with its
+   own models, for a typed client in any language, and `ui/AGENTS.md`: the
+   screens and their addresses, how to sign in, what each role reaches, and
+   how the work is checked. Only the part between its markers is rewritten.
+   Run it again when the models or the screens change.
+4. Have the agent build it.
+5. `proton ui test` opens every screen, without a window, as a seeded person
+   of each role, and as one it is not for. It finds missing and surplus fields
+   and actions, buttons Atom would refuse, errors on the page, inputs without
+   a label, pages too wide for a phone, and a sign-in token kept where scripts
+   read it. It also signs in through the form. The pictures are in
+   `.proton/ui/`. It needs Chrome, Chromium or Edge (`PROTON_BROWSER` names
+   another program), and seeds with someone in each role. It does not send
+   the app's forms: that is for the UI's own tests.
+
+The check knows a page by marks on its elements, the same in any technology:
+`data-screen`, `data-field`, `data-action` and `data-part`. A UI needs a rule
+that lets people read their tenant, to learn where they are and their roles.
+
+`proton run` serves the UI and Atom at one address, with Atom under `/atom/`,
+so signing in is Atom's own HttpOnly cookie. In production any web server does
+the same, and `ATOM_PUBLIC_BASE_URL` (or `ATOM_CORS_ALLOWED_ORIGINS`) is that
+address:
+
+```nginx
+location /atom/ { proxy_pass http://atom:8080/; proxy_set_header Host $host; }
+location /      { root /srv/ui; try_files $uri /index.html; }
+```
+
+The UI only hides what Atom would refuse anyway: Atom checks every request.
+
 ## Agents (MCP)
 
 `proton mcp [dir]` serves the project to a coding agent over the Model
 Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test`,
-`list`, `advise`, `migrate`, `rls`, `materialize` and `cedar`. Each call reads the files again, so the agent sees its own edits.
+`list`, `advise`, `migrate`, `rls`, `materialize` and `cedar`, and `ui_check`,
+`ui_prepare` and `ui_test` for the app's UI. Each call reads the files again,
+so the agent sees its own edits.
 `prove` returns only what did not prove, each with its counterexample.
 
 ```sh
@@ -315,7 +372,7 @@ the folder changes, whoever changed it.
 
 The line under the header says what to do next, and takes you there: fix the
 source, then the access rules, then write or apply a migration, then run the
-app and plan its screens. The dots on the tabs show where something is wrong
+app, plan its screens and have its UI built. The dots on the tabs show where something is wrong
 or waits.
 
 It has five tabs, and the agent beside them:
@@ -349,11 +406,15 @@ It has five tabs, and the agent beside them:
   as a test case if you like.
 - **Run** starts the app and lets you sign in to it as anyone in its database
   ([Run the app](#run-the-app)).
-- **UI** plans the app's [screens](#screens). It starts from what the rules
+- **UI** takes the app to [a UI of its own](#build-the-ui) in three steps.
+  **Screens** plans the [screens](#screens). It starts from what the rules
   call for; choose who uses the app, which screens to keep, and what each
   shows and offers. Only what a role may do can be turned on, and a later
   change of the rules marks the screens it breaks. Each change is written to
-  `ui/screens.toml`, without any comments you added there.
+  `ui/screens.toml`, without any comments you added there. **Look** has the
+  style, the accent colour, the device it is designed for and the technology.
+  **Build** hands all of it to the agent, opens the result in a browser as
+  each role, shows what is wrong and the pictures, and has the agent fix it.
 
 The **Database** dialog, from the Data tab, gets a database: pick Postgres or
 SQLite. Postgres is a server Studio runs in Docker for you (one
@@ -477,8 +538,12 @@ does not compile or a model change with no migration yet, leaves the last
 version running and says why. A changed seed file, or an edited migration that
 was already applied, needs **Reset and reseed** (`--fresh`).
 
-Studio lists the people in the database. **Sign in** opens the console in your
-browser with the form filled in for one of them. Everyone has the same
+When `ui/ui.toml` says how to start [the app's own UI](#build-the-ui), the run
+serves it too, with Atom under `/atom/`, and follows its changes.
+
+Studio lists the people in the database. **Open the app** opens the app's own
+UI signed in as one of them, **Console** Atom's console in your browser with
+the form filled in. Everyone has the same
 password, `atom-development`, which is written to the run's database only. The
 console fills the form in only on a development server, never in a production
 build.
