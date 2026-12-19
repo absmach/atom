@@ -16,6 +16,7 @@ pub mod policy;
 pub mod project;
 pub mod rls;
 pub mod schema;
+pub mod screens;
 pub mod smt;
 pub mod sql;
 pub mod verify;
