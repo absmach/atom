@@ -2,50 +2,23 @@
 //! ready to be filled in.
 
 use super::database::PASSWORD;
-use super::process::{self, Log, Process};
-use anyhow::Result;
+use super::process::{self, Beside, Log, Process};
+use anyhow::{anyhow, Result};
 use std::sync::atomic::AtomicBool;
-use std::sync::{mpsc, Arc};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// The console's thread. Dropping it stops the console.
-pub struct Console {
-    stop: Option<mpsc::Sender<()>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Console {
-    /// Start the console for Atom at `atom` on its own thread, since its first
-    /// page takes a while; `ready` hears its address, or why there is none.
-    pub fn start(
-        atom: String,
-        log: Log,
-        stopping: Arc<AtomicBool>,
-        ready: impl FnOnce(Result<String>) + Send + 'static,
-    ) -> Self {
-        let (stop, stopped) = mpsc::channel::<()>();
-        let thread = std::thread::spawn(move || match serve(&atom, &log, &stopping) {
-            Ok((_process, url)) => {
-                ready(Ok(url));
-                let _ = stopped.recv();
+/// Start the console for Atom at `atom` beside the run, since its first page
+/// takes a while; `ready` hears its address, or why there is none.
+pub fn start(atom: String, log: Log, ready: impl Fn(Result<String>) + Send + 'static) -> Beside {
+    Beside::start(move |stopping| match serve(&atom, &log, stopping) {
+        Ok((mut process, url)) => {
+            ready(Ok(url));
+            if let Some(why) = process.stay(stopping) {
+                ready(Err(anyhow!("{why}")));
             }
-            Err(e) => ready(Err(e)),
-        });
-        Self {
-            stop: Some(stop),
-            thread: Some(thread),
         }
-    }
-}
-
-impl Drop for Console {
-    fn drop(&mut self) {
-        self.stop = None;
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
+        Err(e) => ready(Err(e)),
+    })
 }
 
 fn serve(atom: &str, log: &Log, stopping: &AtomicBool) -> Result<(Process, String)> {
@@ -64,8 +37,13 @@ fn serve(atom: &str, log: &Log, stopping: &AtomicBool) -> Result<(Process, Strin
 
 /// The console's sign-in page, filled in for `who`, whoever is signed in now.
 pub fn sign_in_url(console: &str, who: &str) -> String {
-    let mut out = format!("{console}/login?reauth=1&as=");
-    for b in who.bytes() {
+    format!("{console}/login?reauth=1&as={}", escape(who))
+}
+
+/// `text` as part of an address.
+pub fn escape(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
             out.push(b as char);
         } else {

@@ -5,6 +5,7 @@
 
 pub mod console;
 pub mod database;
+pub mod http;
 pub mod process;
 
 use crate::migrations;
@@ -289,7 +290,7 @@ impl Run {
         Ok(p)
     }
 
-    fn console(&self) -> console::Console {
+    fn console(&self) -> process::Beside {
         let tell = self.tell.clone();
         let ready = move |url: Result<String>| {
             tell(match url {
@@ -297,6 +298,6 @@ impl Run {
                 Err(e) => Event::NoConsole(format!("{e:#}")),
             });
         };
-        console::Console::start(self.address(), self.log(), self.stopping.clone(), ready)
+        console::start(self.address(), self.log(), ready)
     }
 }

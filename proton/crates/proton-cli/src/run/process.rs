@@ -3,12 +3,13 @@
 
 use anyhow::{bail, Context as _, Result};
 use std::collections::VecDeque;
-use std::io::{BufRead as _, BufReader, Read, Write as _};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::io::{BufRead as _, BufReader, Read};
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Told each line a program prints.
@@ -70,6 +71,33 @@ pub fn command(program: &Path) -> Command {
     }
     #[cfg(not(unix))]
     Command::new(program)
+}
+
+/// Work on a thread of its own beside the run, which ends when this is
+/// dropped: it watches the flag it gets.
+pub struct Beside {
+    stopping: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Beside {
+    pub fn start(work: impl FnOnce(&AtomicBool) + Send + 'static) -> Self {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let flag = stopping.clone();
+        Self {
+            stopping,
+            thread: Some(std::thread::spawn(move || work(&flag))),
+        }
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 pub struct Process {
@@ -159,6 +187,31 @@ impl Process {
         bail!("not ready after {} seconds", within.as_secs())
     }
 
+    /// Wait until it ends by itself, and well.
+    pub fn finish(&mut self, stopping: &AtomicBool) -> Result<()> {
+        loop {
+            if stopping.load(Ordering::Relaxed) {
+                bail!("stopped");
+            }
+            match self.child.try_wait()? {
+                Some(s) if s.success() => return Ok(()),
+                Some(_) => bail!("{}", self.why()),
+                None => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    /// Stay with it until `stopping` is set; why, when it ends before.
+    pub fn stay(&mut self, stopping: &AtomicBool) -> Option<String> {
+        while !stopping.load(Ordering::Relaxed) {
+            if self.ended() {
+                return Some(self.why());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        None
+    }
+
     #[cfg(unix)]
     fn signal(&self, signal: &str) {
         let _ = Command::new("kill")
@@ -169,15 +222,7 @@ impl Process {
 }
 
 fn answers(port: u16, path: &str) -> bool {
-    let ask = || -> std::io::Result<bool> {
-        let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
-        s.set_read_timeout(Some(Duration::from_secs(2)))?;
-        write!(s, "GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n")?;
-        let mut head = [0; 12];
-        s.read_exact(&mut head)?;
-        Ok(head.ends_with(b" 200"))
-    };
-    ask().unwrap_or(false)
+    super::http::ask(port, "GET", path, &[], "").is_ok_and(|a| a.status == 200)
 }
 
 impl Drop for Process {
