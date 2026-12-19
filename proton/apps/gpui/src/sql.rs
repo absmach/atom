@@ -217,9 +217,20 @@ impl SqlView {
                 this.query.update(cx, |q, _| q.set_names(names));
             }),
         ];
+        // The dialect the project has migrations for; Postgres when both or none.
+        let has = |d| {
+            let dir = workspace.read(cx).dir.join("migrations");
+            dir.join(db::dialect_dir(d)).is_dir()
+        };
+        let dialect = if has(Dialect::Sqlite) && !has(Dialect::Postgres) {
+            Dialect::Sqlite
+        } else {
+            Dialect::Postgres
+        };
+        schema.update(cx, |s, cx| s.set_dialect(dialect, cx));
         let mut v = Self {
             workspace,
-            dialect: Dialect::Postgres,
+            dialect,
             role: None,
             roles,
             data: Err(String::new()),
@@ -235,6 +246,13 @@ impl SqlView {
         };
         v.refresh(window, cx);
         v
+    }
+
+    /// Whether there are migrations, and whether the model is ahead of them.
+    pub fn migrated(&self) -> (bool, bool) {
+        self.data.as_ref().map_or((true, false), |d| {
+            (!d.migrations.files.is_empty(), !d.migrations.up_to_date())
+        })
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {

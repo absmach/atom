@@ -2,6 +2,7 @@
 //! whenever the project changes and would work; and the people to sign in to
 //! Atom's console as.
 
+use crate::next::Running;
 use crate::workspace::Workspace;
 use futures::StreamExt as _;
 use gpui_kit::component::{
@@ -55,6 +56,16 @@ impl RunView {
             confirm_reset: false,
             _events: None,
             _quit: quit,
+        }
+    }
+
+    pub fn running(&self) -> Running {
+        match &self.state {
+            Some(Event::Starting) => Running::Starting,
+            Some(Event::Running(_)) => Running::Yes,
+            Some(Event::Kept(_)) => Running::Behind,
+            Some(Event::Failed(_)) => Running::Failed,
+            _ => Running::No,
         }
     }
 

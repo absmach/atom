@@ -14,6 +14,7 @@ mod layout;
 mod matrix;
 mod model_edit;
 mod new_app;
+mod next;
 mod proofs;
 mod query;
 mod run;

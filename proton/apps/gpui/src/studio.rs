@@ -8,6 +8,7 @@ use crate::db_dialog::DatabaseDialog;
 use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
+use crate::next::{Facts, Tone};
 use crate::proofs::{ProofsEvent, ProofsView};
 use crate::run::RunView;
 use crate::source::SourceView;
@@ -19,12 +20,13 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState},
-    theme::ActiveTheme as _,
+    theme::{ActiveTheme as _, Theme},
     Icon, Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use proton_core::verify::Status;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
     Design,
     Data,
@@ -163,7 +165,10 @@ impl Studio {
                     DatabaseEvent::Setup => DatabaseDialog::open(this.database.clone(), window, cx),
                 },
             ),
-            cx.observe(&sql.read(cx).database.clone(), |_, _, cx| cx.notify()),
+            cx.observe(&sql, |_, _, cx| cx.notify()),
+            cx.observe(&proofs, |_, _, cx| cx.notify()),
+            cx.observe(&tests, |_, _, cx| cx.notify()),
+            cx.observe(&run, |_, _, cx| cx.notify()),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.update_cedar(window, cx);
                 cx.notify();
@@ -212,6 +217,26 @@ impl Studio {
         self.split.set_collapsed(PaneId::Agent, false);
         self.agent.update(cx, |a, cx| a.ask(&text, window, cx));
         cx.notify();
+    }
+
+    fn facts(&self, cx: &App) -> Facts {
+        let ws = self.workspace.read(cx);
+        let problems = ws.project.as_ref().map_or(&[][..], |p| &p.diagnostics);
+        let (checking, findings) = self.proofs.read(cx).results();
+        let of = |s| findings.iter().filter(move |f| f.status == s);
+        let sql = self.sql.read(cx);
+        let (migrations, changed) = sql.migrated();
+        Facts {
+            problems: problems.len() + usize::from(ws.error.is_some()),
+            checking,
+            refuted: of(Status::Refuted).count(),
+            undecided: of(Status::Unknown).count(),
+            failing_tests: self.tests.read(cx).failing(),
+            migrations,
+            changed,
+            to_apply: sql.database.read(cx).pending().map_or(0, <[_]>::len),
+            running: self.run.read(cx).running(),
+        }
     }
 
     /// The effective Cedar: the generated schema and the policy set.
@@ -285,6 +310,7 @@ impl Studio {
         tab: Tab,
         label: &'static str,
         tip: &'static str,
+        dot: Hsla,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -316,7 +342,11 @@ impl Studio {
                 this.tab = tab;
                 cx.notify();
             }))
+            .flex()
+            .items_center()
+            .gap_2()
             .child(label)
+            .child(div().size(px(6.)).rounded_full().bg(dot))
     }
 
     /// A pane with a choice of views above it.
@@ -347,7 +377,11 @@ impl Studio {
                             .outline()
                             .label(label)
                             .tooltip(tip)
-                            .selected(view == now)
+                            .when(view == now, |b| {
+                                b.selected(true)
+                                    .text_color(theme.primary)
+                                    .border_color(theme.primary)
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 pick(this, view);
                                 cx.notify();
@@ -361,22 +395,11 @@ impl Studio {
     fn header(
         &self,
         edges: (Option<PaneId>, Option<PaneId>),
+        facts: Option<&Facts>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let ws = self.workspace.read(cx);
-        let status = match &ws.project {
-            _ if ws.is_empty() => div().child("no app yet").into_any_element(),
-            Some(p) if p.diagnostics.is_empty() => div()
-                .text_color(theme.success)
-                .child("● compiles")
-                .into_any_element(),
-            Some(p) => div()
-                .text_color(theme.danger)
-                .child(format!("{} problem(s)", p.diagnostics.len()))
-                .into_any_element(),
-            None => div().into_any_element(),
-        };
         let root = ws.dir.display().to_string();
         let short: String = root
             .rsplit('/')
@@ -390,7 +413,12 @@ impl Studio {
             .flex()
             .items_center()
             .gap_1()
-            .children(TABS.map(|(tab, label, tip)| self.tab_button(tab, label, tip, cx)));
+            .when_some(facts, |d, facts| {
+                d.children(TABS.map(|(tab, label, tip)| {
+                    let dot = tone(facts.tone(tab), &theme);
+                    self.tab_button(tab, label, tip, dot, cx)
+                }))
+            });
         div()
             .flex()
             .items_center()
@@ -406,11 +434,9 @@ impl Studio {
             .child(div().flex_1())
             .child(
                 div()
-                    .flex()
-                    .gap_3()
                     .text_sm()
-                    .child(status)
-                    .child(div().text_color(theme.muted_foreground).child(short)),
+                    .text_color(theme.muted_foreground)
+                    .child(short),
             )
             .child(
                 Button::new("theme")
@@ -429,6 +455,15 @@ impl Studio {
                     .on_click(|_, window, cx| crate::theme::toggle(window, cx)),
             )
             .child(self.corner(edges.1, false, cx))
+    }
+}
+
+fn tone(tone: Tone, theme: &Theme) -> Hsla {
+    match tone {
+        Tone::Good => theme.success,
+        Tone::Wait => theme.warning,
+        Tone::Bad => theme.danger,
+        Tone::Quiet => theme.muted_foreground.opacity(0.5),
     }
 }
 
@@ -487,6 +522,7 @@ impl Render for Studio {
         ));
         let ids: Vec<PaneId> = panes.iter().map(|p| p.0).collect();
         let edges = self.split.edges(&ids);
+        let facts = (!self.workspace.read(cx).is_empty()).then(|| self.facts(cx));
         div()
             // The source editor can hold focus after the graph reveals a declaration.
             .on_key_down(cx.listener(Self::key_down))
@@ -495,7 +531,7 @@ impl Render for Studio {
             .flex_col()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(self.header(edges, cx))
+            .child(self.header(edges, facts.as_ref(), cx))
             .child(div().flex_1().min_h_0().child(self.split.render(panes, cx)))
     }
 }

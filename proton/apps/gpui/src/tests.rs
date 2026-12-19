@@ -43,6 +43,19 @@ pub struct TestsView {
     _subs: Vec<Subscription>,
 }
 
+impl Run {
+    /// Whether case `i` gives what it expects, in SQL too where that ran.
+    fn ok(&self, i: usize) -> bool {
+        let r = &self.results[i];
+        r.passed
+            && (self.sql_error.is_some()
+                || self
+                    .sql
+                    .get(i)
+                    .is_some_and(|s| s.sql_allowed == r.decision.allowed))
+    }
+}
+
 impl TestsView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
@@ -64,6 +77,13 @@ impl TestsView {
         };
         v.start(cx);
         v
+    }
+
+    /// The cases and lists that do not give what they should.
+    pub fn failing(&self) -> usize {
+        let Some(Ok(run)) = &self.run else { return 0 };
+        let cases = (0..run.results.len()).filter(|&i| !run.ok(i)).count();
+        cases + run.lists.iter().filter(|l| !l.passed).count()
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
@@ -149,15 +169,7 @@ impl Render for TestsView {
             Some(Err(e)) => return body.child(problem("The tests could not run", e, cx)),
             Some(Ok(r)) => r,
         };
-        let ok_at = |i: usize| {
-            let r = &run.results[i];
-            r.passed
-                && (run.sql_error.is_some()
-                    || run
-                        .sql
-                        .get(i)
-                        .is_some_and(|s| s.sql_allowed == r.decision.allowed))
-        };
+        let ok_at = |i: usize| run.ok(i);
         let passed = (0..run.results.len()).filter(|&i| ok_at(i)).count();
         let lists_ok = run.lists.iter().filter(|l| l.passed).count();
         let col = |w: f32| div().w(px(w)).flex_shrink_0();

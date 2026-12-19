@@ -102,6 +102,11 @@ impl ProofsView {
         v
     }
 
+    /// Whether it still proves, and the findings so far, refuted ones first.
+    pub fn results(&self) -> (bool, &[Finding]) {
+        (self.running, &self.findings)
+    }
+
     /// Prove again, unless the findings are already for this version.
     fn run(&mut self, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
