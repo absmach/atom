@@ -372,7 +372,7 @@ impl InspectView {
                                 .child(ui::yes_no(&theme, ok))
                         })
                         .when(!ruled, |d| {
-                            d.text_xs()
+                            d.text_sm()
                                 .text_color(theme.muted_foreground)
                                 .child("as record")
                         })
@@ -462,7 +462,7 @@ impl InspectView {
                         .when(!c.reached_cedar, |d| {
                             d.child(
                                 div()
-                                    .text_xs()
+                                    .text_sm()
                                     .text_color(theme.muted_foreground)
                                     .child("tenant or membership check denied first"),
                             )
@@ -471,14 +471,14 @@ impl InspectView {
                 .when(!c.reasons.is_empty(), |d| {
                     d.child(
                         div()
-                            .text_xs()
+                            .text_sm()
                             .child(format!("matched {}", c.reasons.join(", "))),
                     )
                 })
                 .children(
                     c.errors
                         .iter()
-                        .map(|e| div().text_xs().text_color(theme.danger).child(e.clone())),
+                        .map(|e| div().text_sm().text_color(theme.danger).child(e.clone())),
                 )
             })
             .child(ui::heading("Why"))
@@ -490,7 +490,7 @@ impl InspectView {
                         .child(
                             div()
                                 .flex()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(theme.muted_foreground)
                                 .child(div().flex_1().child("field"))
                                 .child(div().w(px(70.)).child("read"))
@@ -515,7 +515,7 @@ impl InspectView {
                             })),
                     )
                     .when_some(self.note.clone(), |d, n| {
-                        d.child(div().text_xs().text_color(theme.muted_foreground).child(n))
+                        d.child(div().text_sm().text_color(theme.muted_foreground).child(n))
                     }),
             )
             .into_any_element()
@@ -548,7 +548,7 @@ impl Render for InspectView {
                 d.child(
                     div()
                         .ml_3()
-                        .text_xs()
+                        .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(format!(
                             "{} · roles {}",
@@ -572,6 +572,13 @@ impl Render for InspectView {
             .flex()
             .flex_col()
             .gap_3()
+            .when(!self.callers.is_empty(), |d| {
+                d.child(
+                    div().text_sm().text_color(theme.muted_foreground).child(
+                        "What this caller may do. Click an answer to see which rules decide.",
+                    ),
+                )
+            })
             .when(self.callers.is_empty(), |d| {
                 d.child(
                     div()
@@ -595,7 +602,7 @@ impl Render for InspectView {
                             .child(
                                 div()
                                     .flex()
-                                    .text_xs()
+                                    .text_sm()
                                     .text_color(theme.muted_foreground)
                                     .child(div().w(px(200.)))
                                     .children(Action::ALL.map(|a| {
@@ -637,7 +644,8 @@ impl Render for InspectView {
                                             .when(active, |d| d.bg(theme.secondary))
                                             .hover(|s| s.bg(theme.secondary.opacity(0.6)))
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.pick = Some(pick.clone());
+                                                this.pick = (this.pick.as_ref() != Some(&pick))
+                                                    .then(|| pick.clone());
                                                 this.note = None;
                                                 cx.notify();
                                             }))
@@ -669,20 +677,14 @@ impl Render for InspectView {
             .p_3()
             .border_l_1()
             .border_color(theme.border)
-            .map(|d| match self.pick.clone() {
-                Some(p) => d.child(self.explain(&p, cx)),
-                None => d.child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child("Click a decision to see why."),
-                ),
-            });
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(bar)
-            .child(div().flex_1().min_h_0().flex().child(left).child(right))
+            .when_some(self.pick.clone(), |d, p| d.child(self.explain(&p, cx)));
+        div().size_full().flex().flex_col().child(bar).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(left)
+                .when(self.pick.is_some(), |d| d.child(right)),
+        )
     }
 }

@@ -669,17 +669,17 @@ impl Render for DatabaseView {
                         })
 ,
                 )
-                .child(div().flex().flex_wrap().gap_x_3().text_xs().text_color(theme.muted_foreground).children(s.counts.iter().map(|(t, n)| {
+                .child(div().flex().flex_wrap().gap_x_3().text_sm().text_color(theme.muted_foreground).children(s.counts.iter().map(|(t, n)| {
                     div().child(match n {
                         Some(n) => format!("{t} {n}"),
                         None => format!("{t} –"),
                     })
                 })))
             })
-            .when_some(self.message.clone(), |d, m| d.child(div().text_xs().text_color(theme.warning).child(m)))
+            .when_some(self.message.clone(), |d, m| d.child(div().text_sm().text_color(theme.warning).child(m)))
             .map(|d| match &self.plans {
                 None => d,
-                Some(Err(e)) => d.child(div().text_xs().text_color(theme.danger).child(e.clone())),
+                Some(Err(e)) => d.child(div().text_sm().text_color(theme.danger).child(e.clone())),
                 Some(Ok(plans)) => {
                     let scanning = plans.iter().filter(|p| !p.scans.is_empty()).count();
                     d.child(
@@ -694,7 +694,7 @@ impl Render for DatabaseView {
                                 format!("{scanning} of {} list queries scan a whole table", plans.len())
                             }))
                             .when(scanning > 0, |d| {
-                                d.child(Button::new("ask-indexes").tooltip("Hand the scanning plans to the agent, to add indexes").xsmall().label("Ask the agent to fix the scans").on_click(cx.listener(|this, _, _, cx| this.ask_indexes(cx))))
+                                d.child(Button::new("ask-indexes").tooltip("Hand the scanning plans to the agent, to add indexes").small().label("Ask the agent to fix the scans").on_click(cx.listener(|this, _, _, cx| this.ask_indexes(cx))))
                             }),
                     )
                     .children(plans.iter().map(|p| {

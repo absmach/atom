@@ -1,7 +1,11 @@
 //! Pieces the checks share: a decision trace, a table of records, a status
 //! pill.
 
-use gpui_kit::component::theme::{ActiveTheme as _, Theme};
+use gpui_kit::component::{
+    button::Button,
+    theme::{ActiveTheme as _, Theme},
+    Selectable as _,
+};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::eval::{Ent, Trace, Val, World};
 
@@ -25,6 +29,15 @@ pub fn val(v: &Val) -> String {
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
     move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+}
+
+/// A button that turns something on or picks a view: outlined in the accent
+/// colour while it is on, so that a filled one is always an action.
+pub fn chosen(b: Button, on: bool, cx: &App) -> Button {
+    let theme = cx.theme();
+    b.outline().selected(on).when(on, |b| {
+        b.text_color(theme.primary).border_color(theme.primary)
+    })
 }
 
 /// A small coloured label: allow, deny, proved, refuted, …
@@ -244,15 +257,10 @@ pub fn summary(title: &str, note: &str, counts: &[(&str, usize, Hsla)], cx: &App
                 .flex()
                 .items_baseline()
                 .gap_3()
+                .child(div().font_weight(FontWeight::BOLD).child(title.to_string()))
                 .child(
                     div()
-                        .text_lg()
-                        .font_weight(FontWeight::BOLD)
-                        .child(title.to_string()),
-                )
-                .child(
-                    div()
-                        .text_xs()
+                        .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(note.to_string()),
                 ),

@@ -7,7 +7,7 @@ use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     theme::ActiveTheme as _,
-    Selectable as _, Sizable as _,
+    Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::schema::{FieldType, Model, Scope};
@@ -119,7 +119,7 @@ impl GraphView {
             workspace,
             layout: Rc::default(),
             show: Show {
-                built_in: true,
+                built_in: false,
                 generated: true,
             },
             selected: None,
@@ -330,17 +330,10 @@ impl GraphView {
             .occlude()
             .child(
                 Button::new("builtins")
-                    .tooltip("Show or hide the models that ship with Proton")
-                    .map(|b| {
-                        if self.show.built_in {
-                            b.primary()
-                        } else {
-                            b.ghost()
-                        }
-                    })
+                    .tooltip("Show or hide the models every app has: people, devices, memberships")
+                    .map(|b| crate::ui::chosen(b, self.show.built_in, cx))
                     .small()
                     .label("Built-in")
-                    .selected(self.show.built_in)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show.built_in = !this.show.built_in;
                         this.relayout(cx);
@@ -349,16 +342,9 @@ impl GraphView {
             .child(
                 Button::new("generated")
                     .tooltip("Show or hide the tables Proton derives: joins, grants, custom roles")
-                    .map(|b| {
-                        if self.show.generated {
-                            b.primary()
-                        } else {
-                            b.ghost()
-                        }
-                    })
+                    .map(|b| crate::ui::chosen(b, self.show.generated, cx))
                     .small()
                     .label("Generated")
-                    .selected(self.show.generated)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show.generated = !this.show.generated;
                         this.relayout(cx);
@@ -416,10 +402,10 @@ impl GraphView {
             div()
                 .id("card")
                 .absolute()
-                .top_2()
+                .top(px(52.))
                 .right_2()
                 .w(px(w))
-                .max_h(relative(0.9))
+                .max_h(relative(0.85))
                 .overflow_y_scroll()
                 .p_3()
                 .rounded_lg()
@@ -433,7 +419,7 @@ impl GraphView {
                 .gap_1()
                 .text_sm()
         };
-        let close = |id: &'static str| Button::new(id).ghost().xsmall().label("✕").tooltip("Close");
+        let close = |id: &'static str| Button::new(id).ghost().small().label("✕").tooltip("Close");
         let heading = |s: &'static str| div().mt_2().font_weight(FontWeight::BOLD).child(s);
         if let Some(m) = self.model(cx).cloned() {
             let scope = match &m.scope {
@@ -474,7 +460,7 @@ impl GraphView {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(format!("table {} · {scope}", m.table)),
                 )
@@ -504,7 +490,7 @@ impl GraphView {
                     if out.is_empty() && incoming.is_empty() {
                         card = card.child(
                             div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(theme.muted_foreground)
                                 .child("No references to or from this model."),
                         );
@@ -512,7 +498,7 @@ impl GraphView {
                     if !out.is_empty() {
                         card = card.child(
                             div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(theme.muted_foreground)
                                 .child("References"),
                         );
@@ -523,7 +509,7 @@ impl GraphView {
                     if !incoming.is_empty() {
                         card = card.child(
                             div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(theme.muted_foreground)
                                 .child("Referenced by"),
                         );
@@ -570,7 +556,7 @@ impl GraphView {
                     d.child(heading("Skipped properties")).children(
                         m.skip
                             .iter()
-                            .map(|(p, why)| div().text_xs().child(format!("{p}: {why}"))),
+                            .map(|(p, why)| div().text_sm().child(format!("{p}: {why}"))),
                     )
                 });
             return Some(card.into_any_element());
@@ -588,31 +574,39 @@ impl GraphView {
                     .child(
                         div()
                             .font_weight(FontWeight::BOLD)
-                            .child(format!("{} models", s.models.len())),
+                            .child(format!("{} models", self.layout.nodes.len())),
                     )
                     .child(close("hide").on_click(cx.listener(|this, _, _, cx| {
                         this.summary = false;
                         cx.notify();
                     }))),
             )
-            .child(div().text_xs().text_color(theme.muted_foreground).child(format!(
-                "Tenant {} · roles {}",
-                s.tenant.as_deref().unwrap_or("none"),
-                s.roles.join(", ")
-            )))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(format!(
+                        "Tenant {} · roles {}",
+                        s.tenant.as_deref().unwrap_or("none"),
+                        s.roles.join(", ")
+                    )),
+            )
             .when(!s.role_includes.is_empty(), |d| {
-                d.child(heading("Role inheritance")).children(s.role_includes.iter().map(
-                    |(r, inc)| {
+                d.child(heading("Role inheritance"))
+                    .children(s.role_includes.iter().map(|(r, inc)| {
                         div()
                             .font_family(mono.clone())
                             .text_xs()
                             .child(format!("{r} → {}", inc.join(", ")))
-                    },
-                ))
+                    }))
             })
-            .child(div().mt_2().text_xs().text_color(theme.muted_foreground).child(
-                "Click a model for its fields and access rules. Borders and headers say what a model is: cyan the tenant, yellow the models inside it, violet the built-in ones, green and dashed those Proton generates from your schema; the selected one is outlined white. Dashed edges are tenant columns the compiler added.",
-            ))
+            .child(
+                div()
+                    .mt_2()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child("Click a model for its fields and access rules."),
+            )
             .child(self.edit.clone());
         Some(card.into_any_element())
     }
@@ -692,7 +686,7 @@ fn legend(cx: &App) -> impl IntoElement {
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
-        .text_xs()
+        .text_sm()
         .text_color(theme.muted_foreground)
         .occlude()
         .child(swatch(theme.cyan, "tenant"))
@@ -1033,7 +1027,7 @@ impl Render for GraphView {
                         .rounded_md()
                         .bg(cx.theme().danger)
                         .text_color(cx.theme().danger_foreground)
-                        .text_xs()
+                        .text_sm()
                         .child("The sources do not compile; showing the last graph that did."),
                 )
             })

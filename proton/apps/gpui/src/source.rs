@@ -263,24 +263,24 @@ impl Render for SourceView {
                     .child(div().w(px(220.)).child(Select::new(&self.select)))
                     .child(
                         div()
-                            .text_xs()
+                            .text_sm()
                             .text_color(theme.muted_foreground)
                             .child(name),
                     )
                     .when(self.dirty, |d| {
-                        d.child(div().text_xs().text_color(theme.warning).child("unsaved"))
+                        d.child(div().text_sm().text_color(theme.warning).child("unsaved"))
                     })
                     .when(self.locked, |d| {
                         d.child(
                             div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(theme.warning)
                                 .child("read-only while the agent runs"),
                         )
                     })
                     .child(
                         div()
-                            .text_xs()
+                            .text_sm()
                             .text_color(theme.muted_foreground)
                             .child(self.message.clone()),
                     )
@@ -310,7 +310,7 @@ impl Render for SourceView {
                     .when(diags.is_empty(), |d| {
                         d.child(
                             div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(theme.success)
                                 .child("● no problems"),
                         )
@@ -331,11 +331,11 @@ impl Render for SourceView {
                             .when_some(d.file.clone().or(d.path.clone()), |el, at| {
                                 let at = format!("{at} {}", d.path.clone().unwrap_or_default());
                                 el.child(
-                                    div().text_xs().text_color(theme.muted_foreground).child(at),
+                                    div().text_sm().text_color(theme.muted_foreground).child(at),
                                 )
                             })
                             .when_some(d.help.clone(), |el, h| {
-                                el.child(div().text_xs().child(format!("help: {h}")))
+                                el.child(div().text_sm().child(format!("help: {h}")))
                             })
                     })),
             )

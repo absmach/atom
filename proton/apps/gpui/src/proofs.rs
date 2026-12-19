@@ -189,7 +189,7 @@ impl ProofsView {
                     .child(
                         Button::new("prove")
                             .tooltip("Prove every property again now")
-                            .primary()
+                            .outline()
                             .small()
                             .label(if self.running {
                                 "Proving…"
@@ -210,7 +210,7 @@ impl ProofsView {
                         Button::new(SharedString::from(text.clone()))
                             .tooltip("Show only the checks with this result")
                             .ghost()
-                            .xsmall()
+                            .small()
                             .label(text)
                             .selected(self.filter == f)
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -222,7 +222,7 @@ impl ProofsView {
             .child(Input::new(&self.search).small())
             .child(
                 div()
-                    .text_xs()
+                    .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(self.solver.clone()),
             )
@@ -253,13 +253,15 @@ impl ProofsView {
                                 div()
                                     .flex()
                                     .gap_2()
-                                    .items_center()
-                                    .child(ui::pill(label(f.status), color))
-                                    .child(div().text_sm().child(f.title.clone())),
+                                    .items_start()
+                                    .child(ui::pill(label(f.status), color).flex_shrink_0())
+                                    .child(
+                                        div().flex_1().min_w_0().text_sm().child(f.title.clone()),
+                                    ),
                             )
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_sm()
                                     .text_color(theme.muted_foreground)
                                     .child(format!(
                                         "{} · {} · {} ms",
@@ -319,6 +321,7 @@ impl ProofsView {
                     div().mt_2().flex().child(
                         Button::new("ask")
                             .tooltip("Hand this finding to the agent, with a brief on the project")
+                            .primary()
                             .small()
                             .label("Ask the agent to fix this")
                             .on_click(cx.listener(move |_, _, _, cx| {
@@ -365,7 +368,7 @@ impl ProofsView {
                     div()
                         .flex()
                         .gap_2()
-                        .text_xs()
+                        .text_sm()
                         .child(agree("evaluator", c.replay_agrees, &theme))
                         .child(agree("Cedar", c.cedar_agrees, &theme)),
                 )
@@ -382,7 +385,7 @@ impl ProofsView {
                                 .items_center()
                                 .text_sm()
                                 .child(div().child(s.label.clone()))
-                                .child(div().text_xs().text_color(theme.muted_foreground).child(
+                                .child(div().text_sm().text_color(theme.muted_foreground).child(
                                     format!(
                                         "expected {}",
                                         if s.expected { "allow" } else { "deny" }
@@ -392,7 +395,7 @@ impl ProofsView {
                                 .when_some(s.cedar.as_ref(), |d, c| {
                                     d.child(
                                         div()
-                                            .text_xs()
+                                            .text_sm()
                                             .text_color(theme.muted_foreground)
                                             .child("Cedar"),
                                     )
@@ -407,7 +410,7 @@ impl ProofsView {
                     Button::new("smt")
                         .tooltip("The solver query behind this check")
                         .ghost()
-                        .xsmall()
+                        .small()
                         .label(if self.show_smt {
                             "Hide SMT-LIB"
                         } else {

@@ -211,7 +211,7 @@ impl Render for TestsView {
                         .child(div().font_weight(FontWeight::BOLD).child(model.clone()))
                         .child(
                             div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(if ok == n { theme.success } else { theme.danger })
                                 .child(format!("{ok} of {n}")),
                         )
@@ -268,7 +268,7 @@ impl Render for TestsView {
                             .child(col(200.).font_family(mono.clone()).text_xs().child(request))
                             .child(
                                 col(64.)
-                                    .text_xs()
+                                    .text_sm()
                                     .text_color(theme.muted_foreground)
                                     .child(if c.expect { "allow" } else { "deny" }),
                             )
@@ -284,7 +284,7 @@ impl Render for TestsView {
                                 Button::new(("inspect", i))
                                     .tooltip("Open this request in Why?")
                                     .ghost()
-                                    .xsmall()
+                                    .small()
                                     .label("inspect")
                                     .on_click(cx.listener(move |_, _, _, cx| {
                                         cx.emit(TestsEvent::Inspect(case.clone()))
@@ -296,7 +296,7 @@ impl Render for TestsView {
                             div()
                                 .pl(px(24.))
                                 .pb_1()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(theme.muted_foreground)
                                 .child(why),
                         )
@@ -312,14 +312,14 @@ impl Render for TestsView {
                                 .gap_1()
                                 .child(ui::trace(&r.decision.trace, cx))
                                 .when(!r.cedar.reasons.is_empty(), |d| {
-                                    d.child(div().text_xs().child(format!(
+                                    d.child(div().text_sm().child(format!(
                                         "Cedar policies: {}",
                                         r.cedar.reasons.join(", ")
                                     )))
                                 })
                                 .when(!r.cedar.reached_cedar, |d| {
                                     d.child(
-                                        div().text_xs().text_color(theme.muted_foreground).child(
+                                        div().text_sm().text_color(theme.muted_foreground).child(
                                             "the tenant or membership check denied before Cedar",
                                         ),
                                     )
@@ -348,7 +348,7 @@ impl Render for TestsView {
                 this.failing_only = !this.failing_only;
                 cx.notify();
             }))))
-            .child(div().flex().text_xs().text_color(theme.muted_foreground)
+            .child(div().flex().text_sm().text_color(theme.muted_foreground)
                 .child(col(64.).child("expected")).child(col(64.).child("Cedar")).child(col(64.).child("evaluator")).child(col(64.).child("SQL")).child(col(52.))))
         .children(rows)
         .when(self.failing_only && passed == run.results.len(), |d| d.child(div().text_sm().text_color(theme.success).child("Every case passes.")))

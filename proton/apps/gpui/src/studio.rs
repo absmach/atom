@@ -21,7 +21,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState},
     theme::{ActiveTheme as _, Theme},
-    Icon, Selectable as _, Sizable as _,
+    Icon, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::schema::Runtime;
@@ -435,14 +435,9 @@ impl Studio {
                     .children(views.map(|(view, label, tip)| {
                         Button::new(label)
                             .small()
-                            .outline()
                             .label(label)
                             .tooltip(tip)
-                            .when(view == now, |b| {
-                                b.selected(true)
-                                    .text_color(theme.primary)
-                                    .border_color(theme.primary)
-                            })
+                            .map(|b| crate::ui::chosen(b, view == now, cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 pick(this, view);
                                 cx.notify();

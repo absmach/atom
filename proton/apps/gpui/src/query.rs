@@ -235,9 +235,9 @@ impl Render for QueryView {
                     .child(
                         Button::new("on-sandbox")
                             .tooltip("Run on the test fixtures, in a fresh SQLite database")
-                            .xsmall()
+                            .small()
                             .ghost()
-                            .label("Sandbox")
+                            .label("Test fixtures")
                             .selected(!self.on_database)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.on_database = false;
@@ -247,7 +247,7 @@ impl Render for QueryView {
                     .child(
                         Button::new("on-database")
                             .tooltip("Run on the connected database")
-                            .xsmall()
+                            .small()
                             .ghost()
                             .label(if connected {
                                 "Database"
@@ -260,30 +260,20 @@ impl Render for QueryView {
                                 this.on_database = true;
                                 cx.notify();
                             })),
-                    )
-                    .child(
-                        div()
-                            .ml_2()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(if self.on_database {
-                                "the connected database"
-                            } else {
-                                "the test fixtures in a fresh SQLite database"
-                            }),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("run")
-                            .tooltip("Run the query (Ctrl+Enter)")
-                            .small()
-                            .primary()
-                            .label("Run  Ctrl+Enter")
-                            .disabled(self.running)
-                            .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
                     ),
             )
             .child(div().h(px(150.)).child(Editor::new(&self.editor).h_full()))
+            .child(
+                div().flex().child(
+                    Button::new("run")
+                        .tooltip("Run the query (Ctrl+Enter)")
+                        .small()
+                        .primary()
+                        .label("Run query")
+                        .disabled(self.running)
+                        .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
+                ),
+            )
             .map(|d| match &self.result {
                 Some(Ok(rows)) => d.child(rows_table(rows, cx)),
                 Some(Err(e)) => d.child(div().text_sm().text_color(theme.danger).child(e.clone())),

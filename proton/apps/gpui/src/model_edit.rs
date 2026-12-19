@@ -329,7 +329,7 @@ impl Render for ModelEditor {
         let message = self
             .message
             .clone()
-            .map(|m| div().text_xs().text_color(theme.danger).child(m));
+            .map(|m| div().text_sm().text_color(theme.danger).child(m));
         let Some(name) = self.model.clone() else {
             return div()
                 .flex()
@@ -374,7 +374,7 @@ impl Render for ModelEditor {
         let glyph = |id: SharedString, label: &'static str, active: bool, tip: &'static str| {
             Button::new(id)
                 .ghost()
-                .xsmall()
+                .small()
                 .label(label)
                 .selected(active)
                 .tooltip(tip)
@@ -517,7 +517,7 @@ impl Render for ModelEditor {
             .when(!declared.is_empty() && self.editing.is_none(), |d| {
                 d.child(
                     div()
-                        .text_xs()
+                        .text_sm()
                         .text_color(theme.muted_foreground)
                         .child("Click a field's name to change it."),
                 )

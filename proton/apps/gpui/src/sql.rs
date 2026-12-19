@@ -13,7 +13,7 @@ use gpui_kit::component::{
     input::{Input, InputState},
     select::{Select, SelectEvent, SelectState},
     theme::ActiveTheme as _,
-    Disableable as _, IndexPath, Selectable as _, Sizable as _,
+    Disableable as _, IndexPath, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::migrations::{self, Migrations};
@@ -23,7 +23,7 @@ use proton_core::sql::{self, Dialect};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-const NO_ROLE: &str = "(parameters)";
+const NO_ROLE: &str = "none";
 
 struct Filter {
     model: String,
@@ -238,7 +238,7 @@ impl SqlView {
             note: "".into(),
             squash_asked: false,
             schema,
-            show_schema: true,
+            show_schema: false,
             query,
             database,
             open: HashSet::new(),
@@ -371,7 +371,7 @@ impl SqlView {
                         .child(
                             Button::new(SharedString::from(format!("dir-{kind}")))
                                 .tooltip("Open the folder in your file manager")
-                                .xsmall()
+                                .small()
                                 .ghost()
                                 .label("Open folder")
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -383,7 +383,7 @@ impl SqlView {
                     el.child(
                         div()
                             .pl_3()
-                            .text_xs()
+                            .text_sm()
                             .text_color(theme.muted_foreground)
                             .child("none yet"),
                     )
@@ -404,7 +404,7 @@ impl SqlView {
                         .when_some(applied, |el, a| {
                             el.child(
                                 div()
-                                    .text_xs()
+                                    .text_sm()
                                     .text_color(if a { theme.success } else { theme.warning })
                                     .child(if a { "✓ applied" } else { "pending" }),
                             )
@@ -412,7 +412,7 @@ impl SqlView {
                         .child(
                             Button::new(SharedString::from(format!("open-{kind}-{name}")))
                                 .tooltip("Open in your default editor")
-                                .xsmall()
+                                .small()
                                 .ghost()
                                 .label("Open")
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -438,12 +438,24 @@ impl SqlView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().flex().items_baseline().gap_2().child(div().font_weight(FontWeight::BOLD).child("Files")).child(div().text_xs().text_color(theme.muted_foreground).child(
-                "yours and the agent's to edit; Open uses your default editor. ✎ marks a migration changed by hand.",
-            )))
-            .child(folder("migrations", migration_files, cx))
-            .when(d.migrations.files.len() > 1, |el| el.child(self.squash_row(d, cx)))
-            .child(folder("seeds", seed_files, cx))
+            .gap_5()
+            .child(
+                section(
+                    "Migrations",
+                    "They make and change the tables. ✎ marks one changed by hand.",
+                    cx,
+                )
+                .child(folder("migrations", migration_files, cx))
+                .when(d.migrations.files.len() > 1, |el| {
+                    el.child(self.squash_row(d, cx))
+                })
+                .children(self.drift(cx))
+                .child(self.pending(d, cx)),
+            )
+            .child(
+                section("Seeds", "Sample people and records, loaded on a reset.", cx)
+                    .child(folder("seeds", seed_files, cx)),
+            )
     }
 
     /// Replace the dialect's migration files with one, from the model.
@@ -496,7 +508,7 @@ impl SqlView {
             .gap_2()
             .child(
                 Button::new("squash")
-                    .xsmall()
+                    .small()
                     .map(|b| if asked { b.danger() } else { b.outline() })
                     .label(if asked { format!("Replace {} files with one? Click again", files.len()) } else { format!("Squash {} files into one", files.len()) })
                     .tooltip("Once the model has settled: one migration that creates the tables as they stand. A database that applied the old files needs to start fresh.")
@@ -510,8 +522,8 @@ impl SqlView {
                         }
                     })),
             )
-            .child(Button::new("ask-squash").xsmall().ghost().label("Ask the agent to squash").tooltip("The agent squashes and carries hand edits over").on_click(cx.listener(move |_, _, _, cx| cx.emit(SqlEvent::Ask(task.clone())))))
-            .when(!edited.is_empty(), |d| d.child(div().text_xs().text_color(theme.warning).child("✎ files changed by hand: the agent keeps their edits")))
+            .child(Button::new("ask-squash").small().ghost().label("Ask the agent to squash").tooltip("The agent squashes and carries hand edits over").on_click(cx.listener(move |_, _, _, cx| cx.emit(SqlEvent::Ask(task.clone())))))
+            .when(!edited.is_empty(), |d| d.child(div().text_sm().text_color(theme.warning).child("✎ files changed by hand: the agent keeps their edits")))
     }
 
     /// Where the migrations no longer give the tables Cedar describes.
@@ -544,15 +556,14 @@ impl SqlView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().font_weight(FontWeight::BOLD).child("Drift"))
                         .child(div().text_sm().text_color(if findings.is_empty() { theme.success } else if errors > 0 { theme.danger } else { theme.warning }).child(if findings.is_empty() {
-                            "● the migrations give the tables Cedar describes".to_string()
+                            "● They give the tables the model describes".to_string()
                         } else {
                             format!("{errors} error(s), {} warning(s): the migrations differ from Cedar", findings.len() - errors)
                         }))
                         .child(div().flex_1())
                         .when(!findings.is_empty(), |d| {
-                            d.child(Button::new("ask-drift").xsmall().label("Ask the agent to fix the drift").tooltip("Hand these differences to the agent, to write a migration that fixes them").on_click(cx.listener(
+                            d.child(Button::new("ask-drift").small().label("Ask the agent to fix the drift").tooltip("Hand these differences to the agent, to write a migration that fixes them").on_click(cx.listener(
                                 move |_, _, _, cx| cx.emit(SqlEvent::Ask(task.clone())),
                             )))
                         }),
@@ -563,12 +574,12 @@ impl SqlView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_xs()
+                        .text_sm()
                         .child(div().text_color(if f.error { theme.danger } else { theme.warning }).child(f.code))
                         .child(div().flex_1().child(f.message.clone()))
                         .child(div().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(f.file.clone().unwrap_or_else(|| "not in a migration yet".into())))
                         .when_some(path, |d, path| {
-                            d.child(Button::new(("drift-open", i)).xsmall().ghost().label("Open").tooltip("Open the migration that brought this in").on_click(cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx))))
+                            d.child(Button::new(("drift-open", i)).small().ghost().label("Open").tooltip("Open the migration that brought this in").on_click(cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx))))
                         })
                 }))
                 .into_any_element(),
@@ -586,7 +597,7 @@ impl SqlView {
             .gap_2()
             .map(|el| {
                 if m.up_to_date() {
-                    return el.child(div().text_sm().text_color(theme.success).child("● the migrations match the schema"));
+                    return el.child(div().text_sm().text_color(theme.success).child("● Nothing waits for a migration"));
                 }
                 let changes = m.pending.len() + usize::from(m.view_change().is_some());
                 el.child(
@@ -650,7 +661,7 @@ impl SqlView {
                             .child(div().flex_1().text_color(theme.muted_foreground).child(a.reason.clone()))
                             .map(|el| {
                                 if a.declarable {
-                                    el.child(Button::new(("index", i)).tooltip("Add this index to the model's @indexes in the schema").xsmall().label("Add to schema").on_click(cx.listener(move |this, _, _, cx| this.add_index(&model, &fields, cx))))
+                                    el.child(Button::new(("index", i)).tooltip("Add this index to the model's @indexes in the schema").small().label("Add to schema").on_click(cx.listener(move |this, _, _, cx| this.add_index(&model, &fields, cx))))
                                 } else {
                                     el.child(div().text_color(theme.muted_foreground).child("generated: declare it with @through"))
                                 }
@@ -706,9 +717,18 @@ impl SqlView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_xs().text_color(theme.muted_foreground).child(
-                "Generated from the policies, as proved. Click one to put it in the query box, with sample values and every role taken as not held; pick a role above to fold it in.",
+            .child(div().text_sm().text_color(theme.muted_foreground).child(
+                "Generated from the policies, as proved. Click one to put it in the query box, with sample values and every role taken as not held; or pick a role to take as held.",
             ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .child("Role")
+                    .child(div().w(px(180.)).child(Select::new(&self.roles).small())),
+            )
             .children(d.filters.iter().enumerate().map(|(i, f)| {
                 let pick = sandbox::sample_without_roles(&f.model, &f.target, &f.sql, falsy);
                 div()
@@ -731,6 +751,21 @@ impl SqlView {
     }
 }
 
+/// A part of the view: its name, and what it is for.
+fn section(name: &'static str, note: &'static str, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().font_weight(FontWeight::BOLD).child(name))
+        .child(
+            div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(note),
+        )
+}
+
 fn script(text: String, note: &'static str, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -739,7 +774,7 @@ fn script(text: String, note: &'static str, cx: &App) -> AnyElement {
         .gap_1()
         .child(
             div()
-                .text_xs()
+                .text_sm()
                 .text_color(theme.muted_foreground)
                 .child(note),
         )
@@ -760,36 +795,32 @@ impl Render for SqlView {
             .border_color(theme.border)
             .child(
                 Button::new("schema-toggle")
-                    .tooltip("Show or hide the schema sidebar")
+                    .tooltip("Show or hide the tables, as the model, each migration and the database have them")
                     .small()
-                    .ghost()
-                    .label("Schema")
-                    .selected(self.show_schema)
+                    .label("Tables")
+                    .map(|b| crate::ui::chosen(b, self.show_schema, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_schema = !this.show_schema;
                         cx.notify();
                     })),
             )
-            .child(div().ml_2().text_sm().child("Dialect"))
+            .child(div().ml_2().text_sm().child("For"))
             .children(
                 [(Dialect::Postgres, "Postgres"), (Dialect::Sqlite, "SQLite")].map(|(d, label)| {
                     Button::new(label)
                         .small()
-                        .outline()
                         .label(label)
-                        .selected(dialect == d)
+                        .map(|b| crate::ui::chosen(b, dialect == d, cx))
                         .tooltip(format!("Show the SQL, migrations and schema for {label}"))
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.set_dialect(d, window, cx)),
                         )
                 }),
             )
-            .child(div().ml_4().text_sm().child("Fold roles as"))
-            .child(div().w(px(160.)).child(Select::new(&self.roles).small()))
             .child(
                 div()
                     .ml_2()
-                    .text_xs()
+                    .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(self.note.clone()),
             );
@@ -800,32 +831,16 @@ impl Render for SqlView {
                 .child(e.clone())
                 .into_any_element(),
             Ok(d) => {
-                let sep = || div().h(px(1.)).bg(theme.border);
                 let filters = self.filters(d, cx);
-                let mut main = div()
-                    .id("sql-main")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .p_3()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(self.database.clone())
-                    .child(sep())
-                    .child(self.files(d, cx))
-                    .children(self.drift(cx))
-                    .child(self.pending(d, cx))
-                    .child(sep())
-                    .child(self.query.clone())
-                    .child(sep())
-                    .child(self.fold(
-                        "filters",
-                        format!("Row filters and list queries ({})", d.filters.len()),
-                        || filters,
-                        cx,
-                    ));
+                // Beside each other where there is room, else one below the other.
+                let half = || div().flex_1().min_w(px(400.)).flex().flex_col().gap_5();
+                let tables = half().child(self.database.clone()).child(self.files(d, cx));
+                let mut main = half().child(self.query.clone()).child(self.fold(
+                    "filters",
+                    format!("Row filters and list queries ({})", d.filters.len()),
+                    || filters,
+                    cx,
+                ));
                 if let Some(rls) = d.rls.clone() {
                     let body = script(rls, "The same rules enforced by Postgres on every query: the application sets proton.caller, proton.caller_kind and proton.tenant; membership and roles come from the membership table. Apply it as the tables' owner.", cx);
                     main = main.child(self.fold("rls", "Row-level security".into(), || body, cx));
@@ -839,7 +854,23 @@ impl Render for SqlView {
                         cx,
                     ));
                 }
-                main.into_any_element()
+                div()
+                    .id("sql-main")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .p_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_start()
+                            .gap_6()
+                            .child(tables)
+                            .child(main),
+                    )
+                    .into_any_element()
             }
         };
         div().size_full().flex().flex_col().child(bar).child(

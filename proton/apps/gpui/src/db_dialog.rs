@@ -148,7 +148,7 @@ impl DatabaseDialog {
             )
             .when_some(running, |d, url| {
                 let copy = url.clone();
-                d.child(div().flex().items_center().gap_2().child(div().font_family(theme.mono_font_family.clone()).text_xs().child(url)).child(Button::new("copy-url").xsmall().ghost().label("Copy URL").tooltip("Copy the connection URL, for your app or a SQL client").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))))
+                d.child(div().flex().items_center().gap_2().child(div().font_family(theme.mono_font_family.clone()).text_xs().child(url)).child(Button::new("copy-url").small().ghost().label("Copy URL").tooltip("Copy the connection URL, for your app or a SQL client").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))))
             })
             .child(div().p_2().rounded_md().bg(theme.secondary).text_xs().text_color(theme.muted_foreground).flex().flex_col().gap_1()
                 .child("How it works: the first time, Studio runs")
@@ -157,7 +157,7 @@ impl DatabaseDialog {
             .child(
                 div()
                     .id("advanced")
-                    .text_xs()
+                    .text_sm()
                     .text_color(theme.muted_foreground)
                     .cursor_pointer()
                     .hover(|s| s.text_color(theme.foreground))
@@ -233,7 +233,7 @@ impl Render for DatabaseDialog {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().flex().items_baseline().gap_2().child(div().font_weight(FontWeight::BOLD).child("Then fill it")).child(div().text_xs().text_color(theme.muted_foreground).child("the migrations make the tables; seed data gives them rows to try the rules on")))
+            .child(div().flex().items_baseline().gap_2().child(div().font_weight(FontWeight::BOLD).child("Then fill it")).child(div().text_sm().text_color(theme.muted_foreground).child("the migrations make the tables; seed data gives them rows to try the rules on")))
             .child(div().text_sm().child(if connected { format!("Connected: {described}") } else { "Not connected yet.".into() }))
             .child(
                 div()
@@ -247,7 +247,7 @@ impl Render for DatabaseDialog {
                         this.database.update(cx, |d, cx| d.ask_seed(cx));
                     }))),
             )
-            .child(div().text_xs().text_color(theme.muted_foreground).child(
+            .child(div().text_sm().text_color(theme.muted_foreground).child(
                 "Tip: no seed data yet? Ask the agent. It reads your migrations and writes seeds/<dialect>/0001_seed.sql: \
                  two tenants, a user for every role, and the records your policies single out. When it is done, Load seeds \
                  fills the database; run it again whenever you want the same rows back.",
@@ -268,7 +268,7 @@ impl Render for DatabaseDialog {
             .child(div().h(px(1.)).bg(theme.border))
             .child(next)
             .when_some(message, |d, m| {
-                d.child(div().text_xs().text_color(theme.warning).child(m))
+                d.child(div().text_sm().text_color(theme.warning).child(m))
             })
     }
 }

@@ -278,7 +278,7 @@ impl Render for SchemaView {
                     tables = tables.child(
                         div()
                             .p_2()
-                            .text_xs()
+                            .text_sm()
                             .text_color(theme.danger)
                             .child(e.clone()),
                     )
@@ -408,10 +408,10 @@ impl Render for SchemaView {
             .gap_2()
             .p_2()
             .child(div().flex().items_baseline().gap_2().child(div().font_weight(FontWeight::BOLD).child("Schema")).when(self.loading, |d| {
-                d.child(div().text_xs().text_color(theme.muted_foreground).child("rebuilding…"))
+                d.child(div().text_sm().text_color(theme.muted_foreground).child("rebuilding…"))
             }))
             .child(versions)
-            .child(div().text_xs().text_color(theme.muted_foreground).child(
+            .child(div().text_sm().text_color(theme.muted_foreground).child(
                 "Green: new against the step before (Cedar and the database are compared with the last migration); amber: changed; red: gone.",
             ))
             .child(tables)

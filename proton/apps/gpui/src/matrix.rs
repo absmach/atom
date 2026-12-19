@@ -112,7 +112,7 @@ impl MatrixView {
         let first = px(190.);
         let header = div()
             .flex()
-            .text_xs()
+            .text_sm()
             .text_color(theme.muted_foreground)
             .child(div().w(first).flex_shrink_0())
             .children(
@@ -148,7 +148,7 @@ impl MatrixView {
             d = d.child(
                 div()
                     .mt_2()
-                    .text_xs()
+                    .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(if hidden > 0 {
                         format!("Fields ({hidden} more follow their record, not shown)")
@@ -175,13 +175,13 @@ impl MatrixView {
         let key: Key = (model.to_string(), target.to_string(), role.to_string());
         let active = self.selected.as_ref() == Some(&key);
         let (text, color) = match c.map(|c| c.kind) {
-            Some(CellKind::Always) => ("✓ yes".to_string(), theme.success),
-            Some(CellKind::Never) => ("—".to_string(), theme.muted_foreground),
+            Some(CellKind::Always) => ("yes".to_string(), theme.success),
+            Some(CellKind::Never) => ("no".to_string(), theme.muted_foreground),
             Some(CellKind::Conditional) => (
                 condition::summary(c.and_then(|c| c.condition.as_deref()).unwrap_or("")),
                 theme.primary,
             ),
-            Some(CellKind::Unknown) => ("? unknown".to_string(), theme.danger),
+            Some(CellKind::Unknown) => ("unknown".to_string(), theme.danger),
             None => (String::new(), theme.muted_foreground),
         };
         div()
@@ -190,17 +190,14 @@ impl MatrixView {
             .min_w(px(110.))
             .px_2()
             .py_1()
-            .text_xs()
+            .text_sm()
             .text_color(color)
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .text_ellipsis()
             .rounded_sm()
             .cursor_pointer()
             .when(active, |d| d.bg(theme.secondary_active))
             .hover(|s| s.bg(theme.secondary))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.selected = Some(key.clone());
+                this.selected = (this.selected.as_ref() != Some(&key)).then(|| key.clone());
                 cx.notify();
             }))
             .child(text)
@@ -211,12 +208,7 @@ impl MatrixView {
         let theme = cx.theme();
         let d = div().flex().flex_col().gap_2();
         let Some((model, target, role)) = &self.selected else {
-            return d.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("Click a cell to read who may do it, and when."),
-            );
+            return d;
         };
         let Some(c) = self.cell(model, target, role) else {
             return d;
@@ -275,7 +267,7 @@ impl MatrixView {
                                 |d| {
                                     d.child(
                                         div()
-                                            .text_xs()
+                                            .text_sm()
                                             .text_color(theme.muted_foreground)
                                             .child(format!("way {}", i + 1)),
                                     )
@@ -286,7 +278,7 @@ impl MatrixView {
                     .child(
                         div()
                             .mt_2()
-                            .text_xs()
+                            .text_sm()
                             .text_color(theme.muted_foreground)
                             .child("As the solver wrote it"),
                     )
@@ -350,9 +342,8 @@ impl Render for MatrixView {
                     .items_center()
                     .gap_3()
                     .child(div().flex_1().min_w_0().text_sm().text_color(theme.muted_foreground).child(
-                        "What a caller holding exactly one role (and the roles it includes) may do in their tenant, \
-                         decided by the solver over every possible record: ✓ yes on every record, — on none, \
-                         or only when a condition holds. Click a cell to read it.",
+                        "By role, for every possible record of the caller's tenant. Click an answer to read \
+                         when it holds.",
                     ))
                     .child(
                         Button::new("all-fields")
@@ -404,6 +395,10 @@ impl Render for MatrixView {
             .border_l_1()
             .border_color(theme.border)
             .child(self.detail(cx));
-        div().size_full().flex().child(body).child(side)
+        div()
+            .size_full()
+            .flex()
+            .child(body)
+            .when(self.selected.is_some(), |d| d.child(side))
     }
 }
