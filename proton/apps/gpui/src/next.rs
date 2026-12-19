@@ -1,7 +1,7 @@
 //! What to do next on the project as it stands: the one line under the
 //! header, and the dot on each tab.
 
-use crate::studio::{AccessView, Tab};
+use crate::studio::{AccessView, Tab, UiView};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
@@ -23,14 +23,19 @@ pub enum Running {
     Failed(String),
 }
 
-/// The plan of the app's screens.
+/// The app's own UI: its screens, and how far it is.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum Screens {
     #[default]
     None,
-    Good,
-    /// This many problems under the rules.
+    /// The rules allow the plan, and nothing is built yet.
+    Planned,
+    /// The rules do not allow the plan, in this many ways.
     Broken(usize),
+    /// There is a UI, and nothing known to be wrong with it.
+    Built,
+    /// The last check in a browser found this many problems.
+    Wrong(usize),
 }
 
 /// What the views know, gathered for one decision.
@@ -64,6 +69,7 @@ pub struct Facts {
 pub struct Place {
     pub tab: Tab,
     pub access: Option<AccessView>,
+    pub ui: Option<UiView>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -85,10 +91,20 @@ fn count(n: usize, one: &str, many: &str) -> String {
 impl Facts {
     /// The first thing that stands in the way, from the sources to the run.
     pub fn next(&self) -> Step {
-        let at = |tab| Place { tab, access: None };
+        let at = |tab| Place {
+            tab,
+            access: None,
+            ui: None,
+        };
         let access = |view| Place {
             tab: Tab::Access,
             access: Some(view),
+            ui: None,
+        };
+        let ui = |view| Place {
+            tab: Tab::Ui,
+            access: None,
+            ui: Some(view),
         };
         let step = |tone, text: String, go| Step { text, tone, go };
         if self.problems > 0 {
@@ -153,7 +169,15 @@ impl Facts {
             return step(
                 Tone::Bad,
                 format!("The rules do not allow the screens as planned: {n}."),
-                Some(("Show me", at(Tab::Ui))),
+                Some(("Show me", ui(UiView::Screens))),
+            );
+        }
+        if let Screens::Wrong(n) = self.screens {
+            let n = count(n, "problem", "problems");
+            return step(
+                Tone::Wait,
+                format!("The last check of the app's UI found {n}."),
+                Some(("Show me", ui(UiView::Build))),
             );
         }
         let run = |label| Some((label, at(Tab::Run)));
@@ -174,7 +198,12 @@ impl Facts {
             Running::Yes if self.screens == Screens::None => step(
                 Tone::Good,
                 "The app runs. Try it as someone, then plan its own screens.".into(),
-                Some(("Plan the UI", at(Tab::Ui))),
+                Some(("Plan the UI", ui(UiView::Screens))),
+            ),
+            Running::Yes if self.screens == Screens::Planned => step(
+                Tone::Good,
+                "The screens are planned. Choose the look, and have the agent build them.".into(),
+                Some(("Choose the look", ui(UiView::Look))),
             ),
             Running::Yes => step(
                 Tone::Good,
@@ -207,7 +236,8 @@ impl Facts {
             Tab::Access => Tone::Good,
             Tab::Ui => match self.screens {
                 Screens::None => Tone::Quiet,
-                Screens::Good => Tone::Good,
+                Screens::Planned | Screens::Built => Tone::Good,
+                Screens::Wrong(_) => Tone::Wait,
                 Screens::Broken(_) => Tone::Bad,
             },
             Tab::Run => match self.running {
@@ -275,8 +305,12 @@ mod tests {
         assert_eq!(goes(&f), Some(Tab::Run));
         f.running = Running::Yes;
         assert_eq!(goes(&f), Some(Tab::Ui));
-        f.screens = Screens::Good;
+        f.screens = Screens::Planned;
+        assert_eq!(goes(&f), Some(Tab::Ui));
+        f.screens = Screens::Built;
         assert_eq!(goes(&f), Some(Tab::Run));
+        f.screens = Screens::Wrong(2);
+        assert_eq!(goes(&f), Some(Tab::Ui));
         f.screens = Screens::Broken(1);
         assert_eq!(goes(&f), Some(Tab::Ui));
         assert_eq!(f.tone(Tab::Ui), Tone::Bad);

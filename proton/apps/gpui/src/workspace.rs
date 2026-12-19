@@ -28,7 +28,7 @@ pub struct Workspace {
 
 pub enum WorkspaceEvent {
     Reloaded,
-    /// Only the plan of the app's screens changed.
+    /// Only the app's own UI changed: its plan, its look or its last check.
     Screens,
 }
 
@@ -39,14 +39,24 @@ impl Workspace {
         let dir = dir.canonicalize().unwrap_or(dir);
         let (tx, rx) = mpsc::channel::<bool>();
         let ui = dir.join("ui");
-        let plan = dir.join(proton_core::screens::FILE);
+        let ours = [
+            proton_core::screens::FILE,
+            proton_cli::ui::settings::FILE,
+            proton_cli::ui::CONTRACT,
+            proton_cli::ui::test::REPORT,
+        ]
+        .map(|f| dir.join(f));
+        // What a run and a check of the UI write for themselves.
+        let beside = [".proton/ui", ".proton/browser", ".proton/files"].map(|f| dir.join(f));
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(ev) = res {
                 if ev.kind.is_modify() || ev.kind.is_create() || ev.kind.is_remove() {
-                    // The app's UI is no input of Proton's, but for its plan.
-                    let within = |dir: &Path| ev.paths.iter().all(|p| p.starts_with(dir));
-                    if !within(&ui) || ev.paths.iter().any(|p| *p == plan || *p == ui) {
-                        let _ = tx.send(within(&ui));
+                    // The app's UI is no input of Proton's, but for these.
+                    let of_ui =
+                        |p: &Path| p.starts_with(&ui) || beside.iter().any(|b| p.starts_with(b));
+                    let only_ui = ev.paths.iter().all(|p| of_ui(p));
+                    if !only_ui || ev.paths.iter().any(|p| ours.contains(p) || *p == ui) {
+                        let _ = tx.send(only_ui);
                     }
                 }
             }
@@ -58,14 +68,14 @@ impl Workspace {
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
-            // Whether all that changed is the plan.
+            // Whether all that changed is the app's UI.
             if let Some(first) = rx.try_iter().reduce(|a, b| a && b) {
                 cx.background_executor()
                     .timer(Duration::from_millis(150))
                     .await;
-                let only_plan = rx.try_iter().fold(first, |a, b| a && b);
+                let only_ui = rx.try_iter().fold(first, |a, b| a && b);
                 let told = this.update(cx, |w, cx| {
-                    if only_plan {
+                    if only_ui {
                         cx.emit(WorkspaceEvent::Screens);
                     } else {
                         w.reload(cx);

@@ -13,7 +13,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::screens::{
-    check, choices, suggest, Choices, Finding, Kind, Level, Rules, Screen, Screens, FILE,
+    choices, suggest, Choices, Finding, Kind, Level, Rules, Screen, Screens, FILE,
 };
 use std::io::ErrorKind;
 
@@ -92,7 +92,7 @@ impl ScreensView {
             _ if self.error.is_some() => State::Broken(1),
             None => State::None,
             Some(_) => match self.problems().count() {
-                0 => State::Good,
+                0 => State::Planned,
                 n => State::Broken(n),
             },
         }
@@ -130,7 +130,7 @@ impl ScreensView {
             self.suggested = suggest(&rules);
             self.people = rules.people();
             self.found = match &self.plan {
-                Some(p) => check(p, &rules),
+                Some(p) => proton_cli::ui::found(&ws.dir, p, schema, &rules),
                 None => Vec::new(),
             };
             self.choices = self
@@ -547,9 +547,13 @@ impl ScreensView {
                     .child(div().text_sm().text_color(color).child(says)),
             )
             .children(general.map(|f| {
+                let color = match f.level {
+                    Level::Problem => theme.danger,
+                    Level::Note => theme.muted_foreground,
+                };
                 div()
                     .text_sm()
-                    .text_color(theme.muted_foreground)
+                    .text_color(color)
                     .child(format!("{}.", f.message))
             }))
     }

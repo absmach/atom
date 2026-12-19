@@ -37,6 +37,14 @@ pub enum Tab {
     Ui,
 }
 
+/// The steps to the app's own UI.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UiView {
+    Screens,
+    Look,
+    Build,
+}
+
 /// What Design shows beside the source.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DesignView {
