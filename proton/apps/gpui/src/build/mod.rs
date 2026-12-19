@@ -2,6 +2,8 @@
 //! what it is built with. Build: hand all of it to the agent, and check in a
 //! browser what it made.
 
+mod look;
+
 use crate::matrix::MatrixView;
 use crate::next::Screens as State;
 use crate::workspace::{Workspace, WorkspaceEvent};
