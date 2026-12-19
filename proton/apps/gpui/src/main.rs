@@ -16,6 +16,7 @@ mod model_edit;
 mod new_app;
 mod proofs;
 mod query;
+mod run;
 mod sandbox;
 mod schema_edit;
 mod schema_view;

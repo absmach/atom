@@ -9,6 +9,7 @@ use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
 use crate::proofs::{ProofsEvent, ProofsView};
+use crate::run::RunView;
 use crate::source::SourceView;
 use crate::split::{HasSplit, PaneId, Split};
 use crate::sql::{SqlEvent, SqlView};
@@ -32,9 +33,10 @@ pub enum Tab {
     Matrix,
     Tests,
     Inspect,
+    Run,
 }
 
-const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
+const GROUPS: [(&str, &[(Tab, &str)]); 4] = [
     ("", &[(Tab::Design, "Source & model")]),
     ("GENERATED", &[(Tab::Cedar, "Cedar"), (Tab::Sql, "SQL")]),
     (
@@ -46,6 +48,7 @@ const GROUPS: [(&str, &[(Tab, &str)]); 3] = [
             (Tab::Inspect, "Inspect"),
         ],
     ),
+    ("APP", &[(Tab::Run, "Run")]),
 ];
 
 pub struct Studio {
@@ -59,6 +62,7 @@ pub struct Studio {
     matrix: Entity<MatrixView>,
     tests: Entity<TestsView>,
     inspect: Entity<InspectView>,
+    run: Entity<RunView>,
     agent: Entity<AgentPane>,
     database: Entity<DatabaseDialog>,
     split: Split,
@@ -79,6 +83,7 @@ impl Studio {
         let matrix = cx.new(|cx| MatrixView::new(workspace.clone(), cx));
         let tests = cx.new(|cx| TestsView::new(workspace.clone(), window, cx));
         let inspect = cx.new(|cx| InspectView::new(workspace.clone(), window, cx));
+        let run = cx.new(|cx| RunView::new(workspace.clone(), cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
@@ -138,6 +143,7 @@ impl Studio {
             matrix,
             tests,
             inspect,
+            run,
             agent,
             split: Split::default(),
             _subs: subs,
@@ -419,6 +425,7 @@ impl Render for Studio {
             Tab::Matrix => vec![main("Matrix", self.matrix.clone().into_any_element())],
             Tab::Tests => vec![main("Tests", self.tests.clone().into_any_element())],
             Tab::Inspect => vec![main("Inspect", self.inspect.clone().into_any_element())],
+            Tab::Run => vec![main("Run", self.run.clone().into_any_element())],
         };
         // With no app there is nothing to show but the agent that starts one.
         if self.workspace.read(cx).is_empty() {
