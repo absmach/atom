@@ -2,9 +2,11 @@
 //! what, kept in `ui/screens.toml`, and checked against the rules. They say
 //! what each screen shows and offers to whom, not how it is built.
 
+mod check;
 mod rules;
 mod suggest;
 
+pub use check::{check, Finding, Level};
 pub use rules::{Access, Rules};
 pub use suggest::suggest;
 
