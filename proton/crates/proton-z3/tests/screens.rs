@@ -2,7 +2,7 @@
 
 use proton_core::project;
 use proton_core::schema::{compile_for, Runtime, Schema, Source};
-use proton_core::screens::{check, suggest, Finding, Kind, Level, Rules, Screen, Screens};
+use proton_core::screens::{check, choices, suggest, Finding, Kind, Level, Rules, Screen, Screens};
 use proton_core::verify::{Matrix, Verifier};
 use proton_z3::Z3;
 use std::path::Path;
@@ -192,4 +192,62 @@ fn the_check_finds_what_cannot_work() {
     let found = after(&|s| s.screens.retain(|s| s.model != "Item"));
     assert_eq!(found.len(), 2, "read and update: {found:?}");
     assert!(found.iter().all(|f| f.level == Level::Note));
+}
+
+#[test]
+fn changes_by_hand_keep_to_the_rules() {
+    let (schema, matrix) = shop();
+    let rules = Rules::new(&schema, &matrix);
+    let suggested = suggest(&rules);
+    let sound = |s: &Screens| {
+        let found = check(s, &rules);
+        let bad: Vec<_> = found.iter().filter(|f| f.level == Level::Problem).collect();
+        assert!(bad.is_empty(), "{bad:?}");
+    };
+    let mut s = suggested.clone();
+
+    // The customer joins the list of every order, but not for the note.
+    let orders = get(&mut s, "orders");
+    assert_eq!(
+        choices(orders, &rules).roles,
+        ["admin", "customer", "support"]
+    );
+    orders.toggle_role("customer", &rules);
+    assert_eq!(orders.only["note"], ["admin", "support"]);
+    sound(&s);
+    get(&mut s, "orders").toggle_role("customer", &rules);
+    assert!(
+        get(&mut s, "orders").only.is_empty(),
+        "everyone left sees it"
+    );
+
+    // Only an admin can be given the update button.
+    let can = choices(get(&mut s, "order"), &rules);
+    let update = can.actions.iter().find(|a| a.0 == "update").unwrap();
+    assert_eq!(update.1, ["admin"]);
+    assert_eq!(can.parts, ["OrderLine"]);
+    let order = get(&mut s, "order");
+    order.toggle_field("note", &rules);
+    assert!(!order.fields.contains(&"note".into()) && order.only.is_empty());
+    order.toggle_field("note", &rules);
+    assert_eq!(order.only["note"], ["admin", "support"]);
+
+    let new = choices(get(&mut s, "new-order"), &rules);
+    assert_eq!(new.required, ["total"]);
+
+    // A role without a UI, and then with one again.
+    s.toggle_person("customer", &suggested, &rules);
+    assert!(s
+        .screens
+        .iter()
+        .all(|s| !s.roles.contains(&"customer".into())));
+    assert!(s.screens.iter().all(|s| s.id != "my-orders"));
+    let found = check(&s, &rules);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].message, "no screen is for customer");
+    s.toggle_person("customer", &suggested, &rules);
+    assert_eq!(get(&mut s, "my-orders").roles, ["customer"]);
+    assert_eq!(get(&mut s, "my-orders").actions["create"], ["customer"]);
+    sound(&s);
+    assert_eq!(s.screens.len(), suggested.screens.len());
 }

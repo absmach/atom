@@ -3,7 +3,7 @@
 
 use anyhow::{bail, Context, Result};
 use proton_core::schema::Schema;
-use proton_core::screens::{self, Access, Finding, Kind, Level, Rules, Screens};
+use proton_core::screens::{self, Access, Finding, Level, Rules, Screens};
 use proton_core::verify::{Matrix, Verifier};
 use proton_z3::Z3;
 use std::fs;
@@ -76,11 +76,7 @@ fn print_plan(plan: &Screens, rules: &Rules) {
         if !s.parts.is_empty() {
             println!("  {:<8} {}", "lists", s.parts.join(", "));
         }
-        let action = match s.kind {
-            Kind::List | Kind::Detail => "read",
-            Kind::Create => "create",
-            Kind::Edit => "update",
-        };
+        let action = screens::needs(s.kind);
         for r in &s.roles {
             if let Access::When(ways) = rules.access(&s.model, action, r) {
                 let ways: Vec<String> = ways.iter().map(|w| w.join(" and ")).collect();

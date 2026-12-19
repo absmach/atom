@@ -3,10 +3,12 @@
 //! what each screen shows and offers to whom, not how it is built.
 
 mod check;
+mod edit;
 mod rules;
 mod suggest;
 
 pub use check::{check, Finding, Level};
+pub use edit::{choices, needs, Choices};
 pub use rules::{Access, Rules};
 pub use suggest::suggest;
 
@@ -40,7 +42,8 @@ pub struct Screen {
     /// Fields that only some of the roles see or change.
     #[serde(default)]
     pub only: IndexMap<String, Vec<String>>,
-    /// `create`, `update`, `delete` or an action of the app's own, with the roles each is offered to.
+    /// `create`, `update`, `delete` or an action of the app's own, with the
+    /// roles each is offered to.
     #[serde(default)]
     pub actions: IndexMap<String, Vec<String>>,
     /// Fields the form sets without asking: `caller`, `now`, or a value.

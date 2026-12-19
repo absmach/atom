@@ -2,6 +2,7 @@
 //! open, a button Atom would refuse, a form that cannot be sent, and what the
 //! rules allow that no screen is for.
 
+use super::edit::needs;
 use super::rules::{required, shown, Access, Rules};
 use super::{Kind, Screen, Screens};
 use crate::schema::{Field, FieldType, Model, Scalar};
@@ -97,11 +98,7 @@ impl Check<'_> {
         if s.roles.is_empty() {
             self.problem("nobody opens it: name its roles".into());
         }
-        let action = match s.kind {
-            Kind::List | Kind::Detail => "read",
-            Kind::Create => "create",
-            Kind::Edit => "update",
-        };
+        let action = needs(s.kind);
         let opens: Vec<String> = self
             .known(&s.roles, true)
             .into_iter()
@@ -230,12 +227,26 @@ impl Check<'_> {
 /// What the rules allow that no screen offers: left out on purpose, or
 /// forgotten.
 fn unoffered(screens: &Screens, rules: &Rules, out: &mut Vec<Finding>) {
-    for m in rules
-        .schema
-        .models
-        .values()
-        .filter(|m| rules.has_screens(m))
-    {
+    let opens = |r: &String| screens.screens.iter().any(|s| s.roles.contains(r));
+    // One note for a role left without a UI, not one for all it may do.
+    let (people, without): (Vec<String>, Vec<String>) = rules.people().into_iter().partition(opens);
+    let models = || {
+        rules
+            .schema
+            .models
+            .values()
+            .filter(|m| rules.has_screens(m))
+    };
+    let reads = |r: &String| models().any(|m| rules.can(&m.name, "read", r));
+    let without: Vec<String> = without.into_iter().filter(reads).collect();
+    if !without.is_empty() {
+        out.push(Finding {
+            level: Level::Note,
+            screen: None,
+            message: format!("no screen is for {}", without.join(", ")),
+        });
+    }
+    for m in models() {
         let of = || screens.screens.iter().filter(|s| s.model == m.name);
         for action in ["read", "create", "update", "delete"] {
             let offered = |role: &String| {
@@ -253,7 +264,7 @@ fn unoffered(screens: &Screens, rules: &Rules, out: &mut Vec<Finding>) {
                 })
             };
             let missing: Vec<String> = rules
-                .who(&m.name, action, &rules.people())
+                .who(&m.name, action, &people)
                 .into_iter()
                 .filter(|r| {
                     action != "update" && action != "delete" || rules.can(&m.name, "read", r)
