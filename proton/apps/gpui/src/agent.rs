@@ -2,6 +2,7 @@
 //! terminal in the project folder, with Proton's tools configured for that
 //! run only (nothing is written to their settings).
 
+use crate::new_app::{NewAppForm, StartNewApp};
 use crate::terminal::{Command, TerminalEvent, TerminalView};
 use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
@@ -16,7 +17,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const AGENTS: [(&str, &str); 2] = [("Claude Code", "claude"), ("Codex", "codex")];
+pub const AGENTS: [(&str, &str); 2] = [("Claude Code", "claude"), ("Codex", "codex")];
 
 pub enum AgentEvent {
     /// Fold the pane to its strip; the agent keeps running.
@@ -30,8 +31,11 @@ impl EventEmitter<AgentEvent> for AgentPane {}
 pub struct AgentPane {
     workspace: Entity<Workspace>,
     kind: Entity<SelectState<Vec<SharedString>>>,
+    /// The questions shown in a folder with no app yet.
+    new_app: Entity<NewAppForm>,
     terminal: Option<Entity<TerminalView>>,
     message: Option<SharedString>,
+    _new_app: Subscription,
     _subs: Vec<Subscription>,
 }
 
@@ -51,6 +55,10 @@ fn find(program: &str) -> Option<PathBuf> {
     dirs.into_iter()
         .map(|d| d.join(program))
         .find(|p| p.is_file())
+}
+
+pub fn installed(program: &str) -> bool {
+    find(program).is_some()
 }
 
 /// The agent's command line. Claude Code gets Proton's plugin (the Cedar
@@ -96,13 +104,23 @@ fn command(kind: &str, dir: &Path, prompt: Option<&str>) -> Result<Command, Stri
 impl AgentPane {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let labels: Vec<SharedString> = AGENTS.iter().map(|(l, _)| (*l).into()).collect();
-        let kind = cx.new(|cx| SelectState::new(labels, Some(IndexPath::new(0)), window, cx));
+        let first = AGENTS.iter().position(|(_, p)| installed(p)).unwrap_or(0);
+        let kind = cx.new(|cx| SelectState::new(labels, Some(IndexPath::new(first)), window, cx));
+        let dir = workspace.read(cx).dir.clone();
+        let new_app = cx.new(|cx| NewAppForm::new(dir, kind.clone(), window, cx));
+        let started = cx.subscribe_in(&new_app, window, |this, _, _: &StartNewApp, window, cx| {
+            let dir = this.workspace.read(cx).dir.clone();
+            let text = crate::agent_context::new_app(&dir, &proton_cli::studio::plugin_dir());
+            this.start(Some(&text), window, cx);
+        });
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         Self {
             workspace,
             kind,
+            new_app,
             terminal: None,
             message: None,
+            _new_app: started,
             _subs: Vec::new(),
         }
     }
@@ -166,58 +184,6 @@ impl AgentPane {
     }
 }
 
-impl AgentPane {
-    /// Start the agent afresh on the questions that make a new app.
-    fn ask_new_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = self.workspace.read(cx).dir.clone();
-        let text = crate::agent_context::new_app(&dir, &proton_cli::studio::plugin_dir());
-        self.stop(cx);
-        self.start(Some(&text), window, cx);
-    }
-
-    /// What the pane offers in a folder with no app yet.
-    fn new_app(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        div()
-            .p_4()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_3()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child("New app"),
-            )
-            .child(div().text_sm().child(
-                "The agent asks a few questions, shows you the plan, then writes the app and \
-                 proves its rules.",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .children([
-                        "1. What it keeps: in your words, or pasted JSON",
-                        "2. How it works, and what must never happen",
-                        "3. How the records relate, where unclear",
-                        "4. Optional parts: groups, sharing, devices, files…",
-                    ]),
-            )
-            .child(
-                Button::new("new-app")
-                    .primary()
-                    .label("Start the questions")
-                    .tooltip("Start the agent chosen above in this folder")
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_new_app(window, cx))),
-            )
-    }
-}
-
 impl Render for AgentPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -238,20 +204,23 @@ impl Render for AgentPane {
                     .border_b_1()
                     .border_color(theme.border)
                     .child(div().font_weight(FontWeight::BOLD).child("Agent"))
-                    .child(div().w(px(150.)).child(Select::new(&self.kind).small()))
+                    // The questions pick the agent themselves.
+                    .when(running || !empty, |d| {
+                        d.child(div().w(px(150.)).child(Select::new(&self.kind).small()))
+                    })
                     .when(!running && !empty, |d| {
                         d.child(Button::new("start").tooltip("Start the agent in the project folder, with Proton's tools").primary().small().label("Start").on_click(
                             cx.listener(|this, _, window, cx| this.start(None, window, cx)),
                         ))
                     })
                     .when(running, |d| {
-                        d.child(Button::new("restart").tooltip("Stop the agent and start a new run").ghost().small().label("Restart").on_click(
+                        d.child(Button::new("restart").tooltip(if empty { "Stop the agent and go back to your answers" } else { "Stop the agent and start a new run" }).ghost().small().label(if empty { "Back to the questions" } else { "Restart" }).on_click(
                             cx.listener(|this, _, window, cx| {
-                                if this.workspace.read(cx).is_empty() {
-                                    return this.ask_new_app(window, cx);
-                                }
                                 this.stop(cx);
-                                this.start(None, window, cx);
+                                // With no app yet, stopping shows the questions again.
+                                if !this.workspace.read(cx).is_empty() {
+                                    this.start(None, window, cx);
+                                }
                             }),
                         ))
                     })
@@ -265,7 +234,7 @@ impl Render for AgentPane {
             })
             .child(div().flex_1().min_h_0().map(|d| match &self.terminal {
                 Some(t) => d.child(t.clone()),
-                None if empty => d.child(self.new_app(cx)),
+                None if empty => d.child(self.new_app.clone()),
                 None => d.p_3().text_sm().text_color(theme.muted_foreground).child(
                     "Start Claude Code or Codex in the project folder. It gets Proton's \
                      MCP tools for this run (Claude Code also the Cedar skill); its edits \

@@ -311,10 +311,13 @@ matched, what each field allows), saving it as a test case if you like.
 The **Agent** pane runs your own Claude Code or Codex in a terminal in the
 project folder, with Proton's tools for that run only; while it runs, the
 source editor is read-only. In a folder with no app yet
-(`proton-studio my-new-app` makes the folder), the pane offers **Start the
-questions**: the agent asks what the app keeps (in words or pasted JSON), how
-it works, how records relate and which optional parts it needs, shows a plan,
-then writes the app, its tests and migrations, and proves the rules. Panels resize and swap from the lines between
+(`proton-studio my-new-app` makes the folder), the pane asks first:
+which agent builds it, what the app is, what it keeps (in words or pasted
+JSON), who may do what and how records relate, what must never happen, and
+which optional parts and lists it needs. The answers are saved in
+`.proton/new-app.md`. The agent reads them, asks about what is still open,
+shows a plan, then writes the app, its tests and migrations, and proves the
+rules. Panels resize and swap from the lines between
 them, the outer ones fold from the window's corners, and the button in a
 panel's bottom corner fills the window with it. Proofs, Tests and Inspect
 have a search box. The sun or moon in the header switches between the

@@ -4,7 +4,6 @@
 
 mod agent;
 mod agent_context;
-#[cfg(test)]
 mod answers;
 mod condition;
 mod database;
@@ -16,6 +15,7 @@ mod inspect;
 mod layout;
 mod matrix;
 mod model_edit;
+mod new_app;
 mod proofs;
 mod query;
 mod sandbox;

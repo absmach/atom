@@ -94,13 +94,15 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
     s
 }
 
-/// The request that starts a new app in an empty folder: the agent interviews
-/// the person, then writes it. Codex has no plugins, so it gets the skill by path.
+/// The request that starts a new app in an empty folder: the agent reads the
+/// answers given in Studio, asks about what is open, then writes the app. Codex has no plugins, so it gets the skill by path.
 pub fn new_app(dir: &Path, plugin: &Path) -> String {
     format!(
-        "Start a new Atom app in {}, which has none yet. Interview me first, then build it, as the \
-         proton-new-app skill says. If you do not have that skill, read and follow {}.",
+        "Start a new Atom app in {}, which has none yet. My answers to the first questions are in \
+         {}: read them, ask me only about what is still open, show me the plan, then build it, as \
+         the proton-new-app skill says. If you do not have that skill, read and follow {}.",
         dir.display(),
+        crate::answers::ANSWERS,
         plugin.join("skills/proton-new-app/SKILL.md").display()
     )
 }
