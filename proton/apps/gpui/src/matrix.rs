@@ -54,7 +54,7 @@ impl MatrixView {
             .as_ref()
             .and_then(|p| p.schema.clone())
         else {
-            self.error = Some("The sources do not compile; see Source & model.".into());
+            self.error = Some("The sources do not compile; see Design.".into());
             cx.notify();
             return;
         };

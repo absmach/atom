@@ -256,7 +256,7 @@ impl RunView {
             .when(self.people.len() == 1, |d| {
                 d.child(muted().child(
                     "Only the administrator so far. To try the app as its users, put seed data \
-                     in seeds/sqlite (the agent can write it from the SQL view), then Reset and \
+                     in seeds/sqlite (the agent can write it from the Data tab), then Reset and \
                      reseed.",
                 ))
             })

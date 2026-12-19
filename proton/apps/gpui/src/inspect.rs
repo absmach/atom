@@ -576,7 +576,7 @@ impl Render for InspectView {
                 d.child(
                     div()
                         .text_color(theme.muted_foreground)
-                        .child("Inspect needs fixtures with callers in access.tests.toml."),
+                        .child("This needs fixtures with callers in access.tests.toml."),
                 )
             })
             .children(

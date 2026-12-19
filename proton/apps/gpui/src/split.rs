@@ -15,7 +15,7 @@ use std::rc::Rc;
 pub enum PaneId {
     Source,
     Graph,
-    /// The current view, on tabs other than Source & model.
+    /// The current view, on tabs other than Design.
     Main,
     Agent,
 }

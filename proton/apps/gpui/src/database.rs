@@ -1,4 +1,4 @@
-//! The database block of the SQL view: open or create a SQLite file or
+//! The database block of the Data tab: open or create a SQLite file or
 //! connect to Postgres, apply the migrations, load seed data (written by
 //! the agent on request), explain the list queries, and apply row-level
 //! security and the access tables. Queries go through the query box.
@@ -595,7 +595,7 @@ impl DatabaseView {
              unset). Respect NOT NULL, CHECK, UNIQUE and foreign keys; give explicit ids and insert parents before \
              children. Make the file re-runnable: delete the rows of these tables first, children before parents. \
              Do not change the schema, policies, properties or migrations. When it is written, say so: it is \
-             loaded from Studio's SQL view with Load seeds, and the row filters can then be tried against it.",
+             loaded from Studio's Data tab with Load seeds, and the row filters can then be tried against it.",
             self.described
         );
         cx.emit(DatabaseEvent::Ask(task));

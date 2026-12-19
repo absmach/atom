@@ -1,5 +1,5 @@
-//! The window: a header with the views, grouped as input (Source & model),
-//! generated output (Cedar, SQL) and checks (proofs, matrix, tests).
+//! The window: a header with the four tabs (Design, Data, Access, Run), the
+//! views inside Design and Access, and the agent beside them.
 
 use crate::agent::{AgentEvent, AgentPane};
 use crate::agent_context;
@@ -20,40 +20,85 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState},
     theme::ActiveTheme as _,
-    Icon, Sizable as _,
+    Icon, Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Design,
-    Cedar,
-    Sql,
-    Proofs,
-    Matrix,
-    Tests,
-    Inspect,
+    Data,
+    Access,
     Run,
 }
 
-const GROUPS: [(&str, &[(Tab, &str)]); 4] = [
-    ("", &[(Tab::Design, "Source & model")]),
-    ("GENERATED", &[(Tab::Cedar, "Cedar"), (Tab::Sql, "SQL")]),
+/// What Design shows beside the source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DesignView {
+    Model,
+    Cedar,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AccessView {
+    Who,
+    Proofs,
+    Tests,
+    Why,
+}
+
+const TABS: [(Tab, &str, &str); 4] = [
     (
-        "CHECKS",
-        &[
-            (Tab::Proofs, "Proofs"),
-            (Tab::Matrix, "Matrix"),
-            (Tab::Tests, "Tests"),
-            (Tab::Inspect, "Inspect"),
-        ],
+        Tab::Design,
+        "Design",
+        "What the app keeps: its schema and model",
     ),
-    ("APP", &[(Tab::Run, "Run")]),
+    (
+        Tab::Data,
+        "Data",
+        "Databases, migrations, seeds and queries",
+    ),
+    (
+        Tab::Access,
+        "Access",
+        "Who may do what, and the checks on it",
+    ),
+    (Tab::Run, "Run", "Start the app and sign in to it"),
+];
+
+const DESIGN_VIEWS: [(DesignView, &str, &str); 2] = [
+    (DesignView::Model, "Model", "The models and how they relate"),
+    (
+        DesignView::Cedar,
+        "Generated Cedar",
+        "The whole schema and policies, with what Proton adds to yours",
+    ),
+];
+
+const ACCESS_VIEWS: [(AccessView, &str, &str); 4] = [
+    (
+        AccessView::Who,
+        "Who may do what",
+        "What each role may do, for every possible record",
+    ),
+    (
+        AccessView::Proofs,
+        "Proofs",
+        "Properties checked for every caller and record",
+    ),
+    (AccessView::Tests, "Tests", "The cases of access.tests.toml"),
+    (
+        AccessView::Why,
+        "Why?",
+        "Pick a person and a record, and see which rules decide",
+    ),
 ];
 
 pub struct Studio {
     workspace: Entity<Workspace>,
     tab: Tab,
+    design: DesignView,
+    access: AccessView,
     source: Entity<SourceView>,
     graph: Entity<GraphView>,
     cedar: Entity<EditorState>,
@@ -97,7 +142,8 @@ impl Studio {
             }),
             cx.subscribe_in(&tests, window, |this, _, ev: &TestsEvent, window, cx| {
                 let TestsEvent::Inspect(case) = ev;
-                this.tab = Tab::Inspect;
+                this.tab = Tab::Access;
+                this.access = AccessView::Why;
                 this.inspect.update(cx, |v, cx| v.show(case, window, cx));
                 cx.notify();
             }),
@@ -135,6 +181,8 @@ impl Studio {
             database,
             workspace,
             tab: Tab::Design,
+            design: DesignView::Model,
+            access: AccessView::Who,
             source,
             graph,
             cedar,
@@ -174,7 +222,7 @@ impl Studio {
                 s.cedar.schema,
                 s.cedar.policies
             ),
-            None => "// The project does not compile; see Source & model.".into(),
+            None => "// The project does not compile; see Design.".into(),
         };
         self.cedar.update(cx, |e, cx| e.set_value(text, window, cx));
     }
@@ -182,6 +230,7 @@ impl Studio {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         if self.tab == Tab::Design
+            && self.design == DesignView::Model
             && !self.split.is_collapsed(PaneId::Graph)
             && key.key == "escape"
             && !key.modifiers.modified()
@@ -235,17 +284,18 @@ impl Studio {
         &self,
         tab: Tab,
         label: &'static str,
+        tip: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let active = self.tab == tab;
         div()
             .id(label)
+            .tooltip(crate::ui::tip(tip))
             .px_3()
             .py_1()
             .rounded_t_md()
             .border_b_2()
-            .text_sm()
             .cursor_pointer()
             .map(|d| {
                 if active {
@@ -269,36 +319,43 @@ impl Studio {
             .child(label)
     }
 
-    /// The database in use, or none: a click opens the Database dialog.
-    fn database_chip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A pane with a choice of views above it.
+    fn with_views<V: Copy + PartialEq + 'static, const N: usize>(
+        &self,
+        views: [(V, &'static str, &'static str); N],
+        now: V,
+        pick: fn(&mut Self, V),
+        body: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
-        let described = self.sql.read(cx).database.read(cx).described();
-        let dialog = self.database.clone();
         div()
-            .id("database-chip")
-            .tooltip(crate::ui::tip("Set up, reset or change the database"))
+            .size_full()
             .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_0p5()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .text_xs()
-            .cursor_pointer()
-            .hover(|s| s.border_color(theme.primary))
-            .on_click(move |_, window, cx| DatabaseDialog::open(dialog.clone(), window, cx))
+            .flex_col()
             .child(
                 div()
-                    .text_color(if described.is_some() {
-                        theme.success
-                    } else {
-                        theme.muted_foreground
-                    })
-                    .child("●"),
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .p_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .children(views.map(|(view, label, tip)| {
+                        Button::new(label)
+                            .small()
+                            .outline()
+                            .label(label)
+                            .tooltip(tip)
+                            .selected(view == now)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                pick(this, view);
+                                cx.notify();
+                            }))
+                    })),
             )
-            .child(described.unwrap_or_else(|| "No database".into()))
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
     }
 
     fn header(
@@ -329,24 +386,11 @@ impl Studio {
             .rev()
             .collect::<Vec<_>>()
             .join("/");
-        let mut nav = div().flex().items_center().gap_1();
-        for (group, tabs) in GROUPS {
-            if !group.is_empty() {
-                nav = nav.child(
-                    div()
-                        .ml_3()
-                        .pl_3()
-                        .border_l_1()
-                        .border_color(theme.border)
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(group),
-                );
-            }
-            for (tab, label) in tabs.iter().copied() {
-                nav = nav.child(self.tab_button(tab, label, cx));
-            }
-        }
+        let nav = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(TABS.map(|(tab, label, tip)| self.tab_button(tab, label, tip, cx)));
         div()
             .flex()
             .items_center()
@@ -360,7 +404,6 @@ impl Studio {
             .child(div().font_weight(FontWeight::BOLD).child("◉ Proton Studio"))
             .child(nav)
             .child(div().flex_1())
-            .child(self.database_chip(cx))
             .child(
                 div()
                     .flex()
@@ -398,34 +441,40 @@ impl HasSplit for Studio {
 impl Render for Studio {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let main = |label: &'static str, el: AnyElement| (PaneId::Main, label, el);
         let mut panes = match self.tab {
-            Tab::Design => vec![
-                (
-                    PaneId::Source,
-                    "Source",
-                    self.source.clone().into_any_element(),
-                ),
-                (
-                    PaneId::Graph,
-                    "Model",
-                    self.graph.clone().into_any_element(),
-                ),
-            ],
-            Tab::Cedar => vec![main(
-                "Cedar",
-                div()
-                    .size_full()
-                    .p_2()
-                    .child(Editor::new(&self.cedar).h_full())
-                    .into_any_element(),
-            )],
-            Tab::Sql => vec![main("SQL", self.sql.clone().into_any_element())],
-            Tab::Proofs => vec![main("Proofs", self.proofs.clone().into_any_element())],
-            Tab::Matrix => vec![main("Matrix", self.matrix.clone().into_any_element())],
-            Tab::Tests => vec![main("Tests", self.tests.clone().into_any_element())],
-            Tab::Inspect => vec![main("Inspect", self.inspect.clone().into_any_element())],
-            Tab::Run => vec![main("Run", self.run.clone().into_any_element())],
+            Tab::Design => {
+                let beside = match self.design {
+                    DesignView::Model => self.graph.clone().into_any_element(),
+                    DesignView::Cedar => div()
+                        .size_full()
+                        .p_2()
+                        .child(Editor::new(&self.cedar).h_full())
+                        .into_any_element(),
+                };
+                let pick = |this: &mut Self, v| this.design = v;
+                let beside = self.with_views(DESIGN_VIEWS, self.design, pick, beside, cx);
+                vec![
+                    (
+                        PaneId::Source,
+                        "Source",
+                        self.source.clone().into_any_element(),
+                    ),
+                    (PaneId::Graph, "Model", beside),
+                ]
+            }
+            Tab::Data => vec![(PaneId::Main, "Data", self.sql.clone().into_any_element())],
+            Tab::Access => {
+                let view = match self.access {
+                    AccessView::Who => self.matrix.clone().into_any_element(),
+                    AccessView::Proofs => self.proofs.clone().into_any_element(),
+                    AccessView::Tests => self.tests.clone().into_any_element(),
+                    AccessView::Why => self.inspect.clone().into_any_element(),
+                };
+                let pick = |this: &mut Self, v| this.access = v;
+                let view = self.with_views(ACCESS_VIEWS, self.access, pick, view, cx);
+                vec![(PaneId::Main, "Access", view)]
+            }
+            Tab::Run => vec![(PaneId::Main, "Run", self.run.clone().into_any_element())],
         };
         // With no app there is nothing to show but the agent that starts one.
         if self.workspace.read(cx).is_empty() {

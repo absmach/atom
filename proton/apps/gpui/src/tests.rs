@@ -16,7 +16,7 @@ use proton_core::eval::World;
 use proton_core::sql::Dialect;
 
 pub enum TestsEvent {
-    /// Open this request in Inspect.
+    /// Open this request in Why?.
     Inspect(Case),
 }
 
@@ -71,7 +71,7 @@ impl TestsView {
         let Some(p) = ws.project.as_ref() else { return };
         let (Some(schema), suite, root) = (p.schema.clone(), p.suite.clone(), ws.dir.clone())
         else {
-            self.run = Some(Err("The sources do not compile; see Source & model.".into()));
+            self.run = Some(Err("The sources do not compile; see Design.".into()));
             cx.notify();
             return;
         };
@@ -270,7 +270,7 @@ impl Render for TestsView {
                             })
                             .child(
                                 Button::new(("inspect", i))
-                                    .tooltip("Open this request in Inspect")
+                                    .tooltip("Open this request in Why?")
                                     .ghost()
                                     .xsmall()
                                     .label("inspect")

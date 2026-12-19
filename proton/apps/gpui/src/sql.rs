@@ -47,7 +47,7 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
     let s = p
         .schema
         .as_ref()
-        .ok_or("the sources do not compile; see Source & model")?;
+        .ok_or("the sources do not compile; see Design")?;
     let roles = role.map(|r| s.role_closure(&[r.to_string()]));
     let mut filters = Vec::new();
     for m in s.models.values().filter(|m| !m.access.is_empty()) {

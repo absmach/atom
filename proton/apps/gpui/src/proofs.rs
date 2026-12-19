@@ -111,7 +111,7 @@ impl ProofsView {
         let version = ws.version;
         let Some(p) = ws.project.as_ref() else { return };
         let Some(schema) = p.schema.clone() else {
-            self.error = Some("The sources do not compile; see Source & model.".into());
+            self.error = Some("The sources do not compile; see Design.".into());
             cx.notify();
             return;
         };

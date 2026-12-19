@@ -1,4 +1,4 @@
-//! The query box of the SQL view: one editor for the sandbox (the test
+//! The query box of the Data tab: one editor for the sandbox (the test
 //! fixtures in a fresh SQLite database) and the connected database. Ctrl+Enter
 //! runs it; completion offers SQL keywords and the tables and columns of the
 //! schema version picked in the sidebar.

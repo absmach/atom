@@ -277,41 +277,45 @@ Proton Studio is a native desktop app built with
 project with Proton's own crates, in process, and reloads whenever a file in
 the folder changes, whoever changed it.
 
-**Source & model** shows the Cedar sources beside the model graph. The
-editor colours Cedar and completes its keywords, Proton's annotations
-after `@`, and the project's models, fields and roles. The graph marks the
-tenant, the models inside it and the built-in ones, with a legend. The
-graph's card also edits the model (add, drop or make optional an attribute,
-add or remove a model), rewriting just that declaration in the schema file.
-**Cedar** shows the effective Cedar schema and policies Proton generated,
-**SQL** has a foldable schema sidebar: the tables as generated from the
-Cedar sources, as they stand after each migration in order (replayed in a
-scratch database: SQLite in memory, Postgres in the local Docker
-container), and in the connected database, each marked against the step
-before. Beside it are the migration and seed files (opened in your editor,
-with what the database has applied), drift from Cedar (each difference with
-its migration), pending table changes and index advice,
-the database (apply migrations, load seeds the agent writes, explain the
-list queries, apply row-level security, build access tables). The
-**Database** dialog, from the header or the SQL view, gets one: pick
-Postgres or SQLite. Postgres is a server Studio runs in Docker for you (one
+It has four tabs, and the agent beside them:
+
+- **Design** shows the Cedar sources beside the model graph. The editor
+  colours Cedar and completes its keywords, Proton's annotations after `@`,
+  and the project's models, fields and roles. The graph marks the tenant, the
+  models inside it and the built-in ones, with a legend. Its card also edits
+  the model (add, drop or make optional an attribute, add or remove a model),
+  rewriting just that declaration in the schema file. **Generated Cedar**
+  shows the whole schema and policies, with what Proton adds to yours.
+- **Data** has the development database (apply migrations, load seeds the
+  agent writes, explain the list queries, apply row-level security, build
+  access tables), the migration and seed files (opened in your editor, with
+  what the database has applied), drift from Cedar (each difference with its
+  migration), pending table changes and index advice. One query box serves
+  the test fixtures and the database, with completion and Ctrl+Enter. Row
+  filters and list queries (click one to put it in the query box) and the
+  generated scripts fold below it. A sidebar lists the tables as generated
+  from the Cedar sources, as they stand after each migration in order
+  (replayed in a scratch database: SQLite in memory, Postgres in the local
+  Docker container), and in the connected database, each marked against the
+  step before.
+- **Access** answers who may do what. **Who may do what** shows each role's
+  answers: yes, no, or only when a condition holds, said in words. **Proofs**
+  proves the properties on every change and shows each counterexample.
+  **Tests** runs `access.tests.toml` through Cedar, the evaluator and SQLite,
+  and checks every list query. **Why?** picks a caller from the fixtures,
+  shows every record and action they may touch, and explains any one decision
+  (which rules held, what Cedar matched, what each field allows), saving it
+  as a test case if you like.
+- **Run** starts the app and lets you sign in to it as anyone in its database
+  ([Run the app](#run-the-app)).
+
+The **Database** dialog, from the Data tab, gets a database: pick Postgres or
+SQLite. Postgres is a server Studio runs in Docker for you (one
 `proton-studio-postgres` container, its data in the `proton-studio-pgdata`
 volume, a database per project named after its folder; a server of your own
-is under Advanced); SQLite is a file in the project. **Reset and
-reseed** there, or beside the open database, starts either over (see
+is under Advanced); SQLite is a file in the project. **Reset and reseed**
+there, or beside the open database, starts either over (see
 [Development database](#development-database)).
-There is also one query box for the sandbox or the
-database, with completion and Ctrl+Enter. Row filters and list queries
-(click one to put it in the query box) and the generated scripts fold below.
-**Proofs** proves the properties on every change and shows each
-counterexample; **Matrix** shows what each role may do: yes, no, or only
-when a condition holds, said in words beside the table; **Tests** runs
-`access.tests.toml` through Cedar, the evaluator and SQLite, and checks every list query; **Inspect**
-picks a caller from the fixtures, shows every record and action it may
-touch, and explains any one decision (which rules held, what Cedar
-matched, what each field allows), saving it as a test case if you like. **Run**
-starts the app and lets you sign in to it as anyone in its database
-([Run the app](#run-the-app)).
 
 The **Agent** pane runs your own Claude Code or Codex in a terminal in the
 project folder, with Proton's tools for that run only; while it runs, the
@@ -324,7 +328,7 @@ which optional parts and lists it needs. The answers are saved in
 shows a plan, then writes the app, its tests and migrations, and proves the
 rules. Panels resize and swap from the lines between
 them, the outer ones fold from the window's corners, and the button in a
-panel's bottom corner fills the window with it. Proofs, Tests and Inspect
+panel's bottom corner fills the window with it. Proofs, Tests and Why?
 have a search box. The sun or moon in the header switches between the
 black and yellow theme and a light one. Opening another folder is being moved over from the earlier
 web UI (kept on the `tauri` branch). `proton-studio mcp [dir]` is Proton's MCP server, so an agent
@@ -336,7 +340,7 @@ started from the app needs nothing else installed.
 ## Migrations
 
 The tables are yours to adjust; the row filters are not. `proton migrate`
-(or **Generate migration** in Studio's SQL view) writes the table changes
+(or **Generate migration** in Studio's Data tab) writes the table changes
 since the last migration as a numbered file in `migrations/postgres/` or
 `migrations/sqlite/`, beside `schema.json`, a snapshot of what it generated.
 New tables, columns and indexes are written as SQL; anything that can lose
@@ -365,7 +369,7 @@ expression indexes are yours to write in the migration files; they do not
 count as drift.
 
 **Squash.** Once the model has settled, `proton migrate --squash` (or
-**Squash** in Studio's SQL view, or the `migrate` MCP tool) replaces the
+**Squash** in Studio's Data tab, or the `migrate` MCP tool) replaces the
 files with one `0001_init.sql` that creates the tables as they stand. A file
 changed by hand would lose its edits, so squashing refuses unless
 `--force`; Studio's **Ask the agent to squash** squashes and carries the
@@ -374,7 +378,7 @@ edits over. A database that applied the old files needs to start fresh.
 **Drift.** Edited migrations must still give the tables Cedar describes.
 `proton check --migrations` (and `proton test --sql` / `--pg` for their
 dialect, the `check` MCP tool with `migrations`, and the Drift section of
-Studio's SQL view) runs the generated tables and the migration files in a
+Studio's Data tab) runs the generated tables and the migration files in a
 scratch database each (SQLite in memory, Postgres in the local Docker
 container), reads both back from the database's catalog and compares them.
 What decides the data that can exist must match: every field's column, its
@@ -409,7 +413,7 @@ file open must open it again.
 
 ## Run the app
 
-**Run the app** in Studio's Run view, or `proton run [dir]`, starts Atom on a
+**Run the app** in Studio's Run tab, or `proton run [dir]`, starts Atom on a
 project with `runtime = "atom"`, and Atom's console beside it. It makes a
 database of its own, `.proton/atom.sqlite`, from `migrations/sqlite/` and
 `seeds/sqlite/`.
@@ -444,7 +448,7 @@ A row filter decides one record. An API also lists, filters, sorts and
 joins, and each of those can leak what the rules hide or be slow without
 the right indexes. Proton covers them from the same rules.
 
-**List queries** (`proton list`, the `list` tool, the SQL view). The
+**List queries** (`proton list`, the `list` tool, the Data tab). The
 records of a model a caller may read, as the read rule decides for one
 record. A field with a read rule of its own (`read.budget`) comes back NULL
 where the caller may not read it, and filters and sorts on it only see the
@@ -459,7 +463,7 @@ evaluator.
 whether they can read the record, or listing the records reveals it. The
 `no_hidden_read` property proves it for every field with a read rule.
 
-**Index advice** (`proton advise`, the `advise` tool, the SQL view). The
+**Index advice** (`proton advise`, the `advise` tool, the Data tab). The
 indexes the row filters and lists lean on, read off the rules: a compared
 field after the tenant column, both columns of a join table a rule checks
 membership in (the caller's first when lists use it), and each reference column a list comes back through when a

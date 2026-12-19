@@ -1,4 +1,4 @@
-//! The schema sidebar of the SQL view: the tables as Proton generates them
+//! The schema sidebar of the Data tab: the tables as Proton generates them
 //! from the Cedar sources, as they stand after each migration in order, and
 //! in the connected database, each marked against the one before it.
 //!
