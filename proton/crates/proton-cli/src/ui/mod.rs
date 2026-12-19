@@ -6,6 +6,7 @@ pub mod contract;
 pub mod guide;
 pub mod plan;
 pub mod settings;
+mod tab;
 
 use anyhow::{bail, Context as _, Result};
 use proton_core::schema::Schema;
