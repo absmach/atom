@@ -3,6 +3,7 @@
 //! browser what it made.
 
 mod look;
+mod steps;
 
 use crate::matrix::MatrixView;
 use crate::next::Screens as State;
