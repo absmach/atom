@@ -5,6 +5,7 @@
 
 pub mod console;
 pub mod database;
+pub mod gateway;
 pub mod http;
 pub mod process;
 
