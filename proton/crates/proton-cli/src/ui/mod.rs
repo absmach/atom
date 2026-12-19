@@ -1,6 +1,7 @@
 //! The app's own UI: its screens, how it should look and what it is built with.
 
 pub mod contract;
+pub mod guide;
 pub mod plan;
 pub mod settings;
 
