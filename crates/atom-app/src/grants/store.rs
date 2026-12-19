@@ -282,6 +282,33 @@ impl App {
         Ok(tx)
     }
 
+    /// Delete the grants that name record `id` of `model`, which is being
+    /// deleted in `tx`: those on it, and those to it as a group of callers.
+    pub(crate) async fn forget_grants(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        model: &str,
+        id: Uuid,
+    ) -> Result<(), ListError> {
+        let Some(grants) = self.schema().models.get(GRANT) else {
+            return Ok(());
+        };
+        let grants = proton_core::sql::ident(&grants.table);
+        for (field, column) in [("resource_type", "resource_id"), ("group_type", "group_id")] {
+            if !values(self, GRANT, field).iter().any(|m| m == model) {
+                continue;
+            }
+            let sql = format!("DELETE FROM {grants} WHERE {field} = $1 AND {column} = $2");
+            match tx {
+                DbTransaction::Postgres(conn) => {
+                    postgres::forget(conn, &sql, model, id).await?;
+                }
+                DbTransaction::Sqlite(conn) => sqlite::forget(conn, &sql, model, id).await?,
+            }
+        }
+        Ok(())
+    }
+
     /// Make a custom role of `templates` in `tenant`, for whoever manages
     /// access to the tenant. Returns its id.
     pub async fn create_role(

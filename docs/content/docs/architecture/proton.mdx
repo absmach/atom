@@ -597,7 +597,15 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   CHECK`): time off whose end would come before its start is refused, and so
   is an update that takes a record out of its editor's own reach, such as an
   owner handing a business to someone else. Such a hand-over needs a rule
-  that allows the result, an admin's for example.
+  that allows the result, an admin's for example. A field that refers to a
+  record other than a caller (a channel's group, a note's collection) moves
+  the record into it, so its own `update.<field>` rule is checked on the
+  result too: a record does not get by an update where that rule would not let
+  it be. Clearing the field, and references to callers (an owner, an
+  assignee), need the field's rule on the record before the change only.
+- **Ids and grants end with their record.** Atom makes the id of a new record:
+  `/app/create` refuses one in `values` (400). `/app/delete` also deletes the
+  grants on the record and, when it is a group of callers, those made to it.
 - **What the app's write API leaves to Atom's.** An update never moves a record
   to another tenant. On callers and tenants, `status`, `managed_by` and
   `revision` are not written through `/app/*` (400): Atom's own API changes a

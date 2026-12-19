@@ -119,6 +119,21 @@ pub(super) async fn delete(
     .map(|r| r.rows_affected() > 0)
 }
 
+/// Run `sql`, which deletes the grants that name record `id` of `model`.
+pub(super) async fn forget(
+    conn: &mut PgConnection,
+    sql: &str,
+    model: &str,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(sql)
+        .bind(model)
+        .bind(id)
+        .execute(conn)
+        .await
+        .map(drop)
+}
+
 /// Make a custom role of `templates`; its id.
 pub(super) async fn insert_role(
     conn: &mut PgConnection,

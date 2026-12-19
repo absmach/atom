@@ -15,7 +15,8 @@
 //! - Each table gets one policy per action: read is `SELECT USING`, create
 //!   `INSERT WITH CHECK`, update `UPDATE USING … WITH CHECK` (the row must
 //!   still pass after the change), delete `DELETE USING`.
-//! - Field update rules are a trigger; field read rules a view
+//! - Field update rules are a trigger, which checks a reference that moves the
+//!   row into another record on the new row too; field read rules a view
 //!   (`<table>_visible`) that shows NULL where the caller may not read.
 //!
 //! Policies bind the application's role, not the owner: apply this as the
@@ -191,8 +192,14 @@ fn field_rules(schema: &Schema, m: &Model, member: &str, s: &mut String) {
             .filter(|(f, _)| !matches!(m.fields[f].ty, FieldType::Many { .. }))
             .map(|(f, func)| {
                 let c = ident(&m.fields[f].column);
+                // A move is checked where it ends too.
+                let entered = if crate::write::moves(schema, &m.fields[f]) {
+                    format!(" AND (NEW.{c} IS NULL OR {func}(NEW))")
+                } else {
+                    String::new()
+                };
                 format!(
-                    "  IF NEW.{c} IS DISTINCT FROM OLD.{c} AND NOT ({member}{func}(OLD)) THEN\n    RAISE EXCEPTION 'not allowed to update {}.{f}' USING ERRCODE = '42501';\n  END IF;",
+                    "  IF NEW.{c} IS DISTINCT FROM OLD.{c} AND NOT ({member}{func}(OLD){entered}) THEN\n    RAISE EXCEPTION 'not allowed to update {}.{f}' USING ERRCODE = '42501';\n  END IF;",
                     m.name
                 )
             })
@@ -258,5 +265,34 @@ mod tests {
         assert!(sql
             .contains("CREATE OR REPLACE VIEW \"project_visible\" WITH (security_invoker = true)"));
         assert!(sql.contains("BEFORE UPDATE ON \"project\""));
+    }
+
+    #[test]
+    fn a_move_is_checked_on_the_new_row_too() {
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = crate::schema::compile(&[
+            source(
+                "schema/app.cedarschema",
+                r#"@tenant entity Org { name: String, admin: Role };
+                   entity Folder { org: Org, owner: User };
+                   entity Page { org: Org, owner: User, folder?: Folder };"#,
+            ),
+            source(
+                "schema/app.cedar",
+                r#"permit (principal, action in [Action::"update", Action::"update.owner"], resource is Page)
+                   when { resource.owner == principal };
+                   permit (principal, action == Action::"update.folder", resource is Page)
+                   when { resource has folder && resource.folder.owner == principal };"#,
+            ),
+        ]);
+        let sql = script(&c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics)));
+        assert!(
+            sql.contains("(NEW.\"folder_id\" IS NULL OR proton_page_update_folder_id(NEW))"),
+            "{sql}"
+        );
+        assert!(!sql.contains("proton_page_update_owner_id(NEW)"), "{sql}");
     }
 }

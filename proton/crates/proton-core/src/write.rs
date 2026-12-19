@@ -7,7 +7,8 @@
 //! The rules are the ones lists and checks use: `create` holds on the new
 //! record, `update` and every touched field's update rule on the record as it
 //! is, `delete` on the record, and a set field's update rule for a member
-//! added or removed.
+//! added or removed. What an update leaves is checked too: see
+//! [`update_result_plan`].
 //!
 //! An update never moves a record to another tenant: the rules speak for the
 //! request's tenant only. On Atom, what Atom keeps of a caller or a tenant
@@ -19,7 +20,7 @@
 use crate::contract::{bind, column_type, missing, AccessContext, Bind, ColumnType, Plan, Source};
 use crate::list::{self, Value};
 use crate::policy::{Action, FieldAction, Target};
-use crate::schema::{FieldType, Lit, Model, Runtime, Schema, Scope};
+use crate::schema::{Field, FieldType, Lit, Model, Runtime, Schema, Scope};
 use crate::sql::{self, ident, kind_column, Dialect};
 use std::collections::BTreeMap;
 
@@ -161,6 +162,15 @@ fn column(schema: &Schema, m: &Model, field: &str, name: &str) -> Result<ColumnT
     )
 }
 
+/// Whether field `f` puts its record in another one that is not a caller: a
+/// note in a collection, an app in a project. Its update rule speaks for both
+/// ends of a move, the record left and the record entered. A reference to a
+/// caller (an owner, an assignee) is handed over by whoever holds it, so its
+/// rule speaks for the record as it was.
+pub(crate) fn moves(schema: &Schema, f: &Field) -> bool {
+    matches!(&f.ty, FieldType::Ref { target } if schema.models[target].principal.is_none())
+}
+
 fn lit(l: &Lit) -> Value {
     match l {
         Lit::Bool(b) => Value::Bool(*b),
@@ -241,8 +251,10 @@ fn assignments(
 }
 
 /// Create a record of `model` with `values`, where the caller's create rule
-/// holds on it. Fields left out take their default; the tenant reference
-/// defaults to the request tenant. Returns the new id.
+/// holds on it. Fields left out take their default, or NULL; the tenant
+/// reference defaults to the request tenant. Returns the new id. On Atom the
+/// id is made here: one a caller chose could be that of a deleted record, with
+/// whatever still names it.
 pub fn create_plan(
     schema: &Schema,
     model_name: &str,
@@ -267,7 +279,11 @@ pub fn create_plan(
             Some(l) => {
                 values.insert(f.name.clone(), Some(lit(l)));
             }
-            None if f.optional || f.implicit => {}
+            // The rule may read it: the new record has the column, as NULL.
+            None if f.optional => {
+                values.insert(f.name.clone(), None);
+            }
+            None if f.implicit => {}
             None => return Err(format!("{model_name}.{} is required", f.name)),
         }
     }
@@ -276,7 +292,10 @@ pub fn create_plan(
     let mut cols = assignments(schema, m, &values, &mut params)?;
     // The id: given (Proton's own runtime), or made here (Atom's UUIDs).
     let id_expr = match (id, schema.runtime, d) {
-        (Some(v), _, _) => {
+        (Some(_), Runtime::Atom, _) => {
+            return Err(format!("{model_name}.id is made by Atom: leave it out"))
+        }
+        (Some(v), Runtime::Proton, _) => {
             params.insert(
                 "record".into(),
                 Param {
@@ -357,6 +376,44 @@ pub fn update_plan(
     };
     let text = format!(
         "UPDATE {} AS t SET {set} WHERE t.id = :record AND ({}) RETURNING id",
+        ident(&m.table),
+        rules.join(") AND (")
+    );
+    finish(&text, &params, ctx, d)
+}
+
+/// Whether an update of `values` left record `id` of `model` as the rules
+/// allow: a row when it did. To run after [`update_plan`], in its transaction,
+/// which is undone otherwise. The update rule holds on the record as it now
+/// is, and so does the update rule of each field written that moved it into
+/// another record (see [`moves`]): else whoever may move a record could put it
+/// where they may not create one.
+pub fn update_result_plan(
+    schema: &Schema,
+    model_name: &str,
+    id: &Value,
+    values: &Values,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let m = model(schema, model_name)?;
+    let params = BTreeMap::from([(
+        "record".to_string(),
+        Param {
+            value: Some(id.clone()),
+            ty: ColumnType::Id,
+        },
+    )]);
+    let entered = values
+        .iter()
+        .filter(|(f, v)| v.is_some() && m.fields.get(*f).is_some_and(|f| moves(schema, f)))
+        .map(|(f, _)| Target::Field(f.clone(), FieldAction::Update));
+    let rules = std::iter::once(Target::Action(Action::Update))
+        .chain(entered)
+        .map(|target| filter(schema, m, target, ctx, d, "t"))
+        .collect::<Vec<_>>();
+    let text = format!(
+        "SELECT t.id FROM {} t WHERE t.id = :record AND ({})",
         ident(&m.table),
         rules.join(") AND (")
     );
@@ -506,12 +563,20 @@ mod tests {
                 entity Tenant { name: String, admin: Role };
                 entity Device { serial?: String };
                 entity Rule in [Tenant] { tenant: Tenant, status: String };
+                entity Folder in [Tenant] { tenant: Tenant, owner: Human };
+                entity Page in [Folder] { tenant: Tenant, owner: Human, folder?: Folder };
                 "#,
             ),
             source(
                 "schema/app.cedar",
                 r#"permit (principal, action == Action::"update", resource is Rule)
-                   when { principal in resource.tenant.admin };"#,
+                   when { principal in resource.tenant.admin };
+                   permit (principal, action in [Action::"create", Action::"update"], resource is Page)
+                   when { resource.owner == principal };
+                   permit (principal, action == Action::"update.folder", resource is Page)
+                   when { resource has folder && resource.folder.owner == principal };
+                   permit (principal, action == Action::"update.owner", resource is Page)
+                   when { resource.owner == principal };"#,
             ),
         ];
         let c = crate::schema::compile_for(&sources, Runtime::Atom);
@@ -585,6 +650,44 @@ mod tests {
             .unwrap()
             .sql
             .contains(guard));
+    }
+
+    /// What an update of `field` is checked for on the record it leaves.
+    fn left(field: &str, value: Option<&str>) -> String {
+        let values = Values::from([(field.into(), value.map(|v| Value::Text(v.into())))]);
+        let id = Value::Text("r".into());
+        update_result_plan(&atom(), "Page", &id, &values, &admin(), Dialect::Sqlite)
+            .unwrap()
+            .sql
+    }
+
+    #[test]
+    fn a_move_is_checked_where_it_ends_too() {
+        let (into, out) = (left("folder", Some("f")), left("folder", None));
+        assert!(into.contains("\"folder\""), "the folder's rule: {into}");
+        assert!(!out.contains("\"folder\""), "in no folder: {out}");
+        // The owner's rule holds of who hands the page over, not of who gets
+        // it: the record's own rule is all that is checked again.
+        assert_eq!(left("owner", Some("ben")), out);
+    }
+
+    #[test]
+    fn a_new_record_has_every_column_its_rule_may_read() {
+        let values = Values::from([("owner".to_string(), Some(Value::Text("ada".into())))]);
+        for d in [Dialect::Postgres, Dialect::Sqlite] {
+            let plan = create_plan(&atom(), "Page", &values, &admin(), d).unwrap();
+            assert!(plan.sql.contains("\"folder_id\""), "{}", plan.sql);
+        }
+    }
+
+    #[test]
+    fn atom_makes_the_ids_of_new_records() {
+        let values = Values::from([
+            ("id".to_string(), Some(Value::Text("gone".into()))),
+            ("owner".to_string(), Some(Value::Text("ada".into()))),
+        ]);
+        let e = create_plan(&atom(), "Page", &values, &admin(), Dialect::Postgres).unwrap_err();
+        assert!(e.contains("made by Atom"), "{e}");
     }
 
     #[test]

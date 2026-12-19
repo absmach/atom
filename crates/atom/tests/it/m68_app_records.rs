@@ -31,7 +31,12 @@ async fn pool() -> atom::db::Database {
             r#"permit (principal, action == Action::"inspect", resource is Channel)
                when { principal in resource.workspace.member && context.reason == "audit" };
                permit (principal, action == Action::"read.route", resource is Channel)
-               when { principal in resource.workspace.admin };"#,
+               when { principal in resource.workspace.admin };
+               forbid (principal, action == Action::"create", resource is Channel)
+               when { resource has group && resource.group.name == "closed" };
+               permit (principal, action == Action::"update.group", resource is Channel)
+               when { principal in resource.workspace.operator }
+               unless { resource has group && resource.group.name == "closed" };"#,
         );
         std::env::set_var(atom_app::APP_DIR, &dir);
         let app = atom_app::atom_project().unwrap_or_else(|e| panic!("{e}"));
@@ -254,4 +259,95 @@ async fn grant_recipients_belong_to_the_workspace() {
         let (status, answer) = w.grant(&token, body).await;
         assert_eq!(status, expected, "{answer}");
     }
+}
+
+/// A record does not get by an update where its create rule keeps it out: the
+/// rule of the field that moves it holds where it was and where it goes.
+#[tokio::test]
+#[ignore]
+async fn a_move_needs_its_rule_where_it_ends() {
+    let w = World::start(pool().await).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    w.join(acme, ada, "operator").await;
+    let open = create(&w, &ada_t, acme, "Group", json!({ "name": "open" })).await;
+    let closed = create(&w, &ada_t, acme, "Group", json!({ "name": "closed" })).await;
+
+    let body = json!({ "tenant_id": acme, "model": "Channel", "values": { "name": "in", "group": closed } });
+    let (status, answer) = post(&w, &ada_t, "/app/create", body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    // In no group, which the create rule reads and the request leaves out.
+    let channel = create(&w, &ada_t, acme, "Channel", json!({ "name": "in" })).await;
+    let into = |values: Value| json!({ "tenant_id": acme, "model": "Channel", "id": channel, "values": values });
+    for (values, expected) in [
+        (json!({ "group": closed }), StatusCode::FORBIDDEN),
+        (json!({ "group": open, "name": "moved" }), StatusCode::OK),
+        (
+            json!({ "group": closed, "name": "lost" }),
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let (status, answer) = post(&w, &ada_t, "/app/update", into(values.clone())).await;
+        assert_eq!(status, expected, "{values}: {answer}");
+    }
+    // What was refused changed nothing.
+    let list = json!({ "tenant_id": acme, "model": "Channel" });
+    let (_, page) = post(&w, &ada_t, "/app/list", list).await;
+    let item = &page["items"][0];
+    assert_eq!(
+        (&item["name"], &item["group"]),
+        (&json!("moved"), &json!(open)),
+        "{page}"
+    );
+    let (status, answer) = post(&w, &ada_t, "/app/update", into(json!({ "group": null }))).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+/// Grants end with the record they are on, and with the group they are to; a
+/// new record cannot take the id of a deleted one.
+#[tokio::test]
+#[ignore]
+async fn a_deleted_record_leaves_no_grants_and_no_id_to_take() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (ben, _) = w.person("ben").await;
+    w.join(acme, ada, "operator").await;
+    w.join(acme, ben, "member").await;
+    let group = create(&w, &ada_t, acme, "Group", json!({ "name": "street" })).await;
+    let channel = create(&w, &ada_t, acme, "Channel", json!({ "name": "one" })).await;
+    let kept = create(&w, &ada_t, acme, "Channel", json!({ "name": "two" })).await;
+    let ben = json!({ "type": "human", "id": ben });
+    let street = json!({ "type": "Group", "id": group });
+    for (to, whom, on) in [
+        ("principal", &ben, channel),
+        ("principal", &ben, kept),
+        ("group", &street, kept),
+    ] {
+        let mut body = json!({ "tenant_id": acme, "template": "channel_viewer", "resource": { "type": "Channel", "id": on } });
+        body[to] = whom.clone();
+        let (status, answer) = w.grant(&ada_t, body).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+    }
+    let grants = || async {
+        let sql = "SELECT count(*) FROM grants WHERE tenant_id = $1";
+        let (n,): (i64,) = query_as(sql, sql)
+            .bind(acme)
+            .fetch_one(&db)
+            .await
+            .expect("grants");
+        n
+    };
+    assert_eq!(grants().await, 3);
+    for (model, id, left) in [("Channel", channel, 2), ("Group", group, 1)] {
+        let body = json!({ "tenant_id": acme, "model": model, "id": id });
+        let (status, answer) = post(&w, &ada_t, "/app/delete", body).await;
+        assert!(status.is_success(), "{answer}");
+        assert_eq!(grants().await, left, "after the {model}");
+    }
+
+    let body = json!({ "tenant_id": acme, "model": "Channel", "values": { "id": channel, "name": "again" } });
+    let (status, answer) = post(&w, &ada_t, "/app/create", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
 }

@@ -393,14 +393,14 @@ paths:
               properties:
                 tenant_id: { type: string, format: uuid }
                 model: { type: string }
-                values: { type: object, additionalProperties: true, description: "Field values; a principal reference is \"kind:id\"" }
+                values: { type: object, additionalProperties: true, description: "Field values, without the id, which Atom makes; a principal reference is \"kind:id\"" }
       responses:
         "201":
           description: Created
           content:
             application/json:
               schema: { type: object, properties: { id: { type: string, format: uuid } } }
-        "400": { description: "An unknown model, field or action, or a value of the wrong kind" }
+        "400": { description: "An unknown model, field or action, an id, or a value of the wrong kind" }
         "403": { description: "The caller's rules do not allow it, or there is no such record" }
         "408":
           $ref: "#/components/responses/RequestTimeout"

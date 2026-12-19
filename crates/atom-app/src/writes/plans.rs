@@ -163,8 +163,9 @@ impl App {
 
     /// Update record `id` of `model` with `values`, where allowed: the
     /// update rule holds on the record before the change and after it, as
-    /// Proton's row-level security has it (`USING … WITH CHECK`). A change
-    /// the rule would not allow on the result is undone.
+    /// Proton's row-level security has it (`USING … WITH CHECK`). So does the
+    /// rule of each field that moves it into another record. A change the
+    /// rules would not allow on the result is undone.
     pub async fn update(
         &self,
         db: &atom_core::db::Database,
@@ -195,15 +196,9 @@ impl App {
         let Some(mut tx) = Self::written("update_sql", tx, plan).await? else {
             return Ok(None);
         };
-        let after = proton_core::contract::check_target_plan(
-            self.schema(),
-            model,
-            &id,
-            &proton_core::policy::Target::Action(proton_core::policy::Action::Update),
-            &ctx,
-            d,
-        )
-        .map_err(ListError::Plan)?;
+        let after =
+            proton_core::write::update_result_plan(self.schema(), model, &id, values, &ctx, d)
+                .map_err(ListError::Plan)?;
         // Dropped, the transaction is undone.
         Ok((!crate::run(&mut tx, &after, "update_check_sql")
             .await?
@@ -211,7 +206,8 @@ impl App {
         .then_some(tx))
     }
 
-    /// Delete record `id` of `model`, where allowed.
+    /// Delete record `id` of `model`, where allowed, with the grants on it
+    /// and, when it is a group of callers, those made to it.
     pub async fn delete(
         &self,
         db: &atom_core::db::Database,
@@ -234,15 +230,18 @@ impl App {
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let mut tx = db.write_snapshot().await?;
         let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
-        let id = Value::Text(id.to_string());
         let plan = proton_core::write::delete_plan(
             self.schema(),
             model,
-            &id,
+            &Value::Text(id.to_string()),
             &ctx,
             crate::dialect(db.kind()),
         );
-        Self::written("delete_sql", tx, plan).await
+        let Some(mut tx) = Self::written("delete_sql", tx, plan).await? else {
+            return Ok(None);
+        };
+        self.forget_grants(&mut tx, model, id).await?;
+        Ok(Some(tx))
     }
 
     /// Add `member` to set field `field` of record `id`, or remove it.
