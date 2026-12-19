@@ -12,6 +12,9 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::run::database::{Person, FILE, PASSWORD};
 use proton_cli::run::{sign_in_url, Event, Options, Runner};
+use std::collections::VecDeque;
+
+const LOG_LINES: usize = 200;
 
 enum Console {
     Starting,
@@ -26,6 +29,8 @@ pub struct RunView {
     state: Option<Event>,
     console: Console,
     people: Vec<Person>,
+    log: VecDeque<String>,
+    show_log: bool,
     /// Reset was clicked once: the next click does it.
     confirm_reset: bool,
     _events: Option<Task<()>>,
@@ -45,6 +50,8 @@ impl RunView {
             state: None,
             console: Console::Starting,
             people: Vec::new(),
+            log: VecDeque::new(),
+            show_log: false,
             confirm_reset: false,
             _events: None,
             _quit: quit,
@@ -57,6 +64,7 @@ impl RunView {
         self.state = Some(Event::Starting);
         self.console = Console::Starting;
         self.people.clear();
+        self.log.clear();
         match Runner::start(&dir, Options::default(), move |e| {
             let _ = tx.unbounded_send(e);
         }) {
@@ -78,7 +86,12 @@ impl RunView {
             Event::People(p) => self.people = p,
             Event::Console(url) => self.console = Console::Ready(url),
             Event::NoConsole(why) => self.console = Console::Missing(why),
-            Event::Log(_) => {}
+            Event::Log(line) => {
+                self.log.push_back(line);
+                if self.log.len() > LOG_LINES {
+                    self.log.pop_front();
+                }
+            }
             Event::Starting | Event::Running(_) | Event::Kept(_) | Event::Failed(_) => {
                 self.state = Some(e);
             }
@@ -248,6 +261,39 @@ impl RunView {
                 ))
             })
     }
+
+    fn log(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let show = self.show_log;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .id("run-log")
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_log = !this.show_log;
+                        cx.notify();
+                    }))
+                    .child(if show {
+                        "▾ Log, newest first"
+                    } else {
+                        "▸ Log"
+                    }),
+            )
+            .when(show, |d| {
+                d.child(
+                    div()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_xs()
+                        .children(self.log.iter().rev().map(|l| div().child(l.clone()))),
+                )
+            })
+    }
 }
 
 impl Render for RunView {
@@ -264,7 +310,8 @@ impl Render for RunView {
                 .gap_5()
                 .child(self.status(cx))
                 .child(self.controls(cx))
-                .when(people, |d| d.child(self.sign_in(cx))),
+                .when(people, |d| d.child(self.sign_in(cx)))
+                .when(!self.log.is_empty(), |d| d.child(self.log(cx))),
         )
     }
 }
