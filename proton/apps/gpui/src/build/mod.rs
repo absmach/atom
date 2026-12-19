@@ -34,6 +34,8 @@ pub struct BuildView {
     /// What the running check does now.
     checking: Option<String>,
     error: Option<String>,
+    /// The agent is at work: it gets no second task meanwhile.
+    busy: bool,
     _check: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -95,6 +97,7 @@ impl BuildView {
             notes,
             checking: None,
             error: None,
+            busy: false,
             _check: None,
             _subs: subs,
         };
@@ -157,6 +160,11 @@ impl BuildView {
             0 => State::Built,
             n => State::Wrong(n),
         }
+    }
+
+    pub fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        self.busy = busy;
+        cx.notify();
     }
 
     fn page(&self) -> Div {

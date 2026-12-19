@@ -174,6 +174,7 @@ impl Studio {
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
                 match *ev {
                     AgentEvent::Fold => this.split.set_collapsed(PaneId::Agent, true),
+                    AgentEvent::Working(on) => this.build.update(cx, |b, cx| b.set_busy(on, cx)),
                     AgentEvent::Running(on) => {
                         this.source.update(cx, |s, cx| s.set_locked(on, window, cx))
                     }

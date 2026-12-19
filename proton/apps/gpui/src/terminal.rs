@@ -50,6 +50,8 @@ impl Dimensions for Size {
 
 pub enum TerminalEvent {
     Exited,
+    /// The program named its window; empty when it took the name back.
+    Title(String),
 }
 
 pub struct Command {
@@ -149,6 +151,8 @@ impl TerminalView {
             TermEvent::Wakeup => cx.notify(),
             TermEvent::PtyWrite(s) => self.write(s.into_bytes()),
             TermEvent::ClipboardStore(_, s) => cx.write_to_clipboard(ClipboardItem::new_string(s)),
+            TermEvent::Title(title) => cx.emit(TerminalEvent::Title(title)),
+            TermEvent::ResetTitle => cx.emit(TerminalEvent::Title(String::new())),
             TermEvent::ChildExit(_) | TermEvent::Exit => {
                 if !self.exited {
                     self.exited = true;

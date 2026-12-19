@@ -16,14 +16,21 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const AGENTS: [(&str, &str); 2] = [("Claude Code", "claude"), ("Codex", "codex")];
+
+/// How long an agent may take to start on a request.
+const TAKES_UP: Duration = Duration::from_secs(15);
 
 pub enum AgentEvent {
     /// Fold the pane to its strip; the agent keeps running.
     Fold,
     /// The agent started (true) or stopped or ended (false).
     Running(bool),
+    /// The agent took up a task (true), or is done or waits for an answer
+    /// (false).
+    Working(bool),
 }
 
 impl EventEmitter<AgentEvent> for AgentPane {}
@@ -35,6 +42,9 @@ pub struct AgentPane {
     new_app: Entity<NewAppForm>,
     terminal: Option<Entity<TerminalView>>,
     message: Option<SharedString>,
+    working: bool,
+    /// Set from a request until the agent takes it up.
+    _asked: Option<Task<()>>,
     _new_app: Subscription,
     _subs: Vec<Subscription>,
 }
@@ -101,6 +111,15 @@ fn command(kind: &str, dir: &Path, prompt: Option<&str>) -> Result<Command, Stri
     })
 }
 
+/// Whether an agent that names its window `title` is at work: Claude Code and
+/// Codex both begin the name with a spinner then, and only then.
+fn at_work(title: &str) -> bool {
+    title
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, '\u{2800}'..='\u{28ff}' | '◐'..='◓'))
+}
+
 impl AgentPane {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let labels: Vec<SharedString> = AGENTS.iter().map(|(l, _)| (*l).into()).collect();
@@ -120,6 +139,8 @@ impl AgentPane {
             new_app,
             terminal: None,
             message: None,
+            working: false,
+            _asked: None,
             _new_app: started,
             _subs: Vec::new(),
         }
@@ -146,8 +167,16 @@ impl AgentPane {
                 let sub = cx.subscribe(&t, |this, _, ev: &TerminalEvent, cx| match ev {
                     TerminalEvent::Exited => {
                         this.message = Some("The agent ended.".into());
+                        this.set_working(false, cx);
                         cx.emit(AgentEvent::Running(false));
                         cx.notify();
+                    }
+                    TerminalEvent::Title(title) => {
+                        let working = at_work(title);
+                        // Until it takes a request up, its name says idle.
+                        if working || this._asked.is_none() {
+                            this.set_working(working, cx);
+                        }
                     }
                 });
                 window.focus(&t.focus_handle(cx), cx);
@@ -161,6 +190,14 @@ impl AgentPane {
         cx.notify();
     }
 
+    fn set_working(&mut self, working: bool, cx: &mut Context<Self>) {
+        self._asked = None;
+        if self.working != working {
+            self.working = working;
+            cx.emit(AgentEvent::Working(working));
+        }
+    }
+
     /// Hand the agent a request: typed and sent when it is running, the first
     /// thing it is asked when it is not.
     pub fn ask(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -172,6 +209,15 @@ impl AgentPane {
             t.paste(text);
             t.write(b"\r".as_slice());
         }
+        if self.terminal.is_none() {
+            return;
+        }
+        // At work from now; but an agent that does not say so is not for ever.
+        self.set_working(true, cx);
+        self._asked = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TAKES_UP).await;
+            let _ = this.update(cx, |this, cx| this.set_working(false, cx));
+        }));
     }
 
     /// Stop the agent; dropping the terminal hangs up on it.
@@ -180,6 +226,7 @@ impl AgentPane {
             cx.emit(AgentEvent::Running(false));
         }
         self._subs.clear();
+        self.set_working(false, cx);
         cx.notify();
     }
 }
@@ -241,5 +288,20 @@ impl Render for AgentPane {
                      reload the model and proofs here.",
                 ),
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::at_work;
+
+    #[test]
+    fn the_window_name_tells_an_agent_at_work() {
+        for name in ["◐ Claude Code", "◑ Claude Code", "⠋ app", "⠂ Build the UI"] {
+            assert!(at_work(name), "{name}");
+        }
+        for name in ["✳ Claude Code", "Claude Code", "app", ""] {
+            assert!(!at_work(name), "{name}");
+        }
     }
 }

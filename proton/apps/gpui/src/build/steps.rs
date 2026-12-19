@@ -123,7 +123,7 @@ impl BuildView {
                     .tooltip(format!(
                         "Write {GUIDE} and the app's API, and ask the agent"
                     ))
-                    .disabled(!good)
+                    .disabled(!good || self.busy)
                     .on_click(cx.listener(|this, _, _, cx| this.build(cx))),
             )
             .when(dev, |d| {
@@ -141,6 +141,7 @@ impl BuildView {
                     Button::new("fix-ui")
                         .outline()
                         .label("Have the agent fix it")
+                        .disabled(self.busy)
                         .on_click(
                             cx.listener(move |_, _, _, cx| cx.emit(BuildEvent::Ask(fix.clone()))),
                         ),
@@ -169,6 +170,11 @@ impl BuildView {
                             .child(muted(says)),
                     )
                     .child(buttons)
+                    .when(self.busy, |d| {
+                        d.child(muted(
+                            "The agent is working. To stop it, press Esc in its pane.".into(),
+                        ))
+                    })
                     .children(self.checking.clone().map(|c| {
                         div()
                             .text_color(theme.warning)
