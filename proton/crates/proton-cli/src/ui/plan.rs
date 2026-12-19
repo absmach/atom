@@ -1,5 +1,5 @@
-//! `proton ui`: the app's screens, suggested from its models and rules and
-//! checked against them.
+//! The app's screens on the command line: suggested from its models and rules
+//! and checked against them.
 
 use anyhow::{bail, Context, Result};
 use proton_core::schema::Schema;
@@ -43,18 +43,10 @@ pub fn plan(dir: &Path, schema: &Schema, force: bool, json: bool) -> Result<bool
 
 /// Check the project's screens. Notes do not fail it.
 pub fn check(dir: &Path, schema: &Schema, json: bool) -> Result<bool> {
-    let file = dir.join(screens::FILE);
-    let text = fs::read_to_string(&file).with_context(|| {
-        format!(
-            "reading {} (`proton ui plan` writes a first one)",
-            file.display()
-        )
-    })?;
-    let plan = Screens::parse(&text)
-        .map_err(anyhow::Error::msg)
-        .with_context(|| format!("in {}", file.display()))?;
+    let plan = super::screens(dir)?;
     let matrix = matrix(schema);
-    let found = screens::check(&plan, &Rules::new(schema, &matrix));
+    let rules = Rules::new(schema, &matrix);
+    let found = super::found(dir, &plan, schema, &rules);
     let ok = found.iter().all(|f| f.level != Level::Problem);
     if json {
         println!("{}", serde_json::to_string_pretty(&found)?);

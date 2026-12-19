@@ -3,7 +3,7 @@
 //! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
 //! is called, so it always sees the agent's latest edits.
 
-use crate::{drift, explain, migrations};
+use crate::{drift, explain, migrations, ui};
 use anyhow::{bail, Context, Result};
 use proton_core::project::{self, Project};
 use proton_core::verify::{Status, Verifier};
@@ -134,6 +134,8 @@ fn tools() -> Value {
         { "name": "rls", "description": "The Postgres row-level security script for the project: a policy per table and action from the access rules, field rules as a trigger and a view, membership and roles read from the membership table. The application sets proton.caller, proton.caller_kind and proton.tenant.", "inputSchema": only_dir },
         { "name": "materialize", "description": "The access tables of the @materialize models (who may read each record, kept by triggers on the tables the read rule reads), with a first refresh, for the given dialect.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "dialect": { "type": "string", "enum": ["postgres", "sqlite"] } } } },
+        { "name": "ui_check", "description": "Check ui/screens.toml, the planned screens of the app's own UI, against the models and the access rules.", "inputSchema": only_dir },
+        { "name": "ui_prepare", "description": "Write ui/app.openapi.json (the app's API with its own models) and ui/AGENTS.md (what to build and how it is checked) again, after the models or the screens changed.", "inputSchema": only_dir },
         { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
     ])
 }
@@ -305,6 +307,18 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                     .context("dialect is postgres or sqlite")?;
             Ok(json!({ "script": proton_core::materialize::script(schema(&p)?, d) }))
         }
+        "ui_check" => {
+            let p = load(root, args, "dir")?;
+            let matrix = ui::plan::matrix(schema(&p)?);
+            let rules = proton_core::screens::Rules::new(schema(&p)?, &matrix);
+            let found = ui::found(&p.root, &ui::screens(&p.root)?, schema(&p)?, &rules);
+            Ok(json!({ "findings": found }))
+        }
+        "ui_prepare" => {
+            let p = load(root, args, "dir")?;
+            let matrix = ui::plan::matrix(schema(&p)?);
+            Ok(json!({ "wrote": ui::prepare(&p.root, schema(&p)?, &matrix)? }))
+        }
         "cedar" => {
             let p = load(root, args, "dir")?;
             let c = &schema(&p)?.cedar;
@@ -350,7 +364,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 12);
+        assert_eq!(tools.as_array().unwrap().len(), 14);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }

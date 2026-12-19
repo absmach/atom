@@ -285,6 +285,13 @@ enum UiCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Write what an agent needs to build the UI: ui/app.openapi.json, the
+    /// app's API with its own models, and ui/AGENTS.md, what to build and how
+    /// it is checked. Run it again when the models or the screens change.
+    Prepare {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -486,6 +493,17 @@ fn run(cli: Cli) -> Result<bool> {
         } => {
             let p = load(&dir)?;
             ui::plan::check(&dir, schema_of(&p)?, json)
+        }
+        Cmd::Ui {
+            cmd: UiCmd::Prepare { dir },
+        } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            for f in ui::prepare(&dir, schema, &ui::plan::matrix(schema))? {
+                println!("wrote {}", f.display());
+            }
+            println!("now have an agent build the UI: it finds its guide in ui/");
+            Ok(true)
         }
         Cmd::Run {
             dir,
