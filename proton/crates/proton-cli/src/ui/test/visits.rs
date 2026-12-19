@@ -1,0 +1,235 @@
+//! Each screen, opened by someone of each role and by someone it is not for.
+
+use super::api::{id, path, Api, Visitor};
+use super::page::{Page, Seen, LOOK};
+use super::{Visit, SIGN_IN};
+use crate::run::database::Person;
+use crate::run::gateway;
+use crate::ui::browser::Browser;
+use crate::ui::tab::Tab;
+use anyhow::Result;
+use proton_core::schema::Schema;
+use proton_core::screens::{Kind, Rules, Screen, Screens};
+use serde_json::Value;
+use std::path::PathBuf;
+use std::time::Duration;
+
+pub const WAIT: Duration = Duration::from_secs(20);
+
+pub struct Check<'a> {
+    pub schema: &'a Schema,
+    pub rules: Rules<'a>,
+    pub plan: &'a Screens,
+    pub people: Vec<Person>,
+    pub phone: bool,
+    pub browser: Browser,
+    pub folder: PathBuf,
+    pub url: String,
+    pub say: &'a dyn Fn(String),
+}
+
+pub const DESKTOP: [u32; 2] = [1280, 800];
+pub const PHONE: [u32; 2] = [390, 844];
+
+impl Check<'_> {
+    /// Everyone who can sign in, in each of their tenants.
+    pub fn visitors(&self) -> Vec<Visitor> {
+        let mut all = Vec::new();
+        for p in &self.people {
+            let someone = |tenant: Option<String>, mut roles: Vec<String>| {
+                if self.schema.roles.is_empty() {
+                    roles = self.rules.people();
+                }
+                Visitor {
+                    identifier: p.identifier.clone(),
+                    name: p.name.clone(),
+                    tenant,
+                    roles,
+                }
+            };
+            for t in &p.tenants {
+                all.push(someone(Some(t.id.clone()), t.roles.clone()));
+            }
+            if self.schema.tenant.is_none() {
+                all.push(someone(None, Vec::new()));
+            }
+        }
+        // Whoever has a role and no other shows best what the role does.
+        all.sort_by_key(|v| v.roles.len());
+        all
+    }
+
+    pub fn screen(&mut self, s: &Screen) -> Result<Vec<Visit>> {
+        let visitors = self.visitors();
+        let mut out: Vec<Visit> = Vec::new();
+        let mut known = None;
+        for role in &s.roles {
+            let mut visit = Visit {
+                screen: s.id.clone(),
+                role: role.clone(),
+                ..Visit::default()
+            };
+            let with: Vec<&Visitor> = visitors.iter().filter(|v| v.roles.contains(role)).collect();
+            if with.is_empty() {
+                visit
+                    .notes
+                    .push(format!("no one in the seeds has the role {role}"));
+                out.push(visit);
+                continue;
+            }
+            // Someone who has a record to open, where one is needed.
+            let mut found = None;
+            for v in with {
+                let api = Api::sign_in(&self.url, v)?;
+                let records = api.records(&s.model)?;
+                let record = match s.kind {
+                    Kind::Detail => records.first().cloned(),
+                    Kind::Edit => {
+                        let mut may = None;
+                        for r in &records {
+                            if api.may(&s.model, r, "update")? {
+                                may = Some(r.clone());
+                                break;
+                            }
+                        }
+                        may
+                    }
+                    Kind::List | Kind::Create => None,
+                };
+                let needs = matches!(s.kind, Kind::Detail | Kind::Edit);
+                let some = record.is_some() || !needs;
+                if found.is_none() || some {
+                    found = Some((v, api, record, records.len(), some));
+                }
+                if some {
+                    break;
+                }
+            }
+            let Some((v, api, record, count, some)) = found else {
+                continue;
+            };
+            visit.person = v.name.clone();
+            if !some {
+                visit.notes.push(format!(
+                    "the seeds have no {} a {role} could open here",
+                    s.model
+                ));
+                out.push(visit);
+                continue;
+            }
+            known = known.or(record.as_ref().and_then(id));
+            self.visit(s, v, &api, record.as_ref(), count, &mut visit)?;
+            out.push(visit);
+        }
+        // And someone it is not for.
+        let other = visitors
+            .iter()
+            .find(|v| !v.roles.is_empty() && !v.roles.iter().any(|r| s.roles.contains(r)));
+        let needs = matches!(s.kind, Kind::Detail | Kind::Edit);
+        if let Some(v) = other.filter(|_| known.is_some() || !needs) {
+            let mut visit = Visit {
+                screen: s.id.clone(),
+                role: v.roles.join(", "),
+                person: v.name.clone(),
+                path: path(s, known.as_deref(), v),
+                ..Visit::default()
+            };
+            (self.say)(format!("{} as {} ({})", s.id, v.name, visit.role));
+            let mut tab = self.browser.tab()?;
+            self.browser.size(&tab, DESKTOP, false)?;
+            let go = gateway::sign_in_url(&self.url, &v.identifier, &visit.path);
+            self.browser.open(&mut tab, &go)?;
+            match self.look(&mut tab)? {
+                None => visit.problems.push(format!(
+                    "this screen is not for {}: the page should say so, with data-screen=\"none\", but has no data-screen",
+                    visit.role
+                )),
+                Some(p) if p.screen == s.id => visit.problems.push(format!(
+                    "opens for {}, whom the plan does not name",
+                    visit.role
+                )),
+                Some(p) if p.screen == SIGN_IN => visit.problems.push(format!(
+                    "asks {} to sign in, who is signed in: say that the screen is not for them",
+                    v.name
+                )),
+                Some(_) => {}
+            }
+            self.keep(&tab, &mut visit)?;
+            self.browser.close(tab);
+            out.push(visit);
+        }
+        Ok(out)
+    }
+
+    /// Open the screen as `v` and compare.
+    pub fn visit(
+        &mut self,
+        s: &Screen,
+        v: &Visitor,
+        api: &Api,
+        record: Option<&Value>,
+        records: usize,
+        visit: &mut Visit,
+    ) -> Result<()> {
+        visit.path = path(s, record.and_then(id).as_deref(), v);
+        (self.say)(format!("{} as {} ({})", s.id, v.name, visit.role));
+        let mut tab = self.browser.tab()?;
+        let (first, second) = if self.phone {
+            (PHONE, DESKTOP)
+        } else {
+            (DESKTOP, PHONE)
+        };
+        self.browser.size(&tab, first, self.phone)?;
+        let go = gateway::sign_in_url(&self.url, &v.identifier, &visit.path);
+        self.browser.open(&mut tab, &go)?;
+        let page = self.look(&mut tab)?;
+        self.keep(&tab, visit)?;
+        let Some(page) = page.filter(|p| p.screen == s.id) else {
+            visit.problems.push(format!(
+                "does not open for {}: no element with data-screen=\"{}\" was seen in {} seconds",
+                visit.role,
+                s.id,
+                WAIT.as_secs()
+            ));
+            visit.problems.append(&mut tab.wrong);
+            self.browser.close(tab);
+            return Ok(());
+        };
+        self.browser.size(&tab, second, !self.phone)?;
+        let other = self.look(&mut tab)?.unwrap_or_default();
+        let how = if self.phone { "desktop" } else { "phone" };
+        for (wide, what) in [(page.wide, "window"), (other.wide, how)] {
+            if wide {
+                visit
+                    .problems
+                    .push(format!("is wider than the {what}: it scrolls sideways"));
+            }
+        }
+        let seen = Seen {
+            rules: &self.rules,
+            screen: s,
+            by: v,
+            api,
+            record,
+            records,
+        };
+        seen.compare(&page, visit)?;
+        visit.problems.append(&mut tab.wrong);
+        self.browser.close(tab);
+        Ok(())
+    }
+
+    pub fn look(&mut self, tab: &mut Tab) -> Result<Option<Page>> {
+        let seen = self.browser.until(tab, LOOK, WAIT)?;
+        Ok(serde_json::from_value(seen)?)
+    }
+
+    pub fn keep(&mut self, tab: &Tab, visit: &mut Visit) -> Result<()> {
+        let safe = |s: &str| s.replace(|c: char| !c.is_alphanumeric() && c != '-', "_");
+        let name = format!("{}.{}.png", safe(&visit.screen), safe(&visit.role));
+        let file = self.folder.join(name);
+        self.browser.picture(tab, &file)?;
+        visit.picture = Some(file);
+        Ok(())
+    }
+}

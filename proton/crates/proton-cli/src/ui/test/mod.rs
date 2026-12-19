@@ -3,6 +3,7 @@
 
 mod api;
 mod page;
+mod visits;
 
 use serde::{Deserialize, Serialize};
 use std::fs;
