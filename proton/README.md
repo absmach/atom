@@ -223,6 +223,8 @@ caller's role (`"member"` for a member with none).
 | `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
 | `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
 | `proton run [dir]` | run the app: Atom on a database of its own, and Atom's console; starts again when the project changes |
+| `proton ui plan [dir]` | suggest the screens of the app's UI from the models and the access rules, and write them to `ui/screens.toml` for you to change |
+| `proton ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
 | `proton db reset [dir] --dialect postgres` | wipe the project's development database, apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
@@ -232,6 +234,40 @@ caller's role (`"member"` for a member with none).
 | `proton mcp [dir]` | the tools below for coding agents, over MCP (stdio) |
 
 Most commands take `--json`.
+
+## Screens
+
+`proton ui plan` works out which screens an app needs: a list and a page per
+model, forms for whoever may create or change it, and "My orders" for a role
+that reads only its own. It writes them to `ui/screens.toml`, which says who
+opens each screen, what it shows and what it offers, not how it is built, so
+any agent or framework can build from it:
+
+```toml
+[[screen]]
+id = "my-orders"
+title = "My orders"
+kind = "list"                        # list, detail, create or edit
+model = "Order"
+roles = ["customer"]
+fields = ["status", "total"]
+actions = { "create" = ["customer"] }
+
+[[screen]]
+id = "new-order"
+title = "New order"
+kind = "create"
+model = "Order"
+roles = ["customer"]
+fields = ["total"]
+preset = { "customer" = "caller" }   # set without asking: caller, now or a value
+```
+
+`only` names the roles that see a field others do not
+(`only = { "budget" = ["admin"] }`), and `parts` the models listed on a
+record's page. Change the file as you like and run `proton ui check`: it fails
+when a screen cannot work under the rules. Who may do an app's own actions
+(`publish`) is not checked yet.
 
 ## Agents (MCP)
 

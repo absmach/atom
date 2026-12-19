@@ -1,4 +1,6 @@
-use proton_cli::{drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox};
+use proton_cli::{
+    drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, screens,
+};
 use proton_core::sql::Dialect;
 
 use anyhow::{bail, Context, Result};
@@ -92,6 +94,11 @@ enum Cmd {
     Db {
         #[command(subcommand)]
         cmd: DbCmd,
+    },
+    /// The screens of the app's UI (ui/screens.toml).
+    Ui {
+        #[command(subcommand)]
+        cmd: UiCmd,
     },
     /// Run the app: Atom on this folder with a database of its own
     /// (.proton/atom.sqlite, from the migrations and seeds), and Atom's
@@ -255,6 +262,30 @@ enum Cmd {
     Ir {
         #[arg(default_value = ".")]
         dir: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum UiCmd {
+    /// Suggest the screens from the models and from who may do what, and
+    /// write them to ui/screens.toml for you to change.
+    Plan {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Replace the file when there is one, losing its changes.
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check ui/screens.toml against the models and the rules: buttons Atom
+    /// would refuse, forms that miss a required field, and what the rules
+    /// allow that no screen is for.
+    Check {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -443,6 +474,18 @@ fn run(cli: Cli) -> Result<bool> {
                 }
             }
             Ok(true)
+        }
+        Cmd::Ui {
+            cmd: UiCmd::Plan { dir, force, json },
+        } => {
+            let p = load(&dir)?;
+            screens::plan(&dir, schema_of(&p)?, force, json)
+        }
+        Cmd::Ui {
+            cmd: UiCmd::Check { dir, json },
+        } => {
+            let p = load(&dir)?;
+            screens::check(&dir, schema_of(&p)?, json)
         }
         Cmd::Run {
             dir,

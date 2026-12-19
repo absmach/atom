@@ -12,6 +12,7 @@ pub use suggest::suggest;
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::fmt::Write;
 
 /// Where a project keeps its screens.
 pub const FILE: &str = "ui/screens.toml";
@@ -55,4 +56,77 @@ pub struct Screen {
 pub struct Screens {
     #[serde(default, rename = "screen")]
     pub screens: Vec<Screen>,
+}
+
+impl Screens {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        toml::from_str(text).map_err(|e| e.to_string())
+    }
+
+    /// The file, written for a person to read and change.
+    pub fn to_toml(&self) -> String {
+        let mut out = String::from(
+            "# The app's screens: who opens each, what it shows and what it offers.\n\
+             # Change them as you like; `proton ui check` compares them with the\n\
+             # access rules.\n",
+        );
+        for s in &self.screens {
+            let _ = write!(
+                out,
+                "\n[[screen]]\nid = {}\ntitle = {}\nkind = {}\nmodel = {}\nroles = {}\n",
+                quote(&s.id),
+                quote(&s.title),
+                quote(s.kind.as_str()),
+                quote(&s.model),
+                list(&s.roles),
+            );
+            let mut line = |key: &str, value: String, empty: bool| {
+                if !empty {
+                    let _ = writeln!(out, "{key} = {value}");
+                }
+            };
+            line("fields", list(&s.fields), s.fields.is_empty());
+            line("only", table(&s.only, |v| list(v)), s.only.is_empty());
+            line(
+                "actions",
+                table(&s.actions, |v| list(v)),
+                s.actions.is_empty(),
+            );
+            line(
+                "preset",
+                table(&s.preset, |v| quote(v)),
+                s.preset.is_empty(),
+            );
+            line("parts", list(&s.parts), s.parts.is_empty());
+        }
+        out
+    }
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::List => "list",
+            Kind::Detail => "detail",
+            Kind::Create => "create",
+            Kind::Edit => "edit",
+        }
+    }
+}
+
+fn quote(s: &str) -> String {
+    toml::Value::from(s).to_string()
+}
+
+fn list(items: &[String]) -> String {
+    let items: Vec<String> = items.iter().map(|i| quote(i)).collect();
+    format!("[{}]", items.join(", "))
+}
+
+fn table<V>(map: &IndexMap<String, V>, value: impl Fn(&V) -> String) -> String {
+    let pairs: Vec<String> = map
+        .iter()
+        .map(|(k, v)| format!("{} = {}", quote(k), value(v)))
+        .collect();
+    format!("{{ {} }}", pairs.join(", "))
 }

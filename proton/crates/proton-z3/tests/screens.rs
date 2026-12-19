@@ -119,7 +119,7 @@ fn the_rules_decide_the_screens() {
 }
 
 #[test]
-fn suggested_screens_pass_the_check() {
+fn suggested_screens_pass_the_check_and_survive_the_file() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut all = vec![shop()];
     for name in ["fleet", "device-fleets", "grants", "projects"] {
@@ -133,6 +133,7 @@ fn suggested_screens_pass_the_check() {
         let s = suggest(&rules);
         assert!(!s.screens.is_empty());
         assert_eq!(check(&s, &rules), []);
+        assert_eq!(Screens::parse(&s.to_toml()).unwrap(), s);
     }
 }
 
