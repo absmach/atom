@@ -69,6 +69,8 @@ pub struct TerminalView {
     cells: Rc<Cell<(Bounds<Pixels>, gpui_kit::Size<Pixels>)>>,
     /// Part of a line the wheel has turned, until it makes a whole one.
     turned: f32,
+    /// The cell the left button was last told at, while it is down.
+    pressed: Option<(usize, usize)>,
     pub exited: bool,
     _events: Task<()>,
 }
@@ -141,6 +143,7 @@ impl TerminalView {
             focus: cx.focus_handle(),
             cells: Rc::default(),
             turned: 0.,
+            pressed: None,
             exited: false,
             _events: events,
         }
@@ -198,6 +201,48 @@ impl TerminalView {
         }
     }
 
+    /// The column and row of the cell at a place in the window, or the
+    /// nearest one.
+    fn cell_at(&self, at: Point<Pixels>) -> (usize, usize) {
+        let (bounds, cell) = self.cells.get();
+        let at = at - bounds.origin;
+        let t = self.term.lock();
+        let within = |v: f32, n: usize| (v.max(0.) as usize).min(n.saturating_sub(1));
+        (
+            within(at.x / cell.width, t.columns()),
+            within(at.y / cell.height, t.screen_lines()),
+        )
+    }
+
+    /// Tell a program that asked for the mouse about the left button.
+    fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let mode = *self.term.lock().mode();
+        if mode.intersects(TermMode::MOUSE_MODE) && !ev.modifiers.shift {
+            let (col, row) = self.cell_at(ev.position);
+            self.pressed = Some((col, row));
+            self.write(mouse_bytes(0, true, mode, col, row));
+        }
+    }
+
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
+        let mode = *self.term.lock().mode();
+        let at = self.cell_at(ev.position);
+        let drags = mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION);
+        if drags && self.pressed.is_some_and(|was| was != at) {
+            self.pressed = Some(at);
+            self.write(mouse_bytes(32, true, mode, at.0, at.1));
+        }
+    }
+
+    fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        let mode = *self.term.lock().mode();
+        if self.pressed.take().is_some() && mode.intersects(TermMode::MOUSE_MODE) {
+            let (col, row) = self.cell_at(ev.position);
+            self.write(mouse_bytes(0, false, mode, col, row));
+        }
+    }
+
     fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.turned += f32::from(ev.delta.pixel_delta(px(FONT_SIZE * 1.3)).y) / (FONT_SIZE * 1.3);
         let n = self.turned.trunc() as i32;
@@ -207,10 +252,7 @@ impl TerminalView {
         self.turned -= n as f32;
         cx.stop_propagation();
         let mode = *self.term.lock().mode();
-        let (bounds, cell) = self.cells.get();
-        let at = ev.position - bounds.origin;
-        let col = (at.x / cell.width).max(0.) as usize;
-        let row = (at.y / cell.height).max(0.) as usize;
+        let (col, row) = self.cell_at(ev.position);
         // With Shift, always the terminal's own history.
         match wheel_bytes(n, mode, col, row).filter(|_| !ev.modifiers.shift) {
             Some(bytes) => self.write(bytes),
@@ -237,6 +279,19 @@ fn window_size(s: Size, cw: f32, ch: f32) -> WindowSize {
     }
 }
 
+/// What a mouse button pressed or released over a cell sends to a program.
+fn mouse_bytes(button: u8, down: bool, mode: TermMode, col: usize, row: usize) -> Vec<u8> {
+    if mode.contains(TermMode::SGR_MOUSE) {
+        let end = if down { 'M' } else { 'm' };
+        return format!("\x1b[<{button};{};{}{end}", col + 1, row + 1).into_bytes();
+    }
+    // A byte each, from 32 up: cells further out cannot be told, nor which
+    // button was released.
+    let at = |v: usize| (v + 33).min(255) as u8;
+    let button = if down { button } else { 3 };
+    vec![0x1b, b'[', b'M', 32 + button, at(col), at(row)]
+}
+
 /// What turning the wheel `n` lines up (or down, below zero) over a cell sends
 /// to a program that scrolls by itself: wheel buttons when it asked for the
 /// mouse, as agents do, arrow keys when it only fills the screen, as `less`
@@ -245,13 +300,7 @@ fn wheel_bytes(n: i32, mode: TermMode, col: usize, row: usize) -> Option<Vec<u8>
     let times = n.unsigned_abs() as usize;
     if mode.intersects(TermMode::MOUSE_MODE) {
         let button = if n > 0 { 64 } else { 65 };
-        let one = if mode.contains(TermMode::SGR_MOUSE) {
-            format!("\x1b[<{button};{};{}M", col + 1, row + 1).into_bytes()
-        } else {
-            // A byte each, from 32 up: cells further out cannot be told.
-            let at = |v: usize| (v + 33).min(255) as u8;
-            vec![0x1b, b'[', b'M', 32 + button, at(col), at(row)]
-        };
+        let one = mouse_bytes(button, true, mode, col, row);
         return Some(one.repeat(times));
     }
     if !mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
@@ -580,19 +629,17 @@ impl Render for TerminalView {
             .bg(bg)
             .on_key_down(cx.listener(Self::key_down))
             .on_scroll(cx.listener(Self::scroll))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    window.focus(&this.focus, cx);
-                }),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .child(surface)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{key_bytes, wheel_bytes, Keystroke, TermMode};
+    use super::{key_bytes, mouse_bytes, wheel_bytes, Keystroke, TermMode};
 
     fn key(s: &'static str) -> Keystroke {
         Keystroke::parse(s).unwrap()
@@ -610,6 +657,16 @@ mod tests {
         assert_eq!(wheel_bytes(-2, less, 0, 0).unwrap(), b"\x1b[B\x1b[B");
         // A shell keeps its history in the terminal.
         assert!(wheel_bytes(1, TermMode::ALTERNATE_SCROLL, 0, 0).is_none());
+    }
+
+    #[test]
+    fn a_click_is_told_as_pressed_and_released() {
+        let sgr = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+        assert_eq!(mouse_bytes(0, true, sgr, 4, 0), b"\x1b[<0;5;1M");
+        assert_eq!(mouse_bytes(0, false, sgr, 4, 0), b"\x1b[<0;5;1m");
+        let old = TermMode::MOUSE_REPORT_CLICK;
+        assert_eq!(mouse_bytes(0, true, old, 4, 0), b"\x1b[M %!");
+        assert_eq!(mouse_bytes(0, false, old, 4, 0), b"\x1b[M#%!");
     }
 
     #[test]
