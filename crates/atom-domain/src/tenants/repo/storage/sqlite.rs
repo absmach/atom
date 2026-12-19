@@ -873,14 +873,12 @@ pub(super) async fn lock_active(
 }
 
 pub(super) async fn list_tenants(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     params: ListTenants,
-    within: Option<&[Uuid]>,
+    within: Option<&atom_app::Readable>,
 ) -> Result<TenantList, AppError> {
-    let within = within.map(|ids| {
-        serde_json::to_string(&ids.iter().map(Uuid::to_string).collect::<Vec<_>>())
-            .expect("ids serialize")
-    });
+    let filter = |before| within.map_or_else(|| "TRUE".to_owned(), |r| r.filter("id", before));
+    let (items_within, total_within) = (filter(10), filter(8));
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
     let id = params.id;
@@ -893,63 +891,65 @@ pub(super) async fn list_tenants(
     let q = search_pattern(params.q);
     let order_by = tenant_order_by(params.order, params.dir);
 
-    let items = sqlx::query_as::<_, Tenant>(&format!(
+    let items_sql = format!(
         r#"SELECT {TENANT_COLS} FROM tenants
-           WHERE ($2 IS NULL OR name LIKE $2)
-             AND ($3 IS NULL OR alias LIKE $3)
-             AND ($4 IS NULL OR status = $4)
-             AND ($5 IS NULL OR name LIKE $5 OR alias LIKE $5)
-             AND ($6 IS NULL)
-             AND ($9 = 'all'
-                  OR ($9 = 'live' AND deleted_at IS NULL)
-                  OR ($9 = 'deleted' AND deleted_at IS NOT NULL))
-             AND ($1 IS NULL OR id = $1)
-             AND ($11 IS NULL OR atom_text(id) IN (SELECT value FROM json_each($11)))
-             AND ($10 IS NULL OR atom_text(id) LIKE $10)
+           WHERE (?2 IS NULL OR name LIKE ?2)
+             AND (?3 IS NULL OR alias LIKE ?3)
+             AND (?4 IS NULL OR status = ?4)
+             AND (?5 IS NULL OR name LIKE ?5 OR alias LIKE ?5)
+             AND (?6 IS NULL)
+             AND (?9 = 'all'
+                  OR (?9 = 'live' AND deleted_at IS NULL)
+                  OR (?9 = 'deleted' AND deleted_at IS NOT NULL))
+             AND (?1 IS NULL OR id = ?1)
+             AND ({items_within})
+             AND (?10 IS NULL OR atom_text(id) LIKE ?10)
              ORDER BY {order_by}
-           LIMIT $7 OFFSET $8"#,
-    ))
-    .bind(id)
-    .bind(name.clone())
-    .bind(alias.clone())
-    .bind(status.clone())
-    .bind(q.clone())
-    .bind(tags.clone())
-    .bind(limit)
-    .bind(offset)
-    .bind(deleted)
-    .bind(id_contains.clone())
-    .bind(within.clone())
-    .fetch_all(pool)
-    .await
-    .map_err(db_err)?;
+           LIMIT ?7 OFFSET ?8"#,
+    );
+    let items = sqlx::query_as::<_, Tenant>(&items_sql)
+        .bind(id)
+        .bind(name.clone())
+        .bind(alias.clone())
+        .bind(status.clone())
+        .bind(q.clone())
+        .bind(tags.clone())
+        .bind(limit)
+        .bind(offset)
+        .bind(deleted)
+        .bind(id_contains.clone());
+    let items = bind_readable!(items, within)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(db_err)?;
 
-    let total: i64 = sqlx::query_scalar(
+    let total_sql = format!(
         r#"SELECT COUNT(*) FROM tenants
-           WHERE ($2 IS NULL OR name LIKE $2)
-             AND ($3 IS NULL OR alias LIKE $3)
-             AND ($4 IS NULL OR status = $4)
-             AND ($5 IS NULL OR name LIKE $5 OR alias LIKE $5)
-             AND ($6 IS NULL)
-             AND ($7 = 'all'
-                  OR ($7 = 'live' AND deleted_at IS NULL)
-                  OR ($7 = 'deleted' AND deleted_at IS NOT NULL))
-             AND ($1 IS NULL OR id = $1)
-             AND ($9 IS NULL OR atom_text(id) IN (SELECT value FROM json_each($9)))
-             AND ($8 IS NULL OR atom_text(id) LIKE $8)"#,
-    )
-    .bind(id)
-    .bind(name)
-    .bind(alias)
-    .bind(status)
-    .bind(q)
-    .bind(tags)
-    .bind(deleted)
-    .bind(id_contains)
-    .bind(within)
-    .fetch_one(pool)
-    .await
-    .map_err(db_err)?;
+           WHERE (?2 IS NULL OR name LIKE ?2)
+             AND (?3 IS NULL OR alias LIKE ?3)
+             AND (?4 IS NULL OR status = ?4)
+             AND (?5 IS NULL OR name LIKE ?5 OR alias LIKE ?5)
+             AND (?6 IS NULL)
+             AND (?7 = 'all'
+                  OR (?7 = 'live' AND deleted_at IS NULL)
+                  OR (?7 = 'deleted' AND deleted_at IS NOT NULL))
+             AND (?1 IS NULL OR id = ?1)
+             AND ({total_within})
+             AND (?8 IS NULL OR atom_text(id) LIKE ?8)"#,
+    );
+    let total = sqlx::query_scalar::<_, i64>(&total_sql)
+        .bind(id)
+        .bind(name)
+        .bind(alias)
+        .bind(status)
+        .bind(q)
+        .bind(tags)
+        .bind(deleted)
+        .bind(id_contains);
+    let total = bind_readable!(total, within)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db_err)?;
 
     Ok(TenantList { items, total })
 }
@@ -970,7 +970,7 @@ fn tenant_order_by(order: TenantOrderField, dir: SortDir) -> &'static str {
 }
 
 pub(super) async fn member_tenant_ids(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     entity_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
@@ -979,7 +979,7 @@ pub(super) async fn member_tenant_ids(
          ORDER BY tenant_id",
     )
     .bind(entity_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
 }
 

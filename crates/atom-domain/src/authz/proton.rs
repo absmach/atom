@@ -13,7 +13,11 @@ mod sqlite;
 
 use uuid::Uuid;
 
-use crate::{auth::AuthContext, db::Database, error::AppError};
+use crate::{
+    auth::AuthContext,
+    db::{Database, DbTransaction},
+    error::AppError,
+};
 
 /// One check in Atom's app.
 pub struct Check<'a> {
@@ -205,8 +209,32 @@ pub async fn allowed_in_context(
     check: Check<'_>,
     context: std::collections::BTreeMap<String, String>,
 ) -> Result<bool, AppError> {
+    decide(DecisionDb::Pool(pool), auth, check, context).await
+}
+
+// Standalone decisions acquire a snapshot only after validating the target.
+// A listing already has one and must never borrow another connection.
+enum DecisionDb<'a, 'tx> {
+    Pool(&'a Database),
+    Snapshot(&'a mut DbTransaction<'tx>),
+}
+
+async fn allowed_in(
+    tx: &mut DbTransaction<'_>,
+    auth: &AuthContext,
+    check: Check<'_>,
+) -> Result<bool, AppError> {
+    decide(DecisionDb::Snapshot(tx), auth, check, Default::default()).await
+}
+
+async fn decide(
+    db: DecisionDb<'_, '_>,
+    auth: &AuthContext,
+    check: Check<'_>,
+    context: std::collections::BTreeMap<String, String>,
+) -> Result<bool, AppError> {
     let start = std::time::Instant::now();
-    match answer(pool, auth, &check, context).await {
+    match answer(db, auth, &check, context).await {
         Ok(allowed) => {
             let allowed = allowed == Some(true);
             crate::metrics::record_decision(start.elapsed(), allowed);
@@ -281,7 +309,7 @@ fn who(auth: &AuthContext, subject: Uuid) -> Option<atom_app::Who> {
 /// app of the deployment's own may not. An inactive subject or tenant, or an
 /// unknown caller, is allowed nothing.
 async fn answer(
-    pool: &Database,
+    db: DecisionDb<'_, '_>,
     auth: &AuthContext,
     check: &Check<'_>,
     context: std::collections::BTreeMap<String, String>,
@@ -299,9 +327,17 @@ async fn answer(
     let Some(who) = who(auth, check.subject) else {
         return Ok(Some(false));
     };
+    let mut owned;
+    let tx = match db {
+        DecisionDb::Pool(pool) => {
+            owned = pool.read_snapshot().await.map_err(|e| e.to_string())?;
+            &mut owned
+        }
+        DecisionDb::Snapshot(tx) => tx,
+    };
     match app
-        .check_in_context(
-            pool,
+        .check_in(
+            tx,
             who,
             check.tenant,
             check.model,
@@ -387,11 +423,29 @@ pub async fn authorized_ids(
     }
 }
 
+/// Both directory listings gate tombstones on platform management.
+/// For live rows a negative answer means apply the record-level filter.
+pub(crate) async fn unrestricted_listing(
+    tx: &mut DbTransaction<'_>,
+    auth: &AuthContext,
+    deleted: crate::models::enums::DeletedFilter,
+) -> Result<bool, AppError> {
+    let live = deleted == crate::models::enums::DeletedFilter::Live;
+    if live && allowed_in(tx, auth, Check::platform(auth, "read_platform")).await? {
+        return Ok(true);
+    }
+    let manage = allowed_in(tx, auth, Check::platform(auth, "manage_platform")).await?;
+    if !live && !manage {
+        return Err(AppError::Forbidden);
+    }
+    Ok(manage)
+}
+
 /// The records of each of `models` the caller may read, in each of
 /// `tenants`, as one subquery another query filters by (see
 /// [`atom_app::Readable`]): the database pages and counts what may be read.
-pub async fn readable(
-    pool: &Database,
+pub(crate) async fn readable_in(
+    tx: &mut DbTransaction<'_>,
     auth: &AuthContext,
     tenants: &[Option<Uuid>],
     models: &[&str],
@@ -408,7 +462,7 @@ pub async fn readable(
         ),
     };
     project()?
-        .readable(pool, who, tenants, models)
+        .readable_in(tx, who, tenants, models)
         .await
         .map_err(|e| AppError::Internal(anyhow::anyhow!("Proton: {e}")))
 }
@@ -420,9 +474,11 @@ pub async fn member_tenants_allowing(
     auth: &AuthContext,
     action: &'static str,
 ) -> Result<Vec<Uuid>, AppError> {
+    let mut tx = crate::auth::listing_snapshot(pool, auth).await?;
     let mut tenants = Vec::new();
-    for tenant in crate::tenants::repo::active_member_tenant_ids(pool, auth.entity_id).await? {
-        if allowed(pool, auth, Check::tenant(auth, tenant, action)).await? {
+    for tenant in crate::tenants::repo::active_member_tenant_ids_in(&mut tx, auth.entity_id).await?
+    {
+        if allowed_in(&mut tx, auth, Check::tenant(auth, tenant, action)).await? {
             tenants.push(tenant);
         }
     }

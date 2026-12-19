@@ -3,7 +3,7 @@
 //! let the caller read. The other query keeps its own filters, order, page
 //! and count, so the database does the paging over what may be read.
 
-use atom_core::db::{Database, DatabaseKind};
+use atom_core::db::{DatabaseKind, DbTransaction};
 use proton_core::contract::{self, Bind, ColumnType};
 use proton_core::list::Value;
 use proton_core::schema::Scalar;
@@ -105,19 +105,19 @@ impl App {
     /// `tenants` (`None`: outside any tenant), as one subquery of ids. A
     /// tenant or caller that is not active, or a caller not registered,
     /// adds nothing.
-    pub async fn readable(
+    pub async fn readable_in(
         &self,
-        db: &Database,
+        tx: &mut DbTransaction<'_>,
         who: Who,
         tenants: &[Option<Uuid>],
         models: &[&str],
     ) -> Result<Readable, ListError> {
-        let dialect = crate::dialect(db.kind());
-        let ctxs = crate::contexts(db, self.schema(), who, tenants).await?;
+        let dialect = crate::dialect(tx.kind());
+        let ctxs = crate::contexts(tx, self.schema(), who, tenants).await?;
         let plan =
             contract::ids_plan(self.schema(), models, &ctxs, dialect).map_err(ListError::Plan)?;
         let params = match &plan {
-            Some(plan) => params(&plan.binds, db.kind())?,
+            Some(plan) => params(&plan.binds, tx.kind())?,
             None => Vec::new(),
         };
         Ok(Readable {

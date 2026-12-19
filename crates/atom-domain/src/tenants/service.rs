@@ -19,7 +19,7 @@ use crate::{
     db::Database,
     error::{db_err, AppError},
     models::{
-        enums::{AuditOutcome, DeletedFilter, TenantStatus},
+        enums::{AuditOutcome, TenantStatus},
         tenant::{CreateTenant, ListTenants, Tenant, TenantList, UpdateTenant},
     },
     operation::{audited, callout},
@@ -65,15 +65,7 @@ pub async fn list(
         args
     })
     .await?;
-    if params.deleted != DeletedFilter::Live {
-        let check = proton::Check::platform(auth, "manage_platform");
-        proton::require(state.pool(), auth, check).await?;
-        repo::list_tenants(state.pool(), params).await
-    } else if reads_every_tenant(state.pool(), auth).await? {
-        repo::list_tenants(state.pool(), params).await
-    } else {
-        repo::list_tenants_for_entity(state.pool(), auth, params).await
-    }
+    repo::list_tenants_for_caller(state.pool(), auth, params).await
 }
 
 pub async fn get(state: &AppState, auth: &AuthContext, id: Uuid) -> Result<Tenant, AppError> {

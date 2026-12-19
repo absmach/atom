@@ -3,23 +3,54 @@ mod postgres;
 mod sqlite;
 use super::{CredentialSnapshot, SessionEntityTenantSnapshot};
 use crate::{
-    db::Database,
+    db::{Database, DbTransaction, IntoTarget, Target},
     error::AppError,
     models::enums::{CredentialKind, CredentialStatus, EntityStatus, TenantStatus},
 };
 use chrono::Utc;
 use uuid::Uuid;
-pub(super) async fn load_session_entity_tenant(
-    pool: &Database,
+
+pub(super) async fn check_access_token(
+    tx: &mut DbTransaction<'_>,
+    id: Uuid,
+    auth: &super::AuthContext,
+) -> Result<(), AppError> {
+    let row = match tx {
+        DbTransaction::Postgres(conn) => postgres::active_token(conn, id, auth.entity_id).await,
+        DbTransaction::Sqlite(conn) => sqlite::active_token(conn, id, auth.entity_id).await,
+    }
+    .map_err(crate::error::db_err)?;
+    let Some((scoped, tenant, expires)) = row else {
+        return Err(AppError::unauthorized("invalid api key"));
+    };
+    if scoped != auth.scoped
+        || tenant != auth.tenant_id
+        || expires.is_some_and(|exp| exp < Utc::now())
+    {
+        return Err(AppError::unauthorized("invalid api key"));
+    }
+    Ok(())
+}
+
+type ActiveToken = (bool, Option<Uuid>, Option<chrono::DateTime<Utc>>);
+
+pub(super) async fn load_session_entity_tenant<'a>(
+    executor: impl IntoTarget<'a>,
     session_id: Uuid,
     entity_id: Uuid,
 ) -> Result<SessionEntityTenantSnapshot, AppError> {
-    let row = match pool {
-        Database::Postgres(pool) => {
+    let row = match executor.into_target() {
+        Target::PoolPostgres(pool) => {
             postgres::load_session_entity_tenant(pool, session_id, entity_id).await
         }
-        Database::Sqlite(db) => {
-            sqlite::load_session_entity_tenant(&db.pool, session_id, entity_id).await
+        Target::ConnectionPostgres(conn) => {
+            postgres::load_session_entity_tenant(conn, session_id, entity_id).await
+        }
+        Target::PoolSqlite(pool) => {
+            sqlite::load_session_entity_tenant(pool, session_id, entity_id).await
+        }
+        Target::ConnectionSqlite(conn) => {
+            sqlite::load_session_entity_tenant(conn, session_id, entity_id).await
         }
     }
     .map_err(|error| match error {

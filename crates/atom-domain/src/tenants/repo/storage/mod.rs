@@ -577,24 +577,24 @@ pub(super) async fn lock_active(
 }
 
 pub(super) async fn list_tenants(
-    pool: &Database,
+    tx: &mut DbTransaction<'_>,
     params: ListTenants,
-    within: Option<&[Uuid]>,
+    within: Option<&atom_app::Readable>,
 ) -> Result<TenantList, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::list_tenants(pool, params, within).await,
-        Database::Sqlite(db) => sqlite::list_tenants(&db.pool, params, within).await,
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::list_tenants(conn, params, within).await,
+        DbTransaction::Sqlite(conn) => sqlite::list_tenants(conn, params, within).await,
     }
 }
 
 /// The tenants `entity_id` is an active member of.
 pub(super) async fn member_tenant_ids(
-    pool: &Database,
+    tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => postgres::member_tenant_ids(pool, entity_id).await,
-        Database::Sqlite(db) => sqlite::member_tenant_ids(&db.pool, entity_id).await,
+    match tx {
+        DbTransaction::Postgres(conn) => postgres::member_tenant_ids(conn, entity_id).await,
+        DbTransaction::Sqlite(conn) => sqlite::member_tenant_ids(conn, entity_id).await,
     }
 }
 

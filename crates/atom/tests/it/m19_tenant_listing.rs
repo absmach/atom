@@ -217,3 +217,105 @@ async fn membership_does_not_list_non_active_tenant() {
         );
     }
 }
+
+#[tokio::test]
+#[ignore]
+async fn directory_lists_use_one_connection_and_recheck_revoked_sessions() {
+    use atom::identity::repo;
+    let db = atom_app::testing::single_connection_database().await;
+    let user = make_human(&db, None).await;
+    let tenant = make_tenant(&db).await;
+    add_membership(&db, tenant, user, "active").await;
+    let session = repo::create_session(&db, user, 300).await.unwrap();
+    let mut auth = actx(user);
+    auth.session_id = Some(session.id);
+    let entities = || serde_json::from_value(serde_json::json!({"id":user})).unwrap();
+    let tenants = || serde_json::from_value(serde_json::json!({"id":tenant})).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let page = repo::list_entities_for_caller(&db, &auth, entities())
+            .await
+            .unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].id, user);
+        let page = atom::tenants::repo::list_tenants_for_entity(&db, &auth, tenants())
+            .await
+            .unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].id, tenant);
+        let mut tx = db.begin().await.unwrap();
+        repo::revoke_session_in_tx(&mut tx, session.id)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert!(matches!(
+            repo::list_entities_for_caller(&db, &auth, entities()).await,
+            Err(atom::error::AppError::Unauthorized(_))
+        ));
+        assert!(matches!(
+            atom::tenants::repo::list_tenants_for_entity(&db, &auth, tenants()).await,
+            Err(atom::error::AppError::Unauthorized(_))
+        ));
+    })
+    .await
+    .expect("directory listings must not acquire a second connection");
+}
+
+#[tokio::test]
+#[ignore]
+async fn tenant_listing_reloads_scopes_and_rejects_a_revoked_token() {
+    use atom::identity::access_tokens;
+    use atom::models::token::{AccessTokenScope, CreateAccessToken};
+    let db = pool().await;
+    let user = make_human(&db, None).await;
+    let a = make_tenant(&db).await;
+    let b = make_tenant(&db).await;
+    for tenant in [a, b] {
+        add_membership(&db, tenant, user, "active").await;
+    }
+    let scope = |id| AccessTokenScope {
+        model: "Tenant".into(),
+        action: "read".into(),
+        tenant_id: Some(id),
+        record_id: Some(id),
+    };
+    let token = access_tokens::create_access_token(
+        &db,
+        &atom::config::Config::for_tests().signing_keys,
+        user,
+        CreateAccessToken {
+            name: "directory".into(),
+            description: None,
+            expires_at: None,
+            scopes: vec![scope(a)],
+        },
+        true,
+    )
+    .await
+    .unwrap();
+    let mut auth = actx(user);
+    auth.scoped = true;
+    auth.credential_id = Some(token.credential_id);
+    let page = || {
+        atom::tenants::repo::list_tenants_for_entity(
+            &db,
+            &auth,
+            serde_json::from_value(serde_json::json!({})).unwrap(),
+        )
+    };
+    let first = page().await.unwrap();
+    assert_eq!(first.total, 1);
+    assert_eq!(first.items[0].id, a);
+    access_tokens::replace_access_token_scopes(&db, user, token.credential_id, vec![scope(b)])
+        .await
+        .unwrap();
+    let next = page().await.unwrap();
+    assert_eq!(next.total, 1);
+    assert_eq!(next.items[0].id, b);
+    access_tokens::revoke_access_token(&db, user, token.credential_id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        page().await,
+        Err(atom::error::AppError::Unauthorized(_))
+    ));
+}

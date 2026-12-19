@@ -364,7 +364,7 @@ pub(crate) async fn context(
 
 /// [`context`] in each of `tenants` where the caller is allowed anything.
 pub(crate) async fn contexts(
-    pool: &PgPool,
+    conn: &mut sqlx::PgConnection,
     schema: &proton_core::schema::Schema,
     who: crate::Who,
     tenants: &[Option<uuid::Uuid>],
@@ -374,10 +374,10 @@ pub(crate) async fn contexts(
         .bind(who.caller)
         .bind(tenants)
         .bind(named)
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await?;
     let scopes = match who.token {
-        Some(token) => Some(scopes(pool, token).await?),
+        Some(token) => Some(scopes(conn, token).await?),
         None => None,
     };
     Ok(rows

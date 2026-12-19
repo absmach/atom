@@ -3,7 +3,7 @@ use crate::error::db_err;
 use sqlx::Row;
 
 pub(super) async fn load_session_entity_tenant(
-    pool: &sqlx::SqlitePool,
+    pool: impl sqlx::SqliteExecutor<'_>,
     session_id: Uuid,
     entity_id: Uuid,
 ) -> Result<SessionRow, sqlx::Error> {
@@ -31,6 +31,24 @@ pub(super) async fn load_session_entity_tenant(
         entity_status: row.try_get("entity_status"),
         tenant_status: row.try_get("tenant_status").unwrap_or(None),
     })
+}
+
+/// Read only the mutable token state, never its secret verifier.
+pub(super) async fn active_token(
+    conn: &mut sqlx::SqliteConnection,
+    id: Uuid,
+    entity: Uuid,
+) -> Result<Option<ActiveToken>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.scoped, e.tenant_id, c.expires_at FROM credentials c
+         JOIN entities e ON e.id = c.entity_id
+         WHERE c.id = $1 AND c.entity_id = $2 AND c.kind = 'access_token'
+           AND c.status = 'active' AND e.deleted_at IS NULL AND e.status = 'active'",
+    )
+    .bind(id)
+    .bind(entity)
+    .fetch_optional(conn)
+    .await
 }
 
 pub(super) async fn load_credential_row(

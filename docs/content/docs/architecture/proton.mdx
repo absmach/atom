@@ -562,6 +562,11 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   runs it again on a new snapshot, up to three times in all. What still
   conflicts, and any other conflicting write, answers 503 and may be sent
   again: nothing was written, its event neither.
+- **Entity and tenant listings.** After authentication and the external
+  callout, Atom rechecks the session or access token in the same database
+  snapshot as platform permissions, memberships, scopes, visible rows and
+  the exact total. Changes committed after the first read take effect on
+  the next request. Each page starts a new snapshot.
 - **Tenant-scoped operations run in one tenant.** It is the one the request names
   (`tenant_id`), or the caller's own when the caller belongs to a tenant (a
   device, a person kept in one). A caller that belongs to a tenant naming

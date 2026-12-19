@@ -264,7 +264,7 @@ fn entity_order_by(order: EntityOrderField, dir: SortDir) -> &'static str {
 }
 
 pub(super) async fn list_entities(
-    pool: &sqlx::PgPool,
+    conn: &mut sqlx::PgConnection,
     params: ListEntities,
     within: Option<&atom_app::Readable>,
 ) -> Result<EntityList, AppError> {
@@ -310,7 +310,7 @@ pub(super) async fn list_entities(
         .bind(external_id.clone())
         .bind(id.clone());
     let items = bind_readable!(items, within)
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(db_err)?;
 
@@ -337,7 +337,7 @@ pub(super) async fn list_entities(
         .bind(external_id)
         .bind(id);
     let total: i64 = bind_readable!(total, within)
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await
         .map_err(db_err)?;
 

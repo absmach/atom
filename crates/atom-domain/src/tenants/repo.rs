@@ -195,15 +195,16 @@ pub async fn get_tenant(pool: &Database, id: Uuid) -> Result<Tenant, AppError> {
 }
 
 pub async fn list_tenants(pool: &Database, params: ListTenants) -> Result<TenantList, AppError> {
-    storage::list_tenants(pool, params, None).await
+    let mut tx = pool.read_snapshot().await.map_err(db_err)?;
+    storage::list_tenants(&mut tx, params, None).await
 }
 
 /// The tenants `entity_id` is an active member of.
-pub async fn active_member_tenant_ids(
-    pool: &Database,
+pub(crate) async fn active_member_tenant_ids_in(
+    tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<Vec<Uuid>, AppError> {
-    storage::member_tenant_ids(pool, entity_id)
+    storage::member_tenant_ids(tx, entity_id)
         .await
         .map_err(db_err)
 }
@@ -222,17 +223,35 @@ pub async fn list_tenants_for_entity(
     auth: &crate::auth::AuthContext,
     params: ListTenants,
 ) -> Result<TenantList, AppError> {
-    let mut visible = Vec::new();
-    for tenant in storage::member_tenant_ids(pool, auth.entity_id)
-        .await
-        .map_err(db_err)?
-    {
-        let check = crate::authz::proton::Check::tenant(auth, tenant, "read");
-        if crate::authz::proton::allowed(pool, auth, check).await? {
-            visible.push(tenant);
-        }
+    let mut tx = crate::auth::listing_snapshot(pool, auth).await?;
+    list_member_tenants_in(&mut tx, auth, params).await
+}
+
+pub(super) async fn list_tenants_for_caller(
+    pool: &Database,
+    auth: &crate::auth::AuthContext,
+    params: ListTenants,
+) -> Result<TenantList, AppError> {
+    let mut tx = crate::auth::listing_snapshot(pool, auth).await?;
+    if crate::authz::proton::unrestricted_listing(&mut tx, auth, params.deleted).await? {
+        return storage::list_tenants(&mut tx, params, None).await;
     }
-    storage::list_tenants(pool, params, Some(&visible)).await
+    list_member_tenants_in(&mut tx, auth, params).await
+}
+
+async fn list_member_tenants_in(
+    tx: &mut DbTransaction<'_>,
+    auth: &crate::auth::AuthContext,
+    params: ListTenants,
+) -> Result<TenantList, AppError> {
+    use crate::authz::proton;
+    let tenants: Vec<_> = active_member_tenant_ids_in(tx, auth.entity_id)
+        .await?
+        .into_iter()
+        .map(Some)
+        .collect();
+    let visible = proton::readable_in(tx, auth, &tenants, &[proton::tenant_model()]).await?;
+    storage::list_tenants(tx, params, Some(&visible)).await
 }
 
 pub async fn update_tenant_with_audit(
@@ -1388,6 +1407,68 @@ mod tests {
 
     fn unique_name(prefix: &str) -> String {
         format!("{prefix}-{}", Uuid::new_v4())
+    }
+
+    // Commit a revocation and a rename between the authorization read
+    // and the page. An old permission must never expose the new name.
+    #[tokio::test]
+    #[ignore]
+    async fn tenant_page_and_total_stay_on_the_membership_snapshot() {
+        let db = pool().await;
+        let original = unique_name("before");
+        let tenant = create_tenant(
+            &db,
+            serde_json::from_value(json!({"name":original})).unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let user = crate::identity::repo::create_entity(
+            &db,
+            serde_json::from_value(json!({
+                "kind":"human", "name":unique_name("reader")
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        add_tenant_member(&db, tenant.id, user.id, None)
+            .await
+            .unwrap();
+        let auth = crate::auth::AuthContext {
+            entity_id: user.id,
+            ..Default::default()
+        };
+        let query = || serde_json::from_value(json!({"id":tenant.id})).unwrap();
+        let mut tx = crate::auth::listing_snapshot(&db, &auth).await.unwrap();
+        assert!(!crate::authz::proton::unrestricted_listing(
+            &mut tx,
+            &auth,
+            crate::models::enums::DeletedFilter::Live
+        )
+        .await
+        .unwrap());
+        remove_tenant_member(&db, tenant.id, user.id).await.unwrap();
+        crate::test_db::query(
+            "UPDATE tenants SET name = $1 WHERE id = $2",
+            "UPDATE tenants SET name = $1 WHERE id = $2",
+        )
+        .bind(unique_name("after"))
+        .bind(tenant.id)
+        .execute(&db)
+        .await
+        .unwrap();
+        let old = list_member_tenants_in(&mut tx, &auth, query())
+            .await
+            .unwrap();
+        assert_eq!(old.total, 1);
+        assert_eq!(old.items.len(), 1);
+        assert_eq!(old.items[0].name, original);
+        tx.commit().await.unwrap();
+        let fresh = list_tenants_for_caller(&db, &auth, query()).await.unwrap();
+        assert_eq!(fresh.total, 0);
+        assert!(fresh.items.is_empty());
+        cleanup(&db, &[tenant.id]).await;
     }
 
     #[tokio::test]

@@ -76,8 +76,9 @@ impl App {
             .await
     }
 
+    /// Check inside the transaction that will consume the decision.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn check_in(
+    pub async fn check_in(
         &self,
         tx: &mut DbTransaction<'_>,
         caller: crate::Who,

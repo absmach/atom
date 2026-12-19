@@ -9,6 +9,24 @@ use atom_core::{config, crypto, db, error, metrics, models};
 use atom_platform::{audit, cache, keys, mail, state};
 
 pub mod admin;
+/// `$query` with the values of what the caller may read (`$within`, an
+/// `Option<&atom_app::Readable>`) bound after its own.
+macro_rules! bind_readable {
+    ($query:expr, $within:expr) => {{
+        let mut query = $query;
+        for p in $within.map(atom_app::Readable::params).unwrap_or_default() {
+            query = match p.clone() {
+                atom_app::Param::Uuid(v) => query.bind(v),
+                atom_app::Param::Bool(v) => query.bind(v),
+                atom_app::Param::Int(v) => query.bind(v),
+                atom_app::Param::Text(v) => query.bind(v),
+                atom_app::Param::Json(v) => query.bind(v),
+            };
+        }
+        query
+    }};
+}
+
 pub mod auth;
 pub mod authz;
 pub mod identity;

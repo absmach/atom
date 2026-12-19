@@ -853,10 +853,12 @@ pub(super) async fn lock_active(
 }
 
 pub(super) async fn list_tenants(
-    pool: &sqlx::PgPool,
+    conn: &mut sqlx::PgConnection,
     params: ListTenants,
-    within: Option<&[Uuid]>,
+    within: Option<&atom_app::Readable>,
 ) -> Result<TenantList, AppError> {
+    let filter = |before| within.map_or_else(|| "TRUE".to_owned(), |r| r.filter("id", before));
+    let (items_within, total_within) = (filter(10), filter(8));
     let limit = params.limit.clamp(1, 100);
     let offset = params.offset.max(0);
     let id = params.id;
@@ -869,7 +871,7 @@ pub(super) async fn list_tenants(
     let q = search_pattern(params.q);
     let order_by = tenant_order_by(params.order, params.dir);
 
-    let items = sqlx::query_as::<_, Tenant>(&format!(
+    let items_sql = format!(
         r#"SELECT {TENANT_COLS} FROM tenants
            WHERE ($2::text IS NULL OR name ILIKE $2)
              AND ($3::text IS NULL OR alias ILIKE $3)
@@ -880,27 +882,28 @@ pub(super) async fn list_tenants(
                   OR ($9::text = 'live' AND deleted_at IS NULL)
                   OR ($9::text = 'deleted' AND deleted_at IS NOT NULL))
              AND ($1::uuid IS NULL OR id = $1)
-             AND ($11::uuid[] IS NULL OR id = ANY($11))
+             AND ({items_within})
              AND ($10::text IS NULL OR id::text ILIKE $10)
              ORDER BY {order_by}
            LIMIT $7 OFFSET $8"#,
-    ))
-    .bind(id)
-    .bind(name.clone())
-    .bind(alias.clone())
-    .bind(status.clone())
-    .bind(q.clone())
-    .bind(tags.clone())
-    .bind(limit)
-    .bind(offset)
-    .bind(deleted)
-    .bind(id_contains.clone())
-    .bind(within)
-    .fetch_all(pool)
-    .await
-    .map_err(db_err)?;
+    );
+    let items = sqlx::query_as::<_, Tenant>(&items_sql)
+        .bind(id)
+        .bind(name.clone())
+        .bind(alias.clone())
+        .bind(status.clone())
+        .bind(q.clone())
+        .bind(tags.clone())
+        .bind(limit)
+        .bind(offset)
+        .bind(deleted)
+        .bind(id_contains.clone());
+    let items = bind_readable!(items, within)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(db_err)?;
 
-    let total: i64 = sqlx::query_scalar(
+    let total_sql = format!(
         r#"SELECT COUNT(*) FROM tenants
            WHERE ($2::text IS NULL OR name ILIKE $2)
              AND ($3::text IS NULL OR alias ILIKE $3)
@@ -911,21 +914,22 @@ pub(super) async fn list_tenants(
                   OR ($7::text = 'live' AND deleted_at IS NULL)
                   OR ($7::text = 'deleted' AND deleted_at IS NOT NULL))
              AND ($1::uuid IS NULL OR id = $1)
-             AND ($9::uuid[] IS NULL OR id = ANY($9))
+             AND ({total_within})
              AND ($8::text IS NULL OR id::text ILIKE $8)"#,
-    )
-    .bind(id)
-    .bind(name)
-    .bind(alias)
-    .bind(status)
-    .bind(q)
-    .bind(tags)
-    .bind(deleted)
-    .bind(id_contains)
-    .bind(within)
-    .fetch_one(pool)
-    .await
-    .map_err(db_err)?;
+    );
+    let total = sqlx::query_scalar::<_, i64>(&total_sql)
+        .bind(id)
+        .bind(name)
+        .bind(alias)
+        .bind(status)
+        .bind(q)
+        .bind(tags)
+        .bind(deleted)
+        .bind(id_contains);
+    let total = bind_readable!(total, within)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db_err)?;
 
     Ok(TenantList { items, total })
 }
@@ -946,7 +950,7 @@ fn tenant_order_by(order: TenantOrderField, dir: SortDir) -> &'static str {
 }
 
 pub(super) async fn member_tenant_ids(
-    pool: &sqlx::PgPool,
+    conn: &mut sqlx::PgConnection,
     entity_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
@@ -955,7 +959,7 @@ pub(super) async fn member_tenant_ids(
          ORDER BY tenant_id",
     )
     .bind(entity_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
 }
 

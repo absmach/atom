@@ -580,15 +580,15 @@ pub(crate) async fn context(
 /// The caller's access context in each of `tenants` (`None`: outside any)
 /// where it is allowed anything, as [`context`] says, in one query.
 pub(crate) async fn contexts(
-    db: &Database,
+    tx: &mut DbTransaction<'_>,
     schema: &Schema,
     who: Who,
     tenants: &[Option<uuid::Uuid>],
 ) -> Result<Vec<AccessContext>, ListError> {
-    let timer = AppTimer::start(db.kind(), "contexts");
-    timer.finish(match db {
-        Database::Postgres(pool) => postgres::contexts(pool, schema, who, tenants).await,
-        Database::Sqlite(lite) => sqlite::contexts(&lite.pool, schema, who, tenants).await,
+    let timer = AppTimer::start(tx.kind(), "contexts");
+    timer.finish(match tx {
+        DbTransaction::Postgres(conn) => postgres::contexts(conn, schema, who, tenants).await,
+        DbTransaction::Sqlite(conn) => sqlite::contexts(conn, schema, who, tenants).await,
     })
 }
 

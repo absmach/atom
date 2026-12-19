@@ -14,7 +14,7 @@ use crate::{
     models::{
         entity::UpdateEntity,
         entity::{CreateEntity, CreateOwnership, Entity, EntityList, ListEntities, Ownership},
-        enums::{DeletedFilter, EntityStatus},
+        enums::EntityStatus,
     },
     operation::{audited, callout},
     state::AppState,
@@ -63,10 +63,6 @@ pub async fn list(
         args
     })
     .await?;
-    if params.deleted != DeletedFilter::Live {
-        require_platform_admin(state, auth).await?;
-        return repo::list_entities(state.pool(), params).await;
-    }
     repo::list_entities_for_caller(state.pool(), auth, params).await
 }
 

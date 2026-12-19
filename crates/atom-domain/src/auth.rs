@@ -312,6 +312,24 @@ fn check_session_entity_tenant(
     Ok(())
 }
 
+/// Pin the live authentication state before reading directory permissions.
+/// The transport has already verified the secret or JWT. Only mutable state
+/// needs checking again, without consulting the request cache.
+pub(crate) async fn listing_snapshot(
+    db: &Database,
+    auth: &AuthContext,
+) -> Result<crate::db::DbTransaction<'static>, AppError> {
+    let mut tx = db.read_snapshot().await.map_err(crate::error::db_err)?;
+    if let Some(id) = auth.session_id {
+        let session = repository::load_session_entity_tenant(&mut tx, id, auth.entity_id).await?;
+        check_session_entity_tenant(&session, auth.entity_id, auth.tenant_id)?;
+    }
+    if let Some(id) = auth.credential_id {
+        repository::check_access_token(&mut tx, id, auth).await?;
+    }
+    Ok(tx)
+}
+
 fn jwt_auth_context(
     state: &AppState,
     entity_id: Uuid,
