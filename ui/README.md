@@ -13,6 +13,10 @@ pnpm install --frozen-lockfile
 ATOM_GRAPHQL_URL=http://localhost:8080/graphql pnpm dev
 ```
 
+On a development server, `ATOM_UI_DEV_PASSWORD` fills in the sign-in form for
+the person named in `/login?as=`, with that password. `proton run` uses it for
+its development database. Production builds ignore it.
+
 Open <http://localhost:3000>.
 
 ## Validation

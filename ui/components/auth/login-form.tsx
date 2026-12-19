@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
+import type { DevLogin } from "@/lib/auth/dev-login";
 
 const loginSchema = z.object({
   identifier: z.string().min(1, "Email or username is required"),
@@ -26,13 +27,16 @@ const loginSchema = z.object({
 
 type LoginValues = z.infer<typeof loginSchema>;
 
-export function LoginForm() {
+export function LoginForm({ devLogin }: { devLogin?: DevLogin }) {
   const router = useRouter();
   const search = useSearchParams();
 
   const form = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { identifier: "", password: "" },
+    defaultValues: {
+      identifier: devLogin?.identifier ?? "",
+      password: devLogin?.password ?? "",
+    },
   });
 
   async function onSubmit(values: LoginValues) {
