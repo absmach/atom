@@ -8,27 +8,81 @@
 pub fn explain(condition: &str) -> Vec<Vec<String>> {
     split(condition, "||")
         .into_iter()
-        .map(|alt| {
-            let mut clauses: Vec<String> = Vec::new();
-            for c in split(alt, "&&") {
-                let said = clause(c);
-                if !clauses.contains(&said) {
-                    clauses.push(said);
-                }
-            }
-            // "customer is the caller" already says it is set.
-            let said: Vec<String> = clauses
-                .iter()
-                .filter(|c| !c.ends_with(" is set"))
-                .cloned()
-                .collect();
-            clauses.retain(|c| match c.strip_suffix(" is set") {
-                Some(f) => !said.iter().any(|o| o.starts_with(&format!("{f} is "))),
-                None => true,
-            });
-            clauses
-        })
+        .map(|alt| said(split(alt, "&&")))
         .collect()
+}
+
+/// The clauses of one way in words, each said once.
+fn said(way: Vec<&str>) -> Vec<String> {
+    let mut clauses: Vec<String> = Vec::new();
+    for c in way {
+        let said = clause(c);
+        if !clauses.contains(&said) {
+            clauses.push(said);
+        }
+    }
+    // "customer is the caller" already says it is set.
+    let said: Vec<String> = clauses
+        .iter()
+        .filter(|c| !c.ends_with(" is set"))
+        .cloned()
+        .collect();
+    clauses.retain(|c| match c.strip_suffix(" is set") {
+        Some(f) => !said.iter().any(|o| o.starts_with(&format!("{f} is "))),
+        None => true,
+    });
+    clauses
+}
+
+/// The field and its values, when every alternative is `field == value` for
+/// the same field.
+fn one_field(alts: &[&str]) -> Option<(String, Vec<String>)> {
+    let pairs: Option<Vec<(String, String)>> = alts
+        .iter()
+        .map(|a| {
+            let (l, r) = a.split_once("==")?;
+            let whole = split(a, "&&").len() == 1 && !r.contains("principal");
+            whole.then(|| (term(l), r.trim().to_string()))
+        })
+        .collect();
+    let pairs = pairs.filter(|p| p.iter().all(|x| x.0 == p[0].0))?;
+    let field = pairs[0].0.clone();
+    Some((field, pairs.into_iter().map(|p| p.1).collect()))
+}
+
+/// Like [`explain`], with every choice spelled out: no clause hides an "or"
+/// between different things, so each way can be read on its own. A condition
+/// with too many ways stays as `explain` gives it.
+pub fn ways(condition: &str) -> Vec<Vec<String>> {
+    const MANY: usize = 32;
+    fn spell(s: &str) -> Option<Vec<Vec<&str>>> {
+        let alts = split(s, "||");
+        if alts.len() > 1 && one_field(&alts).is_none() {
+            let each: Option<Vec<_>> = alts.into_iter().map(spell).collect();
+            let all: Vec<_> = each?.into_iter().flatten().collect();
+            return (all.len() <= MANY).then_some(all);
+        }
+        let parts = split(s, "&&");
+        if parts.len() == 1 {
+            return Some(vec![vec![unwrap(s)]]);
+        }
+        let mut all: Vec<Vec<&str>> = vec![Vec::new()];
+        for part in parts {
+            let choices = spell(part)?;
+            all = all
+                .iter()
+                .flat_map(|a| choices.iter().map(|c| [a.as_slice(), c].concat()))
+                .collect();
+            if all.len() > MANY {
+                return None;
+            }
+        }
+        Some(all)
+    }
+    match spell(condition) {
+        Some(all) => all.into_iter().map(said).collect(),
+        None => explain(condition),
+    }
 }
 
 /// A one-line summary: the first clause, and how many more there are.
@@ -126,22 +180,8 @@ fn clause(c: &str) -> String {
     // A choice of values for one field: status is "a" or "b".
     let alts = split(c, "||");
     if alts.len() > 1 {
-        let pairs: Option<Vec<(String, String)>> = alts
-            .iter()
-            .map(|a| {
-                a.split_once("==")
-                    .map(|(l, r)| (term(l), r.trim().to_string()))
-            })
-            .collect();
-        if let Some(p) = pairs.filter(|p| p.iter().all(|x| x.0 == p[0].0)) {
-            return format!(
-                "{} is {}",
-                p[0].0,
-                p.iter()
-                    .map(|x| x.1.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" or ")
-            );
+        if let Some((field, values)) = one_field(&alts) {
+            return format!("{field} is {}", values.join(" or "));
         }
         return alts
             .iter()
@@ -149,8 +189,16 @@ fn clause(c: &str) -> String {
             .collect::<Vec<_>>()
             .join(", or ");
     }
+    let all = split(c, "&&");
+    if all.len() > 1 {
+        let all: Vec<String> = all.iter().map(|a| clause(a)).collect();
+        return all.join(" and ");
+    }
     if let Some(rest) = c.strip_prefix('!') {
         return format!("not ({})", clause(rest));
+    }
+    if let Some(list) = c.strip_suffix(".contains(principal)") {
+        return format!("the caller is in {}", term(list));
     }
     if let Some((_, f)) = c.split_once(" has ") {
         return format!("{} is set", term(f));
@@ -219,11 +267,36 @@ mod tests {
     }
 
     #[test]
+    fn ways_spell_out_a_choice_inside_a_clause() {
+        let c = r#"(principal is human) && (resource.post.author == principal || resource.post.reviewers.contains(principal)) && (resource.state == "a" || resource.state == "b")"#;
+        let state = r#"state is "a" or "b""#;
+        assert_eq!(
+            ways(c),
+            [
+                ["the caller is human", "post.author is the caller", state],
+                [
+                    "the caller is human",
+                    "the caller is in post.reviewers",
+                    state
+                ],
+            ]
+        );
+        assert_eq!(
+            clause("resource.a == 1 || (resource.b == 2 && resource.c == 3)"),
+            "a is 1, or b is 2 and c is 3"
+        );
+    }
+
+    #[test]
     fn plain_words_for_each_kind_of_clause() {
         assert_eq!(clause("resource.price >= 10"), "price is at least 10");
         assert_eq!(
             clause("principal in resource.members"),
             "the caller is in members"
+        );
+        assert_eq!(
+            clause("resource.post.reviewers.contains(principal)"),
+            "the caller is in post.reviewers"
         );
         assert_eq!(clause("resource.done == false"), "not done");
         assert_eq!(clause("resource has note"), "note is set");

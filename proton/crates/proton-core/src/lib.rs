@@ -5,6 +5,7 @@ pub mod advise;
 pub mod cases;
 pub mod cedar;
 mod cedar_src;
+pub mod condition;
 pub mod contract;
 pub mod diag;
 pub mod eval;

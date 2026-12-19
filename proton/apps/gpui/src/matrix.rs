@@ -3,7 +3,6 @@
 //! condition holds. A cell shows the gist; clicked, the side panel says the
 //! condition in words, as the ways that allow and what each needs.
 
-use crate::condition;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -11,6 +10,7 @@ use gpui_kit::component::{
     Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use proton_core::condition;
 use proton_core::verify::{Cell, CellKind, Matrix, Verifier};
 use proton_z3::Z3;
 

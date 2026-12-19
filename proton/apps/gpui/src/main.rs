@@ -5,7 +5,6 @@
 mod agent;
 mod agent_context;
 mod answers;
-mod condition;
 mod database;
 mod db_dialog;
 mod graph;
