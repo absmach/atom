@@ -80,8 +80,10 @@ impl SourceView {
             cx.subscribe_in(
                 &workspace,
                 window,
-                |this, _, _: &WorkspaceEvent, window, cx| {
-                    this.refresh(window, cx);
+                |this, _, ev: &WorkspaceEvent, window, cx| {
+                    if matches!(ev, WorkspaceEvent::Reloaded) {
+                        this.refresh(window, cx);
+                    }
                 },
             ),
         ];

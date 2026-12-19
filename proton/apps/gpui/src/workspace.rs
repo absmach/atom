@@ -28,6 +28,8 @@ pub struct Workspace {
 
 pub enum WorkspaceEvent {
     Reloaded,
+    /// Only the plan of the app's screens changed.
+    Screens,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -35,11 +37,17 @@ impl EventEmitter<WorkspaceEvent> for Workspace {}
 impl Workspace {
     pub fn new(dir: PathBuf, cx: &mut Context<Self>) -> Self {
         let dir = dir.canonicalize().unwrap_or(dir);
-        let (tx, rx) = mpsc::channel::<()>();
+        let (tx, rx) = mpsc::channel::<bool>();
+        let ui = dir.join("ui");
+        let plan = dir.join(proton_core::screens::FILE);
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(ev) = res {
                 if ev.kind.is_modify() || ev.kind.is_create() || ev.kind.is_remove() {
-                    let _ = tx.send(());
+                    // The app's UI is no input of Proton's, but for its plan.
+                    let within = |dir: &Path| ev.paths.iter().all(|p| p.starts_with(dir));
+                    if !within(&ui) || ev.paths.iter().any(|p| *p == plan || *p == ui) {
+                        let _ = tx.send(within(&ui));
+                    }
                 }
             }
         })
@@ -50,12 +58,20 @@ impl Workspace {
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
-            if rx.try_iter().count() > 0 {
+            // Whether all that changed is the plan.
+            if let Some(first) = rx.try_iter().reduce(|a, b| a && b) {
                 cx.background_executor()
                     .timer(Duration::from_millis(150))
                     .await;
-                let _ = rx.try_iter().count();
-                if this.update(cx, |w, cx| w.reload(cx)).is_err() {
+                let only_plan = rx.try_iter().fold(first, |a, b| a && b);
+                let told = this.update(cx, |w, cx| {
+                    if only_plan {
+                        cx.emit(WorkspaceEvent::Screens);
+                    } else {
+                        w.reload(cx);
+                    }
+                });
+                if told.is_err() {
                     break;
                 }
             }
