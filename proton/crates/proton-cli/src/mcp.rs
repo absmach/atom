@@ -21,7 +21,8 @@ policies (schema/*.cedar), and proves what the policies allow. After editing eit
 for self-grants the write that keeps access); fix the policies and prove again. Use `diff` \
 against the previous version to list access gained or lost, `explain` to see why one request \
 is allowed or denied, `test` to run access.tests.toml, and `migrate` for the SQL migrations \
-in migrations/<dialect>/ (you may edit those files; row filters stay generated). Properties live in \
+in migrations/<dialect>/ (you may edit those files; row filters stay generated). When you build \
+the app's own UI in ui/, follow ui/AGENTS.md and call `ui_test` for each screen you finish. Properties live in \
 access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\").";
 
 pub fn serve(root: PathBuf) -> Result<()> {
@@ -136,6 +137,8 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "dir": dir, "dialect": { "type": "string", "enum": ["postgres", "sqlite"] } } } },
         { "name": "ui_check", "description": "Check ui/screens.toml, the planned screens of the app's own UI, against the models and the access rules.", "inputSchema": only_dir },
         { "name": "ui_prepare", "description": "Write ui/app.openapi.json (the app's API with its own models) and ui/AGENTS.md (what to build and how it is checked) again, after the models or the screens changed.", "inputSchema": only_dir },
+        { "name": "ui_test", "description": "Open the app's UI in a browser as a seeded person of each role and compare each screen with the plan and with what Atom allows: marks, fields, actions, labels, phone width, errors on the page. Starts the app when it does not run. Returns each visit's problems, and the path of a picture to look at. Takes some seconds per screen and role: name the screens you are working on.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "screens": { "type": "array", "items": { "type": "string" }, "description": "Screen ids; `sign-in` is the sign-in page. Default: all" } } } },
         { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
     ])
 }
@@ -319,6 +322,14 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let matrix = ui::plan::matrix(schema(&p)?);
             Ok(json!({ "wrote": ui::prepare(&p.root, schema(&p)?, &matrix)? }))
         }
+        "ui_test" => {
+            let dir = root.join(args["dir"].as_str().unwrap_or("."));
+            let only: Vec<String> = match &args["screens"] {
+                Value::Null => Vec::new(),
+                v => serde_json::from_value(v.clone()).context("screens is a list of ids")?,
+            };
+            Ok(serde_json::to_value(ui::test::test(&dir, &only, &|_| {})?)?)
+        }
         "cedar" => {
             let p = load(root, args, "dir")?;
             let c = &schema(&p)?.cedar;
@@ -364,7 +375,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 14);
+        assert_eq!(tools.as_array().unwrap().len(), 15);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }

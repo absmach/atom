@@ -3,11 +3,21 @@
 
 mod api;
 mod page;
+mod sign_in;
 mod visits;
 
+use super::browser::Browser;
+use super::settings::Settings;
+use crate::run::{self, database, http, Event, Runner};
+use anyhow::{bail, ensure, Context as _, Result};
+use proton_core::project;
+use proton_core::screens::Rules;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+use visits::Check;
 
 /// The last results, and the pictures beside them.
 pub const REPORT: &str = ".proton/ui/report.json";
@@ -53,6 +63,91 @@ impl Report {
     }
 }
 
+/// Check `only` these screens, or all; `say` hears how it goes. Uses the app
+/// as it runs, else runs it meanwhile. Keeps the results for the project.
+pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report> {
+    let dir = &dir.canonicalize()?;
+    let plan = super::screens(dir)?;
+    for id in only {
+        ensure!(
+            id == SIGN_IN || plan.screens.iter().any(|s| s.id == *id),
+            "there is no screen `{id}`"
+        );
+    }
+    let p = project::load(dir)?;
+    let schema = p.schema.as_ref().context("the project does not compile")?;
+    let (url, _run) = app(dir, say)?;
+    let folder = dir.join(".proton/ui");
+    fs::create_dir_all(&folder)?;
+    let matrix = super::plan::matrix(schema);
+    let mut check = Check {
+        rules: Rules::new(schema, &matrix),
+        schema,
+        people: database::people(dir)?,
+        plan: &plan,
+        phone: Settings::load(dir)?.device == "phone",
+        browser: Browser::start(&dir.join(".proton/browser"))?,
+        folder,
+        url,
+        say,
+    };
+    let wanted = |id: &str| only.is_empty() || only.iter().any(|o| o == id);
+    let mut report = Report::load(dir);
+    report
+        .visits
+        .retain(|v| !wanted(&v.screen) && plan.screens.iter().any(|s| s.id == v.screen));
+    let mut visits = Vec::new();
+    if wanted(SIGN_IN) {
+        visits.extend(check.sign_in()?);
+    }
+    for s in plan.screens.iter().filter(|s| wanted(&s.id)) {
+        visits.extend(check.screen(s)?);
+    }
+    report.visits.extend(visits.iter().cloned());
+    fs::write(dir.join(REPORT), serde_json::to_string_pretty(&report)?)?;
+    Ok(Report { visits })
+}
+
+/// The app's address: where it runs already, or a run of our own.
+fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
+    if let Ok(url) = fs::read_to_string(dir.join(run::UI_ADDRESS)) {
+        // Atom answers, whoever is signed in: the gateway says 502 without it.
+        let session =
+            api::port(&url).and_then(|p| http::ask(p, "GET", "/atom/auth/session", &[], ""));
+        if session.is_ok_and(|a| a.status < 500) {
+            return Ok((url, None));
+        }
+    }
+    ensure!(
+        !Settings::load(dir)?.dev.trim().is_empty(),
+        "{} has no `dev` command: there is no UI to open yet",
+        super::settings::FILE
+    );
+    say("starting the app".into());
+    let (tx, rx) = mpsc::channel();
+    let options = run::Options {
+        fresh: false,
+        no_console: true,
+    };
+    let runner = Runner::start(dir, options, move |e| {
+        let _ = tx.send(e);
+    })?;
+    let (mut atom, mut ui) = (false, None);
+    loop {
+        match rx.recv_timeout(Duration::from_secs(300)) {
+            Ok(Event::Running(_)) => atom = true,
+            Ok(Event::Ui(url)) => ui = Some(url),
+            Ok(Event::Failed(why)) => bail!("the app does not run: {why}"),
+            Ok(Event::NoUi(why)) => bail!("the UI does not run: {why}"),
+            Ok(_) => {}
+            Err(_) => bail!("the app did not start within 5 minutes"),
+        }
+        if let (true, Some(url)) = (atom, &ui) {
+            return Ok((url.clone(), Some(runner)));
+        }
+    }
+}
+
 /// `proton ui test` in a shell.
 pub fn print(report: &Report) {
     for v in &report.visits {
@@ -83,4 +178,81 @@ pub fn print(report: &Report) {
         report.visits.iter().filter(|v| !v.path.is_empty()).count(),
         bad.count()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page::{Page, LOOK};
+    use super::visits::WAIT;
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn a_report_tells_unchecked_from_fine() {
+        let visit = |screen: &str, problems: &[&str]| Visit {
+            screen: screen.into(),
+            problems: problems.iter().map(|p| p.to_string()).collect(),
+            ..Visit::default()
+        };
+        let r = Report {
+            visits: vec![visit("a", &[]), visit("a", &["x", "y"]), visit("b", &[])],
+        };
+        assert_eq!(
+            [r.problems("a"), r.problems("b"), r.problems("c")],
+            [Some(2), Some(0), None]
+        );
+        assert!(!r.ok());
+    }
+
+    /// Needs Chrome, Chromium or Edge.
+    #[test]
+    #[ignore]
+    fn a_page_is_read_by_what_a_person_sees() {
+        let html = r#"<main data-screen="orders"><h1>Orders</h1>
+            <a data-action="create" href="/n">New</a>
+            <button data-action="delete" style="display:none">Delete</button>
+            <table><tr><th data-field="status">Status</th></tr></table>
+            <section data-part="Line"><b data-field="inner">x</b></section>
+            <label>Find <input name="q"></label><input name="bare">
+            <div style="width:3000px">wide</div></main>
+            <script>console.error("broken", 1); fetch("/missing")</script>"#;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut part = [0; 4096];
+                let n = std::io::Read::read(&mut s, &mut part).unwrap_or(0);
+                let found = part[..n].starts_with(b"GET / ");
+                let (status, body) = if found {
+                    ("200 OK", html)
+                } else {
+                    ("404 No", "")
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let profile = std::env::temp_dir().join(format!("proton_look_{}", std::process::id()));
+        let mut b = Browser::start(&profile).unwrap();
+        let mut t = b.tab().unwrap();
+        b.open(&mut t, &url).unwrap();
+        let seen = b.until(&mut t, LOOK, WAIT).unwrap();
+        let p: Page = serde_json::from_value(seen).unwrap();
+        assert_eq!(p.screen, "orders");
+        assert_eq!(p.fields, ["status"]);
+        assert_eq!(p.actions, ["create"]);
+        assert_eq!(p.parts, ["Line"]);
+        assert_eq!(p.unnamed, ["input \"bare\""]);
+        assert!(p.wide && !p.token);
+        assert_eq!(
+            t.wrong,
+            ["the console says: broken 1", "/missing answered 404"]
+        );
+        b.close(t);
+        drop(b);
+        assert!(!profile.exists());
+    }
 }

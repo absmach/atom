@@ -292,6 +292,18 @@ enum UiCmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// Open each screen in a browser as a seeded person of each role, and
+    /// compare what they see with the plan and with what Atom allows them.
+    /// Needs Chrome, Chromium or Edge. Pictures go to .proton/ui/.
+    Test {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Only this screen, by its id; `sign-in` is the sign-in page.
+        #[arg(long)]
+        screen: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -504,6 +516,21 @@ fn run(cli: Cli) -> Result<bool> {
             }
             println!("now have an agent build the UI: it finds its guide in ui/");
             Ok(true)
+        }
+        Cmd::Ui {
+            cmd: UiCmd::Test { dir, screen, json },
+        } => {
+            let report = ui::test::test(&dir, &screen, &|s| {
+                if !json {
+                    println!("{s}");
+                }
+            })?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                ui::test::print(&report);
+            }
+            Ok(report.ok())
         }
         Cmd::Run {
             dir,
