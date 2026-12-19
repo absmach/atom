@@ -12,7 +12,7 @@ use proton_core::verify::Finding;
 use rusqlite::types::Value as Sq;
 use rusqlite::Connection;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A value of a fixture row or a query parameter, in either dialect.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,10 +68,54 @@ pub struct SqlCase {
     pub sql: String,
 }
 
+/// A link two records have through a join model: the model, and the id in each
+/// of its two columns.
+type Link<'a> = (&'a str, BTreeMap<&'a str, i64>);
+
+/// The links the fixtures give as records of the join model itself.
+fn recorded_links<'a>(schema: &'a Schema, suite: &Suite) -> BTreeSet<Link<'a>> {
+    schema
+        .models
+        .values()
+        .flat_map(|m| m.fields.values())
+        .filter_map(|f| match &f.ty {
+            FieldType::Many {
+                through,
+                self_column,
+                target_column,
+                ..
+            } => Some((through, self_column, target_column)),
+            _ => None,
+        })
+        .flat_map(|(through, own, other)| {
+            let join = &schema.models[through];
+            let end = move |rec: &proton_core::eval::Record, column: &'a str| {
+                let f = join.fields.values().find(|f| f.column == column)?;
+                match rec.get(&f.name)? {
+                    Val::Int(id) => Some((column, *id)),
+                    Val::Ent(e) => Some((column, e.id)),
+                    _ => None,
+                }
+            };
+            let recs = suite.world.records.get(through);
+            recs.into_iter()
+                .flat_map(|r| r.values())
+                .filter_map(move |rec| {
+                    let ends = [end(rec, own)?, end(rec, other)?];
+                    Some((through.as_str(), BTreeMap::from(ends)))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// The test fixtures as rows: every record, then the join rows of its lists.
 pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
     let mut rows = Vec::new();
     let mut joins: Vec<Insert> = Vec::new();
+    // A link is one row, though two sets and a record of the join model may
+    // each say it.
+    let mut linked = recorded_links(schema, suite);
     // On Atom every caller is registered with its kind first: memberships
     // and grants point at callers whose own tables may come later.
     if schema.runtime == Runtime::Atom {
@@ -108,6 +152,13 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
                     ) => {
                         for e in items {
                             let tm = &schema.models[through];
+                            let ends = BTreeMap::from([
+                                (self_column.as_str(), *id),
+                                (target_column.as_str(), e.id),
+                            ]);
+                            if !linked.insert((through.as_str(), ends)) {
+                                continue;
+                            }
                             let mut jc = vec![ident(self_column), ident(target_column)];
                             let mut jv = vec![V::Int(*id), V::Int(e.id)];
                             if let Scope::Tenant { field } = &tm.scope {
@@ -178,9 +229,16 @@ pub fn inserts(schema: &Schema, suite: &Suite) -> Result<Vec<Insert>> {
             });
         }
     }
+    // Their ids come after those of the join models' own records.
+    let last = schema
+        .models
+        .values()
+        .filter_map(|m| suite.world.records.get(&m.name)?.keys().max())
+        .max()
+        .map_or(0, |id| *id);
     for (i, mut j) in joins.into_iter().enumerate() {
         j.cols.insert(0, "id".into());
-        j.vals.insert(0, V::Int(i as i64 + 1));
+        j.vals.insert(0, V::Int(last + i as i64 + 1));
         rows.push(j);
     }
     // Grants, each in the tenant of what it points at.

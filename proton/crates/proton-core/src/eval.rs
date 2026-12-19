@@ -55,6 +55,90 @@ pub struct Grant {
 }
 
 impl World {
+    /// Make every set say what its join table holds. Two sets may share one
+    /// (`Person.teams` and `Team.members`), and the join model may have records
+    /// of its own: each link, wherever it is written, is in both sets.
+    pub fn link_sets(&mut self, schema: &Schema) {
+        // A link: the join model, and the id in each of its two columns.
+        let mut links: BTreeSet<(&str, [(&str, i64); 2])> = BTreeSet::new();
+        let link = |through, a: (_, i64), b: (_, i64)| {
+            let mut ends = [a, b];
+            ends.sort_unstable();
+            (through, ends)
+        };
+        let sets: Vec<_> = schema
+            .models
+            .values()
+            .flat_map(|m| m.fields.values().map(move |f| (m, f)))
+            .filter_map(|(m, f)| match &f.ty {
+                FieldType::Many {
+                    target,
+                    through,
+                    self_column,
+                    target_column,
+                } => Some((m, f, target, through, self_column, target_column)),
+                _ => None,
+            })
+            .collect();
+        for (m, f, _, through, own, other) in &sets {
+            for (id, rec) in self.records.get(&m.name).into_iter().flatten() {
+                if let Some(Val::List(items)) = rec.get(&f.name) {
+                    links.extend(
+                        items
+                            .iter()
+                            .map(|e| link(through.as_str(), (own.as_str(), *id), (other, e.id))),
+                    );
+                }
+            }
+            let Some(join) = schema.models.get(*through) else {
+                continue;
+            };
+            let end = |rec: &Record, column: &str| {
+                let f = join.fields.values().find(|f| f.column == column)?;
+                match rec.get(&f.name)? {
+                    Val::Int(id) => Some(*id),
+                    Val::Ent(e) => Some(e.id),
+                    _ => None,
+                }
+            };
+            for rec in self
+                .records
+                .get(*through)
+                .into_iter()
+                .flat_map(|r| r.values())
+            {
+                if let (Some(a), Some(b)) = (end(rec, own), end(rec, other)) {
+                    links.insert(link(through.as_str(), (own.as_str(), a), (other, b)));
+                }
+            }
+        }
+        for (m, f, target, through, own, other) in &sets {
+            for (id, rec) in self.records.get_mut(&m.name).into_iter().flatten() {
+                let mut items = match rec.get(&f.name) {
+                    Some(Val::List(items)) => items.clone(),
+                    _ => Vec::new(),
+                };
+                for (_, ends) in links.iter().filter(|(t, _)| t == through) {
+                    let id_in = |c: &str| ends.iter().find(|(e, _)| *e == c).map(|(_, id)| *id);
+                    if id_in(own) == Some(*id) {
+                        if let Some(id) = id_in(other) {
+                            let e = Ent {
+                                model: target.to_string(),
+                                id,
+                            };
+                            if !items.contains(&e) {
+                                items.push(e);
+                            }
+                        }
+                    }
+                }
+                if !items.is_empty() {
+                    rec.insert(f.name.clone(), Val::List(items));
+                }
+            }
+        }
+    }
+
     pub fn get(&self, e: &Ent) -> Option<&Record> {
         self.records.get(&e.model)?.get(&e.id)
     }

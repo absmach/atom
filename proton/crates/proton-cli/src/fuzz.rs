@@ -251,6 +251,8 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
             world.insert(model, *id, rec);
         }
     }
+    // Two sets may share a join table: what one draws, the other holds.
+    world.link_sets(schema);
     // Memberships: each caller in each tenant, or not, with some roles.
     if let Some(mm) = models.iter().find(|m| m.membership) {
         world.records.remove(&mm.name);
@@ -537,5 +539,72 @@ mod tests {
             );
         }
         assert!(found > 0, "no rewritten list found anything");
+    }
+
+    /// Teams whose members see them, with the two sets on one join table.
+    const TEAMS: [(&str, &str); 2] = [
+        (
+            "schema/app.cedarschema",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User in [Team] { @through("TeamMember") teams: Set<Team> };
+               entity Team { org: Org, owner: User, @through("TeamMember") members: Set<User> };
+               entity TeamMember { org: Org, team: Team, user: User };"#,
+        ),
+        (
+            "schema/app.cedar",
+            r#"permit (principal is User, action == Action::"read", resource is Team)
+               when { resource.owner == principal || resource.members.contains(principal) };
+               permit (principal, action == Action::"read", resource is TeamMember)
+               when { resource.team.owner == principal };"#,
+        ),
+    ];
+
+    fn teams() -> proton_core::schema::Schema {
+        let c = proton_core::schema::compile(&TEAMS.map(|(name, text)| proton_core::Source {
+            name: name.into(),
+            text: text.into(),
+        }));
+        c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+    }
+
+    #[test]
+    fn two_sets_on_one_join_table_hold_the_same_links() {
+        let out = super::run(&teams(), 20, 0, None).unwrap();
+        assert!(out.allowed > 0);
+        assert!(out.mismatches.is_empty(), "{:?}", out.mismatches.first());
+    }
+
+    /// Each link is one row, wherever the fixtures say it: in one set, in
+    /// both, or as a record of the join model.
+    #[test]
+    fn a_link_said_twice_is_stored_once() {
+        let schema = teams();
+        for (teams, members, records) in [
+            ("[5]", "[]", "[]"),
+            ("[]", "[11]", "[]"),
+            ("[]", "[]", "[{ id = 1, org = 1, team = 5, user = 11 }]"),
+            ("[5]", "[11]", "[{ id = 1, org = 1, team = 5, user = 11 }]"),
+        ] {
+            let text = format!(
+                r#"[fixtures]
+                Org = [{{ id = 1, name = "Acme" }}]
+                User = [{{ id = 10, email = "ada@acme.test" }}, {{ id = 11, email = "ben@acme.test", teams = {teams} }}]
+                Membership = [{{ id = 1, org = 1, principal = "user:11", roles = [] }}]
+                Team = [{{ id = 5, org = 1, owner = 10, members = {members} }}]
+                TeamMember = {records}
+                [[case]]
+                caller = "user:11"
+                tenant = 1
+                model = "Team"
+                id = 5
+                action = "read"
+                expect = true"#
+            );
+            let suite = proton_core::cases::parse(&schema, "access.tests.toml", &text).unwrap();
+            assert!(proton_core::cases::run(&schema, &suite)[0].passed, "{text}");
+            let rows = crate::sandbox::inserts(&schema, &suite).unwrap();
+            let links = rows.iter().filter(|r| r.table == "team_member").count();
+            assert_eq!(links, 1, "{text}");
+        }
     }
 }

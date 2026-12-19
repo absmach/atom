@@ -258,6 +258,7 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
         });
     }
     if diags.is_empty() {
+        suite.world.link_sets(schema);
         Ok(suite)
     } else {
         Err(diags)
