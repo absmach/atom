@@ -2,6 +2,7 @@
 //! with, what an agent gets before it writes any of it, and the check of the
 //! result in a browser.
 
+pub mod browser;
 pub mod contract;
 pub mod guide;
 pub mod plan;

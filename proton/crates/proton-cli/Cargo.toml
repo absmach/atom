@@ -33,3 +33,4 @@ tokio-stream.workspace = true
 tower-http.workspace = true
 notify.workspace = true
 sha2.workspace = true
+base64.workspace = true
