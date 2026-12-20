@@ -252,8 +252,21 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
                 }
             }
         }
-        for (ix, _) in o.indexes.iter().filter(gone) {
-            if !renamed.iter().any(|(from, _)| from == ix) {
+        let unique = |def: &str| def.starts_with("CREATE UNIQUE INDEX");
+        for (ix, def) in o.indexes.iter().filter(gone) {
+            if renamed.iter().any(|(from, _)| from == ix) {
+                continue;
+            }
+            // A unique index that goes, not for another of its name that is
+            // unique too, lets in duplicates the rules may count on.
+            let kept = t.indexes.iter().any(|(n, d)| n == ix && unique(d));
+            if unique(def) && !kept {
+                out.push(review(
+                    format!("unique index {} is gone from {name}: duplicates are let in once it is dropped", ident(ix)),
+                    format!("DROP INDEX {};", ident(ix)),
+                    true,
+                ));
+            } else {
                 out.push(run(format!("DROP INDEX {};", ident(ix))));
             }
         }
@@ -643,5 +656,28 @@ mod tests {
             behind.iter().any(|c| c.sql.contains("\"phone\"")),
             "{behind:?}"
         );
+    }
+
+    #[test]
+    fn a_unique_index_that_goes_is_left_to_a_person() {
+        let with = |def: &str| {
+            let mut t = table("human", &[("name", "\"name\" TEXT")], &[]);
+            t.indexes = vec![("human_name_live".into(), def.into())];
+            vec![t]
+        };
+        let unique = with(r#"CREATE UNIQUE INDEX "human_name_live" ON "human" ("name");"#);
+        let plain = with(r#"CREATE INDEX "human_name_live" ON "human" ("name");"#);
+        let none = vec![table("human", &[("name", "\"name\" TEXT")], &[])];
+        for new in [&none, &plain] {
+            let ch = diff(&unique, new, Dialect::Sqlite);
+            let drop = ch.iter().find(|c| c.sql.starts_with("DROP INDEX")).unwrap();
+            assert!(drop.commented && drop.note.is_some(), "{ch:?}");
+        }
+        // One that stays unique is built again as before.
+        let other = with(r#"CREATE UNIQUE INDEX "human_name_live" ON "human" ("name") WHERE 1;"#);
+        let ch = diff(&unique, &other, Dialect::Sqlite);
+        assert!(ch.iter().all(|c| !c.commented), "{ch:?}");
+        // A plain index goes as before.
+        assert!(diff(&plain, &none, Dialect::Sqlite).iter().all(|c| !c.commented));
     }
 }

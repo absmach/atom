@@ -61,6 +61,31 @@ fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
     }
 }
 
+/// Give a model Atom's field `atom`. One the app declares itself keeps its
+/// own annotations (`@search`, a default), but not without Atom's
+/// constraints, which Atom relies on: unique stays unique, Atom's pattern
+/// and what it rejects hold, and a length stays within Atom's.
+fn keep_atom_field(fields: &mut IndexMap<String, Field>, atom: Field) {
+    let Some(f) = fields.get_mut(&atom.name) else {
+        fields.insert(atom.name.clone(), atom);
+        return;
+    };
+    f.unique |= atom.unique;
+    if atom.pattern.is_some() {
+        f.pattern = atom.pattern;
+    }
+    if atom.reject.is_some() {
+        f.reject = atom.reject;
+    }
+    f.length = match (f.length, atom.length) {
+        (Some((lo, hi)), Some((alo, ahi))) => Some((lo.max(alo), hi.min(ahi))),
+        (own, atom) => own.or(atom),
+    };
+    if f.default.is_none() {
+        f.default = atom.default;
+    }
+}
+
 /// The ways Atom lets a caller sign in, for `@login`.
 /// The generated model whose rows are grants (table `grants`).
 pub const GRANT: &str = "Grant";
@@ -1757,9 +1782,7 @@ impl Resolver {
                 true,
             );
             for f in [name, alias, status, managed_by] {
-                if !tm.fields.contains_key(&f.name) {
-                    tm.fields.insert(f.name.clone(), f);
-                }
+                keep_atom_field(&mut tm.fields, f);
             }
         }
         if let Some(m) = self.models.get("User").filter(|m| m.principal.is_none()) {
@@ -1809,25 +1832,12 @@ impl Resolver {
                 ),
             ];
             for (name, ty, optional, default) in implicit {
-                if m.fields.contains_key(name) {
-                    continue;
-                }
-                m.fields.insert(
-                    name.to_string(),
-                    Field {
-                        name: name.to_string(),
-                        column: name.to_string(),
-                        ty,
-                        optional,
-                        unique: false,
-                        default,
-                        length: None,
-                        pattern: None,
-                        reject: None,
-                        search: None,
-                        implicit: true,
-                    },
-                );
+                let mut f = implicit_field(name, ty, optional);
+                f.default = default;
+                // A caller's name is its username: one per tenant, or among
+                // the global callers.
+                f.unique = name == "name";
+                keep_atom_field(&mut m.fields, f);
             }
             // A slug the caller is known by, and the id another system gives
             // it (a device's serial): each unique among the live callers of a
@@ -1864,14 +1874,7 @@ impl Resolver {
             );
             revision.default = Some(Lit::Int(1));
             for f in [alias, external_id, revision] {
-                if !m.fields.contains_key(&f.name) {
-                    m.fields.insert(f.name.clone(), f);
-                }
-            }
-            // A caller's name is its username: one per tenant, or among the
-            // global callers.
-            if let Some(f) = m.fields.get_mut("name").filter(|f| f.implicit) {
-                f.unique = true;
+                keep_atom_field(&mut m.fields, f);
             }
             m.soft_delete.get_or_insert_with(|| "deleted_at".into());
             // A caller may belong to the tenant; one without is global.
@@ -2313,5 +2316,31 @@ mod tests {
             };
         "#));
         assert!(c.diagnostics.iter().any(|d| d.code == "P0150"));
+    }
+
+    #[test]
+    fn a_field_of_atom_s_the_app_declares_keeps_atom_s_constraints() {
+        let sources = [Source {
+            name: "schema/app.cedarschema".into(),
+            text: r#"
+                @tenant entity Shop { @length("1,120") name: String, admin: Role };
+                entity Human {
+                  @search name: String,
+                  @length("1,500") external_id?: String,
+                  alias?: String,
+                };
+            "#
+            .into(),
+        }];
+        let s = compile_for(&sources, Runtime::Atom).schema.unwrap();
+        // Atom finds a tenant and a caller by name.
+        let shop = &s.models["Shop"].fields["name"];
+        assert!(shop.unique && shop.length == Some((1, 120)));
+        let human = &s.models["Human"].fields;
+        assert!(human["name"].unique && human["name"].search.is_some());
+        // A length stays within Atom's; Atom's pattern holds.
+        assert_eq!(human["external_id"].length, Some((1, 255)));
+        assert!(human["external_id"].pattern.is_some());
+        assert!(human["alias"].unique && human["alias"].reject.is_some());
     }
 }

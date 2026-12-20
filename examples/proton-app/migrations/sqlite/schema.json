@@ -57,6 +57,10 @@
       "constraints": [],
       "indexes": [
         [
+          "tenants_name_live",
+          "CREATE UNIQUE INDEX \"tenants_name_live\" ON \"tenants\" (\"name\") WHERE \"deleted_at\" IS NULL;"
+        ],
+        [
           "tenants_alias_live",
           "CREATE UNIQUE INDEX \"tenants_alias_live\" ON \"tenants\" (\"alias\") WHERE \"deleted_at\" IS NULL;"
         ]
@@ -1048,7 +1052,8 @@
     "0001_init.sql": "18c881315ab51ebe",
     "0002_agents.sql": "0995c9b5357c05cc",
     "0003_index_names.sql": "053ec4501215696c",
-    "0004_member_index.sql": "e81d55638204f004"
+    "0004_member_index.sql": "e81d55638204f004",
+    "0005_unique_tenant_names.sql": "8a58eb7e355442bd"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }
