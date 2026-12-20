@@ -146,6 +146,8 @@ pub struct Studio {
     screens: Entity<ScreensView>,
     build: Entity<BuildView>,
     agent: Entity<AgentPane>,
+    /// The window the agents are in, when they are not beside the project.
+    popped: Option<AnyWindowHandle>,
     database: Entity<DatabaseDialog>,
     split: Split,
     /// The project is among the recent ones.
@@ -172,9 +174,16 @@ impl Studio {
         let build = cx.new(|cx| BuildView::new(workspace.clone(), matrix.clone(), window, cx));
         let agent = cx.new(|cx| AgentPane::new(workspace.clone(), window, cx));
         let subs = vec![
+            // The agents' own window goes with the project's.
+            cx.on_release(|this, cx| {
+                if let Some(w) = this.popped.take() {
+                    let _ = w.update(cx, |_, w, _| w.remove_window());
+                }
+            }),
             cx.subscribe_in(&agent, window, |this, _, ev: &AgentEvent, window, cx| {
                 match *ev {
                     AgentEvent::Fold => this.split.set_collapsed(PaneId::Agent, true),
+                    AgentEvent::PopOut(out) => this.pop_out(out, window, cx),
                     AgentEvent::Working(on) => this.build.update(cx, |b, cx| b.set_busy(on, cx)),
                     AgentEvent::Running(on) => {
                         this.source.update(cx, |s, cx| s.set_locked(on, window, cx))
@@ -248,6 +257,7 @@ impl Studio {
             screens,
             build,
             agent,
+            popped: None,
             split: Split::default(),
             remembered: false,
             _subs: subs,
@@ -266,6 +276,55 @@ impl Studio {
         }
     }
 
+    /// Move the agents into a window of their own, or back beside the
+    /// project. Closing that window brings them back too.
+    fn pop_out(&mut self, out: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !out {
+            if let Some(w) = self.popped.take() {
+                let _ = w.update(cx, |_, w, _| w.remove_window());
+            }
+            self.agent.update(cx, |a, _| a.popped = false);
+            self.split.set_collapsed(PaneId::Agent, false);
+            window.activate_window();
+            return;
+        }
+        if self.popped.is_some() {
+            return;
+        }
+        let title = format!("Agent · {}", self.workspace.read(cx).dir.display());
+        let options = WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.into()),
+                ..Default::default()
+            }),
+            window_bounds: Some(WindowBounds::centered(None, size(px(960.), px(820.)), cx)),
+            app_id: Some("proton-studio".into()),
+            ..Default::default()
+        };
+        let (agent, studio) = (self.agent.clone(), cx.entity().downgrade());
+        let opened = gpui_kit::open_window(options, cx, |_, cx| {
+            cx.new(|cx| AgentWindow::new(agent, studio, cx))
+        });
+        match opened {
+            Ok((w, _)) => {
+                self.popped = Some(w);
+                self.agent.update(cx, |a, _| a.popped = true);
+            }
+            Err(e) => {
+                use gpui_kit::component::{notification::Notification, WindowExt as _};
+                window.push_notification(Notification::error(format!("{e:#}")), cx)
+            }
+        }
+    }
+
+    /// The agents' window closed: show them beside the project again.
+    fn popped_closed(&mut self, cx: &mut Context<Self>) {
+        self.popped = None;
+        self.agent.update(cx, |a, _| a.popped = false);
+        self.split.set_collapsed(PaneId::Agent, false);
+        cx.notify();
+    }
+
     /// Hand the agent a task, after a brief on the project as it stands:
     /// its files, data model, access rules and the database in use.
     fn ask_agent(&mut self, task: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -275,8 +334,20 @@ impl Studio {
             &agent_context::brief(&ws.dir, ws.project.as_ref(), database.as_deref()),
             task,
         );
-        self.split.set_collapsed(PaneId::Agent, false);
-        self.agent.update(cx, |a, cx| a.ask(&text, window, cx));
+        // In the window the agents are shown in, so a new terminal is
+        // focused and followed there.
+        let agent = self.agent.clone();
+        let asked = self.popped.and_then(|w| {
+            w.update(cx, |_, w, cx| {
+                w.activate_window();
+                agent.update(cx, |a, cx| a.ask(&text, w, cx));
+            })
+            .ok()
+        });
+        if asked.is_none() {
+            self.split.set_collapsed(PaneId::Agent, false);
+            self.agent.update(cx, |a, cx| a.ask(&text, window, cx));
+        }
         cx.notify();
     }
 
@@ -643,11 +714,46 @@ impl Render for Studio {
         if self.workspace.read(cx).is_empty() {
             panes.clear();
         }
-        panes.push((
-            PaneId::Agent,
-            "Agent",
-            self.agent.clone().into_any_element(),
-        ));
+        let agent = match self.popped {
+            None => self.agent.clone().into_any_element(),
+            Some(_) => div()
+                .size_full()
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .bg(theme.sidebar)
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child("The agents are in a window of their own.")
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("agent-window")
+                                .small()
+                                .outline()
+                                .label("Show it")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(w) = this.popped {
+                                        let _ = w.update(cx, |_, w, _| w.activate_window());
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("agent-back")
+                                .small()
+                                .ghost()
+                                .label("Back into Studio")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.pop_out(false, window, cx)
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        };
+        panes.push((PaneId::Agent, "Agent", agent));
         let ids: Vec<PaneId> = panes.iter().map(|p| p.0).collect();
         let edges = self.split.edges(&ids);
         let facts = (!self.workspace.read(cx).is_empty()).then(|| self.facts(cx));
@@ -672,4 +778,29 @@ fn logo() -> Arc<Image> {
         Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
     });
     LOGO.clone()
+}
+
+/// The agents in a window of their own: the same pane, so they run on
+/// while they move.
+struct AgentWindow {
+    agent: Entity<AgentPane>,
+    _closed: Subscription,
+}
+
+impl AgentWindow {
+    fn new(agent: Entity<AgentPane>, studio: WeakEntity<Studio>, cx: &mut Context<Self>) -> Self {
+        let closed = cx.on_release(move |_, cx| {
+            let _ = studio.update(cx, |s, cx| s.popped_closed(cx));
+        });
+        Self {
+            agent,
+            _closed: closed,
+        }
+    }
+}
+
+impl Render for AgentWindow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.agent.clone())
+    }
 }

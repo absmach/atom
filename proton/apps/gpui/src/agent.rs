@@ -28,6 +28,8 @@ const TAKES_UP: Duration = Duration::from_secs(15);
 pub enum AgentEvent {
     /// Fold the pane to its strip; the agent keeps running.
     Fold,
+    /// Move the agents into a window of their own (true), or back (false).
+    PopOut(bool),
     /// The agent started (true) or stopped or ended (false).
     Running(bool),
     /// The agent took up a task (true), or is done or waits for an answer
@@ -46,6 +48,8 @@ pub struct AgentPane {
     sessions: Vec<Session>,
     shown: usize,
     message: Option<SharedString>,
+    /// Shown in a window of its own, not beside the project.
+    pub popped: bool,
     /// Whether any agent is at work, as last told.
     working: bool,
     _new_app: [Subscription; 2],
@@ -259,6 +263,7 @@ impl AgentPane {
             sessions: Vec::new(),
             shown: 0,
             message: None,
+            popped: false,
             working: false,
             _new_app: [started, from_spec],
         }
@@ -482,9 +487,14 @@ impl Render for AgentPane {
                         ))
                     })
                     .child(div().flex_1())
-                    .child(Button::new("fold").tooltip("Fold this pane; the agent keeps running. Click the strip to open it again").ghost().small().icon(IconName::PanelRightClose).on_click(
+                    .child(Button::new("pop").ghost().small().map(|b| if self.popped {
+                        b.label("Back into Studio").tooltip("Put the agents back beside the project; they keep running")
+                    } else {
+                        b.label("Pop out").tooltip("Move the agents into a window of their own; they keep running")
+                    }).on_click(cx.listener(|this, _, _, cx| cx.emit(AgentEvent::PopOut(!this.popped)))))
+                    .when(!self.popped, |d| d.child(Button::new("fold").tooltip("Fold this pane; the agent keeps running. Click the strip to open it again").ghost().small().icon(IconName::PanelRightClose).on_click(
                         cx.listener(|_, _, _, cx| cx.emit(AgentEvent::Fold)),
-                    )),
+                    ))),
             )
             .when_some(self.message.clone(), |d, m| {
                 d.child(div().px_2().py_1().text_sm().text_color(theme.warning).child(m))
