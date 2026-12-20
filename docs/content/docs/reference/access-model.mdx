@@ -68,8 +68,10 @@ Atom's administrative operations are actions on its built-in models:
 | `create_tenant`, `manage_platform`, `read_platform`, `rotate_keys` | `Platform` | Work above any tenant: new tenants, deleted ones, API endpoints, audit, signing keys |
 
 Atom's default rules give a tenant's creator its `admin` role, let a tenant's
-admins manage its members, callers, credentials and grants, let every caller read
-itself, and give callers holding `atom-admin` the platform. An app adds rules
+admins manage its members, callers and grants and the credentials of its
+machines (not a person's, which would let them sign in as that person), let
+every caller read itself and manage its own credentials, and give callers
+holding `atom-admin` the platform, including starting tenants. An app adds rules
 for its own models; Atom's built-in models keep theirs.
 
 ## Lists

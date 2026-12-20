@@ -3,9 +3,9 @@
 
 // ---- The platform ----
 
-// Anyone who signs up may start a tenant, and becomes its admin. Remove this
-// rule when only platform administrators start them.
-permit (principal is Human, action == Action::"create_tenant", resource is Platform);
+// Only platform administrators start tenants. For an app where anyone who
+// signs up may start one, and becomes its admin, add:
+// permit (principal is Human, action == Action::"create_tenant", resource is Platform);
 
 permit (principal, action in [Action::"create_tenant", Action::"manage_platform", Action::"read_platform", Action::"rotate_keys", Action::"check_access", Action::"provision_pki"], resource is Platform)
 when { context.platform_roles.contains("atom-admin") };
@@ -21,13 +21,17 @@ permit (principal, action in [Action::"read", Action::"update", Action::"delete"
 when { context.platform_roles.contains("atom-admin") };
 
 // ---- Callers: each sees itself and manages its own credentials; admins
-// manage those of their tenant ----
+// manage those of their tenant's machines ----
 
 permit (principal, action in [Action::"read", Action::"manage_credentials"], resource is Human)
 when { resource == principal };
 
-permit (principal, action in [Action::"read", Action::"update", Action::"delete", Action::"manage_credentials", Action::"manage_access"], resource is Human)
+// Not a person's credentials: with them an admin could sign in as that person.
+permit (principal, action in [Action::"read", Action::"update", Action::"delete", Action::"manage_access"], resource is Human)
 when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"manage_credentials", resource is Human)
+when { context.platform_roles.contains("atom-admin") };
 
 permit (principal, action in [Action::"read", Action::"manage_credentials"], resource is Device)
 when { resource == principal };

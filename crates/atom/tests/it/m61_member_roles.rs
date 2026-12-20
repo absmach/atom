@@ -86,17 +86,17 @@ async fn members_hold_the_roles_the_tenant_declares() {
     let schema = build_schema(state(pool.clone()));
     let (ada, bob, cyd) = (human(&pool).await, human(&pool).await, human(&pool).await);
 
-    // The creator holds `admin`.
-    let created = run(
-        &schema,
-        ada,
+    // Only platform administrators start tenants; the creator holds `admin`.
+    let create = || {
         format!(
             r#"mutation {{ createTenant(input: {{ name: "m61-{}" }}) {{ id }} }}"#,
             Uuid::new_v4()
-        ),
-    )
-    .await
-    .expect("create tenant");
+        )
+    };
+    let refused = run(&schema, ada, create()).await;
+    assert_eq!(refused.unwrap_err(), "\"FORBIDDEN\"");
+    common::make_platform_admin(&pool, ada).await;
+    let created = run(&schema, ada, create()).await.expect("create tenant");
     let tenant: Uuid = created["createTenant"]["id"]
         .as_str()
         .expect("id")

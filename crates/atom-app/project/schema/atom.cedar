@@ -89,10 +89,11 @@ permit (principal, action == Action::"manage_members", resource is Tenant)
 when { context.platform_roles.contains("atom-admin") };
 
 // A caller manages its own credentials; a tenant's admins manage those of
-// the callers in their tenant, and Atom's platform administrators anyone's.
+// the machines in their tenant, not a person's (with them an admin could sign
+// in as that person); Atom's platform administrators manage anyone's.
 
 permit (principal, action == Action::"manage_credentials", resource is Human)
-when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+when { resource == principal || context.platform_roles.contains("atom-admin") };
 
 permit (principal, action == Action::"manage_credentials", resource is Device)
 when { resource == principal || (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
@@ -156,10 +157,8 @@ when { context.platform_roles.contains("atom-admin") };
 permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is Agent)
 when { context.platform_roles.contains("atom-admin") };
 
-// Above any tenant. A person may start a tenant of their own; Atom's
-// platform administrators run the platform.
-
-permit (principal is Human, action == Action::"create_tenant", resource is Platform);
+// Above any tenant: Atom's platform administrators start tenants and run
+// the platform.
 
 permit (principal, action in [Action::"create_tenant", Action::"manage_platform", Action::"read_platform", Action::"rotate_keys", Action::"check_access", Action::"provision_pki"], resource is Platform)
 when { context.platform_roles.contains("atom-admin") };
