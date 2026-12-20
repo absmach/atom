@@ -41,6 +41,71 @@ pub(crate) fn error_line(text: &str, e: &dyn miette::Diagnostic) -> Option<Strin
     Some(format!("line {line}"))
 }
 
+/// The names given twice in one `{ … }` of a Cedar schema, with the line of
+/// the second: attributes, or the keys of an action's `appliesTo`.
+fn named_twice(text: &str) -> Vec<(String, usize)> {
+    let b = text.as_bytes();
+    let (mut i, mut line) = (0, 1);
+    // The names of each open block, innermost last.
+    let mut open: Vec<Vec<String>> = Vec::new();
+    let mut last: Option<String> = None;
+    let mut out = Vec::new();
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b'\n' => line += 1,
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'"' => {
+                let start = i + 1;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                last = text.get(start..i.min(b.len())).map(str::to_string);
+            }
+            b'{' => {
+                open.push(Vec::new());
+                last = None;
+            }
+            b'}' => {
+                open.pop();
+                last = None;
+            }
+            b':' if b.get(i + 1) == Some(&b':') => i += 1,
+            b':' => {
+                if let (Some(names), Some(name)) = (open.last_mut(), last.take()) {
+                    if names.contains(&name) {
+                        out.push((name, line));
+                    } else {
+                        names.push(name);
+                    }
+                }
+            }
+            b'?' => {}
+            c if c.is_ascii_alphanumeric() || c == b'_' => {
+                let start = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                last = Some(text[start..i].to_string());
+                continue;
+            }
+            c if c.is_ascii_whitespace() => {}
+            _ => last = None,
+        }
+        i += 1;
+    }
+    out
+}
+
 fn fail(
     file: &str,
     at: impl Into<String>,
@@ -87,6 +152,21 @@ pub(crate) fn schema_table(
     text: &str,
     builtins: &[&str],
 ) -> Result<Table, Vec<Diagnostic>> {
+    // Cedar keeps one of two attributes of one name, without a word.
+    let twice = named_twice(text);
+    if !twice.is_empty() {
+        return Err(twice
+            .into_iter()
+            .map(|(name, line)| {
+                fail(
+                    file,
+                    format!("line {line}"),
+                    "P0180",
+                    format!("`{name}` is named twice"),
+                )
+            })
+            .collect());
+    }
     let frag = match cp::SchemaFragment::from_cedarschema_str(text) {
         Ok((f, _)) => f,
         Err(e) => {

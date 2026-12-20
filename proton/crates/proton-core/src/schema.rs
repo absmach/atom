@@ -2721,4 +2721,33 @@ mod tests {
         let read = r#"permit (principal, action == Action::"read", resource is Note) when { resource.tags.isEmpty() };"#;
         assert!(!code(&app(r#"@reverse("note") tags: Set<Tag>"#), read).is_empty());
     }
+
+    #[test]
+    fn a_name_given_twice_is_a_problem() {
+        let codes = |schema: &str| -> Vec<(&'static str, String)> {
+            compile_for(
+                &[Source {
+                    name: "schema/app.cedarschema".into(),
+                    text: schema.into(),
+                }],
+                Runtime::Atom,
+            )
+            .diagnostics
+            .iter()
+            .map(|d| (d.code, d.path.clone().unwrap_or_default()))
+            .collect()
+        };
+        let twice = codes(
+            "@tenant entity Shop { admin: Role };\n\
+             entity Note in [Shop] {\n  shop: Shop,\n  title: String,\n  \"title\"?: Long,\n};",
+        );
+        assert_eq!(twice, [("P0180", "line 5".to_string())]);
+        // Annotations, nested types, namespaced names and comments are no names.
+        let fine = codes(
+            "@tenant entity Shop { admin: Role }; // title: one\n\
+             entity Note in [Shop] { shop: Shop, @search(\"title: x\") title: String, body?: String };\n\
+             entity Tag in [Shop] { shop: Shop, title: String };",
+        );
+        assert!(fine.iter().all(|(c, _)| *c != "P0180"), "{fine:?}");
+    }
 }
