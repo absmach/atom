@@ -209,7 +209,7 @@ entity Project in [Workspace] {        // `in [Workspace]`: lives inside the ten
 | `@type("...")` | `Long`: `int`, `bigint`, `money`, `timestamp`, `date`, `duration`; `String`: `text`, `uuid`, `json` | storage type |
 | `@length("min,max")`, `@default("...")`, `@unique`, `@column("...")` | attribute | constraints and names |
 | `@through("Model")` | `Set<T>` attribute | the join model; without it one is generated |
-| `@on_delete("cascade")` | reference attribute | deleted with the record it references; not to a soft-deleted model |
+| `@on_delete("cascade")` | reference attribute | deleted with the record it references; not to a soft-deleted model, nor on a principal, the tenant or a built-in |
 | `@reverse("field")` | `Set<T>` attribute | the records of `T` whose `field` references this one; no column, followed by list filters |
 
 Not accepted, with a hint: `action` declarations (actions are generated),

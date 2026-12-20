@@ -1443,10 +1443,34 @@ impl Resolver {
 
     /// A record that goes with another is a reference to it, and the other
     /// is truly deleted: a soft delete only marks it, so nothing would go.
+    /// Only the app's own records go: a principal, the tenant and the
+    /// runtime's built-ins have lives of their own, which a deleted record
+    /// must not end. A chain of cascades deletes only the models that hold
+    /// one, so checking each holder covers the chain.
     fn check_cascades(&mut self) {
         for m in self.models.values() {
             for f in m.fields.values().filter(|f| f.cascade) {
                 let at = format!("{}.{}", m.name, f.name);
+                let kept = if m.principal.is_some() {
+                    Some("a principal")
+                } else if self.tenant.as_deref() == Some(m.name.as_str()) {
+                    Some("the tenant")
+                } else if m.origin != Origin::Project {
+                    Some("built in")
+                } else {
+                    None
+                };
+                if let Some(what) = kept {
+                    self.diags.push(
+                        err(
+                            "P0177",
+                            format!("{} is {what}: deleting another record must not delete one", m.name),
+                        )
+                        .at(at)
+                        .help("leave out `@on_delete(\"cascade\")`: then a record that one points at is kept from being deleted"),
+                    );
+                    continue;
+                }
                 match &f.ty {
                     FieldType::Ref { target } => {
                         if self
@@ -2615,6 +2639,26 @@ mod tests {
         assert!(bad(r#"@tenant entity Shop { admin: Role };
             @soft_delete("deleted_at") entity Note in [Shop] { shop: Shop, title: String };
             entity Tag in [Shop] { shop: Shop, @on_delete("cascade") note: Note };"#));
+        // A person, the tenant and Atom's built-ins outlive the app's records.
+        let kept = |text: &str| {
+            compile(text)
+                .diagnostics
+                .iter()
+                .find(|d| d.code == "P0177")
+                .map(|d| d.message.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            kept(r#"@tenant entity Shop { admin: Role };
+            entity Folder in [Shop] { shop: Shop, name: String };
+            entity Human { @on_delete("cascade") folder?: Folder };"#),
+            "Human is a principal: deleting another record must not delete one"
+        );
+        assert_eq!(
+            kept(r#"@tenant entity Shop { admin: Role, @on_delete("cascade") folder?: Folder };
+            entity Folder in [Shop] { shop: Shop, name: String };"#),
+            "Shop is the tenant: deleting another record must not delete one"
+        );
     }
 
     #[test]
