@@ -6131,7 +6131,7 @@ dependencies = [
 
 [[package]]
 name = "proton-cli"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -6154,7 +6154,7 @@ dependencies = [
 
 [[package]]
 name = "proton-core"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "cedar-policy",
  "indexmap 2.14.2",
@@ -6169,7 +6169,7 @@ dependencies = [
 
 [[package]]
 name = "proton-gpui"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -6190,7 +6190,7 @@ dependencies = [
 
 [[package]]
 name = "proton-z3"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "proton-core",
  "z3",

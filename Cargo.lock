@@ -3993,7 +3993,7 @@ dependencies = [
 
 [[package]]
 name = "proton-core"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "cedar-policy",
  "indexmap 2.14.0",
