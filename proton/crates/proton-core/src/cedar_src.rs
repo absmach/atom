@@ -542,7 +542,7 @@ fn field(a: &J, enums: &[(&String, Vec<String>)]) -> Result<Value, FieldError> {
             "unique" => {
                 t.insert("unique".into(), Value::Boolean(v != "false"));
             }
-            "column" | "through" | "pattern" | "search" => {
+            "column" | "through" | "pattern" | "search" | "on_delete" => {
                 t.insert(k.clone(), Value::String(v));
             }
             // Read by the model: a built-in property skipped for this field.
@@ -550,7 +550,7 @@ fn field(a: &J, enums: &[(&String, Vec<String>)]) -> Result<Value, FieldError> {
             other => return Err((
                 format!("unknown annotation `@{other}` on an attribute"),
                 Some(
-                    "attributes take @type, @length, @pattern, @search, @default, @unique, @column, @through, @skip_<property> and @doc"
+                    "attributes take @type, @length, @pattern, @search, @default, @unique, @column, @through, @on_delete, @skip_<property> and @doc"
                         .into(),
                 ),
             )),

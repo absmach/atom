@@ -58,6 +58,7 @@ fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
         reject: None,
         search: None,
         implicit: true,
+        cascade: false,
     }
 }
 
@@ -224,6 +225,10 @@ pub struct Field {
     pub search: Option<Search>,
     /// Added by the compiler (tenant columns, join model references).
     pub implicit: bool,
+    /// `@on_delete("cascade")` on a reference: the record goes when the one
+    /// it references is deleted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cascade: bool,
 }
 
 /// How a field's text is searched.
@@ -333,6 +338,20 @@ impl std::fmt::Display for Lit {
 impl Schema {
     pub fn model(&self, name: &str) -> Option<&Model> {
         self.models.get(name)
+    }
+
+    /// The records the database deletes with one of `model`: each model
+    /// and the column of its reference to `model` that is
+    /// `@on_delete("cascade")`, or that joins it to another.
+    pub fn cascades(&self, model: &str) -> Vec<(&Model, &Field)> {
+        self.models
+            .values()
+            .flat_map(|m| m.fields.values().map(move |f| (m, f)))
+            .filter(|(m, f)| {
+                (f.cascade || m.join)
+                    && matches!(&f.ty, FieldType::Ref { target } if target == model)
+            })
+            .collect()
     }
 
     /// Whether a record of `model` may be outside any tenant: its tenant field
@@ -626,6 +645,7 @@ impl Resolver {
         }
         self.check_refs();
         self.check_search();
+        self.check_cascades();
         if !self.diags.is_empty() {
             return;
         }
@@ -1001,6 +1021,7 @@ impl Resolver {
             reject: None,
             search: None,
             implicit: false,
+            cascade: false,
         };
         match v {
             Value::String(s) => {
@@ -1051,6 +1072,13 @@ impl Resolver {
                             _ => self.diags.push(
                                 err("P0128", "pattern is a regular expression, without quotes")
                                     .at(format!("{path}.pattern")),
+                            ),
+                        },
+                        "on_delete" => match val.as_str() {
+                            Some("cascade") => field.cascade = true,
+                            _ => self.diags.push(
+                                err("P0177", "`@on_delete` takes \"cascade\"")
+                                    .at(format!("{path}.on_delete")),
                             ),
                         },
                         "search" => {
@@ -1261,6 +1289,33 @@ impl Resolver {
                             err("P0176", format!("{} has no Bool field `{u}`", m.name)).at(at),
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// A record that goes with another is a reference to it, and the other
+    /// is truly deleted: a soft delete only marks it, so nothing would go.
+    fn check_cascades(&mut self) {
+        for m in self.models.values() {
+            for f in m.fields.values().filter(|f| f.cascade) {
+                let at = format!("{}.{}", m.name, f.name);
+                match &f.ty {
+                    FieldType::Ref { target } => {
+                        if self
+                            .models
+                            .get(target)
+                            .is_some_and(|t| t.soft_delete.is_some())
+                        {
+                            self.diags.push(
+                                err("P0177", format!("{target} is soft-deleted: deleting one only marks it, so nothing goes with it"))
+                                    .at(at),
+                            );
+                        }
+                    }
+                    _ => self.diags.push(
+                        err("P0177", "`@on_delete` is for a reference to another record").at(at),
+                    ),
                 }
             }
         }
@@ -1726,6 +1781,7 @@ impl Resolver {
                             reject: None,
                             search: None,
                             implicit: true,
+                            cascade: false,
                         },
                     );
                     m.scope = Scope::Tenant { field: name };
@@ -1898,6 +1954,7 @@ impl Resolver {
                             reject: None,
                             search: None,
                             implicit: true,
+                            cascade: false,
                         },
                     );
                 }
@@ -2003,6 +2060,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
                 reject: None,
                 search: None,
                 implicit: true,
+                cascade: false,
             },
         );
     }
@@ -2342,5 +2400,54 @@ mod tests {
         assert_eq!(human["external_id"].length, Some((1, 255)));
         assert!(human["external_id"].pattern.is_some());
         assert!(human["alias"].unique && human["alias"].reject.is_some());
+    }
+
+    #[test]
+    fn a_reference_may_take_its_record_with_the_one_it_references() {
+        let compile = |text: &str| {
+            compile_for(
+                &[Source {
+                    name: "schema/app.cedarschema".into(),
+                    text: text.into(),
+                }],
+                Runtime::Atom,
+            )
+        };
+        let app = r#"
+            @tenant entity Shop { admin: Role };
+            entity Note in [Shop] { shop: Shop, title: String };
+            entity Tag in [Shop] { shop: Shop, @on_delete("cascade") note: Note, name: String };
+            entity Pin in [Shop] { shop: Shop, note: Note };
+        "#;
+        let s = compile(app).schema.unwrap();
+        let goes: Vec<(&str, &str)> = s
+            .cascades("Note")
+            .iter()
+            .map(|(m, f)| (m.name.as_str(), f.column.as_str()))
+            .collect();
+        assert_eq!(goes, [("Tag", "note_id")]);
+        // Pin's reference keeps the note while it is pinned.
+        let sql = crate::sql::ddl(&s, crate::sql::Dialect::Sqlite);
+        let refs: Vec<&str> = sql
+            .lines()
+            .filter(|l| l.contains(r#"REFERENCES "note""#))
+            .collect();
+        assert_eq!(refs.len(), 2, "{sql}");
+        assert_eq!(
+            refs.iter()
+                .filter(|l| l.ends_with("ON DELETE CASCADE,"))
+                .count(),
+            1,
+            "{sql}"
+        );
+
+        let bad = |text: &str| compile(text).diagnostics.iter().any(|d| d.code == "P0177");
+        assert!(bad(r#"@tenant entity Shop { admin: Role };
+            entity Note in [Shop] { shop: Shop, @on_delete("cascade") title: String };"#));
+        assert!(bad(r#"@tenant entity Shop { admin: Role };
+            entity Note in [Shop] { shop: Shop, @on_delete("restrict") n: Shop };"#));
+        assert!(bad(r#"@tenant entity Shop { admin: Role };
+            @soft_delete("deleted_at") entity Note in [Shop] { shop: Shop, title: String };
+            entity Tag in [Shop] { shop: Shop, @on_delete("cascade") note: Note };"#));
     }
 }

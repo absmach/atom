@@ -376,6 +376,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 let cascade = if (atom && tm.scope == Scope::TenantRoot)
                     || target == crate::schema::GRANT_ROLE
                     || m.join
+                    || f.cascade
                 {
                     " ON DELETE CASCADE"
                 } else {

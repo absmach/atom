@@ -80,6 +80,7 @@ names its model, otherwise one is generated). Not supported: records,
 | `@unique` | unique column (natural keys: email, serial, sku, slug) |
 | `@column("db_name")` | column name, when it differs |
 | `@through("ProjectMember")` | join model of a `Set<…>`; never `Membership` |
+| `@on_delete("cascade")` | on a reference: the record is deleted with the one it references (a note's tags with the note), and on Atom the grants on it go too; not to a soft-deleted model |
 | `@includes("editor")` | on a tenant `Role`: this role includes that one |
 
 **Annotations on entities:** `@tenant`, `@table("name")`,

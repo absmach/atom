@@ -873,4 +873,82 @@ mod tests {
         assert!(err.contains("migrations/sqlite are behind"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// What a delete takes with it, found before the database deletes it, so
+    /// that the grants on those records go as well.
+    #[tokio::test]
+    async fn a_delete_finds_what_goes_with_the_record() {
+        let dir = std::env::temp_dir().join(format!("atom-app-cascade-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        let (schema, policies) = (ATOM_PROJECT[0].1, ATOM_PROJECT[1].1);
+        let app_models = r#"
+entity Note in [Tenant] { tenant: Tenant, title: String };
+entity Tag in [Tenant] { tenant: Tenant, @on_delete("cascade") note: Note, name: String };
+entity Mark in [Tenant] { tenant: Tenant, @on_delete("cascade") tag: Tag };
+entity Pin in [Tenant] { tenant: Tenant, note?: Note };
+"#;
+        std::fs::write(
+            dir.join("schema/atom.cedarschema"),
+            format!("{schema}\n{app_models}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("schema/atom.cedar"), policies).unwrap();
+        let app = App::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let cfg = atom_core::config::DbPoolConfig::default();
+        let db = Database::connect("sqlite::memory:", &cfg).await.unwrap();
+        let Database::Sqlite(lite) = &db else {
+            unreachable!("a sqlite: URL opens SQLite");
+        };
+        let ddl = proton_core::sql::ddl(app.schema(), proton_core::sql::Dialect::Sqlite);
+        sqlx::raw_sql(&ddl).execute(&lite.pool).await.unwrap();
+        let [tenant, note, tag, mark, other] = [(); 5].map(|_| uuid::Uuid::new_v4());
+        for (sql, ids) in [
+            (
+                "INSERT INTO tenants (id, name) VALUES (?1, 't')",
+                vec![tenant],
+            ),
+            (
+                "INSERT INTO note (id, tenant_id, title) VALUES (?1, ?2, 'n')",
+                vec![note, tenant],
+            ),
+            (
+                "INSERT INTO tag (id, tenant_id, note_id, name) VALUES (?1, ?2, ?3, 'a')",
+                vec![tag, tenant, note],
+            ),
+            (
+                "INSERT INTO mark (id, tenant_id, tag_id) VALUES (?1, ?2, ?3)",
+                vec![mark, tenant, tag],
+            ),
+            (
+                "INSERT INTO pin (id, tenant_id) VALUES (?1, ?2)",
+                vec![other, tenant],
+            ),
+        ] {
+            let mut q = sqlx::query(sql);
+            for id in ids {
+                q = q.bind(id);
+            }
+            q.execute(&lite.pool).await.unwrap();
+        }
+
+        let mut tx = db.write_snapshot().await.unwrap();
+        let mut gone = app.cascaded(&mut tx, "Note", note).await.unwrap();
+        gone.sort();
+        assert_eq!(gone, [("Mark".to_string(), mark), ("Tag".to_string(), tag)]);
+        drop(tx);
+        // And the database deletes just those with the note.
+        sqlx::query("DELETE FROM note WHERE id = ?1")
+            .bind(note)
+            .execute(&lite.pool)
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM tag) + (SELECT count(*) FROM mark) + (SELECT count(*) FROM pin)")
+            .fetch_one(&lite.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 1);
+    }
 }

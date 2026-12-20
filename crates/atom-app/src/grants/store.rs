@@ -290,6 +290,39 @@ impl App {
 
     /// Delete the grants that name record `id` of `model`, which is being
     /// deleted in `tx`: those on it, and those to it as a group of callers.
+    /// The records the database deletes with record `id` of `model`, by
+    /// the references that go with what they reference, however deep.
+    pub(crate) async fn cascaded(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        model: &str,
+        id: Uuid,
+    ) -> Result<Vec<(String, Uuid)>, ListError> {
+        let mut found: Vec<(String, Uuid)> = Vec::new();
+        let mut next = vec![(model.to_string(), id)];
+        while let Some((model, id)) = next.pop() {
+            for (child, f) in self.schema().cascades(&model) {
+                let sql = format!(
+                    "SELECT id FROM {} WHERE {} = $1",
+                    proton_core::sql::ident(&child.table),
+                    proton_core::sql::ident(&f.column)
+                );
+                let ids = match tx {
+                    DbTransaction::Postgres(conn) => postgres::ids(conn, &sql, id).await?,
+                    DbTransaction::Sqlite(conn) => sqlite::ids(conn, &sql, id).await?,
+                };
+                for id in ids {
+                    let record = (child.name.clone(), id);
+                    if !found.contains(&record) {
+                        found.push(record.clone());
+                        next.push(record);
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
     pub(crate) async fn forget_grants(
         &self,
         tx: &mut DbTransaction<'_>,

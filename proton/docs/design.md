@@ -207,6 +207,7 @@ entity Project in [Workspace] {        // `in [Workspace]`: lives inside the ten
 | `@type("...")` | `Long`: `int`, `bigint`, `money`, `timestamp`, `date`, `duration`; `String`: `text`, `uuid`, `json` | storage type |
 | `@length("min,max")`, `@default("...")`, `@unique`, `@column("...")` | attribute | constraints and names |
 | `@through("Model")` | `Set<T>` attribute | the join model; without it one is generated |
+| `@on_delete("cascade")` | reference attribute | deleted with the record it references; not to a soft-deleted model |
 
 Not accepted, with a hint: `action` declarations (actions are generated),
 namespaces and common types (for now), record attributes, sets of primitive
@@ -335,7 +336,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | ID | Requirement | P |
 |---|---|---|
 | S1 | Read every `*.cedarschema` and `*.cedar` under `schema/` as one schema; file order does not matter | P0 |
-| S2 | Cedar types (`String`, `Long`, `Bool`, entities, `Set<Entity>`, enum entity types, optional attributes) with storage annotations (`@type`, `@default`, `@length`, `@unique`, `@column`, `@through`; later `@range`, `@on_delete`) | P0 |
+| S2 | Cedar types (`String`, `Long`, `Bool`, entities, `Set<Entity>`, enum entity types, optional attributes) with storage annotations (`@type`, `@default`, `@length`, `@unique`, `@column`, `@through`, `@on_delete`; later `@range`) | P0 |
 | S3 | Scalar types: `text`, `int`, `bigint`, `bool`, `money` (integer minor units), `decimal(p,s)`, `uuid`, `timestamp`, `date`, `duration`, `json`, `enum` | P0 |
 | S4 | Relations: to-one becomes a foreign key; `X[]` with `through` uses that join model; `X[]` without `through` gets a generated join table; inverses are inferred and named | P0 |
 | S5 | Prelude (User, Device, Product, Membership) included on use; declaring a built-in with attributes merges fields; a project model may replace a built-in if it satisfies the built-in's contract | P0 |

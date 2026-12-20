@@ -211,7 +211,8 @@ impl App {
     }
 
     /// Delete record `id` of `model`, where allowed, with the grants on it
-    /// and, when it is a group of callers, those made to it.
+    /// and, when it is a group of callers, those made to it; and so for the
+    /// records the database deletes with it.
     pub async fn delete(
         &self,
         db: &atom_core::db::Database,
@@ -241,10 +242,15 @@ impl App {
             &ctx,
             crate::dialect(db.kind()),
         );
+        // Found before the database deletes them with the record.
+        let mut gone = self.cascaded(&mut tx, model, id).await?;
         let Some(mut tx) = Self::written("delete_sql", tx, plan).await? else {
             return Ok(None);
         };
-        self.forget_grants(&mut tx, model, id).await?;
+        gone.push((model.to_string(), id));
+        for (model, id) in gone {
+            self.forget_grants(&mut tx, &model, id).await?;
+        }
         Ok(Some(tx))
     }
 

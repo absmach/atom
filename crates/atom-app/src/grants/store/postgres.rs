@@ -136,6 +136,15 @@ pub(super) async fn delete(
     .map(|r| r.rows_affected() > 0)
 }
 
+/// The ids `sql` selects of the records that reference record `id`.
+pub(super) async fn ids(
+    conn: &mut PgConnection,
+    sql: &str,
+    id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(sql).bind(id).fetch_all(conn).await
+}
+
 /// Run `sql`, which deletes the grants that name record `id` of `model`.
 pub(super) async fn forget(
     conn: &mut PgConnection,

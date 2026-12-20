@@ -678,6 +678,8 @@ mod tests {
         let ch = diff(&unique, &other, Dialect::Sqlite);
         assert!(ch.iter().all(|c| !c.commented), "{ch:?}");
         // A plain index goes as before.
-        assert!(diff(&plain, &none, Dialect::Sqlite).iter().all(|c| !c.commented));
+        assert!(diff(&plain, &none, Dialect::Sqlite)
+            .iter()
+            .all(|c| !c.commented));
     }
 }
