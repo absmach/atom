@@ -566,7 +566,8 @@ records of a model a caller may read, as the read rule decides for one
 record. A field with a read rule of its own (`read.budget`) comes back NULL
 where the caller may not read it, and filters and sorts on it only see the
 readable values, so neither can be used to learn a hidden one; unreadable
-values sort last. Joined records come along only where their own read rule
+values sort last. `search` finds words, each in any text field the caller may
+read. Joined records come along only where their own read rule
 allows. Pages follow a keyset cursor (the last row's sort value and id).
 `proton test --sql` lists every model for each caller and tenant of the
 test cases and checks the records, and the hidden fields, against the

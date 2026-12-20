@@ -122,6 +122,30 @@ fn requests(db: &mut dyn Db, m: &Model) -> Result<Vec<ListQuery>> {
     };
     let mut out: Vec<ListQuery> = [1, 2, 3, list::MAX_LIMIT].into_iter().map(base).collect();
     for f in columns(m) {
+        // Words the records have, over every text field they may be in.
+        if matches!(
+            m.fields[f].ty,
+            FieldType::Scalar {
+                scalar: proton_core::schema::Scalar::Text
+            }
+        ) {
+            let column = ident(&m.fields[f].column);
+            let found = db.rows(
+                &format!(
+                    "SELECT DISTINCT {column} FROM {} WHERE {column} IS NOT NULL ORDER BY {column} LIMIT 2",
+                    ident(&m.table)
+                ),
+                &[],
+            )?;
+            for v in found.iter().filter_map(|r| r.first().and_then(to_value)) {
+                if let Value::Text(text) = v {
+                    let mut q = base(2);
+                    let words: Vec<&str> = text.split_whitespace().take(3).collect();
+                    q.search = Some(words.join(" ").to_uppercase());
+                    out.push(q);
+                }
+            }
+        }
         for desc in [false, true] {
             let mut q = base(2);
             q.sort = Some(Sort {

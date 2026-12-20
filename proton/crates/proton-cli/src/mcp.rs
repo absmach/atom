@@ -126,6 +126,7 @@ fn tools() -> Value {
                   "op": { "type": "string", "enum": ["eq", "ne", "lt", "le", "gt", "ge", "in", "is_null", "not_null"] },
                   "value": {}, "values": { "type": "array" } }, "required": ["field", "op"] } },
               "sort": { "type": "object", "properties": { "field": { "type": "string" }, "desc": { "type": "boolean" } }, "required": ["field"] },
+              "search": { "type": "string", "description": "Words to find, each in any text field the caller may read" },
               "joins": { "type": "array", "items": { "type": "string" }, "description": "Reference fields whose records come along" },
               "limit": { "type": "integer" },
               "after": { "type": "object", "description": "The previous page's last row: its sort value and id", "properties": { "sort": {}, "id": { "type": "integer" } }, "required": ["id"] },

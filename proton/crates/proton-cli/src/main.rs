@@ -201,6 +201,9 @@ enum Cmd {
         /// Sort by this field; prefix with `-` for descending.
         #[arg(long)]
         sort: Option<String>,
+        /// Words to find in the text the caller may read.
+        #[arg(long)]
+        search: Option<String>,
         /// Reference fields to join; repeatable.
         #[arg(long = "join")]
         joins: Vec<String>,
@@ -572,6 +575,7 @@ fn run(cli: Cli) -> Result<bool> {
             dialect,
             filters,
             sort,
+            search,
             joins,
             limit,
             as_role,
@@ -618,6 +622,7 @@ fn run(cli: Cli) -> Result<bool> {
             let q = ListQuery {
                 model,
                 filters: fs,
+                search,
                 sort: sort.map(|s| Sort {
                     desc: s.starts_with('-'),
                     field: s.trim_start_matches('-').to_string(),

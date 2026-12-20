@@ -374,6 +374,7 @@ const TOOLS: &[Tool] = &[
                 json!({
                 "model": {"type":"string","description":"Model name from app_models."},
                 "filters": {"type":"array","items":object_schema(json!({"field":{"type":"string"},"op":{"enum":["eq","ne","lt","le","gt","ge","in","is_null","not_null"]},"value":{},"values":{"type":"array"}}), &["field","op"])},
+                "search": {"type":"string","description":"Words to find in the text fields the caller may read."},
                 "sort": object_schema(json!({"field":{"type":"string"},"desc":{"type":"boolean"}}), &["field"]),
                 "joins": {"type":"array","items":{"type":"string"}},
                 "limit": {"type":"integer","minimum":1},

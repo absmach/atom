@@ -1052,10 +1052,20 @@ pub(crate) fn missing(name: &str) -> String {
 }
 
 /// The type of a query's own parameter: that of the field it filters or
-/// sorts on (`:f2`, `:f2_0`, `:after_sort`), or an id (`:after_id`).
+/// sorts on (`:f2`, `:f2_0`, `:after_sort`), an id (`:after_id`), or a word to
+/// find (`:s0`).
 fn query_type(schema: &Schema, q: &ListQuery, name: &str) -> Result<ColumnType, String> {
     let field = match name {
         "after_id" => return Ok(ColumnType::Id),
+        _ if q.search.is_some()
+            && name
+                .strip_prefix('s')
+                .is_some_and(|n| n.parse::<usize>().is_ok()) =>
+        {
+            return Ok(ColumnType::Scalar {
+                scalar: Scalar::Text,
+            })
+        }
         "after_sort" => q.sort.as_ref().map(|s| s.field.as_str()),
         _ => name
             .strip_prefix('f')

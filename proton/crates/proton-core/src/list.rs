@@ -11,7 +11,7 @@
 //!   they stay stable as rows are added.
 
 use crate::policy::{Action, Target};
-use crate::schema::{FieldType, Model, Schema};
+use crate::schema::{FieldType, Model, Scalar, Schema};
 use crate::sql::{self, ident, kind_column, Dialect};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -39,6 +39,10 @@ pub struct ListQuery {
     pub model: String,
     #[serde(default)]
     pub filters: Vec<Filter>,
+    /// Words to find: each must be in some text field the caller may read,
+    /// in capitals or not.
+    #[serde(default)]
+    pub search: Option<String>,
     #[serde(default)]
     pub sort: Option<Sort>,
     /// Reference fields whose records come along.
@@ -137,6 +141,70 @@ fn column_of<'a>(m: &'a Model, field: &str) -> Result<&'a crate::schema::Field, 
         ));
     }
     Ok(f)
+}
+
+/// How many words one search takes.
+const MAX_WORDS: usize = 10;
+
+/// The records whose text has every word of `words`, each in any field. A
+/// field the caller may not read is not searched: finding a record by it
+/// would tell what it says.
+fn search(
+    schema: &Schema,
+    m: &Model,
+    words: &str,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+    params: &mut Vec<(String, Value)>,
+) -> Result<Vec<String>, String> {
+    let text: Vec<_> = m
+        .fields
+        .values()
+        .filter(|f| {
+            matches!(
+                f.ty,
+                FieldType::Scalar {
+                    scalar: Scalar::Text
+                }
+            )
+        })
+        .collect();
+    if text.is_empty() {
+        return Err(format!("{} has no text to search", m.name));
+    }
+    let words: Vec<&str> = words.split_whitespace().collect();
+    if words.len() > MAX_WORDS {
+        return Err(format!("a search takes at most {MAX_WORDS} words"));
+    }
+    let like = match d {
+        Dialect::Postgres => "ILIKE",
+        // Ignores the case of ASCII letters.
+        Dialect::Sqlite => "LIKE",
+    };
+    let mut all = Vec::new();
+    for (i, word) in words.iter().enumerate() {
+        let mut plain = String::from("%");
+        for c in word.chars() {
+            if matches!(c, '%' | '_' | '!') {
+                plain.push('!');
+            }
+            plain.push(c);
+        }
+        plain.push('%');
+        params.push((format!("s{i}"), Value::Text(plain)));
+        let any: Vec<String> = text
+            .iter()
+            .map(|f| {
+                let has = format!("t.{} {like} :s{i} ESCAPE '!'", ident(&f.column));
+                match sql::field_guard(schema, &m.name, &f.name, roles, d, "t") {
+                    Some(g) => format!("(({g}) AND {has})"),
+                    None => format!("({has})"),
+                }
+            })
+            .collect();
+        all.push(any.join(" OR "));
+    }
+    Ok(all)
 }
 
 /// `expr`, or NULL where the caller may not read the field.
@@ -343,6 +411,10 @@ pub fn list_using(
                 None => cond,
             },
         );
+    }
+
+    if let Some(words) = &q.search {
+        wh.extend(search(schema, m, words, roles, d, &mut params)?);
     }
 
     let (order, cursor) = match &q.sort {
@@ -601,6 +673,61 @@ mod tests {
         assert!(l.sql.contains(") AND (t.\"budget\" > :f0)"), "{}", l.sql);
         assert!(l.sql.contains("ORDER BY (CASE WHEN"), "{}", l.sql);
         assert_eq!(l.params, [("f0".to_string(), Value::Int(1000))]);
+    }
+
+    #[test]
+    fn a_search_reads_only_what_the_caller_may() {
+        let s = schema();
+        let l = list(
+            &s,
+            &q(r#"{"model":"Task","search":"50%  plan"}"#),
+            None,
+            Dialect::Postgres,
+        )
+        .unwrap();
+        let text = |s: &str| Value::Text(s.into());
+        assert_eq!(
+            l.params,
+            [
+                ("s0".to_string(), text("%50!%%")),
+                ("s1".to_string(), text("%plan%"))
+            ]
+        );
+        for sql in [&l.sql, &l.count_sql] {
+            assert!(sql.contains(r#"t."title" ILIKE :s0 ESCAPE '!'"#), "{sql}");
+            assert!(sql.contains(r#"t."title" ILIKE :s1 ESCAPE '!'"#), "{sql}");
+        }
+        let many = format!(r#"{{"model":"Task","search":"{}"}}"#, "a ".repeat(11));
+        assert!(list(&s, &q(&many), None, Dialect::Sqlite).is_err());
+
+        // A text field with a read rule of its own is searched behind it.
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = crate::schema::compile(&[
+            source(
+                "a.cedarschema",
+                "@tenant entity Shop { admin: Role }; entity Item { shop: Shop, name: String, secret: String };",
+            ),
+            source(
+                "a.cedar",
+                r#"permit (principal, action == Action::"read", resource is Item);
+                   permit (principal, action == Action::"read.secret", resource is Item)
+                   when { principal in resource.shop.admin };"#,
+            ),
+        ]);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let l = list(
+            &s,
+            &q(r#"{"model":"Item","search":"x"}"#),
+            None,
+            Dialect::Sqlite,
+        )
+        .unwrap();
+        assert!(l.sql.contains(r#"(t."name" LIKE :s0"#), "{}", l.sql);
+        assert!(l.sql.contains(r#") AND t."secret" LIKE :s0"#), "{}", l.sql);
+        assert!(!l.sql.contains(r#"(t."secret" LIKE"#), "{}", l.sql);
     }
 
     #[test]

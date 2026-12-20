@@ -172,6 +172,14 @@ async fn the_directory_role_lists_the_people_of_a_tenant() {
         "Acme's people, not another tenant's: {body}"
     );
 
+    for (words, found) in [("GRA", vec!["Grace"]), ("linus", vec![]), ("g%e", vec![])] {
+        let mut request = list(acme);
+        request["search"] = words.into();
+        let (status, body) = send(&state, "/app/list", Some(&token), request).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(names(&body), found, "searching {words}: {body}");
+    }
+
     let (status, body) = send(&state, "/app/list", Some(&token), list(other)).await;
     assert_eq!(
         status,

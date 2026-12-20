@@ -218,7 +218,7 @@ paths:
       operationId: appList
       summary: List a model of the Proton app, as the caller may read it
       description: >
-        Takes Proton's list query (`model`, `filters`, `sort`, `joins`,
+        Takes Proton's list query (`model`, `filters`, `search`, `sort`, `joins`,
         `limit`, `after`) and `tenant_id`. A tenant-bound caller defaults to its
         home tenant and cannot select another. A global caller must select
         a tenant for scoped models. A caller with no active membership in
@@ -253,6 +253,7 @@ paths:
                       op: { type: string, enum: [eq, ne, lt, le, gt, ge, in, is_null, not_null] }
                       value: { description: "A string, integer or boolean" }
                       values: { type: array, items: {}, description: "For `in`" }
+                search: { type: string, description: "Words to find, ten at most: each must be in some text field the caller may read" }
                 sort:
                   type: object
                   nullable: true
