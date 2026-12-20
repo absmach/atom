@@ -934,6 +934,7 @@ fn run(cli: Cli) -> Result<bool> {
                     let sb = sandbox::Sandbox::with_tables(&ddl)?;
                     sb.load(schema, suite)?;
                     lists = sb.lists(schema, suite)?;
+                    lists.extend(sb.list_cases(schema, suite)?);
                     ("SQLite", sb.run(schema, suite)?)
                 } else {
                     let mut sb = pg::PgSandbox::new(pg_url.as_deref(), &ddl)?;
@@ -989,8 +990,9 @@ fn run(cli: Cli) -> Result<bool> {
                 for l in lists.iter().filter(|l| !l.passed) {
                     ok = false;
                     println!(
-                        "\x1b[31m✗ listing {} as {} in tenant {:?}: expected {:?}, listed {:?}{}\x1b[0m\n{}",
+                        "\x1b[31m✗ listing {}{} as {} in tenant {:?}: expected {:?}, listed {:?}{}\x1b[0m\n{}",
                         l.model,
+                        l.search.as_ref().map_or(String::new(), |s| format!(" searching {s:?}")),
                         l.caller,
                         l.tenant,
                         l.expected,

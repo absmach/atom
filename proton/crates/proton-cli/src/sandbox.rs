@@ -57,6 +57,9 @@ pub struct ListCheck {
     pub leaked: Vec<String>,
     pub passed: bool,
     pub sql: String,
+    /// The words searched, for a `[[list]]` case.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -707,11 +710,6 @@ impl Sandbox {
             };
             let roles = schema.role_closure(&req.roles.iter().cloned().collect::<Vec<_>>());
             let ev = proton_core::eval::Evaluator::new(schema, &suite.world, &req);
-            let kind = schema
-                .models
-                .get(&req.caller.model)
-                .and_then(|m| m.principal.as_ref())
-                .map_or("user", |k| k.as_str());
             for m in schema
                 .models
                 .values()
@@ -727,21 +725,6 @@ impl Sandbox {
                 };
                 let l = proton_core::list::list(schema, &q, Some(&roles), Dialect::Sqlite)
                     .map_err(anyhow::Error::msg)?;
-                let mut stmt = self
-                    .conn
-                    .prepare(&l.sql)
-                    .with_context(|| format!("preparing\n{}", l.sql))?;
-                let mut params: Vec<(String, Sq)> = vec![
-                    (":caller".into(), Sq::Integer(req.caller.id)),
-                    (":caller_kind".into(), Sq::Text(kind.into())),
-                    (":tenant".into(), tenant.map_or(Sq::Null, Sq::Integer)),
-                    (":now".into(), Sq::Integer(suite.now)),
-                ];
-                params.retain(|(n, _)| uses(&l.sql, n));
-                let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params
-                    .iter()
-                    .map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql))
-                    .collect();
                 let masked: Vec<(usize, &str)> = l
                     .columns
                     .iter()
@@ -751,13 +734,12 @@ impl Sandbox {
                     .collect();
                 let mut listed = Vec::new();
                 let mut leaked = Vec::new();
-                let mut rows = stmt.query(refs.as_slice())?;
-                while let Some(r) = rows.next()? {
-                    let id: i64 = r.get(0)?;
+                for r in self.listed(schema, &l, &req, suite.now)? {
+                    let Sq::Integer(id) = r[0] else { continue };
                     listed.push(id);
                     for (i, f) in &masked {
                         let hidden = !ev.decide_field(&m.name, f, FieldAction::Read, id).allowed;
-                        if hidden && !matches!(r.get::<_, Sq>(*i)?, Sq::Null) {
+                        if hidden && !matches!(r[*i], Sq::Null) {
                             leaked.push(format!("{id}.{f}"));
                         }
                     }
@@ -777,10 +759,97 @@ impl Sandbox {
                     listed,
                     leaked,
                     sql: l.sql,
+                    search: None,
                 });
             }
         }
         Ok(out)
+    }
+
+    /// Run each `[[list]]` case's list query, searching as it says, and
+    /// compare what it finds with what the case expects.
+    pub fn list_cases(&self, schema: &Schema, suite: &Suite) -> Result<Vec<ListCheck>> {
+        let mut out = Vec::new();
+        for c in &suite.lists {
+            let req = cases::list_request(schema, suite, c);
+            let roles = schema.role_closure(&req.roles.iter().cloned().collect::<Vec<_>>());
+            let q = proton_core::list::ListQuery {
+                model: c.model.clone(),
+                search: c.search.clone(),
+                limit: Some(proton_core::list::MAX_LIMIT),
+                ..Default::default()
+            };
+            let member = Some(req.member);
+            let l = proton_core::list::list_as(schema, &q, Some(&roles), member, Dialect::Sqlite)
+                .map_err(anyhow::Error::msg)?;
+            let mut listed: Vec<i64> = self
+                .listed(schema, &l, &req, suite.now)?
+                .iter()
+                .filter_map(|r| match r[0] {
+                    Sq::Integer(id) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            listed.sort();
+            let mut expected = c.expect.clone();
+            expected.sort();
+            out.push(ListCheck {
+                passed: listed == expected,
+                caller: c.caller.clone(),
+                tenant: c.tenant,
+                model: c.model.clone(),
+                expected,
+                listed,
+                leaked: Vec::new(),
+                sql: l.sql,
+                search: c.search.clone(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// The rows list query `l` gives `req`'s caller.
+    fn listed(
+        &self,
+        schema: &Schema,
+        l: &proton_core::list::ListSql,
+        req: &Request,
+        now: i64,
+    ) -> Result<Vec<Vec<Sq>>> {
+        use proton_core::list::Value;
+        let kind = schema
+            .models
+            .get(&req.caller.model)
+            .and_then(|m| m.principal.as_ref())
+            .map_or("user", |k| k.as_str());
+        let mut stmt = self
+            .conn
+            .prepare(&l.sql)
+            .with_context(|| format!("preparing\n{}", l.sql))?;
+        let mut params: Vec<(String, Sq)> = vec![
+            (":caller".into(), Sq::Integer(req.caller.id)),
+            (":caller_kind".into(), Sq::Text(kind.into())),
+            (":tenant".into(), req.tenant.map_or(Sq::Null, Sq::Integer)),
+            (":now".into(), Sq::Integer(now)),
+        ];
+        params.extend(l.params.iter().map(|(n, v)| {
+            let v = match v {
+                Value::Bool(b) => Sq::Integer(i64::from(*b)),
+                Value::Int(i) => Sq::Integer(*i),
+                Value::Text(t) => Sq::Text(t.clone()),
+            };
+            (format!(":{n}"), v)
+        }));
+        params.retain(|(n, _)| uses(&l.sql, n));
+        let refs: Vec<(&str, &dyn rusqlite::ToSql)> = params
+            .iter()
+            .map(|(n, v)| (n.as_str(), v as &dyn rusqlite::ToSql))
+            .collect();
+        let width = stmt.column_count();
+        let rows = stmt.query_map(refs.as_slice(), |r| {
+            (0..width).map(|i| r.get::<_, Sq>(i)).collect()
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<Vec<Sq>>>>()?)
     }
 
     /// Run any read-only query, returning column names and rows as strings.
@@ -1903,5 +1972,77 @@ mod tests {
             ),
             "0"
         );
+    }
+
+    /// The list query finds what `[[list]]` cases expect, searching as the
+    /// evaluator does: text the caller may not read, and text its `unless`
+    /// leaves out, is not searched.
+    #[test]
+    fn list_cases_find_in_sql_what_the_evaluator_finds() {
+        let sources = [
+            proton_core::schema::Source {
+                name: "schema.cedarschema".into(),
+                text: r#"
+                    @tenant entity Shop { name: String, member: Role };
+                    entity User;
+                    entity Note in [Shop] {
+                      shop: Shop, owner: User, @search title: String,
+                      @search("unless sealed") body: String, sealed: Bool,
+                    };
+                "#
+                .into(),
+            },
+            proton_core::schema::Source {
+                name: "policies.cedar".into(),
+                text: r#"
+                    permit (principal, action == Action::"read", resource is Note)
+                    when { principal in resource.shop.member };
+                    permit (principal, action == Action::"read.body", resource is Note)
+                    when { resource.owner == principal };
+                "#
+                .into(),
+            },
+        ];
+        let schema = proton_core::schema::compile(&sources).schema.unwrap();
+        let tests = r#"
+            [fixtures]
+            Shop = [{ id = 1, name = "Acme" }]
+            User = [{ id = 7 }, { id = 8 }]
+            Membership = [
+              { id = 1, shop = 1, principal = "user:7", roles = ["member"] },
+              { id = 2, shop = 1, principal = "user:8", roles = ["member"] },
+            ]
+            Note = [
+              { id = 1, shop = 1, owner = 7, title = "Plan", body = "a word", sealed = false },
+              { id = 2, shop = 1, owner = 7, title = "Other", body = "a word", sealed = true },
+              { id = 3, shop = 1, owner = 8, title = "Third", body = "a word", sealed = false },
+            ]
+            [[list]]
+            caller = "user:7"
+            tenant = 1
+            model = "Note"
+            search = "WORD"
+            expect = [1]
+            [[list]]
+            caller = "user:8"
+            tenant = 1
+            model = "Note"
+            search = "plan"
+            expect = [1]
+            [[list]]
+            caller = "user:8"
+            tenant = 1
+            model = "Note"
+            expect = [1, 2, 3]
+        "#;
+        let suite = cases::parse(&schema, "t", tests).unwrap();
+        assert!(cases::run_lists(&schema, &suite).iter().all(|r| r.passed));
+        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let checks = sb.list_cases(&schema, &suite).unwrap();
+        assert_eq!(checks.len(), 3);
+        for c in &checks {
+            assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
+        }
     }
 }
