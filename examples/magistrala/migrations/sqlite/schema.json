@@ -191,6 +191,10 @@
         [
           "grants_group_type_group_id_ix",
           "CREATE INDEX \"grants_group_type_group_id_ix\" ON \"grants\" (\"group_type\", \"group_id\");"
+        ],
+        [
+          "grants_once",
+          "CREATE UNIQUE INDEX \"grants_once\" ON \"grants\" (\"tenant_id\", \"resource_type\", \"resource_id\", coalesce(\"grant\", ''), coalesce(\"role_id\", ''), coalesce(\"principal_kind\", ''), coalesce(\"principal_id\", ''), coalesce(\"group_type\", ''), coalesce(\"group_id\", ''));"
         ]
       ]
     },
@@ -1101,7 +1105,8 @@
     "0004_agents.sql": "8dab1fa91fc20bef",
     "0005_platform.sql": "ed811bd8f7c494d3",
     "0006_index_names.sql": "bd1969e5c3dbc4ed",
-    "0007_member_index.sql": "55ffd01bcce4c931"
+    "0007_member_index.sql": "55ffd01bcce4c931",
+    "0008_grant_once.sql": "568eb899b8cd9f5b"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }

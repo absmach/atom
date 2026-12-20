@@ -92,51 +92,39 @@ pub(super) async fn names(
 pub(super) async fn insert(
     conn: &mut SqliteConnection,
     grants: &str,
+    identity: &str,
     with_groups: bool,
     g: &GrantRow<'_>,
     recipient: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    let (columns, values, group) = match with_groups {
-        true => (
-            ", group_type, group_id",
-            ", $9, $10",
-            " AND group_type IS NOT DISTINCT FROM $9 AND group_id IS NOT DISTINCT FROM $10",
-        ),
-        false => ("", "", ""),
+    let (columns, values) = match with_groups {
+        true => (", group_type, group_id", ", $9, $10"),
+        false => ("", ""),
     };
-    let renew = format!(
-        "UPDATE {grants} SET expires_at = $8
-         WHERE tenant_id = $1 AND resource_type = $6 AND resource_id = $7
-           AND \"grant\" IS NOT DISTINCT FROM $2 AND role_id IS NOT DISTINCT FROM $3
-           AND principal_kind IS NOT DISTINCT FROM $4 AND principal_id IS NOT DISTINCT FROM $5{group}
-           AND EXISTS ({recipient}) RETURNING id"
-    );
-    let insert = format!(
+    // One statement: a grant given again is renewed, also when another
+    // transaction gives it at the same time.
+    let sql = format!(
         "INSERT INTO {grants} (tenant_id, \"grant\", role_id, principal_kind, principal_id, resource_type, resource_id, expires_at{columns})
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8{values} WHERE EXISTS ({recipient}) RETURNING id"
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8{values} WHERE EXISTS ({recipient})
+         ON CONFLICT ({identity}) DO UPDATE SET expires_at = excluded.expires_at
+         RETURNING id"
     );
-    for sql in [renew, insert] {
-        let write = sqlx::query_scalar(&sql)
-            .bind(g.tenant)
-            .bind(g.template)
-            .bind(g.role)
-            .bind(g.principal.map(|p| &p.model))
-            .bind(g.principal.map(|p| p.id))
-            .bind(&g.resource.model)
-            .bind(g.resource.id)
-            .bind(g.expires_at);
-        let write = match with_groups {
-            true => write
-                .bind(g.group.map(|r| &r.model))
-                .bind(g.group.map(|r| r.id)),
-            false => write,
-        };
-        let ids: Vec<Uuid> = write.fetch_all(&mut *conn).await?;
-        if let Some(id) = ids.into_iter().min() {
-            return Ok(Some(id));
-        }
-    }
-    Ok(None)
+    let write = sqlx::query_scalar(&sql)
+        .bind(g.tenant)
+        .bind(g.template)
+        .bind(g.role)
+        .bind(g.principal.map(|p| &p.model))
+        .bind(g.principal.map(|p| p.id))
+        .bind(&g.resource.model)
+        .bind(g.resource.id)
+        .bind(g.expires_at);
+    let write = match with_groups {
+        true => write
+            .bind(g.group.map(|r| &r.model))
+            .bind(g.group.map(|r| r.id)),
+        false => write,
+    };
+    write.fetch_optional(conn).await
 }
 
 /// The model and id of the record the grant `id` of `tenant` points at.
@@ -196,32 +184,16 @@ pub(super) async fn forget(
         .map(drop)
 }
 
-/// Take back the grant `id` of `tenant`, with any other that gives the same to
-/// the same (two made at once): access that was taken back must not stay.
+/// Take back the grant `id` of `tenant`. It is the only one giving what it
+/// gives: the database holds each grant once (see `grant_identity`).
 pub(super) async fn revoke(
     conn: &mut SqliteConnection,
     grants: &str,
-    with_groups: bool,
     tenant: Uuid,
     id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    let group = match with_groups {
-        true => {
-            " AND g.group_type IS NOT DISTINCT FROM o.group_type
-              AND g.group_id IS NOT DISTINCT FROM o.group_id"
-        }
-        false => "",
-    };
     sqlx::query(&format!(
-        "DELETE FROM {grants} WHERE id IN (
-           SELECT o.id FROM {grants} g JOIN {grants} o
-             ON o.tenant_id = g.tenant_id AND o.resource_type = g.resource_type
-            AND o.resource_id = g.resource_id
-            AND g.\"grant\" IS NOT DISTINCT FROM o.\"grant\"
-            AND g.role_id IS NOT DISTINCT FROM o.role_id
-            AND g.principal_kind IS NOT DISTINCT FROM o.principal_kind
-            AND g.principal_id IS NOT DISTINCT FROM o.principal_id{group}
-           WHERE g.id = $1 AND g.tenant_id = $2)"
+        "DELETE FROM {grants} WHERE id = $1 AND tenant_id = $2"
     ))
     .bind(id)
     .bind(tenant)

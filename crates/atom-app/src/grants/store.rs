@@ -2,6 +2,10 @@
 //! as the transaction it is in, for the caller to commit with its event.
 
 use atom_core::db::{Database, DbTransaction};
+use atom_core::error::is_write_conflict;
+
+/// How often a grant is tried when another write of it comes first.
+const ATTEMPTS: usize = 3;
 use proton_core::schema::{GRANT, GRANT_ROLE, GRANT_ROLE_TEMPLATE};
 use uuid::Uuid;
 
@@ -60,7 +64,9 @@ impl App {
     }
 
     /// Make a grant, as `caller`, in `tenant`. Returns its id. One that gives
-    /// the same to the same is that grant, with this one's expiry.
+    /// the same to the same is that grant, with this one's expiry: also when
+    /// both are given at once, which PostgreSQL may undo for one of them and
+    /// is then run again, to renew the other's.
     pub async fn grant(
         &self,
         db: &Database,
@@ -69,6 +75,23 @@ impl App {
         g: &NewGrant,
     ) -> Result<(Uuid, DbTransaction<'static>), GrantError> {
         let caller: crate::Who = caller.into();
+        for _ in 1..ATTEMPTS {
+            match self.grant_once(db, caller, tenant, g).await {
+                Err(GrantError::Database(e)) if is_write_conflict(&e) => {}
+                Err(GrantError::List(ListError::Database(e))) if is_write_conflict(&e) => {}
+                done => return done,
+            }
+        }
+        self.grant_once(db, caller, tenant, g).await
+    }
+
+    async fn grant_once(
+        &self,
+        db: &Database,
+        caller: crate::Who,
+        tenant: Option<Uuid>,
+        g: &NewGrant,
+    ) -> Result<(Uuid, DbTransaction<'static>), GrantError> {
         let tenant = tenant.ok_or(GrantError::NoTenant)?;
         let grants = table(self, GRANT)?;
         if g.template.is_some() == g.role_id.is_some() {
@@ -133,6 +156,10 @@ impl App {
                 .to_string()
         };
         let with_groups = !values(self, GRANT, "group_type").is_empty();
+        let identity = proton_core::sql::grant_identity(
+            &self.schema().models[GRANT],
+            crate::dialect(db.kind()),
+        );
         let row = GrantRow {
             tenant,
             template: g.template.as_ref(),
@@ -146,10 +173,10 @@ impl App {
         self.manages(&mut tx, caller, tenant, &g.resource).await?;
         let id = match &mut tx {
             DbTransaction::Postgres(tx) => {
-                postgres::insert(tx, &grants, with_groups, &row, &recipient).await?
+                postgres::insert(tx, &grants, &identity, with_groups, &row, &recipient).await?
             }
             DbTransaction::Sqlite(tx) => {
-                sqlite::insert(tx, &grants, with_groups, &row, &recipient).await?
+                sqlite::insert(tx, &grants, &identity, with_groups, &row, &recipient).await?
             }
         };
         let id = id
@@ -272,14 +299,9 @@ impl App {
         let (model, rid) = found.ok_or(GrantError::NotFound)?;
         self.manages(&mut tx, caller, tenant, &RecordRef { model, id: rid })
             .await?;
-        let with_groups = !values(self, GRANT, "group_type").is_empty();
         let gone = match &mut tx {
-            DbTransaction::Postgres(tx) => {
-                postgres::revoke(tx, &grants, with_groups, tenant, id).await?
-            }
-            DbTransaction::Sqlite(tx) => {
-                sqlite::revoke(tx, &grants, with_groups, tenant, id).await?
-            }
+            DbTransaction::Postgres(tx) => postgres::revoke(tx, &grants, tenant, id).await?,
+            DbTransaction::Sqlite(tx) => sqlite::revoke(tx, &grants, tenant, id).await?,
         };
         // Someone else took it back first.
         if !gone {

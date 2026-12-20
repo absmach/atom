@@ -191,6 +191,10 @@
         [
           "grants_group_type_group_id_ix",
           "CREATE INDEX \"grants_group_type_group_id_ix\" ON \"grants\" (\"group_type\", \"group_id\");"
+        ],
+        [
+          "grants_once",
+          "CREATE UNIQUE INDEX \"grants_once\" ON \"grants\" (\"tenant_id\", \"resource_type\", \"resource_id\", \"grant\", \"role_id\", \"principal_kind\", \"principal_id\", \"group_type\", \"group_id\") NULLS NOT DISTINCT;"
         ]
       ]
     },
@@ -1103,7 +1107,8 @@
     "0006_platform.sql": "ba4596f4ef784616",
     "0007_engine_role.sql": "dedba16477983255",
     "0008_index_names.sql": "da0ac9b068b1e093",
-    "0009_member_index.sql": "3480ceaa43fe2c93"
+    "0009_member_index.sql": "3480ceaa43fe2c93",
+    "0010_grant_once.sql": "66990fa4e4f2ac03"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }

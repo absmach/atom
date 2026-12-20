@@ -627,8 +627,23 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             indexes.push((name, sql));
         }
     }
-    // A grant gives one template or one role, to one caller or one group.
+    // A grant gives one template or one role, to one caller or one group,
+    // once: giving it again renews it.
     if m.name == crate::schema::GRANT {
+        let name = format!("{}_once", m.table);
+        let nulls = match d {
+            Dialect::Postgres => " NULLS NOT DISTINCT",
+            Dialect::Sqlite => "",
+        };
+        indexes.push((
+            name.clone(),
+            format!(
+                "CREATE UNIQUE INDEX {} ON {} ({}){nulls};",
+                ident(&name),
+                ident(&m.table),
+                grant_identity(m, d)
+            ),
+        ));
         cons.push(r#"CHECK (("grant" IS NULL) <> ("role_id" IS NULL))"#.into());
         if m.fields.contains_key("group_type") {
             cons.push(r#"CHECK (("principal_id" IS NULL) <> ("group_id" IS NULL))"#.into());
@@ -641,6 +656,34 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         constraints: cons,
         indexes,
     }
+}
+
+/// What tells one grant from another: its tenant, record, template or
+/// role, and who holds it, as its unique index and an upsert's conflict
+/// target name them. Two grants without a template (or a group) are alike:
+/// PostgreSQL's index says so (`NULLS NOT DISTINCT`), SQLite's compares ''
+/// for NULL, which no id or name is.
+pub fn grant_identity(m: &Model, d: Dialect) -> String {
+    let mut columns = vec![
+        ("tenant_id", false),
+        ("resource_type", false),
+        ("resource_id", false),
+        ("grant", true),
+        ("role_id", true),
+        ("principal_kind", true),
+        ("principal_id", true),
+    ];
+    if m.fields.contains_key("group_type") {
+        columns.extend([("group_type", true), ("group_id", true)]);
+    }
+    columns
+        .iter()
+        .map(|(c, null)| match (d, null) {
+            (Dialect::Sqlite, true) => format!("coalesce({}, '')", ident(c)),
+            _ => ident(c),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The operators a search index is built with, which PostgreSQL has in an

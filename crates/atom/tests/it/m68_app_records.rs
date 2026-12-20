@@ -440,6 +440,16 @@ async fn a_grant_made_twice_is_one_grant() {
             ids.push(body["id"].clone());
         }
         assert_eq!(ids[0], ids[1], "the same grant");
+        // Given at the same time, still one: neither sees the other's row
+        // before writing, and the database holds it once.
+        let (one, two) = tokio::join!(
+            w.grant(&ada_t, share("device_viewer", json!(4_000_000_000_i64))),
+            w.grant(&ada_t, share("device_viewer", json!(4_000_000_000_i64))),
+        );
+        for (status, body) in [&one, &two] {
+            assert_eq!(*status, StatusCode::CREATED, "{body}");
+            assert_eq!(body["id"], ids[0], "{body}");
+        }
         let held = grants().await;
         assert_eq!(held.len(), 1, "{held:?}");
         assert_eq!(held[0]["expires_at"], 4_000_000_000_i64, "the last asked");
@@ -447,12 +457,13 @@ async fn a_grant_made_twice_is_one_grant() {
         let (status, body) = w.grant(&ada_t, share("device_manager", json!(null))).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
 
-        // Two made at once, or before this rule: taking one back takes both.
+        // The database holds it once, whoever writes: a copy is refused.
         let id: Uuid = ids[0].as_str().unwrap().parse().unwrap();
         let copy = "INSERT INTO grants (tenant_id, \"grant\", principal_kind, principal_id, group_type, group_id, resource_type, resource_id)
                     SELECT tenant_id, \"grant\", principal_kind, principal_id, group_type, group_id, resource_type, resource_id FROM grants WHERE id = $1";
-        query(copy, copy).bind(id).execute(&db).await.unwrap();
-        assert_eq!(grants().await.len(), 3);
+        let refused = query(copy, copy).bind(id).execute(&db).await.unwrap_err();
+        assert!(refused.to_string().contains("grants_once"), "{refused}");
+        assert_eq!(grants().await.len(), 2);
         for (id, left) in [(json!(id), 1), (body["id"].clone(), 0)] {
             let path = format!(
                 "/app/grants/{}?tenant_id={acme}",

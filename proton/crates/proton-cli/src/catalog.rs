@@ -127,12 +127,30 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
                     if r[2] == "pk" {
                         continue;
                     }
-                    let cols = first(query(&format!(
+                    let mut cols = first(query(&format!(
                         "SELECT name FROM pragma_index_info('{}') ORDER BY seqno",
                         quote(&r[0])
-                    ))?);
+                    ))?)
+                    .join(", ");
+                    // An index on expressions (`coalesce(x, '')`) names no
+                    // columns for them: its own text does.
+                    if cols.split(", ").any(|c| c == "NULL") {
+                        let sql = first(query(&format!(
+                            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '{}'",
+                            quote(&r[0])
+                        ))?)
+                        .concat();
+                        if let (Some(i), Some(j)) = (sql.find(" ON "), sql.rfind(')')) {
+                            if let Some(k) = sql[i..j].find('(') {
+                                cols = sql[i + k + 1..j]
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                            }
+                        }
+                    }
                     let unique = if r[1] == "1" { "unique " } else { "" };
-                    indexes.push(format!("{unique}({})", cols.join(", ")));
+                    indexes.push(format!("{unique}({cols})"));
                 }
                 indexes.sort();
                 out.push(TableShape {
