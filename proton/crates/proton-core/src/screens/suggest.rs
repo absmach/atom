@@ -1,7 +1,7 @@
 //! The screens the models and rules call for, as a start for a person to
 //! change: a list and a page per model, and forms for whoever may write.
 
-use super::rules::{required, shown, stamped, Access, Rules};
+use super::rules::{required, searchable, shown, stamped, touched, Access, Rules};
 use super::{Kind, Screen, Screens};
 use crate::schema::{Field, FieldType, Model, Scalar};
 use indexmap::IndexMap;
@@ -50,10 +50,21 @@ pub fn suggest(rules: &Rules) -> Screens {
         .filter(|m| rules.has_screens(m))
         .collect();
     let mut screens = Vec::new();
-    for m in &models {
-        let parts = models.iter().filter(|p| rules.parent(p) == Some(&m.name));
-        let parts: Vec<String> = parts.map(|p| p.name.clone()).collect();
+    // What is kept on another record's page needs no screens of its own.
+    for m in models.iter().filter(|m| !rules.in_place(m)) {
+        let parts = rules.parts(m);
         Suggestion { rules, m, parts }.add(&mut screens);
+    }
+    Screens { screens }
+}
+
+/// The forms to make and to change a record of `model`, wherever they are
+/// shown: also for records kept on another one's page.
+pub fn forms(rules: &Rules, model: &str) -> Screens {
+    let mut screens = Vec::new();
+    if let Some(m) = rules.schema.model(model) {
+        let parts = Vec::new();
+        Suggestion { rules, m, parts }.forms(&mut screens);
     }
     Screens { screens }
 }
@@ -94,8 +105,17 @@ impl Suggestion<'_> {
         for action in ["update", "delete"] {
             changes.insert(action, rules.who(&m.name, action, &readers));
         }
+        // What a record's page offers besides.
+        let mut more = IndexMap::new();
+        for (field, _) in rules.sets(m) {
+            more.insert(field, rules.who_sets(&m.name, field, &readers));
+        }
+        if !rules.shares(&m.name).is_empty() {
+            more.insert("share", readers.clone());
+        }
         // A page of its own where a list or the parent's page falls short.
         let detail = !self.parts.is_empty()
+            || !more.is_empty()
             || (inside && !changes["delete"].is_empty())
             || (!inside && columns.len() < fields.len());
         if !inside {
@@ -116,6 +136,10 @@ impl Suggestion<'_> {
                 }
                 let creators = rules.who(&m.name, "create", &s.roles);
                 offer(&mut s, "create", creators);
+                if searchable(m) {
+                    let all = s.roles.clone();
+                    offer(&mut s, "search", all);
+                }
                 if !detail {
                     for (action, roles) in &changes {
                         offer(&mut s, action, roles.clone());
@@ -126,16 +150,37 @@ impl Suggestion<'_> {
         }
         if detail {
             let mut s = self.screen(Kind::Detail, &name, readers.clone(), &fields);
-            for (action, roles) in &changes {
+            for (action, roles) in changes.iter().chain(&more) {
                 offer(&mut s, action, roles.clone());
             }
             s.parts = self.parts.clone();
             push(out, s);
         }
+        self.forms(out);
+    }
+
+    fn forms(&self, out: &mut Vec<Screen>) {
+        let (rules, m) = (self.rules, self.m);
+        let name = words(&m.name);
+        let fields: Vec<String> = m
+            .fields
+            .values()
+            .filter(|f| shown(m, f))
+            .map(|f| f.name.clone())
+            .collect();
+        // The record it is kept on is the one whose page this is.
+        let home = rules.parent(m).filter(|_| rules.in_place(m));
+        let at_home = |f: &String| {
+            home.is_some_and(
+                |h| matches!(&m.fields[f].ty, FieldType::Ref { target } if target == h),
+            )
+        };
+        let fields: Vec<String> = fields.into_iter().filter(|f| !at_home(f)).collect();
+        let readers = rules.who(&m.name, "read", &rules.people());
         push(out, self.create_form(&name, &fields));
         push(
             out,
-            self.edit_form(&name, &fields, changes["update"].clone()),
+            self.edit_form(&name, &fields, rules.who(&m.name, "update", &readers)),
         );
     }
 
@@ -180,19 +225,29 @@ impl Suggestion<'_> {
         let (rules, m) = (self.rules, self.m);
         let who = rules.who(&m.name, "create", &rules.people());
         let is_caller = |f: &String| who.iter().all(|r| rules.is_caller(&m.name, "create", r, f));
-        let (preset, asked): (Vec<String>, Vec<String>) =
-            fields.iter().cloned().partition(is_caller);
+        let mut preset = IndexMap::new();
+        let mut asked = Vec::new();
+        for f in fields {
+            if is_caller(f) || rules.decided(&m.name, &who, f) {
+                preset.insert(f.clone(), "caller".to_string());
+            } else {
+                asked.push(f.clone());
+            }
+        }
         // A state starts at its default: the app moves it on.
         let asked: Vec<String> = asked
             .into_iter()
             .filter(|f| {
                 let f = &m.fields[f];
-                !stamped(f) && (f.default.is_none() || !matches!(f.ty, FieldType::Enum { .. }))
+                !stamped(f)
+                    && !touched(f)
+                    && (f.default.is_none() || !matches!(f.ty, FieldType::Enum { .. }))
             })
             .collect();
         let mut s = self.screen(Kind::Create, &format!("new {name}"), who, &asked);
-        s.preset = preset.into_iter().map(|f| (f, "caller".into())).collect();
-        for f in m.fields.values().filter(|f| stamped(f) && required(f)) {
+        s.preset = preset;
+        let times = |f: &&Field| (stamped(f) && required(f)) || touched(f);
+        for f in m.fields.values().filter(times) {
             s.preset.insert(f.name.clone(), "now".into());
         }
         s
@@ -203,11 +258,23 @@ impl Suggestion<'_> {
         let deciding = self.rules.deciding(&self.m.name);
         let safe: Vec<String> = fields
             .iter()
-            .filter(|f| !deciding.contains(*f) && !stamped(&self.m.fields[*f]))
+            .filter(|f| {
+                let field = &self.m.fields[*f];
+                !deciding.contains(*f) && !stamped(field) && !touched(field)
+            })
             .cloned()
             .collect();
         let fields = if safe.is_empty() { fields } else { &safe };
-        self.screen(Kind::Edit, &format!("edit {name}"), who, fields)
+        let mut s = self.screen(Kind::Edit, &format!("edit {name}"), who, fields);
+        for f in self.m.fields.values().filter(|f| touched(f)) {
+            let may = |r: &String| {
+                *self.rules.field_access(&self.m.name, "update", &f.name, r) != Access::No
+            };
+            if !s.fields.contains(&f.name) && s.roles.iter().all(may) {
+                s.preset.insert(f.name.clone(), "now".into());
+            }
+        }
+        s
     }
 }
 
@@ -218,6 +285,7 @@ fn rank(f: &Field) -> u8 {
         _ if matches!(f.name.as_str(), "name" | "title") => 0,
         FieldType::Enum { .. } => 1,
         _ if f.optional || stamped(f) => 4,
+        _ if touched(f) => 3,
         FieldType::Ref { .. } | FieldType::PrincipalRef => 2,
         FieldType::Scalar {
             scalar: Scalar::Timestamp | Scalar::Date,

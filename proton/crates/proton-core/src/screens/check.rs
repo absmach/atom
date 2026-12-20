@@ -3,7 +3,7 @@
 //! rules allow that no screen is for.
 
 use super::edit::needs;
-use super::rules::{required, shown, Access, Rules};
+use super::rules::{required, searchable, shown, Access, Rules};
 use super::{Kind, Screen, Screens};
 use crate::schema::{Field, FieldType, Model, Scalar};
 use serde::Serialize;
@@ -134,15 +134,34 @@ impl Check<'_> {
         }
         self.actions(m);
         self.parts(m);
-        if s.kind == Kind::Create {
-            self.create_form(m, &opens);
-        } else if !s.preset.is_empty() {
-            self.problem("preset is for screens that create".into());
+        match s.kind {
+            Kind::Create => self.create_form(m, &opens),
+            Kind::Edit => self.preset(m),
+            _ if !s.preset.is_empty() => self.problem("preset is for forms".into()),
+            _ => {}
         }
     }
 
     fn actions(&mut self, m: &Model) {
         for (action, roles) in &self.s.actions {
+            if let "search" | "share" = action.as_str() {
+                let can = match action.as_str() {
+                    "search" => self.s.kind == Kind::List && searchable(m),
+                    _ => self.s.kind == Kind::Detail && !self.rules.shares(&m.name).is_empty(),
+                };
+                if !can {
+                    self.problem(format!("{} cannot offer {action} here", m.name));
+                }
+                self.known(roles, false);
+                continue;
+            }
+            if self.rules.sets(m).iter().any(|(f, _)| f == action) {
+                for r in self.known(roles, false) {
+                    let access = self.rules.field_access(&m.name, "update", action, &r);
+                    self.may(access, &r, &format!("change {}.{action}", m.name));
+                }
+                continue;
+            }
             let own = m.access.custom(action).is_some();
             if !own && !["create", "update", "delete"].contains(&action.as_str()) {
                 self.problem(format!("{} has no action {action}", m.name));
@@ -185,6 +204,21 @@ impl Check<'_> {
                 self.problem(format!("{} is required: ask for it or preset it", f.name));
             }
         }
+        self.preset(m);
+        for f in &s.fields {
+            let caller = |r: &String| self.rules.is_caller(&m.name, "create", r, f);
+            if !opens.is_empty() && opens.iter().all(caller) {
+                self.say(
+                    Level::Note,
+                    format!("{f} can only be the caller: preset it instead of asking"),
+                );
+            }
+        }
+    }
+
+    /// What the form sets without asking.
+    fn preset(&mut self, m: &Model) {
+        let s = self.s;
         for (f, value) in &s.preset {
             let Some(field) = m.fields.get(f) else {
                 self.problem(format!("{} has no field {f}", m.name));
@@ -210,15 +244,6 @@ impl Check<'_> {
                     self.problem(format!("{f} cannot be preset to {value}"));
                 }
                 _ => {}
-            }
-        }
-        for f in &s.fields {
-            let caller = |r: &String| self.rules.is_caller(&m.name, "create", r, f);
-            if !opens.is_empty() && opens.iter().all(caller) {
-                self.say(
-                    Level::Note,
-                    format!("{f} can only be the caller: preset it instead of asking"),
-                );
             }
         }
     }
@@ -248,10 +273,35 @@ fn unoffered(screens: &Screens, rules: &Rules, out: &mut Vec<Finding>) {
     }
     for m in models() {
         let of = || screens.screens.iter().filter(|s| s.model == m.name);
+        let mut more: Vec<(&str, Vec<String>)> = rules
+            .sets(m)
+            .into_iter()
+            .map(|(f, _)| (f, rules.who_sets(&m.name, f, &people)))
+            .collect();
+        if !rules.shares(&m.name).is_empty() {
+            more.push(("share", people.clone()));
+        }
+        for (what, _) in more.iter().filter(|(what, who)| {
+            let offers = |s: &Screen| s.actions.contains_key(*what);
+            !who.is_empty() && !of().any(offers)
+        }) {
+            out.push(Finding {
+                level: Level::Note,
+                screen: None,
+                message: match *what {
+                    "share" => format!("{} can be shared, but no screen offers `share`", m.name),
+                    f => format!("{}.{f} can be changed, but no screen offers `{f}`", m.name),
+                },
+            });
+        }
+        let home = rules.parent(m);
         for action in ["read", "create", "update", "delete"] {
             let offered = |role: &String| {
                 screens.screens.iter().any(|s| {
-                    action == "read" && s.parts.contains(&m.name) && s.roles.contains(role)
+                    // Kept there, or only listed.
+                    (action == "read" || home == Some(s.model.as_str()))
+                        && s.parts.contains(&m.name)
+                        && s.roles.contains(role)
                 }) || of().any(|s| {
                     let by_kind = match s.kind {
                         Kind::List | Kind::Detail => action == "read",

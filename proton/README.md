@@ -241,9 +241,10 @@ Most commands take `--json`.
 
 `proton ui plan` works out which screens an app needs: a list and a page per
 model, forms for whoever may create or change it, and "My orders" for a role
-that reads only its own. It writes them to `ui/screens.toml`, which says who
-opens each screen, what it shows and what it offers, not how it is built, so
-any agent or framework can build from it:
+that reads only its own. Records kept on another one's page, such as an
+order's lines, get no screens of their own. It writes the screens to
+`ui/screens.toml`, which says who opens each one, what it shows and what it
+offers, not how it is built, so any agent or framework can build from it:
 
 ```toml
 [[screen]]
@@ -264,6 +265,12 @@ roles = ["customer"]
 fields = ["total"]
 preset = { "customer" = "caller" }   # set without asking: caller, now or a value
 ```
+
+Roles are the app's own, and `member`, which is everyone in the tenant with a
+role or without. Besides `create`, `update`, `delete` and the app's own
+actions, `actions` has `search` on a list, and on a record's page `share`
+(where Atom can grant access to the model) and the sets people are added to,
+such as a project's `members`.
 
 `only` names the roles that see a field others do not
 (`only = { "budget" = ["admin"] }`), and `parts` the models listed on a

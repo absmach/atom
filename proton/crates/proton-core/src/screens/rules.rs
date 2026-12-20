@@ -2,12 +2,14 @@
 //! of each role, as far as it concerns people.
 
 use crate::condition;
-use crate::schema::{Field, FieldType, Model, Origin, Scalar, Schema, Scope};
+use crate::schema::{Field, FieldType, Model, Origin, Scalar, Schema, Scope, GRANT};
 use crate::verify::{CellKind, Matrix};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A caller in the tenant who holds no role, as the matrix names it.
-const MEMBER: &str = "member";
+pub const MEMBER: &str = "member";
+/// The app's own action that sharing a record is, as Atom asks for it.
+pub const MANAGE_ACCESS: &str = "manage_access";
 
 /// What a person holding one role may do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,14 +147,145 @@ impl<'a> Rules<'a> {
             .collect()
     }
 
-    /// The roles screens are for. Callers with no role get none of their own,
-    /// unless the app has no roles.
+    /// The roles screens are for. First `member`, everyone in the tenant with
+    /// or without a role, where the rules let them read something: most of an
+    /// app may be for people who hold no role, as owners of what they made.
     pub fn people(&self) -> Vec<String> {
-        if self.schema.roles.is_empty() {
-            vec![MEMBER.into()]
-        } else {
-            self.schema.roles.clone()
+        let mut people = self.schema.roles.clone();
+        let reads = |m: &Model| self.kept(m) && self.can(&m.name, "read", MEMBER);
+        if people.is_empty() || self.has_member() && self.schema.models.values().any(reads) {
+            people.insert(0, MEMBER.into());
         }
+        people
+    }
+
+    /// Whether `member` stands for everyone, and is no role of the app's own.
+    pub fn has_member(&self) -> bool {
+        !self.schema.roles.iter().any(|r| r == MEMBER)
+    }
+
+    /// What a record of `model` can be shared as, with what each lets people
+    /// do on it and on what it holds: `viewer`, `read Order, OrderLine`. Empty
+    /// where records of this model are not shared.
+    pub fn shares(&self, model: &str) -> Vec<(String, Vec<String>)> {
+        let values = |field: &str| match self.schema.model(GRANT).map(|g| &g.fields[field].ty) {
+            Some(FieldType::Enum { values, .. }) => values.clone(),
+            _ => Vec::new(),
+        };
+        let Some(m) = self.schema.model(model) else {
+            return Vec::new();
+        };
+        if m.access.custom(MANAGE_ACCESS).is_none()
+            || !values("resource_type").iter().any(|r| r == model)
+        {
+            return Vec::new();
+        }
+        let holds = self.holds(model);
+        let mut out = Vec::new();
+        for share in values("grant") {
+            let clause = format!("granted(\"{share}\")");
+            let ways = |model: &str, action: &str| -> Vec<&Vec<String>> {
+                let of = |r: &&str| match self.access(model, action, r) {
+                    Access::When(ways) => ways.as_slice(),
+                    _ => &[],
+                };
+                let all = self.roles.iter().flat_map(of);
+                all.filter(|w| w.contains(&clause)).collect()
+            };
+            let mut what = Vec::new();
+            for action in ["read", "create", "update", "delete"] {
+                let own = |w: &&Vec<String>| w.iter().any(|c| callers_field(c).is_some());
+                let on: Vec<String> = holds
+                    .iter()
+                    // A grant on a record is there after the record.
+                    .filter(|h| !(action == "create" && **h == model))
+                    .filter_map(|h| match ways(h, action) {
+                        w if w.is_empty() => None,
+                        // Whoever makes a record is its author: no news.
+                        w if action != "create" && w.iter().all(own) => {
+                            Some(format!("their own {h}"))
+                        }
+                        _ => Some(h.to_string()),
+                    })
+                    .collect();
+                if !on.is_empty() {
+                    what.push(format!("{action} {}", on.join(", ")));
+                }
+            }
+            // Of use here only if it opens the record itself.
+            if !ways(model, "read").is_empty() {
+                out.push((share, what));
+            }
+        }
+        out
+    }
+
+    /// The model and those whose records are in its records, at any depth: a
+    /// grant on one covers them.
+    fn holds(&self, model: &str) -> Vec<&'a str> {
+        let mut out: Vec<&str> = Vec::new();
+        let mut next: Vec<&str> = self
+            .schema
+            .model(model)
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+        while let Some(at) = next.pop() {
+            if out.contains(&at) {
+                continue;
+            }
+            out.push(at);
+            let inside = self
+                .schema
+                .models
+                .values()
+                .filter(|m| in_of(m, at).is_some());
+            next.extend(inside.map(|m| m.name.as_str()));
+        }
+        out
+    }
+
+    /// The sets a person fills on the record, as a project's members: each
+    /// field and whose ids it takes, where some role may change it.
+    pub fn sets(&self, m: &'a Model) -> Vec<(&'a str, &'a str)> {
+        m.fields
+            .values()
+            .filter_map(|f| match &f.ty {
+                FieldType::Many { target, .. } => Some((f.name.as_str(), target.as_str())),
+                _ => None,
+            })
+            .filter(|(f, _)| !self.who_sets(&m.name, f, &self.people()).is_empty())
+            .collect()
+    }
+
+    /// The roles of `of` that may add to the set and take from it.
+    pub fn who_sets(&self, model: &str, field: &str, of: &[String]) -> Vec<String> {
+        of.iter()
+            .filter(|r| *self.field_access(model, "update", field, r) != Access::No)
+            .cloned()
+            .collect()
+    }
+
+    /// The models listed on this one's page: those that belong to its records
+    /// (an order's lines) and are kept there, and those whose records are in
+    /// its records (a rack's machines) and have screens of their own.
+    pub fn parts(&self, m: &Model) -> Vec<String> {
+        self.schema
+            .models
+            .values()
+            .filter(|p| p.name != m.name && self.has_screens(p))
+            .filter(|p| {
+                self.parent(p) == Some(&m.name)
+                    || self.parent(p).is_none() && in_of(p, &m.name).is_some()
+            })
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    /// Whether records of `m` are made, changed and deleted on the page of the
+    /// record they belong to, and need no screens of their own.
+    pub fn in_place(&self, m: &Model) -> bool {
+        self.parent(m).is_some() && self.parts(m).is_empty()
     }
 
     /// Whether the role reads only records tied to the caller.
@@ -193,13 +326,17 @@ impl<'a> Rules<'a> {
             Access::When(ways) => Some(ways.clone()),
             _ => None,
         };
-        let ways: Vec<Vec<String>> = self
+        let all: Vec<Vec<String>> = self
             .roles
             .iter()
             .filter_map(|r| reads(r))
             .flatten()
             .collect();
         m.fields.values().find_map(|f| {
+            // A grant on the record it is in covers it too.
+            let inside = m.parents.contains(&f.name);
+            let granted = |w: &&Vec<String>| w.iter().any(|c| c.starts_with("granted("));
+            let ways: Vec<_> = all.iter().filter(|w| !(inside && granted(w))).collect();
             let FieldType::Ref { target } = &f.ty else {
                 return None;
             };
@@ -207,7 +344,9 @@ impl<'a> Rules<'a> {
             let prefix = format!("{}.", f.name);
             let through = |c: &String| c.split(' ').any(|word| word.starts_with(&prefix));
             (ways.iter().all(|w| w.iter().any(through))
-                && ways.iter().flatten().any(|c| personal(c) && through(c))
+                && ways
+                    .iter()
+                    .any(|w| w.iter().any(|c| personal(c) && through(c)))
                 && target.name != m.name
                 && self.has_screens(target))
             .then_some(target.name.as_str())
@@ -216,12 +355,43 @@ impl<'a> Rules<'a> {
 
     /// Whether the app's own records of this model get screens.
     pub fn has_screens(&self, m: &Model) -> bool {
+        let reads = |r: &String| self.can(&m.name, "read", r);
+        self.kept(m) && (self.can(&m.name, "read", MEMBER) || self.schema.roles.iter().any(reads))
+    }
+
+    /// Whether the model is the app's own matter. One of the runtime's, such
+    /// as Atom's files, is only where the app's own models refer to it.
+    fn kept(&self, m: &Model) -> bool {
+        let refers = |o: &&Model| {
+            o.origin == Origin::Project
+                && !o.external
+                && o.fields
+                    .values()
+                    .any(|f| matches!(&f.ty, FieldType::Ref { target } | FieldType::Many { target, .. } if *target == m.name))
+        };
         matches!(m.origin, Origin::Project | Origin::Extended)
             && !m.join
             && !m.membership
             && m.scope != Scope::TenantRoot
             && !(m.principal.is_some() && m.origin == Origin::Extended)
-            && self.people().iter().any(|r| self.can(&m.name, "read", r))
+            && (!m.external || self.schema.models.values().any(|o| refers(&o)))
+    }
+
+    /// Whether the rules leave a person no choice of `field` in a new record:
+    /// every way to create one says what it is, and for each role one says the
+    /// caller.
+    pub fn decided(&self, model: &str, roles: &[String], field: &str) -> bool {
+        let is = format!("{field} is ");
+        let caller = |w: &Vec<String>| w.iter().any(|c| callers_field(c) == Some(field));
+        roles.iter().all(|r| match self.access(model, "create", r) {
+            Access::When(ways) => {
+                ways.iter().any(caller)
+                    && ways
+                        .iter()
+                        .all(|w| caller(w) || w.iter().any(|c| c.starts_with(&is)))
+            }
+            _ => false,
+        })
     }
 }
 
@@ -238,12 +408,48 @@ pub fn required(f: &Field) -> bool {
     !f.optional && f.default.is_none()
 }
 
-/// When the record was made: nobody types it in.
-pub fn stamped(f: &Field) -> bool {
+fn time(f: &Field) -> bool {
     matches!(
         f.ty,
         FieldType::Scalar {
             scalar: Scalar::Timestamp
         }
-    ) && matches!(f.name.as_str(), "createdAt" | "created_at")
+    )
+}
+
+/// When the record was made: nobody types it in.
+pub fn stamped(f: &Field) -> bool {
+    time(f) && matches!(f.name.as_str(), "createdAt" | "created_at")
+}
+
+/// When the record last changed: nobody types that in either.
+pub fn touched(f: &Field) -> bool {
+    let name = f.name.to_lowercase().replace('_', "");
+    time(f)
+        && matches!(
+            name.as_str(),
+            "updatedat" | "modifiedat" | "changedat" | "editedat"
+        )
+}
+
+/// The field by which a record of `m` is in one of `parent`, so that a grant
+/// on that one covers it.
+pub fn in_of<'m>(m: &'m Model, parent: &str) -> Option<&'m Field> {
+    m.parents
+        .iter()
+        .filter_map(|f| m.fields.get(f))
+        .find(|f| matches!(&f.ty, FieldType::Ref { target } if target == parent))
+}
+
+/// Whether a list of it is worth searching: it has text of its own.
+pub fn searchable(m: &Model) -> bool {
+    m.fields.values().any(|f| {
+        shown(m, f)
+            && matches!(
+                f.ty,
+                FieldType::Scalar {
+                    scalar: Scalar::Text
+                }
+            )
+    })
 }

@@ -9,8 +9,8 @@ mod suggest;
 
 pub use check::{check, Finding, Level};
 pub use edit::{choices, needs, Choices};
-pub use rules::{Access, Rules};
-pub use suggest::suggest;
+pub use rules::{Access, Rules, MANAGE_ACCESS, MEMBER};
+pub use suggest::{forms, suggest};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -42,8 +42,9 @@ pub struct Screen {
     /// Fields that only some of the roles see or change.
     #[serde(default)]
     pub only: IndexMap<String, Vec<String>>,
-    /// `create`, `update`, `delete` or an action of the app's own, with the
-    /// roles each is offered to.
+    /// What it offers, with the roles each is offered to: `create`, `update`,
+    /// `delete`, an action of the app's own, `search` on a list, and on a
+    /// record's page `share` and the sets it can be added to (`members`).
     #[serde(default)]
     pub actions: IndexMap<String, Vec<String>>,
     /// Fields the form sets without asking: `caller`, `now`, or a value.

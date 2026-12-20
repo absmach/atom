@@ -47,15 +47,57 @@ permit (principal is Device, action == Action::"create", resource is Item)
 when { principal in resource.shop.admin };
 "#;
 
+/// A garage: cars kept by people with no role, shared with others and crews.
+const GARAGE_MODELS: &str = r#"
+@tenant
+entity Garage { name: String, admin: Role };
+entity Human in [Crew] { @through("CrewSeat") crews: Set<Crew> };
+entity Crew {
+  garage: Garage,
+  lead: Human,
+  name: String,
+  @through("CrewSeat") mechanics: Set<Human>,
+};
+entity CrewSeat { garage: Garage, human: Human, crew: Crew };
+entity Car {
+  garage: Garage,
+  keeper: Human,
+  plate: String,
+  @type("timestamp") modifiedAt: Long,
+};
+entity Repair in [Car] { garage: Garage, car: Car, what: String };
+action "manage_access" appliesTo { principal: [Human], resource: [Car] };
+"#;
+
+const GARAGE_RULES: &str = r#"
+permit (principal, action == Action::"read", resource is Human) when { resource has tenant };
+permit (principal, action in [Action::"read", Action::"create", Action::"update", Action::"update.mechanics"], resource is Crew)
+when { resource.lead == principal };
+permit (principal, action == Action::"read", resource is CrewSeat)
+when { resource.crew.lead == principal };
+permit (principal, action in [Action::"read", Action::"create", Action::"update", Action::"manage_access"], resource is Car)
+when { resource.keeper == principal };
+permit (principal, action in [Action::"read", Action::"create", Action::"delete"], resource is Repair)
+when { resource.car.keeper == principal };
+@grant("borrower")
+permit (principal in ?principal, action == Action::"read", resource is Car in ?resource);
+@grant("borrower")
+permit (principal in ?principal, action in [Action::"read", Action::"create"], resource is Repair in ?resource);
+"#;
+
 fn shop() -> (Schema, Matrix) {
+    compiled(MODELS, RULES)
+}
+
+fn compiled(models: &str, rules: &str) -> (Schema, Matrix) {
     let source = |name: &str, text: &str| Source {
         name: name.into(),
         text: text.into(),
     };
     let c = compile_for(
         &[
-            source("app.cedarschema", MODELS),
-            source("access.cedar", RULES),
+            source("app.cedarschema", models),
+            source("access.cedar", rules),
         ],
         Runtime::Atom,
     );
@@ -82,7 +124,11 @@ fn the_rules_decide_the_screens() {
 
     assert_eq!(get(&mut s, "orders").roles, ["admin", "support"]);
     let mine = get(&mut s, "my-orders");
-    assert_eq!(mine.roles, ["customer"]);
+    assert_eq!(
+        mine.roles,
+        ["member", "customer"],
+        "whoever is in the shop may order"
+    );
     assert!(
         !mine.fields.contains(&"customer".into()),
         "it is always the reader: {:?}",
@@ -115,6 +161,46 @@ fn the_rules_decide_the_screens() {
             .iter()
             .any(|s| s.model == "Item" && s.kind == Kind::Create),
         "only a device creates items"
+    );
+}
+
+#[test]
+fn people_without_a_role_share_and_fill_sets() {
+    let (schema, matrix) = compiled(GARAGE_MODELS, GARAGE_RULES);
+    let rules = Rules::new(&schema, &matrix);
+    let mut s = suggest(&rules);
+    let all = ["member", "admin"];
+    assert_eq!(rules.people(), all);
+
+    let car = get(&mut s, "car");
+    assert_eq!(car.roles, all);
+    assert_eq!(car.actions["share"], all);
+    assert_eq!(car.parts, ["Repair"]);
+    let shares = rules.shares("Car");
+    assert_eq!(shares.len(), 1, "{shares:?}");
+    assert_eq!(shares[0].0, "borrower");
+    assert_eq!(shares[0].1, ["read Car, Repair", "create Repair"]);
+    assert!(rules.shares("Crew").is_empty());
+
+    assert_eq!(get(&mut s, "crew").actions["mechanics"], all);
+    let new = get(&mut s, "new-car");
+    assert_eq!(new.fields, ["plate"]);
+    assert_eq!(new.preset["keeper"], "caller");
+    assert_eq!(new.preset["modifiedAt"], "now");
+    let edit = get(&mut s, "edit-car");
+    assert_eq!(edit.fields, ["plate"]);
+    assert_eq!(edit.preset["modifiedAt"], "now");
+    assert!(s.screens.iter().all(|s| s.model != "Repair"));
+    assert_eq!(check(&s, &rules), []);
+
+    // What a plan leaves out is said.
+    get(&mut s, "car").actions.shift_remove("share");
+    get(&mut s, "crew").actions.shift_remove("mechanics");
+    let found = check(&s, &rules);
+    let says = |what: &str| found.iter().any(|f| f.message.contains(what));
+    assert!(
+        found.len() == 2 && says("Car can be shared") && says("Crew.mechanics"),
+        "{found:?}"
     );
 }
 
@@ -210,7 +296,7 @@ fn changes_by_hand_keep_to_the_rules() {
     let orders = get(&mut s, "orders");
     assert_eq!(
         choices(orders, &rules).roles,
-        ["admin", "customer", "support"]
+        ["member", "admin", "customer", "support"]
     );
     orders.toggle_role("customer", &rules);
     assert_eq!(orders.only["note"], ["admin", "support"]);
@@ -235,19 +321,22 @@ fn changes_by_hand_keep_to_the_rules() {
     let new = choices(get(&mut s, "new-order"), &rules);
     assert_eq!(new.required, ["total"]);
 
-    // A role without a UI, and then with one again.
-    s.toggle_person("customer", &suggested, &rules);
-    assert!(s
-        .screens
-        .iter()
-        .all(|s| !s.roles.contains(&"customer".into())));
+    // Roles without a UI, and then with one again.
+    for role in ["member", "customer"] {
+        s.toggle_person(role, &suggested, &rules);
+        let role = role.to_string();
+        assert!(s.screens.iter().all(|s| !s.roles.contains(&role)));
+    }
     assert!(s.screens.iter().all(|s| s.id != "my-orders"));
     let found = check(&s, &rules);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].message, "no screen is for customer");
-    s.toggle_person("customer", &suggested, &rules);
-    assert_eq!(get(&mut s, "my-orders").roles, ["customer"]);
-    assert_eq!(get(&mut s, "my-orders").actions["create"], ["customer"]);
+    let says: Vec<&str> = found.iter().map(|f| f.message.as_str()).collect();
+    assert_eq!(says, ["no screen is for member, customer"]);
+    for role in ["member", "customer"] {
+        s.toggle_person(role, &suggested, &rules);
+    }
+    assert_eq!(get(&mut s, "my-orders").roles, ["member", "customer"]);
+    let create = &get(&mut s, "my-orders").actions["create"];
+    assert_eq!(*create, ["member", "customer"]);
     sound(&s);
     assert_eq!(s.screens.len(), suggested.screens.len());
 }

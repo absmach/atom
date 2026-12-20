@@ -1,7 +1,7 @@
 //! Changing the screens by hand, one choice at a time, keeping to what the
 //! rules allow: a role brings along only what it may see and do.
 
-use super::rules::{required, shown, Access, Rules};
+use super::rules::{required, searchable, shown, Access, Rules, MANAGE_ACCESS};
 use super::{Kind, Screen, Screens};
 use crate::schema::{FieldType, Model};
 
@@ -48,8 +48,19 @@ pub fn choices(s: &Screen, rules: &Rules) -> Choices {
         .collect();
     if !offers.is_empty() {
         // The matrix says nothing of an app's own actions: the person knows.
-        let own = m.access.custom.keys();
+        let own = m.access.custom.keys().filter(|a| *a != MANAGE_ACCESS);
         actions.extend(own.map(|a| (a.clone(), s.roles.clone())));
+        if s.kind == Kind::Detail {
+            let sets = rules.sets(m).into_iter();
+            actions.extend(sets.map(|(f, _)| (f.into(), rules.who_sets(&m.name, f, &s.roles))));
+        }
+        let also = match s.kind {
+            Kind::List => ("search", searchable(m)),
+            _ => ("share", !rules.shares(&m.name).is_empty()),
+        };
+        if also.1 {
+            actions.push((also.0.into(), s.roles.clone()));
+        }
     }
     let refers = |p: &Model| {
         p.fields
