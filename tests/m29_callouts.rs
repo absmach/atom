@@ -1,8 +1,11 @@
 //! Callout integration tests.
 //!
 //! These tests spin up in-process mock HTTP and gRPC policy services and
-//! drive the [`atom::callout::CalloutService`] runner end-to-end. They do
-//! not require the DB, so they run under plain `cargo test`.
+//! drive the [`atom::callout::CalloutService`] runner end-to-end. Except for
+//! the ignored ones, which ask Atom's GraphQL API, they do not require the DB,
+//! so they run under plain `cargo test`.
+
+mod common;
 
 use std::{
     net::SocketAddr,
@@ -10,16 +13,31 @@ use std::{
     time::Duration,
 };
 
-use atom::callout::{
-    config::{
-        CalloutsFile, EndpointConfig, EndpointId, GrpcTransportConfig, HttpMethod,
-        HttpTransportConfig, OnError, OperationConfig, SurfaceKind, TransportConfig,
+use atom::{
+    auth::encode_jwt,
+    callout::{
+        config::{
+            CalloutsFile, EndpointConfig, EndpointId, GrpcTransportConfig, HttpMethod,
+            HttpTransportConfig, OnError, OperationConfig, SurfaceKind, TransportConfig,
+        },
+        envelope::Actor,
+        CalloutOutcome, CalloutService, CalloutsConfig, Surface,
     },
-    envelope::Actor,
-    CalloutOutcome, CalloutService, CalloutsConfig, Surface,
+    config::Config,
+    identity::repo as identity_repo,
+    keys,
+    routes::create_router,
+    state::AppState,
 };
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{
+    body::{to_bytes, Body},
+    extract::State,
+    http::{header, Request},
+    routing::post,
+    Json, Router,
+};
 use tokio::{net::TcpListener, sync::oneshot};
+use tower::ServiceExt;
 
 // ─── HTTP mock ────────────────────────────────────────────────────────────
 
@@ -222,6 +240,20 @@ fn dummy_actor() -> Actor {
         scope: "session".into(),
         ..Default::default()
     }
+}
+
+/// Asks Atom's GraphQL API, as the caller `token` names.
+async fn ask(app: &Router, token: &str, query: &str) -> serde_json::Value {
+    let request = Request::post("/graphql")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "query": query }).to_string(),
+        ))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
 }
 
 // ─── tests ────────────────────────────────────────────────────────────────
@@ -500,4 +532,83 @@ async fn mixed_http_and_grpc_chain_stops_at_first_deny() {
     assert_eq!(http_state.recorded.lock().unwrap().len(), 1);
     let _ = grpc_shutdown.send(());
     let _ = http_shutdown.send(());
+}
+
+/// A callout runs for its operation however a request selects it, and is sent
+/// the arguments the operation would run with.
+#[tokio::test]
+#[ignore]
+async fn graphql_callouts_run_however_the_operation_is_selected() {
+    let (url, mock, shutdown) = spawn_http_mock(Behaviour::Deny("no".into())).await;
+    let cfg = CalloutsConfig::build(build_service(
+        vec![http_endpoint("policy", &url, OnError::Deny, 2000)],
+        vec![
+            op("tenants", &["policy"], &["args.q"]),
+            op("createTenant", &["policy"], &["args.input"]),
+        ],
+    ))
+    .unwrap();
+    let pool = common::pool().await;
+    let config = Config::for_tests();
+    let keys = keys::rotate(&pool, &config.signing_keys).await.unwrap();
+    let admin = common::admin_id();
+    let session = identity_repo::create_session(&pool, admin, 3600)
+        .await
+        .unwrap();
+    let (issuer, audience) = ("http://localhost:8080", "magistrala");
+    let token = encode_jwt(
+        admin,
+        session.id,
+        None,
+        &keys.primary,
+        3600,
+        issuer,
+        audience,
+    )
+    .unwrap();
+    let state = AppState::new(pool, config, keys, None)
+        .with_callouts(CalloutService::build(cfg).await.unwrap());
+    let app = create_router(state);
+
+    let asked = serde_json::json!({ "q": "acme" });
+    let create = serde_json::json!({ "input": { "name": "Acme", "alias": null } });
+    for (query, args) in [
+        (r#"{ tenants(q: "acme") { total } }"#, &asked),
+        (r#"{ ... { tenants(q: "acme") { total } } }"#, &asked),
+        (
+            r#"{ ... on QueryRoot { ... { tenants(q: "acme") { total } } } }"#,
+            &asked,
+        ),
+        (
+            r#"{ ...A } fragment A on QueryRoot { ...B } fragment B on QueryRoot { tenants(q: "acme") { total } }"#,
+            &asked,
+        ),
+        (
+            r#"query A($q: String = "acme") { tenants(q: $q) { total } }"#,
+            &asked,
+        ),
+        (
+            r#"mutation { ... { createTenant(input: { name: "Acme", alias: null }) { id } } }"#,
+            &create,
+        ),
+        (
+            r#"mutation A($alias: String) { createTenant(input: { name: "Acme", alias: $alias }) { id } }"#,
+            &create,
+        ),
+    ] {
+        let answer = ask(&app, &token, query).await;
+        assert_eq!(
+            answer["errors"][0]["message"], "callout denied (policy): no",
+            "{query}: {answer}"
+        );
+        let sent = std::mem::take(&mut *mock.recorded.lock().unwrap());
+        assert_eq!(sent.len(), 1, "{query}: {sent:?}");
+        assert_eq!(&sent[0]["args"], args, "{query}");
+    }
+
+    // A fragment that contains itself is refused, not followed forever.
+    let query = "{ ...A } fragment A on QueryRoot { ...A }";
+    let answer = ask(&app, &token, query).await;
+    assert!(answer["errors"][0]["message"].is_string(), "{answer}");
+    let _ = shutdown.send(());
 }
