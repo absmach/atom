@@ -196,7 +196,16 @@ impl BuildView {
     fn row(&self, id: &str, title: &str, cx: &App) -> Div {
         let theme = cx.theme();
         let (color, says) = match self.report.problems(id) {
-            None => (theme.muted_foreground, "not checked".to_string()),
+            // Say why, where a visit found no one to open it.
+            None => match self
+                .report
+                .visits
+                .iter()
+                .find(|v| v.screen == id && !v.notes.is_empty())
+            {
+                Some(v) => (theme.warning, format!("not checked: {}", v.notes[0])),
+                None => (theme.muted_foreground, "not checked".to_string()),
+            },
             Some(0) => (theme.success, "fine".into()),
             Some(1) => (theme.danger, "1 problem".into()),
             Some(n) => (theme.danger, format!("{n} problems")),

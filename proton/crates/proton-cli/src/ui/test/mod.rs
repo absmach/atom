@@ -53,7 +53,12 @@ impl Report {
 
     /// How many problems a screen has; none when it was never opened.
     pub fn problems(&self, screen: &str) -> Option<usize> {
-        let mut of = self.visits.iter().filter(|v| v.screen == screen).peekable();
+        // A visit that opened no page (no one with the role) checked nothing.
+        let mut of = self
+            .visits
+            .iter()
+            .filter(|v| v.screen == screen && !v.path.is_empty())
+            .peekable();
         of.peek()?;
         Some(of.map(|v| v.problems.len()).sum())
     }
@@ -212,15 +217,32 @@ mod tests {
     fn a_report_tells_unchecked_from_fine() {
         let visit = |screen: &str, problems: &[&str]| Visit {
             screen: screen.into(),
+            path: format!("/{screen}"),
             problems: problems.iter().map(|p| p.to_string()).collect(),
             ..Visit::default()
         };
+        // No one could open `d`: nothing was checked, so it is not fine.
+        let unopened = Visit {
+            screen: "d".into(),
+            notes: vec!["no one in the run's database has the role admin".into()],
+            ..Visit::default()
+        };
         let r = Report {
-            visits: vec![visit("a", &[]), visit("a", &["x", "y"]), visit("b", &[])],
+            visits: vec![
+                visit("a", &[]),
+                visit("a", &["x", "y"]),
+                visit("b", &[]),
+                unopened,
+            ],
         };
         assert_eq!(
-            [r.problems("a"), r.problems("b"), r.problems("c")],
-            [Some(2), Some(0), None]
+            [
+                r.problems("a"),
+                r.problems("b"),
+                r.problems("c"),
+                r.problems("d")
+            ],
+            [Some(2), Some(0), None, None]
         );
         assert!(!r.ok());
     }

@@ -979,6 +979,7 @@ fn run(cli: Cli) -> Result<bool> {
                 let mut lists = Vec::new();
                 let mut rls = Vec::new();
                 let mut sweep_ok = true;
+                let mut sweep = Vec::new();
                 let (db, rows) = if sql {
                     let sb = sandbox::Sandbox::with_tables(&ddl)?;
                     sb.load(schema, suite)?;
@@ -1013,13 +1014,34 @@ fn run(cli: Cli) -> Result<bool> {
                         }
                     }
                     sweep_ok = wrong.is_empty();
+                    sweep = wrong;
                     ("Postgres", rows)
                 };
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&rows)?);
-                    return Ok(rows
-                        .iter()
-                        .all(|r| r.sql_allowed == r.eval_allowed && r.eval_allowed == r.expect));
+                    // Everything the text report checks, so the exit status
+                    // and `passed` say the same as it.
+                    let passed = rows.iter().all(|r| r.sql_allowed == r.eval_allowed)
+                        && lists.iter().all(|l| l.passed)
+                        && rls
+                            .iter()
+                            .all(|r| r.rls_allowed.is_none_or(|a| a == r.eval_allowed))
+                        && lists_ok
+                        && sweep_ok
+                        && !drifted
+                        && results.iter().all(|r| r.passed);
+                    let out = serde_json::json!({
+                        "database": db,
+                        "passed": passed,
+                        "cases": results,
+                        "lists": listed,
+                        "sql": rows,
+                        "sql_lists": lists,
+                        "rls": rls,
+                        "sweep": sweep,
+                        "drifted": drifted,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                    return Ok(passed);
                 }
                 report::cases(&results, verbose);
                 report::lists(&listed);
@@ -1081,7 +1103,9 @@ fn run(cli: Cli) -> Result<bool> {
                     && results.iter().all(|r| r.passed));
             }
             if json {
-                let out = serde_json::json!({ "cases": results, "lists": listed });
+                let passed = lists_ok && results.iter().all(|r| r.passed);
+                let out =
+                    serde_json::json!({ "passed": passed, "cases": results, "lists": listed });
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
                 report::cases(&results, verbose);

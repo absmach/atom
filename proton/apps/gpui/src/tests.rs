@@ -24,6 +24,8 @@ impl EventEmitter<TestsEvent> for TestsView {}
 
 struct Run {
     results: Vec<CaseResult>,
+    /// The `[[list]]` cases, by the evaluator.
+    listed: Vec<cases::ListResult>,
     sql: Vec<SqlCase>,
     lists: Vec<ListCheck>,
     /// Why the SQL checks could not run; the cases still show.
@@ -83,7 +85,9 @@ impl TestsView {
     pub fn failing(&self) -> usize {
         let Some(Ok(run)) = &self.run else { return 0 };
         let cases = (0..run.results.len()).filter(|&i| !run.ok(i)).count();
-        cases + run.lists.iter().filter(|l| !l.passed).count()
+        cases
+            + run.listed.iter().filter(|l| !l.passed).count()
+            + run.lists.iter().filter(|l| !l.passed).count()
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
@@ -123,11 +127,14 @@ impl TestsView {
         };
         let work = cx.background_spawn(async move {
             let results = cases::run(&schema, &suite);
+            let listed = cases::run_lists(&schema, &suite);
             let checks = (|| {
                 let (ddl, _) = proton_cli::migrations::tables_sql(&root, &schema, Dialect::Sqlite)?;
                 let sb = Sandbox::with_tables(&ddl)?;
                 sb.load(&schema, &suite)?;
-                Ok::<_, anyhow::Error>((sb.run(&schema, &suite)?, sb.lists(&schema, &suite)?))
+                let mut lists = sb.lists(&schema, &suite)?;
+                lists.extend(sb.list_cases(&schema, &suite)?);
+                Ok::<_, anyhow::Error>((sb.run(&schema, &suite)?, lists))
             })()
             .map_err(|e| format!("{e:#}"));
             let (sql, lists, sql_error) = match checks {
@@ -136,6 +143,7 @@ impl TestsView {
             };
             Ok::<_, String>(Run {
                 results,
+                listed,
                 sql,
                 lists,
                 sql_error,
@@ -353,6 +361,27 @@ impl Render for TestsView {
         .children(rows)
         .when(self.failing_only && passed == run.results.len(), |d| d.child(div().text_sm().text_color(theme.success).child("Every case passes.")))
         .child(ui::heading("Lists"))
+        .children(run.listed.iter().map(|r| {
+            let c = &r.case;
+            let mut expect = c.expect.clone();
+            expect.sort();
+            div()
+                .flex()
+                .flex_col()
+                .py_1()
+                .border_t_1()
+                .border_color(theme.border)
+                .child(div().text_sm().text_color(if r.passed { theme.success } else { theme.danger }).child(format!(
+                    "{} {} lists {}{} → {:?}{}",
+                    if r.passed { "✓" } else { "✗" },
+                    c.caller,
+                    c.model,
+                    c.search.as_ref().map_or(String::new(), |s| format!(" searching {s:?}")),
+                    r.found,
+                    if r.passed { String::new() } else { format!(", expected {expect:?}") }
+                )))
+                .when_some(c.why.clone(), |d, w| d.child(div().text_sm().text_color(theme.muted_foreground).child(w)))
+        }))
         .child(div().text_sm().text_color(if lists_ok == run.lists.len() { theme.success } else { theme.danger }).child(format!(
             "{lists_ok} of {} lists match the evaluator: each caller lists exactly the records it may read, hidden fields NULL",
             run.lists.len()
