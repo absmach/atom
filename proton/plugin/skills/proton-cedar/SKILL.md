@@ -223,6 +223,12 @@ References are ids, sets are lists of ids. Every case runs through Cedar,
 Proton's evaluator and (with `--sql` / `--pg`) the generated SQL; all must
 agree with `expect`. Save a counterexample as a case once it is fixed.
 
+Seed data is written the same way, in `seeds/NNNN_name.toml` (`[fixtures]`
+and `[[grant]]`; `proton seeds` writes the SQL from it). `seeds = true` at
+the top of `access.tests.toml` makes the seeds' records fixtures too, ahead
+of the file's own; an id both give one model is P0410. Cases then check the
+demo data against the rules.
+
 A rule about what people find ("nobody finds notes not shared with them")
 is a list case: the ids a caller finds listing a model, optionally searching.
 The evaluator checks it, and with `--sql` the list query itself does too.

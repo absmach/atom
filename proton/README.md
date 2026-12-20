@@ -559,7 +559,9 @@ the records of an earlier one. The SQL files are generated: edit the TOML and
 run it again (`--check` fails when one is out of date). A SQL file written by
 hand is never overwritten. **Reset and reseed** and `proton run` write them
 first, and refuse to start when a seed is wrong; `proton check` says when one
-no longer fits the schema.
+no longer fits the schema. `seeds = true` at the top of `access.tests.toml`
+makes the seeds' records fixtures of the tests too, so cases check the demo
+data against the rules.
 
 ```sh
 proton db reset                     # SQLite: .proton/dev.sqlite

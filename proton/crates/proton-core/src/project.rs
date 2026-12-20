@@ -101,6 +101,24 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
     ))
 }
 
+/// The project's seeds written as fixtures, by name, in the order they load.
+fn seed_files(root: &Path) -> Vec<(String, String)> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(root.join("seeds"))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let name = format!("seeds/{}", p.file_name()?.to_string_lossy());
+            Some((name, std::fs::read_to_string(&p).ok()?))
+        })
+        .collect()
+}
+
 pub fn load_from(
     root: PathBuf,
     sources: Vec<Source>,
@@ -151,6 +169,9 @@ pub fn load_for(
             }
         }
         if let Some(text) = tests {
+            // `seeds = true`: the seed files' records are fixtures too.
+            let (text, clash) = cases::with_seeds(&text, &seed_files(&p.root));
+            diagnostics.extend(clash);
             match cases::parse(&schema, "access.tests.toml", &text) {
                 Ok(s) => p.suite = Some(s),
                 Err(d) => diagnostics.extend(d),

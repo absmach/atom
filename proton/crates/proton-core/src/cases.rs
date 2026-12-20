@@ -79,6 +79,73 @@ pub struct CaseResult {
 }
 
 /// Parse `access.tests.toml`.
+/// A tests file with `seeds = true` takes the fixtures and grants of the
+/// seed files (`seeds`, by name) before its own; an id two of them give one
+/// model is a problem. Without it, the text as it is.
+pub fn with_seeds(text: &str, seeds: &[(String, String)]) -> (String, Vec<Diagnostic>) {
+    let Ok(mut t) = text.parse::<toml::Table>() else {
+        return (text.to_string(), Vec::new());
+    };
+    if t.remove("seeds").and_then(|v| v.as_bool()) != Some(true) {
+        return (text.to_string(), Vec::new());
+    }
+    let mut diags = Vec::new();
+    let mut fixtures = toml::Table::new();
+    let mut grants = Vec::new();
+    // Where each model's ids come from.
+    let mut seen: BTreeMap<(String, i64), String> = BTreeMap::new();
+    let mine = ("access.tests.toml".to_string(), t.clone());
+    let theirs = seeds
+        .iter()
+        .filter_map(|(name, text)| match text.parse::<toml::Table>() {
+            Ok(s) => Some((name.clone(), s)),
+            Err(e) => {
+                diags.push(
+                    Diagnostic::new("P0401", format!("invalid TOML: {}", e.message()))
+                        .in_file(name),
+                );
+                None
+            }
+        });
+    for (name, file) in theirs.collect::<Vec<_>>().into_iter().chain([mine]) {
+        for (model, rows) in file
+            .get("fixtures")
+            .and_then(Value::as_table)
+            .into_iter()
+            .flatten()
+        {
+            for row in rows.as_array().into_iter().flatten() {
+                if let Some(id) = row.get("id").and_then(Value::as_integer) {
+                    if let Some(first) = seen.insert((model.clone(), id), name.clone()) {
+                        diags.push(
+                            Diagnostic::new(
+                                "P0410",
+                                format!("{model}#{id} is in {first} and in {name}"),
+                            )
+                            .in_file("access.tests.toml")
+                            .at(format!("fixtures.{model}")),
+                        );
+                    }
+                }
+                let all = fixtures
+                    .entry(model.clone())
+                    .or_insert_with(|| Value::Array(Vec::new()));
+                if let Value::Array(a) = all {
+                    a.push(row.clone());
+                }
+            }
+        }
+        if let Some(Value::Array(gs)) = file.get("grant") {
+            grants.extend(gs.iter().cloned());
+        }
+    }
+    t.insert("fixtures".into(), Value::Table(fixtures));
+    if !grants.is_empty() {
+        t.insert("grant".into(), Value::Array(grants));
+    }
+    (t.to_string(), diags)
+}
+
 pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagnostic>> {
     let t: toml::Table = text.parse().map_err(|e: toml::de::Error| {
         vec![Diagnostic::new("P0401", format!("invalid TOML: {}", e.message())).in_file(file)]
@@ -1130,5 +1197,31 @@ mod tests {
         assert!(refused(&filter(
             r#"{ field = "folder.nope", op = "eq", value = "a" }"#
         )));
+    }
+
+    #[test]
+    fn a_tests_file_may_take_the_seeds_as_fixtures() {
+        let seeds = [(
+            "seeds/0001_demo.toml".to_string(),
+            "[fixtures]\nShop = [{ id = 1, name = \"Acme\" }]\n[[grant]]\ngrant = \"viewer\"\nprincipal = \"user:7\"\nresource = \"Shop:1\"\n".to_string(),
+        )];
+        let tests = "seeds = true\n[fixtures]\nUser = [{ id = 7 }]\n";
+        let (text, clash) = with_seeds(tests, &seeds);
+        assert!(clash.is_empty());
+        let t: toml::Table = text.parse().unwrap();
+        assert!(t.get("seeds").is_none());
+        assert_eq!(t["fixtures"]["Shop"][0]["name"].as_str(), Some("Acme"));
+        assert_eq!(t["fixtures"]["User"][0]["id"].as_integer(), Some(7));
+        assert_eq!(t["grant"].as_array().map(Vec::len), Some(1));
+        // An id both give one model is a problem; without the flag, nothing.
+        let (_, clash) = with_seeds("seeds = true\n[fixtures]\nShop = [{ id = 1 }]\n", &seeds);
+        assert_eq!(clash[0].code, "P0410");
+        assert!(clash[0]
+            .message
+            .contains("Shop#1 is in seeds/0001_demo.toml and in access.tests.toml"));
+        assert_eq!(
+            with_seeds(tests.trim_start_matches("seeds = true\n"), &seeds).0,
+            tests.trim_start_matches("seeds = true\n")
+        );
     }
 }
