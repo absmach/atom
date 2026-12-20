@@ -80,6 +80,65 @@ make down
 See the [quick-start guide](https://www.absmach.eu/docs/atom/quickstart/) for
 host development, certificate setup, custom ports, and troubleshooting.
 
+## Proton Studio
+
+Proton Studio is a desktop app for designing Atom data models, writing Cedar
+access policies, running tests, and launching your app locally.
+
+### Linux dependencies
+
+The prebuilt x86_64 archive includes Studio, the Proton CLI, and Z3. You
+don't need Rust or a separate Z3 installation.
+
+Studio requires glibc 2.39 or newer, an X11 or Wayland desktop, XCB,
+xkbcommon with X11 support, and a Vulkan loader with a working GPU driver.
+Run the commands for your distribution to install the runtime libraries
+and the optional `vulkaninfo` diagnostic tool.
+
+**Ubuntu 24.04+ or Debian 13+**
+
+```bash
+sudo apt update
+sudo apt install libxcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 vulkan-tools
+```
+
+**Fedora 40+**
+
+```bash
+sudo dnf install libxcb libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader vulkan-tools
+```
+
+**Arch Linux**
+
+```bash
+sudo pacman -S --needed libxcb libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader vulkan-tools
+```
+
+Run `vulkaninfo --summary` from your desktop session. If your GPU isn't
+listed, install the Vulkan driver for your GPU using your distribution's
+driver instructions.
+
+### Install and launch Studio
+
+On [GitHub Releases](https://github.com/absmach/atom/releases), choose a
+`proton-vX.Y.Z` release and download `proton-X.Y.Z-linux-x86_64.tar.gz`.
+From the download directory, replace `X.Y.Z` with the version you downloaded
+and run the following commands.
+
+```bash
+version=X.Y.Z
+tar -xzf "proton-${version}-linux-x86_64.tar.gz"
+cd "proton-${version}-linux-x86_64"
+./install.sh
+~/.local/bin/proton-studio
+```
+
+The installer uses `~/.local` by default and adds Proton Studio to your
+desktop application menu. To uninstall, run `./install.sh --uninstall` from
+the extracted directory.
+
+See the [Proton README](proton/README.md) for Studio usage and source builds.
+
 ## Development
 
 Build the Docker images with an incremental development backend:
