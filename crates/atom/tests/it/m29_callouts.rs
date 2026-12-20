@@ -1288,7 +1288,7 @@ async fn shared_operations_ask_their_callout_once() {
             "app_list",
             Method::POST,
             "/app/list".into(),
-            json!({"tenant_id":id,"model":"Project","total":true,"filters":[],"joins":[],"sort":null,"after":null,"limit":10}),
+            json!({"tenant_id":id,"model":"Project","total":true,"filters":[],"search":null,"joins":[],"sort":null,"after":null,"limit":10}),
         ),
         (
             "appCheck",
