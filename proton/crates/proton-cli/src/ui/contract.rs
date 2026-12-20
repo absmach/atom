@@ -2,7 +2,7 @@
 //! generic JSON, so that any language's generator makes a typed client. The
 //! operations are the ones a UI needs; Atom's whole API is in its own file.
 
-use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, Scope};
+use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, Scope, GRANT};
 use proton_core::screens::Rules;
 use serde_json::{json, Map, Value};
 
@@ -178,6 +178,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
         "properties": {
             "model": { "type": "string", "enum": names },
             "tenant_id": tenant,
+            "search": { "type": "string", "description": "Words to find, ten at most: each must be in some text field the person may read" },
             "total": { "type": "boolean", "description": "Also count every record the person may read" },
             "filters": { "type": "array", "items": {
                 "type": "object", "required": ["field", "op"], "additionalProperties": false,
@@ -225,7 +226,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
     );
     my_roles["parameters"] =
         json!([{ "name": "id", "in": "path", "required": true, "schema": uuid }]);
-    json!({
+    let mut d = json!({
         "openapi": "3.1.0",
         "info": { "title": "The app's API", "version": "1",
             "description": "Written by `proton ui prepare` from the app's models: change those, not this file." },
@@ -239,7 +240,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
             "/tenants/{id}/my-roles": { "get": my_roles },
             "/app/list": { "post": operation("list", "The records the person may read, a page at a time", Some(list), Some(("200", page))) },
             "/app/check": { "post": operation("check", "Whether the person may do an action on a record", Some(record(json!({
-                "action": { "type": "string", "description": "`update`, `delete`, `update.<field>` or an action of the app's own" } }))), Some(("200", allowed))) },
+                "action": { "type": "string", "description": "`update`, `delete`, `update.<field>`, `manage_access` (may they share it) or an action of the app's own" } }))), Some(("200", allowed))) },
             "/app/create": { "post": operation("create", "Create a record", Some(per_model("Create", false)), Some(("201", made))) },
             "/app/update": { "post": operation("update", "Change a record: only the fields given", Some(per_model("Update", true)), None) },
             "/app/delete": { "post": operation("delete", "Delete a record", Some(record(json!({}))), None) }
@@ -248,7 +249,158 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
             "securitySchemes": { "cookie": { "type": "apiKey", "in": "cookie", "name": "atom_token" } },
             "schemas": schemas
         }
-    })
+    });
+    if let Some(paths) = d["paths"].as_object_mut() {
+        paths.extend(sets(schema, rules));
+        paths.extend(sharing(schema, rules));
+    }
+    d
+}
+
+/// Adding to a record's sets and taking from them, as a project's members.
+fn sets(schema: &Schema, rules: &Rules) -> Map<String, Value> {
+    let mut shapes = Vec::new();
+    for m in schema.models.values().filter(|m| rules.has_screens(m)) {
+        for (field, target) in rules.sets(m) {
+            let uuid =
+                |says: String| json!({ "type": "string", "format": "uuid", "description": says });
+            let mut p = Map::new();
+            p.insert(
+                "tenant_id".into(),
+                uuid("The tenant the person works in".into()),
+            );
+            p.insert("model".into(), json!({ "const": m.name }));
+            p.insert("id".into(), uuid(format!("The {}", m.name)));
+            p.insert("field".into(), json!({ "const": field }));
+            p.insert(
+                "member".into(),
+                uuid(format!("The {target} to add or take out")),
+            );
+            p.insert(
+                "remove".into(),
+                json!({ "type": "boolean", "default": false }),
+            );
+            let needed = ["model", "id", "field", "member"].map(String::from);
+            shapes.push(object(p, needed.to_vec()));
+        }
+    }
+    let mut out = Map::new();
+    if !shapes.is_empty() {
+        let says = "Add to a set of a record, or with `remove` take out of it";
+        let change = operation("setMember", says, Some(json!({ "oneOf": shapes })), None);
+        out.insert("/app/members".into(), json!({ "post": change }));
+    }
+    out
+}
+
+/// Sharing a record: who it is shared with, and as what.
+fn sharing(schema: &Schema, rules: &Rules) -> Map<String, Value> {
+    let mut out = Map::new();
+    let shared: Vec<(&str, Vec<String>)> = schema
+        .models
+        .values()
+        .filter(|m| rules.has_screens(m))
+        .map(|m| {
+            let shares = rules.shares(&m.name).into_iter().map(|s| s.0);
+            (m.name.as_str(), shares.collect::<Vec<_>>())
+        })
+        .filter(|(_, shares)| !shares.is_empty())
+        .collect();
+    if shared.is_empty() {
+        return out;
+    }
+    let uuid = json!({ "type": "string", "format": "uuid" });
+    let one = |types: Value| {
+        json!({ "type": "object", "additionalProperties": false, "required": ["type", "id"],
+            "properties": { "type": types, "id": uuid } })
+    };
+    let kinds: Vec<&str> = schema
+        .models
+        .values()
+        .filter(|m| rules.person(&m.name))
+        .filter_map(|m| Some(m.principal.as_ref()?.as_str()))
+        .collect();
+    let groups = match schema.model(GRANT).and_then(|g| g.fields.get("group_type")) {
+        Some(Field {
+            ty: FieldType::Enum { values, .. },
+            ..
+        }) => values.clone(),
+        _ => Vec::new(),
+    };
+    let shapes: Vec<Value> = shared
+        .iter()
+        .map(|(model, shares)| {
+            let mut p = Map::new();
+            p.insert("tenant_id".into(), uuid.clone());
+            p.insert(
+                "template".into(),
+                json!({ "type": "string", "enum": shares }),
+            );
+            p.insert("resource".into(), one(json!({ "const": model })));
+            p.insert(
+                "principal".into(),
+                one(json!({ "type": "string", "enum": kinds })),
+            );
+            if !groups.is_empty() {
+                p.insert(
+                    "group".into(),
+                    one(json!({ "type": "string", "enum": groups })),
+                );
+            }
+            p.insert(
+                "expires_at".into(),
+                json!({ "type": "integer", "description": "Seconds since 1970, UTC" }),
+            );
+            object(p, vec!["template".into(), "resource".into()])
+        })
+        .collect();
+    let grant = json!({ "type": "object", "required": ["id"], "properties": {
+        "id": uuid,
+        "grant": { "type": ["string", "null"], "description": "What it is shared as, the `template`" },
+        "principal_id": { "type": ["string", "null"], "description": "The person it is shared with" },
+        "group_type": { "type": ["string", "null"] },
+        "group_id": { "type": ["string", "null"], "description": "The group it is shared with, in place of a person" },
+        "expires_at": { "type": ["integer", "null"] } } });
+    let param = |name: &str, place: &str, required: bool, schema: Value| json!({ "name": name, "in": place, "required": required, "schema": schema });
+    let models: Vec<&str> = shared.iter().map(|s| s.0).collect();
+    let tenant = param("tenant_id", "query", false, uuid.clone());
+    let mut list = operation(
+        "shares",
+        "Who a record is shared with, for whoever may share it",
+        None,
+        Some((
+            "200",
+            json!({ "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": grant } } }),
+        )),
+    );
+    list["parameters"] = json!([
+        param(
+            "resource_type",
+            "query",
+            true,
+            json!({ "type": "string", "enum": models })
+        ),
+        param("resource_id", "query", true, uuid.clone()),
+        tenant
+    ]);
+    let made = json!({ "type": "object", "required": ["id"], "properties": { "id": uuid } });
+    let says = "Share a record with one person (`principal`) or one group (`group`)";
+    let share = operation(
+        "share",
+        says,
+        Some(json!({ "oneOf": shapes })),
+        Some(("201", made)),
+    );
+    let mut unshare = operation(
+        "unshare",
+        "Stop sharing: take one of the `shares` back",
+        None,
+        None,
+    );
+    unshare["parameters"] = json!([param("id", "path", true, uuid.clone()), tenant]);
+    out.insert("/app/grants".into(), json!({ "get": list, "post": share }));
+    out.insert("/app/grants/{id}".into(), json!({ "delete": unshare }));
+    out
 }
 
 fn operation(id: &str, says: &str, body: Option<Value>, answer: Option<(&str, Value)>) -> Value {
