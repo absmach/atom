@@ -56,8 +56,8 @@ entity Status enum ["draft", "active", "archived"];   // an enum
 entity Project in [Workspace] {           // `in [Tenant]`: lives in a tenant
   workspace: Workspace,                   // a required ref to the tenant names its column
   @length("1,120") name: String,
-  owner: User,                            // User is built in
-  @through("ProjectMember") members: Set<User>,   // join table
+  owner: Human,                           // Human is built in (on Atom)
+  @through("ProjectMember") members: Set<Human>,  // join table
   @default("draft") status: Status,
   @type("money") budget?: Long,           // `?`: optional (nullable)
 };
@@ -97,16 +97,25 @@ does; otherwise it is global. Proton adds the tenant column where it is
 missing (named after the tenant: `workspace`, `org`), and policies may read
 it (`resource.org.viewer`).
 
-**Built-in models.** `User` (email, name?, status), `Device` (name, serial,
-status, product?), `Product` (name, sku) and `Membership` (the tenant
-membership: principal, roles, status). Use them by referencing them;
-declaring `entity Device { location?: String };` adds attributes. Users and
-devices are the callers (principals).
+**Built-in models** depend on the runtime `proton.toml` names.
+
+- On Atom (`runtime = "atom"`, what new apps use): the callers `Human`,
+  `Device`, `ServiceAccount`, `Workload`, `Application` and `Agent`, and
+  `Membership` (principal, roles). Atom gives each caller `name` (unique in
+  its tenant), `alias`, `external_id`, `status` and an optional tenant.
+  There is no `User` or `Product`.
+- On Proton's own runtime (no `runtime`): the callers `User` (email, name?,
+  status) and `Device` (name, serial, status, product?), with `Product`
+  (name, sku) and `Membership`.
+
+Use them by referencing them; declaring `entity Device { location?: String };`
+adds attributes. Declaring one of the runtime's own fields again (`@search
+name: String` on `Human`) adds your annotations and keeps its constraints.
 
 ## Policies
 
 ```cedar
-permit (principal, action == Action::"read", resource is Project)
+permit (principal is Human, action == Action::"read", resource is Project)
 when {
   principal in resource.workspace.viewer ||
   resource.members.contains(principal) ||
@@ -133,6 +142,9 @@ when { principal == resource.device };
   who can read the record. Without a field rule, the record rule decides.
 - Roles: `principal in resource.<tenant>.<role>`; on the tenant model itself
   `principal in resource.<role>`.
+- `resource.members.contains(principal)` needs the caller's kind in the
+  scope (`principal is Human`): a set of `Human` cannot hold another kind of
+  caller, and Cedar refuses to ask. `resource.owner == principal` needs none.
 - Optional attributes need a guard: `resource has handler && resource.handler == principal`.
 - Enum values: `Status::"archived"`, never a bare string.
 - Readable: record attributes (and their references, `resource.project.owner`)
@@ -185,15 +197,15 @@ now = 1700000000
 
 [fixtures]
 Workspace = [{ id = 1, name = "Acme" }]
-User = [{ id = 10, email = "ada@acme.test" }, { id = 12, email = "cy@acme.test" }]
+Human = [{ id = 10, name = "ada", tenant = 1 }, { id = 12, name = "cy", tenant = 1 }]
 Membership = [
-  { id = 1, workspace = 1, principal = "user:10", roles = ["admin"] },
-  { id = 2, workspace = 1, principal = "user:12", roles = [] },
+  { id = 1, workspace = 1, principal = "human:10", roles = ["admin"] },
+  { id = 2, workspace = 1, principal = "human:12", roles = [] },
 ]
 Project = [{ id = 100, workspace = 1, name = "Launch", owner = 10, members = [12], status = "active" }]
 
 [[case]]
-caller = "user:12"     # or "device:3"
+caller = "human:12"    # or "device:3"; "user:12" on Proton's own runtime
 tenant = 1
 model = "Project"
 id = 100
@@ -254,7 +266,8 @@ access lives in the Cedar policies.
    attributes become `entity X enum [...]` with a `@default`; columns used in
    filters get `@indexes`.
 4. Many-to-many lists become `Set<Entity>` with `@through`.
-5. Reuse `User` and `Device` instead of declaring your own person or machine
+5. Reuse the built-in callers (`Human` and `Device` on Atom, `User` and
+   `Device` on Proton's own) instead of declaring your own person or machine
    model; extend them with the extra attributes.
 6. Make every policy name its model with `resource is <Model>` and use the
    generated action names, then run the loop above.
