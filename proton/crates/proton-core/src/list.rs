@@ -362,11 +362,45 @@ pub fn list_using(
         wh.insert(0, "1 = 0".into());
     }
     for (i, f) in q.filters.iter().enumerate() {
+        // A path (`customer.region`) follows references: each to a record the
+        // caller may read, by a field they may read.
+        let segs: Vec<&str> = f.field.split('.').collect();
+        let (last, hops) = segs.split_last().expect("split gives one at least");
+        let (mut at, mut alias) = (m, "t".to_string());
+        let mut opens: Vec<(Option<String>, String)> = Vec::new();
+        for (k, seg) in hops.iter().enumerate() {
+            let rf = column_of(at, seg)?;
+            let FieldType::Ref { target } = &rf.ty else {
+                return Err(format!("{}.{seg} is no reference to follow", at.name));
+            };
+            let n = &schema.models[target];
+            let next = format!("f{i}_{k}");
+            let mut read = sql::filter_on(
+                schema,
+                target,
+                &Target::Action(Action::Read),
+                roles,
+                d,
+                &next,
+            );
+            if outsider(n) {
+                read = format!("1 = 0 AND ({read})");
+            }
+            opens.push((
+                sql::field_guard(schema, &at.name, seg, roles, d, &alias),
+                format!(
+                    "EXISTS (SELECT 1 FROM {} {next} WHERE {next}.id = {alias}.{} AND ({read})",
+                    ident(&n.table),
+                    ident(&rf.column)
+                ),
+            ));
+            (at, alias) = (n, next);
+        }
         // A record's id is no field, and anyone who reads the record reads it.
-        let col = if f.field == "id" {
-            "t.id".to_string()
+        let col = if *last == "id" {
+            format!("{alias}.id")
         } else {
-            format!("t.{}", ident(&column_of(m, &f.field)?.column))
+            format!("{alias}.{}", ident(&column_of(at, last)?.column))
         };
         let p = format!("f{i}");
         let mut one = |v: &Value, name: String| {
@@ -408,12 +442,17 @@ pub fn list_using(
         };
         // Only where the caller may read the field: otherwise the filter
         // would tell them something about the hidden value.
-        wh.push(
-            match sql::field_guard(schema, &m.name, &f.field, roles, d, "t") {
-                Some(g) => format!("({g}) AND ({cond})"),
-                None => cond,
-            },
-        );
+        let mut cond = match sql::field_guard(schema, &at.name, last, roles, d, &alias) {
+            Some(g) => format!("({g}) AND ({cond})"),
+            None => cond,
+        };
+        for (guard, open) in opens.into_iter().rev() {
+            cond = match guard {
+                Some(g) => format!("({g}) AND {open} AND ({cond}))"),
+                None => format!("{open} AND ({cond}))"),
+            };
+        }
+        wh.push(cond);
     }
 
     if let Some(words) = &q.search {
