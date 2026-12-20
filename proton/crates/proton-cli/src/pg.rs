@@ -7,11 +7,12 @@
 //! `PROTON_PG_IMAGE`, default `postgres:17-alpine`). Remove it with
 //! `docker rm -f proton-postgres`.
 
-use crate::sandbox::{inserts, map_params, probes, SqlCase, V};
+use crate::sandbox::{inserts, map_params, probes, ListCheck, SqlCase, V};
 use anyhow::{bail, Context, Result};
 use postgres::types::ToSql;
 use postgres::{Client, NoTls};
-use proton_core::cases::Suite;
+use proton_core::cases::{self, Suite};
+use proton_core::schema::FieldType;
 use proton_core::sql::{ident, Dialect};
 use proton_core::Schema;
 use std::process::Command;
@@ -219,6 +220,163 @@ impl PgSandbox {
         }
         Ok(out)
     }
+}
+
+impl PgSandbox {
+    /// Run every `[[list]]` case through the generated list query.
+    pub fn list_cases(&mut self, schema: &Schema, suite: &Suite) -> Result<Vec<ListCheck>> {
+        use proton_core::list::Value;
+        let mut out = Vec::new();
+        for c in &suite.lists {
+            let req = cases::list_request(schema, suite, c);
+            let roles = schema.role_closure(&req.roles.iter().cloned().collect::<Vec<_>>());
+            let q = proton_core::list::ListQuery {
+                model: c.model.clone(),
+                search: c.search.clone(),
+                filters: c.filters.clone(),
+                limit: Some(proton_core::list::MAX_LIMIT),
+                ..Default::default()
+            };
+            let l = proton_core::list::list_as(
+                schema,
+                &q,
+                Some(&roles),
+                Some(req.member),
+                Dialect::Postgres,
+            )
+            .map_err(anyhow::Error::msg)?;
+            let kind = schema
+                .models
+                .get(&req.caller.model)
+                .and_then(|m| m.principal.as_ref())
+                .map_or("user", |k| k.as_str());
+            let uuids = !self.uuids.is_empty();
+            // An id a filter compares (`folder`, `labels`, `id`) is a UUID
+            // where the records' ids are.
+            let ids = |name: &str| {
+                let i = name
+                    .strip_prefix('f')
+                    .and_then(|r| r.split('_').next()?.parse::<usize>().ok());
+                uuids
+                    && i.and_then(|i| c.filters.get(i))
+                        .is_some_and(|f| holds_ids(schema, &c.model, &f.field))
+            };
+            let mut binds: Vec<(String, V)> = vec![
+                ("caller".into(), V::Int(req.caller.id)),
+                ("caller_kind".into(), V::Text(kind.into())),
+                ("tenant".into(), req.tenant.map_or(V::Null, V::Int)),
+                ("now".into(), V::Int(suite.now)),
+            ];
+            binds.extend(l.params.iter().map(|(n, v)| {
+                let v = match v {
+                    Value::Bool(b) => V::Bool(*b),
+                    Value::Int(i) => V::Int(*i),
+                    Value::Text(t) => V::Text(t.clone()),
+                };
+                (n.clone(), v)
+            }));
+            let mut args: Vec<Box<dyn ToSql + Sync>> = Vec::new();
+            let mut casts: Vec<(String, String)> = Vec::new();
+            for (name, v) in binds {
+                let id = uuids && matches!(name.as_str(), "caller" | "tenant") || ids(&name);
+                let (ty, arg): (&str, Box<dyn ToSql + Sync>) = match v {
+                    V::Int(n) if id => ("text::uuid", Box::new(uuid_of(n))),
+                    V::Null if id => ("text::uuid", Box::new(None::<String>)),
+                    V::Text(s) => ("text", Box::new(s)),
+                    V::Bool(b) => ("boolean", Box::new(b)),
+                    V::Int(n) => ("bigint", Box::new(n)),
+                    V::Null => ("bigint", Box::new(None::<i64>)),
+                };
+                casts.push((name, format!("${}::{ty}", args.len() + 1)));
+                args.push(arg);
+            }
+            let sql = map_params(l.sql.trim_end().trim_end_matches(';'), |n| {
+                casts.iter().find(|(c, _)| c == n).map(|(_, r)| r.clone())
+            });
+            // Postgres wants every parameter it is given used: number the
+            // ones the statement uses again.
+            let mut sql = sql;
+            let mut kept = Vec::new();
+            for (i, a) in args.into_iter().enumerate() {
+                let from = format!("${}::", i + 1);
+                if sql.contains(&from) {
+                    sql = sql.replace(&from, &format!("$#{}::", kept.len() + 1));
+                    kept.push(a);
+                }
+            }
+            self.finish_list(c, &sql.replace("$#", "$"), kept, &l.sql, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    fn finish_list(
+        &mut self,
+        c: &cases::ListCase,
+        sql: &str,
+        args: Vec<Box<dyn ToSql + Sync>>,
+        shown: &str,
+        out: &mut Vec<ListCheck>,
+    ) -> Result<()> {
+        let q = format!("SELECT id::text FROM ({sql}) listed");
+        let refs: Vec<&(dyn ToSql + Sync)> = args.iter().map(|a| a.as_ref()).collect();
+        let mut listed: Vec<i64> = self
+            .client
+            .query(&q, &refs)
+            .with_context(|| format!("running\n{q}"))?
+            .iter()
+            .filter_map(|r| {
+                let id: String = r.get(0);
+                // A UUID stands for the fixture id in its last group.
+                match id.rsplit_once('-') {
+                    Some((_, n)) => i64::from_str_radix(n, 16).ok(),
+                    None => id.parse().ok(),
+                }
+            })
+            .collect();
+        listed.sort();
+        let mut expected = c.expect.clone();
+        expected.sort();
+        out.push(ListCheck {
+            passed: listed == expected,
+            caller: c.caller.clone(),
+            tenant: c.tenant,
+            model: c.model.clone(),
+            expected,
+            listed,
+            leaked: Vec::new(),
+            sql: shown.to_string(),
+            search: c.search.clone(),
+        });
+        Ok(())
+    }
+}
+
+/// Whether filter path `path` from `model` ends in ids: a record's id, a
+/// reference, a set or a reverse.
+fn holds_ids(schema: &Schema, model: &str, path: &str) -> bool {
+    let segs: Vec<&str> = path.split('.').collect();
+    let mut at = model.to_string();
+    for (k, seg) in segs.iter().enumerate() {
+        let Some(m) = schema.models.get(&at) else {
+            return false;
+        };
+        let next = match (m.reverses.get(*seg), m.fields.get(*seg).map(|f| &f.ty)) {
+            (Some(r), _) => Some(r.target.clone()),
+            (_, Some(FieldType::Ref { target } | FieldType::Many { target, .. })) => {
+                Some(target.clone())
+            }
+            (_, Some(FieldType::PrincipalRef)) => return k + 1 == segs.len(),
+            _ => None,
+        };
+        if k + 1 == segs.len() {
+            return *seg == "id" || next.is_some();
+        }
+        match next {
+            Some(t) => at = t,
+            None => return false,
+        }
+    }
+    false
 }
 
 /// How many rows a statement reached through row-level security: the count

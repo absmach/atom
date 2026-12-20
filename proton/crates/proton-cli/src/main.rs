@@ -940,6 +940,7 @@ fn run(cli: Cli) -> Result<bool> {
                     let mut sb = pg::PgSandbox::new(pg_url.as_deref(), &ddl)?;
                     sb.load(schema, suite)?;
                     let rows = sb.run(schema, suite)?;
+                    lists.extend(sb.list_cases(schema, suite)?);
                     // Row-level security is Proton's own runtime's; on Atom
                     // the rules are in the statements Atom runs.
                     let own = schema.runtime == proton_core::schema::Runtime::Proton;
@@ -949,9 +950,9 @@ fn run(cli: Cli) -> Result<bool> {
                     } else {
                         (0, Vec::new())
                     };
-                    let (lists, stale) = sb.materialized(schema, suite)?;
-                    if lists > 0 && stale.is_empty() && !json {
-                        println!("every access table matches the evaluator ({lists} lists)");
+                    let (tables, stale) = sb.materialized(schema, suite)?;
+                    if tables > 0 && stale.is_empty() && !json {
+                        println!("every access table matches the evaluator ({tables} lists)");
                     }
                     wrong.extend(stale);
                     if !json {

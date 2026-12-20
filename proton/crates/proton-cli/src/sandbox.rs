@@ -1980,6 +1980,34 @@ mod tests {
     /// leaves out, is not searched.
     #[test]
     fn list_cases_find_in_sql_what_the_evaluator_finds() {
+        let (schema, suite) = list_suite();
+        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let checks = sb.list_cases(&schema, &suite).unwrap();
+        assert_eq!(checks.len(), 19);
+        for c in &checks {
+            assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
+        }
+    }
+
+    /// The same on PostgreSQL. Needs Docker: `cargo test -p proton-cli -- --ignored`.
+    #[test]
+    #[ignore]
+    fn list_cases_find_in_postgres_what_the_evaluator_finds() {
+        let (schema, suite) = list_suite();
+        let mut sb =
+            crate::pg::PgSandbox::new(None, &sql::ddl(&schema, Dialect::Postgres)).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let checks = sb.list_cases(&schema, &suite).unwrap();
+        assert_eq!(checks.len(), 19);
+        for c in &checks {
+            assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
+        }
+    }
+
+    /// Notes in folders, with labels and tags, and list cases that filter
+    /// and search through them; the evaluator passes them all.
+    fn list_suite() -> (Schema, Suite) {
         let sources = [
             proton_core::schema::Source {
                 name: "schema.cedarschema".into(),
@@ -2150,12 +2178,6 @@ mod tests {
         "#;
         let suite = cases::parse(&schema, "t", tests).unwrap();
         assert!(cases::run_lists(&schema, &suite).iter().all(|r| r.passed));
-        let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
-        sb.load(&schema, &suite).unwrap();
-        let checks = sb.list_cases(&schema, &suite).unwrap();
-        assert_eq!(checks.len(), 19);
-        for c in &checks {
-            assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
-        }
+        (schema, suite)
     }
 }
