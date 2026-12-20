@@ -49,6 +49,10 @@
           "\"name\" TEXT NOT NULL"
         ],
         [
+          "time_zone",
+          "\"time_zone\" TEXT CHECK (length(\"time_zone\") BETWEEN 1 AND 64)"
+        ],
+        [
           "alias",
           "\"alias\" TEXT CHECK (length(\"alias\") BETWEEN 1 AND 63 AND \"alias\" NOT GLOB '*[^a-z0-9-]*' AND \"alias\" GLOB '[a-z0-9]*' AND \"alias\" GLOB '*[a-z0-9]') CHECK (NOT ((length(\"alias\") = 32 AND \"alias\" NOT GLOB '*[^0-9a-f]*') OR (\"alias\" GLOB '????????-????-????-????-????????????' AND length(replace(\"alias\", '-', '')) = 32 AND replace(\"alias\", '-', '') NOT GLOB '*[^0-9a-f]*')))"
         ],
@@ -1106,7 +1110,8 @@
     "0005_platform.sql": "ed811bd8f7c494d3",
     "0006_index_names.sql": "bd1969e5c3dbc4ed",
     "0007_member_index.sql": "55ffd01bcce4c931",
-    "0008_grant_once.sql": "568eb899b8cd9f5b"
+    "0008_grant_once.sql": "568eb899b8cd9f5b",
+    "0009_tenant_time_zone.sql": "36fa19dd04249ca6"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }

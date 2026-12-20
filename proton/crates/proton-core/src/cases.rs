@@ -216,6 +216,18 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
                         );
                     }
                 }
+                if schema.tenant.as_deref() == Some(model.as_str()) {
+                    if let Some(Val::Str(z)) = rec.get(crate::schema::TIME_ZONE) {
+                        if !crate::clock::known(z) {
+                            diags.push(
+                                Diagnostic::new("P0411", format!("{model}#{id}: no time zone is called {z:?}"))
+                                    .in_file(file)
+                                    .at(path.clone())
+                                    .help("name one as the time zone database does, such as \"Europe/Belgrade\""),
+                            );
+                        }
+                    }
+                }
                 suite.world.insert(model, id, rec);
             }
         }
@@ -524,10 +536,22 @@ pub fn request(
         roles,
         member,
         now,
-        clock: crate::clock::Clock::at(now, None),
+        clock: clock(schema, world, tenant, now),
         platform_roles: BTreeSet::new(),
         context: BTreeMap::new(),
     })
+}
+
+/// The calendar at `now` in `tenant`'s time zone, as its fixture gives it.
+pub fn clock(schema: &Schema, world: &World, tenant: Option<i64>, now: i64) -> crate::clock::Clock {
+    let zone = tenant.and_then(|t| {
+        let rec = world.records.get(schema.tenant.as_ref()?)?.get(&t)?;
+        match rec.get(crate::schema::TIME_ZONE) {
+            Some(Val::Str(z)) => Some(z.as_str()),
+            _ => None,
+        }
+    });
+    crate::clock::Clock::at(now, zone)
 }
 
 /// What a case asks about.
@@ -553,7 +577,7 @@ fn asked(schema: &Schema, suite: &Suite, caller: &str, tenant: Option<i64>) -> R
         roles: BTreeSet::new(),
         member: false,
         now: suite.now,
-        clock: crate::clock::Clock::at(suite.now, None),
+        clock: clock(schema, &suite.world, tenant, suite.now),
         platform_roles: BTreeSet::new(),
         context: BTreeMap::new(),
     })

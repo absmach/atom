@@ -87,6 +87,21 @@ fn refuse_kept(schema: &Schema, m: &Model, values: &Values) -> Result<(), String
     }
 }
 
+/// Refused when `values` give the tenant a time zone the time zone
+/// database does not know: the clock rules read would be UTC's.
+fn refuse_unknown_zone(schema: &Schema, m: &Model, values: &Values) -> Result<(), String> {
+    if schema.tenant.as_deref() != Some(m.name.as_str()) {
+        return Ok(());
+    }
+    match values.get(crate::schema::TIME_ZONE) {
+        Some(Some(Value::Text(z))) if !crate::clock::known(z) => Err(format!(
+            "`{}` must name a time zone, such as Europe/Belgrade: {z:?} is none",
+            crate::schema::TIME_ZONE
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// `values` with the times the runtime sets: on a new record its
 /// `@created` and `@updated` fields, on a change its `@updated` ones. A
 /// client never gives one: a time it chose would let it past a rule that
@@ -310,6 +325,7 @@ pub fn create_plan(
     let m = model(schema, model_name)?;
     refuse_kept(schema, m, values)?;
     refuse_unmatched(m, values)?;
+    refuse_unknown_zone(schema, m, values)?;
     let mut values = stamped(m, values, ctx, true)?;
     let tenant_field = schema.tenant_field(m).filter(|f| matches!(&m.fields[*f].ty, FieldType::Ref { target } if Some(target) == schema.tenant.as_ref()));
     if let (Some(f), Some(t)) = (tenant_field, &ctx.tenant) {
@@ -392,6 +408,7 @@ pub fn update_plan(
     refuse_kept(schema, m, values)?;
     refuse_unmatched(m, values)?;
     refuse_move(schema, m, values, ctx)?;
+    refuse_unknown_zone(schema, m, values)?;
     let values = &stamped(m, values, ctx, false)?;
     let mut params = BTreeMap::new();
     params.insert(

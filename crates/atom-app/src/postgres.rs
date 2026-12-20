@@ -279,8 +279,8 @@ pub(crate) async fn caller(
         .bind(platform)
         .fetch_optional(pool)
         .await?;
-    Ok(row.map(|(_, kind, member, roles, platform, active)| {
-        ((kind, member, roles, platform), active)
+    Ok(row.map(|(_, kind, member, roles, platform, active, zone)| {
+        ((kind, member, roles, platform, zone), active)
     }))
 }
 
@@ -297,7 +297,8 @@ fn caller_sql(asked: &str) -> String {
                       AND (e.tenant_id IS NULL OR EXISTS (SELECT 1 FROM tenants h
                            WHERE h.id = e.tenant_id AND h.status = 'active' AND h.deleted_at IS NULL))
                       AND (a.tenant IS NULL OR EXISTS (SELECT 1 FROM tenants t
-                           WHERE t.id = a.tenant AND t.status = 'active' AND t.deleted_at IS NULL)), false)
+                           WHERE t.id = a.tenant AND t.status = 'active' AND t.deleted_at IS NULL)), false),
+                  (SELECT z.time_zone FROM tenants z WHERE z.id = a.tenant)
            FROM entities e
            CROSS JOIN {asked}
            LEFT JOIN tenant_memberships m ON m.principal_id = e.id AND m.tenant_id = a.tenant
@@ -305,11 +306,13 @@ fn caller_sql(asked: &str) -> String {
     )
 }
 
-/// The caller's kind, membership, roles and platform roles.
-pub(crate) type Caller = (String, bool, Vec<String>, Vec<String>);
+/// The caller's kind, membership, roles and platform roles, and the time
+/// zone of the tenant asked about.
+pub(crate) type Caller = (String, bool, Vec<String>, Vec<String>, Option<String>);
 
-/// The tenant asked about, [`Caller`], then whether the caller, its own
-/// tenant, and the tenant asked about are active.
+/// The tenant asked about, the caller's kind, membership, roles and platform
+/// roles, whether the caller, its own tenant, and the tenant asked about are
+/// active, and that tenant's time zone.
 type Row = (
     Option<uuid::Uuid>,
     String,
@@ -317,6 +320,7 @@ type Row = (
     Vec<String>,
     Vec<String>,
     bool,
+    Option<String>,
 );
 
 /// The caller's row, or why the caller is allowed nothing: not registered,
@@ -383,8 +387,8 @@ pub(crate) async fn contexts(
     Ok(rows
         .into_iter()
         .filter(|row| row.5)
-        .map(|(tenant, kind, member, roles, platform, _)| {
-            let row = (kind, member, roles, platform);
+        .map(|(tenant, kind, member, roles, platform, _, zone)| {
+            let row = (kind, member, roles, platform, zone);
             access_context(who, tenant, row, scopes.as_deref())
         })
         .collect())
@@ -395,7 +399,7 @@ pub(crate) async fn contexts(
 pub(crate) fn access_context(
     who: crate::Who,
     tenant: Option<uuid::Uuid>,
-    (kind, member, roles, platform_roles): Caller,
+    (kind, member, roles, platform_roles, zone): Caller,
     scopes: Option<&[crate::scopes::ScopeRow]>,
 ) -> proton_core::contract::AccessContext {
     let caller = who.caller;
@@ -420,7 +424,7 @@ pub(crate) fn access_context(
         scopes,
         scoped_records,
         now,
-        clock: proton_core::clock::Clock::at(now, None),
+        clock: proton_core::clock::Clock::at(now, zone.as_deref()),
         platform_roles: platform_roles.into_iter().collect(),
         context: Default::default(),
     }
@@ -504,6 +508,19 @@ pub(crate) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rules read the calendar in the tenant's time zone.
+    #[test]
+    fn the_clock_is_the_tenant_time_zones() {
+        let who = crate::Who { caller: uuid::Uuid::nil(), token: None };
+        let row = |zone: Option<&str>| ("human".to_string(), true, vec![], vec![], zone.map(String::from));
+        let utc = access_context(who, None, row(None), None);
+        assert_eq!(utc.clock, proton_core::clock::Clock::at(utc.now, None));
+        let there = access_context(who, None, row(Some("Asia/Kathmandu")), None);
+        assert_eq!(there.clock, proton_core::clock::Clock::at(there.now, Some("Asia/Kathmandu")));
+        // Kathmandu is 5:45 ahead: the minute differs from UTC's.
+        assert_ne!(there.clock.minute, utc.clock.minute);
+    }
 
     /// Several processes start at once on a migration that builds an index
     /// concurrently, after one was interrupted half way: one of them

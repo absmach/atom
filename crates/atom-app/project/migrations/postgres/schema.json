@@ -49,6 +49,10 @@
           "\"name\" TEXT NOT NULL"
         ],
         [
+          "time_zone",
+          "\"time_zone\" TEXT CHECK (length(\"time_zone\") BETWEEN 1 AND 64)"
+        ],
+        [
           "alias",
           "\"alias\" TEXT CHECK (\"alias\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" ~ '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
         ],
@@ -669,7 +673,8 @@
     "0004_platform.sql": "adf0b6d3f26fb27c",
     "0005_index_names.sql": "94f9a1e5883aca99",
     "0006_member_index.sql": "b20bae1cc3e36c3e",
-    "0007_grant_once.sql": "7cefdd309432e2c0"
+    "0007_grant_once.sql": "7cefdd309432e2c0",
+    "0008_tenant_time_zone.sql": "7a407e436feb540d"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }

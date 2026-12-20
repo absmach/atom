@@ -163,13 +163,13 @@ async fn caller(
 }
 
 /// As on PostgreSQL (`postgres::Row`), with roles as JSON.
-type Row = (Option<uuid::Uuid>, String, bool, String, String, bool);
+type Row = (Option<uuid::Uuid>, String, bool, String, String, bool, Option<String>);
 
 /// A row's tenant, caller, and whether they are active.
 fn parsed(row: Row) -> (Option<uuid::Uuid>, crate::postgres::Caller, bool) {
     let strings = |s: &str| serde_json::from_str::<Vec<String>>(s).unwrap_or_default();
-    let (tenant, kind, member, roles, platform, active) = row;
-    let caller = (kind, member, strings(&roles), strings(&platform));
+    let (tenant, kind, member, roles, platform, active, zone) = row;
+    let caller = (kind, member, strings(&roles), strings(&platform), zone);
     (tenant, caller, active)
 }
 
@@ -187,7 +187,8 @@ pub(crate) fn caller_sql(asked: &str) -> String {
                       AND (e.tenant_id IS NULL OR EXISTS (SELECT 1 FROM tenants h
                            WHERE h.id = e.tenant_id AND h.status = 'active' AND h.deleted_at IS NULL))
                       AND (a.tenant IS NULL OR EXISTS (SELECT 1 FROM tenants t
-                           WHERE t.id = a.tenant AND t.status = 'active' AND t.deleted_at IS NULL)), 0)
+                           WHERE t.id = a.tenant AND t.status = 'active' AND t.deleted_at IS NULL)), 0),
+                  (SELECT z.time_zone FROM tenants z WHERE z.id = a.tenant)
            FROM entities e
            CROSS JOIN {asked}
            LEFT JOIN tenant_memberships m ON m.principal_id = e.id AND m.tenant_id = a.tenant

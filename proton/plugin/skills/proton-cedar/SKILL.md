@@ -94,7 +94,7 @@ text of related records, through references, sets and `@reverse`, in the
 ones the caller may read; one word may match here, another there; on
 PostgreSQL the text reached gets an index),
 `@materialize` (keep who may read each record in an access table, for read
-rules with deep paths; not for rules that read `context.now`),
+rules with deep paths; not for rules that read `context.now` or the clock),
 `@skip_<property>("reason")`.
 
 **Tenant scope.** A model lives inside a tenant when it has `in [Tenant]`, a
@@ -155,6 +155,12 @@ when { principal == resource.device };
 - Enum values: `Status::"archived"`, never a bare string.
 - Readable: record attributes (and their references, `resource.project.owner`)
   and `context.now` (seconds). Not readable yet: attributes of the caller.
+- The clock, in the tenant's `time_zone` (an IANA name such as
+  `Europe/Belgrade` on the tenant record; UTC without one):
+  `context.weekday` (1 Monday to 7 Sunday), `context.hour` (0–23),
+  `context.minute` (0–59). Working hours:
+  `context.weekday <= 5 && context.hour >= 9 && context.hour < 17`.
+  Tests give a tenant fixture a `time_zone` to check them at the suite's `now`.
 - `forbid` always wins over `permit`. With no matching `permit`, the answer is deny.
 
 ## What the proofs check

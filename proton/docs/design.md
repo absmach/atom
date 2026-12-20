@@ -357,7 +357,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | ID | Requirement | P |
 |---|---|---|
 | P1 | Extend the project's Cedar schema with the generated parts (actions, roles, tenant references) and validate every policy with Cedar's strict validator: `principal`, `resource` and its fields, to-one paths (`resource.project.workspace`), `context.now`, roles as `principal in resource.<tenant>.<role>`, literals | P0 |
-| P2 | Accept only the fragment of section 5: comparisons, `&& \|\| !`, if-then-else, `.contains` on a relation or literal set, to-one paths, `has`, `principal in` a role or relation, `principal is`, `context.now` with integer arithmetic. Anything else is a compile error naming the construct | P0 |
+| P2 | Accept only the fragment of section 5: comparisons, `&& \|\| !`, if-then-else, `.contains` on a relation or literal set, to-one paths, `has`, `principal in` a role or relation, `principal is`, `context.now` with integer arithmetic, the clock (`context.weekday`, `hour`, `minute`). Anything else is a compile error naming the construct | P0 |
 | P3 | Lower each rule to the Policy IR (section 6.3) | P0 |
 | P4 | Semantics of section 4: missing rule denies, deny wins, tenant guard always added, unknown names are errors | P0 |
 | P5 | Partial evaluation with the caller's roles known: role tests fold and the predicate simplifies before SQL is written | P0 |
@@ -369,7 +369,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | P11 | Agents as callers: `acts_for` a principal, capped by a role; allowed only if both the principal and the cap role are allowed | P1 |
 | P12 | Presets (`owner_only`, `tenant_members`, `public_read`) that expand into ordinary rules, then are proved like any other | P1 |
 | P13 | Quantifiers over to-many relations (`members.exists(m, ...)`, `all(...)`) | P2 |
-| P14 | Temporal conditions: validity windows (`valid_from`, `valid_until`), recurring windows (weekdays, hours, time zone), durations relative to record timestamps (`now < created + 1800`, with `@created` and `@updated` times the runtime sets: done) | P2 |
+| P14 | Temporal conditions: validity windows (`valid_from`, `valid_until`); recurring windows (`context.weekday`, `hour`, `minute` in the tenant's `time_zone`: done); durations relative to record timestamps (`now < created + 1800`, with `@created` and `@updated` times the runtime sets: done) | P2 |
 | P15 | Policy functions: named, typed predicates outside Cedar, treated as uninterpreted in proofs and listed as assumptions | P2 |
 
 ### 3.4 Check and inspect
@@ -445,6 +445,14 @@ lowering and the SMT encoding each implement it.
 - **Memberships**: `roles(p, t)`, the set of roles principal `p` holds in
   tenant `t`, closed under `@includes`.
 - **Time**: `now`, an integer number of seconds; durations are integers.
+- **Clock**: `weekday` (1–7, Monday first), `hour` (0–23) and `minute`
+  (0–59), the calendar at `now` in the tenant's `time_zone` (UTC without
+  one). The runtime works them out with the time zone database and passes
+  them like `now`: SQL binds them (`:clock_hour`), row-level security reads
+  the zone from the tenant's record (`proton_clock_hour()`), and the proofs
+  take each as an integer in its range, free of `now`, so a property that
+  holds is proved for any time zone and any date. A counterexample shows
+  the day and time it needs.
   A record's `@created` and `@updated` fields are times the runtime sets,
   so `now < r.created + 1800` holds only within 30 minutes of its making.
 
@@ -870,7 +878,7 @@ roles come from the membership table, the application sets only the
 caller and tenant. `proton_core::materialize` keeps, for `@materialize`
 models, an access table filled by the read filter for every principal and
 refreshed by triggers on the tables the rule reads (a full refresh; rules
-reading `context.now` are refused).
+reading `context.now` or the clock are refused).
 
 **Migrations.** `proton migrate` writes the difference between the tables
 of the last migration (`migrations/<dialect>/schema.json`) and the tables
@@ -911,7 +919,7 @@ by `proton cedar`):
 | model | entity type as written; references are entities, `Set<T>` is a to-many relation, optional attributes are optional fields; enum entity types stay enums |
 | role `ρ` in tenant `t` | entity `Role::"t/ρ"` and `entity Role in [Role]`; the tenant's `Role` attributes point at them; `@includes` nests the role entities; a caller's membership makes its roles the caller's parents; principals are `in [Role]` |
 | implicit tenant reference | a model that reaches the tenant only through another model gets the tenant attribute too, so `resource.workspace` works everywhere |
-| actions | `read`, `create`, `update`, `delete` for every model, and every `read.f` / `update.f` a policy names; `context.now: Long` |
+| actions | `read`, `create`, `update`, `delete` for every model, and every `read.f` / `update.f` a policy names; `context.now`, `weekday`, `hour`, `minute: Long` |
 | tenant isolation | **not a policy**: the record's tenant and the caller's membership are checked before Cedar runs, so no policy can remove it |
 | built-in models | `User`, `Device`, `Product`, `Membership` with their fields |
 

@@ -39,6 +39,9 @@ const ATOM_PRELUDE: &str = include_str!("../prelude/atom.toml");
 /// A tenant's alias on Atom: a lowercase slug, as in a URL.
 pub(crate) const TENANT_ALIAS: &str = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
 
+/// The tenant's field naming its time zone.
+pub const TIME_ZONE: &str = "time_zone";
+
 /// An identifier with no white space at either end.
 pub(crate) const TRIMMED: &str = "(?s)^[^[:space:]](.*[^[:space:]])?$";
 
@@ -709,6 +712,7 @@ impl Resolver {
         }
         self.apply_extends();
         self.attach_actions();
+        self.tenant_time_zone();
         if self.runtime == Runtime::Atom {
             self.atom_principals();
         }
@@ -2004,6 +2008,19 @@ impl Resolver {
                 }
                 None => m.scope = Scope::Global,
             }
+        }
+    }
+
+    /// The tenant's time zone, an IANA name such as `Europe/Belgrade`: what
+    /// `context.weekday`, `hour` and `minute` are in. Without one, UTC.
+    fn tenant_time_zone(&mut self) {
+        let tenant = self.tenant.clone();
+        if let Some(tm) = tenant.as_ref().and_then(|t| self.models.get_mut(t)) {
+            let mut tz = implicit_field(TIME_ZONE, FieldType::Scalar { scalar: Scalar::Text }, true);
+            // The tenant's admins set it, as they set its other fields.
+            tz.implicit = false;
+            tz.length = Some((1, 64));
+            keep_atom_field(&mut tm.fields, tz);
         }
     }
 

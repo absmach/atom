@@ -2033,6 +2033,17 @@ SELECT"#,
                 .any(|b| b.value == Some(Value::Int(ctx.clock.get(p))))
         };
         assert!(bound(crate::clock::Part::Weekday) && bound(crate::clock::Part::Hour), "{plan:?}");
+        // The tenant's time zone must be one the time zone database knows.
+        let zone = |z: &str| {
+            [(crate::schema::TIME_ZONE.to_string(), Some(Value::Text(z.into())))]
+                .into_iter()
+                .collect::<crate::write::Values>()
+        };
+        let e = crate::write::update_plan(&s, "Shop", &Value::Int(1), &zone("Mars/Base"), &ctx, Dialect::Sqlite)
+            .unwrap_err();
+        assert!(e.contains("must name a time zone"), "{e}");
+        assert!(crate::write::update_plan(&s, "Shop", &Value::Int(1), &zone("Europe/Belgrade"), &ctx, Dialect::Sqlite)
+            .is_ok_and(|p| p.sql.contains("time_zone")));
     }
 
     #[test]

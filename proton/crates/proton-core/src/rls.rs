@@ -71,10 +71,20 @@ fn preamble(schema: &Schema) -> String {
          CREATE OR REPLACE FUNCTION proton_now() RETURNS bigint LANGUAGE sql STABLE AS\n\
          $$ SELECT coalesce(nullif(current_setting('proton.now', true), '')::bigint, extract(epoch FROM now())::bigint) $$;\n",
     );
+    // The calendar in the tenant's time zone, read from the tenant's own
+    // record: UTC without one.
+    let zone = match schema.tenant.as_ref().and_then(|t| schema.models.get(t)) {
+        Some(t) if t.fields.contains_key(crate::schema::TIME_ZONE) => format!(
+            "(SELECT z.{} FROM {} z WHERE z.id = proton_tenant())",
+            ident(&t.fields[crate::schema::TIME_ZONE].column),
+            ident(&t.table)
+        ),
+        _ => "NULL".into(),
+    };
     let _ = write!(
         s,
         "CREATE OR REPLACE FUNCTION proton_local() RETURNS timestamp LANGUAGE sql STABLE AS\n\
-         $$ SELECT to_timestamp(proton_now()) AT TIME ZONE 'UTC' $$;\n\
+         $$ SELECT to_timestamp(proton_now()) AT TIME ZONE coalesce({zone}, 'UTC') $$;\n\
          CREATE OR REPLACE FUNCTION proton_clock_weekday() RETURNS bigint LANGUAGE sql STABLE AS\n\
          $$ SELECT extract(isodow FROM proton_local())::bigint $$;\n\
          CREATE OR REPLACE FUNCTION proton_clock_hour() RETURNS bigint LANGUAGE sql STABLE AS\n\

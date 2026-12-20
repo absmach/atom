@@ -196,7 +196,12 @@ What Proton adds to Cedar:
   `deleted_at`) are date-times no rule reads. `@created` and `@updated` on a
   `Long` make it a time the runtime sets when the record is made or written
   (a client may not give one), so rules can trust it: `context.now <
-  resource.created + 1800`.
+  resource.created + 1800`. For working hours a rule reads the clock in the
+  tenant's time zone (the tenant's `time_zone`, such as `Europe/Belgrade`;
+  UTC without one): `context.weekday` (1 Monday to 7 Sunday),
+  `context.hour` and `context.minute`. The runtime works them out with the
+  time zone database, daylight saving time included, so rules compare small
+  numbers: `context.weekday <= 5 && context.hour >= 9 && context.hour < 17`.
   Also `@length("1,120")`, `@default("draft")`, `@unique`, `@search` (a list's
   search looks through it; `@search("unless sealed")` skips records whose
   Bool field `sealed` is true), `@column("...")`,
@@ -686,7 +691,7 @@ the read filter for every principal and refreshed by triggers on every table
 the rule reads; its list query becomes one indexed lookup. The refresh is a
 full one, so the cost grows with records times principals: use it where the
 paths, or **Explain lists**, show the need. Rules that read `context.now`
-cannot be stored and are refused.
+or the clock cannot be stored and are refused.
 
 ## Built-in properties
 
