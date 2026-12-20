@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 pub const CONTRACT: &str = "ui/app.openapi.json";
 /// What the agent that builds the UI works by.
 pub const GUIDE: &str = "ui/AGENTS.md";
+/// What the person said the app is for, as Studio kept it.
+pub const ASKED: &str = ".proton/new-app.md";
 
 pub fn screens(dir: &Path) -> Result<Screens> {
     let file = dir.join(screens::FILE);
@@ -59,7 +61,8 @@ pub fn prepare(dir: &Path, schema: &Schema, matrix: &Matrix) -> Result<Vec<PathB
         .with_context(|| format!("writing {}", contract.display()))?;
     let guide = dir.join(GUIDE);
     let before = fs::read_to_string(&guide).unwrap_or_default();
-    let text = guide::text(&plan, &settings, &rules);
+    let asked = fs::read_to_string(dir.join(ASKED)).unwrap_or_default();
+    let text = guide::text(&plan, &settings, &rules, &asked);
     fs::write(&guide, guide::into_file(&before, &text))
         .with_context(|| format!("writing {}", guide.display()))?;
     // Claude Code reads its own file, which points at the shared one.

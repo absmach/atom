@@ -301,9 +301,12 @@ checks the result in a browser:
    build = "npm run build"
    ```
 3. `proton ui prepare` writes `ui/app.openapi.json`, the app's API with its
-   own models, for a typed client in any language, and `ui/AGENTS.md`: the
-   screens and their addresses, how to sign in, what each role reaches, and
-   how the work is checked. Only the part between its markers is rewritten.
+   own models, for a typed client in any language, and `ui/AGENTS.md`: what
+   you asked for when the app was made in Studio, the screens and their
+   addresses, how records are shared, how to sign in, what each role reaches,
+   what good design means here, and how the work is checked. The screens are
+   the least the UI must have, not its design. Only the part between its
+   markers is rewritten.
    Run it again when the models or the screens change.
 4. Have the agent build it.
 5. `proton ui test` opens every screen, without a window, as a seeded person
