@@ -243,15 +243,24 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        // Nothing is looked for on behalf of one who may not delete it.
-        if !self
-            .check_in(&mut tx, caller, tenant, model, id, "delete", Default::default())
-            .await?
-        {
-            return Ok(None);
-        }
-        // Found before the database deletes them with the record.
-        let mut gone = self.cascaded(&mut tx, model, id).await?;
+        // Only a cascade needs to discover rows before the guarded DELETE.
+        let mut gone = if self.schema().cascades(model).is_empty() {
+            Vec::new()
+        } else {
+            let check = proton_core::contract::check_plan(
+                self.schema(),
+                model,
+                &Value::Text(id.to_string()),
+                proton_core::policy::Action::Delete,
+                &ctx,
+                crate::dialect(db.kind()),
+            )
+            .map_err(ListError::Plan)?;
+            if crate::run(&mut tx, &check, "check_sql").await?.is_empty() {
+                return Ok(None);
+            }
+            self.cascaded(&mut tx, model, id).await?
+        };
         let Some(mut tx) = Self::written("delete_sql", tx, Ok(plan)).await? else {
             return Ok(None);
         };

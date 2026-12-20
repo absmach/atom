@@ -510,6 +510,7 @@ pub fn list_using(
             return Err(format!("{}.{j} is not a reference to join", m.name));
         };
         let n = &schema.models[target];
+        reached.insert(target.clone());
         let a = format!("j{}", i + 1);
         let mut read = sql::filter_on(schema, target, &Target::Action(Action::Read), roles, d, &a);
         if outsider(n) {

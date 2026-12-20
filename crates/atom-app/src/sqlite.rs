@@ -1,6 +1,6 @@
 //! The app's data-model migrations on SQLite.
 
-use sqlx::SqlitePool;
+use sqlx::{Connection, SqlitePool};
 
 /// Apply the migrations not applied yet, in order, each in a transaction with
 /// its row in `app_migrations`. Returns the names applied.
@@ -45,14 +45,49 @@ pub(crate) async fn migrate(
     ledger.commit().await?;
     let mut applied = Vec::new();
     for (name, sql) in &migrations[done.len()..] {
-        let mut tx = pool.begin().await?;
-        sqlx::raw_sql(sql).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO app_migrations (name, checksum) VALUES ($1, $2)")
-            .bind(name)
-            .bind(crate::history::checksum(sql))
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
+        // A table rebuild must disable foreign keys before BEGIN. Otherwise
+        // dropping the old table also deletes its dependent rows.
+        let rebuild = sql
+            .lines()
+            .any(|l| l.trim() == "PRAGMA foreign_keys = OFF;");
+        let mut conn = pool.acquire().await?;
+        if rebuild {
+            sqlx::query("PRAGMA foreign_keys = OFF")
+                .execute(&mut *conn)
+                .await?;
+        }
+        let result = async {
+            let mut tx = conn.begin().await?;
+            sqlx::raw_sql(sql).execute(&mut *tx).await?;
+            if rebuild
+                && sqlx::query("PRAGMA foreign_key_check")
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .is_some()
+            {
+                return Err(sqlx::Error::Protocol(format!(
+                    "foreign key violation after {name}"
+                )));
+            }
+            sqlx::query("INSERT INTO app_migrations (name, checksum) VALUES ($1, $2)")
+                .bind(name)
+                .bind(crate::history::checksum(sql))
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await
+        }
+        .await;
+        if rebuild {
+            if let Err(e) =
+                sqlx::raw_sql("PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON;")
+                    .execute(&mut *conn)
+                    .await
+            {
+                conn.close_on_drop();
+                return Err(e);
+            }
+        }
+        result?;
         applied.push(name.clone());
     }
     Ok(applied)
@@ -163,7 +198,15 @@ async fn caller(
 }
 
 /// As on PostgreSQL (`postgres::Row`), with roles as JSON.
-type Row = (Option<uuid::Uuid>, String, bool, String, String, bool, Option<String>);
+type Row = (
+    Option<uuid::Uuid>,
+    String,
+    bool,
+    String,
+    String,
+    bool,
+    Option<String>,
+);
 
 /// A row's tenant, caller, and whether they are active.
 fn parsed(row: Row) -> (Option<uuid::Uuid>, crate::postgres::Caller, bool) {
@@ -342,6 +385,58 @@ pub(crate) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rebuild_preserves_children_and_rolls_back_invalid_foreign_keys() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let mut files = vec![
+            (
+                "001.sql".into(),
+                "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                 CREATE TABLE child (p INTEGER REFERENCES parent ON DELETE CASCADE);
+                 INSERT INTO parent VALUES (1);
+                 INSERT INTO child VALUES (1);"
+                    .into(),
+            ),
+            (
+                "002.sql".into(),
+                "PRAGMA foreign_keys = OFF;
+                 CREATE TABLE replacement (id INTEGER PRIMARY KEY);
+                 INSERT INTO replacement SELECT * FROM parent;
+                 DROP TABLE parent;
+                 ALTER TABLE replacement RENAME TO parent;"
+                    .into(),
+            ),
+        ];
+        migrate(&pool, &files).await.unwrap();
+        files.push((
+            "003.sql".into(),
+            "PRAGMA foreign_keys = OFF;
+             DELETE FROM parent;"
+                .into(),
+        ));
+        assert!(migrate(&pool, &files)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("foreign key violation"));
+        for sql in [
+            "PRAGMA foreign_keys",
+            "SELECT count(*) FROM child JOIN parent ON child.p = parent.id",
+        ] {
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(sql)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+                1
+            );
+        }
+    }
 
     #[tokio::test]
     async fn legacy_history_is_baselined_once_before_new_migrations() {

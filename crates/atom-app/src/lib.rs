@@ -84,7 +84,7 @@ const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 8] = [
         include_str!("../project/migrations/postgres/0008_tenant_time_zone.sql"),
     ),
 ];
-const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 7] = [
+const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 8] = [
     (
         "0001_init.sql",
         include_str!("../project/migrations/sqlite/0001_init.sql"),
@@ -112,6 +112,10 @@ const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 7] = [
     (
         "0007_tenant_time_zone.sql",
         include_str!("../project/migrations/sqlite/0007_tenant_time_zone.sql"),
+    ),
+    (
+        "0008_portable_checks.sql",
+        include_str!("../project/migrations/sqlite/0008_portable_checks.sql"),
     ),
 ];
 /// What the default app's migrations give, as `proton migrate` recorded it.

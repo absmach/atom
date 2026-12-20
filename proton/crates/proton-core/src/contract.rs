@@ -321,6 +321,7 @@ pub fn ids_plan(
         roles: BTreeSet<String>,
         reach: Reach,
         in_tenant: bool,
+        filter: sql::RowFilter,
         of: Vec<usize>,
     }
     let read = Target::Action(Action::Read);
@@ -340,12 +341,15 @@ pub fn ids_plan(
             }
             let roles = ctx.plan_roles(schema);
             let in_tenant = ctx.tenant.is_some();
-            match groups
-                .iter_mut()
-                .find(|g| g.in_tenant == in_tenant && g.reach == reach && g.roles == roles)
-            {
+            match groups.iter_mut().find(|g| {
+                g.in_tenant == in_tenant
+                    && g.reach == reach
+                    && g.roles == roles
+                    && (ctxs[g.of[0]].clock == ctx.clock || !g.filter.sql.contains(":clock_"))
+            }) {
                 Some(g) => g.of.push(i),
                 None => groups.push(Group {
+                    filter: list::readable(schema, m, Some(&roles), d),
                     roles,
                     reach,
                     in_tenant,
@@ -355,8 +359,10 @@ pub fn ids_plan(
         }
         for g in groups {
             let mut from = format!("{} t", sql::ident(&m.table));
-            let filter = list::readable(schema, m, Some(&g.roles), d);
-            let mut wh = vec![filter.sql];
+            let filter = g.filter;
+            let mut wh = vec![list::substitute(&filter.sql, |name| {
+                crate::clock::Part::of_param(name).map(|_| format!(":{name}_{}", g.of[0]))
+            })];
             wh.extend(ctxs[g.of[0]].reach_sql(model, &read, "t", d));
             if let Some(w) = tenants.filter(|_| g.in_tenant) {
                 let w = sql::ident(&w.table);
@@ -409,7 +415,15 @@ pub fn ids_plan(
                 Some(Value::Text(ctx.caller.kind.clone())),
                 ColumnType::PrincipalKind,
             ),
-            n if n.starts_with("clock_") => clock_bind(n, &ctx.clock)?,
+            n if n.starts_with("clock_") => {
+                let (part, i) = n.rsplit_once('_').ok_or_else(|| missing(n))?;
+                let local = i
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| ctxs.get(i))
+                    .ok_or_else(|| missing(n))?;
+                clock_bind(part, &local.clock)?
+            }
             "now" => (
                 Source::Now,
                 Some(Value::Int(ctx.now)),
@@ -517,13 +531,7 @@ fn list_or_count(
     // A scoped token reads only the models it names: none of the listed
     // model, or a refusal for a related one asked for alongside it, or
     // reached by a filter or search, which tells what it holds as well.
-    if let Some(m) = l
-        .columns
-        .iter()
-        .map(|c| &c.model)
-        .chain(&l.reached)
-        .find(|m| **m != q.model && ctx.reach(m, &read) != Reach::All)
-    {
+    if let Some(m) = l.reached.iter().find(|m| ctx.reach(m, &read) != Reach::All) {
         return Err(format!("the token does not allow reading `{m}`"));
     }
     let scoped_out = reach == Reach::Nothing;
@@ -774,7 +782,9 @@ pub(crate) fn clock_bind(
     Ok((
         Source::Clock,
         Some(Value::Int(clock.get(part))),
-        ColumnType::Scalar { scalar: Scalar::Int },
+        ColumnType::Scalar {
+            scalar: Scalar::Int,
+        },
     ))
 }
 
@@ -1911,7 +1921,7 @@ SELECT"#,
     fn a_pattern_is_checked_by_the_database() {
         let sources = [crate::Source {
             name: "schema/app.cedarschema".into(),
-            text: r#"entity Shop { @pattern("^[a-z0-9-]+$") slug: String };"#.into(),
+            text: r#"entity Shop { @pattern("^[a-z0-9-]+$") @default("X") slug: String };"#.into(),
         }];
         let s = crate::compile(&sources).schema.unwrap();
         let pg = crate::sql::ddl(&s, Dialect::Postgres);
@@ -1956,13 +1966,19 @@ SELECT"#,
                 .collect::<crate::write::Values>()
         };
         for d in [Dialect::Sqlite, Dialect::Postgres] {
+            let omitted =
+                crate::write::create_plan(&s, "Shop", &Default::default(), &ctx, d).unwrap_err();
+            assert_eq!(omitted, "`slug` must match ^[a-z0-9-]+$");
             let e = crate::write::create_plan(&s, "Shop", &values("Not ok"), &ctx, d).unwrap_err();
             assert_eq!(e, "`slug` must match ^[a-z0-9-]+$");
-            let e = crate::write::update_plan(&s, "Shop", &Value::Int(1), &values("Not ok"), &ctx, d)
-                .unwrap_err();
+            let e =
+                crate::write::update_plan(&s, "Shop", &Value::Int(1), &values("Not ok"), &ctx, d)
+                    .unwrap_err();
             assert_eq!(e, "`slug` must match ^[a-z0-9-]+$");
-            assert!(!crate::write::create_plan(&s, "Shop", &values("ok-1"), &ctx, d)
-                .is_err_and(|e| e.contains("must match")));
+            assert!(
+                !crate::write::create_plan(&s, "Shop", &values("ok-1"), &ctx, d)
+                    .is_err_and(|e| e.contains("must match"))
+            );
         }
     }
 
@@ -1970,36 +1986,54 @@ SELECT"#,
     fn the_runtime_sets_the_times_a_record_is_written() {
         let sources = [crate::Source {
             name: "schema/app.cedarschema".into(),
-            text: r#"entity Note { body: String, @created made: Long, @updated changed: Long };"#.into(),
+            text: r#"entity Note { body: String, @created made: Long, @updated changed: Long };"#
+                .into(),
         }];
         let s = crate::compile(&sources).schema.unwrap();
         let mut ctx = ctx(true);
         ctx.now = 1_700_000_000;
         let body = |extra: Option<&str>| {
             let mut v: crate::write::Values =
-                [("body".to_string(), Some(Value::Text("hi".into())))].into_iter().collect();
+                [("body".to_string(), Some(Value::Text("hi".into())))]
+                    .into_iter()
+                    .collect();
             if let Some(f) = extra {
                 v.insert(f.into(), Some(Value::Int(0)));
             }
             v
         };
-        let now = |p: &Plan| p.binds.iter().filter(|b| b.value == Some(Value::Int(ctx.now))).count();
+        let now = |p: &Plan| {
+            p.binds
+                .iter()
+                .filter(|b| b.value == Some(Value::Int(ctx.now)))
+                .count()
+        };
         for d in [Dialect::Sqlite, Dialect::Postgres] {
             for f in ["made", "changed"] {
                 let e = crate::write::create_plan(&s, "Note", &body(Some(f)), &ctx, d).unwrap_err();
-                assert_eq!(e, format!("Note.{f} is set when the record is written: leave it out"));
+                assert_eq!(
+                    e,
+                    format!("Note.{f} is set when the record is written: leave it out")
+                );
             }
             let mut new = body(None);
             new.insert("id".into(), Some(Value::Int(7)));
             let made = crate::write::create_plan(&s, "Note", &new, &ctx, d).unwrap();
-            assert!(made.sql.contains("\"made\"") && made.sql.contains("\"changed\""), "{}", made.sql);
+            assert!(
+                made.sql.contains("\"made\"") && made.sql.contains("\"changed\""),
+                "{}",
+                made.sql
+            );
             assert_eq!(now(&made), 2, "{made:?}");
-            let changed = crate::write::update_plan(&s, "Note", &Value::Int(1), &body(None), &ctx, d).unwrap();
+            let changed =
+                crate::write::update_plan(&s, "Note", &Value::Int(1), &body(None), &ctx, d)
+                    .unwrap();
             assert!(!changed.sql.contains("\"made\" ="), "{}", changed.sql);
             assert_eq!(now(&changed), 1, "{changed:?}");
         }
         // Rows written another way (seeds, fixtures) get the time too.
-        assert!(crate::sql::ddl(&s, Dialect::Sqlite).contains(r#""made" INTEGER NOT NULL DEFAULT (unixepoch())"#));
+        assert!(crate::sql::ddl(&s, Dialect::Sqlite)
+            .contains(r#""made" INTEGER NOT NULL DEFAULT (unixepoch())"#));
         let wrong = [crate::Source {
             name: "schema/app.cedarschema".into(),
             text: "entity Note { @created made: String };".into(),
@@ -2013,7 +2047,8 @@ SELECT"#,
         let sources = [
             crate::Source {
                 name: "schema/app.cedarschema".into(),
-                text: "@tenant entity Shop { admin: Role };\nentity Note in [Shop] { shop: Shop };".into(),
+                text: "@tenant entity Shop { admin: Role };\nentity Note in [Shop] { shop: Shop };"
+                    .into(),
             },
             crate::Source {
                 name: "schema/access.cedar".into(),
@@ -2024,26 +2059,82 @@ SELECT"#,
         ];
         let s = crate::compile(&sources).schema.unwrap();
         let mut ctx = ctx(true);
-        ctx.clock = crate::clock::Clock { weekday: 2, hour: 10, minute: 0 };
-        let plan = check_plan(&s, "Note", &Value::Int(1), Action::Read, &ctx, Dialect::Sqlite).unwrap();
+        ctx.clock = crate::clock::Clock {
+            weekday: 2,
+            hour: 10,
+            minute: 0,
+        };
+        let plan = check_plan(
+            &s,
+            "Note",
+            &Value::Int(1),
+            Action::Read,
+            &ctx,
+            Dialect::Sqlite,
+        )
+        .unwrap();
         let bound = |p: crate::clock::Part| {
             plan.binds
                 .iter()
                 .filter(|b| b.source == Source::Clock)
                 .any(|b| b.value == Some(Value::Int(ctx.clock.get(p))))
         };
-        assert!(bound(crate::clock::Part::Weekday) && bound(crate::clock::Part::Hour), "{plan:?}");
+        assert!(
+            bound(crate::clock::Part::Weekday) && bound(crate::clock::Part::Hour),
+            "{plan:?}"
+        );
+        let mut other = ctx.clone();
+        other.tenant = Some(Value::Int(99));
+        other.clock.hour = 18;
+        for d in [Dialect::Sqlite, Dialect::Postgres] {
+            for contexts in [[ctx.clone(), other.clone()], [other.clone(), ctx.clone()]] {
+                let plan = ids_plan(&s, &["Note"], &contexts, d).unwrap().unwrap();
+                let clocks: Vec<_> = plan
+                    .binds
+                    .iter()
+                    .filter(|b| b.source == Source::Clock)
+                    .map(|b| b.value.clone())
+                    .collect();
+                assert_eq!(
+                    clocks,
+                    contexts
+                        .iter()
+                        .flat_map(|c| [
+                            Some(Value::Int(c.clock.weekday)),
+                            Some(Value::Int(c.clock.hour))
+                        ])
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
         // The tenant's time zone must be one the time zone database knows.
         let zone = |z: &str| {
-            [(crate::schema::TIME_ZONE.to_string(), Some(Value::Text(z.into())))]
-                .into_iter()
-                .collect::<crate::write::Values>()
+            [(
+                crate::schema::TIME_ZONE.to_string(),
+                Some(Value::Text(z.into())),
+            )]
+            .into_iter()
+            .collect::<crate::write::Values>()
         };
-        let e = crate::write::update_plan(&s, "Shop", &Value::Int(1), &zone("Mars/Base"), &ctx, Dialect::Sqlite)
-            .unwrap_err();
+        let e = crate::write::update_plan(
+            &s,
+            "Shop",
+            &Value::Int(1),
+            &zone("Mars/Base"),
+            &ctx,
+            Dialect::Sqlite,
+        )
+        .unwrap_err();
         assert!(e.contains("must name a time zone"), "{e}");
-        assert!(crate::write::update_plan(&s, "Shop", &Value::Int(1), &zone("Europe/Belgrade"), &ctx, Dialect::Sqlite)
-            .is_ok_and(|p| p.sql.contains("time_zone")));
+        assert!(crate::write::update_plan(
+            &s,
+            "Shop",
+            &Value::Int(1),
+            &zone("Europe/Belgrade"),
+            &ctx,
+            Dialect::Sqlite
+        )
+        .is_ok_and(|p| p.sql.contains("time_zone")));
     }
 
     #[test]
@@ -2197,7 +2288,7 @@ SELECT"#,
                     entity NoteTag in [Shop] { shop: Shop, note: Note, name: String };
                     @search("tags.name")
                     entity Note in [Shop] {
-                      shop: Shop, owner: User, folder?: Folder, labels: Set<Label>,
+                      shop: Shop, owner: User, parent?: Note, folder?: Folder, labels: Set<Label>,
                       @reverse("note") tags: Set<NoteTag>, @search title: String,
                     };
                 "#
@@ -2321,6 +2412,23 @@ SELECT"#,
                     format!("the token does not allow reading `{model}`"),
                     "{json}"
                 );
+            }
+        }
+        let mut limited = ctx.clone();
+        limited.scopes = Some(Default::default());
+        limited.scoped_records.push(ScopedRecord {
+            model: "Note".into(),
+            action: Action::Read,
+            id: Value::Int(1),
+        });
+        for json in [
+            r#"{"model":"Note","joins":["parent"]}"#,
+            r#"{"model":"Note","filters":[{"field":"parent.title","op":"eq","value":"a"}]}"#,
+        ] {
+            for d in [Dialect::Sqlite, Dialect::Postgres] {
+                assert!(list_plan(&schema, &q(json), &limited, d).is_err());
+                assert!(count_plan(&schema, &q(json), &limited, d).is_err());
+                list_plan(&schema, &q(json), &ctx, d).unwrap();
             }
         }
         // With the related model in scope too, the same query plans.

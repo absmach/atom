@@ -107,8 +107,14 @@ fn refuse_unknown_zone(schema: &Schema, m: &Model, values: &Values) -> Result<()
 /// client never gives one: a time it chose would let it past a rule that
 /// reads the time.
 fn stamped(m: &Model, values: &Values, ctx: &AccessContext, new: bool) -> Result<Values, String> {
-    if let Some(f) = values.keys().find(|f| m.fields.get(*f).is_some_and(|f| f.stamp.is_some())) {
-        return Err(format!("{}.{f} is set when the record is written: leave it out", m.name));
+    if let Some(f) = values
+        .keys()
+        .find(|f| m.fields.get(*f).is_some_and(|f| f.stamp.is_some()))
+    {
+        return Err(format!(
+            "{}.{f} is set when the record is written: leave it out",
+            m.name
+        ));
     }
     let mut values = values.clone();
     for f in m.fields.values() {
@@ -324,8 +330,6 @@ pub fn create_plan(
 ) -> Result<Plan, String> {
     let m = model(schema, model_name)?;
     refuse_kept(schema, m, values)?;
-    refuse_unmatched(m, values)?;
-    refuse_unknown_zone(schema, m, values)?;
     let mut values = stamped(m, values, ctx, true)?;
     let tenant_field = schema.tenant_field(m).filter(|f| matches!(&m.fields[*f].ty, FieldType::Ref { target } if Some(target) == schema.tenant.as_ref()));
     if let (Some(f), Some(t)) = (tenant_field, &ctx.tenant) {
@@ -349,6 +353,8 @@ pub fn create_plan(
             None => return Err(format!("{model_name}.{} is required", f.name)),
         }
     }
+    refuse_unmatched(m, &values)?;
+    refuse_unknown_zone(schema, m, &values)?;
     let id = values.remove("id").flatten();
     let mut params = BTreeMap::new();
     let mut cols = assignments(schema, m, &values, &mut params)?;
