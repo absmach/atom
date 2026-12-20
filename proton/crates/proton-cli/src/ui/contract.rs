@@ -188,7 +188,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
                     "value": { "type": ["string", "integer", "boolean"] },
                     "values": { "type": "array", "items": {}, "description": "For `in`" } } } },
             "sort": { "type": "object", "required": ["field"], "additionalProperties": false,
-                "properties": { "field": { "type": "string" }, "desc": { "type": "boolean" } } },
+                "properties": { "field": { "type": "string", "description": "A field of the model, or `id`" }, "desc": { "type": "boolean" } } },
             "joins": { "type": "array", "items": { "type": "string" },
                 "description": "Reference fields whose records come along, as `customer.name`" },
             "limit": { "type": "integer", "minimum": 1 },
@@ -290,7 +290,8 @@ fn sets(schema: &Schema, rules: &Rules) -> Map<String, Value> {
     let mut out = Map::new();
     if !shapes.is_empty() {
         let says = "Add to a set of a record, or with `remove` take out of it";
-        let change = operation("setMember", says, Some(json!({ "oneOf": shapes })), None);
+        let mut change = operation("setMember", says, Some(json!({ "oneOf": shapes })), None);
+        change["responses"]["409"] = refused("It is in the set already");
         out.insert("/app/members".into(), json!({ "post": change }));
     }
     out
@@ -406,11 +407,12 @@ fn sharing(schema: &Schema, rules: &Rules) -> Map<String, Value> {
     out
 }
 
+fn refused(why: &str) -> Value {
+    json!({ "description": why, "content": { "application/json": { "schema": {
+        "type": "object", "properties": { "error": { "type": "string" }, "code": { "type": "string" } } } } } })
+}
+
 fn operation(id: &str, says: &str, body: Option<Value>, answer: Option<(&str, Value)>) -> Value {
-    let refused = |why: &str| {
-        json!({ "description": why, "content": { "application/json": { "schema": {
-            "type": "object", "properties": { "error": { "type": "string" }, "code": { "type": "string" } } } } } })
-    };
     let mut responses = Map::new();
     match answer {
         Some((status, schema)) => responses.insert(

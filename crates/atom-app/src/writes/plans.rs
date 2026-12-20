@@ -157,7 +157,9 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
-        let rows = crate::run_returning_id(&mut tx, &plan).await?;
+        let rows = crate::run_returning_id(&mut tx, &plan)
+            .await
+            .map_err(|e| self.refused_value(model, values, e))?;
         Ok(rows.into_iter().next().map(|id| (id, tx)))
     }
 
@@ -176,7 +178,9 @@ impl App {
         values: &Values,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller = caller.into();
-        retried(|| self.update_once(db, caller, tenant, model, id, values)).await
+        retried(|| self.update_once(db, caller, tenant, model, id, values))
+            .await
+            .map_err(|e| self.refused_value(model, values, e))
     }
 
     async fn update_once(
@@ -245,6 +249,7 @@ impl App {
     }
 
     /// Add `member` to set field `field` of record `id`, or remove it.
+    /// Adding one it has is [`ListError::Member`], to whoever may add it.
     #[allow(clippy::too_many_arguments)]
     pub async fn member(
         &self,
@@ -275,17 +280,31 @@ impl App {
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let mut tx = db.write_snapshot().await?;
         let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
-        let plan = proton_core::write::member_plan(
-            self.schema(),
-            model,
-            &Value::Text(id.to_string()),
-            field,
-            &Value::Text(member.to_string()),
-            add,
-            &ctx,
-            crate::dialect(db.kind()),
-        );
-        Self::written("member_sql", tx, plan).await
+        let plan = |add| {
+            proton_core::write::member_plan(
+                self.schema(),
+                model,
+                &Value::Text(id.to_string()),
+                field,
+                &Value::Text(member.to_string()),
+                add,
+                &ctx,
+                crate::dialect(db.kind()),
+            )
+        };
+        let change = plan(add).map_err(ListError::Plan)?;
+        if !crate::run(&mut tx, &change, "member_sql").await?.is_empty() {
+            return Ok(Some(tx));
+        }
+        // Not added: refused, or a member already. Removing it says which,
+        // by the same rule; the transaction, dropped, undoes that.
+        if add {
+            let remove = plan(false).map_err(ListError::Plan)?;
+            if !crate::run(&mut tx, &remove, "member_sql").await?.is_empty() {
+                return Err(ListError::Member);
+            }
+        }
+        Ok(None)
     }
 
     /// Why `caller` may or may not do `action` on record `id`: the tenant

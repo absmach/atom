@@ -182,6 +182,8 @@ pub enum ListError {
     Outsider,
     #[error("{0}")]
     Plan(String),
+    #[error("already a member")]
+    Member,
     #[error("`{0}` is not an id")]
     NotAnId(String),
     #[error("run the list: {0}")]

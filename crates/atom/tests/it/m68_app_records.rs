@@ -355,6 +355,52 @@ async fn a_deleted_record_leaves_no_grants_and_no_id_to_take() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
 }
 
+/// What a screen needs to say why nothing happened: a member added twice is
+/// no refusal, and a value the database does not take names its field.
+#[tokio::test]
+#[ignore]
+async fn a_write_that_fails_says_why() {
+    let w = World::start(pool().await).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, bob_t) = w.person("bob").await;
+    w.join(acme, ada, "admin").await;
+    w.join(acme, bob, "member").await;
+    let press = w.device(acme, "press").await;
+    let channel = create(&w, &ada_t, acme, "Channel", json!({ "name": "telemetry" })).await;
+    let connect = json!({ "tenant_id": acme, "model": "Channel", "id": channel, "field": "publishers", "member": press });
+    for (token, expected) in [
+        (&ada_t, StatusCode::NO_CONTENT),
+        (&ada_t, StatusCode::CONFLICT),
+        // Who may not add it is not told that it is there.
+        (&bob_t, StatusCode::FORBIDDEN),
+    ] {
+        let (status, body) = post(&w, token, "/app/members", connect.clone()).await;
+        assert_eq!(status, expected, "{body}");
+    }
+    // Asking twice did not take it out.
+    let mut remove = connect;
+    remove["remove"] = json!(true);
+    let (status, body) = post(&w, &ada_t, "/app/members", remove).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let group = create(&w, &ada_t, acme, "Group", json!({ "name": "plant" })).await;
+    for (path, mut body) in [
+        ("/app/create", json!({})),
+        ("/app/update", json!({ "id": group })),
+    ] {
+        body["tenant_id"] = json!(acme);
+        body["model"] = json!("Group");
+        body["values"] = json!({ "name": "", "description": "ok" });
+        let (status, answer) = post(&w, &ada_t, path, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {answer}");
+        assert_eq!(
+            answer["error"], "`name` must have 1 to 256 characters",
+            "{path}"
+        );
+    }
+}
+
 /// Sharing again is the same share, and stopping it leaves no access behind.
 #[tokio::test]
 #[ignore]
@@ -416,5 +462,40 @@ async fn a_grant_made_twice_is_one_grant() {
             assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
             assert_eq!(grants().await.len(), left);
         }
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_list_is_sorted_by_id_either_way() {
+    let w = World::start(pool().await).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    w.join(acme, ada, "admin").await;
+    let mut ids = Vec::new();
+    for name in ["a", "b", "c", "d", "e"] {
+        ids.push(
+            create(&w, &ada_t, acme, "Channel", json!({ "name": name }))
+                .await
+                .to_string(),
+        );
+    }
+    ids.sort();
+    for desc in [false, true] {
+        let (mut seen, mut after) = (Vec::new(), Value::Null);
+        loop {
+            let list = json!({ "tenant_id": acme, "model": "Channel", "limit": 2, "after": after,
+                               "sort": { "field": "id", "desc": desc } });
+            let (status, body) = post(&w, &ada_t, "/app/list", list).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let page: Vec<String> = (body["items"].as_array().unwrap().iter())
+                .map(|r| r["id"].as_str().unwrap().to_string())
+                .collect();
+            let Some(last) = page.last() else { break };
+            after = json!({ "id": last, "sort": last });
+            seen.extend(page);
+        }
+        assert_eq!(seen, ids, "desc: {desc}");
+        ids.reverse();
     }
 }

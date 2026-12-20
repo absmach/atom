@@ -109,6 +109,7 @@ fn app() -> Result<&'static atom_app::App, AppError> {
 fn list_error(e: ListError) -> AppError {
     match e {
         ListError::Plan(_) | ListError::NotAnId(_) => AppError::bad_request(e.to_string()),
+        ListError::Member => AppError::Conflict(e.to_string()),
         ListError::UnknownCaller => AppError::unauthorized(e.to_string()),
         ListError::Inactive | ListError::Outsider => AppError::Forbidden,
         ListError::Database(e) => AppError::Database(e),

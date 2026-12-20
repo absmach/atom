@@ -418,6 +418,15 @@ pub fn list_using(
     }
 
     let (order, cursor) = match &q.sort {
+        // No field, and the order there is without a sort.
+        Some(s) if s.field == "id" => {
+            let (dir, cmp) = if s.desc { (" DESC", "<") } else { ("", ">") };
+            let cursor = q.after.as_ref();
+            (
+                format!("t.id{dir}"),
+                cursor.map(|_| format!("t.id {cmp} :after_id")),
+            )
+        }
         Some(s) => {
             let field = column_of(m, &s.field)?;
             let (expr, _) = guarded(
@@ -525,6 +534,9 @@ pub fn list_using(
                     let wide = page(&wh, &wide_n);
                     let narrow = page(&[vec![held(p, d)], wh.clone()].concat(), &narrow_n);
                     let outer = match &q.sort {
+                        Some(s) if s.field == "id" => {
+                            format!("x.\"id\"{}", if s.desc { " DESC" } else { "" })
+                        }
                         Some(s) => {
                             let f = format!("x.{}", ident(&s.field));
                             let dir = if s.desc { " DESC" } else { "" };

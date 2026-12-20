@@ -380,6 +380,7 @@ way.
   `/app` request.
 - A field the person may not read is `null`. A 403 means the rules refuse:
   say so in plain words. Show the API's `error` for a 400 next to the form.
+  A 409 means it is there already: no failure of theirs.
 - References are ids: ask for `joins` to show names, and offer a choice of
   records, never a box for an id. A person who may not read the other record
   gets `null`: show something sensible.

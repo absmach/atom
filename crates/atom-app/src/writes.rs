@@ -5,6 +5,7 @@
 
 use proton_core::list::Value;
 use proton_core::policy::{Action, FieldAction, Target};
+use proton_core::schema::{Field, FieldType};
 use proton_core::write::Values;
 
 use crate::{App, ListError};
@@ -35,7 +36,54 @@ pub fn values(json: &serde_json::Map<String, serde_json::Value>) -> Result<Value
         .collect()
 }
 
+/// What `f` takes, in words for who wrote it.
+fn takes(f: &Field) -> String {
+    let mut rules = Vec::new();
+    if let Some((lo, hi)) = f.length {
+        rules.push(format!("have {lo} to {hi} characters"));
+    }
+    if let Some(p) = &f.pattern {
+        rules.push(format!("match `{p}`"));
+    }
+    if f.reject.is_some() {
+        rules.push("not look like an id".into());
+    }
+    if let FieldType::Enum { values, .. } = &f.ty {
+        rules.push(format!("be one of {}", values.join(", ")));
+    }
+    match rules.is_empty() {
+        true => format!("`{}` has a value the app does not take", f.name),
+        false => format!("`{}` must {}", f.name, rules.join(" and ")),
+    }
+}
+
 impl App {
+    /// A write of `values` to `model` that failed as `e`: where a CHECK of
+    /// the database refused it, which field's, and what the field takes.
+    pub(crate) fn refused_value(&self, model: &str, values: &Values, e: ListError) -> ListError {
+        let ListError::Database(sqlx::Error::Database(db)) = &e else {
+            return e;
+        };
+        let Some(m) = self.schema().models.get(model) else {
+            return e;
+        };
+        if db.kind() != sqlx::error::ErrorKind::CheckViolation {
+            return e;
+        }
+        // PostgreSQL names the constraint (`note_title_check1`), SQLite
+        // quotes the condition (`length("title") BETWEEN 1 AND 200`).
+        let name = db.constraint().unwrap_or_default();
+        let name = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let field = values.keys().filter_map(|v| m.fields.get(v)).find(|f| {
+            name == format!("{}_{}_check", m.table, f.column)
+                || db.message().contains(&format!("\"{}\"", f.column))
+        });
+        match field {
+            Some(f) => ListError::Plan(takes(f)),
+            None => e,
+        }
+    }
+
     /// The target an action names on `model`: `read`, `update.name`, or one
     /// of the app's own (`publish`).
     pub fn target(&self, model: &str, action: &str) -> Result<Target, ListError> {

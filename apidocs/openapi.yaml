@@ -495,6 +495,7 @@ paths:
         "204": { description: Done }
         "400": { description: "An unknown model, field or action, or a value of the wrong kind" }
         "403": { description: "The caller's rules do not allow it, or there is no such record" }
+        "409": { description: "Already a member; only a caller who may add it is told" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "503":
