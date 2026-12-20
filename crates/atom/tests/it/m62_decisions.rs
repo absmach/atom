@@ -197,7 +197,8 @@ async fn answers(
 const EXPECTED_ALLOWED: &[&str] = &[
     "ada read bob",
     "ada manage bob",
-    "ada credentials of bob",
+    // A tenant admin manages no person's credentials (it could sign in as
+    // them); a device's and an agent's, yes.
     "ada read device",
     "ada manage device",
     "ada credentials of device",

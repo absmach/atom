@@ -998,11 +998,12 @@ async fn the_platform_is_run_over_rest() {
     let (bob, bob_t) = w.person("bob").await;
     make_platform_admin(&db, ada).await;
 
-    // Bob administers a tenant of his own: he reads its audit, and no other.
+    // Bob administers a tenant, which only a platform admin makes: he reads
+    // its audit, and no other.
     let name = format!("Audit {}", Uuid::new_v4());
     let made = ask(
         &w,
-        &bob_t,
+        &ada_t,
         201,
         Method::POST,
         "/tenants",
@@ -1010,6 +1011,8 @@ async fn the_platform_is_run_over_rest() {
     )
     .await;
     let tenant = made["id"].as_str().expect("id").to_string();
+    w.join(Uuid::parse_str(&tenant).unwrap(), bob, "admin").await;
+    ask(&w, &bob_t, 403, Method::POST, "/tenants", Some(json!({ "name": "Bob's" }))).await;
     let other = format!("Other {}", Uuid::new_v4());
     let made = ask(
         &w,
