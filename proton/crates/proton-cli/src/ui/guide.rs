@@ -1,7 +1,7 @@
 //! `ui/AGENTS.md`: what to build, with what, and how it is checked. Written
 //! for any coding agent and any web technology.
 
-use super::settings::{Settings, STYLES};
+use super::settings::{Settings, COMPACT, STYLES};
 use proton_core::schema::{Field, FieldType};
 use proton_core::screens::{forms, needs, Access, Kind, Rules, Screen, Screens, FILE, MEMBER};
 use std::fmt::Write as _;
@@ -99,8 +99,13 @@ pub fn text(plan: &Screens, settings: &Settings, rules: &Rules, answers: &str) -
     }
     s.push('\n');
     s.push_str(PLAN);
+    s.push_str(layout(&settings.style));
     on_pages(plan, rules, &mut s);
     sharing(plan, rules, &mut s);
+    let searches = |x: &Screen| x.actions.contains_key("search");
+    if plan.screens.iter().any(searches) {
+        s.push_str(SEARCH);
+    }
     s.push_str(CONTRACT_RULES);
     reach(plan, rules, &mut s);
     s.push_str(WORK);
@@ -277,16 +282,39 @@ whom, not how it looks or what matters most. That is yours to design.
   to do, and give that the first screen, the most room and the fewest steps.
 - The menu holds the two to five places people go. Nothing that only makes
   sense on another record's page belongs there.
-- A list need not be a table: use cards, a feed, a board or a list beside the
-  open record where they suit the content. A field need not be a labelled
-  row either: a name is the heading, a state is a badge, a \"no\" may be
-  nothing at all. The marks go on whatever shows it.
 - A form may be a page, a dialog, a side panel or editing in place, as long
   as its path opens it.
 - If they asked for something the plan has no place for, do not leave it out:
   add it to `screens.toml` (the `ui_check` tool says whether the rules allow
   it), or say before you build what the rules or the API do not offer.
 ";
+
+const SEARCH: &str = "
+### Search
+
+A list that offers `search` has a search box, marked `data-action=\"search\"`. It
+is `search` in `/atom/app/list`, which looks on the server through all the text
+the person may read. Where a list will always be short, leave the box out and
+take `search` out of `screens.toml`.
+";
+
+/// How lists and fields may look: dense work wants tables, other apps may not.
+fn layout(style: &str) -> &'static str {
+    if style == COMPACT {
+        "- Lists are tables, unless the content plainly asks for something else: many
+  rows on a screen, sorted and compared by column, with the open record beside
+  them where that saves a step. A state is a badge. The marks go on whatever
+  shows a field.
+"
+    } else {
+        "- A list need not be a table: use cards, a feed, a board or a list beside the
+  open record where they suit the content, and a table where people compare
+  rows. A field need not be a labelled row either: a name is the heading, a
+  state is a badge, a \"no\" may be nothing at all. The marks go on whatever
+  shows it.
+"
+    }
+}
 
 const SHARING: &str = "
 ### Sharing
@@ -314,7 +342,6 @@ attributes on the elements a person sees:
 | `data-screen=\"<id>\"` | the screen's outermost element, once its data is there (not while loading) |
 | `data-field=\"<name>\"` | each field: a list's column heading, a page's value, a form's input |
 | `data-action=\"create\"`, `\"update\"`, `\"delete\"`, `\"share\"`, a set such as `\"members\"`, or the app's own | the button or link that does it or opens its form |
-| `data-action=\"search\"` | a list's search box |
 | `data-part=\"<Model>\"` | a list of a model's records on another record's page |
 | `data-screen=\"sign-in\"` | the sign-in page, shown at any path when nobody is signed in |
 
@@ -352,10 +379,9 @@ way.
   `caller` is the signed-in person's `entityId`, `now` the current time in
   seconds. Where \"Who reaches which records\" lets a record be created in
   another way, with the field taken from another record, set it as that says.
-- Search with `search`, on the server: it looks through all the text the person
-  may read. Never search or filter only the page that is loaded. To find
-  records by what is kept on them, list that model with a filter and join the
-  record.
+- Never filter only the page that is loaded: `filters` work on the server. To
+  find records by what is kept on them, list that model with a filter and join
+  the record.
 - Lists are paged: pass the last record as `after`.
 - What others must see, or the person on another device, is kept through this
   API, never in the browser's storage. Keep the id of another record, not a
@@ -410,6 +436,15 @@ contrast. Add no packages the screens do not need.
 mod tests {
     use super::*;
     use crate::ui::CONTRACT;
+
+    #[test]
+    fn dense_work_keeps_its_tables() {
+        assert!(STYLES.iter().any(|s| s.0 == COMPACT));
+        assert!(layout(COMPACT).contains("Lists are tables"));
+        for style in ["Calm", "", "like a newspaper"] {
+            assert!(layout(style).contains("need not be a table"));
+        }
+    }
 
     #[test]
     fn the_persons_words_go_along_without_the_skipped() {

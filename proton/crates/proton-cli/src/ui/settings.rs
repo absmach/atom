@@ -45,13 +45,16 @@ pub const TECHNOLOGIES: [(&str, &str); 4] = [
     ),
 ];
 
+/// The style for people who work in the app all day.
+pub const COMPACT: &str = "Compact";
+
 pub const STYLES: [(&str, &str); 3] = [
     (
         "Calm",
         "Plenty of space, few lines, one accent colour; for people who visit now and then",
     ),
     (
-        "Compact",
+        COMPACT,
         "Dense tables and small controls; for people who work in it all day",
     ),
     (

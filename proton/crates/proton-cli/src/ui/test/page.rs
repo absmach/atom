@@ -164,6 +164,12 @@ impl Seen<'_> {
                     visit
                         .notes
                         .push(format!("no row offers `{a}`; none may allow it"));
+                } else if a == "search" {
+                    // A short list does well without.
+                    visit.notes.push(
+                        "has no search box (data-action=\"search\"): fine only for a list that stays short"
+                            .into(),
+                    );
                 } else {
                     visit.problems.push(format!(
                         "does not offer `{a}`: nothing with data-action=\"{a}\" is seen"
