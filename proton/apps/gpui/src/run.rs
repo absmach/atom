@@ -7,6 +7,7 @@ use crate::workspace::Workspace;
 use futures::StreamExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
+    text::TextView,
     theme::ActiveTheme as _,
     Disableable as _, Sizable as _,
 };
@@ -285,7 +286,18 @@ impl RunView {
                                 .disabled(!self.up())
                                 .on_click(move |_, _, cx| cx.open_url(&link)),
                         )
-                        .child(muted(says).flex_1().min_w_0()),
+                        // Selectable, to copy the address or who is signed in.
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(
+                                    TextView::markdown("ui-address", escape(&says))
+                                        .selectable(true),
+                                ),
+                        ),
                 )
             }
             // An app without a UI of its own needs no word about it.
@@ -438,4 +450,16 @@ impl Render for RunView {
                 .when(!self.log.is_empty(), |d| d.child(self.log(cx))),
         )
     }
+}
+
+/// Text shown as Markdown says what it says, whatever its punctuation.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
