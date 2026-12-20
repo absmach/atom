@@ -34,6 +34,8 @@ pub enum Event {
     Kept(String),
     /// Nothing runs, why. A change or a reset tries again.
     Failed(String),
+    /// The database was built with other seeds than the project has now.
+    OldSeeds,
     /// Who can sign in.
     People(Vec<Person>),
     /// The console is ready at this address.
@@ -238,6 +240,8 @@ impl Run {
                 "New run database: {}",
                 filled.summary()
             )));
+        } else if database::seeds_changed(&self.dir) {
+            self.tell(Event::OldSeeds);
         }
         self.ran = database::applied(&self.dir)?;
         let files = database::migrations(&self.dir);

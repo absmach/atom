@@ -105,6 +105,23 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
     }
     report.visits.extend(visits.iter().cloned());
     fs::write(dir.join(REPORT), serde_json::to_string_pretty(&report)?)?;
+    // Else a check of nothing would look like one that found nothing.
+    if visits.iter().all(|v| v.path.is_empty()) {
+        let mut why: Vec<&str> = Vec::new();
+        for n in visits.iter().flat_map(|v| &v.notes) {
+            if !why.contains(&n.as_str()) {
+                why.push(n);
+            }
+        }
+        if why.is_empty() {
+            why.push("no one in the run's database can open a screen");
+        }
+        bail!(
+            "no page was opened, so nothing was checked: {}. Seeds load only into a new run \
+             database: `proton run --fresh`, or Reset and reseed in Studio's Run tab",
+            why.join("; ")
+        );
+    }
     Ok(Report { visits })
 }
 
@@ -173,9 +190,13 @@ pub fn print(report: &Report) {
         }
     }
     let bad = report.visits.iter().filter(|v| !v.problems.is_empty());
+    let opened = report.visits.iter().filter(|v| !v.path.is_empty()).count();
+    let missed = match report.visits.len() - opened {
+        0 => String::new(),
+        n => format!(", {n} could not be checked"),
+    };
     println!(
-        "{} pages opened, {} with problems",
-        report.visits.iter().filter(|v| !v.path.is_empty()).count(),
+        "{opened} pages opened, {} with problems{missed}",
         bad.count()
     );
 }

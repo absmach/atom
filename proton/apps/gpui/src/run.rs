@@ -41,6 +41,8 @@ pub struct RunView {
     console: Console,
     web: Web,
     people: Vec<Person>,
+    /// The project has other seeds than the database was built with.
+    old_seeds: bool,
     log: VecDeque<String>,
     show_log: bool,
     /// Reset was clicked once: the next click does it.
@@ -68,6 +70,7 @@ impl RunView {
             console: Console::Starting,
             web: Web::None,
             people: Vec::new(),
+            old_seeds: false,
             log: VecDeque::new(),
             show_log: false,
             confirm_reset: false,
@@ -113,6 +116,7 @@ impl RunView {
     fn hear(&mut self, e: Event, cx: &mut Context<Self>) {
         match e {
             Event::People(p) => self.people = p,
+            Event::OldSeeds => self.old_seeds = true,
             Event::Console(url) => self.console = Console::Ready(url),
             Event::NoConsole(why) => self.console = Console::Missing(why),
             Event::UiStarting => self.web = Web::Starting,
@@ -125,6 +129,7 @@ impl RunView {
                 }
             }
             Event::Starting | Event::Running(_) | Event::Kept(_) | Event::Failed(_) => {
+                self.old_seeds &= e != Event::Starting;
                 self.state = Some(e);
             }
         }
@@ -365,7 +370,13 @@ impl RunView {
             .child(div().font_weight(FontWeight::BOLD).child("Sign in as"))
             .child(muted().child(note))
             .children(rows)
-            .when(self.people.len() == 1, |d| {
+            .when(self.old_seeds, |d| {
+                d.child(div().text_sm().text_color(cx.theme().warning).child(
+                    "The seeds changed since this database was built, or were never loaded. \
+                     Reset and reseed loads them, without what was done in it since.",
+                ))
+            })
+            .when(self.people.len() == 1 && !self.old_seeds, |d| {
                 d.child(muted().child(
                     "Only the administrator so far. To try the app as its users, put seed data \
                      in seeds/sqlite (the agent can write it from the Data tab), then Reset and \

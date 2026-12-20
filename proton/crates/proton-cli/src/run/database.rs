@@ -11,6 +11,8 @@ use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = ".proton/atom.sqlite";
+/// The seeds the database was built with, by checksum.
+const SEEDED: &str = ".proton/atom.seeds";
 /// What everyone signs in with, the administrator included. Atom listens on
 /// this machine only.
 pub const PASSWORD: &str = "atom-development";
@@ -64,7 +66,22 @@ pub fn migrations(dir: &Path) -> Vec<(String, String)> {
 pub fn build(dir: &Path) -> Result<Filled> {
     let scripts = Scripts::read(dir, Dialect::Sqlite)?;
     let path = reset::project_file(dir, Path::new(FILE))?;
-    reset::replace_sqlite(&path, &scripts, |c| record(c, &migrations(dir)))
+    let filled = reset::replace_sqlite(&path, &scripts, |c| record(c, &migrations(dir)))?;
+    std::fs::write(dir.join(SEEDED), seeds(dir))?;
+    Ok(filled)
+}
+
+fn seeds(dir: &Path) -> String {
+    checksums(&db::sql_files(&dir.join("seeds/sqlite")))
+        .iter()
+        .map(|(name, sum)| format!("{sum} {name}\n"))
+        .collect()
+}
+
+/// Whether the project's seeds are others than the database was built with:
+/// only building it anew loads them.
+pub fn seeds_changed(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join(SEEDED)).unwrap_or_default() != seeds(dir)
 }
 
 /// Record the migrations as Atom does, in place of Studio's record.
@@ -234,6 +251,23 @@ fn uuid(hex: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeds_that_were_not_loaded_are_noticed() {
+        let dir = std::env::temp_dir().join(format!("proton_seeds_{}", std::process::id()));
+        for d in ["seeds/sqlite", "migrations/sqlite"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(dir.join("migrations/sqlite/1.sql"), "CREATE TABLE a (x);").unwrap();
+        assert!(!seeds_changed(&dir), "there are none");
+        build(&dir).unwrap();
+        std::fs::write(dir.join("seeds/sqlite/1.sql"), "INSERT INTO a VALUES (1);").unwrap();
+        let added = seeds_changed(&dir);
+        build(&dir).unwrap();
+        let built = seeds_changed(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!([added, built], [true, false]);
+    }
 
     #[test]
     fn only_new_files_may_follow_what_ran() {

@@ -366,6 +366,10 @@ fn print_run(e: app::Event, verbose: bool) {
         Event::UiStarting => println!("starting the app's UI…"),
         Event::Ui(url) => println!("\x1b[32mthe app's UI\x1b[0m at {url}"),
         Event::NoUi(why) => println!("no UI of the app's own: {why}"),
+        Event::OldSeeds => println!(
+            "\x1b[33mthe seeds changed\x1b[0m since the run database was built, or were never loaded: \
+             `--fresh` builds it anew with them, without what was done in it since"
+        ),
         Event::People(people) => {
             println!("sign in with the password `{PASSWORD}` as");
             for p in people {
