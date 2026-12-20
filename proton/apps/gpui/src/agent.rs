@@ -240,21 +240,7 @@ impl AgentPane {
         let kind = cx.new(|cx| SelectState::new(labels, Some(IndexPath::new(first)), window, cx));
         let dir = workspace.read(cx).dir.clone();
         let new_app = cx.new(|cx| NewAppForm::new(dir, kind.clone(), window, cx));
-        let started = cx.subscribe_in(&new_app, window, |this, _, _: &StartNewApp, window, cx| {
-            let dir = this.workspace.read(cx).dir.clone();
-            let text = crate::agent_context::new_app(&dir, &proton_cli::studio::plugin_dir());
-            this.start(Some(&text), window, cx);
-        });
-        let from_spec = cx.subscribe_in(
-            &new_app,
-            window,
-            |this, _, spec: &StartFromSpec, window, cx| {
-                let dir = this.workspace.read(cx).dir.clone();
-                let plugin = proton_cli::studio::plugin_dir();
-                let text = crate::agent_context::from_spec(&dir, &plugin, &spec.0);
-                this.start(Some(&text), window, cx);
-            },
-        );
+        let subs = Self::listen(&new_app, window, cx);
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         Self {
             workspace,
@@ -265,7 +251,41 @@ impl AgentPane {
             message: None,
             popped: false,
             working: false,
-            _new_app: [started, from_spec],
+            _new_app: subs,
+        }
+    }
+
+    /// What the new-app form asks for, heard in `window`.
+    fn listen(
+        new_app: &Entity<NewAppForm>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 2] {
+        let started = cx.subscribe_in(new_app, window, |this, _, _: &StartNewApp, window, cx| {
+            let dir = this.workspace.read(cx).dir.clone();
+            let text = crate::agent_context::new_app(&dir, &proton_cli::studio::plugin_dir());
+            this.start(Some(&text), window, cx);
+        });
+        let from_spec = cx.subscribe_in(
+            new_app,
+            window,
+            |this, _, spec: &StartFromSpec, window, cx| {
+                let dir = this.workspace.read(cx).dir.clone();
+                let plugin = proton_cli::studio::plugin_dir();
+                let text = crate::agent_context::from_spec(&dir, &plugin, &spec.0);
+                this.start(Some(&text), window, cx);
+            },
+        );
+        [started, from_spec]
+    }
+
+    /// Shown now in `window`: what the agents and the form say is heard
+    /// there, so focus, attention and new tabs go to the window they are in.
+    pub fn move_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._new_app = Self::listen(&self.new_app.clone(), window, cx);
+        for i in 0..self.sessions.len() {
+            let t = self.sessions[i].terminal.clone();
+            self.sessions[i]._sub = Self::watch(&t, window, cx);
         }
     }
 
@@ -298,7 +318,31 @@ impl AgentPane {
             }
         };
         let t = cx.new(|cx| TerminalView::new(started, cx));
-        let sub = cx.subscribe_in(&t, window, |this, t, ev: &TerminalEvent, window, cx| {
+        let sub = Self::watch(&t, window, cx);
+        window.focus(&t.focus_handle(cx), cx);
+        let first = self.sessions.is_empty();
+        self.sessions.push(Session {
+            terminal: t,
+            title: label,
+            working: false,
+            asked: None,
+            _sub: sub,
+        });
+        self.shown = self.sessions.len() - 1;
+        self.message = None;
+        if first {
+            cx.emit(AgentEvent::Running(true));
+        }
+        cx.notify();
+    }
+
+    /// What terminal `t` says, heard in `window`.
+    fn watch(
+        t: &Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(t, window, |this, t, ev: &TerminalEvent, window, cx| {
             let Some(i) = this.sessions.iter().position(|s| s.terminal == *t) else {
                 return;
             };
@@ -326,22 +370,7 @@ impl AgentPane {
                     }
                 }
             }
-        });
-        window.focus(&t.focus_handle(cx), cx);
-        let first = self.sessions.is_empty();
-        self.sessions.push(Session {
-            terminal: t,
-            title: label,
-            working: false,
-            asked: None,
-            _sub: sub,
-        });
-        self.shown = self.sessions.len() - 1;
-        self.message = None;
-        if first {
-            cx.emit(AgentEvent::Running(true));
-        }
-        cx.notify();
+        })
     }
 
     fn set_working(&mut self, i: usize, working: bool, cx: &mut Context<Self>) {

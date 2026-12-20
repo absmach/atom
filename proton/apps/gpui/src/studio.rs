@@ -148,6 +148,8 @@ pub struct Studio {
     agent: Entity<AgentPane>,
     /// The window the agents are in, when they are not beside the project.
     popped: Option<AnyWindowHandle>,
+    /// Studio's own window, where the agents go back to.
+    home: AnyWindowHandle,
     database: Entity<DatabaseDialog>,
     split: Split,
     /// The project is among the recent ones.
@@ -258,6 +260,7 @@ impl Studio {
             build,
             agent,
             popped: None,
+            home: window.window_handle(),
             split: Split::default(),
             remembered: false,
             _subs: subs,
@@ -283,7 +286,10 @@ impl Studio {
             if let Some(w) = self.popped.take() {
                 let _ = w.update(cx, |_, w, _| w.remove_window());
             }
-            self.agent.update(cx, |a, _| a.popped = false);
+            self.agent.update(cx, |a, cx| {
+                a.popped = false;
+                a.move_to(window, cx);
+            });
             self.split.set_collapsed(PaneId::Agent, false);
             window.activate_window();
             return;
@@ -302,7 +308,8 @@ impl Studio {
             ..Default::default()
         };
         let (agent, studio) = (self.agent.clone(), cx.entity().downgrade());
-        let opened = gpui_kit::open_window(options, cx, |_, cx| {
+        let opened = gpui_kit::open_window(options, cx, |w, cx| {
+            agent.update(cx, |a, cx| a.move_to(w, cx));
             cx.new(|cx| AgentWindow::new(agent, studio, cx))
         });
         match opened {
@@ -320,7 +327,13 @@ impl Studio {
     /// The agents' window closed: show them beside the project again.
     fn popped_closed(&mut self, cx: &mut Context<Self>) {
         self.popped = None;
-        self.agent.update(cx, |a, _| a.popped = false);
+        let agent = self.agent.clone();
+        let _ = self.home.update(cx, |_, w, cx| {
+            agent.update(cx, |a, cx| {
+                a.popped = false;
+                a.move_to(w, cx);
+            })
+        });
         self.split.set_collapsed(PaneId::Agent, false);
         cx.notify();
     }
