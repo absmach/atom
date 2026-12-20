@@ -1,19 +1,24 @@
 //! The model graph: every model as a box with its fields, an edge for each
-//! reference. Drag to pan, scroll to zoom, click a model for its card.
+//! reference. Drag to pan, scroll to zoom, click a model for its card, or
+//! find one by its name or a field's.
 
 use crate::layout::{self, Layout, Made, Show, Tone, HEADER, ROW, WIDTH};
 use crate::model_edit::{ModelEditEvent, ModelEditor};
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
+    input::{Input, InputEvent, InputState},
     theme::ActiveTheme as _,
     Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use proton_core::schema::{FieldType, Model, Scope};
+use proton_core::schema::{FieldType, Model, Schema, Scope};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+
+/// How wide a model's card is.
+const CARD: f32 = 380.;
 
 /// Where the graph is drawn: shared with the canvas, which learns its bounds
 /// while painting.
@@ -93,13 +98,29 @@ pub struct GraphView {
     /// Models dragged by hand keep their place across reloads.
     placed: HashMap<String, (f32, f32)>,
     edit: Entity<ModelEditor>,
+    /// What to find, the models it names, and which of them is shown.
+    search: Entity<InputState>,
+    found: Vec<String>,
+    at: usize,
     _subs: Vec<Subscription>,
 }
 
 impl GraphView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let edit = cx.new(|cx| ModelEditor::new(workspace.clone(), window, cx));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a model or field"));
         let subs = vec![
+            cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, window, cx| {
+                match ev {
+                    InputEvent::Change => this.find(window, cx),
+                    // Enter goes on to the next model found.
+                    InputEvent::PressEnter { .. } if !this.found.is_empty() => {
+                        this.at = (this.at + 1) % this.found.len();
+                        this.show_found(window, cx);
+                    }
+                    _ => {}
+                }
+            }),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.relayout(cx);
                 this.sync_editor(window, cx);
@@ -133,6 +154,9 @@ impl GraphView {
             drag: None,
             placed: HashMap::new(),
             edit,
+            search,
+            found: Vec::new(),
+            at: 0,
             _subs: subs,
         };
         g.relayout(cx);
@@ -271,13 +295,59 @@ impl GraphView {
         if let Some(n) = self.layout.nodes.iter().find(|n| n.name == name) {
             let mut v = self.view.borrow_mut();
             let (w, h) = (f32::from(v.size.width), f32::from(v.size.height));
-            v.dx = w / 2. - (n.x + WIDTH / 2.) * v.zoom;
+            // In the room the model's card leaves; where too little, at the
+            // left edge, its names showing.
+            let free = w - CARD - 24.;
+            let left = match free >= WIDTH * v.zoom + 40. {
+                true => (free - WIDTH * v.zoom) / 2.,
+                false => 16.,
+            };
+            v.dx = left - n.x * v.zoom;
             v.dy = h / 2. - (n.y + n.h / 2.) * v.zoom;
             v.touched = true;
         }
         cx.emit(GraphEvent::Select(name.clone()));
         self.selected = Some(name);
         self.sync_editor(window, cx);
+    }
+
+    /// Find the models the search names, and show the first.
+    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.search.read(cx).value().to_string();
+        let ws = self.workspace.read(cx);
+        self.found = match ws.project.as_ref().and_then(|p| p.schema.as_ref()) {
+            Some(s) => found(s, &text),
+            None => Vec::new(),
+        };
+        self.at = 0;
+        self.show_found(window, cx);
+    }
+
+    /// Bring the model found to the middle, readable, showing the kind of
+    /// models it is among when they are hidden.
+    fn show_found(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.found.get(self.at).cloned() else {
+            cx.notify();
+            return;
+        };
+        if !self.layout.nodes.iter().any(|n| n.name == name) {
+            self.show = Show {
+                built_in: true,
+                generated: true,
+            };
+            self.relayout(cx);
+        }
+        {
+            let mut v = self.view.borrow_mut();
+            v.fit = false;
+            v.zoom = v.zoom.max(1.);
+        }
+        self.focus_model(name, window, cx);
+        // Showing it moves the source's cursor, and with it the keyboard:
+        // typing goes on in the search.
+        cx.defer_in(window, |this, window, cx| {
+            this.search.update(cx, |s, cx| s.focus(window, cx));
+        });
     }
 
     fn links(&self, m: &Model, cx: &App) -> (Vec<(String, String)>, Vec<(String, String)>) {
@@ -328,6 +398,17 @@ impl GraphView {
             .border_color(theme.border)
             .bg(theme.popover)
             .occlude()
+            .items_center()
+            .child(div().w(px(190.)).child(Input::new(&self.search).small()))
+            .when(!self.search.read(cx).value().trim().is_empty(), |d| {
+                d.child(div().text_xs().text_color(theme.muted_foreground).child(
+                    match self.found.len() {
+                        0 => "none".to_string(),
+                        1 => "1".to_string(),
+                        n => format!("{}/{n} ⏎", self.at + 1),
+                    },
+                ))
+            })
             .child(
                 Button::new("builtins")
                     .tooltip("Show or hide the models every app has: people, devices, memberships")
@@ -443,7 +524,7 @@ impl GraphView {
                     }
                 }
             }
-            let card = frame(380.)
+            let card = frame(CARD)
                 .child(
                     div()
                         .flex()
@@ -613,6 +694,39 @@ impl GraphView {
 }
 
 /// A model's references and the references to it, as `(label, model)`.
+/// The models `text` names, best first: by their own name (the same, then
+/// starting with it, then holding it), then by the name of a field of theirs.
+/// Case does not matter.
+fn found(schema: &Schema, text: &str) -> Vec<String> {
+    let text = text.trim().to_lowercase();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let rank = |m: &Model| {
+        let name = m.name.to_lowercase();
+        if name == text {
+            Some(0)
+        } else if name.starts_with(&text) {
+            Some(1)
+        } else if name.contains(&text) {
+            Some(2)
+        } else if m.fields.keys().any(|f| f.to_lowercase() == text) {
+            Some(3)
+        } else if m.fields.keys().any(|f| f.to_lowercase().contains(&text)) {
+            Some(4)
+        } else {
+            None
+        }
+    };
+    let mut all: Vec<(u8, &str)> = schema
+        .models
+        .values()
+        .filter_map(|m| Some((rank(m)?, m.name.as_str())))
+        .collect();
+    all.sort();
+    all.into_iter().map(|(_, n)| n.to_string()).collect()
+}
+
 fn links(
     schema: &proton_core::Schema,
     m: &Model,
@@ -1052,6 +1166,23 @@ impl Render for GraphView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finds_models_by_name_then_by_field() {
+        let source = |name: &str, text: &str| proton_core::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = proton_core::schema::compile(&[source(
+            "a.cedarschema",
+            "@tenant entity Shop { admin: Role }; entity Note in [Shop] { shop: Shop, title: String };
+             entity Notebook in [Shop] { shop: Shop, name: String }; entity Tag in [Shop] { shop: Shop, note: Note };",
+        )]);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        assert_eq!(super::found(&s, " note"), ["Note", "Notebook", "Tag"]);
+        assert_eq!(super::found(&s, "TITLE"), ["Note"]);
+        assert!(super::found(&s, "zzz").is_empty() && super::found(&s, " ").is_empty());
+    }
+
     #[test]
     fn lists_links_both_ways() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
