@@ -659,13 +659,21 @@ impl HasSplit for Studio {
     }
 }
 
+/// A pane's view, drawn again only when it changes: an agent's terminal
+/// redraws many times a second, and would take every pane with it.
+fn cached<V: Render>(view: &Entity<V>) -> AnyElement {
+    view.clone()
+        .cached(StyleRefinement::default().size_full())
+        .into_any_element()
+}
+
 impl Render for Studio {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let mut panes = match self.tab {
             Tab::Design => {
                 let beside = match self.design {
-                    DesignView::Model => self.graph.clone().into_any_element(),
+                    DesignView::Model => cached(&self.graph),
                     DesignView::Cedar => div()
                         .size_full()
                         .p_2()
@@ -678,27 +686,27 @@ impl Render for Studio {
                     (
                         PaneId::Source,
                         "Source",
-                        self.source.clone().into_any_element(),
+                        cached(&self.source),
                     ),
                     (PaneId::Graph, "Model", beside),
                 ]
             }
-            Tab::Data => vec![(PaneId::Main, "Data", self.sql.clone().into_any_element())],
+            Tab::Data => vec![(PaneId::Main, "Data", cached(&self.sql))],
             Tab::Access => {
                 let view = match self.access {
-                    AccessView::Who => self.matrix.clone().into_any_element(),
-                    AccessView::Proofs => self.proofs.clone().into_any_element(),
-                    AccessView::Tests => self.tests.clone().into_any_element(),
-                    AccessView::Why => self.inspect.clone().into_any_element(),
+                    AccessView::Who => cached(&self.matrix),
+                    AccessView::Proofs => cached(&self.proofs),
+                    AccessView::Tests => cached(&self.tests),
+                    AccessView::Why => cached(&self.inspect),
                 };
                 let pick = |this: &mut Self, v| this.access = v;
                 let view = self.with_views(ACCESS_VIEWS, self.access, pick, view, cx);
                 vec![(PaneId::Main, "Access", view)]
             }
-            Tab::Run => vec![(PaneId::Main, "Run", self.run.clone().into_any_element())],
+            Tab::Run => vec![(PaneId::Main, "Run", cached(&self.run))],
             Tab::Ui => {
                 let view = match self.ui {
-                    UiView::Screens => self.screens.clone().into_any_element(),
+                    UiView::Screens => cached(&self.screens),
                     UiView::Look => self.build.update(cx, |b, cx| b.look(cx)),
                     UiView::Build => {
                         let plan = self.screens.read(cx).state();

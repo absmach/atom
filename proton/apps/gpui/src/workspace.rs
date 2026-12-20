@@ -26,6 +26,11 @@ pub struct Workspace {
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
+/// The project in `dir`, or why it could not be read.
+fn read(dir: &Path) -> Result<Project, String> {
+    project::load(dir).map_err(|e| format!("reading {}: {e}", dir.display()))
+}
+
 pub enum WorkspaceEvent {
     Reloaded,
     /// Only the app's own UI changed: its plan, its look or its last check.
@@ -46,23 +51,39 @@ impl Workspace {
             proton_cli::ui::test::REPORT,
         ]
         .map(|f| dir.join(f));
-        // What a run and a check of the UI write for themselves.
-        let beside = [".proton/ui", ".proton/browser", ".proton/files"].map(|f| dir.join(f));
+        let inputs = [
+            "schema",
+            "migrations",
+            "seeds",
+            "proton.toml",
+            "access.props.cedar",
+            "access.tests.toml",
+        ]
+        .map(|f| dir.join(f));
+        let dir_ = dir.clone();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(ev) = res {
                 if ev.kind.is_modify() || ev.kind.is_create() || ev.kind.is_remove() {
-                    // The app's UI is no input of Proton's, but for these.
-                    let of_ui =
-                        |p: &Path| p.starts_with(&ui) || beside.iter().any(|b| p.starts_with(b));
-                    let only_ui = ev.paths.iter().all(|p| of_ui(p));
-                    if !only_ui || ev.paths.iter().any(|p| ours.contains(p) || *p == ui) {
-                        let _ = tx.send(only_ui);
+                    // The app's UI is no input of Proton's, but for `ours`.
+                    // Proton's inputs: a running app's database, the
+                    // agents' files and the rest change often, and a reload
+                    // checks and proves everything again.
+                    let input = |p: &Path| {
+                        inputs.iter().any(|i| p.starts_with(i))
+                            || p.extension().is_some_and(|x| x == "cedarschema" || x == "cedar")
+                                && p.parent() == Some(dir_.as_path())
+                    };
+                    if ev.paths.iter().any(|p| input(p)) {
+                        let _ = tx.send(false);
+                    } else if ev.paths.iter().any(|p| ours.contains(p) || *p == ui) {
+                        let _ = tx.send(true);
                     }
                 }
             }
         })
         .and_then(|mut w| w.watch(&dir, RecursiveMode::Recursive).map(|_| w))
         .ok();
+        let dir_of_loop = dir.clone();
         // Poll the watcher's channel; coalesce bursts of changes into one reload.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
@@ -74,11 +95,19 @@ impl Workspace {
                     .timer(Duration::from_millis(150))
                     .await;
                 let only_ui = rx.try_iter().fold(first, |a, b| a && b);
-                let told = this.update(cx, |w, cx| {
-                    if only_ui {
-                        cx.emit(WorkspaceEvent::Screens);
-                    } else {
-                        w.reload(cx);
+                // Compiling the project takes a while: not on the UI thread.
+                let loaded = if only_ui {
+                    None
+                } else {
+                    let dir = dir_of_loop.clone();
+                    Some(cx.background_spawn(async move { read(&dir) }).await)
+                };
+                let told = this.update(cx, |w, cx| match loaded {
+                    None => cx.emit(WorkspaceEvent::Screens),
+                    Some(loaded) => {
+                        w.set(loaded);
+                        cx.emit(WorkspaceEvent::Reloaded);
+                        cx.notify();
                     }
                 });
                 if told.is_err() {
@@ -94,25 +123,19 @@ impl Workspace {
             version: 0,
             _watcher: watcher,
         };
-        w.load();
+        w.set(read(&w.dir));
         w
     }
 
-    fn load(&mut self) {
-        match project::load(&self.dir) {
+    fn set(&mut self, loaded: Result<Project, String>) {
+        match loaded {
             Ok(p) => {
                 self.project = Some(p);
                 self.error = None;
             }
-            Err(e) => self.error = Some(format!("reading {}: {e}", self.dir.display())),
+            Err(e) => self.error = Some(e),
         }
         self.version += 1;
-    }
-
-    pub fn reload(&mut self, cx: &mut Context<Self>) {
-        self.load();
-        cx.emit(WorkspaceEvent::Reloaded);
-        cx.notify();
     }
 
     /// Whether there is no app here yet: no schema file.

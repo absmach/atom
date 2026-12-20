@@ -106,7 +106,18 @@ impl RunView {
         }
         self._events = Some(cx.spawn(async move |this, cx| {
             while let Some(e) = rx.next().await {
-                if this.update(cx, |v, cx| v.hear(e, cx)).is_err() {
+                // Every event waiting, in one update: a busy app logs many
+                // lines at once.
+                let mut batch = vec![e];
+                while let Ok(e) = rx.try_recv() {
+                    batch.push(e);
+                }
+                let heard = this.update(cx, |v, cx| {
+                    for e in batch {
+                        v.hear(e, cx);
+                    }
+                });
+                if heard.is_err() {
                     break;
                 }
             }
