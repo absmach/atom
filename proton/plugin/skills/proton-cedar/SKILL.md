@@ -80,6 +80,7 @@ names its model, otherwise one is generated). Not supported: records,
 | `@unique` | unique column (natural keys: email, serial, sku, slug) |
 | `@column("db_name")` | column name, when it differs |
 | `@through("ProjectMember")` | join model of a `Set<…>`; never `Membership` |
+| `@created`, `@updated` | on a `Long`: the time the record was made, or last written, in Unix seconds; the runtime sets it and refuses one from a client, so a rule may trust it: `context.now < resource.created + 1800` lets an edit in only within 30 minutes |
 | `@on_delete("cascade")` | on a reference: the record is deleted with the one it references (a note's tags with the note), and on Atom the grants on it go too; not to a soft-deleted model, and not on a principal, the tenant or a built-in model, which outlive the app's records |
 | `@reverse("note")` | on `tags: Set<NoteTag>`: the records whose `note` is this one (no column; `note` gets an index); list filters follow it (`tags.name`); policies cannot read it yet |
 | `@includes("editor")` | on a tenant `Role`: this role includes that one |

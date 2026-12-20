@@ -1938,6 +1938,48 @@ SELECT"#,
     }
 
     #[test]
+    fn the_runtime_sets_the_times_a_record_is_written() {
+        let sources = [crate::Source {
+            name: "schema/app.cedarschema".into(),
+            text: r#"entity Note { body: String, @created made: Long, @updated changed: Long };"#.into(),
+        }];
+        let s = crate::compile(&sources).schema.unwrap();
+        let mut ctx = ctx(true);
+        ctx.now = 1_700_000_000;
+        let body = |extra: Option<&str>| {
+            let mut v: crate::write::Values =
+                [("body".to_string(), Some(Value::Text("hi".into())))].into_iter().collect();
+            if let Some(f) = extra {
+                v.insert(f.into(), Some(Value::Int(0)));
+            }
+            v
+        };
+        let now = |p: &Plan| p.binds.iter().filter(|b| b.value == Some(Value::Int(ctx.now))).count();
+        for d in [Dialect::Sqlite, Dialect::Postgres] {
+            for f in ["made", "changed"] {
+                let e = crate::write::create_plan(&s, "Note", &body(Some(f)), &ctx, d).unwrap_err();
+                assert_eq!(e, format!("Note.{f} is set when the record is written: leave it out"));
+            }
+            let mut new = body(None);
+            new.insert("id".into(), Some(Value::Int(7)));
+            let made = crate::write::create_plan(&s, "Note", &new, &ctx, d).unwrap();
+            assert!(made.sql.contains("\"made\"") && made.sql.contains("\"changed\""), "{}", made.sql);
+            assert_eq!(now(&made), 2, "{made:?}");
+            let changed = crate::write::update_plan(&s, "Note", &Value::Int(1), &body(None), &ctx, d).unwrap();
+            assert!(!changed.sql.contains("\"made\" ="), "{}", changed.sql);
+            assert_eq!(now(&changed), 1, "{changed:?}");
+        }
+        // Rows written another way (seeds, fixtures) get the time too.
+        assert!(crate::sql::ddl(&s, Dialect::Sqlite).contains(r#""made" INTEGER NOT NULL DEFAULT (unixepoch())"#));
+        let wrong = [crate::Source {
+            name: "schema/app.cedarschema".into(),
+            text: "entity Note { @created made: String };".into(),
+        }];
+        let d = crate::compile(&wrong).diagnostics;
+        assert!(d.iter().any(|d| d.code == "P0181"), "{d:?}");
+    }
+
+    #[test]
     fn refuses_what_it_cannot_honour() {
         assert!(bind("SELECT :nobody", Dialect::Sqlite, |n| Err(missing(n))).is_err());
     }

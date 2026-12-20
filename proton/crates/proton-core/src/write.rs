@@ -20,7 +20,7 @@
 use crate::contract::{bind, column_type, missing, AccessContext, Bind, ColumnType, Plan, Source};
 use crate::list::{self, Value};
 use crate::policy::{Action, FieldAction, Target};
-use crate::schema::{Field, FieldType, Lit, Model, Runtime, Schema, Scope};
+use crate::schema::{Field, FieldType, Lit, Model, Runtime, Schema, Scope, Stamp};
 use crate::sql::{self, ident, kind_column, Dialect};
 use std::collections::BTreeMap;
 
@@ -85,6 +85,23 @@ fn refuse_kept(schema: &Schema, m: &Model, values: &Values) -> Result<(), String
         )),
         None => Ok(()),
     }
+}
+
+/// `values` with the times the runtime sets: on a new record its
+/// `@created` and `@updated` fields, on a change its `@updated` ones. A
+/// client never gives one: a time it chose would let it past a rule that
+/// reads the time.
+fn stamped(m: &Model, values: &Values, ctx: &AccessContext, new: bool) -> Result<Values, String> {
+    if let Some(f) = values.keys().find(|f| m.fields.get(*f).is_some_and(|f| f.stamp.is_some())) {
+        return Err(format!("{}.{f} is set when the record is written: leave it out", m.name));
+    }
+    let mut values = values.clone();
+    for f in m.fields.values() {
+        if matches!(f.stamp, Some(Stamp::Updated)) || (new && f.stamp.is_some()) {
+            values.insert(f.name.clone(), Some(Value::Int(ctx.now)));
+        }
+    }
+    Ok(values)
 }
 
 /// Refused when a text in `values` does not have its field's `@pattern`,
@@ -292,7 +309,7 @@ pub fn create_plan(
     let m = model(schema, model_name)?;
     refuse_kept(schema, m, values)?;
     refuse_unmatched(m, values)?;
-    let mut values = values.clone();
+    let mut values = stamped(m, values, ctx, true)?;
     let tenant_field = schema.tenant_field(m).filter(|f| matches!(&m.fields[*f].ty, FieldType::Ref { target } if Some(target) == schema.tenant.as_ref()));
     if let (Some(f), Some(t)) = (tenant_field, &ctx.tenant) {
         values
@@ -374,6 +391,7 @@ pub fn update_plan(
     refuse_kept(schema, m, values)?;
     refuse_unmatched(m, values)?;
     refuse_move(schema, m, values, ctx)?;
+    let values = &stamped(m, values, ctx, false)?;
     let mut params = BTreeMap::new();
     params.insert(
         "record".into(),

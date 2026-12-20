@@ -62,6 +62,7 @@ fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
         search: None,
         implicit: true,
         cascade: false,
+        stamp: None,
     }
 }
 
@@ -243,6 +244,19 @@ pub struct Field {
     /// it references is deleted.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cascade: bool,
+    /// `@created` or `@updated`: a time the runtime sets, in Unix seconds,
+    /// never the client.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<Stamp>,
+}
+
+/// When the runtime sets a stamped field: as the record is made, or each
+/// time it is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stamp {
+    Created,
+    Updated,
 }
 
 /// The records of `target` whose reference `field` is this record.
@@ -1096,6 +1110,7 @@ impl Resolver {
             search: None,
             implicit: false,
             cascade: false,
+        stamp: None,
         };
         match v {
             Value::String(s) => {
@@ -1146,6 +1161,16 @@ impl Resolver {
                             _ => self.diags.push(
                                 err("P0128", "pattern is a regular expression, without quotes")
                                     .at(format!("{path}.pattern")),
+                            ),
+                        },
+                        "created" | "updated" => match &field.ty {
+                            FieldType::Scalar { scalar: Scalar::Int | Scalar::BigInt | Scalar::Timestamp } => {
+                                field.ty = FieldType::Scalar { scalar: Scalar::Timestamp };
+                                field.stamp = Some(if k == "created" { Stamp::Created } else { Stamp::Updated });
+                            }
+                            _ => self.diags.push(
+                                err("P0181", format!("`@{k}` is for a Long: the time, in Unix seconds"))
+                                    .at(format!("{path}.{k}")),
                             ),
                         },
                         "on_delete" => match val.as_str() {
@@ -1972,6 +1997,7 @@ impl Resolver {
                             search: None,
                             implicit: true,
                             cascade: false,
+        stamp: None,
                         },
                     );
                     m.scope = Scope::Tenant { field: name };
@@ -2145,6 +2171,7 @@ impl Resolver {
                             search: None,
                             implicit: true,
                             cascade: false,
+        stamp: None,
                         },
                     );
                 }
@@ -2251,6 +2278,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
                 search: None,
                 implicit: true,
                 cascade: false,
+        stamp: None,
             },
         );
     }

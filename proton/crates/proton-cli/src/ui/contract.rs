@@ -110,7 +110,7 @@ fn add_model(m: &Model, out: &mut Map<String, Value>, rules: &Rules) {
     out.insert(m.name.clone(), seen);
     let writes = |action: &str| rules.people().iter().any(|r| rules.can(&m.name, action, r));
     let written: Vec<&Field> = fields()
-        .filter(|f| !f.implicit && Some(f.name.as_str()) != tenant_field(m))
+        .filter(|f| !f.implicit && f.stamp.is_none() && Some(f.name.as_str()) != tenant_field(m))
         .collect();
     let all = || {
         written

@@ -653,6 +653,9 @@ fn field(a: &J, enums: &[(&String, Vec<String>)]) -> Result<Value, FieldError> {
             "unique" => {
                 t.insert("unique".into(), Value::Boolean(v != "false"));
             }
+            "created" | "updated" => {
+                t.insert(k.clone(), Value::Boolean(true));
+            }
             "column" | "through" | "pattern" | "search" | "on_delete" => {
                 t.insert(k.clone(), Value::String(v));
             }
@@ -661,7 +664,7 @@ fn field(a: &J, enums: &[(&String, Vec<String>)]) -> Result<Value, FieldError> {
             other => return Err((
                 format!("unknown annotation `@{other}` on an attribute"),
                 Some(
-                    "attributes take @type, @length, @pattern, @search, @default, @unique, @column, @through, @on_delete, @skip_<property> and @doc"
+                    "attributes take @type, @length, @pattern, @search, @default, @unique, @column, @through, @on_delete, @created, @updated, @skip_<property> and @doc"
                         .into(),
                 ),
             )),

@@ -209,6 +209,7 @@ entity Project in [Workspace] {        // `in [Workspace]`: lives inside the ten
 | `@type("...")` | `Long`: `int`, `bigint`, `money`, `timestamp`, `date`, `duration`; `String`: `text`, `uuid`, `json` | storage type |
 | `@length("min,max")`, `@default("...")`, `@unique`, `@column("...")` | attribute | constraints and names |
 | `@through("Model")` | `Set<T>` attribute | the join model; without it one is generated |
+| `@created`, `@updated` | `Long` attribute | a time the runtime sets when the record is made, or each time it is written, in Unix seconds; a client may not give one, so rules can trust it |
 | `@on_delete("cascade")` | reference attribute | deleted with the record it references; not to a soft-deleted model, nor on a principal, the tenant or a built-in |
 | `@reverse("field")` | `Set<T>` attribute | the records of `T` whose `field` references this one; no column, followed by list filters |
 
@@ -368,7 +369,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | P11 | Agents as callers: `acts_for` a principal, capped by a role; allowed only if both the principal and the cap role are allowed | P1 |
 | P12 | Presets (`owner_only`, `tenant_members`, `public_read`) that expand into ordinary rules, then are proved like any other | P1 |
 | P13 | Quantifiers over to-many relations (`members.exists(m, ...)`, `all(...)`) | P2 |
-| P14 | Temporal conditions: validity windows (`valid_from`, `valid_until`), recurring windows (weekdays, hours, time zone), durations relative to record timestamps (`now < created_at + duration('24h')`) | P2 |
+| P14 | Temporal conditions: validity windows (`valid_from`, `valid_until`), recurring windows (weekdays, hours, time zone), durations relative to record timestamps (`now < created + 1800`, with `@created` and `@updated` times the runtime sets: done) | P2 |
 | P15 | Policy functions: named, typed predicates outside Cedar, treated as uninterpreted in proofs and listed as assumptions | P2 |
 
 ### 3.4 Check and inspect
@@ -444,6 +445,8 @@ lowering and the SMT encoding each implement it.
 - **Memberships**: `roles(p, t)`, the set of roles principal `p` holds in
   tenant `t`, closed under `@includes`.
 - **Time**: `now`, an integer number of seconds; durations are integers.
+  A record's `@created` and `@updated` fields are times the runtime sets,
+  so `now < r.created + 1800` holds only within 30 minutes of its making.
 
 ### 4.2 Decisions
 

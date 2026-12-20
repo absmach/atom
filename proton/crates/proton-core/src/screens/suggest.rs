@@ -246,7 +246,8 @@ impl Suggestion<'_> {
             .collect();
         let mut s = self.screen(Kind::Create, &format!("new {name}"), who, &asked);
         s.preset = preset;
-        let times = |f: &&Field| (stamped(f) && required(f)) || touched(f);
+        // The runtime sets an `@created` or `@updated` time itself.
+        let times = |f: &&Field| f.stamp.is_none() && ((stamped(f) && required(f)) || touched(f));
         for f in m.fields.values().filter(times) {
             s.preset.insert(f.name.clone(), "now".into());
         }
@@ -266,7 +267,7 @@ impl Suggestion<'_> {
             .collect();
         let fields = if safe.is_empty() { fields } else { &safe };
         let mut s = self.screen(Kind::Edit, &format!("edit {name}"), who, fields);
-        for f in self.m.fields.values().filter(|f| touched(f)) {
+        for f in self.m.fields.values().filter(|f| f.stamp.is_none() && touched(f)) {
             let may = |r: &String| {
                 *self.rules.field_access(&self.m.name, "update", &f.name, r) != Access::No
             };

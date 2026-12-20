@@ -419,7 +419,7 @@ fn time(f: &Field) -> bool {
 
 /// When the record was made: nobody types it in.
 pub fn stamped(f: &Field) -> bool {
-    time(f) && matches!(f.name.as_str(), "createdAt" | "created_at")
+    f.stamp.is_some() || (time(f) && matches!(f.name.as_str(), "createdAt" | "created_at"))
 }
 
 /// When the record last changed: nobody types that in either.

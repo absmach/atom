@@ -185,7 +185,7 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
     for m in &models {
         for ((model, id), t) in home.iter().filter(|((model, _), _)| model == &m.name) {
             let mut rec = Record::new();
-            for f in m.fields.values().filter(|f| !f.implicit) {
+            for f in m.fields.values().filter(|f| !f.implicit && f.stamp.is_none()) {
                 if Some(f.name.as_str()) == tenant_field(m) {
                     // Some records of a model whose tenant is optional are
                     // outside any tenant.

@@ -332,7 +332,13 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             Lit::Int(i) => format!(" DEFAULT {i}"),
             Lit::Str(s) => format!(" DEFAULT {}", text(s)),
         });
-        let default = default.unwrap_or_default();
+        // A stamped time defaults to now, so rows not written through a
+        // plan (seeds, fixtures) have one too.
+        let default = match (f.stamp, d) {
+            (Some(_), Dialect::Postgres) => " DEFAULT extract(epoch FROM now())::bigint".into(),
+            (Some(_), Dialect::Sqlite) => " DEFAULT (unixepoch())".into(),
+            _ => default.unwrap_or_default(),
+        };
         let name = f.column.clone();
         match &f.ty {
             FieldType::Scalar { scalar } => {

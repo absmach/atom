@@ -193,7 +193,10 @@ What Proton adds to Cedar:
   Time a rule can see is Unix seconds, an integer: `timestamp`, `date`,
   `duration`, a grant's `expires_at` and `context.now`, so rules, proofs and
   SQL compare it alike. Atom's own record times (`created_at`, `updated_at`,
-  `deleted_at`) are date-times no rule reads.
+  `deleted_at`) are date-times no rule reads. `@created` and `@updated` on a
+  `Long` make it a time the runtime sets when the record is made or written
+  (a client may not give one), so rules can trust it: `context.now <
+  resource.created + 1800`.
   Also `@length("1,120")`, `@default("draft")`, `@unique`, `@search` (a list's
   search looks through it; `@search("unless sealed")` skips records whose
   Bool field `sealed` is true), `@column("...")`,
