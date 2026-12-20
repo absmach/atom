@@ -56,6 +56,7 @@ pub(crate) struct Scripts {
 
 impl Scripts {
     pub(crate) fn read(dir: &Path, d: Dialect) -> Result<Self> {
+        crate::seeds::refresh(dir)?;
         let of = |kind: &str| db::sql_files(&dir.join(kind).join(db::dialect_dir(d)));
         let (migrations, seeds) = (of("migrations"), of("seeds"));
         let name = db::dialect_dir(d);
@@ -238,6 +239,37 @@ mod tests {
 
     fn notes(c: &mut Conn) -> String {
         c.query("SELECT count(*) FROM note").unwrap().1[0][0].clone()
+    }
+
+    #[test]
+    fn writes_the_seeds_of_fixtures_first() {
+        let p = Project::new("fixtures", "sqlite");
+        std::fs::remove_dir_all(p.0.join("seeds")).unwrap();
+        p.write("proton.toml", "runtime = \"atom\"\n");
+        p.write(
+            "schema/app.cedarschema",
+            "@tenant entity Shop { admin: Role };\nentity Note in [Shop] { shop: Shop, title: String };",
+        );
+        let schema = proton_core::project::load(&p.0).unwrap().schema.unwrap();
+        p.write(
+            "migrations/sqlite/0001_init.sql",
+            &proton_core::sql::ddl(&schema, Dialect::Sqlite),
+        );
+        let seed = |shop: i64| {
+            format!(
+                "[fixtures]\nShop = [{{ id = 1, name = \"Acme\", alias = \"acme\" }}]\n\
+                 Note = [{{ id = 2, shop = {shop}, title = \"A\" }}]"
+            )
+        };
+        p.write("seeds/0001_demo.toml", &seed(1));
+        let (mut c, filled) = reset(&p.0, &sqlite()).unwrap();
+        assert_eq!(notes(&mut c), "1");
+        assert_eq!(filled.seeds, 1);
+        drop(c);
+        // A seed that points nowhere is refused, before anything changes.
+        p.write("seeds/0001_demo.toml", &seed(3));
+        let e = reset(&p.0, &sqlite()).err().unwrap();
+        assert!(format!("{e:#}").contains("Note#2.shop is Shop#3, which no seed holds"));
     }
 
     #[test]

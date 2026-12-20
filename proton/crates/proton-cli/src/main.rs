@@ -452,6 +452,15 @@ fn models_of(p: &Project) -> Result<&Schema> {
 }
 
 /// Load and fail on diagnostics, printing them.
+/// What is wrong with the seed files: those that no longer fit the schema,
+/// or whose SQL is out of date.
+fn stale_seeds(dir: &Path, p: &Project) -> Vec<String> {
+    p.schema
+        .as_ref()
+        .and_then(|s| seeds::build(dir, s, true).err())
+        .unwrap_or_default()
+}
+
 fn schema_of(p: &Project) -> Result<&Schema> {
     if !p.diagnostics.is_empty() {
         for d in &p.diagnostics {
@@ -482,9 +491,11 @@ fn run(cli: Cli) -> Result<bool> {
             if json {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(
-                        &serde_json::json!({ "problems": p.diagnostics, "drift": drift })
-                    )?
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "problems": p.diagnostics,
+                        "drift": drift,
+                        "seeds": stale_seeds(&dir, &p),
+                    }))?
                 );
                 return Ok(p.diagnostics.is_empty() && !drifted);
             }
@@ -492,6 +503,9 @@ fn run(cli: Cli) -> Result<bool> {
             report::summary(schema);
             for r in &drift {
                 print_drift(r);
+            }
+            for s in stale_seeds(&dir, &p) {
+                println!("\x1b[33m! {s}\x1b[0m");
             }
             Ok(!drifted)
         }

@@ -557,7 +557,9 @@ it, for each database the project has migrations for; on Atom an id `n`
 becomes the UUID `00000000-0000-4000-8000-<n in hex>`. A file may point at
 the records of an earlier one. The SQL files are generated: edit the TOML and
 run it again (`--check` fails when one is out of date). A SQL file written by
-hand is never overwritten.
+hand is never overwritten. **Reset and reseed** and `proton run` write them
+first, and refuse to start when a seed is wrong; `proton check` says when one
+no longer fits the schema.
 
 ```sh
 proton db reset                     # SQLite: .proton/dev.sqlite

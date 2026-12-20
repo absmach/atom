@@ -265,6 +265,23 @@ fn literal(v: &V, uuid: bool, array: bool, d: Dialect) -> String {
     }
 }
 
+/// Write the SQL of the project's seed files, if it has any, before what
+/// loads seeds reads them; fail as `proton seeds` would.
+pub fn refresh(dir: &Path) -> Result<()> {
+    if files(dir).is_empty() {
+        return Ok(());
+    }
+    let p =
+        proton_core::project::load(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let schema = p
+        .schema
+        .as_ref()
+        .context("the seeds wait for the schema: `proton check` says what is wrong")?;
+    build(dir, schema, false)
+        .map(|_| ())
+        .map_err(|errors| anyhow::anyhow!("{}", errors.join("\n")))
+}
+
 /// Write every seed file's SQL. With `check`, write nothing and say which
 /// are missing or out of date instead.
 pub fn build(dir: &Path, schema: &Schema, check: bool) -> Result<Vec<String>, Vec<String>> {
