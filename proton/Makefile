@@ -46,7 +46,7 @@ install: build
 		'Exec=$(PREFIX)/bin/proton-studio --recent' 'Icon=proton-studio' \
 		'Categories=Development;' 'StartupWMClass=proton-studio' 'Terminal=false' \
 		> $(PREFIX)/share/applications/proton-studio.desktop
-	-gtk-update-icon-cache -q $(PREFIX)/share/icons/hicolor 2>/dev/null
+	-gtk-update-icon-cache -q -f -t $(PREFIX)/share/icons/hicolor 2>/dev/null
 	-update-desktop-database -q $(PREFIX)/share/applications 2>/dev/null
 	@echo "installed proton and proton-studio into $(PREFIX)/bin"
 	@case ":$$PATH:" in *":$(PREFIX)/bin:"*) ;; *) echo "note: $(PREFIX)/bin is not on PATH";; esac
@@ -57,6 +57,7 @@ uninstall:
 	rm -f $(PREFIX)/share/icons/hicolor/scalable/apps/proton-studio.svg \
 		$(PREFIX)/share/icons/hicolor/512x512/apps/proton-studio.png \
 		$(PREFIX)/share/applications/proton-studio.desktop
+	-gtk-update-icon-cache -q -f -t $(PREFIX)/share/icons/hicolor 2>/dev/null
 
 clean:
 	cargo clean
