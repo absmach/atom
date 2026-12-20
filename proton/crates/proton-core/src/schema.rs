@@ -358,6 +358,40 @@ impl Schema {
         self.models.get(name)
     }
 
+    /// The text fields some model's `@search("tags.name")` path ends in.
+    pub fn searched_from_afar(&self) -> Vec<(&Model, &Field)> {
+        let mut out: Vec<(&Model, &Field)> = Vec::new();
+        for m in self.models.values() {
+            for p in &m.searches {
+                let segs: Vec<&str> = p.split('.').collect();
+                let (last, hops) = segs.split_last().expect("split gives one at least");
+                let mut at = Some(m);
+                for seg in hops {
+                    let next = at.and_then(|a| match (a.reverses.get(*seg), a.fields.get(*seg)) {
+                        (Some(r), _) => Some(&r.target),
+                        (_, Some(f)) => match &f.ty {
+                            FieldType::Ref { target } | FieldType::Many { target, .. } => {
+                                Some(target)
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    });
+                    at = next.and_then(|t| self.models.get(t));
+                }
+                if let Some((n, f)) = at.and_then(|n| n.fields.get(*last).map(|f| (n, f))) {
+                    if !out
+                        .iter()
+                        .any(|(o, g)| o.name == n.name && g.name == f.name)
+                    {
+                        out.push((n, f));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The records the database deletes with one of `model`: each model
     /// and the column of its reference to `model` that is
     /// `@on_delete("cascade")`, or that joins it to another.
@@ -2667,10 +2701,19 @@ mod tests {
             )
         };
         let c = compile(&searched("tags.name"), "");
-        assert_eq!(
-            c.schema.expect("compiles").models["Note"].searches,
-            ["tags.name"]
+        let s = c.schema.expect("compiles");
+        assert_eq!(s.models["Note"].searches, ["tags.name"]);
+        // The child's reference and the text reached get indexes.
+        let pg = crate::sql::ddl(&s, crate::sql::Dialect::Postgres);
+        assert!(
+            pg.contains(r#"CREATE INDEX "tag_note_id_reverse" ON "tag" ("note_id");"#),
+            "{pg}"
         );
+        assert!(pg.contains(
+            r#"CREATE INDEX "tag_name_search" ON "tag" USING gin ("name" public.gin_trgm_ops);"#
+        ));
+        let lite = crate::sql::ddl(&s, crate::sql::Dialect::Sqlite);
+        assert!(lite.contains("tag_note_id_reverse") && !lite.contains("_search"));
         for bad in ["title", "tags.rank", "tags.nope", "title.name", "tags"] {
             assert!(code(&searched(bad), "").contains(&"P0179"), "{bad}");
         }

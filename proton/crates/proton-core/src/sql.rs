@@ -564,6 +564,18 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             auto.push((format!("{}_{c}_list", m.table), vec![c, "id".into()]));
         }
     }
+    // A reference another model's `@reverse` names: a list filter or a
+    // search looks the records up by it.
+    for r in schema.models.values().flat_map(|o| o.reverses.values()) {
+        if r.target == m.name {
+            if let Some(f) = m.fields.get(&r.field) {
+                auto.push((
+                    format!("{}_{}_reverse", m.table, f.column),
+                    vec![f.column.clone()],
+                ));
+            }
+        }
+    }
     if m.join {
         // The member: the join's last reference (the tenant and the owner
         // come first).
@@ -593,7 +605,17 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     }
     // Text to search, found by any part of a word.
     if d == Dialect::Postgres {
-        for f in m.fields.values().filter(|f| f.search.is_some()) {
+        // Its own, and what another model's `@search("tags.name")` reaches.
+        let afar = schema.searched_from_afar();
+        let reached = |f: &Field| {
+            afar.iter()
+                .any(|(n, g)| n.name == m.name && g.name == f.name)
+        };
+        for f in m
+            .fields
+            .values()
+            .filter(|f| f.search.is_some() || reached(f))
+        {
             let name = short(format!("{}_{}_search", m.table, f.column));
             let only = searched_while(m, f, "").map_or(String::new(), |w| format!(" WHERE {w}"));
             let sql = format!(
