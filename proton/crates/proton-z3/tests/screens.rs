@@ -2,7 +2,9 @@
 
 use proton_core::project;
 use proton_core::schema::{compile_for, Runtime, Schema, Source};
-use proton_core::screens::{check, choices, suggest, Finding, Kind, Level, Rules, Screen, Screens};
+use proton_core::screens::{
+    check, choices, fix_all, suggest, Finding, Kind, Level, Rules, Screen, Screens,
+};
 use proton_core::verify::{Matrix, Verifier};
 use proton_z3::Z3;
 use std::path::Path;
@@ -232,14 +234,22 @@ fn the_check_finds_what_cannot_work() {
         change(&mut s);
         check(&s, &rules)
     };
+    // Each problem is found, and its fix takes it away and leaves none.
     let problem = |change: &dyn Fn(&mut Screens), says: &str| {
-        let found = after(change);
-        assert!(
-            found
-                .iter()
-                .any(|f| f.level == Level::Problem && f.message.contains(says)),
-            "{says}: {found:?}"
-        );
+        let mut s = suggest(&rules);
+        change(&mut s);
+        let found = check(&s, &rules);
+        let it = found
+            .iter()
+            .find(|f| f.level == Level::Problem && f.message.contains(says));
+        let it = it.unwrap_or_else(|| panic!("{says}: {found:?}"));
+        assert!(it.fix.is_some(), "no fix: {it:?}");
+        fix_all(&mut s, &rules);
+        let left: Vec<_> = check(&s, &rules)
+            .into_iter()
+            .filter(|f| f.level == Level::Problem)
+            .collect();
+        assert_eq!(left, [], "{says}: the fixes left problems");
     };
     problem(
         &|s| {

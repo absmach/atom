@@ -123,7 +123,7 @@ impl Screen {
         self.roles.push(role.into());
     }
 
-    fn leave(&mut self, role: &str) {
+    pub(super) fn leave(&mut self, role: &str) {
         self.roles.retain(|r| r != role);
         for roles in self.only.values_mut().chain(self.actions.values_mut()) {
             roles.retain(|r| r != role);

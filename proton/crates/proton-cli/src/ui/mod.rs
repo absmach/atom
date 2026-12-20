@@ -82,6 +82,7 @@ pub fn found(dir: &Path, plan: &Screens, schema: &Schema, rules: &Rules) -> Vec<
             level,
             screen: None,
             message,
+            fix: None,
         });
     };
     // A UI learns the person's tenants and roles from the tenant itself.

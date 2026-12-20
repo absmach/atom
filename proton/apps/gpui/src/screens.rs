@@ -13,7 +13,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::screens::{
-    choices, suggest, Choices, Finding, Kind, Level, Rules, Screen, Screens, FILE, MEMBER,
+    choices, fix_all, suggest, Choices, Finding, Fix, Kind, Level, Rules, Screen, Screens, FILE,
+    MEMBER,
 };
 use std::io::ErrorKind;
 
@@ -187,6 +188,19 @@ impl ScreensView {
                 f(s, rules);
             }
         });
+    }
+
+    /// Make the changes that take problems away, each on its own screen.
+    fn fix(&mut self, fixes: Vec<(String, Fix)>, window: &mut Window, cx: &mut Context<Self>) {
+        self.change(window, cx, |plan, _, _| {
+            for (id, fix) in &fixes {
+                fix.apply(plan, id);
+            }
+        });
+    }
+
+    fn fix_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change(window, cx, |plan, _, rules| fix_all(plan, rules));
     }
 
     fn select(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -441,12 +455,33 @@ impl ScreensView {
             .found
             .iter()
             .filter(|f| f.screen.as_ref() == Some(&s.id))
-            .map(|f| {
+            .enumerate()
+            .map(|(i, f)| {
                 let color = match f.level {
                     Level::Problem => theme.danger,
                     Level::Note => theme.warning,
                 };
-                div().text_sm().text_color(color).child(f.message.clone())
+                let fix = f.fix.clone().filter(|_| f.level == Level::Problem);
+                let id = s.id.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_sm()
+                    .text_color(color)
+                    .child(f.message.clone())
+                    .when_some(fix, |d, fix| {
+                        d.child(
+                            Button::new(("fix", i))
+                                .xsmall()
+                                .outline()
+                                .label(fix.label())
+                                .disabled(self.waiting)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.fix(vec![(id.clone(), fix.clone())], window, cx)
+                                })),
+                        )
+                    })
             });
         let id = s.id.clone();
         div()
@@ -549,6 +584,19 @@ impl ScreensView {
                     .children(people)
                     .child(div().flex_1())
                     .child(div().text_sm().text_color(color).child(says))
+                    .when(!self.waiting && !fixes(self.problems()).is_empty(), |d| {
+                        let all = fixes(self.problems()).len();
+                        d.child(
+                            Button::new("fix-all")
+                                .small()
+                                .outline()
+                                .label(if all == problems { "Fix all" } else { "Fix what can be" })
+                                .tooltip("Take out what the rules do not allow, and ask for what a form needs; the rest of each screen stays")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.fix_all(window, cx)
+                                })),
+                        )
+                    })
                     .when(*plan != self.suggested, |d| {
                         let label = if self.again {
                             "Replace all screens"
@@ -585,6 +633,13 @@ impl ScreensView {
                     .child(format!("{}.", f.message))
             }))
     }
+}
+
+/// The problems that have a fix, with the screen each is on.
+fn fixes<'a>(problems: impl Iterator<Item = &'a Finding>) -> Vec<(String, Fix)> {
+    problems
+        .filter_map(|f| Some((f.screen.clone()?, f.fix.clone()?)))
+        .collect()
 }
 
 /// Who a role is, for people: `member` is whoever is in the tenant.
