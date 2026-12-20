@@ -12,5 +12,6 @@ serde_json.workspace = true
 toml.workspace = true
 indexmap.workspace = true
 thiserror.workspace = true
+regex.workspace = true
 cedar-policy.workspace = true
 miette = "7"

@@ -50,6 +50,28 @@ impl Dialect {
 /// their ids.
 const SQLITE_UUID_V4: &str = "unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6)))";
 
+/// Atom's own patterns as SQLite writes them without regular expressions,
+/// so its file stays one any tool may write; none for another pattern.
+fn portable(p: &str, col: &str) -> Option<String> {
+    use crate::schema::{TENANT_ALIAS, TRIMMED, UUID_SHAPED};
+    let space = "char(32, 9, 10, 11, 12, 13)";
+    let hex = |c: &str| format!("length({c}) = 32 AND {c} NOT GLOB '*[^0-9a-f]*'");
+    Some(match p {
+        TENANT_ALIAS => format!(
+            "length({col}) BETWEEN 1 AND 63 AND {col} NOT GLOB '*[^a-z0-9-]*' AND {col} GLOB '[a-z0-9]*' AND {col} GLOB '*[a-z0-9]'"
+        ),
+        UUID_SHAPED => format!(
+            "({}) OR ({col} GLOB '????????-????-????-????-????????????' AND {})",
+            hex(col),
+            hex(&format!("replace({col}, '-', '')"))
+        ),
+        TRIMMED => format!(
+            "{col} <> '' AND {col} NOT GLOB '[' || {space} || ']*' AND {col} NOT GLOB '*[' || {space} || ']'"
+        ),
+        _ => return None,
+    })
+}
+
 /// A timestamp column set when the row is made, as Atom keeps them.
 fn atom_now(d: Dialect) -> &'static str {
     match d {
@@ -331,21 +353,21 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 if let Some((lo, hi)) = f.length {
                     c.push_str(&format!(" CHECK (length({col}) BETWEEN {lo} AND {hi})"));
                 }
-                // SQLite has no regular expressions of its own: the runtime
-                // registers `regexp()`, which `REGEXP` calls.
-                if let Some(p) = &f.pattern {
-                    let op = match d {
-                        Dialect::Postgres => "~",
-                        Dialect::Sqlite => "REGEXP",
+                // SQLite has no regular expressions of its own: a CHECK
+                // there would need the runtime's function, and the file no
+                // other tool could write. Atom's own patterns are written
+                // without one; an app's is checked by the write plan (see
+                // `write::refuse_unmatched`).
+                for (p, has) in [(&f.pattern, true), (&f.reject, false)] {
+                    let Some(p) = p else { continue };
+                    let cond = match d {
+                        Dialect::Postgres => Some(format!("{col} ~ {}", text(p))),
+                        Dialect::Sqlite => portable(p, &col),
                     };
-                    c.push_str(&format!(" CHECK ({col} {op} {})", text(p)));
-                }
-                if let Some(p) = &f.reject {
-                    let op = match d {
-                        Dialect::Postgres => "~",
-                        Dialect::Sqlite => "REGEXP",
-                    };
-                    c.push_str(&format!(" CHECK (NOT ({col} {op} {}))", text(p)));
+                    if let Some(cond) = cond {
+                        let cond = if has { cond } else { format!("NOT ({cond})") };
+                        c.push_str(&format!(" CHECK ({cond})"));
+                    }
                 }
                 cols.push((name, c));
             }

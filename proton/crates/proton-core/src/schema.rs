@@ -37,11 +37,14 @@ pub struct Schema {
 const ATOM_PRELUDE: &str = include_str!("../prelude/atom.toml");
 
 /// A tenant's alias on Atom: a lowercase slug, as in a URL.
-const TENANT_ALIAS: &str = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
+pub(crate) const TENANT_ALIAS: &str = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
+
+/// An identifier with no white space at either end.
+pub(crate) const TRIMMED: &str = "(?s)^[^[:space:]](.*[^[:space:]])?$";
 
 /// What an alias on Atom must not look like: a UUID, which Atom reads as an
 /// id wherever it takes an id or an alias.
-const UUID_SHAPED: &str =
+pub(crate) const UUID_SHAPED: &str =
     "^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$";
 
 /// A field the compiler adds.
@@ -2105,7 +2108,7 @@ impl Resolver {
             external_id.unique = true;
             external_id.length = Some((1, 255));
             // Opaque, but neither starting nor ending with white space.
-            external_id.pattern = Some("(?s)^[^[:space:]](.*[^[:space:]])?$".into());
+            external_id.pattern = Some(TRIMMED.into());
             // How many times the caller was written: Atom's optimistic
             // concurrency compares it, and its triggers count each write.
             let mut revision = implicit_field(

@@ -39,7 +39,7 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" REGEXP '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
+          "\"alias\" TEXT CHECK (length(\"alias\") BETWEEN 1 AND 63 AND \"alias\" NOT GLOB '*[^a-z0-9-]*' AND \"alias\" GLOB '[a-z0-9]*' AND \"alias\" GLOB '*[a-z0-9]') CHECK (NOT ((length(\"alias\") = 32 AND \"alias\" NOT GLOB '*[^0-9a-f]*') OR (\"alias\" GLOB '????????-????-????-????-????????????' AND length(replace(\"alias\", '-', '')) = 32 AND replace(\"alias\", '-', '') NOT GLOB '*[^0-9a-f]*')))"
         ],
         [
           "status",
@@ -206,11 +206,11 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" REGEXP '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
+          "\"alias\" TEXT CHECK (length(\"alias\") BETWEEN 1 AND 63 AND \"alias\" NOT GLOB '*[^a-z0-9-]*' AND \"alias\" GLOB '[a-z0-9]*' AND \"alias\" GLOB '*[a-z0-9]') CHECK (NOT ((length(\"alias\") = 32 AND \"alias\" NOT GLOB '*[^0-9a-f]*') OR (\"alias\" GLOB '????????-????-????-????-????????????' AND length(replace(\"alias\", '-', '')) = 32 AND replace(\"alias\", '-', '') NOT GLOB '*[^0-9a-f]*')))"
         ],
         [
           "external_id",
-          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" <> '' AND \"external_id\" NOT GLOB '[' || char(32, 9, 10, 11, 12, 13) || ']*' AND \"external_id\" NOT GLOB '*[' || char(32, 9, 10, 11, 12, 13) || ']')"
         ],
         [
           "revision",
@@ -278,11 +278,11 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" REGEXP '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
+          "\"alias\" TEXT CHECK (length(\"alias\") BETWEEN 1 AND 63 AND \"alias\" NOT GLOB '*[^a-z0-9-]*' AND \"alias\" GLOB '[a-z0-9]*' AND \"alias\" GLOB '*[a-z0-9]') CHECK (NOT ((length(\"alias\") = 32 AND \"alias\" NOT GLOB '*[^0-9a-f]*') OR (\"alias\" GLOB '????????-????-????-????-????????????' AND length(replace(\"alias\", '-', '')) = 32 AND replace(\"alias\", '-', '') NOT GLOB '*[^0-9a-f]*')))"
         ],
         [
           "external_id",
-          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" <> '' AND \"external_id\" NOT GLOB '[' || char(32, 9, 10, 11, 12, 13) || ']*' AND \"external_id\" NOT GLOB '*[' || char(32, 9, 10, 11, 12, 13) || ']')"
         ],
         [
           "revision",
@@ -350,11 +350,11 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" REGEXP '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
+          "\"alias\" TEXT CHECK (length(\"alias\") BETWEEN 1 AND 63 AND \"alias\" NOT GLOB '*[^a-z0-9-]*' AND \"alias\" GLOB '[a-z0-9]*' AND \"alias\" GLOB '*[a-z0-9]') CHECK (NOT ((length(\"alias\") = 32 AND \"alias\" NOT GLOB '*[^0-9a-f]*') OR (\"alias\" GLOB '????????-????-????-????-????????????' AND length(replace(\"alias\", '-', '')) = 32 AND replace(\"alias\", '-', '') NOT GLOB '*[^0-9a-f]*')))"
         ],
         [
           "external_id",
-          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" <> '' AND \"external_id\" NOT GLOB '[' || char(32, 9, 10, 11, 12, 13) || ']*' AND \"external_id\" NOT GLOB '*[' || char(32, 9, 10, 11, 12, 13) || ']')"
         ],
         [
           "revision",
@@ -422,11 +422,11 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" REGEXP '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
+          "\"alias\" TEXT CHECK (length(\"alias\") BETWEEN 1 AND 63 AND \"alias\" NOT GLOB '*[^a-z0-9-]*' AND \"alias\" GLOB '[a-z0-9]*' AND \"alias\" GLOB '*[a-z0-9]') CHECK (NOT ((length(\"alias\") = 32 AND \"alias\" NOT GLOB '*[^0-9a-f]*') OR (\"alias\" GLOB '????????-????-????-????-????????????' AND length(replace(\"alias\", '-', '')) = 32 AND replace(\"alias\", '-', '') NOT GLOB '*[^0-9a-f]*')))"
         ],
         [
           "external_id",
-          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" <> '' AND \"external_id\" NOT GLOB '[' || char(32, 9, 10, 11, 12, 13) || ']*' AND \"external_id\" NOT GLOB '*[' || char(32, 9, 10, 11, 12, 13) || ']')"
         ],
         [
           "revision",
@@ -494,11 +494,11 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" REGEXP '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
+          "\"alias\" TEXT CHECK (length(\"alias\") BETWEEN 1 AND 63 AND \"alias\" NOT GLOB '*[^a-z0-9-]*' AND \"alias\" GLOB '[a-z0-9]*' AND \"alias\" GLOB '*[a-z0-9]') CHECK (NOT ((length(\"alias\") = 32 AND \"alias\" NOT GLOB '*[^0-9a-f]*') OR (\"alias\" GLOB '????????-????-????-????-????????????' AND length(replace(\"alias\", '-', '')) = 32 AND replace(\"alias\", '-', '') NOT GLOB '*[^0-9a-f]*')))"
         ],
         [
           "external_id",
-          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" <> '' AND \"external_id\" NOT GLOB '[' || char(32, 9, 10, 11, 12, 13) || ']*' AND \"external_id\" NOT GLOB '*[' || char(32, 9, 10, 11, 12, 13) || ']')"
         ],
         [
           "revision",
@@ -566,11 +566,11 @@
         ],
         [
           "alias",
-          "\"alias\" TEXT CHECK (\"alias\" REGEXP '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') CHECK (NOT (\"alias\" REGEXP '^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'))"
+          "\"alias\" TEXT CHECK (length(\"alias\") BETWEEN 1 AND 63 AND \"alias\" NOT GLOB '*[^a-z0-9-]*' AND \"alias\" GLOB '[a-z0-9]*' AND \"alias\" GLOB '*[a-z0-9]') CHECK (NOT ((length(\"alias\") = 32 AND \"alias\" NOT GLOB '*[^0-9a-f]*') OR (\"alias\" GLOB '????????-????-????-????-????????????' AND length(replace(\"alias\", '-', '')) = 32 AND replace(\"alias\", '-', '') NOT GLOB '*[^0-9a-f]*')))"
         ],
         [
           "external_id",
-          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" REGEXP '(?s)^[^[:space:]](.*[^[:space:]])?$')"
+          "\"external_id\" TEXT CHECK (length(\"external_id\") BETWEEN 1 AND 255) CHECK (\"external_id\" <> '' AND \"external_id\" NOT GLOB '[' || char(32, 9, 10, 11, 12, 13) || ']*' AND \"external_id\" NOT GLOB '*[' || char(32, 9, 10, 11, 12, 13) || ']')"
         ],
         [
           "revision",

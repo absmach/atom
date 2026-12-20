@@ -1888,11 +1888,53 @@ SELECT"#,
         let s = crate::compile(&sources).schema.unwrap();
         let pg = crate::sql::ddl(&s, Dialect::Postgres);
         assert!(pg.contains(r#"CHECK ("slug" ~ '^[a-z0-9-]+$')"#), "{pg}");
+        // SQLite has no regular expressions: its table is one any tool may
+        // write, and the write plan checks the pattern.
         let lite = crate::sql::ddl(&s, Dialect::Sqlite);
-        assert!(
-            lite.contains(r#"CHECK ("slug" REGEXP '^[a-z0-9-]+$')"#),
-            "{lite}"
-        );
+        assert!(!lite.contains("REGEXP"), "{lite}");
+        // Atom's own patterns (aliases, external ids) stay in SQLite's
+        // tables, written without regular expressions.
+        let atom = crate::schema::compile_for(
+            &[crate::Source {
+                name: "schema/app.cedarschema".into(),
+                text: "@tenant entity Shop { admin: Role };".into(),
+            }],
+            crate::schema::Runtime::Atom,
+        )
+        .schema
+        .unwrap();
+        let lite = crate::sql::ddl(&atom, Dialect::Sqlite);
+        assert!(!lite.contains("REGEXP"), "{lite}");
+        assert!(lite.contains(r#""alias" GLOB '[a-z0-9]*'"#), "{lite}");
+        assert!(lite.contains(r#""external_id" <> ''"#), "{lite}");
+        let ctx = AccessContext {
+            caller: Caller {
+                kind: "user".into(),
+                id: Value::Int(1),
+            },
+            tenant: None,
+            member: false,
+            roles: BTreeSet::new(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 0,
+            platform_roles: BTreeSet::new(),
+            context: Default::default(),
+        };
+        let values = |slug: &str| {
+            [("slug".to_string(), Some(Value::Text(slug.into())))]
+                .into_iter()
+                .collect::<crate::write::Values>()
+        };
+        for d in [Dialect::Sqlite, Dialect::Postgres] {
+            let e = crate::write::create_plan(&s, "Shop", &values("Not ok"), &ctx, d).unwrap_err();
+            assert_eq!(e, "`slug` must match ^[a-z0-9-]+$");
+            let e = crate::write::update_plan(&s, "Shop", &Value::Int(1), &values("Not ok"), &ctx, d)
+                .unwrap_err();
+            assert_eq!(e, "`slug` must match ^[a-z0-9-]+$");
+            assert!(!crate::write::create_plan(&s, "Shop", &values("ok-1"), &ctx, d)
+                .is_err_and(|e| e.contains("must match")));
+        }
     }
 
     #[test]

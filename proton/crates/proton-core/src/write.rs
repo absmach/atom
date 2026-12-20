@@ -87,6 +87,33 @@ fn refuse_kept(schema: &Schema, m: &Model, values: &Values) -> Result<(), String
     }
 }
 
+/// Refused when a text in `values` does not have its field's `@pattern`,
+/// or has what the field rejects. PostgreSQL checks this again in the
+/// table; SQLite, which has no regular expressions, only here.
+fn refuse_unmatched(m: &Model, values: &Values) -> Result<(), String> {
+    for (name, v) in values {
+        let (Some(f), Some(Value::Text(t))) = (m.fields.get(name), v) else {
+            continue;
+        };
+        let has = |p: &str| {
+            regex::Regex::new(p)
+                .map(|r| r.is_match(t))
+                .map_err(|e| format!("{}.{name}: pattern {p:?}: {e}", m.name))
+        };
+        if let Some(p) = &f.pattern {
+            if !has(p)? {
+                return Err(format!("`{name}` must match {p}"));
+            }
+        }
+        if let Some(p) = &f.reject {
+            if has(p)? {
+                return Err(format!("`{name}` must not match {p}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Refused when `values` put the record in a tenant other than the request's.
 fn refuse_move(
     schema: &Schema,
@@ -264,6 +291,7 @@ pub fn create_plan(
 ) -> Result<Plan, String> {
     let m = model(schema, model_name)?;
     refuse_kept(schema, m, values)?;
+    refuse_unmatched(m, values)?;
     let mut values = values.clone();
     let tenant_field = schema.tenant_field(m).filter(|f| matches!(&m.fields[*f].ty, FieldType::Ref { target } if Some(target) == schema.tenant.as_ref()));
     if let (Some(f), Some(t)) = (tenant_field, &ctx.tenant) {
@@ -344,6 +372,7 @@ pub fn update_plan(
 ) -> Result<Plan, String> {
     let m = model(schema, model_name)?;
     refuse_kept(schema, m, values)?;
+    refuse_unmatched(m, values)?;
     refuse_move(schema, m, values, ctx)?;
     let mut params = BTreeMap::new();
     params.insert(
