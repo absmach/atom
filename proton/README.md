@@ -313,7 +313,8 @@ checks the result in a browser:
    of each role, and as one it is not for. It finds missing and surplus fields
    and actions, buttons Atom would refuse, errors on the page, inputs without
    a label, pages too wide for a phone, and a sign-in token kept where scripts
-   read it. It also signs in through the form. The pictures are in
+   read it. It also signs in through the form, and checks that the person
+   stays signed in when the session's token runs out. The pictures are in
    `.proton/ui/`. It needs Chrome, Chromium or Edge (`PROTON_BROWSER` names
    another program), and seeds with someone in each role. It does not send
    the app's forms: that is for the UI's own tests.
@@ -323,7 +324,9 @@ The check knows a page by marks on its elements, the same in any technology:
 that lets people read their tenant, to learn where they are and their roles.
 
 `proton run` serves the UI and Atom at one address, with Atom under `/atom/`,
-so signing in is Atom's own HttpOnly cookie. In production any web server does
+so signing in is Atom's own HttpOnly cookies: one for the session, and one that
+renews it (`POST /atom/auth/refresh`, with `ATOM_REFRESH_TOKENS_ENABLED=true`, as
+`proton run` sets it; set it in production too). In production any web server does
 the same, and `ATOM_PUBLIC_BASE_URL` (or `ATOM_CORS_ALLOWED_ORIGINS`) is that
 address:
 

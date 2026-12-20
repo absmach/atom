@@ -9,6 +9,10 @@ use anyhow::Result;
 use proton_core::screens::{Kind, Screen};
 use serde_json::{json, Value};
 
+/// Atom's cookies: the session's token, and what renews it.
+const SESSION: &str = "atom_token";
+const REFRESH: &str = "atom_refresh";
+
 impl Check<'_> {
     /// Nobody signed in gets the sign-in page, and it signs in.
     pub fn sign_in(&mut self) -> Result<Option<Visit>> {
@@ -47,6 +51,10 @@ impl Check<'_> {
                         .push(format!("{e} has no label a screen reader could say"));
                 }
                 self.fill_in(&mut tab, v, &s.id, &mut visit)?;
+                if visit.problems.is_empty() {
+                    visit.problems.append(&mut tab.wrong);
+                    self.stays(&mut tab, &url, &s.id, &mut visit)?;
+                }
             }
             _ => visit.problems.push(format!(
                 "{} without signing in does not show the sign-in page (data-screen=\"{SIGN_IN}\")",
@@ -56,6 +64,29 @@ impl Check<'_> {
         visit.problems.append(&mut tab.wrong);
         self.browser.close(tab);
         Ok(Some(visit))
+    }
+
+    /// The session's token has run out: the page renews it, and nobody has to
+    /// sign in again.
+    fn stays(&mut self, tab: &mut Tab, url: &str, at: &str, visit: &mut Visit) -> Result<()> {
+        if !self.browser.cookies(tab, url)?.iter().any(|c| c == REFRESH) {
+            return Ok(());
+        }
+        self.browser.forget(tab, url, SESSION)?;
+        self.browser.open(tab, url)?;
+        let there = format!(
+            "(() => {{ const e = document.querySelector('[data-screen=\"{at}\"]'); return e && true }})()"
+        );
+        let stayed = self.browser.until(tab, &there, WAIT)? == json!(true);
+        tab.wrong.retain(|w| !w.ends_with(" answered 401"));
+        if !stayed {
+            visit.problems.push(
+                "signs the person out when the session's token runs out, where \
+                 `POST /atom/auth/refresh` with no body would renew it"
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn fill_in(

@@ -218,6 +218,23 @@ impl Browser {
         }
     }
 
+    /// The names of the cookies the tab's person has for `url`.
+    pub fn cookies(&mut self, t: &Tab, url: &str) -> Result<Vec<String>> {
+        let ask = json!({ "urls": [url] });
+        let a = self.call(Some(&t.session), "Network.getCookies", ask)?;
+        let all = a["cookies"].as_array().into_iter().flatten();
+        Ok(all
+            .filter_map(|c| Some(c["name"].as_str()?.to_string()))
+            .collect())
+    }
+
+    /// Take one away, as when it has run out.
+    pub fn forget(&mut self, t: &Tab, url: &str, cookie: &str) -> Result<()> {
+        let which = json!({ "name": cookie, "url": url });
+        self.call(Some(&t.session), "Network.deleteCookies", which)?;
+        Ok(())
+    }
+
     pub fn picture(&mut self, t: &Tab, file: &Path) -> Result<()> {
         let a = self.call(Some(&t.session), "Page.captureScreenshot", json!({}))?;
         let data = a["data"].as_str().context("no picture")?;

@@ -235,6 +235,9 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
         "paths": {
             "/auth/login": { "post": operation("signIn", "Sign in; sets the session cookie", Some(credentials), Some(("200", json!({ "type": "object" })))) },
             "/auth/logout": { "post": operation("signOut", "Sign out; clears the session cookie", None, Some(("200", session.clone()))) },
+            "/auth/refresh": { "post": operation("renew", "Renew a session that ran out, by its cookie: send no body. 401: sign in again", None, Some(("200", json!({ "type": "object", "properties": {
+                "access_token_expires_at": { "type": "string", "format": "date-time" },
+                "refresh_token_expires_at": { "type": "string", "format": "date-time" } } })))) },
             "/auth/session": { "get": operation("session", "Who is signed in, if anyone", None, Some(("200", session))) },
             "/tenants": { "get": operation("tenants", "The tenants the person may see", None, Some(("200", tenants))) },
             "/tenants/{id}/my-roles": { "get": my_roles },

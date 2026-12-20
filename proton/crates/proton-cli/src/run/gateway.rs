@@ -161,8 +161,9 @@ fn serve(mut client: TcpStream, ports: Ports) {
     }
     if let Some(who) = head.path.strip_prefix(SIGN_IN) {
         return match sign_in(who, ports.atom) {
-            Ok((cookie, to)) => {
-                let headers = [("Set-Cookie", cookie.as_str()), ("Location", to.as_str())];
+            Ok((cookies, to)) => {
+                let mut headers = vec![("Location", to.as_str())];
+                headers.extend(cookies.iter().map(|c| ("Set-Cookie", c.as_str())));
                 say(&mut client, "303 See Other", &headers, "")
             }
             Err(e) => say(&mut client, "502 Bad Gateway", &[], &format!("{e:#}")),
@@ -206,8 +207,9 @@ fn say(client: &mut TcpStream, status: &str, headers: &[(&str, &str)], text: &st
     let _ = client.write_all(out.as_bytes());
 }
 
-/// Sign in to Atom as `rest` of the address says: the cookie, and where to go.
-fn sign_in(rest: &str, atom: u16) -> Result<(String, String)> {
+/// Sign in to Atom as `rest` of the address says: the cookies, and where
+/// to go.
+fn sign_in(rest: &str, atom: u16) -> Result<(Vec<String>, String)> {
     let (who, to) = rest.split_once("?to=").unwrap_or((rest, "/"));
     let (who, to) = (unescape(who)?, unescape(to)?);
     // Only to the UI itself.
@@ -219,9 +221,11 @@ fn sign_in(rest: &str, atom: u16) -> Result<(String, String)> {
     let body = json!({ "identifier": who, "secret": PASSWORD }).to_string();
     let json = [("Content-Type", "application/json")];
     let a = http::ask(atom, "POST", "/auth/login", &json, &body)?;
-    let cookie = a.header("set-cookie").next().map(str::to_string);
-    let cookie = cookie.with_context(|| format!("{who} cannot sign in: {}", a.body))?;
-    Ok((cookie, to))
+    let cookies: Vec<String> = a.header("set-cookie").map(str::to_string).collect();
+    if cookies.is_empty() {
+        bail!("{who} cannot sign in: {}", a.body);
+    }
+    Ok((cookies, to))
 }
 
 fn unescape(s: &str) -> Result<String> {
@@ -265,7 +269,10 @@ mod tests {
 
     #[test]
     fn one_address_for_the_ui_and_atom() {
-        let atom = echo("atom", "Set-Cookie: atom_token=t; HttpOnly\r\n");
+        let atom = echo(
+            "atom",
+            "Set-Cookie: atom_token=t; HttpOnly\r\nSet-Cookie: atom_refresh=r; HttpOnly\r\n",
+        );
         let g = Gateway::start(atom, echo("ui", "")).unwrap();
         let get = |path: &str| http::ask(g.port, "GET", path, &[], "").unwrap();
         assert_eq!(get("/orders?x=1").body, "ui GET /orders?x=1");
@@ -276,7 +283,11 @@ mod tests {
         let a = get(&url);
         assert_eq!(a.status, 303, "{}", a.body);
         assert_eq!(a.header("location").next(), Some("/orders?tenant=1"));
-        assert!(a.header("set-cookie").next().unwrap().contains("HttpOnly"));
+        let cookies: Vec<_> = a.header("set-cookie").collect();
+        assert_eq!(
+            cookies,
+            ["atom_token=t; HttpOnly", "atom_refresh=r; HttpOnly"]
+        );
         for away in ["//evil.test", "https://evil.test", "/\\evil.test"] {
             let a = get(&sign_in_url("", "Ana", away));
             assert_eq!(a.header("location").next(), Some("/"), "{away}");

@@ -285,6 +285,8 @@ impl Run {
             )
             .env("ADMIN_SECRET", database::PASSWORD)
             .env("ATOM_RATE_LIMIT_ENABLED", "false")
+            // The UI renews a session that ran out by its cookie.
+            .env("ATOM_REFRESH_TOKENS_ENABLED", "true")
             .env("ATOM_STORAGE_BACKEND", "local")
             .env("ATOM_STORAGE_LOCAL_PATH", local.join("files"))
             // The development keys of Atom's .env.example.

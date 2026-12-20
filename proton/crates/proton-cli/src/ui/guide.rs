@@ -363,9 +363,17 @@ way.
 - Code on a server of the UI's own reaches Atom at `$ATOM_URL`, without the
   prefix, and sends the `atom_token` cookie's value as `Authorization: Bearer`.
 - **Sign-in** is `POST /atom/auth/login` with `identifier` and `secret`. Atom
-  sets an HttpOnly cookie, which the browser sends by itself: never store, log
-  or pass on the token in the answer. `GET /atom/auth/session` says who is
-  signed in, `POST /atom/auth/logout` ends it. On a 401, show the sign-in page.
+  sets HttpOnly cookies, which the browser sends by itself: never store, log
+  or pass on the tokens in the answer. `GET /atom/auth/session` says who is
+  signed in, `POST /atom/auth/logout` ends it.
+- **Staying signed in**: the session's token runs out after a while, often in
+  the middle of work. In the one module for all calls, on a 401 send
+  `POST /atom/auth/refresh` with no body, then the request again, once. Only
+  when the refresh answers 401 show the sign-in page. A refresh works once and
+  a second at the same time ends the session, so requests that fail together
+  wait for one refresh, and tabs take turns:
+  `navigator.locks.request(\"atom-refresh\", …)`. Do not refresh from a server
+  of the UI's own. What the person typed is still there after signing in again.
 - **The tenant**: `GET /atom/tenants` lists those the person sees, and
   `GET /atom/tenants/<id>/my-roles` their roles there. With several, let them
   switch; `?tenant=<id>` in the address picks one. Send `tenant_id` with every
