@@ -524,6 +524,7 @@ pub fn request(
         roles,
         member,
         now,
+        clock: crate::clock::Clock::at(now, None),
         platform_roles: BTreeSet::new(),
         context: BTreeMap::new(),
     })
@@ -552,6 +553,7 @@ fn asked(schema: &Schema, suite: &Suite, caller: &str, tenant: Option<i64>) -> R
         roles: BTreeSet::new(),
         member: false,
         now: suite.now,
+        clock: crate::clock::Clock::at(suite.now, None),
         platform_roles: BTreeSet::new(),
         context: BTreeMap::new(),
     })

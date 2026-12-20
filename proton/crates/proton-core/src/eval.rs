@@ -177,6 +177,9 @@ pub struct Request {
     /// Whether the caller is a member of the tenant.
     pub member: bool,
     pub now: i64,
+    /// The calendar at `now` in the tenant's time zone.
+    #[serde(default)]
+    pub clock: crate::clock::Clock,
     /// Roles the caller holds on the platform, outside any tenant (Atom's
     /// `atom-admin`).
     #[serde(default)]
@@ -535,6 +538,7 @@ impl<'a> Evaluator<'a> {
             }
             Term::Lit { value } => lit_v(value),
             Term::Now => V::Int(self.req.now),
+            Term::Clock { part } => V::Int(self.req.clock.get(*part)),
             Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => {
                 match (self.term(lhs, ent), self.term(rhs, ent)) {
                     (V::Int(a), V::Int(b)) => V::Int(if matches!(t, Term::Add { .. }) {

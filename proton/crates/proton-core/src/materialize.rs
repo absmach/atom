@@ -64,7 +64,7 @@ pub fn problems(schema: &Schema) -> Vec<Diagnostic> {
 fn reads_now(p: &Pred) -> bool {
     fn term(t: &Term) -> bool {
         match t {
-            Term::Now => true,
+            Term::Now | Term::Clock { .. } => true,
             Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => term(lhs) || term(rhs),
             _ => false,
         }

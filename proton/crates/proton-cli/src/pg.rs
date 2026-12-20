@@ -272,6 +272,7 @@ impl PgSandbox {
                 ("tenant".into(), req.tenant.map_or(V::Null, V::Int)),
                 ("now".into(), V::Int(suite.now)),
             ];
+            binds.extend(req.clock.params().map(|(n, v)| (n, V::Int(v))));
             binds.extend(l.params.iter().map(|(n, v)| {
                 let v = match v {
                     Value::Bool(b) => V::Bool(*b),

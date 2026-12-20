@@ -421,7 +421,10 @@ fn probe(
                 "caller_kind" => V::Text(kind.into()),
                 "tenant" => tenant.map_or(V::Null, V::Int),
                 "now" => V::Int(now),
-                _ => V::Null,
+                n => match proton_core::clock::Part::of_param(n) {
+                    Some(p) => V::Int(req.map_or_else(Default::default, |r| r.clock).get(p)),
+                    None => V::Null,
+                },
             };
             (n, v)
         })
@@ -833,6 +836,7 @@ impl Sandbox {
             (":tenant".into(), req.tenant.map_or(Sq::Null, Sq::Integer)),
             (":now".into(), Sq::Integer(now)),
         ];
+        params.extend(req.clock.params().map(|(n, v)| (format!(":{n}"), Sq::Integer(v))));
         params.extend(l.params.iter().map(|(n, v)| {
             let v = match v {
                 Value::Bool(b) => Sq::Integer(i64::from(*b)),
@@ -1101,6 +1105,7 @@ mod tests {
                 scopes: None,
                 scoped_records: Vec::new(),
                 now: req.now,
+                clock: req.clock,
                 platform_roles: Default::default(),
                 context: Default::default(),
             };
@@ -1192,6 +1197,7 @@ mod tests {
                 scopes: None,
                 scoped_records: Vec::new(),
                 now: req.now,
+                clock: req.clock,
                 platform_roles: Default::default(),
                 context: Default::default(),
             };
@@ -1260,6 +1266,7 @@ mod tests {
                     scopes: None,
                     scoped_records: Vec::new(),
                     now: req.now,
+                    clock: req.clock,
                     platform_roles: Default::default(),
                     context: Default::default(),
                 };
@@ -1395,6 +1402,7 @@ mod tests {
                 scopes: None,
                 scoped_records: Vec::new(),
                 now: req.now,
+                clock: req.clock,
                 platform_roles: Default::default(),
                 context: Default::default(),
             }
@@ -1526,6 +1534,7 @@ mod tests {
                         None,
                         1000,
                         suite.now,
+                        &proton_core::clock::Clock::at(suite.now, None),
                         Dialect::Sqlite,
                     )
                     .unwrap();
@@ -1551,6 +1560,7 @@ mod tests {
                                 scopes: None,
                                 scoped_records: Vec::new(),
                                 now: req.now,
+                                clock: req.clock,
                                 platform_roles: Default::default(),
                                 context: Default::default(),
                             };
@@ -1591,6 +1601,7 @@ mod tests {
             None,
             1000,
             suite.now,
+            &proton_core::clock::Clock::at(suite.now, None),
             Dialect::Sqlite,
         )
         .unwrap();
@@ -1606,6 +1617,7 @@ mod tests {
                 Some(&Value::Int(first[1].parse().unwrap())),
                 1000,
                 suite.now,
+                &proton_core::clock::Clock::at(suite.now, None),
                 Dialect::Sqlite,
             )
             .unwrap();
@@ -1662,6 +1674,7 @@ mod tests {
                     scopes: None,
                     scoped_records: Vec::new(),
                     now: req.now,
+                    clock: req.clock,
                     platform_roles: Default::default(),
                     context: Default::default(),
                 };
@@ -1748,6 +1761,7 @@ mod tests {
                 id: Value::Int(10),
             }],
             now: req.now,
+            clock: req.clock,
             platform_roles: Default::default(),
             context: Default::default(),
         };
@@ -1892,6 +1906,7 @@ mod tests {
                     scopes: None,
                     scoped_records: Vec::new(),
                     now: req.now,
+                    clock: req.clock,
                     platform_roles: Default::default(),
                     context: Default::default(),
                 };

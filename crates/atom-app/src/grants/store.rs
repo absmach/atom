@@ -244,6 +244,9 @@ impl App {
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
+        // The time, and the calendar in the tenant's time zone, as the
+        // caller's own requests have them.
+        let at = crate::context(&mut tx, self.schema(), caller, Some(tenant)).await?;
         let text = |u: Uuid| proton_core::list::Value::Text(u.to_string());
         let plan = proton_core::contract::holders_plan(
             self.schema(),
@@ -254,9 +257,8 @@ impl App {
             &sets,
             after.map(text).as_ref(),
             limit,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64),
+            at.now,
+            &at.clock,
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;

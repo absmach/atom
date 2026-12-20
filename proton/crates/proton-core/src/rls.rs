@@ -41,6 +41,7 @@ fn body(schema: &Schema, m: &Model, target: &Target) -> String {
             "caller_kind" => "proton_caller_kind()".into(),
             "tenant" => "proton_tenant()".into(),
             "now" => "proton_now()".into(),
+            clock if crate::clock::Part::of_param(clock).is_some() => format!("proton_{clock}()"),
             role if role.starts_with("role_") => {
                 // The roles that hold this one: itself and every role including it.
                 let r = &role[5..];
@@ -69,6 +70,17 @@ fn preamble(schema: &Schema) -> String {
          $$ SELECT nullif(current_setting('proton.tenant', true), '')::bigint $$;\n\
          CREATE OR REPLACE FUNCTION proton_now() RETURNS bigint LANGUAGE sql STABLE AS\n\
          $$ SELECT coalesce(nullif(current_setting('proton.now', true), '')::bigint, extract(epoch FROM now())::bigint) $$;\n",
+    );
+    let _ = write!(
+        s,
+        "CREATE OR REPLACE FUNCTION proton_local() RETURNS timestamp LANGUAGE sql STABLE AS\n\
+         $$ SELECT to_timestamp(proton_now()) AT TIME ZONE 'UTC' $$;\n\
+         CREATE OR REPLACE FUNCTION proton_clock_weekday() RETURNS bigint LANGUAGE sql STABLE AS\n\
+         $$ SELECT extract(isodow FROM proton_local())::bigint $$;\n\
+         CREATE OR REPLACE FUNCTION proton_clock_hour() RETURNS bigint LANGUAGE sql STABLE AS\n\
+         $$ SELECT extract(hour FROM proton_local())::bigint $$;\n\
+         CREATE OR REPLACE FUNCTION proton_clock_minute() RETURNS bigint LANGUAGE sql STABLE AS\n\
+         $$ SELECT extract(minute FROM proton_local())::bigint $$;\n"
     );
     let mm = schema.models.values().find(|m| m.membership);
     match mm.and_then(|m| membership_columns(m).map(|c| (m, c))) {

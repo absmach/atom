@@ -233,6 +233,11 @@ pub enum Term {
         value: Lit,
     },
     Now,
+    /// `context.weekday`, `context.hour` or `context.minute`: the calendar
+    /// at `now` in the tenant's time zone.
+    Clock {
+        part: crate::clock::Part,
+    },
     Add {
         lhs: Box<Term>,
         rhs: Box<Term>,
@@ -487,6 +492,7 @@ impl fmt::Display for Term {
             Term::Lit { value: Lit::Str(s) } => write!(f, "\"{s}\""),
             Term::Lit { value } => write!(f, "{value}"),
             Term::Now => write!(f, "context.now"),
+            Term::Clock { part } => write!(f, "context.{}", part.name()),
             Term::Add { lhs, rhs } => write!(f, "{lhs} + {rhs}"),
             Term::Sub { lhs, rhs } => write!(f, "{lhs} - {rhs}"),
         }

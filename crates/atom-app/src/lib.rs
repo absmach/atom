@@ -666,6 +666,7 @@ mod tests {
             scopes: None,
             scoped_records: Vec::new(),
             now: 1_700_000_000,
+            clock: Default::default(),
             platform_roles: Default::default(),
             context: Default::default(),
         }

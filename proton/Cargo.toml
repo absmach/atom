@@ -28,6 +28,7 @@ sha2 = "0.10"
 base64 = "0.22"
 rusqlite = { version = "0.37", features = ["bundled", "functions"] }
 regex = "1"
+jiff = "1.1"
 postgres = "0.19"
 cedar-policy = "4.15"
 

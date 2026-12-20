@@ -172,6 +172,7 @@ fn finish(
                 ColumnType::PrincipalKind,
             ),
             "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+            n if n.starts_with("clock_") => crate::contract::clock_bind(n, &ctx.clock)?,
             "now" => (
                 Source::Now,
                 Some(Value::Int(ctx.now)),
@@ -642,6 +643,7 @@ mod tests {
             scopes: None,
             scoped_records: Vec::new(),
             now: 0,
+            clock: Default::default(),
             platform_roles: Default::default(),
             context: Default::default(),
         }

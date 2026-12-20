@@ -6157,6 +6157,7 @@ version = "0.1.0"
 dependencies = [
  "cedar-policy",
  "indexmap 2.14.2",
+ "jiff 1.1.0",
  "miette",
  "regex",
  "serde",

@@ -146,6 +146,8 @@ pub struct Encoder {
     /// Grant variables: template, record node, the parent field a write
     /// replaced (if any), and the variable.
     grants: Vec<(String, usize, Option<String>, String)>,
+    /// Whether a rule read the calendar: a counterexample shows it then.
+    clock_read: bool,
 }
 
 fn q(s: &str) -> String {
@@ -205,6 +207,7 @@ impl Encoder {
             kind_names: Vec::new(),
             ent_model: HashMap::new(),
             grants: Vec::new(),
+            clock_read: false,
         };
         e.kind_names = schema
             .principal_kinds()
@@ -227,6 +230,14 @@ impl Encoder {
         }
         e.var("member", Sort::Bool);
         e.var("now", Sort::Int);
+        // The calendar is the runtime's, from `now` and a time zone: any
+        // day and time of day may come with any `now`.
+        for part in crate::clock::Part::ALL {
+            let (lo, hi) = part.range();
+            let v = e.var(&part.param(), Sort::Int);
+            let v = q(&e.nodes[v].sym);
+            e.axioms.push(format!("(and (<= {lo} {v}) (<= {v} {hi}))"));
+        }
         e.role_axioms(schema, Roles::Held);
         e
     }
@@ -602,6 +613,10 @@ impl Encoder {
             }
             Term::CallerKind => (Tv::CallerKind, vec![]),
             Term::Now => (Tv::Int(q("now")), vec![]),
+            Term::Clock { part } => {
+                self.clock_read = true;
+                (Tv::Int(q(&part.param())), vec![])
+            }
             Term::Lit { value } => match value {
                 Lit::Bool(b) => (Tv::Bool(b.to_string()), vec![]),
                 Lit::Int(i) => (Tv::Int(num(*i)), vec![]),
@@ -1199,6 +1214,15 @@ impl Encoder {
             roles: roles(Roles::Held),
             member: named_bool("member"),
             now: named_int("now"),
+            clock: if self.clock_read {
+                crate::clock::Clock {
+                    weekday: named_int("clock_weekday"),
+                    hour: named_int("clock_hour"),
+                    minute: named_int("clock_minute"),
+                }
+            } else {
+                Default::default()
+            },
             platform_roles: schema
                 .platform_roles()
                 .into_iter()

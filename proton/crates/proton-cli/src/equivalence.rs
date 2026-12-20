@@ -286,12 +286,13 @@ pub fn differences(db: &mut dyn Db, schema: &Schema, suite: &Suite) -> Result<Co
             .get(&req.caller.model)
             .and_then(|m| m.principal.as_ref())
             .map_or("user", |k| k.as_str());
-        let params = vec![
+        let mut params = vec![
             ("caller".to_string(), V::Int(req.caller.id)),
             ("caller_kind".to_string(), V::Text(kind.into())),
             ("tenant".to_string(), tenant.map_or(V::Null, V::Int)),
             ("now".to_string(), V::Int(suite.now)),
         ];
+        params.extend(req.clock.params().map(|(n, v)| (n, V::Int(v))));
         for (m, qs) in models.iter().zip(&asked) {
             for q in qs {
                 compared.requests += 1;

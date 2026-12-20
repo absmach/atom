@@ -13,5 +13,6 @@ toml.workspace = true
 indexmap.workspace = true
 thiserror.workspace = true
 regex.workspace = true
+jiff.workspace = true
 cedar-policy.workspace = true
 miette = "7"

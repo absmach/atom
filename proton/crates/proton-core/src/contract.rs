@@ -41,6 +41,10 @@ pub struct AccessContext {
     pub scoped_records: Vec<ScopedRecord>,
     /// Seconds since the Unix epoch.
     pub now: i64,
+    /// The calendar at `now` in the tenant's time zone, as the runtime
+    /// works it out ([`crate::clock::Clock::at`]).
+    #[serde(default)]
+    pub clock: crate::clock::Clock,
     /// Roles the caller holds on the platform, outside any tenant (Atom's
     /// `atom-admin`); rules name them as `context.platform_roles`.
     #[serde(default)]
@@ -218,6 +222,8 @@ pub enum Source {
     CallerKind,
     Tenant,
     Now,
+    /// `context.weekday`, `hour` or `minute`.
+    Clock,
     /// A value of the request itself: a filter, or where the page starts.
     Query {
         name: String,
@@ -403,6 +409,7 @@ pub fn ids_plan(
                 Some(Value::Text(ctx.caller.kind.clone())),
                 ColumnType::PrincipalKind,
             ),
+            n if n.starts_with("clock_") => clock_bind(n, &ctx.clock)?,
             "now" => (
                 Source::Now,
                 Some(Value::Int(ctx.now)),
@@ -539,6 +546,7 @@ fn list_or_count(
                 ColumnType::PrincipalKind,
             ),
             "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+            n if n.starts_with("clock_") => clock_bind(n, &ctx.clock)?,
             "now" => (
                 Source::Now,
                 Some(Value::Int(ctx.now)),
@@ -739,6 +747,7 @@ fn request_bind(ctx: &AccessContext, own: &str, id: &Value, name: &str) -> Resul
             ColumnType::PrincipalKind,
         ),
         "tenant" => (Source::Tenant, ctx.tenant.clone(), ColumnType::Id),
+        n if n.starts_with("clock_") => clock_bind(n, &ctx.clock)?,
         "now" => (
             Source::Now,
             Some(Value::Int(ctx.now)),
@@ -754,6 +763,19 @@ fn request_bind(ctx: &AccessContext, own: &str, id: &Value, name: &str) -> Resul
         other => return Err(missing(other)),
     };
     Ok(Bind { source, value, ty })
+}
+
+/// A `:clock_<part>` parameter: that part of `clock`.
+pub(crate) fn clock_bind(
+    name: &str,
+    clock: &crate::clock::Clock,
+) -> Result<(Source, Option<Value>, ColumnType), String> {
+    let part = crate::clock::Part::of_param(name).ok_or_else(|| missing(name))?;
+    Ok((
+        Source::Clock,
+        Some(Value::Int(clock.get(part))),
+        ColumnType::Scalar { scalar: Scalar::Int },
+    ))
 }
 
 /// Who may do `target` on record `id` of `model`: the tenant's active
@@ -773,6 +795,7 @@ pub fn holders_plan(
     after: Option<&Value>,
     limit: u32,
     now: i64,
+    clock: &crate::clock::Clock,
     d: Dialect,
 ) -> Result<Plan, String> {
     let m = schema
@@ -857,6 +880,7 @@ pub fn holders_plan(
     let (sql, binds) = bind(&text, d, |name| {
         let (source, value, ty) = match name {
             "tenant" => (Source::Tenant, Some(tenant.clone()), ColumnType::Id),
+            n if n.starts_with("clock_") => clock_bind(n, clock)?,
             "now" => (
                 Source::Now,
                 Some(Value::Int(now)),
@@ -1177,6 +1201,7 @@ mod tests {
             scopes: None,
             scoped_records: Vec::new(),
             now: 1_700_000_000,
+            clock: Default::default(),
             platform_roles: BTreeSet::new(),
             context: Default::default(),
         }
@@ -1226,6 +1251,7 @@ mod tests {
             scopes: None,
             scoped_records: Vec::new(),
             now: 1_700_000_000,
+            clock: Default::default(),
             platform_roles: BTreeSet::new(),
             context: subtopic
                 .map(|v| ("subtopic".to_string(), v.to_string()))
@@ -1327,6 +1353,7 @@ mod tests {
             scopes: None,
             scoped_records: Vec::new(),
             now: 1_700_000_000,
+            clock: Default::default(),
             platform_roles: platform.iter().map(|r| r.to_string()).collect(),
             context: Default::default(),
         };
@@ -1438,6 +1465,7 @@ mod tests {
             scopes: None,
             scoped_records: Vec::new(),
             now: 1_700_000_000,
+            clock: Default::default(),
             platform_roles: BTreeSet::new(),
             context: Default::default(),
         };
@@ -1918,6 +1946,7 @@ SELECT"#,
             scopes: None,
             scoped_records: Vec::new(),
             now: 0,
+            clock: Default::default(),
             platform_roles: BTreeSet::new(),
             context: Default::default(),
         };
@@ -1977,6 +2006,33 @@ SELECT"#,
         }];
         let d = crate::compile(&wrong).diagnostics;
         assert!(d.iter().any(|d| d.code == "P0181"), "{d:?}");
+    }
+
+    #[test]
+    fn a_rule_reads_the_calendar_in_the_tenants_time_zone() {
+        let sources = [
+            crate::Source {
+                name: "schema/app.cedarschema".into(),
+                text: "@tenant entity Shop { admin: Role };\nentity Note in [Shop] { shop: Shop };".into(),
+            },
+            crate::Source {
+                name: "schema/access.cedar".into(),
+                text: r#"permit (principal, action == Action::"read", resource is Note)
+                    when { context.weekday <= 5 && context.hour >= 9 && context.hour < 17 };"#
+                    .into(),
+            },
+        ];
+        let s = crate::compile(&sources).schema.unwrap();
+        let mut ctx = ctx(true);
+        ctx.clock = crate::clock::Clock { weekday: 2, hour: 10, minute: 0 };
+        let plan = check_plan(&s, "Note", &Value::Int(1), Action::Read, &ctx, Dialect::Sqlite).unwrap();
+        let bound = |p: crate::clock::Part| {
+            plan.binds
+                .iter()
+                .filter(|b| b.source == Source::Clock)
+                .any(|b| b.value == Some(Value::Int(ctx.clock.get(p))))
+        };
+        assert!(bound(crate::clock::Part::Weekday) && bound(crate::clock::Part::Hour), "{plan:?}");
     }
 
     #[test]

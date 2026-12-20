@@ -1019,7 +1019,7 @@ const SOURCES: usize = 200;
 fn row_free_term(t: &Term) -> bool {
     match t {
         Term::Field { .. } | Term::Record => false,
-        Term::Caller | Term::CallerKind | Term::Lit { .. } | Term::Now => true,
+        Term::Caller | Term::CallerKind | Term::Lit { .. } | Term::Now | Term::Clock { .. } => true,
         Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => row_free_term(lhs) && row_free_term(rhs),
     }
 }
@@ -1551,6 +1551,11 @@ impl<'s> Lower<'s> {
             },
             Term::Now => Sv {
                 v: ":now".into(),
+                kind: None,
+                nullable: false,
+            },
+            Term::Clock { part } => Sv {
+                v: format!(":{}", part.param()),
                 kind: None,
                 nullable: false,
             },

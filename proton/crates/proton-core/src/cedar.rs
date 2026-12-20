@@ -150,9 +150,9 @@ pub fn schema_text(schema: &Schema, raw: &[(String, RawRule)]) -> String {
     let all: Vec<&str> = schema.models.keys().map(String::as_str).collect();
     // On Atom a request also carries the caller's platform roles.
     let ctx = if schema.runtime == crate::Runtime::Atom {
-        "context: { \"now\": Long, \"platform_roles\": Set<String> }"
+        "context: { \"now\": Long, \"weekday\": Long, \"hour\": Long, \"minute\": Long, \"platform_roles\": Set<String> }"
     } else {
-        "context: { \"now\": Long }"
+        "context: { \"now\": Long, \"weekday\": Long, \"hour\": Long, \"minute\": Long }"
     };
     let ps = principals.join(", ");
     s.push_str(&format!(
@@ -676,6 +676,8 @@ enum Place {
     Record(Vec<String>),
     Principal,
     ContextNow,
+    /// `context.weekday`, `context.hour`, `context.minute`.
+    Clock(crate::clock::Part),
     /// `context.platform_roles`, on Atom.
     PlatformRoles,
     /// A request attribute an action declares: `context.subtopic`.
@@ -702,6 +704,11 @@ impl Tr<'_> {
                 && attr == "now" =>
             {
                 Some(Place::ContextNow)
+            }
+            None if dot["left"].get("Var").and_then(Value::as_str) == Some("context")
+                && crate::clock::Part::named(&attr).is_some() =>
+            {
+                crate::clock::Part::named(&attr).map(Place::Clock)
             }
             None if dot["left"].get("Var").and_then(Value::as_str) == Some("context")
                 && attr == "platform_roles" =>
@@ -991,6 +998,7 @@ impl Tr<'_> {
         match self.place(e) {
             Some(Place::Principal) => Ok(Term::Caller),
             Some(Place::ContextNow) => Ok(Term::Now),
+            Some(Place::Clock(part)) => Ok(Term::Clock { part }),
             Some(Place::PlatformRoles) => tr_fail("ask for one role: `context.platform_roles.contains(\"atom-admin\")`"),
             Some(Place::Context(name)) => tr_fail(format!(
                 "compare `context.{name}` with a string: `context.{name} == \"x\"` or `context.{name} like \"x/*\"`"
@@ -1042,11 +1050,15 @@ impl Tr<'_> {
 /// A request's Cedar context: the time, on Atom the caller's platform roles,
 /// and the attributes `action` declares (an absent one is empty).
 fn context_json(schema: &Schema, req: &Request, action: &str) -> Value {
-    let mut ctx = if schema.runtime == crate::Runtime::Atom {
-        json!({ "now": req.now, "platform_roles": req.platform_roles })
-    } else {
-        json!({ "now": req.now })
-    };
+    let mut ctx = json!({
+        "now": req.now,
+        "weekday": req.clock.weekday,
+        "hour": req.clock.hour,
+        "minute": req.clock.minute,
+    });
+    if schema.runtime == crate::Runtime::Atom {
+        ctx["platform_roles"] = json!(req.platform_roles);
+    }
     for a in schema.context.get(action).into_iter().flatten() {
         ctx[a] = json!(req.context.get(a).cloned().unwrap_or_default());
     }

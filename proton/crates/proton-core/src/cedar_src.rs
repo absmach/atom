@@ -242,7 +242,9 @@ pub(crate) fn schema_table(
                 .flatten()
             {
                 let at = format!("action {name}.context.{attr}");
-                if matches!(attr.as_str(), "now" | "platform_roles") {
+                if matches!(attr.as_str(), "now" | "platform_roles")
+                    || crate::clock::Part::named(attr).is_some()
+                {
                     diags.push(fail(
                         file,
                         at,
