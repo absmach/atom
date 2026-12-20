@@ -43,7 +43,8 @@ proton-studio examples/projects
 
 `make install` builds in release mode and puts `proton` (the CLI) and
 `proton-studio` (the desktop app) in `~/.local/bin`, and the Claude Code
-plugin in `~/.local/share/proton`; it says so if
+plugin in `~/.local/share/proton`, with Studio's icon and an entry in the
+desktop's menu that opens the project you had open last; it says so if
 `~/.local/bin` is not on your PATH. `proton prove examples/projects` runs
 the same proofs from the command line.
 

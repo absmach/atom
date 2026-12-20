@@ -28,6 +28,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::schema::Runtime;
 use proton_core::verify::Status;
+use std::sync::{Arc, LazyLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -540,7 +541,15 @@ impl Studio {
             .border_color(theme.border)
             .bg(theme.title_bar)
             .child(self.corner(edges.0, true, cx))
-            .child(div().font_weight(FontWeight::BOLD).child("◉ Proton Studio"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .font_weight(FontWeight::BOLD)
+                    .child(img(logo()).size_5())
+                    .child("Proton Studio"),
+            )
             .child(nav)
             .child(div().flex_1())
             .child(crate::projects::menu(&self.workspace.read(cx).dir))
@@ -654,4 +663,13 @@ impl Render for Studio {
             .when_some(facts.as_ref(), |d, f| d.child(self.next_line(f, cx)))
             .child(div().flex_1().min_h_0().child(self.split.render(panes, cx)))
     }
+}
+
+/// Proton's logo, drawn from the same file the desktop shows.
+fn logo() -> Arc<Image> {
+    static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
+        let svg = include_bytes!("../../../proton.svg");
+        Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+    });
+    LOGO.clone()
 }

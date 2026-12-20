@@ -53,9 +53,12 @@ fn main() {
         }
         return;
     }
-    let dir = args
-        .first()
-        .map_or_else(|| PathBuf::from("."), PathBuf::from);
+    let dir = match args.first().map(String::as_str) {
+        // From the desktop's menu: the project opened last, if any is left.
+        Some("--recent") => projects::last().unwrap_or_else(|| PathBuf::from(".")),
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from("."),
+    };
     // A folder that is not there yet is where a new app goes.
     if let Err(e) = std::fs::create_dir_all(&dir) {
         eprintln!("error: {}: {e}", dir.display());

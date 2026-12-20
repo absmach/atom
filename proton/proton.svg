@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Proton logo">
+  <defs>
+    <linearGradient id="cool" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#4530D4"/>
+      <stop offset="1" stop-color="#8071FF"/>
+    </linearGradient>
+    <linearGradient id="warm" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#FF876F"/>
+      <stop offset=".52" stop-color="#DC679C"/>
+      <stop offset="1" stop-color="#8772FF"/>
+    </linearGradient>
+    <clipPath id="sphere">
+      <circle cx="128" cy="128" r="102"/>
+    </clipPath>
+    <mask id="charge" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <path fill="#fff" d="M0 0h256v256H0z"/>
+      <path d="M128 91v74M91 128h74" stroke="#000" stroke-width="23" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#charge)" clip-path="url(#sphere)">
+    <circle cx="128" cy="128" r="102" fill="url(#cool)"/>
+    <path d="M16 9H239V75C210 72 176 83 140 110C98 142 66 145 16 129Z" fill="url(#warm)"/>
+  </g>
+</svg>

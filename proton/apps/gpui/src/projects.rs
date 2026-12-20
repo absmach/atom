@@ -50,6 +50,11 @@ fn recent() -> Vec<PathBuf> {
     all
 }
 
+/// The project opened last that is still there.
+pub fn last() -> Option<PathBuf> {
+    recent().into_iter().next()
+}
+
 /// Put `dir` first among the recent projects.
 pub fn remember(dir: &Path) {
     let Some(file) = setting("studio-recent") else {
@@ -85,6 +90,8 @@ pub fn open(dir: PathBuf, cx: &mut App) -> anyhow::Result<()> {
             ..Default::default()
         }),
         window_bounds: Some(WindowBounds::centered(None, size(px(1480.), px(920.)), cx)),
+        // The desktop's entry of the same name gives the window its icon.
+        app_id: Some("proton-studio".into()),
         ..Default::default()
     };
     let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| {
