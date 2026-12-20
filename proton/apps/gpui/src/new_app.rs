@@ -19,7 +19,11 @@ use std::path::PathBuf;
 /// The answers are saved: start the agent on them.
 pub struct StartNewApp;
 
+/// The documents are in the project: start the agent on them.
+pub struct StartFromSpec(pub crate::spec::Taken);
+
 impl EventEmitter<StartNewApp> for NewAppForm {}
+impl EventEmitter<StartFromSpec> for NewAppForm {}
 
 pub struct NewAppForm {
     dir: PathBuf,
@@ -147,6 +151,62 @@ impl NewAppForm {
             }))
     }
 
+    /// Ask for the documents with the system's dialog, take them into the
+    /// project and start the agent on them.
+    fn pick_spec(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Start from these".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(files))) = answer.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                match crate::spec::take(&this.dir, &files) {
+                    Ok(taken) => cx.emit(StartFromSpec(taken)),
+                    Err(e) => this.error = Some(format!("{e:#}").into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn spec_choice(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let ready = installed(AGENTS[self.agent(cx)].1);
+        div()
+            .mt_2()
+            .pt_4()
+            .border_t_1()
+            .border_color(theme.border)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Or start from a spec"),
+            )
+            .child(div().text_sm().text_color(theme.muted_foreground).child(
+                "Have a spec, design doc or notes? Pick them (PDF, Markdown, Word .docx \
+                     or text) and skip the questions: the agent reads them, asks only \
+                     about what they leave open, and shows you the plan.",
+            ))
+            .child(
+                div().flex().child(
+                    Button::new("spec")
+                        .outline()
+                        .label("Choose files…")
+                        .disabled(!ready)
+                        .on_click(cx.listener(|this, _, window, cx| this.pick_spec(window, cx))),
+                ),
+            )
+    }
+
     fn choose_parts(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -247,6 +307,7 @@ impl Render for NewAppForm {
                             )
                         }),
                 )
+                .when(step == 0, |d| d.child(self.spec_choice(cx)))
                 .when(last, |d| {
                     d.child(div().text_sm().text_color(theme.muted_foreground).child(
                         "The agent asks about what is still open and shows you the plan \

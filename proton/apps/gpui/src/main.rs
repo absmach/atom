@@ -24,6 +24,7 @@ mod schema_edit;
 mod schema_view;
 mod screens;
 mod source;
+mod spec;
 mod split;
 mod sql;
 mod studio;

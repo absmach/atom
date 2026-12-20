@@ -108,6 +108,24 @@ pub fn new_app(dir: &Path, plugin: &Path) -> String {
     )
 }
 
+/// The request that starts a new app from the person's documents, taken
+/// into the project by [`crate::spec::take`].
+pub fn from_spec(dir: &Path, plugin: &Path, spec: &crate::spec::Taken) -> String {
+    let mut s = format!(
+        "Start a new Atom app in {}, which has none yet, from my documents: {}. Read them \
+         (a .txt beside a PDF or Word file is its text), ask me only about what they leave \
+         open, show me the plan, then build it, as the proton-new-app skill says under \
+         \"Starting from documents\". If you do not have that skill, read and follow {}.",
+        dir.display(),
+        spec.files.join(", "),
+        plugin.join("skills/proton-new-app/SKILL.md").display()
+    );
+    for note in &spec.notes {
+        let _ = write!(s, " Note: {note}.");
+    }
+    s
+}
+
 /// The brief followed by the task.
 pub fn request(brief: &str, task: &str) -> String {
     format!("{brief}\nTask: {task}")
@@ -115,7 +133,7 @@ pub fn request(brief: &str, task: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{brief, new_app};
+    use super::{brief, from_spec, new_app};
 
     #[test]
     fn a_new_app_names_a_skill_that_is_there() {
@@ -124,6 +142,24 @@ mod tests {
         let skill = text.split("follow ").nth(1).unwrap().trim_end_matches('.');
         let body = std::fs::read_to_string(skill).unwrap();
         assert!(body.contains("\nname: proton-new-app\n"), "{text}");
+    }
+
+    #[test]
+    fn a_spec_names_its_files_and_a_section_that_is_there() {
+        let plugin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
+        let spec = crate::spec::Taken {
+            files: vec![".proton/spec/a.pdf".into(), ".proton/spec/a.pdf.txt".into()],
+            notes: vec!["b.pdf has no text".into()],
+        };
+        let text = from_spec(std::path::Path::new("/tmp/shop"), &plugin, &spec);
+        assert!(
+            text.contains(".proton/spec/a.pdf, .proton/spec/a.pdf.txt"),
+            "{text}"
+        );
+        assert!(text.ends_with("Note: b.pdf has no text."), "{text}");
+        let skill = plugin.join("skills/proton-new-app/SKILL.md");
+        let body = std::fs::read_to_string(skill).unwrap();
+        assert!(body.contains("\n## Starting from documents\n"));
     }
 
     #[test]

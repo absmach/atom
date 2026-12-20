@@ -2,7 +2,7 @@
 //! terminal in the project folder, with Proton's tools configured for that
 //! run only (nothing is written to their settings).
 
-use crate::new_app::{NewAppForm, StartNewApp};
+use crate::new_app::{NewAppForm, StartFromSpec, StartNewApp};
 use crate::terminal::{Command, TerminalEvent, TerminalView};
 use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
@@ -45,7 +45,7 @@ pub struct AgentPane {
     working: bool,
     /// Set from a request until the agent takes it up.
     _asked: Option<Task<()>>,
-    _new_app: Subscription,
+    _new_app: [Subscription; 2],
     _subs: Vec<Subscription>,
 }
 
@@ -132,6 +132,16 @@ impl AgentPane {
             let text = crate::agent_context::new_app(&dir, &proton_cli::studio::plugin_dir());
             this.start(Some(&text), window, cx);
         });
+        let from_spec = cx.subscribe_in(
+            &new_app,
+            window,
+            |this, _, spec: &StartFromSpec, window, cx| {
+                let dir = this.workspace.read(cx).dir.clone();
+                let plugin = proton_cli::studio::plugin_dir();
+                let text = crate::agent_context::from_spec(&dir, &plugin, &spec.0);
+                this.start(Some(&text), window, cx);
+            },
+        );
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         Self {
             workspace,
@@ -141,7 +151,7 @@ impl AgentPane {
             message: None,
             working: false,
             _asked: None,
-            _new_app: started,
+            _new_app: [started, from_spec],
             _subs: Vec::new(),
         }
     }
