@@ -1,4 +1,6 @@
-use proton_cli::{drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, ui};
+use proton_cli::{
+    drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, seeds, ui,
+};
 use proton_core::sql::Dialect;
 
 use anyhow::{bail, Context, Result};
@@ -21,6 +23,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Write seeds/<dialect>/NNNN_name.sql from each seeds/NNNN_name.toml,
+    /// which holds [fixtures] and [[grant]] as a tests file does. Each is
+    /// checked against the schema, and every reference must point at a record
+    /// of that file or an earlier one.
+    Seeds {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Write nothing; fail when a file is missing or out of date.
+        #[arg(long)]
+        check: bool,
+    },
     /// Compile the schema and report problems.
     Check {
         #[arg(default_value = ".")]
@@ -891,6 +904,28 @@ fn run(cli: Cli) -> Result<bool> {
                 println!("wrote {f}");
             }
             Ok(true)
+        }
+        Cmd::Seeds { dir, check } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            match seeds::build(&dir, schema, check) {
+                Ok(done) => {
+                    for f in &done {
+                        println!("wrote {f}");
+                    }
+                    if done.is_empty() {
+                        let n = seeds::files(&dir).len();
+                        println!("{n} seed file(s), every one up to date");
+                    }
+                    Ok(true)
+                }
+                Err(errors) => {
+                    for e in &errors {
+                        println!("\x1b[31m✗ {e}\x1b[0m");
+                    }
+                    Ok(false)
+                }
+            }
         }
         Cmd::Test {
             dir,

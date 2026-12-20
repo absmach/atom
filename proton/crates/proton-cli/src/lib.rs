@@ -15,5 +15,6 @@ pub mod report;
 pub mod reset;
 pub mod run;
 pub mod sandbox;
+pub mod seeds;
 pub mod studio;
 pub mod ui;

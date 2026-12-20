@@ -143,6 +143,11 @@ impl PgSandbox {
         Ok(sb)
     }
 
+    /// Run statements in the sandbox's schema.
+    pub fn batch(&mut self, sql: &str) -> Result<()> {
+        self.client.batch_execute(sql).context("running SQL")
+    }
+
     pub fn load(&mut self, schema: &Schema, suite: &Suite) -> Result<()> {
         for r in inserts(schema, suite)? {
             let vals: Vec<String> = r
