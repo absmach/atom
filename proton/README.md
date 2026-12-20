@@ -458,7 +458,13 @@ there, or beside the open database, starts either over (see
 [Development database](#development-database)).
 
 The **Agent** pane runs your own Claude Code or Codex in a terminal in the
-project folder, with Proton's tools for that run only; while it runs, the
+project folder, with your own settings, skills and plugins, plus Proton's
+MCP tools and skills. Claude Code loads Proton's plugin for that run only;
+Codex has no such option, so Studio links Proton's skills into the
+project's `.agents/skills` (with a `.gitignore` that keeps the links out of
+git). **New** opens another agent in a tab, **Continue** resumes the last
+conversation in the folder, and in the terminal you select and copy
+(Ctrl+Shift+C), Ctrl+click links and drop files. While an agent runs, the
 source editor is read-only. In a folder with no app yet
 (`proton-studio my-new-app` makes the folder), the pane asks first:
 which agent builds it, what the app is, what it keeps (in words or pasted
