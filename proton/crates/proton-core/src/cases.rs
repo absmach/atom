@@ -526,10 +526,28 @@ fn reach(
     segs: &[&str],
     f: &crate::list::Filter,
 ) -> bool {
-    use crate::list::Op;
     let (seg, rest) = segs.split_first().expect("a path has a field");
     if *seg == "id" && rest.is_empty() {
         return holds(&Val::Int(id), f);
+    }
+    // A reverse: the records the caller may read whose reference, which
+    // they may read, is this one.
+    if let Some(r) = schema.models[model].reverses.get(*seg) {
+        let to: Vec<(String, i64)> = world
+            .records
+            .get(&r.target)
+            .into_iter()
+            .flatten()
+            .filter(|(cid, c)| {
+                c.get(&r.field) == Some(&Val::Int(id))
+                    && ev.decide(&r.target, Action::Read, **cid).allowed
+                    && ev
+                        .decide_field(&r.target, &r.field, FieldAction::Read, **cid)
+                        .allowed
+            })
+            .map(|(cid, _)| (r.target.clone(), *cid))
+            .collect();
+        return members(schema, world, ev, &to, rest, f);
     }
     if !ev.decide_field(model, seg, FieldAction::Read, id).allowed {
         return false;
@@ -543,14 +561,30 @@ fn reach(
         }
         _ => Vec::new(),
     };
+    match ty {
+        Some(FieldType::Many { .. }) => members(schema, world, ev, &to, rest, f),
+        _ if rest.is_empty() => holds(rec.get(*seg).unwrap_or(&Val::Null), f),
+        _ => members(schema, world, ev, &to, rest, f),
+    }
+}
+
+/// Whether the records `to`, of a set or a reverse, pass `f` at the end of
+/// the path (`rest` empty: by their ids, `is_null` when there are none), or
+/// some of them, readable, pass `rest`.
+fn members(
+    schema: &Schema,
+    world: &World,
+    ev: &Evaluator,
+    to: &[(String, i64)],
+    rest: &[&str],
+    f: &crate::list::Filter,
+) -> bool {
+    use crate::list::Op;
     if rest.is_empty() {
-        return match ty {
-            Some(FieldType::Many { .. }) => match f.op {
-                Op::IsNull => to.is_empty(),
-                Op::NotNull => !to.is_empty(),
-                _ => to.iter().any(|(_, i)| holds(&Val::Int(*i), f)),
-            },
-            _ => holds(rec.get(*seg).unwrap_or(&Val::Null), f),
+        return match f.op {
+            Op::IsNull => to.is_empty(),
+            Op::NotNull => !to.is_empty(),
+            _ => to.iter().any(|(_, i)| holds(&Val::Int(*i), f)),
         };
     }
     to.iter().any(|(m, i)| {
@@ -859,11 +893,13 @@ mod tests {
             entity Tag in [Shop] { shop: Shop, name: String };
             entity Folder in [Shop] { shop: Shop, owner: User, name: String };
             entity Label in [Shop] { shop: Shop, owner: User, name: String };
+            entity NoteTag in [Shop] { shop: Shop, note: Note, name: String };
             entity Note in [Shop] {
               shop: Shop,
               owner: User,
               folder?: Folder,
               labels: Set<Label>,
+              @reverse("note") tags: Set<NoteTag>,
               @search title: String,
               @search("unless sealed") body: String,
               sealed: Bool,
@@ -880,6 +916,8 @@ mod tests {
             when { resource.owner == principal };
             permit (principal, action == Action::"read", resource is Label)
             when { resource.owner == principal };
+            permit (principal, action == Action::"read", resource is NoteTag)
+            when { resource.note.owner == principal };
         "#;
         let fixtures = r#"
             [fixtures]
@@ -897,6 +935,7 @@ mod tests {
               { id = 3, shop = 1, owner = 8, folder = 11, labels = [21], title = "Third", body = "a word", sealed = false },
             ]
             Label = [{ id = 20, shop = 1, owner = 7, name = "red" }, { id = 21, shop = 1, owner = 8, name = "red" }]
+            NoteTag = [{ id = 30, shop = 1, note = 1, name = "urgent" }, { id = 31, shop = 1, note = 3, name = "urgent" }]
         "#;
         let s = compile(&[
             Source {
@@ -1011,10 +1050,31 @@ mod tests {
                 r#"[{ field = "labels", op = "not_null" }]"#,
                 "[1, 3]",
             ),
+            // Through a reverse: the children the caller may read.
+            filtered(
+                "user:7",
+                r#"[{ field = "tags.name", op = "eq", value = "urgent" }]"#,
+                "[1]",
+            ),
+            filtered(
+                "user:8",
+                r#"[{ field = "tags.name", op = "eq", value = "urgent" }]"#,
+                "[3]",
+            ),
+            filtered(
+                "user:7",
+                r#"[{ field = "tags", op = "is_null" }]"#,
+                "[2, 3]",
+            ),
+            filtered(
+                "user:7",
+                r#"[{ field = "tags", op = "eq", value = 30 }]"#,
+                "[1]",
+            ),
         ];
         let suite = parse(&s, "t", &format!("{fixtures}\n{}", lists.join("\n"))).unwrap();
         let rs = run_lists(&s, &suite);
-        assert_eq!(rs.len(), 22);
+        assert_eq!(rs.len(), 26);
         for r in &rs {
             assert!(r.passed, "{:?} found {:?}", r.case, r.found);
         }

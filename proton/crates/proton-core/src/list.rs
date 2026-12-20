@@ -368,7 +368,41 @@ pub fn list_using(
         let (last, hops) = segs.split_last().expect("split gives one at least");
         let (mut at, mut alias) = (m, "t".to_string());
         let mut opens: Vec<(Option<String>, String)> = Vec::new();
+        // The records of a reverse (`tags`) the caller may read, as `a`, by
+        // a reference they may read: `SELECT 1 FROM … WHERE …`.
+        let children = |r: &crate::schema::Reverse, a: &str, parent: &str| {
+            let n = &schema.models[&r.target];
+            let mut read = sql::filter_on(
+                schema,
+                &r.target,
+                &Target::Action(Action::Read),
+                roles,
+                d,
+                a,
+            );
+            if outsider(n) {
+                read = format!("1 = 0 AND ({read})");
+            }
+            if let Some(g) = sql::field_guard(schema, &r.target, &r.field, roles, d, a) {
+                read = format!("({read}) AND ({g})");
+            }
+            let col = ident(&n.fields[&r.field].column);
+            (
+                n,
+                format!(
+                    "SELECT 1 FROM {} {a} WHERE {a}.{col} = {parent}.id AND ({read})",
+                    ident(&n.table)
+                ),
+            )
+        };
         for (k, seg) in hops.iter().enumerate() {
+            let next = format!("f{i}_{k}");
+            if let Some(r) = at.reverses.get(*seg) {
+                let (n, link) = children(r, &next, &alias);
+                opens.push((None, format!("EXISTS ({link}")));
+                (at, alias) = (n, next);
+                continue;
+            }
             let rf = at
                 .fields
                 .get(*seg)
@@ -378,7 +412,6 @@ pub fn list_using(
                 _ => return Err(format!("{}.{seg} is no reference to follow", at.name)),
             };
             let n = &schema.models[target];
-            let next = format!("f{i}_{k}");
             let mut read = sql::filter_on(
                 schema,
                 target,
@@ -432,7 +465,14 @@ pub fn list_using(
                 ),
                 format!("f{i}_set.{}", ident(target_column)),
             )),
-            _ => None,
+            // A reverse is compared by the ids of the records the caller may
+            // read in it.
+            _ => at.reverses.get(*last).map(|r| {
+                (
+                    children(r, &format!("f{i}_set"), &alias).1,
+                    format!("f{i}_set.id"),
+                )
+            }),
         };
         // A record's id is no field, and anyone who reads the record reads it.
         let col = match &set {

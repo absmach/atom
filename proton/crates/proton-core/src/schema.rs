@@ -133,6 +133,10 @@ pub struct Model {
     /// `@unique("note, name")`: no two records share these fields' values.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub uniques: Vec<Vec<String>>,
+    /// `@reverse("note") tags: Set<NoteTag>`: the records of a model whose
+    /// reference names this one. No column: lists follow them.
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub reverses: IndexMap<String, Reverse>,
     /// `@materialize`: who may read each record is kept in an access table.
     pub materialize: bool,
     /// `@external`: the table belongs to the runtime (Atom's `entities`,
@@ -232,6 +236,13 @@ pub struct Field {
     /// it references is deleted.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cascade: bool,
+}
+
+/// The records of `target` whose reference `field` is this record.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Reverse {
+    pub target: String,
+    pub field: String,
 }
 
 /// How a field's text is searched.
@@ -649,6 +660,7 @@ impl Resolver {
         self.check_refs();
         self.check_search();
         self.check_cascades();
+        self.check_reverses();
         if !self.diags.is_empty() {
             return;
         }
@@ -891,6 +903,7 @@ impl Resolver {
             fields: IndexMap::new(),
             indexes: Vec::new(),
             uniques: Vec::new(),
+            reverses: IndexMap::new(),
             materialize: false,
             external: false,
             soft_delete: None,
@@ -952,6 +965,18 @@ impl Resolver {
                 // Parent types for now; `resolve_parents` turns them into the
                 // fields that hold them.
                 "parents" => model.parents = string_list(v).unwrap_or_default(),
+                "reverses" => {
+                    for (name, r) in v.as_table().into_iter().flatten() {
+                        let get = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default();
+                        model.reverses.insert(
+                            name.clone(),
+                            Reverse {
+                                target: get("target").into(),
+                                field: get("field").into(),
+                            },
+                        );
+                    }
+                }
                 "actions" => model.actions = string_list(v).unwrap_or_default(),
                 k @ ("indexes" | "uniques") => match v.as_array() {
                     Some(list) => {
@@ -1294,6 +1319,37 @@ impl Resolver {
                             err("P0176", format!("{} has no Bool field `{u}`", m.name)).at(at),
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// A reverse names a model whose reference `field` points at this one.
+    fn check_reverses(&mut self) {
+        for m in self.models.values() {
+            for (name, r) in &m.reverses {
+                let at = format!("{}.{name}", m.name);
+                let back = self
+                    .models
+                    .get(&r.target)
+                    .and_then(|t| t.fields.get(&r.field));
+                if m.fields.contains_key(name) {
+                    self.diags.push(
+                        err("P0178", format!("{} already has a field `{name}`", m.name)).at(at),
+                    );
+                } else if !matches!(back.map(|f| &f.ty), Some(FieldType::Ref { target }) if *target == m.name)
+                {
+                    self.diags.push(
+                        err(
+                            "P0178",
+                            format!("{}.{} is no reference to {}", r.target, r.field, m.name),
+                        )
+                        .at(at)
+                        .help(format!(
+                            "`@reverse(\"<field>\")` names the field of {} that points here",
+                            r.target
+                        )),
+                    );
                 }
             }
         }
@@ -2096,6 +2152,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         fields,
         indexes: vec![vec![src.to_string(), dst.to_string()]],
         uniques: Vec::new(),
+        reverses: IndexMap::new(),
         materialize: false,
         external: false,
         soft_delete: None,
@@ -2504,5 +2561,51 @@ mod tests {
             @unique("nme") entity Tag in [Shop] { shop: Shop, name: String };"#));
         assert!(bad(r#"@tenant entity Shop { admin: Role };
             @unique("people") entity Team in [Shop] { shop: Shop, people: Set<Human> };"#));
+    }
+
+    #[test]
+    fn a_reverse_names_the_reference_that_points_here() {
+        let compile = |schema: &str, policy: &str| {
+            compile_for(
+                &[
+                    Source {
+                        name: "schema/app.cedarschema".into(),
+                        text: schema.into(),
+                    },
+                    Source {
+                        name: "schema/app.cedar".into(),
+                        text: policy.into(),
+                    },
+                ],
+                Runtime::Atom,
+            )
+        };
+        let app = |note: &str| {
+            format!(
+                r#"@tenant entity Shop {{ admin: Role }};
+                entity Note in [Shop] {{ shop: Shop, title: String, {note} }};
+                entity Tag in [Shop] {{ shop: Shop, note: Note, name: String }};"#
+            )
+        };
+        let c = compile(&app(r#"@reverse("note") tags: Set<Tag>"#), "");
+        let s = c.schema.expect("compiles");
+        let r = &s.models["Note"].reverses["tags"];
+        assert_eq!((r.target.as_str(), r.field.as_str()), ("Tag", "note"));
+        // No column, no field: tables and writes never see it.
+        assert!(!s.models["Note"].fields.contains_key("tags"));
+        assert!(!crate::sql::ddl(&s, crate::sql::Dialect::Sqlite).contains("tags"));
+
+        let code = |schema: &str, policy: &str| -> Vec<&'static str> {
+            compile(schema, policy)
+                .diagnostics
+                .iter()
+                .map(|d| d.code)
+                .collect()
+        };
+        assert!(code(&app(r#"@reverse("shop") tags: Set<Tag>"#), "").contains(&"P0178"));
+        assert!(code(&app(r#"@reverse("note") tags: Tag"#), "").contains(&"P0178"));
+        // Policies cannot read it yet.
+        let read = r#"permit (principal, action == Action::"read", resource is Note) when { resource.tags.isEmpty() };"#;
+        assert!(!code(&app(r#"@reverse("note") tags: Set<Tag>"#), read).is_empty());
     }
 }

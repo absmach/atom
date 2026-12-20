@@ -209,6 +209,7 @@ entity Project in [Workspace] {        // `in [Workspace]`: lives inside the ten
 | `@length("min,max")`, `@default("...")`, `@unique`, `@column("...")` | attribute | constraints and names |
 | `@through("Model")` | `Set<T>` attribute | the join model; without it one is generated |
 | `@on_delete("cascade")` | reference attribute | deleted with the record it references; not to a soft-deleted model |
+| `@reverse("field")` | `Set<T>` attribute | the records of `T` whose `field` references this one; no column, followed by list filters |
 
 Not accepted, with a hint: `action` declarations (actions are generated),
 namespaces and common types (for now), record attributes, sets of primitive

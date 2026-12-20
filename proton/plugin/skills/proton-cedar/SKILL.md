@@ -81,6 +81,7 @@ names its model, otherwise one is generated). Not supported: records,
 | `@column("db_name")` | column name, when it differs |
 | `@through("ProjectMember")` | join model of a `Set<…>`; never `Membership` |
 | `@on_delete("cascade")` | on a reference: the record is deleted with the one it references (a note's tags with the note), and on Atom the grants on it go too; not to a soft-deleted model |
+| `@reverse("note")` | on `tags: Set<NoteTag>`: the records whose `note` is this one (no column); list filters follow it (`tags.name`); policies cannot read it yet |
 | `@includes("editor")` | on a tenant `Role`: this role includes that one |
 
 **Annotations on entities:** `@tenant`, `@table("name")`,
@@ -257,7 +258,8 @@ access lives in the Cedar policies.
   readable values, keyset paging, joined records under their own rule. A
   filter may follow references (`customer.region`, `project.workspace.plan`)
   and sets, where some member must match (`members` with `eq` an id: has
-  that member; `is_null`: has none; `labels.name`): each record on the way
+  that member; `is_null`: has none; `labels.name`), and `@reverse` sets of
+  the records that reference this one (`tags.name`): each record on the way
   counts only where the caller may read it. Use it
   instead of hand-written list queries or several queries merged in the
   client; never filter or sort on a field the caller may not read.

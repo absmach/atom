@@ -1988,8 +1988,10 @@ mod tests {
                     entity User;
                     entity Folder in [Shop] { shop: Shop, owner: User, name: String };
                     entity Label in [Shop] { shop: Shop, owner: User, name: String };
+                    entity NoteTag in [Shop] { shop: Shop, note: Note, name: String };
                     entity Note in [Shop] {
-                      shop: Shop, owner: User, folder?: Folder, labels: Set<Label>, @search title: String,
+                      shop: Shop, owner: User, folder?: Folder, labels: Set<Label>,
+                      @reverse("note") tags: Set<NoteTag>, @search title: String,
                       @search("unless sealed") body: String, sealed: Bool,
                     };
                 "#
@@ -2008,6 +2010,8 @@ mod tests {
                     when { resource.owner == principal };
                     permit (principal, action == Action::"read", resource is Label)
                     when { resource.owner == principal };
+                    permit (principal, action == Action::"read", resource is NoteTag)
+                    when { resource.note.owner == principal };
                 "#
                 .into(),
             },
@@ -2028,6 +2032,7 @@ mod tests {
               { id = 3, shop = 1, owner = 8, folder = 11, labels = [21], title = "Third", body = "a word", sealed = false },
             ]
             Label = [{ id = 20, shop = 1, owner = 7, name = "red" }, { id = 21, shop = 1, owner = 8, name = "red" }]
+            NoteTag = [{ id = 30, shop = 1, note = 1, name = "urgent" }, { id = 31, shop = 1, note = 3, name = "urgent" }]
             [[list]]
             caller = "user:7"
             tenant = 1
@@ -2106,6 +2111,24 @@ mod tests {
             filters = [{ field = "labels", op = "is_null" }]
             expect = [2]
             [[list]]
+            caller = "user:7"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "tags.name", op = "eq", value = "urgent" }]
+            expect = [1]
+            [[list]]
+            caller = "user:8"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "tags.name", op = "eq", value = "urgent" }]
+            expect = [3]
+            [[list]]
+            caller = "user:7"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "tags", op = "is_null" }]
+            expect = [2, 3]
+            [[list]]
             caller = "user:8"
             tenant = 1
             model = "Note"
@@ -2117,7 +2140,7 @@ mod tests {
         let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
         sb.load(&schema, &suite).unwrap();
         let checks = sb.list_cases(&schema, &suite).unwrap();
-        assert_eq!(checks.len(), 14);
+        assert_eq!(checks.len(), 17);
         for c in &checks {
             assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
         }

@@ -293,6 +293,7 @@ pub(crate) fn schema_table(
                 body.insert("actions".into(), Value::Array(actions));
             }
             let mut fields = Table::new();
+            let mut reverses = Table::new();
             let attrs = e["shape"]["attributes"]
                 .as_object()
                 .cloned()
@@ -332,6 +333,25 @@ pub(crate) fn schema_table(
                         skip.insert(format!("{p}.{aname}"), Value::String(v));
                     }
                 }
+                // `@reverse("note") tags: Set<NoteTag>`: the records whose
+                // `note` is this one. No column; lists follow it.
+                if let Some((_, by)) = annotations(a).into_iter().find(|(k, _)| k == "reverse") {
+                    match (a["type"] == "Set", type_name(&a["element"])) {
+                        (true, Some(el)) if !builtin => {
+                            let mut r = Table::new();
+                            r.insert("target".into(), Value::String(el.to_string()));
+                            r.insert("field".into(), Value::String(by));
+                            reverses.insert(aname.clone(), Value::Table(r));
+                        }
+                        _ => diags.push(fail(
+                            file,
+                            at,
+                            "P0178",
+                            "`@reverse` is on a set of the records that reference this one, in a model of the app's own",
+                        )),
+                    }
+                    continue;
+                }
                 match field(a, &enums) {
                     Ok(f) => {
                         fields.insert(aname.clone(), f);
@@ -347,6 +367,12 @@ pub(crate) fn schema_table(
             }
             if !fields.is_empty() {
                 body.insert("fields".into(), Value::Table(fields));
+            }
+            if !reverses.is_empty() {
+                body.insert(
+                    "reverses".into(),
+                    Value::Table(std::mem::take(&mut reverses)),
+                );
             }
             if !skip.is_empty() {
                 let mut v = Table::new();
