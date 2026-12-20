@@ -247,7 +247,7 @@ caller's role (`"member"` for a member with none).
 | `proton ui prepare [dir]` | write what an agent needs to build the UI: `ui/AGENTS.md` and `ui/app.openapi.json` ([Build the UI](#build-the-ui)) |
 | `proton ui test [dir]` | open each screen in a browser as a seeded person of each role and compare it with the plan and the rules; `--screen <id>` for one |
 | `proton db reset [dir]` | wipe the project's development database (SQLite; `--dialect postgres` for Studio's container), apply every migration and load every seed file; the old one stays when a file fails |
-| `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references, `--filter "workspace.plan = 'team'"`, through records the caller may read), keyset paging, joined records under their own rule |
+| `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references and sets, `--filter "workspace.plan = 'team'"`, `--filter "members = 12"`, through records the caller may read), keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
 | `proton rls [dir]` | the Postgres row-level security script |
 | `proton materialize [dir] --dialect postgres` | the access tables of the `@materialize` models, with their triggers |

@@ -369,9 +369,13 @@ pub fn list_using(
         let (mut at, mut alias) = (m, "t".to_string());
         let mut opens: Vec<(Option<String>, String)> = Vec::new();
         for (k, seg) in hops.iter().enumerate() {
-            let rf = column_of(at, seg)?;
-            let FieldType::Ref { target } = &rf.ty else {
-                return Err(format!("{}.{seg} is no reference to follow", at.name));
+            let rf = at
+                .fields
+                .get(*seg)
+                .ok_or_else(|| format!("{} has no field `{seg}`", at.name))?;
+            let target = match &rf.ty {
+                FieldType::Ref { target } | FieldType::Many { target, .. } => target,
+                _ => return Err(format!("{}.{seg} is no reference to follow", at.name)),
             };
             let n = &schema.models[target];
             let next = format!("f{i}_{k}");
@@ -386,21 +390,55 @@ pub fn list_using(
             if outsider(n) {
                 read = format!("1 = 0 AND ({read})");
             }
-            opens.push((
-                sql::field_guard(schema, &at.name, seg, roles, d, &alias),
-                format!(
+            // Through a set, some member: by the set's join table.
+            let open = match &rf.ty {
+                FieldType::Many {
+                    through,
+                    self_column,
+                    target_column,
+                    ..
+                } => format!(
+                    "EXISTS (SELECT 1 FROM {} {next}_j JOIN {} {next} ON {next}.id = {next}_j.{} WHERE {next}_j.{} = {alias}.id AND ({read})",
+                    ident(&schema.models[through].table),
+                    ident(&n.table),
+                    ident(target_column),
+                    ident(self_column)
+                ),
+                _ => format!(
                     "EXISTS (SELECT 1 FROM {} {next} WHERE {next}.id = {alias}.{} AND ({read})",
                     ident(&n.table),
                     ident(&rf.column)
                 ),
+            };
+            opens.push((
+                sql::field_guard(schema, &at.name, seg, roles, d, &alias),
+                open,
             ));
             (at, alias) = (n, next);
         }
+        // A set's members are compared by id, in its join table: `members`
+        // with `eq` has the member, `is_null` has none.
+        let set = match at.fields.get(*last).map(|f| &f.ty) {
+            Some(FieldType::Many {
+                through,
+                self_column,
+                target_column,
+                ..
+            }) => Some((
+                format!(
+                    "SELECT 1 FROM {} f{i}_set WHERE f{i}_set.{} = {alias}.id",
+                    ident(&schema.models[through].table),
+                    ident(self_column)
+                ),
+                format!("f{i}_set.{}", ident(target_column)),
+            )),
+            _ => None,
+        };
         // A record's id is no field, and anyone who reads the record reads it.
-        let col = if *last == "id" {
-            format!("{alias}.id")
-        } else {
-            format!("{alias}.{}", ident(&column_of(at, last)?.column))
+        let col = match &set {
+            Some((_, col)) => col.clone(),
+            None if *last == "id" => format!("{alias}.id"),
+            None => format!("{alias}.{}", ident(&column_of(at, last)?.column)),
         };
         let p = format!("f{i}");
         let mut one = |v: &Value, name: String| {
@@ -439,6 +477,12 @@ pub fn list_using(
                 };
                 format!("{col} {sym} {}", one(&v, p.clone()))
             }
+        };
+        let cond = match (&set, f.op) {
+            (None, _) => cond,
+            (Some((link, _)), Op::IsNull) => format!("NOT EXISTS ({link})"),
+            (Some((link, _)), Op::NotNull) => format!("EXISTS ({link})"),
+            (Some((link, _)), _) => format!("EXISTS ({link} AND {cond})"),
         };
         // Only where the caller may read the field: otherwise the filter
         // would tell them something about the hidden value.

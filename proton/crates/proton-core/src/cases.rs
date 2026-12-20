@@ -500,8 +500,8 @@ pub fn list_request(schema: &Schema, suite: &Suite, c: &ListCase) -> Request {
 
 /// Whether record `id` (`rec`) of `model` passes `f`, as the list query has
 /// it: only where the caller may read the field, and never on a NULL but
-/// for `is_null`. A path follows references, each to a record the caller
-/// may read, by a field they may read.
+/// for `is_null`. A path follows references and sets (some member), each
+/// to a record the caller may read, by a field they may read.
 fn passes(
     schema: &Schema,
     world: &World,
@@ -511,39 +511,65 @@ fn passes(
     rec: &Record,
     f: &crate::list::Filter,
 ) -> bool {
+    let segs: Vec<&str> = f.field.split('.').collect();
+    reach(schema, world, ev, model, id, rec, &segs, f)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reach(
+    schema: &Schema,
+    world: &World,
+    ev: &Evaluator,
+    model: &str,
+    id: i64,
+    rec: &Record,
+    segs: &[&str],
+    f: &crate::list::Filter,
+) -> bool {
+    use crate::list::Op;
+    let (seg, rest) = segs.split_first().expect("a path has a field");
+    if *seg == "id" && rest.is_empty() {
+        return holds(&Val::Int(id), f);
+    }
+    if !ev.decide_field(model, seg, FieldAction::Read, id).allowed {
+        return false;
+    }
+    let ty = schema.models[model].fields.get(*seg).map(|f| &f.ty);
+    // A fixture holds a reference as the id, a set as its members.
+    let to: Vec<(String, i64)> = match (ty, rec.get(*seg)) {
+        (Some(FieldType::Ref { target }), Some(Val::Int(to))) => vec![(target.clone(), *to)],
+        (Some(FieldType::Many { .. }), Some(Val::List(es))) => {
+            es.iter().map(|e| (e.model.clone(), e.id)).collect()
+        }
+        _ => Vec::new(),
+    };
+    if rest.is_empty() {
+        return match ty {
+            Some(FieldType::Many { .. }) => match f.op {
+                Op::IsNull => to.is_empty(),
+                Op::NotNull => !to.is_empty(),
+                _ => to.iter().any(|(_, i)| holds(&Val::Int(*i), f)),
+            },
+            _ => holds(rec.get(*seg).unwrap_or(&Val::Null), f),
+        };
+    }
+    to.iter().any(|(m, i)| {
+        world
+            .records
+            .get(m)
+            .and_then(|r| r.get(i))
+            .is_some_and(|next| {
+                ev.decide(m, Action::Read, *i).allowed
+                    && reach(schema, world, ev, m, *i, next, rest, f)
+            })
+    })
+}
+
+/// Whether value `v` passes filter `f`, as SQL compares: a NULL never does
+/// but for `is_null`.
+fn holds(v: &Val, f: &crate::list::Filter) -> bool {
     use crate::list::{Op, Value as Lv};
     use std::cmp::Ordering;
-    let segs: Vec<&str> = f.field.split('.').collect();
-    let (last, hops) = segs.split_last().expect("split gives one at least");
-    let (mut model, mut id, mut rec) = (model.to_string(), id, rec);
-    for seg in hops {
-        if !ev.decide_field(&model, seg, FieldAction::Read, id).allowed {
-            return false;
-        }
-        // A fixture holds a reference as the id; its model is the field's.
-        let to = match (
-            schema.models[&model].fields.get(*seg).map(|f| &f.ty),
-            rec.get(*seg),
-        ) {
-            (Some(FieldType::Ref { target }), Some(Val::Int(to))) => (target.clone(), *to),
-            _ => return false,
-        };
-        let Some(next) = world.records.get(&to.0).and_then(|r| r.get(&to.1)) else {
-            return false;
-        };
-        if !ev.decide(&to.0, Action::Read, to.1).allowed {
-            return false;
-        }
-        (model, id, rec) = (to.0, to.1, next);
-    }
-    let own = Val::Int(id);
-    let v = if *last == "id" {
-        &own
-    } else if !ev.decide_field(&model, last, FieldAction::Read, id).allowed {
-        return false;
-    } else {
-        rec.get(*last).unwrap_or(&Val::Null)
-    };
     let cmp = |w: &Lv| -> Option<Ordering> {
         match (v, w) {
             (Val::Int(a), Lv::Int(b)) => Some(a.cmp(b)),
@@ -832,10 +858,12 @@ mod tests {
             entity User;
             entity Tag in [Shop] { shop: Shop, name: String };
             entity Folder in [Shop] { shop: Shop, owner: User, name: String };
+            entity Label in [Shop] { shop: Shop, owner: User, name: String };
             entity Note in [Shop] {
               shop: Shop,
               owner: User,
               folder?: Folder,
+              labels: Set<Label>,
               @search title: String,
               @search("unless sealed") body: String,
               sealed: Bool,
@@ -850,6 +878,8 @@ mod tests {
             when { resource.owner == principal };
             permit (principal, action == Action::"read.folder", resource is Note)
             when { resource.owner == principal };
+            permit (principal, action == Action::"read", resource is Label)
+            when { resource.owner == principal };
         "#;
         let fixtures = r#"
             [fixtures]
@@ -862,10 +892,11 @@ mod tests {
             ]
             Folder = [{ id = 10, shop = 1, owner = 7, name = "Work" }, { id = 11, shop = 1, owner = 8, name = "Work" }]
             Note = [
-              { id = 1, shop = 1, owner = 7, folder = 10, title = "Plan", body = "a word", sealed = false },
+              { id = 1, shop = 1, owner = 7, folder = 10, labels = [20, 21], title = "Plan", body = "a word", sealed = false },
               { id = 2, shop = 1, owner = 7, title = "Other", body = "a word", sealed = true },
-              { id = 3, shop = 1, owner = 8, folder = 11, title = "Third", body = "a word", sealed = false },
+              { id = 3, shop = 1, owner = 8, folder = 11, labels = [21], title = "Third", body = "a word", sealed = false },
             ]
+            Label = [{ id = 20, shop = 1, owner = 7, name = "red" }, { id = 21, shop = 1, owner = 8, name = "red" }]
         "#;
         let s = compile(&[
             Source {
@@ -957,10 +988,33 @@ mod tests {
                 r#"[{ field = "folder.name", op = "is_null" }]"#,
                 "[]",
             ),
+            // Through a set: some member. Its ids are the set's to read;
+            // its members' fields, theirs.
+            filtered(
+                "user:7",
+                r#"[{ field = "labels", op = "eq", value = 21 }]"#,
+                "[1, 3]",
+            ),
+            filtered(
+                "user:7",
+                r#"[{ field = "labels.name", op = "eq", value = "red" }]"#,
+                "[1]",
+            ),
+            filtered(
+                "user:8",
+                r#"[{ field = "labels.name", op = "eq", value = "red" }]"#,
+                "[1, 3]",
+            ),
+            filtered("user:7", r#"[{ field = "labels", op = "is_null" }]"#, "[2]"),
+            filtered(
+                "user:7",
+                r#"[{ field = "labels", op = "not_null" }]"#,
+                "[1, 3]",
+            ),
         ];
         let suite = parse(&s, "t", &format!("{fixtures}\n{}", lists.join("\n"))).unwrap();
         let rs = run_lists(&s, &suite);
-        assert_eq!(rs.len(), 17);
+        assert_eq!(rs.len(), 22);
         for r in &rs {
             assert!(r.passed, "{:?} found {:?}", r.case, r.found);
         }

@@ -1987,8 +1987,9 @@ mod tests {
                     @tenant entity Shop { name: String, member: Role };
                     entity User;
                     entity Folder in [Shop] { shop: Shop, owner: User, name: String };
+                    entity Label in [Shop] { shop: Shop, owner: User, name: String };
                     entity Note in [Shop] {
-                      shop: Shop, owner: User, folder?: Folder, @search title: String,
+                      shop: Shop, owner: User, folder?: Folder, labels: Set<Label>, @search title: String,
                       @search("unless sealed") body: String, sealed: Bool,
                     };
                 "#
@@ -2005,6 +2006,8 @@ mod tests {
                     when { resource.owner == principal };
                     permit (principal, action == Action::"read.folder", resource is Note)
                     when { resource.owner == principal };
+                    permit (principal, action == Action::"read", resource is Label)
+                    when { resource.owner == principal };
                 "#
                 .into(),
             },
@@ -2020,10 +2023,11 @@ mod tests {
             ]
             Folder = [{ id = 10, shop = 1, owner = 7, name = "Work" }, { id = 11, shop = 1, owner = 8, name = "Work" }]
             Note = [
-              { id = 1, shop = 1, owner = 7, folder = 10, title = "Plan", body = "a word", sealed = false },
+              { id = 1, shop = 1, owner = 7, folder = 10, labels = [20, 21], title = "Plan", body = "a word", sealed = false },
               { id = 2, shop = 1, owner = 7, title = "Other", body = "a word", sealed = true },
-              { id = 3, shop = 1, owner = 8, folder = 11, title = "Third", body = "a word", sealed = false },
+              { id = 3, shop = 1, owner = 8, folder = 11, labels = [21], title = "Third", body = "a word", sealed = false },
             ]
+            Label = [{ id = 20, shop = 1, owner = 7, name = "red" }, { id = 21, shop = 1, owner = 8, name = "red" }]
             [[list]]
             caller = "user:7"
             tenant = 1
@@ -2078,6 +2082,30 @@ mod tests {
             filters = [{ field = "folder.owner.id", op = "eq", value = 7 }]
             expect = []
             [[list]]
+            caller = "user:7"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "labels", op = "eq", value = 21 }]
+            expect = [1, 3]
+            [[list]]
+            caller = "user:7"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "labels.name", op = "eq", value = "red" }]
+            expect = [1]
+            [[list]]
+            caller = "user:8"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "labels.name", op = "eq", value = "red" }]
+            expect = [1, 3]
+            [[list]]
+            caller = "user:7"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "labels", op = "is_null" }]
+            expect = [2]
+            [[list]]
             caller = "user:8"
             tenant = 1
             model = "Note"
@@ -2089,7 +2117,7 @@ mod tests {
         let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
         sb.load(&schema, &suite).unwrap();
         let checks = sb.list_cases(&schema, &suite).unwrap();
-        assert_eq!(checks.len(), 10);
+        assert_eq!(checks.len(), 14);
         for c in &checks {
             assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
         }

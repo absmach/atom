@@ -255,8 +255,10 @@ access lives in the Cedar policies.
 - `list` gives the SQL an API lists records with: readable records only,
   fields with read rules NULL where hidden, filters and sorts only on
   readable values, keyset paging, joined records under their own rule. A
-  filter may follow references (`customer.region`, `project.workspace.plan`):
-  each record on the way counts only where the caller may read it. Use it
+  filter may follow references (`customer.region`, `project.workspace.plan`)
+  and sets, where some member must match (`members` with `eq` an id: has
+  that member; `is_null`: has none; `labels.name`): each record on the way
+  counts only where the caller may read it. Use it
   instead of hand-written list queries or several queries merged in the
   client; never filter or sort on a field the caller may not read.
 - `advise` lists the indexes the rules lean on that the schema lacks; add
