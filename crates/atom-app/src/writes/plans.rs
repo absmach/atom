@@ -242,6 +242,13 @@ impl App {
             &ctx,
             crate::dialect(db.kind()),
         );
+        // Nothing is looked for on behalf of one who may not delete it.
+        if !self
+            .check_in(&mut tx, caller, tenant, model, id, "delete", Default::default())
+            .await?
+        {
+            return Ok(None);
+        }
         // Found before the database deletes them with the record.
         let mut gone = self.cascaded(&mut tx, model, id).await?;
         let Some(mut tx) = Self::written("delete_sql", tx, plan).await? else {

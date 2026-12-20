@@ -2630,6 +2630,11 @@ mod tests {
             1,
             "{sql}"
         );
+        // Deleting a note finds its tags by an index, not a scan.
+        assert!(
+            sql.contains(r#"CREATE INDEX "tag_note_id_cascade" ON "tag" ("note_id");"#),
+            "{sql}"
+        );
 
         let bad = |text: &str| compile(text).diagnostics.iter().any(|d| d.code == "P0177");
         assert!(bad(r#"@tenant entity Shop { admin: Role };

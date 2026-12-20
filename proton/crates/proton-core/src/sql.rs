@@ -576,6 +576,14 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             }
         }
     }
+    // A reference that goes with what it references: deleting that finds
+    // these records by it.
+    for f in m.fields.values().filter(|f| f.cascade) {
+        auto.push((
+            format!("{}_{}_cascade", m.table, f.column),
+            vec![f.column.clone()],
+        ));
+    }
     if m.join {
         // The member: the join's last reference (the tenant and the owner
         // come first).

@@ -321,6 +321,7 @@ impl App {
         id: Uuid,
     ) -> Result<Vec<(String, Uuid)>, ListError> {
         let mut found: Vec<(String, Uuid)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         let mut next = vec![(model.to_string(), id)];
         while let Some((model, id)) = next.pop() {
             for (child, f) in self.schema().cascades(&model) {
@@ -335,7 +336,7 @@ impl App {
                 };
                 for id in ids {
                     let record = (child.name.clone(), id);
-                    if !found.contains(&record) {
+                    if seen.insert(record.clone()) {
                         found.push(record.clone());
                         next.push(record);
                     }
