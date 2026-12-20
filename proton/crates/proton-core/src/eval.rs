@@ -177,8 +177,8 @@ pub struct Request {
     /// Whether the caller is a member of the tenant.
     pub member: bool,
     pub now: i64,
-    /// The calendar at `now` in the tenant's time zone.
-    #[serde(default)]
+    /// The calendar at `now` in the tenant's time zone. Required: a
+    /// default would be a calendar `now` does not show.
     pub clock: crate::clock::Clock,
     /// Roles the caller holds on the platform, outside any tenant (Atom's
     /// `atom-admin`).

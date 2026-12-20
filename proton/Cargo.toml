@@ -28,7 +28,9 @@ sha2 = "0.10"
 base64 = "0.22"
 rusqlite = { version = "0.37", features = ["bundled", "functions"] }
 regex = "1"
-jiff = "1.1"
+# The time zone database inside the binary: images without tzdata
+# (Alpine) still know every zone.
+jiff = { version = "1.1", features = ["tzdb-bundle-always"] }
 postgres = "0.19"
 cedar-policy = "4.15"
 

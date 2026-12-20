@@ -2044,6 +2044,16 @@ impl Resolver {
     fn tenant_time_zone(&mut self) {
         let tenant = self.tenant.clone();
         if let Some(tm) = tenant.as_ref().and_then(|t| self.models.get_mut(t)) {
+            if let Some(f) = tm.fields.get(TIME_ZONE) {
+                if !matches!(f.ty, FieldType::Scalar { scalar: Scalar::Text }) {
+                    let at = format!("{}.{TIME_ZONE}", tm.name);
+                    self.diags.push(
+                        err("P0182", format!("`{at}` is the tenant's time zone: a String, such as \"Europe/Belgrade\""))
+                            .at(at),
+                    );
+                    return;
+                }
+            }
             let mut tz = implicit_field(TIME_ZONE, FieldType::Scalar { scalar: Scalar::Text }, true);
             // The tenant's admins set it, as they set its other fields.
             tz.implicit = false;

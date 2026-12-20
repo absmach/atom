@@ -42,8 +42,8 @@ pub struct AccessContext {
     /// Seconds since the Unix epoch.
     pub now: i64,
     /// The calendar at `now` in the tenant's time zone, as the runtime
-    /// works it out ([`crate::clock::Clock::at`]).
-    #[serde(default)]
+    /// works it out ([`crate::clock::Clock::at`]). Required: a default
+    /// would be a calendar `now` does not show.
     pub clock: crate::clock::Clock,
     /// Roles the caller holds on the platform, outside any tenant (Atom's
     /// `atom-admin`); rules name them as `context.platform_roles`.
@@ -2165,6 +2165,13 @@ SELECT"#,
             Dialect::Sqlite
         )
         .is_ok_and(|p| p.sql.contains("time_zone")));
+        // An app's own `time_zone` on the tenant must be a String.
+        let wrong = [crate::Source {
+            name: "schema/app.cedarschema".into(),
+            text: "@tenant entity Shop { admin: Role, time_zone: Long };".into(),
+        }];
+        let d = crate::compile(&wrong).diagnostics;
+        assert!(d.iter().any(|d| d.code == "P0182"), "{d:?}");
     }
 
     #[test]
