@@ -322,7 +322,7 @@ fn maximize<V: HasSplit>(
         })
         .cursor_pointer()
         .occlude()
-        .hover(|s| s.bg(theme.secondary).text_color(theme.primary))
+        .hover(|s| s.bg(theme.secondary).text_color(theme.link))
         .on_click(cx.listener(move |v, _, _, cx| {
             let s = v.split();
             s.maximized = if on { None } else { Some(id) };

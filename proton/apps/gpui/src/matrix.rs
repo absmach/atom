@@ -186,7 +186,7 @@ impl MatrixView {
             Some(CellKind::Never) => ("no".to_string(), theme.muted_foreground),
             Some(CellKind::Conditional) => (
                 condition::summary(c.and_then(|c| c.condition.as_deref()).unwrap_or("")),
-                theme.primary,
+                theme.link,
             ),
             Some(CellKind::Unknown) => ("unknown".to_string(), theme.danger),
             None => (String::new(), theme.muted_foreground),

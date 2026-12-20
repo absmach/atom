@@ -1,5 +1,5 @@
-//! Studio's look: black and yellow, or white and yellow. The choice is kept
-//! between launches in `~/.config/proton/studio-theme`.
+//! Studio's look: the violet and coral of its logo, on dark or on light. The
+//! choice is kept between launches in `~/.config/proton/studio-theme`.
 
 use gpui_kit::component::theme::{Theme, ThemeMode, ThemeSet};
 use gpui_kit::*;

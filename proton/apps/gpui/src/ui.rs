@@ -35,9 +35,9 @@ pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> A
 /// colour while it is on, so that a filled one is always an action.
 pub fn chosen(b: Button, on: bool, cx: &App) -> Button {
     let theme = cx.theme();
-    b.outline().selected(on).when(on, |b| {
-        b.text_color(theme.primary).border_color(theme.primary)
-    })
+    b.outline()
+        .selected(on)
+        .when(on, |b| b.text_color(theme.link).border_color(theme.primary))
 }
 
 /// A small coloured label: allow, deny, proved, refuted, …

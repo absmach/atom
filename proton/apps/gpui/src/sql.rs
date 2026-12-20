@@ -660,7 +660,7 @@ impl SqlView {
                         .when_some(m.view_change(), |d, view| {
                             d.child(div().flex().flex_col().gap_1()
                                 .child(div().flex().items_center().gap_2().text_sm()
-                                    .child(crate::ui::pill("Atom", theme.primary))
+                                    .child(crate::ui::pill("Atom", theme.link))
                                     .child(div().font_family(mono.clone()).child("principal_info")))
                                 .child(div().text_xs().text_color(theme.muted_foreground).child("Atom's view of every caller, remade over the principal models' tables."))
                                 .when_some(view, |d, v| d.child(crate::ui::sql(v, false, cx))))
@@ -710,7 +710,7 @@ impl SqlView {
                     .gap_2()
                     .cursor_pointer()
                     .font_weight(FontWeight::BOLD)
-                    .hover(|s| s.text_color(theme.primary))
+                    .hover(|s| s.text_color(theme.link))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.open.remove(key) {
                             this.open.insert(key);

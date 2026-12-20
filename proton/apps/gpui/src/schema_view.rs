@@ -255,7 +255,7 @@ impl Render for SchemaView {
                     }))
                     .child(
                         div()
-                            .text_color(theme.primary)
+                            .text_color(theme.link)
                             .child(if on { "●" } else { "○" }),
                     )
                     .child(

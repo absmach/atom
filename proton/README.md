@@ -454,7 +454,7 @@ rules. Panels resize and swap from the lines between
 them, the outer ones fold from the window's corners, and the button in a
 panel's bottom corner fills the window with it. Proofs, Tests and Why?
 have a search box. The sun or moon in the header switches between the
-black and yellow theme and a light one. The project's name there is a
+dark theme and a light one, both in the logo's violet and coral. The project's name there is a
 menu: **Open a folder…**, and the projects opened lately. Each opens in a
 window of its own, so an agent or app running in this one goes on. `proton-studio mcp [dir]` is Proton's MCP server, so an agent
 started from the app needs nothing else installed.

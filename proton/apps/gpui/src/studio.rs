@@ -454,7 +454,7 @@ impl Studio {
                 if active {
                     d.border_color(theme.primary)
                         .bg(theme.secondary)
-                        .text_color(theme.primary)
+                        .text_color(theme.link)
                         .font_weight(FontWeight::SEMIBOLD)
                 } else {
                     d.border_color(theme.transparent)

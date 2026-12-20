@@ -37,7 +37,7 @@ impl BuildView {
                         this.set(cx, |s| pick(s, name.to_string()));
                         this.refresh(window, cx);
                     }))
-                    .child(div().when(on, |d| d.text_color(theme.primary)).child(*name))
+                    .child(div().when(on, |d| d.text_color(theme.link)).child(*name))
                     .child(
                         div()
                             .text_sm()
