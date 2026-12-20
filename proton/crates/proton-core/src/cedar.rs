@@ -542,7 +542,12 @@ fn targets(schema: &Schema, model: &str, action: &Value) -> Result<Vec<Target>, 
                 let fa = match a {
                     "read" => FieldAction::Read,
                     "update" => FieldAction::Update,
-                    _ => return tr_fail(format!("unknown action `{id}`")),
+                    _ => {
+                        return Err((
+                            format!("unknown action `{id}`"),
+                            Some("field actions use `read.<field>` or `update.<field>`".into()),
+                        ))
+                    }
                 };
                 let m = &schema.models[model];
                 if !m.fields.contains_key(f) {
@@ -1472,6 +1477,11 @@ mod tests {
             (read("resource.status == Status::\"gone\""), "P0213"),
             (read("resource.status == \"draft\""), "P0213"),
             (read("resource.ownr == principal"), "did you mean `owner`"),
+            (
+                r#"permit (principal, action == Action::"edit.budget", resource is Project);"#
+                    .into(),
+                "field actions use",
+            ),
             (read("resource.budget > 10"), "P0213"),
             (read("resource.owner > principal"), "P0213"),
             (

@@ -1918,12 +1918,40 @@ SELECT"#,
     }
 
     #[test]
+    fn pattern_errors_point_to_the_annotation() {
+        let result = crate::compile(&[crate::Source {
+            name: "app.cedarschema".into(),
+            text: r#"entity Shop {
+                @pattern("[") title: String,
+                @pattern("^[a-z]+$") @default("X") slug: String
+            };"#
+            .into(),
+        }]);
+        assert!(result.schema.is_none());
+        for (path, message) in [
+            ("Shop.title.pattern", "unclosed character class"),
+            ("Shop.slug.default", "must match @pattern"),
+        ] {
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.file.as_deref() == Some("app.cedarschema")
+                        && d.path.as_deref() == Some(path)
+                        && d.message.contains(message)),
+                "{:?}",
+                result.diagnostics
+            );
+        }
+    }
+
+    #[test]
     fn a_pattern_is_checked_by_the_database() {
         let sources = [crate::Source {
             name: "schema/app.cedarschema".into(),
-            text: r#"entity Shop { @pattern("^[a-z0-9-]+$") @default("X") slug: String };"#.into(),
+            text: r#"entity Shop { @pattern("^[a-z0-9-]+$") @default("ok") slug: String };"#.into(),
         }];
-        let s = crate::compile(&sources).schema.unwrap();
+        let mut s = crate::compile(&sources).schema.unwrap();
         let pg = crate::sql::ddl(&s, Dialect::Postgres);
         assert!(pg.contains(r#"CHECK ("slug" ~ '^[a-z0-9-]+$')"#), "{pg}");
         // SQLite has no regular expressions: its table is one any tool may
@@ -1965,6 +1993,8 @@ SELECT"#,
                 .into_iter()
                 .collect::<crate::write::Values>()
         };
+        // Keep the write guard covered independently of schema validation.
+        s.models["Shop"].fields["slug"].default = Some(crate::schema::Lit::Str("X".into()));
         for d in [Dialect::Sqlite, Dialect::Postgres] {
             let omitted =
                 crate::write::create_plan(&s, "Shop", &Default::default(), &ctx, d).unwrap_err();

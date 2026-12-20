@@ -717,6 +717,7 @@ impl Resolver {
             self.atom_principals();
         }
         self.check_refs();
+        self.check_patterns();
         self.check_search();
         self.check_cascades();
         self.check_reverses();
@@ -1163,7 +1164,7 @@ impl Resolver {
                                 field.pattern = Some(p.to_string())
                             }
                             _ => self.diags.push(
-                                err("P0128", "pattern is a regular expression, without quotes")
+                                err("P0128", "@pattern requires a nonempty regular expression without single quotes")
                                     .at(format!("{path}.pattern")),
                             ),
                         },
@@ -1372,6 +1373,33 @@ impl Resolver {
                 d = d.help(format!("did you mean `{c}`?"));
             }
             self.diags.push(d);
+        }
+    }
+
+    fn check_patterns(&mut self) {
+        for m in self.models.values() {
+            for f in m.fields.values() {
+                let Some(pattern) = &f.pattern else { continue };
+                let path = format!("{}.{}", m.name, f.name);
+                let re = match regex::Regex::new(pattern) {
+                    Ok(re) => re,
+                    Err(e) => {
+                        self.diags.push(
+                            err("P0128", format!("invalid @pattern: {e}"))
+                                .at(format!("{path}.pattern")),
+                        );
+                        continue;
+                    }
+                };
+                if let Some(Lit::Str(value)) = &f.default {
+                    if !re.is_match(value) {
+                        self.diags.push(
+                            err("P0126", format!("@default must match @pattern `{pattern}`"))
+                                .at(format!("{path}.default")),
+                        );
+                    }
+                }
+            }
         }
     }
 
