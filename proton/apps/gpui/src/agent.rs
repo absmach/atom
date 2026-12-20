@@ -174,21 +174,35 @@ impl AgentPane {
         match started {
             Ok(started) => {
                 let t = cx.new(|cx| TerminalView::new(started, cx));
-                let sub = cx.subscribe(&t, |this, _, ev: &TerminalEvent, cx| match ev {
-                    TerminalEvent::Exited => {
-                        this.message = Some("The agent ended.".into());
-                        this.set_working(false, cx);
-                        cx.emit(AgentEvent::Running(false));
-                        cx.notify();
-                    }
-                    TerminalEvent::Title(title) => {
-                        let working = at_work(title);
-                        // Until it takes a request up, its name says idle.
-                        if working || this._asked.is_none() {
-                            this.set_working(working, cx);
-                        }
-                    }
-                });
+                let sub =
+                    cx.subscribe_in(
+                        &t,
+                        window,
+                        |this, _, ev: &TerminalEvent, window, cx| match ev {
+                            TerminalEvent::Exited => {
+                                this.message = Some("The agent ended.".into());
+                                this.set_working(false, cx);
+                                cx.emit(AgentEvent::Running(false));
+                                cx.notify();
+                            }
+                            TerminalEvent::Title(title) => {
+                                let working = at_work(title);
+                                // Until it takes a request up, its name says idle.
+                                if working || this._asked.is_none() {
+                                    // Done while you were elsewhere: say so.
+                                    if this.working && !working && !window.is_window_active() {
+                                        window.request_attention();
+                                    }
+                                    this.set_working(working, cx);
+                                }
+                            }
+                            TerminalEvent::Bell => {
+                                if !window.is_window_active() {
+                                    window.request_attention();
+                                }
+                            }
+                        },
+                    );
                 window.focus(&t.focus_handle(cx), cx);
                 self._subs = vec![sub];
                 self.terminal = Some(t);

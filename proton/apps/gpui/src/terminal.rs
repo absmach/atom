@@ -4,11 +4,13 @@
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Point as GridPoint, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::term::{viewport_to_point, Config, Term, TermMode};
 use alacritty_terminal::tty;
-use alacritty_terminal::vte::ansi::{Color, NamedColor};
+use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures::StreamExt as _;
 use gpui_kit::component::theme::ActiveTheme as _;
@@ -52,6 +54,8 @@ pub enum TerminalEvent {
     Exited,
     /// The program named its window; empty when it took the name back.
     Title(String),
+    /// The program rang the bell: it is done, or waits for an answer.
+    Bell,
 }
 
 pub struct Command {
@@ -71,6 +75,10 @@ pub struct TerminalView {
     turned: f32,
     /// The cell the left button was last told at, while it is down.
     pressed: Option<(usize, usize)>,
+    /// The left button is down on text being selected.
+    selecting: bool,
+    /// The theme's colours, for a program that asks for them.
+    colors: (Hsla, Hsla),
     pub exited: bool,
     _events: Task<()>,
 }
@@ -144,6 +152,8 @@ impl TerminalView {
             cells: Rc::default(),
             turned: 0.,
             pressed: None,
+            selecting: false,
+            colors: (cx.theme().foreground, cx.theme().background),
             exited: false,
             _events: events,
         }
@@ -155,6 +165,25 @@ impl TerminalView {
             TermEvent::PtyWrite(s) => self.write(s.into_bytes()),
             TermEvent::ClipboardStore(_, s) => cx.write_to_clipboard(ClipboardItem::new_string(s)),
             TermEvent::Title(title) => cx.emit(TerminalEvent::Title(title)),
+            TermEvent::Bell => cx.emit(TerminalEvent::Bell),
+            // Programs ask for the colours to tell a dark theme from a light
+            // one: 256 is the text, 257 the background, 258 the cursor.
+            TermEvent::ColorRequest(i, answer) => {
+                let (fg, bg) = self.colors;
+                let c = match i {
+                    257 => bg,
+                    0..=255 => indexed(i as u8),
+                    _ => fg,
+                };
+                let c = Rgba::from(c);
+                let to = |v: f32| (v * 255.).round() as u8;
+                let rgb = Rgb {
+                    r: to(c.r),
+                    g: to(c.g),
+                    b: to(c.b),
+                };
+                self.write(answer(rgb).into_bytes());
+            }
             TermEvent::ResetTitle => cx.emit(TerminalEvent::Title(String::new())),
             TermEvent::ChildExit(_) | TermEvent::Exit => {
                 if !self.exited {
@@ -186,6 +215,13 @@ impl TerminalView {
     fn key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         let m = k.modifiers;
+        if (m.control && m.shift || m.platform) && k.key == "c" {
+            if let Some(text) = self.term.lock().selection_to_string() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            cx.stop_propagation();
+            return;
+        }
         if m.control && m.shift && k.key == "v" {
             if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                 self.paste(&text);
@@ -195,7 +231,10 @@ impl TerminalView {
         }
         let app_cursor = self.term.lock().mode().contains(TermMode::APP_CURSOR);
         if let Some(bytes) = key_bytes(k, app_cursor) {
-            self.term.lock().scroll_display(Scroll::Bottom);
+            let mut t = self.term.lock();
+            t.scroll_display(Scroll::Bottom);
+            t.selection = None;
+            drop(t);
             self.write(bytes);
             cx.stop_propagation();
         }
@@ -214,20 +253,64 @@ impl TerminalView {
         )
     }
 
-    /// Tell a program that asked for the mouse about the left button.
-    fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus, cx);
-        let mode = *self.term.lock().mode();
-        if mode.intersects(TermMode::MOUSE_MODE) && !ev.modifiers.shift {
-            let (col, row) = self.cell_at(ev.position);
-            self.pressed = Some((col, row));
-            self.write(mouse_bytes(0, true, mode, col, row));
-        }
+    /// The grid point of a cell on the screen.
+    fn grid_point(&self, (col, row): (usize, usize)) -> GridPoint {
+        let offset = self.term.lock().grid().display_offset();
+        viewport_to_point(offset, GridPoint::new(row, Column(col)))
     }
 
-    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
-        let mode = *self.term.lock().mode();
+    /// The link under a cell: one the program marked, or a URL in the text.
+    fn link_at(&self, at: (usize, usize)) -> Option<String> {
+        let point = self.grid_point(at);
+        let t = self.term.lock();
+        let row = &t.grid()[point.line];
+        if let Some(link) = row[point.column].hyperlink() {
+            return Some(link.uri().to_string());
+        }
+        let text: String = (0..t.columns()).map(|c| row[Column(c)].c).collect();
+        url_at(&text, point.column.0)
+    }
+
+    /// Ctrl-click (Cmd on macOS) opens a link; otherwise the left button
+    /// goes to a program that asked for the mouse, or selects text. With
+    /// Shift it always selects.
+    fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
         let at = self.cell_at(ev.position);
+        if ev.modifiers.secondary(cx) {
+            if let Some(url) = self.link_at(at) {
+                cx.open_url(&url);
+                return;
+            }
+        }
+        let mode = *self.term.lock().mode();
+        if mode.intersects(TermMode::MOUSE_MODE) && !ev.modifiers.shift {
+            self.pressed = Some(at);
+            self.write(mouse_bytes(0, true, mode, at.0, at.1));
+            return;
+        }
+        let ty = match ev.click_count {
+            2 => SelectionType::Semantic,
+            n if n >= 3 => SelectionType::Lines,
+            _ => SelectionType::Simple,
+        };
+        let point = self.grid_point(at);
+        self.term.lock().selection = Some(Selection::new(ty, point, Side::Left));
+        self.selecting = true;
+        cx.notify();
+    }
+
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let at = self.cell_at(ev.position);
+        if self.selecting {
+            let point = self.grid_point(at);
+            if let Some(sel) = self.term.lock().selection.as_mut() {
+                sel.update(point, Side::Right);
+            }
+            cx.notify();
+            return;
+        }
+        let mode = *self.term.lock().mode();
         let drags = mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION);
         if drags && self.pressed.is_some_and(|was| was != at) {
             self.pressed = Some(at);
@@ -235,12 +318,31 @@ impl TerminalView {
         }
     }
 
-    fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.selecting) {
+            // As in other terminals on Linux: the selection is the primary
+            // one, pasted with the middle button.
+            let mut t = self.term.lock();
+            match t.selection_to_string().filter(|s| !s.is_empty()) {
+                Some(text) => cx.write_to_primary(ClipboardItem::new_string(text)),
+                None => t.selection = None,
+            }
+            cx.notify();
+            return;
+        }
         let mode = *self.term.lock().mode();
         if self.pressed.take().is_some() && mode.intersects(TermMode::MOUSE_MODE) {
             let (col, row) = self.cell_at(ev.position);
             self.write(mouse_bytes(0, false, mode, col, row));
         }
+    }
+
+    /// Files dropped on the terminal are typed as their paths, as a shell
+    /// quotes them.
+    fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let quoted: Vec<String> = paths.paths().iter().map(|p| quote(p)).collect();
+        self.paste(&format!("{} ", quoted.join(" ")));
+        window.focus(&self.focus, cx);
     }
 
     fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -394,6 +496,53 @@ fn key_bytes(k: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The URL in `line` that covers column `col`, without the punctuation a
+/// sentence puts around it.
+fn url_at(line: &str, col: usize) -> Option<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let stop = |c: &char| c.is_whitespace() || "<>\"'`".contains(*c);
+    let start = chars[..col.min(chars.len())]
+        .iter()
+        .rposition(stop)
+        .map_or(0, |i| i + 1);
+    let end = chars[start..]
+        .iter()
+        .position(stop)
+        .map_or(chars.len(), |i| start + i);
+    let word: String = chars[start..end].iter().collect();
+    let at = ["https://", "http://", "file://"]
+        .iter()
+        .filter_map(|p| word.find(p))
+        .min()?;
+    let mut url = &word[at..];
+    // A closing bracket ends the URL only when it has no opening one.
+    while let Some(last) = url.chars().last() {
+        let open = match last {
+            ')' => '(',
+            ']' => '[',
+            _ => '\0',
+        };
+        let unmatched = open != '\0' && url.matches(last).count() > url.matches(open).count();
+        if ".,;:!?".contains(last) || unmatched {
+            url = &url[..url.len() - last.len_utf8()];
+        } else {
+            break;
+        }
+    }
+    (url.len() > 8 && start + word[..at].chars().count() <= col).then(|| url.to_string())
+}
+
+/// A path as a shell reads it back: quoted when it has to be.
+fn quote(path: &std::path::Path) -> String {
+    let p = path.display().to_string();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@%:,".contains(c);
+    if !p.is_empty() && p.chars().all(plain) {
+        p
+    } else {
+        format!("'{}'", p.replace('\'', "'\\''"))
+    }
+}
+
 /// The 256 xterm colours, with the 16 named ones in a palette that suits a
 /// dark theme.
 fn indexed(i: u8) -> Hsla {
@@ -450,6 +599,8 @@ impl Render for TerminalView {
             theme.background,
             theme.mono_font_family.clone(),
         );
+        let selection = theme.selection;
+        self.colors = (fg, bg);
         let focused = self.focus.is_focused(window);
         let (term, sender, cells) = (self.term.clone(), self.sender.clone(), self.cells.clone());
         let surface = canvas(
@@ -497,6 +648,7 @@ impl Render for TerminalView {
                 let offset = content.display_offset as i32;
                 let cursor = content.cursor.point;
                 let show_cursor = content.mode.contains(TermMode::SHOW_CURSOR) && offset == 0;
+                let selected = content.selection;
                 let mut rows: Vec<Vec<Run>> = vec![Vec::new(); t.screen_lines()];
                 for cell in content.display_iter {
                     let row = cell.point.line.0 + offset;
@@ -516,6 +668,9 @@ impl Render for TerminalView {
                     }
                     if c.flags.contains(Flags::DIM) {
                         f = f.opacity(0.7);
+                    }
+                    if selected.is_some_and(|s| s.contains(cell.point)) {
+                        b = selection;
                     }
                     let origin = point(
                         bounds.origin.x + cw * col as f32,
@@ -633,6 +788,7 @@ impl Render for TerminalView {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_drop(cx.listener(Self::dropped))
             .child(surface)
     }
 }
@@ -643,6 +799,31 @@ mod tests {
 
     fn key(s: &'static str) -> Keystroke {
         Keystroke::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_click_finds_the_url_under_it() {
+        let line = "see (https://example.com/a_(b)?q=1). and http://x.io/p, done";
+        let first = super::url_at(line, 10);
+        assert_eq!(first.as_deref(), Some("https://example.com/a_(b)?q=1"));
+        assert_eq!(super::url_at(line, 45).as_deref(), Some("http://x.io/p"));
+        assert_eq!(super::url_at(line, 1), None);
+        assert_eq!(super::url_at("(https://a.b/c)", 0), None);
+        assert_eq!(
+            super::url_at("<https://a.b/c>", 5).as_deref(),
+            Some("https://a.b/c")
+        );
+    }
+
+    #[test]
+    fn a_dropped_path_is_quoted_as_a_shell_reads_it() {
+        use std::path::Path;
+        assert_eq!(super::quote(Path::new("/tmp/a-b_c.png")), "/tmp/a-b_c.png");
+        assert_eq!(
+            super::quote(Path::new("/tmp/my shot.png")),
+            "'/tmp/my shot.png'"
+        );
+        assert_eq!(super::quote(Path::new("/tmp/it's")), "'/tmp/it'\\''s'");
     }
 
     #[test]
