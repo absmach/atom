@@ -229,7 +229,7 @@ pub(crate) fn schema_table(
                     "table" if !builtin => {
                         body.insert("table".into(), Value::String(v));
                     }
-                    "indexes" if !builtin => {
+                    k @ ("indexes" | "unique") if !builtin => {
                         let ix: Vec<Value> = v
                             .split(';')
                             .map(|i| {
@@ -237,7 +237,8 @@ pub(crate) fn schema_table(
                             })
                             .filter(|a| a.as_array().is_some_and(|a| !a.is_empty()))
                             .collect();
-                        body.insert("indexes".into(), Value::Array(ix));
+                        let key = if k == "unique" { "uniques" } else { "indexes" };
+                        body.insert(key.into(), Value::Array(ix));
                     }
                     "materialize" if !builtin => {
                         body.insert("materialize".into(), Value::Boolean(true));
@@ -266,7 +267,7 @@ pub(crate) fn schema_table(
                             "P0109",
                             format!("unknown annotation `@{other}` on an entity"),
                         )
-                        .help("entities take @tenant, @table, @indexes, @materialize, @principal, @login, @external, @soft_delete, @skip_<property> and @doc"),
+                        .help("entities take @tenant, @table, @indexes, @unique, @materialize, @principal, @login, @external, @soft_delete, @skip_<property> and @doc"),
                     ),
                 }
             }

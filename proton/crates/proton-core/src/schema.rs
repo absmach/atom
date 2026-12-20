@@ -130,6 +130,9 @@ pub struct Model {
     pub scope: Scope,
     pub fields: IndexMap<String, Field>,
     pub indexes: Vec<Vec<String>>,
+    /// `@unique("note, name")`: no two records share these fields' values.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uniques: Vec<Vec<String>>,
     /// `@materialize`: who may read each record is kept in an access table.
     pub materialize: bool,
     /// `@external`: the table belongs to the runtime (Atom's `entities`,
@@ -887,6 +890,7 @@ impl Resolver {
             scope: Scope::Global,
             fields: IndexMap::new(),
             indexes: Vec::new(),
+            uniques: Vec::new(),
             materialize: false,
             external: false,
             soft_delete: None,
@@ -949,10 +953,11 @@ impl Resolver {
                 // fields that hold them.
                 "parents" => model.parents = string_list(v).unwrap_or_default(),
                 "actions" => model.actions = string_list(v).unwrap_or_default(),
-                "indexes" => match v.as_array() {
+                k @ ("indexes" | "uniques") => match v.as_array() {
                     Some(list) => {
                         for ix in list {
                             match string_list(ix) {
+                                Some(cols) if k == "uniques" => model.uniques.push(cols),
                                 Some(cols) => model.indexes.push(cols),
                                 None => self.diags.push(
                                     err("P0113", "an index is a list of field names")
@@ -1354,6 +1359,22 @@ impl Resolver {
                         self.diags.push(
                             err("P0142", format!("index names unknown field `{col}`"))
                                 .at(format!("model.{}.indexes", m.name)),
+                        );
+                    }
+                }
+            }
+            for set in &m.uniques {
+                for col in set {
+                    let stored = m.fields.get(col).is_some_and(|f| {
+                        !matches!(f.ty, FieldType::Many { .. } | FieldType::Roles)
+                    });
+                    if !stored {
+                        self.diags.push(
+                            err(
+                                "P0142",
+                                format!("`@unique` names `{col}`, which is no field with a column"),
+                            )
+                            .at(format!("model.{}.unique", m.name)),
                         );
                     }
                 }
@@ -2074,6 +2095,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         scope: Scope::Global,
         fields,
         indexes: vec![vec![src.to_string(), dst.to_string()]],
+        uniques: Vec::new(),
         materialize: false,
         external: false,
         soft_delete: None,
@@ -2449,5 +2471,38 @@ mod tests {
         assert!(bad(r#"@tenant entity Shop { admin: Role };
             @soft_delete("deleted_at") entity Note in [Shop] { shop: Shop, title: String };
             entity Tag in [Shop] { shop: Shop, @on_delete("cascade") note: Note };"#));
+    }
+
+    #[test]
+    fn a_record_may_be_unique_by_several_fields() {
+        let compile = |text: &str| {
+            compile_for(
+                &[Source {
+                    name: "schema/app.cedarschema".into(),
+                    text: text.into(),
+                }],
+                Runtime::Atom,
+            )
+        };
+        let s = compile(
+            r#"
+            @tenant entity Shop { admin: Role };
+            entity Note in [Shop] { shop: Shop, title: String };
+            @unique("note, name; name, rank")
+            entity Tag in [Shop] { shop: Shop, note: Note, name: String, rank: Long };
+        "#,
+        )
+        .schema
+        .unwrap();
+        let sql = crate::sql::ddl(&s, crate::sql::Dialect::Sqlite);
+        // Within the tenant, as a unique field is.
+        assert!(sql.contains(r#"CREATE UNIQUE INDEX "tag_note_name_unique" ON "tag" ("note_id", "name", "shop_id");"#), "{sql}");
+        assert!(sql.contains(r#"CREATE UNIQUE INDEX "tag_name_rank_unique" ON "tag" ("name", "rank", "shop_id");"#), "{sql}");
+
+        let bad = |text: &str| compile(text).diagnostics.iter().any(|d| d.code == "P0142");
+        assert!(bad(r#"@tenant entity Shop { admin: Role };
+            @unique("nme") entity Tag in [Shop] { shop: Shop, name: String };"#));
+        assert!(bad(r#"@tenant entity Shop { admin: Role };
+            @unique("people") entity Team in [Shop] { shop: Shop, people: Set<Human> };"#));
     }
 }

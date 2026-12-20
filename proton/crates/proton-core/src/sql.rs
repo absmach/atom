@@ -510,6 +510,36 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         indexes.push((name, sql));
     }
     indexes.extend(live_unique);
+    // `@unique("note, name")`: within the tenant, as a unique field is, and
+    // among the live records only.
+    for set in &m.uniques {
+        let mut cols: Vec<String> = set
+            .iter()
+            .filter_map(|c| m.fields.get(c))
+            .map(|f| ident(&f.column))
+            .collect();
+        let name = short(format!("{}_{}_unique", m.table, set.join("_")));
+        if let Some(tc) = tenant_col.as_ref().filter(|tc| !cols.contains(&ident(tc))) {
+            let optional = m.fields.values().any(|x| &x.column == tc && x.optional);
+            cols.push(match optional {
+                true => format!("COALESCE({}, {})", ident(tc), no_tenant(d)),
+                false => ident(tc),
+            });
+        }
+        let live = m
+            .soft_delete
+            .as_ref()
+            .map_or(String::new(), |c| format!(" WHERE {} IS NULL", ident(c)));
+        indexes.push((
+            name.clone(),
+            format!(
+                "CREATE UNIQUE INDEX {} ON {} ({}){live};",
+                ident(&name),
+                ident(&m.table),
+                cols.join(", ")
+            ),
+        ));
+    }
     // What finding records by their parents, their tenant, or the owners of
     // a set member needs, unless a declared index already leads with it.
     let leads = |col: &str, ixs: &[(String, String)]| {

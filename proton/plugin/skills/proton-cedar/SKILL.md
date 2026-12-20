@@ -85,6 +85,8 @@ names its model, otherwise one is generated). Not supported: records,
 
 **Annotations on entities:** `@tenant`, `@table("name")`,
 `@indexes("a; b, c")` (`;` between indexes, `,` between field names),
+`@unique("note, name")` (no two records in the tenant share these values,
+among live ones; `;` between sets, as in `@indexes`),
 `@materialize` (keep who may read each record in an access table, for read
 rules with deep paths; not for rules that read `context.now`),
 `@skip_<property>("reason")`.
