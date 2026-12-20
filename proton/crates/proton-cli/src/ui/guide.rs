@@ -293,8 +293,9 @@ const SEARCH: &str = "
 ### Search
 
 A list that offers `search` has a search box, marked `data-action=\"search\"`. It
-is `search` in `/atom/app/list`, which looks on the server through all the text
-the person may read. Where a list will always be short, leave the box out and
+is `search` in `/atom/app/list`, which looks on the server through the text
+the models mark for it, where the person may read it: by parts of words, in
+any case. Ask for it once typing pauses, not at each key. Where a list will always be short, leave the box out and
 take `search` out of `screens.toml`.
 ";
 

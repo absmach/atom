@@ -35,6 +35,9 @@ pub struct FieldInfo {
     pub values: Vec<String>,
     /// The field that holds the record's tenant.
     pub tenant: bool,
+    /// A list's `search` looks through it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub searched: bool,
 }
 
 impl App {
@@ -81,6 +84,7 @@ impl App {
                             target,
                             values,
                             tenant: matches!(&m.scope, Scope::Tenant { field } if *field == f.name),
+                            searched: m.searched().any(|s| s.name == f.name),
                         })
                     })
                     .collect(),

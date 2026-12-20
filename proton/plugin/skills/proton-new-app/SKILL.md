@@ -121,7 +121,8 @@ assumptions. Ask whether to build it or what to change.
    comes down to a choice ("may a manager reassign an order to themselves?")
    goes back to the person as a question in plain words. Never skip a proof
    or weaken a property on your own.
-8. Run `advise` and add the indexes that serve real lists. Then `migrate` with
+8. Mark the text people will look records up by with `@search`: only that is
+   searched. Run `advise` and add the indexes that serve real lists. Then `migrate` with
    `write` for `postgres` and for `sqlite`, and `check` with `migrations`.
 9. Report: the records and roles; each sentence from step 2 with the expected
    and the actual answer; the proofs; what was not run, and why; your

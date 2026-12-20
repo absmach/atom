@@ -173,12 +173,26 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
         }
         object(p, needed)
     };
+    let searched: Vec<String> = names
+        .iter()
+        .filter_map(|n| {
+            let fields: Vec<_> = schema.models[*n].searched().map(|f| &*f.name).collect();
+            (!fields.is_empty()).then(|| format!("{n} ({})", fields.join(", ")))
+        })
+        .collect();
+    let searches = match searched.is_empty() {
+        true => "No model is searched".to_string(),
+        false => format!(
+            "Words to find, ten at most: each must be in some searched field the person may read. Searched: {}",
+            searched.join("; ")
+        ),
+    };
     let list = json!({
         "type": "object", "additionalProperties": false, "required": ["model"],
         "properties": {
             "model": { "type": "string", "enum": names },
             "tenant_id": tenant,
-            "search": { "type": "string", "description": "Words to find, ten at most: each must be in some text field the person may read" },
+            "search": { "type": "string", "description": searches },
             "total": { "type": "boolean", "description": "Also count every record the person may read" },
             "filters": { "type": "array", "items": {
                 "type": "object", "required": ["field", "op"], "additionalProperties": false,

@@ -12,7 +12,7 @@
 //! can be told apart. Row filters are never part of a migration: they are
 //! what the proofs are about, and stay generated.
 
-use crate::sql::{ident, Dialect, Table};
+use crate::sql::{ident, Dialect, Table, TRIGRAMS, TRIGRAMS_EXTENSION};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -281,6 +281,9 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
                 true,
             ));
         }
+    }
+    if out.iter().any(|c| c.sql.contains(TRIGRAMS)) {
+        out.insert(0, run(TRIGRAMS_EXTENSION.into()));
     }
     out
 }

@@ -52,6 +52,7 @@ const ANNOTATIONS: &[&str] = &[
     "through",
     "type",
     "pattern",
+    "search",
     "grant",
     "grants",
     "login",

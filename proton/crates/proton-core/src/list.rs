@@ -11,7 +11,7 @@
 //!   they stay stable as rows are added.
 
 use crate::policy::{Action, Target};
-use crate::schema::{FieldType, Model, Scalar, Schema};
+use crate::schema::{FieldType, Model, Schema};
 use crate::sql::{self, ident, kind_column, Dialect};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -146,9 +146,10 @@ fn column_of<'a>(m: &'a Model, field: &str) -> Result<&'a crate::schema::Field, 
 /// How many words one search takes.
 const MAX_WORDS: usize = 10;
 
-/// The records whose text has every word of `words`, each in any field. A
-/// field the caller may not read is not searched: finding a record by it
-/// would tell what it says.
+/// The records whose `@search` text has every word of `words`, each in any
+/// field, whatever its case. A field the caller may not read is not searched:
+/// finding a record by it would tell what it says. PostgreSQL finds a word of
+/// three characters or more by the fields' trigram indexes.
 fn search(
     schema: &Schema,
     m: &Model,
@@ -157,54 +158,56 @@ fn search(
     d: Dialect,
     params: &mut Vec<(String, Value)>,
 ) -> Result<Vec<String>, String> {
-    let text: Vec<_> = m
-        .fields
-        .values()
-        .filter(|f| {
-            matches!(
-                f.ty,
-                FieldType::Scalar {
-                    scalar: Scalar::Text
-                }
-            )
-        })
-        .collect();
+    let text: Vec<_> = m.searched().collect();
     if text.is_empty() {
-        return Err(format!("{} has no text to search", m.name));
+        return Err(format!(
+            "{} has nothing to search: mark the text to search with @search",
+            m.name
+        ));
     }
     let words: Vec<&str> = words.split_whitespace().collect();
     if words.len() > MAX_WORDS {
         return Err(format!("a search takes at most {MAX_WORDS} words"));
     }
-    let like = match d {
-        Dialect::Postgres => "ILIKE",
-        // Ignores the case of ASCII letters.
-        Dialect::Sqlite => "LIKE",
-    };
     let mut all = Vec::new();
     for (i, word) in words.iter().enumerate() {
-        let mut plain = String::from("%");
-        for c in word.chars() {
-            if matches!(c, '%' | '_' | '!') {
-                plain.push('!');
-            }
-            plain.push(c);
-        }
-        plain.push('%');
-        params.push((format!("s{i}"), Value::Text(plain)));
+        params.push((format!("s{i}"), Value::Text(pattern(word, d))));
         let any: Vec<String> = text
             .iter()
             .map(|f| {
-                let has = format!("t.{} {like} :s{i} ESCAPE '!'", ident(&f.column));
-                match sql::field_guard(schema, &m.name, &f.name, roles, d, "t") {
-                    Some(g) => format!("(({g}) AND {has})"),
-                    None => format!("({has})"),
+                let col = format!("t.{}", ident(&f.column));
+                let mut conds = vec![match d {
+                    Dialect::Postgres => format!("{col} ILIKE :s{i} ESCAPE '!'"),
+                    Dialect::Sqlite => format!("{col} REGEXP :s{i}"),
+                }];
+                conds.extend(sql::searched_while(m, f, "t."));
+                if let Some(g) = sql::field_guard(schema, &m.name, &f.name, roles, d, "t") {
+                    conds.insert(0, format!("({g})"));
                 }
+                format!("({})", conds.join(" AND "))
             })
             .collect();
         all.push(any.join(" OR "));
     }
     Ok(all)
+}
+
+/// What finds `word` anywhere in a text. SQLite's `LIKE` knows the case of
+/// ASCII letters only, so there it is a regular expression, which the
+/// runtime registers (see `@pattern`).
+fn pattern(word: &str, d: Dialect) -> String {
+    let (start, special, escape, end) = match d {
+        Dialect::Postgres => ("%", "%_!", '!', "%"),
+        Dialect::Sqlite => ("(?i)", r"\.+*?()|[]{}^$#&-~", '\\', ""),
+    };
+    let mut out = String::from(start);
+    for c in word.chars() {
+        if special.contains(c) {
+            out.push(escape);
+        }
+        out.push(c);
+    }
+    out + end
 }
 
 /// `expr`, or NULL where the caller may not read the field.
@@ -720,7 +723,7 @@ mod tests {
         let c = crate::schema::compile(&[
             source(
                 "a.cedarschema",
-                "@tenant entity Shop { admin: Role }; entity Item { shop: Shop, name: String, secret: String };",
+                "@tenant entity Shop { admin: Role }; entity Item { shop: Shop, @search name: String, @search secret: String, @search(\"unless sealed\") body: String, sealed: Bool, other: String };",
             ),
             source(
                 "a.cedar",
@@ -737,9 +740,27 @@ mod tests {
             Dialect::Sqlite,
         )
         .unwrap();
-        assert!(l.sql.contains(r#"(t."name" LIKE :s0"#), "{}", l.sql);
-        assert!(l.sql.contains(r#") AND t."secret" LIKE :s0"#), "{}", l.sql);
-        assert!(!l.sql.contains(r#"(t."secret" LIKE"#), "{}", l.sql);
+        assert!(l.sql.contains(r#"(t."name" REGEXP :s0)"#), "{}", l.sql);
+        assert!(
+            l.sql.contains(r#") AND t."secret" REGEXP :s0)"#),
+            "{}",
+            l.sql
+        );
+        assert!(!l.sql.contains(r#"(t."secret" REGEXP"#), "{}", l.sql);
+        let open = r#"(t."body" REGEXP :s0 AND t."sealed" IS NOT TRUE)"#;
+        assert!(l.sql.contains(open), "{}", l.sql);
+        assert!(!l.sql.contains(r#""other" REGEXP"#), "{}", l.sql);
+        assert_eq!(pattern("a.b", Dialect::Sqlite), r"(?i)a\.b");
+
+        // Each has an index of its own, on PostgreSQL.
+        let sql = sql::ddl(&s, Dialect::Postgres);
+        assert!(
+            sql.starts_with("CREATE EXTENSION IF NOT EXISTS pg_trgm"),
+            "{sql}"
+        );
+        let index = r#"CREATE INDEX "item_body_search" ON "item" USING gin ("body" public.gin_trgm_ops) WHERE "sealed" IS NOT TRUE;"#;
+        assert!(sql.contains(index), "{sql}");
+        assert!(!sql::ddl(&s, Dialect::Sqlite).contains("_search"));
     }
 
     #[test]

@@ -20,7 +20,7 @@ entity User;
 @indexes("status")
 entity Project in [Workspace] {
   workspace: Workspace,
-  @length("1,120") name: String,
+  @search @length("1,120") name: String,
   owner: User,
   @through("ProjectMember") members: Set<User>,
   @default("draft") status: Status,
@@ -34,7 +34,7 @@ entity ProjectMember {
 
 entity Task {
   project: Project,
-  title: String,
+  @search title: String,
   assignee?: User,
   @default("false") done: Bool,
   @type("timestamp") due?: Long,

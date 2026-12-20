@@ -495,8 +495,24 @@ fn f_repeat(args: &[Arg<'_>]) -> Result<Ret, String> {
 fn f_regexp(args: &[Arg<'_>]) -> Result<Ret, String> {
     match (args[0], args[1]) {
         (Arg::Text(pattern), Arg::Text(text)) => {
-            let re = regex::Regex::new(pattern).map_err(|e| e.to_string())?;
-            Ok(Ret::Int(i64::from(re.is_match(text))))
+            // A search asks for the same few patterns on every row.
+            thread_local! {
+                static KNOWN: std::cell::RefCell<Vec<regex::Regex>> = const { std::cell::RefCell::new(Vec::new()) };
+            }
+            KNOWN.with_borrow_mut(|known| {
+                let i = match known.iter().position(|re| re.as_str() == pattern) {
+                    Some(i) => i,
+                    None => {
+                        let re = regex::Regex::new(pattern).map_err(|e| e.to_string())?;
+                        if known.len() == 32 {
+                            known.remove(0);
+                        }
+                        known.push(re);
+                        known.len() - 1
+                    }
+                };
+                Ok(Ret::Int(i64::from(known[i].is_match(text))))
+            })
         }
         _ => Ok(Ret::Null),
     }

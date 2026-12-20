@@ -441,15 +441,7 @@ pub fn in_of<'m>(m: &'m Model, parent: &str) -> Option<&'m Field> {
         .find(|f| matches!(&f.ty, FieldType::Ref { target } if target == parent))
 }
 
-/// Whether a list of it is worth searching: it has text of its own.
+/// Whether a list of it can be searched.
 pub fn searchable(m: &Model) -> bool {
-    m.fields.values().any(|f| {
-        shown(m, f)
-            && matches!(
-                f.ty,
-                FieldType::Scalar {
-                    scalar: Scalar::Text
-                }
-            )
-    })
+    m.searched().next().is_some()
 }

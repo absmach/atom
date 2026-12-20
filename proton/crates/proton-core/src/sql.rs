@@ -9,7 +9,7 @@
 
 use crate::policy::Op;
 use crate::policy::{Action, Pred, Target, Term};
-use crate::schema::{FieldType, Lit, Model, Runtime, Scalar, Schema, Scope};
+use crate::schema::{Field, FieldType, Lit, Model, Runtime, Scalar, Schema, Scope};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 
@@ -182,6 +182,9 @@ pub fn ddl(schema: &Schema, d: Dialect) -> String {
         .iter()
         .map(|t| t.create() + "\n")
         .collect();
+    if s.contains(TRIGRAMS) {
+        s.insert_str(0, &format!("{TRIGRAMS_EXTENSION}\n\n"));
+    }
     if let Some(v) = principal_view(schema, d) {
         s.push_str(&v);
     }
@@ -557,6 +560,20 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             ));
         }
     }
+    // Text to search, found by any part of a word.
+    if d == Dialect::Postgres {
+        for f in m.fields.values().filter(|f| f.search.is_some()) {
+            let name = short(format!("{}_{}_search", m.table, f.column));
+            let only = searched_while(m, f, "").map_or(String::new(), |w| format!(" WHERE {w}"));
+            let sql = format!(
+                "CREATE INDEX {} ON {} USING gin ({} {TRIGRAMS}){only};",
+                ident(&name),
+                ident(&m.table),
+                ident(&f.column)
+            );
+            indexes.push((name, sql));
+        }
+    }
     // A grant gives one template or one role, to one caller or one group.
     if m.name == crate::schema::GRANT {
         cons.push(r#"CHECK (("grant" IS NULL) <> ("role_id" IS NULL))"#.into());
@@ -573,12 +590,30 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     }
 }
 
+/// The operators a search index is built with, which PostgreSQL has in an
+/// extension of its own. Named with its schema, so that a sandbox in another
+/// one finds it.
+pub(crate) const TRIGRAMS: &str = "public.gin_trgm_ops";
+pub(crate) const TRIGRAMS_EXTENSION: &str =
+    "CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;";
+
+/// The condition under which a search looks through `f`, its columns after
+/// `row` (`t.`): its index holds the same rows.
+pub(crate) fn searched_while(m: &Model, f: &Field, row: &str) -> Option<String> {
+    let unless = f.search.as_ref()?.unless.as_ref()?;
+    let column = &m.fields.get(unless)?.column;
+    Some(format!("{row}{} IS NOT TRUE", ident(column)))
+}
+
 /// The name of a declared index: its table and columns, so it stays the same
 /// wherever it stands among the others. PostgreSQL cuts a name at 63 bytes,
 /// which could make two alike: a longer one ends in a checksum instead.
 fn index_name(table: &str, cols: &[&str]) -> String {
+    short(format!("{table}_{}_ix", cols.join("_")))
+}
+
+fn short(name: String) -> String {
     const LONGEST: usize = 63;
-    let name = format!("{table}_{}_ix", cols.join("_"));
     if name.len() <= LONGEST {
         return name;
     }

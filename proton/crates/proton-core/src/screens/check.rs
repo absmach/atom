@@ -150,7 +150,13 @@ impl Check<'_> {
                     _ => self.s.kind == Kind::Detail && !self.rules.shares(&m.name).is_empty(),
                 };
                 if !can {
-                    self.problem(format!("{} cannot offer {action} here", m.name));
+                    self.problem(match action.as_str() {
+                        "search" if !searchable(m) => format!(
+                            "{} has nothing to search: mark its text with @search, or take search out",
+                            m.name
+                        ),
+                        _ => format!("{} cannot offer {action} here", m.name),
+                    });
                 }
                 self.known(roles, false);
                 continue;

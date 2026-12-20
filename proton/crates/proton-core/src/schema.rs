@@ -56,6 +56,7 @@ fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
         length: None,
         pattern: None,
         reject: None,
+        search: None,
         implicit: true,
     }
 }
@@ -193,8 +194,19 @@ pub struct Field {
     /// for an alias that must not look like an id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reject: Option<String>,
+    /// `@search`: a list's search looks through it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<Search>,
     /// Added by the compiler (tenant columns, join model references).
     pub implicit: bool,
+}
+
+/// How a field's text is searched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Search {
+    /// `@search("unless encrypted")`: a Bool field of the record; while it is
+    /// true, the text is not searched.
+    pub unless: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -401,6 +413,16 @@ impl Schema {
 }
 
 impl Model {
+    /// The fields a search looks through: those marked `@search`, and a
+    /// caller's name, which Atom gives every caller, so that people can be
+    /// found to choose from.
+    pub fn searched(&self) -> impl Iterator<Item = &Field> {
+        let caller = self.principal.is_some();
+        self.fields
+            .values()
+            .filter(move |f| f.search.is_some() || (caller && f.implicit && f.name == "name"))
+    }
+
     pub fn field(&self, name: &str) -> Option<&Field> {
         self.fields.get(name)
     }
@@ -578,6 +600,7 @@ impl Resolver {
             self.atom_principals();
         }
         self.check_refs();
+        self.check_search();
         if !self.diags.is_empty() {
             return;
         }
@@ -951,6 +974,7 @@ impl Resolver {
             length: None,
             pattern: None,
             reject: None,
+            search: None,
             implicit: false,
         };
         match v {
@@ -1004,6 +1028,17 @@ impl Resolver {
                                     .at(format!("{path}.pattern")),
                             ),
                         },
+                        "search" => {
+                            let text = val.as_str().unwrap_or_default().trim();
+                            let unless = text.strip_prefix("unless ").map(|u| u.trim().into());
+                            if unless.is_none() && !text.is_empty() {
+                                self.diags.push(
+                                    err("P0176", "`@search` takes nothing, or \"unless <field>\"")
+                                        .at(format!("{path}.search")),
+                                );
+                            }
+                            field.search = Some(Search { unless });
+                        }
                         "length" => match val.as_array().map(|a| a.as_slice()) {
                             Some([Value::Integer(lo), Value::Integer(hi)]) if lo <= hi => {
                                 field.length = Some((*lo as u32, *hi as u32));
@@ -1181,6 +1216,28 @@ impl Resolver {
                 d = d.help(format!("did you mean `{c}`?"));
             }
             self.diags.push(d);
+        }
+    }
+
+    /// `@search` is on text, and `unless` names a Bool of the same model.
+    fn check_search(&mut self) {
+        for m in self.models.values() {
+            for f in m.fields.values() {
+                let Some(search) = &f.search else { continue };
+                let is = |f: &Field, s: Scalar| matches!(f.ty, FieldType::Scalar { scalar } if scalar == s);
+                let at = format!("{}.{}", m.name, f.name);
+                if !is(f, Scalar::Text) {
+                    self.diags
+                        .push(err("P0176", "`@search` is for text (a String)").at(at.clone()));
+                }
+                if let Some(u) = &search.unless {
+                    if !m.fields.get(u).is_some_and(|f| is(f, Scalar::Bool)) {
+                        self.diags.push(
+                            err("P0176", format!("{} has no Bool field `{u}`", m.name)).at(at),
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -1642,6 +1699,7 @@ impl Resolver {
                             length: None,
                             pattern: None,
                             reject: None,
+                            search: None,
                             implicit: true,
                         },
                     );
@@ -1766,6 +1824,7 @@ impl Resolver {
                         length: None,
                         pattern: None,
                         reject: None,
+                        search: None,
                         implicit: true,
                     },
                 );
@@ -1834,6 +1893,7 @@ impl Resolver {
                             length: None,
                             pattern: None,
                             reject: None,
+                            search: None,
                             implicit: true,
                         },
                     );
@@ -1938,6 +1998,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
                 length: None,
                 pattern: None,
                 reject: None,
+                search: None,
                 implicit: true,
             },
         );

@@ -253,7 +253,7 @@ paths:
                       op: { type: string, enum: [eq, ne, lt, le, gt, ge, in, is_null, not_null] }
                       value: { description: "A string, integer or boolean" }
                       values: { type: array, items: {}, description: "For `in`" }
-                search: { type: string, description: "Words to find, ten at most: each must be in some text field the caller may read" }
+                search: { type: string, description: "Words to find, ten at most: each must be in some field the app marks `@search` that the caller may read. A model with none is not searched (400)" }
                 sort:
                   type: object
                   nullable: true

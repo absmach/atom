@@ -75,6 +75,7 @@ names its model, otherwise one is generated). Not supported: records,
 | `@type("money")` | on `Long`: also `int`, `bigint`, `timestamp`, `date`, `duration` |
 | `@type("uuid")` | on `String`: also `json` |
 | `@length("1,120")` | min,max length of a `String` |
+| `@search`, `@search("unless sealed")` | a list's `search` looks through this `String`, unless that Bool field of the record is true (text that is encrypted, say); on PostgreSQL it gets an index |
 | `@default("draft")` | column default (written as a string) |
 | `@unique` | unique column (natural keys: email, serial, sku, slug) |
 | `@column("db_name")` | column name, when it differs |

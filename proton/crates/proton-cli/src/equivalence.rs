@@ -122,13 +122,8 @@ fn requests(db: &mut dyn Db, m: &Model) -> Result<Vec<ListQuery>> {
     };
     let mut out: Vec<ListQuery> = [1, 2, 3, list::MAX_LIMIT].into_iter().map(base).collect();
     for f in columns(m) {
-        // Words the records have, over every text field they may be in.
-        if matches!(
-            m.fields[f].ty,
-            FieldType::Scalar {
-                scalar: proton_core::schema::Scalar::Text
-            }
-        ) {
+        // Words the records have, over every field that is searched.
+        if m.searched().any(|s| s.name == m.fields[f].name) {
             let column = ident(&m.fields[f].column);
             let found = db.rows(
                 &format!(

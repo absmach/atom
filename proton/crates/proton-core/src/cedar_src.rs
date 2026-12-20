@@ -2,7 +2,7 @@
 //!
 //! - `schema/*.cedarschema`: entity types are models. Storage details are
 //!   annotations: `@length("1,120")`, `@default("draft")`, `@unique`,
-//!   `@column("...")`, `@through("ProjectMember")`, `@type("money")`, and on
+//!   `@search`, `@column("...")`, `@through("ProjectMember")`, `@type("money")`, and on
 //!   an entity `@table("...")`, `@indexes("status; workspace, status")`,
 //!   `@skip_<property>("reason")`. The entity marked `@tenant` is the tenant
 //!   boundary; its attributes of type `Role` are the roles, and
@@ -542,7 +542,7 @@ fn field(a: &J, enums: &[(&String, Vec<String>)]) -> Result<Value, FieldError> {
             "unique" => {
                 t.insert("unique".into(), Value::Boolean(v != "false"));
             }
-            "column" | "through" | "pattern" => {
+            "column" | "through" | "pattern" | "search" => {
                 t.insert(k.clone(), Value::String(v));
             }
             // Read by the model: a built-in property skipped for this field.
@@ -550,7 +550,7 @@ fn field(a: &J, enums: &[(&String, Vec<String>)]) -> Result<Value, FieldError> {
             other => return Err((
                 format!("unknown annotation `@{other}` on an attribute"),
                 Some(
-                    "attributes take @type, @length, @pattern, @default, @unique, @column, @through, @skip_<property> and @doc"
+                    "attributes take @type, @length, @pattern, @search, @default, @unique, @column, @through, @skip_<property> and @doc"
                         .into(),
                 ),
             )),

@@ -64,6 +64,7 @@ mod m67_entity_listing;
 mod m68_app_records;
 mod m69_rest;
 mod m70_app_updates;
+mod m70_search;
 mod m71_tenant_context;
 mod m7_audit;
 mod sqlite_operations;

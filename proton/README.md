@@ -173,7 +173,9 @@ What Proton adds to Cedar:
 
 - **Storage annotations.** On attributes: `@type("money")` (or `timestamp`,
   `date`, `duration`, `bigint` on `Long`; `uuid`, `json` on `String`),
-  `@length("1,120")`, `@default("draft")`, `@unique`, `@column("...")`,
+  `@length("1,120")`, `@default("draft")`, `@unique`, `@search` (a list's
+  search looks through it; `@search("unless sealed")` skips records whose
+  Bool field `sealed` is true), `@column("...")`,
   `@through("JoinModel")`. On entities: `@table("...")`,
   `@indexes("status; workspace, status")`, `@materialize` (see
   [Lists, indexes and the database](#lists-indexes-and-the-database)),
@@ -580,8 +582,11 @@ records of a model a caller may read, as the read rule decides for one
 record. A field with a read rule of its own (`read.budget`) comes back NULL
 where the caller may not read it, and filters and sorts on it only see the
 readable values, so neither can be used to learn a hidden one; unreadable
-values sort last. `search` finds words, each in any text field the caller may
-read. Joined records come along only where their own read rule
+values sort last. `search` finds words, each in any `@search`
+field the caller may read: any part of a word, in any case. On PostgreSQL the
+migration gives each such field a trigram index (the `pg_trgm` extension),
+which serves words of three characters or more; SQLite reads every record the
+caller may. Joined records come along only where their own read rule
 allows. Pages follow a keyset cursor (the last row's sort value and id).
 `proton test --sql` lists every model for each caller and tenant of the
 test cases and checks the records, and the hidden fields, against the
