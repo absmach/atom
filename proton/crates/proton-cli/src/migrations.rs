@@ -191,25 +191,64 @@ impl Migrations {
     }
 }
 
+/// Where SQL written by hand starts and ends in a migration file: what is
+/// between them is carried into the file a squash writes.
+const KEEP: &str = "-- proton: keep";
+const END: &str = "-- proton: end";
+
+/// `text` without its kept blocks, and the blocks (each with its markers).
+fn kept(name: &str, text: &str) -> Result<(String, Vec<String>)> {
+    let (mut outside, mut blocks) = (String::new(), Vec::new());
+    let mut block: Option<String> = None;
+    for line in text.split_inclusive('\n') {
+        let marker = line.trim();
+        match &mut block {
+            None if marker == KEEP => block = Some(line.to_string()),
+            None => outside.push_str(line),
+            Some(b) => {
+                b.push_str(line);
+                if marker == END {
+                    blocks.extend(block.take());
+                }
+            }
+        }
+    }
+    if block.is_some() {
+        anyhow::bail!("{name}: `{KEEP}` without `{END}`");
+    }
+    Ok((outside, blocks))
+}
+
 /// Replace the migration files with one that creates the tables as they
-/// stand, for when the model has settled. A file edited by hand would lose
-/// its edits: refused unless `force`. `None` when there is one file or none,
-/// and nothing pending.
+/// stand, for when the model has settled. SQL written by hand between
+/// `-- proton: keep` and `-- proton: end` is carried over, after the
+/// tables; an edit elsewhere would be lost: refused unless `force`. `None`
+/// when there is one file or none, and nothing pending.
 pub fn squash(root: &Path, schema: &Schema, d: Dialect, force: bool) -> Result<Option<String>> {
     let m = load(root, schema, d)?;
     if m.files.len() < 2 && m.up_to_date() {
         return Ok(None);
     }
-    let edited: Vec<&str> = m
-        .files
-        .iter()
-        .filter(|f| f.edited)
-        .map(|f| f.name.as_str())
-        .collect();
-    if !edited.is_empty() && !force {
+    let (mut carried, mut lost) = (Vec::new(), Vec::new());
+    for f in &m.files {
+        let (outside, blocks) = kept(&f.name, &f.text)?;
+        carried.extend(blocks);
+        // What Proton wrote, or, in a file of the project's own, nothing
+        // but comments.
+        let intact = match m.snapshot.files.get(&f.name) {
+            Some(sum) => *sum == migrate::checksum(&outside),
+            None => outside
+                .lines()
+                .all(|l| l.trim().is_empty() || l.trim().starts_with("--")),
+        };
+        if !intact {
+            lost.push(f.name.as_str());
+        }
+    }
+    if !lost.is_empty() && !force {
         anyhow::bail!(
-            "changed by hand: {}; squashing writes the tables from the model and loses those edits (--force to squash anyway)",
-            edited.join(", ")
+            "changed by hand: {}; squashing writes the tables from the model and loses those edits: put what must stay between `{KEEP}` and `{END}`, or squash with --force",
+            lost.join(", ")
         );
     }
     let dir = root.join(folder(d));
@@ -217,7 +256,17 @@ pub fn squash(root: &Path, schema: &Schema, d: Dialect, force: bool) -> Result<O
         std::fs::remove_file(dir.join(&f.name))?;
     }
     let _ = std::fs::remove_file(snapshot_path(root, d));
-    load(root, schema, d)?.write(root, schema, "init")
+    let file = load(root, schema, d)?.write(root, schema, "init")?;
+    if let (Some(file), false) = (&file, carried.is_empty()) {
+        let path = root.join(file);
+        let mut text = std::fs::read_to_string(&path)?;
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&carried.concat());
+        std::fs::write(&path, text)?;
+    }
+    Ok(file)
 }
 
 /// The tables for a sandbox: from the migration files when the project has
@@ -256,6 +305,45 @@ mod tests {
         )
         .unwrap();
         proton_core::project::load(dir).unwrap().schema.unwrap()
+    }
+
+    #[test]
+    fn squashing_keeps_what_is_marked_to_keep() {
+        let dir = std::env::temp_dir().join(format!("proton-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = project(&dir, "");
+        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "").unwrap();
+        let s = project(&dir, "entity Note in [Shop] { shop: Shop, title: String };\n");
+        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "notes").unwrap();
+        let folder = dir.join("migrations/sqlite");
+        let second = folder.join(&load(&dir, &s, Dialect::Sqlite).unwrap().files[1].name);
+        let trigger = "-- proton: keep\nCREATE TRIGGER note_title AFTER INSERT ON note BEGIN SELECT 1; END;\n-- proton: end\n";
+        let text = std::fs::read_to_string(&second).unwrap();
+        std::fs::write(&second, format!("{text}{trigger}")).unwrap();
+        // A file of the project's own, all kept.
+        let index = "-- my index\n-- proton: keep\nCREATE INDEX note_title_lower ON note (lower(title));\n-- proton: end\n";
+        std::fs::write(folder.join("0003_mine.sql"), index).unwrap();
+        // An unclosed block is refused, before anything changes.
+        std::fs::write(folder.join("0004_open.sql"), "-- proton: keep\nSELECT 1;\n").unwrap();
+        let e = squash(&dir, &s, Dialect::Sqlite, false).unwrap_err().to_string();
+        assert!(e.contains("0004_open.sql: `-- proton: keep` without `-- proton: end`"), "{e}");
+        std::fs::remove_file(folder.join("0004_open.sql")).unwrap();
+
+        squash(&dir, &s, Dialect::Sqlite, false).unwrap();
+        let m = load(&dir, &s, Dialect::Sqlite).unwrap();
+        assert_eq!(m.files.len(), 1);
+        let init = &m.files[0].text;
+        assert!(init.contains(trigger) && init.contains("CREATE INDEX note_title_lower"), "{init}");
+        // The kept SQL runs on the tables it follows.
+        let (ddl, _) = tables_sql(&dir, &s, Dialect::Sqlite).unwrap();
+        crate::sandbox::Sandbox::with_tables(&ddl).unwrap();
+        // Squashed again, it stays: what is kept is no loss.
+        let s = project(&dir, "entity Note in [Shop] { shop: Shop, title: String, body?: String };\n");
+        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "body").unwrap();
+        squash(&dir, &s, Dialect::Sqlite, false).unwrap();
+        let init = &load(&dir, &s, Dialect::Sqlite).unwrap().files[0].text;
+        assert_eq!(init.matches("CREATE TRIGGER note_title").count(), 1, "{init}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

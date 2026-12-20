@@ -253,7 +253,9 @@ changes Proton will not make on its own (dropping data, rebuilding a table);
 decide them with the user. Remove each marker or rename it to `-- reviewed:`
 after resolving it. You may edit migration files (indexes, column
 types, data backfills); `proton test . --sql` (or `--pg`) runs the cases on the
-tables they create. After editing migrations, call `check` with
+tables they create. Put SQL that must outlive a squash (triggers, partial or
+expression indexes) between `-- proton: keep` and `-- proton: end` lines; a
+squash carries those blocks and refuses other edits. After editing migrations, call `check` with
 `migrations: true` (or `proton check . --migrations`): the files must still
 give the tables Cedar describes (columns, types, NULL, defaults, foreign keys,
 unique and check constraints; indexes and extra nullable columns are free).

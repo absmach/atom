@@ -521,10 +521,22 @@ count as drift.
 
 **Squash.** Once the model has settled, `proton migrate --squash` (or
 **Squash** in Studio's Data tab, or the `migrate` MCP tool) replaces the
-files with one `0001_init.sql` that creates the tables as they stand. A file
-changed by hand would lose its edits, so squashing refuses unless
-`--force`; Studio's **Ask the agent to squash** squashes and carries the
-edits over. A database that applied the old files needs to start fresh.
+files with one `0001_init.sql` that creates the tables as they stand. SQL
+you wrote by hand that must outlive a squash (triggers, partial or
+expression indexes, functions) goes between two marker lines:
+
+```sql
+-- proton: keep
+CREATE INDEX note_title_lower ON note (lower(title));
+-- proton: end
+```
+
+in a generated file or a file of your own. A squash carries every kept
+block, in file order, to the end of the new file. An edit outside a block
+would be lost, so squashing refuses unless `--force`; Studio's **Ask the
+agent to squash** squashes and carries such edits over. A backfill or other
+one-off change needs no marker: it has done its work once the data is
+there. A database that applied the old files needs to start fresh.
 
 **Drift.** Edited migrations must still give the tables Cedar describes.
 `proton check --migrations` (and `proton test --sql` / `--pg` for their
