@@ -3939,7 +3939,7 @@ paths:
               $ref: "#/components/schemas/LoginRequest"
       responses:
         "200":
-          description: Authenticated; also sets the `atom_token` HttpOnly cookie
+          description: Authenticated; also sets the `atom_token` HttpOnly cookie, and `atom_refresh` when refresh tokens are enabled
           headers:
             Set-Cookie:
               schema:
@@ -4345,7 +4345,7 @@ paths:
     post:
       tags: [Authentication]
       operationId: logout
-      summary: Revoke the current session and clear the auth cookie
+      summary: Revoke the current session and clear its cookies
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4457,20 +4457,30 @@ paths:
       description: >-
         The refresh token is the credential: send no Authorization header. It
         rotates: the one sent stops working, and sending it again ends its
-        session.
+        session. A browser sends no body: the `atom_refresh` cookie of its
+        login is used, both cookies are set again, and the answer holds no
+        token. Such a request must come from a trusted origin, and a 401
+        clears both cookies.
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/RefreshRequest"
       responses:
         "200":
-          description: The new pair
+          description: The new pair; with the cookie, when its tokens expire
+          headers:
+            Set-Cookie:
+              description: The new `atom_token` and `atom_refresh`, when the cookie was used
+              schema:
+                type: string
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/TokenPair"
+                oneOf:
+                  - $ref: "#/components/schemas/TokenPair"
+                  - $ref: "#/components/schemas/RenewedSession"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -6667,6 +6677,16 @@ components:
       properties:
         access_token: { type: string }
         refresh_token: { type: string, format: password }
+        access_token_expires_at: { type: string, format: date-time }
+        refresh_token_expires_at: { type: string, format: date-time }
+        entity_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+
+    RenewedSession:
+      type: object
+      additionalProperties: false
+      required: [access_token_expires_at, refresh_token_expires_at, entity_id, session_id]
+      properties:
         access_token_expires_at: { type: string, format: date-time }
         refresh_token_expires_at: { type: string, format: date-time }
         entity_id: { type: string, format: uuid }

@@ -1,14 +1,16 @@
 use axum::{
-    extract::{Path, Query, State},
+    body::HttpBody as _,
+    extract::{FromRequest as _, Path, Query, Request, State},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
     Form, Json,
 };
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::{
-    auth::{AuthContext, AUTH_COOKIE_NAME},
+    auth::{cookie, require_trusted_origin, AuthContext, AUTH_COOKIE_NAME, REFRESH_COOKIE_NAME},
+    config::Config,
     error::AppError,
     models::session::{
         EmailChangeConfirmRequest, EmailChangeRequest, LoginRequest, OAuthCallbackQuery,
@@ -43,20 +45,19 @@ pub async fn public_auth_config(State(state): State<AppState>) -> Json<PublicAut
     })
 }
 
-/// `POST /auth/login`: signs in, and sets the session cookie.
+/// `POST /auth/login`: signs in, and sets the session cookie; with refresh
+/// tokens enabled, the refresh token's cookie too.
 pub async fn login(
     State(state): State<AppState>,
     auth: Option<AuthContext>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Response, AppError> {
     let resp = super::sign_in::login(&state, &auth.unwrap_or_default(), req).await?;
-    let cookie = auth_cookie(
-        &resp.token,
-        resp.expires_at,
-        state.config.auth_cookie_secure,
-        state.config.auth_cookie_domain.as_deref(),
-    );
-    with_cookie((StatusCode::OK, Json(resp)).into_response(), &cookie)
+    let mut cookies = vec![auth_cookie(&state.config, &resp.token, resp.expires_at)];
+    if let (Some(token), Some(until)) = (&resp.refresh_token, resp.refresh_token_expires_at) {
+        cookies.push(refresh_cookie(&state.config, token, until));
+    }
+    with_cookies((StatusCode::OK, Json(resp)).into_response(), &cookies)
 }
 
 /// `POST /auth/signup`
@@ -71,13 +72,57 @@ pub async fn signup(
 
 /// `POST /auth/refresh`: a new access token and refresh token for a refresh
 /// token, which is the credential: no `Authorization` header is needed.
+///
+/// A browser sends no body: its refresh token is in a cookie no script reads.
+/// The answer sets both cookies and holds neither token, so a script that got
+/// onto the page cannot take them from here.
 pub async fn refresh(
     State(state): State<AppState>,
     auth: Option<AuthContext>,
-    Json(req): Json<super::sign_in::Refresh>,
-) -> Result<impl IntoResponse, AppError> {
-    let resp = super::sign_in::refresh_token(&state, &auth.unwrap_or_default(), req).await?;
-    Ok(Json(resp))
+    request: Request,
+) -> Result<Response, AppError> {
+    let auth = auth.unwrap_or_default();
+    let headers = request.headers();
+    if headers.contains_key(header::CONTENT_TYPE) || !request.body().is_end_stream() {
+        let req = match Json::<super::sign_in::Refresh>::from_request(request, &state).await {
+            Ok(Json(req)) => req,
+            Err(refused) => return Ok(refused.into_response()),
+        };
+        let pair = super::sign_in::refresh_token(&state, &auth, req).await?;
+        return Ok(Json(pair).into_response());
+    }
+    let refresh_token = cookie(headers, REFRESH_COOKIE_NAME)
+        .ok_or_else(|| AppError::unauthorized("missing refresh token"))?
+        .to_owned();
+    require_trusted_origin(headers, &state.config.cors_allowed_origins)?;
+    let req = super::sign_in::Refresh { refresh_token };
+    let pair = match super::sign_in::refresh_token(&state, &auth, req).await {
+        Ok(pair) => pair,
+        // It will not work later either.
+        Err(e @ AppError::Unauthorized(_)) => {
+            return with_cookies(e.into_response(), &clear_cookies(&state.config))
+        }
+        Err(e) => return Err(e),
+    };
+    let cookies = [
+        auth_cookie(
+            &state.config,
+            &pair.access_token,
+            pair.access_token_expires_at,
+        ),
+        refresh_cookie(
+            &state.config,
+            &pair.refresh_token,
+            pair.refresh_token_expires_at,
+        ),
+    ];
+    let body = serde_json::json!({
+        "access_token_expires_at": pair.access_token_expires_at,
+        "refresh_token_expires_at": pair.refresh_token_expires_at,
+        "entity_id": pair.entity_id,
+        "session_id": pair.session_id,
+    });
+    with_cookies(Json(body).into_response(), &cookies)
 }
 
 /// `POST /auth/session/refresh`: extend the caller's session, and its cookie.
@@ -87,19 +132,16 @@ pub async fn refresh_session(
     auth: AuthContext,
 ) -> Result<Response, AppError> {
     let resp = super::sign_in::refresh_session(&state, &auth).await?;
-    let cookie = auth_cookie(
-        &resp.token,
-        resp.expires_at,
-        state.config.auth_cookie_secure,
-        state.config.auth_cookie_domain.as_deref(),
-    );
-    with_cookie(Json(resp).into_response(), &cookie)
+    let cookie = auth_cookie(&state.config, &resp.token, resp.expires_at);
+    with_cookies(Json(resp).into_response(), &[cookie])
 }
 
-fn with_cookie(mut response: Response, cookie: &str) -> Result<Response, AppError> {
-    let value = HeaderValue::from_str(cookie)
-        .map_err(|err| AppError::Internal(anyhow::anyhow!("set auth cookie: {err}")))?;
-    response.headers_mut().append(header::SET_COOKIE, value);
+fn with_cookies(mut response: Response, cookies: &[String]) -> Result<Response, AppError> {
+    for cookie in cookies {
+        let value = HeaderValue::from_str(cookie)
+            .map_err(|err| AppError::Internal(anyhow::anyhow!("set auth cookie: {err}")))?;
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
     Ok(response)
 }
 
@@ -240,19 +282,15 @@ pub async fn oauth_verification(
     Ok(Json(result))
 }
 
-/// `POST /auth/logout`: ends the session, and clears its cookie.
+/// `POST /auth/logout`: ends the session, and clears its cookies.
 pub async fn logout(
     State(state): State<AppState>,
     auth: AuthContext,
 ) -> Result<Response, AppError> {
     super::sign_in::logout(&state, &auth).await?;
-    let cookie = clear_auth_cookie(
-        state.config.auth_cookie_secure,
-        state.config.auth_cookie_domain.as_deref(),
-    );
-    with_cookie(
+    with_cookies(
         Json(serde_json::json!({"authenticated": false})).into_response(),
-        &cookie,
+        &clear_cookies(&state.config),
     )
 }
 
@@ -309,30 +347,41 @@ pub async fn health(
     Ok(Json(serde_json::json!({ "status": status })))
 }
 
-fn auth_cookie(
-    token: &str,
-    expires_at: chrono::DateTime<Utc>,
-    secure: bool,
-    domain: Option<&str>,
-) -> String {
+fn auth_cookie(config: &Config, token: &str, expires_at: DateTime<Utc>) -> String {
     let max_age = (expires_at - Utc::now()).num_seconds().max(1);
-    let secure = if secure { "; Secure" } else { "" };
-    let domain = domain
-        .map(|value| format!("; Domain={value}"))
-        .unwrap_or_default();
+    let attributes = cookie_attributes(config);
     format!(
-        "{AUTH_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{domain}{secure}"
+        "{AUTH_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{attributes}"
     )
 }
 
-fn clear_auth_cookie(secure: bool, domain: Option<&str>) -> String {
-    let secure = if secure { "; Secure" } else { "" };
-    let domain = domain
-        .map(|value| format!("; Domain={value}"))
-        .unwrap_or_default();
-    format!(
-        "{AUTH_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT{domain}{secure}"
-    )
+/// Its path is `/`: a web server may have Atom under a prefix Atom does not
+/// see. Only the UI's own requests need it, so no other site's link sends it.
+fn refresh_cookie(config: &Config, token: &str, expires_at: DateTime<Utc>) -> String {
+    let max_age = (expires_at - Utc::now()).num_seconds().max(1);
+    let attributes = cookie_attributes(config);
+    format!("{REFRESH_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{attributes}")
+}
+
+fn clear_cookies(config: &Config) -> [String; 2] {
+    let attributes = cookie_attributes(config);
+    [(AUTH_COOKIE_NAME, "Lax"), (REFRESH_COOKIE_NAME, "Strict")].map(|(name, site)| {
+        format!(
+            "{name}=; Path=/; HttpOnly; SameSite={site}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT{attributes}"
+        )
+    })
+}
+
+/// `Domain` and `Secure`, as the deployment sets them.
+fn cookie_attributes(config: &Config) -> String {
+    let domain = config.auth_cookie_domain.as_deref();
+    let domain = domain.map(|d| format!("; Domain={d}")).unwrap_or_default();
+    let secure = if config.auth_cookie_secure {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!("{domain}{secure}")
 }
 
 // ─── Signing keys ─────────────────────────────────────────────────────────────

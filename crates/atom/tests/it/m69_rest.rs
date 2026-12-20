@@ -1,8 +1,12 @@
 //! Tenants, members, invitations and entities over REST: what each route does and
 //! answers, beside GraphQL. On PostgreSQL and SQLite.
 
-use axum::http::{Method, StatusCode};
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+};
 use serde_json::{json, Value};
+use tower::ServiceExt as _;
 use uuid::Uuid;
 
 use crate::common::{app::World, db::query_as, make_platform_admin, pool};
@@ -1325,4 +1329,127 @@ async fn signing_in_and_out_works_over_rest() {
     .await;
     let new = json!({ "name": "Cy", "email": "cy@example.test", "password": World::PASSWORD });
     ask(&off, "", 403, Method::POST, "/auth/signup", Some(new)).await;
+}
+
+/// A browser on the UI's page: it keeps the cookies it is given.
+struct Browser<'w> {
+    w: &'w World,
+    jar: std::collections::BTreeMap<String, String>,
+}
+
+impl Browser<'_> {
+    /// A request from a page of `origin`; its status, the cookies it set, and
+    /// its answer.
+    async fn from(
+        &mut self,
+        origin: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Vec<String>, Value) {
+        let jar: Vec<String> = self.jar.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let mut request = Request::post(path).header(header::ORIGIN, origin);
+        if !jar.is_empty() {
+            request = request.header(header::COOKIE, jar.join("; "));
+        }
+        if body.is_some() {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+        }
+        let body = body.map_or(Body::empty(), |b| Body::from(b.to_string()));
+        let answer = atom::routes::create_router(self.w.state.clone())
+            .oneshot(request.body(body).unwrap())
+            .await
+            .expect("request");
+        let status = answer.status();
+        let set: Vec<String> = answer
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|c| c.to_str().unwrap().to_string())
+            .collect();
+        for c in &set {
+            let (name, value) = c.split(';').next().unwrap().split_once('=').unwrap();
+            match value {
+                "" => self.jar.remove(name),
+                v => self.jar.insert(name.into(), v.into()),
+            };
+        }
+        let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, set, json)
+    }
+
+    async fn post(&mut self, path: &str) -> (StatusCode, Vec<String>, Value) {
+        self.from(HOME, path, None).await
+    }
+}
+
+const HOME: &str = "http://localhost:8080";
+
+#[tokio::test]
+#[ignore]
+async fn a_browser_stays_signed_in_by_its_cookies() {
+    let db = pool().await;
+    let w = World::start_with(db.clone(), |config| {
+        config.refresh_tokens.enabled = true;
+    })
+    .await;
+    let (ada, _, email) = w.person_and_email("ada").await;
+    let login = json!({ "identifier": email, "secret": World::PASSWORD });
+    let mut b = Browser {
+        w: &w,
+        jar: Default::default(),
+    };
+
+    let (status, set, _) = b.from(HOME, "/auth/login", Some(login.clone())).await;
+    assert_eq!(status, 200);
+    assert_eq!(set.len(), 2, "{set:?}");
+    assert!(set.iter().all(|c| c.contains("; HttpOnly;")), "{set:?}");
+    assert!(set[1].starts_with("atom_refresh=atom_rt_") && set[1].contains("SameSite=Strict"));
+
+    // The session's token has run out, and its cookie with it.
+    b.jar.remove("atom_token");
+    let before = b.jar["atom_refresh"].clone();
+    let (status, set, _) = b.from("https://evil.example", "/auth/refresh", None).await;
+    assert_eq!((status, set.len()), (StatusCode::FORBIDDEN, 0));
+    let (status, _, body) = b.post("/auth/refresh").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["entity_id"], json!(ada));
+    for secret in ["token", "access_token", "refresh_token"] {
+        assert!(body.get(secret).is_none(), "a script could take {secret}");
+    }
+    assert_ne!(b.jar["atom_refresh"], before);
+
+    // The new pair works, and signing out takes both cookies away.
+    let last = b.jar["atom_refresh"].clone();
+    let (status, _, _) = b.post("/auth/logout").await;
+    assert_eq!(status, 200);
+    assert!(b.jar.is_empty(), "{:?}", b.jar);
+
+    // What is refused once is not kept to be refused again.
+    b.jar.insert("atom_refresh".into(), last);
+    let (status, _, _) = b.post("/auth/refresh").await;
+    assert_eq!(status, 401);
+    assert!(b.jar.is_empty(), "{:?}", b.jar);
+    assert_eq!(
+        b.post("/auth/refresh").await.0,
+        401,
+        "neither body nor cookie"
+    );
+
+    // A refresh token in the body is another client's: no cookies.
+    let signed = b.from(HOME, "/auth/login", Some(login.clone())).await.2;
+    let pair = json!({ "refresh_token": signed["refresh_token"] });
+    let (status, set, body) = b.from(HOME, "/auth/refresh", Some(pair)).await;
+    assert_eq!((status, set.len()), (StatusCode::OK, 0));
+    assert!(body["refresh_token"].is_string());
+
+    let w = World::start(db).await;
+    let mut b = Browser {
+        w: &w,
+        jar: Default::default(),
+    };
+    let (_, set, _) = b.from(HOME, "/auth/login", Some(login)).await;
+    assert_eq!(set.len(), 1, "refresh tokens are off: {set:?}");
 }

@@ -27,6 +27,8 @@ use crate::{
 };
 
 pub const AUTH_COOKIE_NAME: &str = "atom_token";
+/// A browser's refresh token. Only `/auth/refresh` reads it.
+pub const REFRESH_COOKIE_NAME: &str = "atom_refresh";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthTokenSource {
@@ -890,18 +892,17 @@ pub fn token_from_headers(
         return Ok(Some((token, AuthTokenSource::Authorization)));
     }
 
-    Ok(cookie_token(headers).map(|token| (token, AuthTokenSource::Cookie)))
+    Ok(cookie(headers, AUTH_COOKIE_NAME).map(|token| (token, AuthTokenSource::Cookie)))
 }
 
-fn cookie_token(headers: &HeaderMap) -> Option<&str> {
+/// The value of the cookie `name`, when it has one.
+pub fn cookie<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     let value = headers.get(header::COOKIE)?.to_str().ok()?;
-    for part in value.split(';') {
-        let (name, value) = part.trim().split_once('=')?;
-        if name == AUTH_COOKIE_NAME && !value.trim().is_empty() {
-            return Some(value.trim());
-        }
-    }
-    None
+    value
+        .split(';')
+        .filter_map(|part| part.trim().split_once('='))
+        .find(|(n, v)| *n == name && !v.trim().is_empty())
+        .map(|(_, v)| v.trim())
 }
 
 pub fn is_unsafe_method(method: &Method) -> bool {

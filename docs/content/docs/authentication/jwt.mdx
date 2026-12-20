@@ -69,6 +69,8 @@ mutation {
 Over REST it is `POST /auth/refresh` with `{"refresh_token": "atom_rt_..."}`,
 answering the same pair in snake_case.
 
+A browser needs to keep neither token. `POST /auth/login` also sets the refresh token as the `atom_refresh` cookie, beside `atom_token`: `HttpOnly`, so no script reads it, and `SameSite=Strict`. `POST /auth/refresh` with no body uses that cookie, sets both anew and answers only when they expire. The request must come from an origin in `ATOM_CORS_ALLOWED_ORIGINS`; a `401` clears both cookies: sign in again. Two tabs must not refresh at once, since the second would present a consumed token: take turns, for instance with the Web Locks API.
+
 Send this request **without an `Authorization` header** — the refresh token itself is the credential, and the normal request wrapper would otherwise reject an expired JWT before this resolver runs (the same reason `refreshSession`, below, cannot recover from an already-expired token).
 
 Each exchange consumes the presented token and returns a new access JWT plus a new refresh token for the same session; the previous refresh token stops working immediately. `refreshTokenExpiresAt` is the family's fixed absolute deadline — it never moves forward on rotation, so a session cannot be kept alive indefinitely by repeated refreshing. Presenting an already-consumed token is treated as token theft: it revokes the session and every token in its family, not just the one presented.
