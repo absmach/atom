@@ -532,7 +532,9 @@ paths:
         For whoever the app's `manage_access` action on the record allows;
         updating it is not enough, and no scoped token does it. Give either
         template or role_id, and either principal (a caller, its type its
-        kind) or group (a group of callers).
+        kind) or group (a group of callers). Giving the same again makes no
+        second grant: it answers with the one there is, which takes the
+        `expires_at` of this request (none: it does not expire).
       security:
         - bearerAuth: []
       requestBody:

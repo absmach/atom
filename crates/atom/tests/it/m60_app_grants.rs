@@ -887,6 +887,8 @@ async fn a_write_whose_event_is_not_kept_is_undone() {
         .send(Method::POST, "/app/roles", &ada_t, Some(ops("ops")))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{role}");
+    let mut operator = viewer;
+    operator["template"] = json!("device_operator");
     let revoke = format!(
         "/app/grants/{}?tenant_id={acme}",
         grant["id"].as_str().unwrap()
@@ -897,7 +899,7 @@ async fn a_write_whose_event_is_not_kept_is_undone() {
     );
     let writes = [
         (Method::POST, "/app/update", Some(rename)),
-        (Method::POST, "/app/grants", Some(viewer)),
+        (Method::POST, "/app/grants", Some(operator)),
         (Method::POST, "/app/roles", Some(ops("ops-2"))),
         (Method::DELETE, revoke.as_str(), None),
         (Method::DELETE, unmake.as_str(), None),

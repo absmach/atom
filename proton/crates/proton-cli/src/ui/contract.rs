@@ -387,7 +387,7 @@ fn sharing(schema: &Schema, rules: &Rules) -> Map<String, Value> {
         tenant
     ]);
     let made = json!({ "type": "object", "required": ["id"], "properties": { "id": uuid } });
-    let says = "Share a record with one person (`principal`) or one group (`group`)";
+    let says = "Share a record with one person (`principal`) or one group (`group`). The same share again only changes when it ends";
     let share = operation(
         "share",
         says,

@@ -8,7 +8,10 @@ use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::common::{app::World, db::query_as};
+use crate::common::{
+    app::World,
+    db::{query, query_as},
+};
 
 /// Atom's database, on Magistrala with an action of these tests' own. The app
 /// is the process's: these tests run in one of their own, as `main.rs` says.
@@ -350,4 +353,68 @@ async fn a_deleted_record_leaves_no_grants_and_no_id_to_take() {
     let body = json!({ "tenant_id": acme, "model": "Channel", "values": { "id": channel, "name": "again" } });
     let (status, answer) = post(&w, &ada_t, "/app/create", body).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+}
+
+/// Sharing again is the same share, and stopping it leaves no access behind.
+#[tokio::test]
+#[ignore]
+async fn a_grant_made_twice_is_one_grant() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, _) = w.person("bob").await;
+    w.join(acme, ada, "admin").await;
+    w.join(acme, bob, "member").await;
+    let press = w.device(acme, "press").await;
+    let crew = create(&w, &ada_t, acme, "Group", json!({ "name": "crew" })).await;
+    let path = format!("/app/grants?tenant_id={acme}&resource_type=Device&resource_id={press}");
+    let grants = || async {
+        let (status, body) = w.send(Method::GET, &path, &ada_t, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["items"].as_array().expect("items").clone()
+    };
+    for to in [
+        json!({ "principal": { "type": "human", "id": bob } }),
+        json!({ "group": { "type": "Group", "id": crew } }),
+    ] {
+        let share = |template: &str, expires_at: Value| {
+            let mut g = to.clone();
+            g["tenant_id"] = json!(acme);
+            g["template"] = json!(template);
+            g["resource"] = json!({ "type": "Device", "id": press });
+            g["expires_at"] = expires_at;
+            g
+        };
+        let mut ids = Vec::new();
+        for expires_at in [json!(null), json!(4_000_000_000_i64)] {
+            let body = share("device_viewer", expires_at);
+            let (status, body) = w.grant(&ada_t, body).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            ids.push(body["id"].clone());
+        }
+        assert_eq!(ids[0], ids[1], "the same grant");
+        let held = grants().await;
+        assert_eq!(held.len(), 1, "{held:?}");
+        assert_eq!(held[0]["expires_at"], 4_000_000_000_i64, "the last asked");
+        // Another template is another grant.
+        let (status, body) = w.grant(&ada_t, share("device_manager", json!(null))).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+
+        // Two made at once, or before this rule: taking one back takes both.
+        let id: Uuid = ids[0].as_str().unwrap().parse().unwrap();
+        let copy = "INSERT INTO grants (tenant_id, \"grant\", principal_kind, principal_id, group_type, group_id, resource_type, resource_id)
+                    SELECT tenant_id, \"grant\", principal_kind, principal_id, group_type, group_id, resource_type, resource_id FROM grants WHERE id = $1";
+        query(copy, copy).bind(id).execute(&db).await.unwrap();
+        assert_eq!(grants().await.len(), 3);
+        for (id, left) in [(json!(id), 1), (body["id"].clone(), 0)] {
+            let path = format!(
+                "/app/grants/{}?tenant_id={acme}",
+                id.as_str().expect("an id")
+            );
+            let (status, body) = w.send(Method::DELETE, &path, &ada_t, None).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+            assert_eq!(grants().await.len(), left);
+        }
+    }
 }

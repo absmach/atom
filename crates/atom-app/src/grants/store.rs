@@ -59,7 +59,8 @@ impl App {
         }
     }
 
-    /// Make a grant, as `caller`, in `tenant`. Returns its id.
+    /// Make a grant, as `caller`, in `tenant`. Returns its id. One that gives
+    /// the same to the same is that grant, with this one's expiry.
     pub async fn grant(
         &self,
         db: &Database,
@@ -271,9 +272,14 @@ impl App {
         let (model, rid) = found.ok_or(GrantError::NotFound)?;
         self.manages(&mut tx, caller, tenant, &RecordRef { model, id: rid })
             .await?;
+        let with_groups = !values(self, GRANT, "group_type").is_empty();
         let gone = match &mut tx {
-            DbTransaction::Postgres(tx) => postgres::delete(tx, &grants, tenant, id).await?,
-            DbTransaction::Sqlite(tx) => sqlite::delete(tx, &grants, tenant, id).await?,
+            DbTransaction::Postgres(tx) => {
+                postgres::revoke(tx, &grants, with_groups, tenant, id).await?
+            }
+            DbTransaction::Sqlite(tx) => {
+                sqlite::revoke(tx, &grants, with_groups, tenant, id).await?
+            }
         };
         // Someone else took it back first.
         if !gone {

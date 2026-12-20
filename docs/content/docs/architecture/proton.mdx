@@ -542,7 +542,8 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   (each one statement that writes only where the rules allow), `/app/grants`
   and `/app/roles` (runtime access: grants of the app's `@grant` templates and
   custom roles, managed by whoever the app's `manage_access` action on the
-  record allows, audited), and
+  record allows, audited; the same grant made again is one grant with the new
+  expiry, and taking it back leaves no copy), and
   `/app/holders` (who may do an action on a record). Writes of records are
   audited (`app.record.update`, `.delete`, `.members`, allowed and refused)
   or observed (`app.record.create`), and go out as events when events are
