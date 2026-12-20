@@ -246,7 +246,7 @@ caller's role (`"member"` for a member with none).
 | `proton ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
 | `proton ui prepare [dir]` | write what an agent needs to build the UI: `ui/AGENTS.md` and `ui/app.openapi.json` ([Build the UI](#build-the-ui)) |
 | `proton ui test [dir]` | open each screen in a browser as a seeded person of each role and compare it with the plan and the rules; `--screen <id>` for one |
-| `proton db reset [dir] --dialect postgres` | wipe the project's development database, apply every migration and load every seed file; the old one stays when a file fails |
+| `proton db reset [dir]` | wipe the project's development database (SQLite; `--dialect postgres` for Studio's container), apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values, keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
 | `proton rls [dir]` | the Postgres row-level security script |
@@ -548,8 +548,8 @@ project's development database, applies every migration, loads every file in
 that was already applied, or to get the seed rows back.
 
 ```sh
-proton db reset                    # Postgres, in Studio's Docker container
-proton db reset --dialect sqlite   # .proton/dev.sqlite
+proton db reset                     # SQLite: .proton/dev.sqlite
+proton db reset --dialect postgres  # Postgres, in Studio's Docker container
 ```
 
 The new database is built beside the old one and takes its place only when

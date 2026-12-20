@@ -318,7 +318,9 @@ enum DbCmd {
     Reset {
         #[arg(default_value = ".")]
         dir: PathBuf,
-        #[arg(long, default_value = "postgres")]
+        /// sqlite: .proton/dev.sqlite (`proton run` keeps its own,
+        /// .proton/atom.sqlite); postgres: the one in Studio's container.
+        #[arg(long, default_value = "sqlite")]
         dialect: String,
         #[arg(long)]
         json: bool,
