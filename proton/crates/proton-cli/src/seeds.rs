@@ -146,6 +146,52 @@ fn dangling(
     out
 }
 
+/// The SQL files `proton seeds` wrote whose seed file is gone: none of
+/// `sources` gives them. A file written by hand is never one.
+fn orphans(dir: &Path, sources: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for d in [Dialect::Sqlite, Dialect::Postgres] {
+        let Ok(entries) = std::fs::read_dir(dir.join("seeds").join(folder(d))) else {
+            continue;
+        };
+        for path in entries.flatten().map(|e| e.path()) {
+            let ours = std::fs::read_to_string(&path).is_ok_and(|t| t.starts_with(MARK));
+            if ours && !sources.iter().any(|s| generated(dir, s, d) == path) {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Remove the SQL of seed files that are gone, or with `check` say so.
+fn prune(
+    dir: &Path,
+    sources: &[PathBuf],
+    check: bool,
+    done: &mut Vec<String>,
+    errors: &mut Vec<String>,
+) {
+    for path in orphans(dir, sources) {
+        let shown = path
+            .strip_prefix(dir)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        if check {
+            errors.push(format!(
+                "{shown} was written from a seed file that is gone: run `proton seeds`"
+            ));
+        } else {
+            match std::fs::remove_file(&path) {
+                Ok(()) => done.push(format!("removed {shown}")),
+                Err(e) => errors.push(format!("removing {shown}: {e}")),
+            }
+        }
+    }
+}
+
 /// The SQL file for `source` on `d`, and its path.
 fn generated(dir: &Path, source: &Path, d: Dialect) -> PathBuf {
     let stem = source.file_stem().unwrap_or_default();
@@ -269,7 +315,13 @@ fn literal(v: &V, uuid: bool, array: bool, d: Dialect) -> String {
 /// loads seeds reads them; fail as `proton seeds` would.
 pub fn refresh(dir: &Path) -> Result<()> {
     if files(dir).is_empty() {
-        return Ok(());
+        // The last seed file is gone: so is its SQL, schema or not.
+        let (mut done, mut errors) = (Vec::new(), Vec::new());
+        prune(dir, &[], false, &mut done, &mut errors);
+        return match errors.is_empty() {
+            true => Ok(()),
+            false => Err(anyhow::anyhow!("{}", errors.join("\n"))),
+        };
     }
     let p =
         proton_core::project::load(dir).with_context(|| format!("reading {}", dir.display()))?;
@@ -332,6 +384,8 @@ pub fn build(dir: &Path, schema: &Schema, check: bool) -> Result<Vec<String>, Ve
             }
         }
     }
+    let sources: Vec<PathBuf> = seeds.iter().map(|(s, _)| s.clone()).collect();
+    prune(dir, &sources, check, &mut done, &mut errors);
     if errors.is_empty() {
         Ok(done)
     } else {
@@ -405,6 +459,54 @@ mod tests {
         assert!(build(&dir, &schema, true).unwrap_err()[0].contains("out of date"));
         std::fs::write(dir.join("seeds/sqlite/0002_notes.sql"), "-- mine\n").unwrap();
         assert!(build(&dir, &schema, false).unwrap_err()[0].contains("written by hand"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_sql_of_a_seed_file_goes_with_it() {
+        let (dir, schema) = project("gone");
+        let shop = r#"[fixtures]
+            Shop = [{ id = 1, name = "Acme", alias = "acme" }]"#;
+        std::fs::write(dir.join("seeds/0001_shop.toml"), shop).unwrap();
+        std::fs::write(dir.join("seeds/0002_more.toml"), "[fixtures]\n").unwrap();
+        build(&dir, &schema, false).unwrap();
+        std::fs::write(dir.join("seeds/sqlite/0003_mine.sql"), "-- mine\n").unwrap();
+        // Renamed: the old name's SQL goes, in each database's folder.
+        std::fs::rename(
+            dir.join("seeds/0002_more.toml"),
+            dir.join("seeds/0002_other.toml"),
+        )
+        .unwrap();
+        assert_eq!(
+            build(&dir, &schema, true).unwrap_err(),
+            [
+                "seeds/sqlite/0002_other.sql is out of date with seeds/0002_other.toml: run `proton seeds`",
+                "seeds/postgres/0002_other.sql is out of date with seeds/0002_other.toml: run `proton seeds`",
+                "seeds/postgres/0002_more.sql was written from a seed file that is gone: run `proton seeds`",
+                "seeds/sqlite/0002_more.sql was written from a seed file that is gone: run `proton seeds`",
+            ]
+        );
+        let done = build(&dir, &schema, false).unwrap();
+        assert!(
+            done.contains(&"removed seeds/sqlite/0002_more.sql".to_string()),
+            "{done:?}"
+        );
+        assert!(dir.join("seeds/sqlite/0002_other.sql").exists());
+        // The last one gone: a reset finds no seed SQL left to load, and a
+        // file written by hand stays.
+        std::fs::remove_file(dir.join("seeds/0001_shop.toml")).unwrap();
+        std::fs::remove_file(dir.join("seeds/0002_other.toml")).unwrap();
+        refresh(&dir).unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(dir.join("seeds/sqlite"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.extend(
+            std::fs::read_dir(dir.join("seeds/postgres"))
+                .unwrap()
+                .map(|e| e.unwrap().file_name()),
+        );
+        assert_eq!(left, ["0003_mine.sql"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

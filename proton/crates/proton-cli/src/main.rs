@@ -925,7 +925,10 @@ fn run(cli: Cli) -> Result<bool> {
             match seeds::build(&dir, schema, check) {
                 Ok(done) => {
                     for f in &done {
-                        println!("wrote {f}");
+                        match f.strip_prefix("removed ") {
+                            Some(_) => println!("{f}"),
+                            None => println!("wrote {f}"),
+                        }
                     }
                     if done.is_empty() {
                         let n = seeds::files(&dir).len();

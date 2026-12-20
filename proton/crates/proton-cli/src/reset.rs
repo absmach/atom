@@ -169,13 +169,45 @@ fn remove_journals(path: &Path) {
     }
 }
 
+/// The lock Atom holds on `path` while it runs (`<path>.atom-lock`), taken
+/// here so a database in use is never replaced under it. A process that is
+/// stopping is given a moment to let go.
+fn own(path: &Path) -> Result<std::fs::File> {
+    let lock = beside(path, ".atom-lock");
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock)
+        .with_context(|| format!("opening {}", lock.display()))?;
+    for _ in 0..30 {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(100))
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("locking {}", lock.display()))
+            }
+        }
+    }
+    bail!(
+        "{} is in use by a running app: stop it first, or reset it from Studio's Run tab",
+        path.display()
+    )
+}
+
 /// Fill a new file and put it in the place of `path`; `finish` has the last
-/// word on the new one.
+/// word on the new one. Holds Atom's lock on `path` throughout.
 pub(crate) fn replace_sqlite(
     path: &Path,
     scripts: &Scripts,
     finish: impl FnOnce(&mut Conn) -> Result<()>,
 ) -> Result<Filled> {
+    let _owned = own(path)?;
     let new = beside(path, ".new");
     let clean = || {
         let _ = std::fs::remove_file(&new);
@@ -296,11 +328,14 @@ mod tests {
         let (mut c, _) = reset(&p.0, &sqlite()).unwrap();
         assert_eq!(notes(&mut c), "1");
         assert_eq!(c.applied().unwrap(), ["0001_init.sql"]);
-        let left: Vec<_> = std::fs::read_dir(p.0.join(".proton"))
+        // No journal or half-built file is left; Atom's lock file stays, as
+        // Atom leaves it.
+        let mut left: Vec<_> = std::fs::read_dir(p.0.join(".proton"))
             .unwrap()
             .map(|f| f.unwrap().file_name())
             .collect();
-        assert_eq!(left, ["dev.sqlite"]);
+        left.sort();
+        assert_eq!(left, ["dev.sqlite", "dev.sqlite.atom-lock"]);
     }
 
     #[test]
@@ -334,6 +369,32 @@ mod tests {
             assert_eq!(notes(&mut c), "2");
             assert!(!p.0.join(".proton/dev.sqlite.new").exists());
         }
+    }
+
+    #[test]
+    fn a_database_in_use_is_not_replaced() {
+        let p = Project::new("in-use", "sqlite");
+        reset(&p.0, &sqlite()).unwrap();
+        let path = p.0.join(SQLITE);
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(beside(&path, ".atom-lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let e = reset(&p.0, &sqlite()).err().expect("a held lock refuses");
+        assert!(
+            format!("{e:#}").contains("in use by a running app"),
+            "{e:#}"
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
+        drop(lock);
+        reset(&p.0, &sqlite()).unwrap();
     }
 
     #[test]
