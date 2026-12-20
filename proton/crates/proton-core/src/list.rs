@@ -126,6 +126,14 @@ pub struct ListSql {
     /// (`:caller`, `:caller_kind`, `:tenant`, `:now`, `:role_*`) come on top.
     pub params: Vec<(String, Value)>,
     pub columns: Vec<Column>,
+    /// The column each filter parameter is compared with (`:f2` → the
+    /// field at the end of its path; a member's id for a set or reverse),
+    /// so a runtime binds it as that column's type.
+    pub compared: Vec<(String, Column)>,
+    /// The models the query reads besides its own: those its filter and
+    /// search paths go through, and the records of a reverse it compares.
+    /// A token that may not read one may not list this way.
+    pub reached: BTreeSet<String>,
 }
 
 /// A field with a column of its own (lists live in join tables).
@@ -184,7 +192,7 @@ fn children<'a>(
 /// member) and reverses (some record that references this one). Each is
 /// `(guard, "EXISTS (SELECT … AND (read)")`, which `close` ends; with the
 /// model reached and its alias.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn walk<'a>(
     schema: &'a Schema,
     m: &'a Model,
@@ -193,6 +201,7 @@ fn walk<'a>(
     roles: Option<&BTreeSet<String>>,
     d: Dialect,
     outsider: &dyn Fn(&Model) -> bool,
+    reached: &mut BTreeSet<String>,
 ) -> Result<(Vec<(Option<String>, String)>, &'a Model, String), String> {
     let (mut at, mut alias) = (m, "t".to_string());
     let mut opens: Vec<(Option<String>, String)> = Vec::new();
@@ -200,6 +209,7 @@ fn walk<'a>(
         let next = format!("{tag}_{k}");
         if let Some(r) = at.reverses.get(*seg) {
             let (n, link) = children(schema, r, &next, &alias, roles, d, outsider);
+            reached.insert(n.name.clone());
             opens.push((None, format!("EXISTS ({link}")));
             (at, alias) = (n, next);
             continue;
@@ -213,6 +223,7 @@ fn walk<'a>(
             _ => return Err(format!("{}.{seg} is no reference to follow", at.name)),
         };
         let n = &schema.models[target];
+        reached.insert(n.name.clone());
         let mut read = sql::filter_on(
             schema,
             target,
@@ -271,6 +282,7 @@ const MAX_WORDS: usize = 10;
 /// field, whatever its case. A field the caller may not read is not searched:
 /// finding a record by it would tell what it says. PostgreSQL finds a word of
 /// three characters or more by the fields' trigram indexes.
+#[allow(clippy::too_many_arguments)]
 fn search(
     schema: &Schema,
     m: &Model,
@@ -279,6 +291,7 @@ fn search(
     d: Dialect,
     params: &mut Vec<(String, Value)>,
     outsider: &dyn Fn(&Model) -> bool,
+    reached: &mut BTreeSet<String>,
 ) -> Result<Vec<String>, String> {
     let text: Vec<_> = m.searched().collect();
     if text.is_empty() && m.searches.is_empty() {
@@ -300,8 +313,16 @@ fn search(
         for (k, p) in m.searches.iter().enumerate() {
             let segs: Vec<&str> = p.split('.').collect();
             let (last, hops) = segs.split_last().expect("split gives one at least");
-            let (opens, at, alias) =
-                walk(schema, m, hops, &format!("s{i}_{k}"), roles, d, outsider)?;
+            let (opens, at, alias) = walk(
+                schema,
+                m,
+                hops,
+                &format!("s{i}_{k}"),
+                roles,
+                d,
+                outsider,
+                reached,
+            )?;
             let f = &at.fields[*last];
             let col = format!("{alias}.{}", ident(&f.column));
             let mut conds = vec![match d {
@@ -478,6 +499,8 @@ pub fn list_using(
     let outsider = |m: &Model| member == Some(false) && m.scope != crate::schema::Scope::Global;
     let mut params = Vec::new();
     let mut cols = Vec::new();
+    let mut compared = Vec::new();
+    let mut reached = BTreeSet::new();
     columns(schema, m, roles, d, "t", "", &mut cols);
 
     let mut joins = String::new();
@@ -509,7 +532,16 @@ pub fn list_using(
         // caller may read, by a field they may read.
         let segs: Vec<&str> = f.field.split('.').collect();
         let (last, hops) = segs.split_last().expect("split gives one at least");
-        let (opens, at, alias) = walk(schema, m, hops, &format!("f{i}"), roles, d, &outsider)?;
+        let (opens, at, alias) = walk(
+            schema,
+            m,
+            hops,
+            &format!("f{i}"),
+            roles,
+            d,
+            &outsider,
+            &mut reached,
+        )?;
         // A set's members are compared by id, in its join table: `members`
         // with `eq` has the member, `is_null` has none.
         let set = match at.fields.get(*last).map(|f| &f.ty) {
@@ -529,6 +561,7 @@ pub fn list_using(
             // A reverse is compared by the ids of the records the caller may
             // read in it.
             _ => at.reverses.get(*last).map(|r| {
+                reached.insert(r.target.clone());
                 (
                     children(schema, r, &format!("f{i}_set"), &alias, roles, d, &outsider).1,
                     format!("f{i}_set.id"),
@@ -542,7 +575,24 @@ pub fn list_using(
             None => format!("{alias}.{}", ident(&column_of(at, last)?.column)),
         };
         let p = format!("f{i}");
+        // What the value is compared with: the field, or a member's id.
+        let target = match (&set, at.fields.get(*last).map(|f| &f.ty)) {
+            (Some(_), Some(FieldType::Many { target, .. })) => target.clone(),
+            (Some(_), _) => at.reverses[*last].target.clone(),
+            (None, _) => at.name.clone(),
+        };
+        let column = Column {
+            name: p.clone(),
+            model: target,
+            field: if set.is_some() {
+                "id".into()
+            } else {
+                last.to_string()
+            },
+            masked: false,
+        };
         let mut one = |v: &Value, name: String| {
+            compared.push((name.clone(), column.clone()));
             params.push((name.clone(), v.clone()));
             format!(":{name}")
         };
@@ -595,7 +645,16 @@ pub fn list_using(
     }
 
     if let Some(words) = &q.search {
-        wh.extend(search(schema, m, words, roles, d, &mut params, &outsider)?);
+        wh.extend(search(
+            schema,
+            m,
+            words,
+            roles,
+            d,
+            &mut params,
+            &outsider,
+            &mut reached,
+        )?);
     }
 
     let (order, cursor) = match &q.sort {
@@ -743,6 +802,8 @@ pub fn list_using(
         count_sql,
         params,
         columns: cols.into_iter().map(|c| c.1).collect(),
+        compared,
+        reached,
     })
 }
 

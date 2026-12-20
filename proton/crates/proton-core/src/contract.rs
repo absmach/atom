@@ -508,13 +508,16 @@ fn list_or_count(
         strategy,
     )?;
     // A scoped token reads only the models it names: none of the listed
-    // model, or a refusal for a related one asked for alongside it.
-    if let Some(c) = l
+    // model, or a refusal for a related one asked for alongside it, or
+    // reached by a filter or search, which tells what it holds as well.
+    if let Some(m) = l
         .columns
         .iter()
-        .find(|c| c.model != q.model && ctx.reach(&c.model, &read) != Reach::All)
+        .map(|c| &c.model)
+        .chain(&l.reached)
+        .find(|m| **m != q.model && ctx.reach(m, &read) != Reach::All)
     {
-        return Err(format!("the token does not allow reading `{}`", c.model));
+        return Err(format!("the token does not allow reading `{m}`"));
     }
     let scoped_out = reach == Reach::Nothing;
     let text = match (shape, scoped_out) {
@@ -552,7 +555,7 @@ fn list_or_count(
                 (
                     Source::Query { name: name.into() },
                     Some(v.clone()),
-                    query_type(schema, q, name)?,
+                    query_type(schema, q, &l, name)?,
                 )
             }
         };
@@ -1051,10 +1054,18 @@ pub(crate) fn missing(name: &str) -> String {
     format!("the plan needs `:{name}`, and nothing supplies it")
 }
 
-/// The type of a query's own parameter: that of the field it filters or
-/// sorts on (`:f2`, `:f2_0`, `:after_sort`), an id (`:after_id`), or a word to
-/// find (`:s0`).
-fn query_type(schema: &Schema, q: &ListQuery, name: &str) -> Result<ColumnType, String> {
+/// The type of a query's own parameter: that of the column it filters on
+/// (`:f2`, `:f2_0`, at the end of the filter's path) or sorts on
+/// (`:after_sort`), an id (`:after_id`), or a word to find (`:s0`).
+fn query_type(
+    schema: &Schema,
+    q: &ListQuery,
+    l: &list::ListSql,
+    name: &str,
+) -> Result<ColumnType, String> {
+    if let Some((_, c)) = l.compared.iter().find(|(n, _)| n == name) {
+        return column_type(schema, c);
+    }
     let field = match name {
         "after_id" => return Ok(ColumnType::Id),
         _ if q.search.is_some()
@@ -2021,5 +2032,157 @@ SELECT"#,
             shift("a = ?1 AND b = 'it''s ?2' AND c = ?2", Dialect::Sqlite, 3),
             "a = ?4 AND b = 'it''s ?2' AND c = ?5"
         );
+    }
+
+    fn related() -> Schema {
+        let sources = [
+            crate::schema::Source {
+                name: "schema.cedarschema".into(),
+                text: r#"
+                    @tenant entity Shop { name: String, member: Role };
+                    entity User;
+                    entity Folder in [Shop] { shop: Shop, owner: User, name: String, rank: Long };
+                    entity Label in [Shop] { shop: Shop, owner: User, name: String };
+                    entity NoteTag in [Shop] { shop: Shop, note: Note, name: String };
+                    @search("tags.name")
+                    entity Note in [Shop] {
+                      shop: Shop, owner: User, folder?: Folder, labels: Set<Label>,
+                      @reverse("note") tags: Set<NoteTag>, @search title: String,
+                    };
+                "#
+                .into(),
+            },
+            crate::schema::Source {
+                name: "policies.cedar".into(),
+                text: r#"
+                    permit (principal, action == Action::"read", resource is Note)
+                    when { principal in resource.shop.member };
+                    permit (principal, action == Action::"read", resource is Folder)
+                    when { principal in resource.shop.member };
+                    permit (principal, action == Action::"read", resource is Label)
+                    when { principal in resource.shop.member };
+                    permit (principal, action == Action::"read", resource is NoteTag)
+                    when { principal in resource.shop.member };
+                "#
+                .into(),
+            },
+        ];
+        let c = crate::schema::compile(&sources);
+        c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+    }
+
+    #[test]
+    fn a_filter_on_a_path_binds_as_the_column_it_reaches() {
+        let schema = related();
+        let ctx = ctx(true);
+        for (filter, ty) in [
+            (
+                r#"{"field": "folder.name", "op": "eq", "value": "Work"}"#,
+                ColumnType::Scalar {
+                    scalar: Scalar::Text,
+                },
+            ),
+            (
+                r#"{"field": "folder.rank", "op": "gt", "value": 2}"#,
+                ColumnType::Scalar {
+                    scalar: Scalar::Int,
+                },
+            ),
+            (
+                r#"{"field": "labels", "op": "eq", "value": 20}"#,
+                ColumnType::Id,
+            ),
+            (
+                r#"{"field": "labels.name", "op": "eq", "value": "red"}"#,
+                ColumnType::Scalar {
+                    scalar: Scalar::Text,
+                },
+            ),
+            (
+                r#"{"field": "tags", "op": "in", "values": [30, 31]}"#,
+                ColumnType::Id,
+            ),
+            (
+                r#"{"field": "tags.name", "op": "eq", "value": "urgent"}"#,
+                ColumnType::Scalar {
+                    scalar: Scalar::Text,
+                },
+            ),
+        ] {
+            let q = q(&format!(r#"{{"model": "Note", "filters": [{filter}]}}"#));
+            for d in [Dialect::Sqlite, Dialect::Postgres] {
+                for plan in [
+                    list_plan(&schema, &q, &ctx, d),
+                    count_plan(&schema, &q, &ctx, d),
+                ] {
+                    let plan = plan.unwrap_or_else(|e| panic!("{filter}: {e}"));
+                    let tys: Vec<_> = plan
+                        .binds
+                        .iter()
+                        .filter(|b| matches!(&b.source, Source::Query { name } if name.starts_with('f')))
+                        .map(|b| b.ty)
+                        .collect();
+                    assert!(
+                        !tys.is_empty() && tys.iter().all(|t| *t == ty),
+                        "{filter}: {tys:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_scoped_token_may_not_filter_or_search_through_what_it_may_not_read() {
+        let schema = related();
+        let mut ctx = ctx(true);
+        ctx.scopes = Some(
+            [Scope {
+                model: "Note".into(),
+                action: Action::Read,
+            }]
+            .into(),
+        );
+        let ok =
+            q(r#"{"model": "Note", "filters": [{"field": "title", "op": "eq", "value": "Plan"}]}"#);
+        list_plan(&schema, &ok, &ctx, Dialect::Sqlite).unwrap();
+        for (json, model) in [
+            (r#"{"model": "Note", "search": "urgent"}"#, "NoteTag"),
+            (
+                r#"{"model": "Note", "filters": [{"field": "tags", "op": "not_null"}]}"#,
+                "NoteTag",
+            ),
+            (
+                r#"{"model": "Note", "filters": [{"field": "folder.name", "op": "eq", "value": "Work"}]}"#,
+                "Folder",
+            ),
+            (
+                r#"{"model": "Note", "filters": [{"field": "labels.name", "op": "eq", "value": "red"}]}"#,
+                "Label",
+            ),
+        ] {
+            for plan in [
+                list_plan(&schema, &q(json), &ctx, Dialect::Sqlite),
+                count_plan(&schema, &q(json), &ctx, Dialect::Sqlite),
+            ] {
+                let e = plan.map(|_| ()).unwrap_err();
+                assert_eq!(
+                    e,
+                    format!("the token does not allow reading `{model}`"),
+                    "{json}"
+                );
+            }
+        }
+        // With the related model in scope too, the same query plans.
+        ctx.scopes.as_mut().unwrap().insert(Scope {
+            model: "NoteTag".into(),
+            action: Action::Read,
+        });
+        list_plan(
+            &schema,
+            &q(r#"{"model": "Note", "search": "urgent"}"#),
+            &ctx,
+            Dialect::Sqlite,
+        )
+        .unwrap();
     }
 }
