@@ -13,7 +13,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::screens::{
-    choices, suggest, Choices, Finding, Kind, Level, Rules, Screen, Screens, FILE,
+    choices, suggest, Choices, Finding, Kind, Level, Rules, Screen, Screens, FILE, MEMBER,
 };
 use std::io::ErrorKind;
 
@@ -31,6 +31,8 @@ pub struct ScreensView {
     title: Entity<InputState>,
     /// The solver still works on the last change of the rules.
     waiting: bool,
+    /// Asked once for new suggestions, which replace the file.
+    again: bool,
     error: Option<String>,
     _subs: Vec<Subscription>,
 }
@@ -79,6 +81,7 @@ impl ScreensView {
             choices: Choices::default(),
             title,
             waiting: true,
+            again: false,
             error: None,
             _subs: subs,
         };
@@ -188,6 +191,7 @@ impl ScreensView {
 
     fn select(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open = Some(id.into());
+        self.again = false;
         self.refresh(window, cx);
     }
 
@@ -272,7 +276,7 @@ impl ScreensView {
                     .text_sm()
                     .truncate()
                     .text_color(theme.muted_foreground)
-                    .child(s.roles.join(", ")),
+                    .child(named(&s.roles)),
             )
     }
 
@@ -368,7 +372,7 @@ impl ScreensView {
                 let on = s.roles.contains(&r);
                 self.choice(
                     format!("role-{r}"),
-                    &r.clone(),
+                    &person(&r),
                     on,
                     cx,
                     move |this, w, cx| this.edit(w, cx, |s, rules| s.toggle_role(&r, rules)),
@@ -382,7 +386,7 @@ impl ScreensView {
                 let on = s.fields.contains(&f);
                 let must = on && self.choices.required.contains(&f);
                 let label = match s.only.get(&f) {
-                    Some(who) => format!("{f} (only {})", who.join(", ")),
+                    Some(who) => format!("{f} (only {})", named(who)),
                     None => f.clone(),
                 };
                 let b = self.choice(format!("field-{f}"), &label, on, cx, move |this, w, cx| {
@@ -407,7 +411,7 @@ impl ScreensView {
                 let buttons = who.into_iter().map(|r| {
                     let (on, a) = (has.contains(&r), a.clone());
                     let id = format!("action-{a}-{r}");
-                    self.choice(id, &r.clone(), on, cx, move |this, w, cx| {
+                    self.choice(id, &person(&r), on, cx, move |this, w, cx| {
                         this.edit(w, cx, |s, _| s.toggle_action(&a, &r))
                     })
                 });
@@ -505,7 +509,7 @@ impl ScreensView {
                 let on = plan.screens.iter().any(|s| s.roles.contains(&r));
                 self.choice(
                     format!("person-{r}"),
-                    &r.clone(),
+                    &person(&r),
                     on,
                     cx,
                     move |this, w, cx| {
@@ -544,7 +548,31 @@ impl ScreensView {
                     .child(div().font_weight(FontWeight::BOLD).child("Who uses it"))
                     .children(people)
                     .child(div().flex_1())
-                    .child(div().text_sm().text_color(color).child(says)),
+                    .child(div().text_sm().text_color(color).child(says))
+                    .when(*plan != self.suggested, |d| {
+                        let label = if self.again {
+                            "Replace all screens"
+                        } else {
+                            "Suggest again"
+                        };
+                        d.child(
+                            Button::new("again")
+                                .small()
+                                .outline()
+                                .label(label)
+                                .tooltip("Start over from the models and rules; changes made here are lost")
+                                .disabled(self.waiting)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if std::mem::replace(&mut this.again, true) {
+                                        this.again = false;
+                                        this.change(window, cx, |plan, suggested, _| {
+                                            *plan = suggested.clone()
+                                        });
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
             .children(general.map(|f| {
                 let color = match f.level {
@@ -557,6 +585,19 @@ impl ScreensView {
                     .child(format!("{}.", f.message))
             }))
     }
+}
+
+/// Who a role is, for people: `member` is whoever is in the tenant.
+fn person(role: &str) -> String {
+    match role {
+        MEMBER => "everyone".into(),
+        r => r.into(),
+    }
+}
+
+fn named(roles: &[String]) -> String {
+    let all: Vec<_> = roles.iter().map(|r| person(r)).collect();
+    all.join(", ")
 }
 
 fn kind(k: Kind) -> &'static str {

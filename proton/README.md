@@ -421,7 +421,8 @@ It has five tabs, and the agent beside them:
   call for; choose who uses the app, which screens to keep, and what each
   shows and offers. Only what a role may do can be turned on, and a later
   change of the rules marks the screens it breaks. Each change is written to
-  `ui/screens.toml`, without any comments you added there. **Look** has the
+  `ui/screens.toml`, without any comments you added there; **Suggest again**
+  starts over from the rules. **Look** has the
   style, the accent colour, the device it is designed for and the technology.
   **Build** hands all of it to the agent, opens the result in a browser as
   each role, shows what is wrong and the pictures, and has the agent fix it.
