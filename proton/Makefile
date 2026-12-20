@@ -7,6 +7,7 @@
 #                 bin/proton-studio and share/proton/plugin (the Claude
 #                 Code plugin), and Studio's icon and menu entry
 #   make uninstall
+#   make dist     build, then pack a release archive into dist/
 #   make clean    remove build outputs, caches and temporary files
 #
 # Variables: PROJECT (default examples/projects), PREFIX (default ~/.local),
@@ -21,7 +22,7 @@ PREFIX   ?= $(HOME)/.local
 FEATURES ?=
 CARGO_FEATURES := $(if $(FEATURES),--features proton-gpui/$(FEATURES))
 
-.PHONY: run test build install uninstall clean
+.PHONY: run test build install uninstall dist clean
 
 run:
 	cargo run -p proton-gpui $(CARGO_FEATURES) -- $(PROJECT)
@@ -33,31 +34,26 @@ build:
 	cargo build --release -p proton-cli -p proton-gpui $(CARGO_FEATURES)
 
 install: build
-	install -Dm755 target/release/proton $(PREFIX)/bin/proton
-	install -Dm755 target/release/proton-studio $(PREFIX)/bin/proton-studio
-	rm -rf $(PREFIX)/share/proton/studio $(PREFIX)/share/proton/plugin
-	mkdir -p $(PREFIX)/share/proton
-	cp -r plugin $(PREFIX)/share/proton/plugin
-	install -Dm644 proton.svg $(PREFIX)/share/icons/hicolor/scalable/apps/proton-studio.svg
-	install -Dm644 proton.png $(PREFIX)/share/icons/hicolor/512x512/apps/proton-studio.png
-	mkdir -p $(PREFIX)/share/applications
-	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Proton Studio' \
-		'Comment=Design an app'"'"'s data and access rules, and prove them' \
-		'Exec=$(PREFIX)/bin/proton-studio --recent' 'Icon=proton-studio' \
-		'Categories=Development;' 'StartupWMClass=proton-studio' 'Terminal=false' \
-		> $(PREFIX)/share/applications/proton-studio.desktop
-	-gtk-update-icon-cache -q -f -t $(PREFIX)/share/icons/hicolor 2>/dev/null
-	-update-desktop-database -q $(PREFIX)/share/applications 2>/dev/null
-	@echo "installed proton and proton-studio into $(PREFIX)/bin"
-	@case ":$$PATH:" in *":$(PREFIX)/bin:"*) ;; *) echo "note: $(PREFIX)/bin is not on PATH";; esac
+	./install.sh $(PREFIX)
 
 uninstall:
-	rm -f $(PREFIX)/bin/proton $(PREFIX)/bin/proton-studio
-	rm -rf $(PREFIX)/share/proton
-	rm -f $(PREFIX)/share/icons/hicolor/scalable/apps/proton-studio.svg \
-		$(PREFIX)/share/icons/hicolor/512x512/apps/proton-studio.png \
-		$(PREFIX)/share/applications/proton-studio.desktop
-	-gtk-update-icon-cache -q -f -t $(PREFIX)/share/icons/hicolor 2>/dev/null
+	./install.sh --uninstall $(PREFIX)
+
+# A release archive for this machine's OS and CPU: the binaries, the plugin,
+# the icon and install.sh, in dist/. CI builds it with FEATURES=bundled.
+VERSION ?= $(shell git describe --tags --match 'proton-v*' 2>/dev/null | sed 's/^proton-v//' || echo dev)
+DIST    := proton-$(or $(VERSION),dev)-$(shell uname -s | tr A-Z a-z)-$(shell uname -m)
+dist: build
+	rm -rf dist/$(DIST) dist/$(DIST).tar.gz
+	mkdir -p dist/$(DIST)/bin
+	install -m755 target/release/proton target/release/proton-studio dist/$(DIST)/bin
+	cp -r plugin install.sh proton.svg proton.png dist/$(DIST)/
+	printf '%s\n' 'Proton $(or $(VERSION),dev)' '' \
+		'./install.sh            installs into ~/.local (or ./install.sh PREFIX)' \
+		'./install.sh --uninstall  removes it again' > dist/$(DIST)/README
+	tar -C dist -czf dist/$(DIST).tar.gz $(DIST)
+	cd dist && sha256sum $(DIST).tar.gz > $(DIST).tar.gz.sha256
+	@echo "wrote dist/$(DIST).tar.gz"
 
 clean:
 	cargo clean

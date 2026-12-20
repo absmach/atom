@@ -1,0 +1,103 @@
+name: Proton release
+
+# A tag `proton-vX.Y.Z` builds Proton (the CLI and Studio) for Linux and
+# publishes the archive as a GitHub release. Atom's own `vX.Y.Z` tags are the
+# image workflow's. Run it by hand to get the archive as a build artifact
+# without a release.
+on:
+  push:
+    tags: ["proton-v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux x86_64
+    # The bundled Z3 needs GCC 13 (C++20's <format>), which 24.04 is the
+    # first to ship; the binary runs where glibc is 2.39 or newer.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # mold and clang: the repository's .cargo/config.toml links with them.
+      # The rest is what GPUI builds against.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang mold pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libssl-dev \
+            cmake g++
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: proton
+
+      - name: Version
+        id: version
+        run: |
+          # The tag must name the version in proton/Cargo.toml.
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' proton/Cargo.toml | head -1)
+          case "$GITHUB_REF" in
+            refs/tags/proton-v*)
+              version=${GITHUB_REF#refs/tags/proton-v}
+              if [ "$version" != "$crate" ]; then
+                echo "::error::tag proton-v$version, but proton/Cargo.toml says $crate"
+                exit 1
+              fi
+              ;;
+            *) version=$crate-dev.${GITHUB_SHA::7} ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Z3 is compiled in, so the archive runs without a Z3 install.
+      - name: Build the archive
+        working-directory: proton
+        run: make dist FEATURES=bundled VERSION=${{ steps.version.outputs.version }}
+
+      - name: Check the binaries
+        working-directory: proton
+        run: |
+          set -euo pipefail
+          dir=dist/proton-${{ steps.version.outputs.version }}-linux-x86_64
+          if ldd "$dir/bin/proton-studio" | grep -q libz3; then echo "Z3 is not bundled" >&2; exit 1; fi
+          "$dir/bin/proton" --version
+          "$dir/bin/proton" check examples/projects
+          "$dir/install.sh" "$RUNNER_TEMP/prefix"
+          test -x "$RUNNER_TEMP/prefix/bin/proton-studio"
+          "$dir/install.sh" --uninstall "$RUNNER_TEMP/prefix"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proton-linux-x86_64
+          path: |
+            proton/dist/*.tar.gz
+            proton/dist/*.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/proton-v')
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: proton-linux-x86_64
+          path: dist
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "Proton ${TAG#proton-v}" \
+            --notes "Proton for Linux x86_64: the \`proton\` CLI and Proton Studio. Unpack it and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`). It needs glibc 2.39 or newer and X11 or Wayland with Vulkan."

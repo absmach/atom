@@ -48,6 +48,21 @@ desktop's menu that opens the project you had open last; it says so if
 `~/.local/bin` is not on your PATH. `proton prove examples/projects` runs
 the same proofs from the command line.
 
+### Prebuilt, for Linux
+
+Each `proton-vX.Y.Z` release of
+[absmach/atom](https://github.com/absmach/atom/releases) has an archive for
+Linux x86_64 with both programs, Z3 compiled in, and the plugin. It needs
+glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later) and X11
+or Wayland with Vulkan, and no Rust or Z3:
+
+```sh
+tar xzf proton-X.Y.Z-linux-x86_64.tar.gz
+cd proton-X.Y.Z-linux-x86_64
+./install.sh                  # into ~/.local, or ./install.sh PREFIX
+./install.sh --uninstall      # remove it again
+```
+
 ### Z3
 
 Proton proves its checks with Z3 and links the Z3 library installed on your
@@ -104,6 +119,7 @@ make run PROJECT=examples/fleet       # another project
 make test                             # run the tests
 make build                            # optimized build only
 make uninstall                        # remove what make install added
+make dist                             # pack a release archive into dist/
 make clean                            # remove build outputs, caches and temporary files
 ```
 
