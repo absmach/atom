@@ -143,6 +143,127 @@ fn column_of<'a>(m: &'a Model, field: &str) -> Result<&'a crate::schema::Field, 
     Ok(f)
 }
 
+/// The records of a reverse (`tags`) the caller may read, as `a`, by a
+/// reference they may read: `SELECT 1 FROM … WHERE …`.
+fn children<'a>(
+    schema: &'a Schema,
+    r: &crate::schema::Reverse,
+    a: &str,
+    parent: &str,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+    outsider: &dyn Fn(&Model) -> bool,
+) -> (&'a Model, String) {
+    let n = &schema.models[&r.target];
+    let mut read = sql::filter_on(
+        schema,
+        &r.target,
+        &Target::Action(Action::Read),
+        roles,
+        d,
+        a,
+    );
+    if outsider(n) {
+        read = format!("1 = 0 AND ({read})");
+    }
+    if let Some(g) = sql::field_guard(schema, &r.target, &r.field, roles, d, a) {
+        read = format!("({read}) AND ({g})");
+    }
+    let col = ident(&n.fields[&r.field].column);
+    (
+        n,
+        format!(
+            "SELECT 1 FROM {} {a} WHERE {a}.{col} = {parent}.id AND ({read})",
+            ident(&n.table)
+        ),
+    )
+}
+
+/// The lookups from `m` (as `t`) along `hops`, each into the records the
+/// caller may read, by a field they may read: references, sets (some
+/// member) and reverses (some record that references this one). Each is
+/// `(guard, "EXISTS (SELECT … AND (read)")`, which `close` ends; with the
+/// model reached and its alias.
+#[allow(clippy::type_complexity)]
+fn walk<'a>(
+    schema: &'a Schema,
+    m: &'a Model,
+    hops: &[&str],
+    tag: &str,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+    outsider: &dyn Fn(&Model) -> bool,
+) -> Result<(Vec<(Option<String>, String)>, &'a Model, String), String> {
+    let (mut at, mut alias) = (m, "t".to_string());
+    let mut opens: Vec<(Option<String>, String)> = Vec::new();
+    for (k, seg) in hops.iter().enumerate() {
+        let next = format!("{tag}_{k}");
+        if let Some(r) = at.reverses.get(*seg) {
+            let (n, link) = children(schema, r, &next, &alias, roles, d, outsider);
+            opens.push((None, format!("EXISTS ({link}")));
+            (at, alias) = (n, next);
+            continue;
+        }
+        let rf = at
+            .fields
+            .get(*seg)
+            .ok_or_else(|| format!("{} has no field `{seg}`", at.name))?;
+        let target = match &rf.ty {
+            FieldType::Ref { target } | FieldType::Many { target, .. } => target,
+            _ => return Err(format!("{}.{seg} is no reference to follow", at.name)),
+        };
+        let n = &schema.models[target];
+        let mut read = sql::filter_on(
+            schema,
+            target,
+            &Target::Action(Action::Read),
+            roles,
+            d,
+            &next,
+        );
+        if outsider(n) {
+            read = format!("1 = 0 AND ({read})");
+        }
+        // Through a set, some member: by the set's join table.
+        let open = match &rf.ty {
+                FieldType::Many {
+                    through,
+                    self_column,
+                    target_column,
+                    ..
+                } => format!(
+                    "EXISTS (SELECT 1 FROM {} {next}_j JOIN {} {next} ON {next}.id = {next}_j.{} WHERE {next}_j.{} = {alias}.id AND ({read})",
+                    ident(&schema.models[through].table),
+                    ident(&n.table),
+                    ident(target_column),
+                    ident(self_column)
+                ),
+                _ => format!(
+                    "EXISTS (SELECT 1 FROM {} {next} WHERE {next}.id = {alias}.{} AND ({read})",
+                    ident(&n.table),
+                    ident(&rf.column)
+                ),
+            };
+        opens.push((
+            sql::field_guard(schema, &at.name, seg, roles, d, &alias),
+            open,
+        ));
+        (at, alias) = (n, next);
+    }
+    Ok((opens, at, alias))
+}
+
+/// `cond` inside the lookups `walk` opened.
+fn close(opens: Vec<(Option<String>, String)>, mut cond: String) -> String {
+    for (guard, open) in opens.into_iter().rev() {
+        cond = match guard {
+            Some(g) => format!("({g}) AND {open} AND ({cond}))"),
+            None => format!("{open} AND ({cond}))"),
+        };
+    }
+    cond
+}
+
 /// How many words one search takes.
 const MAX_WORDS: usize = 10;
 
@@ -157,9 +278,10 @@ fn search(
     roles: Option<&BTreeSet<String>>,
     d: Dialect,
     params: &mut Vec<(String, Value)>,
+    outsider: &dyn Fn(&Model) -> bool,
 ) -> Result<Vec<String>, String> {
     let text: Vec<_> = m.searched().collect();
-    if text.is_empty() {
+    if text.is_empty() && m.searches.is_empty() {
         return Err(format!(
             "{} has nothing to search: mark the text to search with @search",
             m.name
@@ -172,6 +294,26 @@ fn search(
     let mut all = Vec::new();
     for (i, word) in words.iter().enumerate() {
         params.push((format!("s{i}"), Value::Text(pattern(word, d))));
+        // `@search("tags.name")`: in related records too, as a filter
+        // reaches them.
+        let mut far = Vec::new();
+        for (k, p) in m.searches.iter().enumerate() {
+            let segs: Vec<&str> = p.split('.').collect();
+            let (last, hops) = segs.split_last().expect("split gives one at least");
+            let (opens, at, alias) =
+                walk(schema, m, hops, &format!("s{i}_{k}"), roles, d, outsider)?;
+            let f = &at.fields[*last];
+            let col = format!("{alias}.{}", ident(&f.column));
+            let mut conds = vec![match d {
+                Dialect::Postgres => format!("{col} ILIKE :s{i} ESCAPE '!'"),
+                Dialect::Sqlite => format!("{col} REGEXP :s{i}"),
+            }];
+            conds.extend(sql::searched_while(at, f, &format!("{alias}.")));
+            if let Some(g) = sql::field_guard(schema, &at.name, last, roles, d, &alias) {
+                conds.insert(0, format!("({g})"));
+            }
+            far.push(format!("({})", close(opens, conds.join(" AND "))));
+        }
         let any: Vec<String> = text
             .iter()
             .map(|f| {
@@ -186,6 +328,7 @@ fn search(
                 }
                 format!("({})", conds.join(" AND "))
             })
+            .chain(far)
             .collect();
         all.push(any.join(" OR "));
     }
@@ -366,89 +509,7 @@ pub fn list_using(
         // caller may read, by a field they may read.
         let segs: Vec<&str> = f.field.split('.').collect();
         let (last, hops) = segs.split_last().expect("split gives one at least");
-        let (mut at, mut alias) = (m, "t".to_string());
-        let mut opens: Vec<(Option<String>, String)> = Vec::new();
-        // The records of a reverse (`tags`) the caller may read, as `a`, by
-        // a reference they may read: `SELECT 1 FROM … WHERE …`.
-        let children = |r: &crate::schema::Reverse, a: &str, parent: &str| {
-            let n = &schema.models[&r.target];
-            let mut read = sql::filter_on(
-                schema,
-                &r.target,
-                &Target::Action(Action::Read),
-                roles,
-                d,
-                a,
-            );
-            if outsider(n) {
-                read = format!("1 = 0 AND ({read})");
-            }
-            if let Some(g) = sql::field_guard(schema, &r.target, &r.field, roles, d, a) {
-                read = format!("({read}) AND ({g})");
-            }
-            let col = ident(&n.fields[&r.field].column);
-            (
-                n,
-                format!(
-                    "SELECT 1 FROM {} {a} WHERE {a}.{col} = {parent}.id AND ({read})",
-                    ident(&n.table)
-                ),
-            )
-        };
-        for (k, seg) in hops.iter().enumerate() {
-            let next = format!("f{i}_{k}");
-            if let Some(r) = at.reverses.get(*seg) {
-                let (n, link) = children(r, &next, &alias);
-                opens.push((None, format!("EXISTS ({link}")));
-                (at, alias) = (n, next);
-                continue;
-            }
-            let rf = at
-                .fields
-                .get(*seg)
-                .ok_or_else(|| format!("{} has no field `{seg}`", at.name))?;
-            let target = match &rf.ty {
-                FieldType::Ref { target } | FieldType::Many { target, .. } => target,
-                _ => return Err(format!("{}.{seg} is no reference to follow", at.name)),
-            };
-            let n = &schema.models[target];
-            let mut read = sql::filter_on(
-                schema,
-                target,
-                &Target::Action(Action::Read),
-                roles,
-                d,
-                &next,
-            );
-            if outsider(n) {
-                read = format!("1 = 0 AND ({read})");
-            }
-            // Through a set, some member: by the set's join table.
-            let open = match &rf.ty {
-                FieldType::Many {
-                    through,
-                    self_column,
-                    target_column,
-                    ..
-                } => format!(
-                    "EXISTS (SELECT 1 FROM {} {next}_j JOIN {} {next} ON {next}.id = {next}_j.{} WHERE {next}_j.{} = {alias}.id AND ({read})",
-                    ident(&schema.models[through].table),
-                    ident(&n.table),
-                    ident(target_column),
-                    ident(self_column)
-                ),
-                _ => format!(
-                    "EXISTS (SELECT 1 FROM {} {next} WHERE {next}.id = {alias}.{} AND ({read})",
-                    ident(&n.table),
-                    ident(&rf.column)
-                ),
-            };
-            opens.push((
-                sql::field_guard(schema, &at.name, seg, roles, d, &alias),
-                open,
-            ));
-            (at, alias) = (n, next);
-        }
+        let (opens, at, alias) = walk(schema, m, hops, &format!("f{i}"), roles, d, &outsider)?;
         // A set's members are compared by id, in its join table: `members`
         // with `eq` has the member, `is_null` has none.
         let set = match at.fields.get(*last).map(|f| &f.ty) {
@@ -469,7 +530,7 @@ pub fn list_using(
             // read in it.
             _ => at.reverses.get(*last).map(|r| {
                 (
-                    children(r, &format!("f{i}_set"), &alias).1,
+                    children(schema, r, &format!("f{i}_set"), &alias, roles, d, &outsider).1,
                     format!("f{i}_set.id"),
                 )
             }),
@@ -526,21 +587,15 @@ pub fn list_using(
         };
         // Only where the caller may read the field: otherwise the filter
         // would tell them something about the hidden value.
-        let mut cond = match sql::field_guard(schema, &at.name, last, roles, d, &alias) {
+        let cond = match sql::field_guard(schema, &at.name, last, roles, d, &alias) {
             Some(g) => format!("({g}) AND ({cond})"),
             None => cond,
         };
-        for (guard, open) in opens.into_iter().rev() {
-            cond = match guard {
-                Some(g) => format!("({g}) AND {open} AND ({cond}))"),
-                None => format!("{open} AND ({cond}))"),
-            };
-        }
-        wh.push(cond);
+        wh.push(close(opens, cond));
     }
 
     if let Some(words) = &q.search {
-        wh.extend(search(schema, m, words, roles, d, &mut params)?);
+        wh.extend(search(schema, m, words, roles, d, &mut params, &outsider)?);
     }
 
     let (order, cursor) = match &q.sort {

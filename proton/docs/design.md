@@ -204,6 +204,7 @@ entity Project in [Workspace] {        // `in [Workspace]`: lives inside the ten
 | `@includes("a, b")` | role attribute | this role includes roles `a` and `b` |
 | `@table("...")`, `@indexes("a; b, c")` | entity | table name, indexes (`;` between indexes) |
 | `@unique("a, b; c, d")` | entity | records unique by these fields together, within the tenant (`;` between sets) |
+| `@search("tags.name, ...")` | entity | a list's search also looks in this text of related records, the ones the caller may read |
 | `@skip_<property>("reason")` | entity | switch a built-in property off for this model |
 | `@type("...")` | `Long`: `int`, `bigint`, `money`, `timestamp`, `date`, `duration`; `String`: `text`, `uuid`, `json` | storage type |
 | `@length("min,max")`, `@default("...")`, `@unique`, `@column("...")` | attribute | constraints and names |

@@ -88,6 +88,9 @@ names its model, otherwise one is generated). Not supported: records,
 `@indexes("a; b, c")` (`;` between indexes, `,` between field names),
 `@unique("note, name")` (no two records in the tenant share these values,
 among live ones; `;` between sets, as in `@indexes`),
+`@search("tags.name, owner.name")` (a list's `search` also looks in the
+text of related records, through references, sets and `@reverse`, in the
+ones the caller may read; one word may match here, another there),
 `@materialize` (keep who may read each record in an access table, for read
 rules with deep paths; not for rules that read `context.now`),
 `@skip_<property>("reason")`.

@@ -137,6 +137,10 @@ pub struct Model {
     /// reference names this one. No column: lists follow them.
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
     pub reverses: IndexMap<String, Reverse>,
+    /// `@search("tags.name")`: text of related records a search of this
+    /// one also looks in.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub searches: Vec<String>,
     /// `@materialize`: who may read each record is kept in an access table.
     pub materialize: bool,
     /// `@external`: the table belongs to the runtime (Atom's `entities`,
@@ -661,6 +665,7 @@ impl Resolver {
         self.check_search();
         self.check_cascades();
         self.check_reverses();
+        self.check_searches();
         if !self.diags.is_empty() {
             return;
         }
@@ -904,6 +909,7 @@ impl Resolver {
             indexes: Vec::new(),
             uniques: Vec::new(),
             reverses: IndexMap::new(),
+            searches: Vec::new(),
             materialize: false,
             external: false,
             soft_delete: None,
@@ -965,6 +971,7 @@ impl Resolver {
                 // Parent types for now; `resolve_parents` turns them into the
                 // fields that hold them.
                 "parents" => model.parents = string_list(v).unwrap_or_default(),
+                "searches" => model.searches = string_list(v).unwrap_or_default(),
                 "reverses" => {
                     for (name, r) in v.as_table().into_iter().flatten() {
                         let get = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default();
@@ -1319,6 +1326,51 @@ impl Resolver {
                             err("P0176", format!("{} has no Bool field `{u}`", m.name)).at(at),
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// A search path leads through references, sets and reverses to text.
+    fn check_searches(&mut self) {
+        for m in self.models.values() {
+            for p in &m.searches {
+                let segs: Vec<&str> = p.split('.').collect();
+                let (last, hops) = segs.split_last().expect("split gives one at least");
+                let mut at = m;
+                let mut bad = None;
+                for seg in hops {
+                    let next = match (at.reverses.get(*seg), at.fields.get(*seg).map(|f| &f.ty)) {
+                        (Some(r), _) => Some(&r.target),
+                        (_, Some(FieldType::Ref { target } | FieldType::Many { target, .. })) => {
+                            Some(target)
+                        }
+                        _ => None,
+                    };
+                    match next.and_then(|t| self.models.get(t)) {
+                        Some(n) => at = n,
+                        None => {
+                            bad = Some(format!("{}.{seg} is no reference to follow", at.name));
+                            break;
+                        }
+                    }
+                }
+                let text = matches!(
+                    at.fields.get(*last).map(|f| &f.ty),
+                    Some(FieldType::Scalar {
+                        scalar: Scalar::Text
+                    })
+                );
+                let bad = bad.or_else(|| {
+                    (hops.is_empty() || !text)
+                        .then(|| format!("`{p}` leads to no text of a related record"))
+                });
+                if let Some(msg) = bad {
+                    self.diags.push(
+                        err("P0179", msg)
+                            .at(format!("{}.@search", m.name))
+                            .help("name a path to a text field, such as `tags.name`; mark the model's own text with `@search` on the field"),
+                    );
                 }
             }
         }
@@ -2153,6 +2205,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         indexes: vec![vec![src.to_string(), dst.to_string()]],
         uniques: Vec::new(),
         reverses: IndexMap::new(),
+        searches: Vec::new(),
         materialize: false,
         external: false,
         soft_delete: None,
@@ -2604,6 +2657,23 @@ mod tests {
         };
         assert!(code(&app(r#"@reverse("shop") tags: Set<Tag>"#), "").contains(&"P0178"));
         assert!(code(&app(r#"@reverse("note") tags: Tag"#), "").contains(&"P0178"));
+        // `@search("tags.name")` leads through relations to text.
+        let searched = |path: &str| {
+            format!(
+                r#"@tenant entity Shop {{ admin: Role }};
+                @search("{path}")
+                entity Note in [Shop] {{ shop: Shop, title: String, @reverse("note") tags: Set<Tag> }};
+                entity Tag in [Shop] {{ shop: Shop, note: Note, name: String, rank: Long }};"#
+            )
+        };
+        let c = compile(&searched("tags.name"), "");
+        assert_eq!(
+            c.schema.expect("compiles").models["Note"].searches,
+            ["tags.name"]
+        );
+        for bad in ["title", "tags.rank", "tags.nope", "title.name", "tags"] {
+            assert!(code(&searched(bad), "").contains(&"P0179"), "{bad}");
+        }
         // Policies cannot read it yet.
         let read = r#"permit (principal, action == Action::"read", resource is Note) when { resource.tags.isEmpty() };"#;
         assert!(!code(&app(r#"@reverse("note") tags: Set<Tag>"#), read).is_empty());

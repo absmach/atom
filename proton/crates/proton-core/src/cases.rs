@@ -512,7 +512,14 @@ fn passes(
     f: &crate::list::Filter,
 ) -> bool {
     let segs: Vec<&str> = f.field.split('.').collect();
-    reach(schema, world, ev, model, id, rec, &segs, f)
+    reach(schema, world, ev, model, id, rec, &segs, &End::Filter(f))
+}
+
+/// What a path ends in: a filter, or a word of a search, found in the text
+/// whatever its case, unless `@search("unless …")` holds.
+enum End<'a> {
+    Filter(&'a crate::list::Filter),
+    Word(&'a str),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -524,11 +531,11 @@ fn reach(
     id: i64,
     rec: &Record,
     segs: &[&str],
-    f: &crate::list::Filter,
+    f: &End,
 ) -> bool {
     let (seg, rest) = segs.split_first().expect("a path has a field");
     if *seg == "id" && rest.is_empty() {
-        return holds(&Val::Int(id), f);
+        return matches!(f, End::Filter(f) if holds(&Val::Int(id), f));
     }
     // A reverse: the records the caller may read whose reference, which
     // they may read, is this one.
@@ -563,7 +570,15 @@ fn reach(
     };
     match ty {
         Some(FieldType::Many { .. }) => members(schema, world, ev, &to, rest, f),
-        _ if rest.is_empty() => holds(rec.get(*seg).unwrap_or(&Val::Null), f),
+        _ if rest.is_empty() => match f {
+            End::Filter(f) => holds(rec.get(*seg).unwrap_or(&Val::Null), f),
+            End::Word(w) => {
+                let field = &schema.models[model].fields[*seg];
+                let unless = field.search.as_ref().and_then(|s| s.unless.as_ref());
+                !unless.is_some_and(|u| rec.get(u) == Some(&Val::Bool(true)))
+                    && matches!(rec.get(*seg), Some(Val::Str(t)) if t.to_lowercase().contains(w))
+            }
+        },
         _ => members(schema, world, ev, &to, rest, f),
     }
 }
@@ -577,10 +592,11 @@ fn members(
     ev: &Evaluator,
     to: &[(String, i64)],
     rest: &[&str],
-    f: &crate::list::Filter,
+    f: &End,
 ) -> bool {
     use crate::list::Op;
     if rest.is_empty() {
+        let End::Filter(f) = f else { return false };
         return match f.op {
             Op::IsNull => to.is_empty(),
             Op::NotNull => !to.is_empty(),
@@ -649,6 +665,9 @@ pub fn found(
             !unless.is_some_and(|u| rec.get(u) == Some(&Val::Bool(true)))
                 && matches!(rec.get(&f.name), Some(Val::Str(t)) if t.to_lowercase().contains(word))
                 && ev.decide_field(model, &f.name, FieldAction::Read, id).allowed
+        }) || m.searches.iter().any(|p| {
+            let segs: Vec<&str> = p.split('.').collect();
+            reach(schema, world, ev, model, id, rec, &segs, &End::Word(word))
         })
         };
     world
@@ -894,6 +913,7 @@ mod tests {
             entity Folder in [Shop] { shop: Shop, owner: User, name: String };
             entity Label in [Shop] { shop: Shop, owner: User, name: String };
             entity NoteTag in [Shop] { shop: Shop, note: Note, name: String };
+            @search("tags.name")
             entity Note in [Shop] {
               shop: Shop,
               owner: User,
@@ -965,6 +985,12 @@ mod tests {
             list("user:8", 1, "plan", "[1]"),
             list("user:8", 1, "plan word", "[]"),
             list("user:9", 2, "", "[]"),
+            // Through `@search("tags.name")`: in the tags the caller may
+            // read, and a word may be found here, another there.
+            list("user:7", 1, "URGENT", "[1]"),
+            list("user:8", 1, "urgent", "[3]"),
+            list("user:7", 1, "urgent plan", "[1]"),
+            list("user:8", 1, "urgent plan", "[]"),
         ];
         // Filters, as the list query has them: on a field the caller may
         // not read, nothing passes, whatever the value.
@@ -1074,7 +1100,7 @@ mod tests {
         ];
         let suite = parse(&s, "t", &format!("{fixtures}\n{}", lists.join("\n"))).unwrap();
         let rs = run_lists(&s, &suite);
-        assert_eq!(rs.len(), 26);
+        assert_eq!(rs.len(), 30);
         for r in &rs {
             assert!(r.passed, "{:?} found {:?}", r.case, r.found);
         }

@@ -240,6 +240,10 @@ pub(crate) fn schema_table(
                         let key = if k == "unique" { "uniques" } else { "indexes" };
                         body.insert(key.into(), Value::Array(ix));
                     }
+                    "search" if !builtin => {
+                        let paths = split(&v, ',').into_iter().map(Value::String).collect();
+                        body.insert("searches".into(), Value::Array(paths));
+                    }
                     "materialize" if !builtin => {
                         body.insert("materialize".into(), Value::Boolean(true));
                     }

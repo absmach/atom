@@ -1989,6 +1989,7 @@ mod tests {
                     entity Folder in [Shop] { shop: Shop, owner: User, name: String };
                     entity Label in [Shop] { shop: Shop, owner: User, name: String };
                     entity NoteTag in [Shop] { shop: Shop, note: Note, name: String };
+                    @search("tags.name")
                     entity Note in [Shop] {
                       shop: Shop, owner: User, folder?: Folder, labels: Set<Label>,
                       @reverse("note") tags: Set<NoteTag>, @search title: String,
@@ -2039,6 +2040,18 @@ mod tests {
             model = "Note"
             search = "WORD"
             expect = [1]
+            [[list]]
+            caller = "user:7"
+            tenant = 1
+            model = "Note"
+            search = "urgent plan"
+            expect = [1]
+            [[list]]
+            caller = "user:8"
+            tenant = 1
+            model = "Note"
+            search = "urgent"
+            expect = [3]
             [[list]]
             caller = "user:8"
             tenant = 1
@@ -2140,7 +2153,7 @@ mod tests {
         let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
         sb.load(&schema, &suite).unwrap();
         let checks = sb.list_cases(&schema, &suite).unwrap();
-        assert_eq!(checks.len(), 17);
+        assert_eq!(checks.len(), 19);
         for c in &checks {
             assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
         }
