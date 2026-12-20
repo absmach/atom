@@ -40,13 +40,23 @@ pub struct AgentPane {
     kind: Entity<SelectState<Vec<SharedString>>>,
     /// The questions shown in a folder with no app yet.
     new_app: Entity<NewAppForm>,
-    terminal: Option<Entity<TerminalView>>,
+    /// The agents running here, each in a tab; requests go to the one shown.
+    sessions: Vec<Session>,
+    shown: usize,
     message: Option<SharedString>,
+    /// Whether any agent is at work, as last told.
+    working: bool,
+    _new_app: [Subscription; 2],
+}
+
+struct Session {
+    terminal: Entity<TerminalView>,
+    /// The agent's name for itself, or the program's.
+    title: SharedString,
     working: bool,
     /// Set from a request until the agent takes it up.
-    _asked: Option<Task<()>>,
-    _new_app: [Subscription; 2],
-    _subs: Vec<Subscription>,
+    asked: Option<Task<()>>,
+    _sub: Subscription,
 }
 
 /// Find a program on PATH, or where per-user installs usually put it: an
@@ -74,7 +84,15 @@ pub fn installed(program: &str) -> bool {
 /// The agent's command line. Claude Code gets Proton's plugin (the Cedar
 /// skills and the MCP server, run by this binary); Codex gets the MCP server.
 /// A `prompt` is the first thing the agent is asked.
-fn command(kind: &str, dir: &Path, prompt: Option<&str>) -> Result<Command, String> {
+/// How a session begins: afresh, maybe with a first request, or where the
+/// last conversation in the folder left off.
+#[derive(Clone, Copy)]
+enum Begin<'a> {
+    New(Option<&'a str>),
+    Continue,
+}
+
+fn command(kind: &str, dir: &Path, begin: Begin) -> Result<Command, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let (exe, dir_s) = (exe.display().to_string(), dir.display().to_string());
     let program = find(kind)
@@ -84,12 +102,38 @@ fn command(kind: &str, dir: &Path, prompt: Option<&str>) -> Result<Command, Stri
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
     ]);
-    let mut args = if kind == "claude" && plugin.join(".claude-plugin/plugin.json").exists() {
-        env.insert("PROTON_BIN".into(), exe);
+    let has_plugin = plugin.join(".claude-plugin/plugin.json").exists();
+    if kind == "claude" && has_plugin {
+        env.insert("PROTON_BIN".into(), exe.clone());
+    }
+    Ok(Command {
+        program: program.display().to_string(),
+        args: args(
+            kind,
+            begin,
+            &exe,
+            &dir_s,
+            has_plugin.then_some(plugin.as_path()),
+        ),
+        cwd: dir.to_path_buf(),
+        env,
+    })
+}
+
+/// The agent's arguments: Proton's tools for this run (Claude Code's plugin
+/// when there is one), and how the session begins.
+fn args(kind: &str, begin: Begin, exe: &str, dir: &str, plugin: Option<&Path>) -> Vec<String> {
+    // Codex resumes with a command of its own, which takes the options too.
+    let mut args = match (kind, begin) {
+        ("codex", Begin::Continue) => vec!["resume".to_string(), "--last".to_string()],
+        ("claude", Begin::Continue) => vec!["--continue".to_string()],
+        _ => Vec::new(),
+    };
+    args.extend(if let (Some(plugin), "claude") = (plugin, kind) {
         vec!["--plugin-dir".to_string(), plugin.display().to_string()]
     } else if kind == "claude" {
         let config =
-            json!({ "mcpServers": { "proton": { "command": exe, "args": ["mcp", dir_s] } } });
+            json!({ "mcpServers": { "proton": { "command": exe, "args": ["mcp", dir] } } });
         vec!["--mcp-config".to_string(), config.to_string()]
     } else {
         // `-c key=value` takes TOML values; JSON strings and arrays of
@@ -98,17 +142,14 @@ fn command(kind: &str, dir: &Path, prompt: Option<&str>) -> Result<Command, Stri
             "-c".to_string(),
             format!("mcp_servers.proton.command={}", json!(exe)),
             "-c".to_string(),
-            format!("mcp_servers.proton.args={}", json!(["mcp", dir_s])),
+            format!("mcp_servers.proton.args={}", json!(["mcp", dir])),
         ]
-    };
+    });
     // After `--`, so that no option before it takes the prompt as its value.
-    args.extend(prompt.into_iter().flat_map(|p| ["--".into(), p.into()]));
-    Ok(Command {
-        program: program.display().to_string(),
-        args,
-        cwd: dir.to_path_buf(),
-        env,
-    })
+    if let Begin::New(Some(p)) = begin {
+        args.extend(["--".into(), p.into()]);
+    }
+    args
 }
 
 /// Whether an agent that names its window `title` is at work: Claude Code and
@@ -147,16 +188,20 @@ impl AgentPane {
             workspace,
             kind,
             new_app,
-            terminal: None,
+            sessions: Vec::new(),
+            shown: 0,
             message: None,
             working: false,
-            _asked: None,
             _new_app: [started, from_spec],
-            _subs: Vec::new(),
         }
     }
 
     fn start(&mut self, prompt: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(Begin::New(prompt), window, cx);
+    }
+
+    /// Start an agent of the chosen kind in a new tab, and show it.
+    fn open(&mut self, begin: Begin, window: &mut Window, cx: &mut Context<Self>) {
         let label = self
             .kind
             .read(cx)
@@ -168,97 +213,177 @@ impl AgentPane {
             .find(|(l, _)| *l == label.as_ref())
             .map_or("claude", |a| a.1);
         let dir = self.workspace.read(cx).dir.clone();
-        let started = command(kind, &dir, prompt).and_then(|c| {
+        let started = command(kind, &dir, begin).and_then(|c| {
             crate::terminal::start(c).map_err(|e| format!("cannot start `{kind}`: {e}"))
         });
-        match started {
-            Ok(started) => {
-                let t = cx.new(|cx| TerminalView::new(started, cx));
-                let sub =
-                    cx.subscribe_in(
-                        &t,
-                        window,
-                        |this, _, ev: &TerminalEvent, window, cx| match ev {
-                            TerminalEvent::Exited => {
-                                this.message = Some("The agent ended.".into());
-                                this.set_working(false, cx);
-                                cx.emit(AgentEvent::Running(false));
-                                cx.notify();
-                            }
-                            TerminalEvent::Title(title) => {
-                                let working = at_work(title);
-                                // Until it takes a request up, its name says idle.
-                                if working || this._asked.is_none() {
-                                    // Done while you were elsewhere: say so.
-                                    if this.working && !working && !window.is_window_active() {
-                                        window.request_attention();
-                                    }
-                                    this.set_working(working, cx);
-                                }
-                            }
-                            TerminalEvent::Bell => {
-                                if !window.is_window_active() {
-                                    window.request_attention();
-                                }
-                            }
-                        },
-                    );
-                window.focus(&t.focus_handle(cx), cx);
-                self._subs = vec![sub];
-                self.terminal = Some(t);
-                self.message = None;
-                cx.emit(AgentEvent::Running(true));
+        let started = match started {
+            Ok(started) => started,
+            Err(e) => {
+                self.message = Some(e.into());
+                cx.notify();
+                return;
             }
-            Err(e) => self.message = Some(e.into()),
+        };
+        let t = cx.new(|cx| TerminalView::new(started, cx));
+        let sub = cx.subscribe_in(&t, window, |this, t, ev: &TerminalEvent, window, cx| {
+            let Some(i) = this.sessions.iter().position(|s| s.terminal == *t) else {
+                return;
+            };
+            match ev {
+                TerminalEvent::Exited => this.close(i, window, cx),
+                TerminalEvent::Title(title) => {
+                    let working = at_work(title);
+                    let s = &mut this.sessions[i];
+                    let name = title.trim_start_matches(|c: char| !c.is_alphanumeric());
+                    if !name.is_empty() {
+                        s.title = name.to_string().into();
+                    }
+                    // Until it takes a request up, its name says idle.
+                    if working || s.asked.is_none() {
+                        // Done while you were elsewhere: say so.
+                        if s.working && !working && !window.is_window_active() {
+                            window.request_attention();
+                        }
+                        this.set_working(i, working, cx);
+                    }
+                }
+                TerminalEvent::Bell => {
+                    if !window.is_window_active() {
+                        window.request_attention();
+                    }
+                }
+            }
+        });
+        window.focus(&t.focus_handle(cx), cx);
+        let first = self.sessions.is_empty();
+        self.sessions.push(Session {
+            terminal: t,
+            title: label,
+            working: false,
+            asked: None,
+            _sub: sub,
+        });
+        self.shown = self.sessions.len() - 1;
+        self.message = None;
+        if first {
+            cx.emit(AgentEvent::Running(true));
         }
         cx.notify();
     }
 
-    fn set_working(&mut self, working: bool, cx: &mut Context<Self>) {
-        self._asked = None;
-        if self.working != working {
-            self.working = working;
-            cx.emit(AgentEvent::Working(working));
+    fn set_working(&mut self, i: usize, working: bool, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(i) {
+            s.asked = None;
+            s.working = working;
+        }
+        let any = self.sessions.iter().any(|s| s.working);
+        if self.working != any {
+            self.working = any;
+            cx.emit(AgentEvent::Working(any));
         }
     }
 
-    /// Hand the agent a request: typed and sent when it is running, the first
-    /// thing it is asked when it is not.
+    /// Hand the agent shown a request: typed and sent when it is running,
+    /// the first thing it is asked when none is.
     pub fn ask(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminal.as_ref().is_none_or(|t| t.read(cx).exited) {
-            self.stop(cx);
-            self.start(Some(text), window, cx);
-        } else if let Some(t) = &self.terminal {
-            let t = t.read(cx);
-            t.paste(text);
-            t.write(b"\r".as_slice());
+        match self.sessions.get(self.shown) {
+            Some(s) => {
+                let t = s.terminal.read(cx);
+                t.paste(text);
+                t.write(b"\r".as_slice());
+            }
+            None => self.start(Some(text), window, cx),
         }
-        if self.terminal.is_none() {
+        let i = self.shown;
+        if i >= self.sessions.len() {
             return;
         }
         // At work from now; but an agent that does not say so is not for ever.
-        self.set_working(true, cx);
-        self._asked = Some(cx.spawn(async move |this, cx| {
+        self.set_working(i, true, cx);
+        let t = self.sessions[i].terminal.clone();
+        self.sessions[i].asked = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TAKES_UP).await;
-            let _ = this.update(cx, |this, cx| this.set_working(false, cx));
+            let _ = this.update(cx, |this, cx| {
+                if let Some(i) = this.sessions.iter().position(|s| s.terminal == t) {
+                    this.set_working(i, false, cx);
+                }
+            });
         }));
     }
 
-    /// Stop the agent; dropping the terminal hangs up on it.
-    pub fn stop(&mut self, cx: &mut Context<Self>) {
-        if self.terminal.take().is_some() {
-            cx.emit(AgentEvent::Running(false));
+    /// Close a tab; dropping its terminal hangs up on the agent.
+    fn close(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.sessions.len() {
+            return;
         }
-        self._subs.clear();
-        self.set_working(false, cx);
+        self.sessions.remove(i);
+        if self.shown >= i && self.shown > 0 {
+            self.shown -= 1;
+        }
+        self.set_working(usize::MAX, false, cx);
+        if self.sessions.is_empty() {
+            cx.emit(AgentEvent::Running(false));
+        } else {
+            let t = &self.sessions[self.shown].terminal;
+            window.focus(&t.focus_handle(cx), cx);
+        }
         cx.notify();
+    }
+
+    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .overflow_x_hidden()
+            .children(self.sessions.iter().enumerate().map(|(i, s)| {
+                let on = i == self.shown;
+                div()
+                    .id(("agent-tab", i))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pl_2()
+                    .rounded_md()
+                    .text_sm()
+                    .max_w(px(220.))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(theme.secondary).text_color(theme.link))
+                    .hover(|d| d.bg(theme.secondary))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.shown = i;
+                        let t = &this.sessions[i].terminal;
+                        window.focus(&t.focus_handle(cx), cx);
+                        cx.notify();
+                    }))
+                    .when(s.working, |d| {
+                        d.child(div().text_color(theme.warning).child("●"))
+                    })
+                    .child(div().truncate().child(s.title.clone()))
+                    .child(
+                        Button::new(("close-agent", i))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .tooltip("Stop this agent and close its tab")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close(i, window, cx);
+                                cx.stop_propagation();
+                            })),
+                    )
+            }))
     }
 }
 
 impl Render for AgentPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let running = self.terminal.is_some();
+        let running = !self.sessions.is_empty();
         let empty = self.workspace.read(cx).is_empty();
         div()
             .size_full()
@@ -279,20 +404,13 @@ impl Render for AgentPane {
                     .when(running || !empty, |d| {
                         d.child(div().w(px(150.)).child(Select::new(&self.kind).small()))
                     })
-                    .when(!running && !empty, |d| {
-                        d.child(Button::new("start").tooltip("Start the agent in the project folder, with Proton's tools").primary().small().label("Start").on_click(
+                    // In a folder with no app yet, the questions start it.
+                    .when(running || !empty, |d| {
+                        d.child(Button::new("agent-new").tooltip("Start a new conversation with the agent in the project folder, with Proton's tools").primary().small().label(if running { "New" } else { "Start" }).on_click(
                             cx.listener(|this, _, window, cx| this.start(None, window, cx)),
                         ))
-                    })
-                    .when(running, |d| {
-                        d.child(Button::new("restart").tooltip(if empty { "Stop the agent and go back to your answers" } else { "Stop the agent and start a new run" }).ghost().small().label(if empty { "Back to the questions" } else { "Restart" }).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.stop(cx);
-                                // With no app yet, stopping shows the questions again.
-                                if !this.workspace.read(cx).is_empty() {
-                                    this.start(None, window, cx);
-                                }
-                            }),
+                        .child(Button::new("agent-continue").tooltip("Go on with the last conversation in this folder, as the agent's own --continue does").ghost().small().label("Continue").on_click(
+                            cx.listener(|this, _, window, cx| this.open(Begin::Continue, window, cx)),
                         ))
                     })
                     .child(div().flex_1())
@@ -303,8 +421,9 @@ impl Render for AgentPane {
             .when_some(self.message.clone(), |d, m| {
                 d.child(div().px_2().py_1().text_sm().text_color(theme.warning).child(m))
             })
-            .child(div().flex_1().min_h_0().map(|d| match &self.terminal {
-                Some(t) => d.child(t.clone()),
+            .when(running, |d| d.child(self.tabs(cx)))
+            .child(div().flex_1().min_h_0().map(|d| match self.sessions.get(self.shown) {
+                Some(s) => d.child(s.terminal.clone()),
                 None if empty => d.child(self.new_app.clone()),
                 None => d.p_3().text_sm().text_color(theme.muted_foreground).child(
                     "Start Claude Code or Codex in the project folder. It gets Proton's \
@@ -317,7 +436,27 @@ impl Render for AgentPane {
 
 #[cfg(test)]
 mod tests {
-    use super::at_work;
+    use super::{args, at_work, Begin};
+    use std::path::Path;
+
+    #[test]
+    fn an_agent_continues_or_begins_with_a_request() {
+        let plugin = Some(Path::new("/p"));
+        let claude = |b| args("claude", b, "/bin/ps", "/app", plugin);
+        assert_eq!(
+            claude(Begin::Continue),
+            ["--continue", "--plugin-dir", "/p"]
+        );
+        assert_eq!(
+            claude(Begin::New(Some("hi"))),
+            ["--plugin-dir", "/p", "--", "hi"]
+        );
+        let codex = args("codex", Begin::Continue, "/bin/ps", "/app", None);
+        assert_eq!(&codex[..3], ["resume", "--last", "-c"]);
+        assert!(codex[5].ends_with(r#"["mcp","/app"]"#), "{codex:?}");
+        let bare = args("claude", Begin::New(None), "/bin/ps", "/app", None);
+        assert_eq!(bare[0], "--mcp-config");
+    }
 
     #[test]
     fn the_window_name_tells_an_agent_at_work() {
