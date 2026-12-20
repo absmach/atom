@@ -189,8 +189,12 @@ and keep updating the project after losing the editor role:
 What Proton adds to Cedar:
 
 - **Storage annotations.** On attributes: `@type("money")` (or `timestamp`,
-  `date`, `duration`, `bigint` on `Long`; `uuid`, `json` on `String`),
-  `@length("1,120")`, `@default("draft")`, `@unique`, `@search` (a list's
+  `date`, `duration`, `bigint` on `Long`; `uuid`, `json` on `String`).
+  Time a rule can see is Unix seconds, an integer: `timestamp`, `date`,
+  `duration`, a grant's `expires_at` and `context.now`, so rules, proofs and
+  SQL compare it alike. Atom's own record times (`created_at`, `updated_at`,
+  `deleted_at`) are date-times no rule reads.
+  Also `@length("1,120")`, `@default("draft")`, `@unique`, `@search` (a list's
   search looks through it; `@search("unless sealed")` skips records whose
   Bool field `sealed` is true), `@column("...")`,
   `@through("JoinModel")`. On entities: `@table("...")`,
