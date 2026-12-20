@@ -9,7 +9,7 @@ use crate::ui::browser::Browser;
 use crate::ui::tab::Tab;
 use anyhow::Result;
 use proton_core::schema::Schema;
-use proton_core::screens::{Kind, Rules, Screen, Screens};
+use proton_core::screens::{Kind, Rules, Screen, Screens, MEMBER};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -37,8 +37,9 @@ impl Check<'_> {
         let mut all = Vec::new();
         for p in &self.people {
             let someone = |tenant: Option<String>, mut roles: Vec<String>| {
-                if self.schema.roles.is_empty() {
-                    roles = self.rules.people();
+                // Everyone is a member, whatever else they are.
+                if self.rules.has_member() && !roles.iter().any(|r| r == MEMBER) {
+                    roles.insert(0, MEMBER.into());
                 }
                 Visitor {
                     identifier: p.identifier.clone(),
@@ -96,20 +97,24 @@ impl Check<'_> {
                     }
                     Kind::List | Kind::Create => None,
                 };
-                let needs = matches!(s.kind, Kind::Detail | Kind::Edit);
-                let some = record.is_some() || !needs;
+                // A list shows best with records; the others need one.
+                let some = match s.kind {
+                    Kind::List => !records.is_empty(),
+                    Kind::Create => true,
+                    Kind::Detail | Kind::Edit => record.is_some(),
+                };
                 if found.is_none() || some {
-                    found = Some((v, api, record, records.len(), some));
+                    found = Some((v, api, record, records, some));
                 }
                 if some {
                     break;
                 }
             }
-            let Some((v, api, record, count, some)) = found else {
+            let Some((v, api, record, records, some)) = found else {
                 continue;
             };
             visit.person = v.name.clone();
-            if !some {
+            if !some && matches!(s.kind, Kind::Detail | Kind::Edit) {
                 visit.notes.push(format!(
                     "the seeds have no {} a {role} could open here",
                     s.model
@@ -118,7 +123,7 @@ impl Check<'_> {
                 continue;
             }
             known = known.or(record.as_ref().and_then(id));
-            self.visit(s, v, &api, record.as_ref(), count, &mut visit)?;
+            self.visit(s, v, &api, record.as_ref(), &records, &mut visit)?;
             out.push(visit);
         }
         // And someone it is not for.
@@ -168,7 +173,7 @@ impl Check<'_> {
         v: &Visitor,
         api: &Api,
         record: Option<&Value>,
-        records: usize,
+        records: &[Value],
         visit: &mut Visit,
     ) -> Result<()> {
         visit.path = path(s, record.and_then(id).as_deref(), v);

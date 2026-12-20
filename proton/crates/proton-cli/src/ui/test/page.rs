@@ -3,7 +3,7 @@
 use super::api::{Api, Visitor};
 use super::Visit;
 use anyhow::Result;
-use proton_core::screens::{Access, Kind, Rules, Screen};
+use proton_core::screens::{Access, Kind, Rules, Screen, MANAGE_ACCESS};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -14,6 +14,8 @@ pub struct Page {
     pub fields: Vec<String>,
     pub actions: Vec<String>,
     pub parts: Vec<String>,
+    /// Of the parts, those a record can be added to.
+    pub adds: Vec<String>,
     pub unnamed: Vec<String>,
     pub token: bool,
     pub wide: bool,
@@ -38,7 +40,9 @@ pub const LOOK: &str = r#"(() => {
     .some(k => /eyJ[\w-]+\.eyJ/.test(s.getItem(k))));
   const page = document.documentElement;
   return { screen: root.dataset.screen, fields: marks('data-field'), actions: marks('data-action'),
-    parts: marks('data-part'), unnamed: [...new Set(unnamed)], token: kept,
+    parts: marks('data-part'), adds: [...root.querySelectorAll('[data-part]')]
+      .filter(p => [...p.querySelectorAll('[data-action="create"]')].some(seen)).map(p => p.dataset.part),
+    unnamed: [...new Set(unnamed)], token: kept,
     wide: page.scrollWidth > page.clientWidth + 1 };
 })()"#;
 
@@ -50,8 +54,13 @@ pub struct Seen<'a> {
     pub api: &'a Api,
     /// The record the page is about.
     pub record: Option<&'a Value>,
-    /// How many records the list has.
-    pub records: usize,
+    /// The records of its model the person sees.
+    pub records: &'a [Value],
+}
+
+/// Nothing, or a no: it may go without saying.
+fn says_nothing(v: &Value) -> bool {
+    v.is_null() || *v == Value::Bool(false)
 }
 
 impl Seen<'_> {
@@ -82,10 +91,11 @@ impl Seen<'_> {
                 continue;
             }
             match s.kind {
-                // A list without records may have no headings.
-                Kind::List if records == 0 => continue,
+                // A list without records may have no headings, and what no
+                // record has to say need not be shown.
+                Kind::List if records.iter().all(|r| says_nothing(&r[f])) => continue,
                 // Nothing to show, or not for this person on this record.
-                Kind::Detail if record.is_some_and(|r| r[f].is_null()) => continue,
+                Kind::Detail if record.is_some_and(|r| says_nothing(&r[f])) => continue,
                 Kind::Edit => {
                     let sure = v
                         .roles
@@ -102,7 +112,7 @@ impl Seen<'_> {
                 "does not show `{f}`: nothing with data-field=\"{f}\" is seen"
             ));
         }
-        if s.kind == Kind::List && records == 0 {
+        if s.kind == Kind::List && records.is_empty() {
             visit
                 .notes
                 .push(format!("{} sees no {} in the seeds", v.name, s.model));
@@ -130,9 +140,15 @@ impl Seen<'_> {
                 continue;
             }
             let shown = page.actions.contains(a);
-            let row = s.kind == Kind::List && a != "create";
+            let row = s.kind == Kind::List && a != "create" && a != "search";
+            let set = |m| rules.sets(m).iter().any(|(f, _)| f == a);
+            let ask = match a.as_str() {
+                "share" => MANAGE_ACCESS.to_string(),
+                a if rules.schema.model(&s.model).is_some_and(set) => format!("update.{a}"),
+                a => a.to_string(),
+            };
             let allowed = match record {
-                Some(r) if has(roles) && a != "create" => api.may(&s.model, r, a)?,
+                Some(r) if has(roles) && a != "create" => api.may(&s.model, r, &ask)?,
                 _ => has(roles),
             };
             if shown && !allowed {
@@ -142,7 +158,7 @@ impl Seen<'_> {
                     if has(roles) { " to this record" } else { "" }
                 ));
             } else if !shown && allowed {
-                if row && records == 0 {
+                if row && records.is_empty() {
                     // Said above.
                 } else if row {
                     visit
@@ -167,6 +183,15 @@ impl Seen<'_> {
             if reads && !page.parts.contains(m) {
                 visit.problems.push(format!(
                     "does not list the {m} records: nothing with data-part=\"{m}\" is seen"
+                ));
+            }
+            let kept = rules.schema.model(m).is_some_and(|p| rules.in_place(p));
+            let may = v.roles.iter().any(|r| rules.can(m, "create", r));
+            if kept && may && page.parts.contains(m) && !page.adds.contains(m) {
+                visit.notes.push(format!(
+                    "no way to add a {m} is seen: nothing in its data-part has data-action=\"create\"; \
+                     fine only if {} may not add one here",
+                    v.name
                 ));
             }
         }
