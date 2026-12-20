@@ -450,7 +450,10 @@ JSON), who may do what and how records relate, what must never happen, and
 which optional parts and lists it needs. The answers are saved in
 `.proton/new-app.md`. The agent reads them, asks about what is still open,
 shows a plan, then writes the app, its tests and migrations, and proves the
-rules. Panels resize and swap from the lines between
+rules. **Or start from a spec** skips the questions: pick PDF, Markdown,
+Word (.docx) or text files, and they are copied into `.proton/spec/`, with
+the text of each PDF (by `pdftotext`, from poppler) and Word file beside it,
+for the agent to read instead. Panels resize and swap from the lines between
 them, the outer ones fold from the window's corners, and the button in a
 panel's bottom corner fills the window with it. Proofs, Tests and Why?
 have a search box. The sun or moon in the header switches between the
