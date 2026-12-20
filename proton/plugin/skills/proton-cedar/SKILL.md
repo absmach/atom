@@ -228,6 +228,7 @@ caller = "user:12"
 tenant = 1
 model = "Project"
 search = "launch"      # optional: every word, in a field marked @search
+filters = [{ field = "status", op = "eq", value = "active" }]   # optional, as the list API takes them
 expect = [100]         # every id found, in any order; [] for none
 why = "members find their projects by name"
 ```

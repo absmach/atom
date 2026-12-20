@@ -40,6 +40,9 @@ pub struct ListCase {
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
+    /// As a list query takes them: `{ field = "status", op = "eq", value = "active" }`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<crate::list::Filter>,
     /// The ids found, in any order.
     pub expect: Vec<i64>,
     pub why: Option<String>,
@@ -322,6 +325,39 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
             continue;
         };
         let search = get("search").and_then(Value::as_str).map(str::to_string);
+        let filters: Result<Vec<crate::list::Filter>, String> = match get("filters") {
+            None => Ok(Vec::new()),
+            Some(v) => v
+                .clone()
+                .try_into()
+                .map_err(|e: toml::de::Error| e.message().to_string()),
+        };
+        let filters = match filters {
+            Ok(f) => f,
+            Err(e) => {
+                diags.push(
+                    Diagnostic::new("P0409", format!("filters: {e}"))
+                        .in_file(file)
+                        .at(path)
+                        .help(r#"for example filters = [{ field = "status", op = "eq", value = "active" }]"#),
+                );
+                continue;
+            }
+        };
+        // A filter the list query refuses is refused here.
+        let query = crate::list::ListQuery {
+            model: model.to_string(),
+            filters: filters.clone(),
+            ..Default::default()
+        };
+        let refused = schema
+            .models
+            .contains_key(model)
+            .then(|| crate::list::list(schema, &query, None, crate::sql::Dialect::Sqlite).err());
+        if let Some(Some(e)) = refused {
+            diags.push(Diagnostic::new("P0409", e).in_file(file).at(path));
+            continue;
+        }
         match schema.models.get(model) {
             None => diags.push(
                 Diagnostic::new("P0402", format!("unknown model `{model}`"))
@@ -339,6 +375,7 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
                 tenant: get("tenant").and_then(Value::as_integer),
                 model: model.to_string(),
                 search,
+                filters,
                 expect,
                 why: get("why").and_then(Value::as_str).map(str::to_string),
                 platform_roles: strings("platform_roles"),
@@ -461,14 +498,55 @@ pub fn list_request(schema: &Schema, suite: &Suite, c: &ListCase) -> Request {
     }
 }
 
-/// The records of `model` that `ev`'s caller may read, and with `search`,
-/// that have every word of it in a searched field the caller may read, in
-/// capitals or not: what a list finds.
+/// Whether record `id` (`rec`) of `model` passes `f`, as the list query has
+/// it: only where the caller may read the field, and never on a NULL but
+/// for `is_null`.
+fn passes(ev: &Evaluator, model: &str, id: i64, rec: &Record, f: &crate::list::Filter) -> bool {
+    use crate::list::{Op, Value as Lv};
+    use std::cmp::Ordering;
+    let own = Val::Int(id);
+    let v = if f.field == "id" {
+        &own
+    } else if !ev
+        .decide_field(model, &f.field, FieldAction::Read, id)
+        .allowed
+    {
+        return false;
+    } else {
+        rec.get(&f.field).unwrap_or(&Val::Null)
+    };
+    let cmp = |w: &Lv| -> Option<Ordering> {
+        match (v, w) {
+            (Val::Int(a), Lv::Int(b)) => Some(a.cmp(b)),
+            (Val::Ent(e), Lv::Int(b)) => Some(e.id.cmp(b)),
+            (Val::Str(a), Lv::Text(b)) => Some(a.as_str().cmp(b.as_str())),
+            (Val::Bool(a), Lv::Bool(b)) => Some(a.cmp(b)),
+            _ => None,
+        }
+    };
+    let one = |want: fn(Ordering) -> bool| f.value.as_ref().and_then(cmp).is_some_and(want);
+    match f.op {
+        Op::IsNull => *v == Val::Null,
+        Op::NotNull => *v != Val::Null,
+        Op::In => f.values.iter().any(|w| cmp(w) == Some(Ordering::Equal)),
+        Op::Eq => one(|o| o.is_eq()),
+        Op::Ne => one(|o| o.is_ne()),
+        Op::Lt => one(|o| o.is_lt()),
+        Op::Le => one(|o| o.is_le()),
+        Op::Gt => one(|o| o.is_gt()),
+        Op::Ge => one(|o| o.is_ge()),
+    }
+}
+
+/// The records of `model` that `ev`'s caller may read and that pass every
+/// filter, and with `search`, that have every word of it in a searched field
+/// the caller may read, in capitals or not: what a list finds.
 pub fn found(
     schema: &Schema,
     world: &World,
     ev: &Evaluator,
     model: &str,
+    filters: &[crate::list::Filter],
     search: Option<&str>,
 ) -> Vec<i64> {
     let m = &schema.models[model];
@@ -490,7 +568,9 @@ pub fn found(
         .into_iter()
         .flatten()
         .filter(|(id, rec)| {
-            ev.decide(model, Action::Read, **id).allowed && words.iter().all(|w| has(**id, rec, w))
+            ev.decide(model, Action::Read, **id).allowed
+                && filters.iter().all(|f| passes(ev, model, **id, rec, f))
+                && words.iter().all(|w| has(**id, rec, w))
         })
         .map(|(id, _)| *id)
         .collect()
@@ -504,7 +584,14 @@ pub fn run_lists(schema: &Schema, suite: &Suite) -> Vec<ListResult> {
         .map(|c| {
             let req = list_request(schema, suite, c);
             let ev = Evaluator::new(schema, &suite.world, &req);
-            let found = found(schema, &suite.world, &ev, &c.model, c.search.as_deref());
+            let found = found(
+                schema,
+                &suite.world,
+                &ev,
+                &c.model,
+                &c.filters,
+                c.search.as_deref(),
+            );
             let mut expect = c.expect.clone();
             expect.sort();
             ListResult {
@@ -771,9 +858,38 @@ mod tests {
             list("user:8", 1, "plan word", "[]"),
             list("user:9", 2, "", "[]"),
         ];
+        // Filters, as the list query has them: on a field the caller may
+        // not read, nothing passes, whatever the value.
+        let filtered = |caller: &str, filters: &str, expect: &str| {
+            format!("[[list]]\ncaller = {caller:?}\ntenant = 1\nmodel = \"Note\"\nfilters = {filters}\nexpect = {expect}\n")
+        };
+        let lists = [
+            lists.join("\n"),
+            filtered(
+                "user:7",
+                r#"[{ field = "sealed", op = "eq", value = true }]"#,
+                "[2]",
+            ),
+            filtered(
+                "user:7",
+                r#"[{ field = "title", op = "in", values = ["Plan", "Third"] }]"#,
+                "[1, 3]",
+            ),
+            filtered(
+                "user:7",
+                r#"[{ field = "owner", op = "ne", value = 7 }, { field = "id", op = "gt", value = 1 }]"#,
+                "[3]",
+            ),
+            filtered(
+                "user:7",
+                r#"[{ field = "body", op = "eq", value = "a word" }]"#,
+                "[1, 2]",
+            ),
+            filtered("user:8", r#"[{ field = "body", op = "not_null" }]"#, "[3]"),
+        ];
         let suite = parse(&s, "t", &format!("{fixtures}\n{}", lists.join("\n"))).unwrap();
         let rs = run_lists(&s, &suite);
-        assert_eq!(rs.len(), 6);
+        assert_eq!(rs.len(), 11);
         for r in &rs {
             assert!(r.passed, "{:?} found {:?}", r.case, r.found);
         }
@@ -788,5 +904,14 @@ mod tests {
         assert!(refused(
             "[[list]]\ncaller = \"user:7\"\nmodel = \"Tag\"\nsearch = \"a\"\nexpect = []\n"
         ));
+        let filter = |f: &str| {
+            format!(
+                "[[list]]\ncaller = \"user:7\"\nmodel = \"Note\"\nfilters = [{f}]\nexpect = []\n"
+            )
+        };
+        assert!(refused(&filter(
+            r#"{ field = "nope", op = "eq", value = 1 }"#
+        )));
+        assert!(refused(&filter(r#"{ field = "title", op = "like" }"#)));
     }
 }

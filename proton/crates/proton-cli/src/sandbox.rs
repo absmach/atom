@@ -776,6 +776,7 @@ impl Sandbox {
             let q = proton_core::list::ListQuery {
                 model: c.model.clone(),
                 search: c.search.clone(),
+                filters: c.filters.clone(),
                 limit: Some(proton_core::list::MAX_LIMIT),
                 ..Default::default()
             };
@@ -2034,13 +2035,31 @@ mod tests {
             tenant = 1
             model = "Note"
             expect = [1, 2, 3]
+            [[list]]
+            caller = "user:7"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "sealed", op = "eq", value = true }]
+            expect = [2]
+            [[list]]
+            caller = "user:7"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "owner", op = "ne", value = 7 }, { field = "title", op = "in", values = ["Plan", "Third"] }]
+            expect = [3]
+            [[list]]
+            caller = "user:8"
+            tenant = 1
+            model = "Note"
+            filters = [{ field = "body", op = "eq", value = "a word" }]
+            expect = [3]
         "#;
         let suite = cases::parse(&schema, "t", tests).unwrap();
         assert!(cases::run_lists(&schema, &suite).iter().all(|r| r.passed));
         let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
         sb.load(&schema, &suite).unwrap();
         let checks = sb.list_cases(&schema, &suite).unwrap();
-        assert_eq!(checks.len(), 3);
+        assert_eq!(checks.len(), 6);
         for c in &checks {
             assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
         }
