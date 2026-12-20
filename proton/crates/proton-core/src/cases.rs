@@ -31,11 +31,37 @@ pub struct Case {
     pub context: BTreeMap<String, String>,
 }
 
+/// A list to check (`[[list]]`): the records `caller` finds listing
+/// `model`, searching for `search` when it is given.
+#[derive(Clone, Debug, Serialize)]
+pub struct ListCase {
+    pub caller: String,
+    pub tenant: Option<i64>,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+    /// The ids found, in any order.
+    pub expect: Vec<i64>,
+    pub why: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub platform_roles: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ListResult {
+    pub case: ListCase,
+    /// What the evaluator finds, in order of id.
+    pub found: Vec<i64>,
+    pub passed: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Suite {
     pub now: i64,
     pub world: World,
     pub cases: Vec<Case>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lists: Vec<ListCase>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -257,6 +283,68 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
                 .unwrap_or_default(),
         });
     }
+    for (i, c) in t
+        .get("list")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let path = format!("list[{i}]");
+        let get = |k: &str| c.get(k);
+        let strings = |k: &str| -> Vec<String> {
+            get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let expect: Option<Vec<i64>> = get("expect")
+            .and_then(Value::as_array)
+            .and_then(|a| a.iter().map(Value::as_integer).collect());
+        let (Some(caller), Some(model), Some(expect)) = (
+            get("caller").and_then(Value::as_str),
+            get("model").and_then(Value::as_str),
+            expect,
+        ) else {
+            diags.push(
+                Diagnostic::new(
+                    "P0409",
+                    "a list needs caller, model and expect, the ids it finds",
+                )
+                .in_file(file)
+                .at(path),
+            );
+            continue;
+        };
+        let search = get("search").and_then(Value::as_str).map(str::to_string);
+        match schema.models.get(model) {
+            None => diags.push(
+                Diagnostic::new("P0402", format!("unknown model `{model}`"))
+                    .in_file(file)
+                    .at(path),
+            ),
+            Some(m) if search.is_some() && m.searched().next().is_none() => diags.push(
+                Diagnostic::new("P0409", format!("{model} has nothing to search"))
+                    .in_file(file)
+                    .at(path)
+                    .help("mark the text to search with @search"),
+            ),
+            Some(_) => suite.lists.push(ListCase {
+                caller: caller.to_string(),
+                tenant: get("tenant").and_then(Value::as_integer),
+                model: model.to_string(),
+                search,
+                expect,
+                why: get("why").and_then(Value::as_str).map(str::to_string),
+                platform_roles: strings("platform_roles"),
+            }),
+        }
+    }
     if diags.is_empty() {
         suite.world.link_sets(schema);
         Ok(suite)
@@ -349,6 +437,85 @@ pub fn target(c: &Case) -> Target {
     }
 }
 
+/// The request of `caller` in `tenant`; one that is no fixture is nobody.
+fn asked(schema: &Schema, suite: &Suite, caller: &str, tenant: Option<i64>) -> Request {
+    request(schema, &suite.world, caller, tenant, suite.now).unwrap_or(Request {
+        caller: Ent {
+            model: "User".into(),
+            id: -1,
+        },
+        tenant,
+        roles: BTreeSet::new(),
+        member: false,
+        now: suite.now,
+        platform_roles: BTreeSet::new(),
+        context: BTreeMap::new(),
+    })
+}
+
+/// The request a list case makes.
+pub fn list_request(schema: &Schema, suite: &Suite, c: &ListCase) -> Request {
+    Request {
+        platform_roles: c.platform_roles.iter().cloned().collect(),
+        ..asked(schema, suite, &c.caller, c.tenant)
+    }
+}
+
+/// The records of `model` that `ev`'s caller may read, and with `search`,
+/// that have every word of it in a searched field the caller may read, in
+/// capitals or not: what a list finds.
+pub fn found(
+    schema: &Schema,
+    world: &World,
+    ev: &Evaluator,
+    model: &str,
+    search: Option<&str>,
+) -> Vec<i64> {
+    let m = &schema.models[model];
+    let words: Vec<String> = search
+        .map(|s| s.split_whitespace().map(str::to_lowercase).collect())
+        .unwrap_or_default();
+    let has =
+        |id: i64, rec: &Record, word: &str| {
+            m.searched().any(|f| {
+            let unless = f.search.as_ref().and_then(|s| s.unless.as_ref());
+            !unless.is_some_and(|u| rec.get(u) == Some(&Val::Bool(true)))
+                && matches!(rec.get(&f.name), Some(Val::Str(t)) if t.to_lowercase().contains(word))
+                && ev.decide_field(model, &f.name, FieldAction::Read, id).allowed
+        })
+        };
+    world
+        .records
+        .get(model)
+        .into_iter()
+        .flatten()
+        .filter(|(id, rec)| {
+            ev.decide(model, Action::Read, **id).allowed && words.iter().all(|w| has(**id, rec, w))
+        })
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+/// Check every list case with the evaluator.
+pub fn run_lists(schema: &Schema, suite: &Suite) -> Vec<ListResult> {
+    suite
+        .lists
+        .iter()
+        .map(|c| {
+            let req = list_request(schema, suite, c);
+            let ev = Evaluator::new(schema, &suite.world, &req);
+            let found = found(schema, &suite.world, &ev, &c.model, c.search.as_deref());
+            let mut expect = c.expect.clone();
+            expect.sort();
+            ListResult {
+                passed: found == expect,
+                case: c.clone(),
+                found,
+            }
+        })
+        .collect()
+}
+
 /// Run every case through the evaluator and through Cedar.
 pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
     let engine = Engine::new(schema);
@@ -356,23 +523,10 @@ pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
         .cases
         .iter()
         .map(|c| {
-            let req =
-                request(schema, &suite.world, &c.caller, c.tenant, suite.now).unwrap_or(Request {
-                    caller: Ent {
-                        model: "User".into(),
-                        id: -1,
-                    },
-                    tenant: c.tenant,
-                    roles: BTreeSet::new(),
-                    member: false,
-                    now: suite.now,
-                    platform_roles: BTreeSet::new(),
-                    context: BTreeMap::new(),
-                });
             let req = Request {
                 platform_roles: c.platform_roles.iter().cloned().collect(),
                 context: c.context.clone(),
-                ..req
+                ..asked(schema, suite, &c.caller, c.tenant)
             };
             let ev = Evaluator::new(schema, &suite.world, &req);
             let decision = ev.decide_target(&c.model, &target(c), c.id);
@@ -548,5 +702,91 @@ mod tests {
         let diags = parse(&schema, "access.tests.toml", &case("nmae")).unwrap_err();
         assert!(diags.iter().any(|d| d.code == "P0404"), "{diags:?}");
         assert!(parse(&schema, "access.tests.toml", &case("name")).is_ok());
+    }
+
+    /// A list finds the records the caller may read, and a search those with
+    /// every word in a searched field the caller may read and that is not
+    /// left out by its `unless`, in capitals or not.
+    #[test]
+    fn a_list_finds_what_the_caller_may_read_and_search_for() {
+        let schema = r#"
+            @tenant entity Shop { name: String, member: Role };
+            entity User;
+            entity Tag in [Shop] { shop: Shop, name: String };
+            entity Note in [Shop] {
+              shop: Shop,
+              owner: User,
+              @search title: String,
+              @search("unless sealed") body: String,
+              sealed: Bool,
+            };
+        "#;
+        let policies = r#"
+            permit (principal, action == Action::"read", resource is Note)
+            when { principal in resource.shop.member };
+            permit (principal, action == Action::"read.body", resource is Note)
+            when { resource.owner == principal };
+        "#;
+        let fixtures = r#"
+            [fixtures]
+            Shop = [{ id = 1, name = "Acme" }, { id = 2, name = "Other" }]
+            User = [{ id = 7 }, { id = 8 }, { id = 9 }]
+            Membership = [
+              { id = 1, shop = 1, principal = "user:7", roles = ["member"] },
+              { id = 2, shop = 1, principal = "user:8", roles = ["member"] },
+              { id = 3, shop = 2, principal = "user:9", roles = ["member"] },
+            ]
+            Note = [
+              { id = 1, shop = 1, owner = 7, title = "Plan", body = "a word", sealed = false },
+              { id = 2, shop = 1, owner = 7, title = "Other", body = "a word", sealed = true },
+              { id = 3, shop = 1, owner = 8, title = "Third", body = "a word", sealed = false },
+            ]
+        "#;
+        let s = compile(&[
+            Source {
+                name: "schema.cedarschema".into(),
+                text: schema.into(),
+            },
+            Source {
+                name: "policies.cedar".into(),
+                text: policies.into(),
+            },
+        ])
+        .schema
+        .unwrap();
+        let list = |caller: &str, tenant: i64, search: &str, expect: &str| {
+            let search = if search.is_empty() {
+                String::new()
+            } else {
+                format!("search = {search:?}")
+            };
+            format!("[[list]]\ncaller = {caller:?}\ntenant = {tenant}\nmodel = \"Note\"\n{search}\nexpect = {expect}\n")
+        };
+        let lists = [
+            list("user:7", 1, "", "[3, 1, 2]"),
+            // Sealed text is not searched, nor text the caller may not read.
+            list("user:7", 1, "WORD", "[1]"),
+            list("user:8", 1, "word", "[3]"),
+            list("user:8", 1, "plan", "[1]"),
+            list("user:8", 1, "plan word", "[]"),
+            list("user:9", 2, "", "[]"),
+        ];
+        let suite = parse(&s, "t", &format!("{fixtures}\n{}", lists.join("\n"))).unwrap();
+        let rs = run_lists(&s, &suite);
+        assert_eq!(rs.len(), 6);
+        for r in &rs {
+            assert!(r.passed, "{:?} found {:?}", r.case, r.found);
+        }
+
+        let refused = |text: &str| {
+            parse(&s, "t", &format!("{fixtures}\n{text}"))
+                .unwrap_err()
+                .iter()
+                .any(|d| d.code == "P0409")
+        };
+        assert!(refused("[[list]]\ncaller = \"user:7\"\nmodel = \"Note\"\n"));
+        assert!(refused(
+            "[[list]]\ncaller = \"user:7\"\nmodel = \"Tag\"\nsearch = \"a\"\nexpect = []\n"
+        ));
     }
 }

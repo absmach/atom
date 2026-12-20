@@ -489,6 +489,7 @@ pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
                     now: req.now,
                     world: world.clone(),
                     cases: Vec::new(),
+                    lists: Vec::new(),
                 },
             )?;
             let allowed = sb.allows(schema, req, &rec, &s.target)?;

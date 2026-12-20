@@ -1,6 +1,6 @@
 //! Terminal output.
 
-use proton_core::cases::CaseResult;
+use proton_core::cases::{CaseResult, ListResult};
 use proton_core::eval::{Val, World};
 use proton_core::schema::Scope;
 use proton_core::verify::{CellKind, Finding, Matrix, Status};
@@ -280,4 +280,37 @@ pub fn cedar_line(c: &proton_core::cedar::CedarDecision) -> String {
         s.push_str(&format!(" · errors: {}", c.errors.join("; ")));
     }
     s
+}
+
+/// The `[[list]]` cases, as the evaluator finds them.
+pub fn lists(rs: &[ListResult]) {
+    if rs.is_empty() {
+        return;
+    }
+    for r in rs {
+        let c = &r.case;
+        let ok = if r.passed {
+            "\x1b[32m✓\x1b[0m"
+        } else {
+            "\x1b[31m✗\x1b[0m"
+        };
+        let search = c
+            .search
+            .as_ref()
+            .map_or(String::new(), |s| format!(" searching {s:?}"));
+        println!(
+            "{ok} {} lists {}{search} → {:?}",
+            c.caller, c.model, r.found
+        );
+        if !r.passed {
+            let mut expect = c.expect.clone();
+            expect.sort();
+            println!("    expected {expect:?}");
+        }
+        if let Some(w) = &c.why {
+            println!("    {w}");
+        }
+    }
+    let failed = rs.iter().filter(|r| !r.passed).count();
+    println!("{} lists, {failed} failed", rs.len());
 }

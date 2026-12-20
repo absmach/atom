@@ -72,3 +72,30 @@ id = 100
 action = "read"
 field = "budget"
 expect = false
+
+# Lists: what a caller finds listing a model, and with `search`, the records
+# that have every word in a searched field the caller may read. Checked by
+# the evaluator and, with --sql, by the list query itself.
+
+[[list]]
+caller = "user:12"
+tenant = 1
+model = "Project"
+expect = [100]
+why = "a member finds the projects they are on, not the others"
+
+[[list]]
+caller = "user:12"
+tenant = 1
+model = "Project"
+search = "LAUNCH"
+expect = [100]
+why = "search ignores capitals"
+
+[[list]]
+caller = "user:10"
+tenant = 1
+model = "Project"
+search = "launch old"
+expect = []
+why = "every word must be found"

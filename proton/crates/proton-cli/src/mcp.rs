@@ -106,7 +106,7 @@ fn tools() -> Value {
               "action": { "type": "string", "enum": ["read", "create", "update", "delete"] },
               "field": { "type": "string", "description": "For a field decision: read or update this field" } },
             "required": ["caller", "model", "id"] } },
-        { "name": "test", "description": "Run access.tests.toml through Cedar and the evaluator. Returns failed cases and counts.", "inputSchema": only_dir },
+        { "name": "test", "description": "Run access.tests.toml through Cedar and the evaluator: its cases, and its [[list]] cases (what a caller finds listing a model, with search words). Returns failed cases and counts.", "inputSchema": only_dir },
         { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. Destructive changes are written as `-- review:` comments for a person. With squash: replace every file with one 0001_init.sql that creates the tables as they stand (refused when a file was edited by hand, unless force; then carry the hand edits over yourself). With concurrent_indexes (PostgreSQL): indexes on tables that exist already go in a migration of their own that builds them while the tables are written to.",
           "inputSchema": { "type": "object", "properties": {
               "dir": dir,
@@ -253,7 +253,12 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                 .context("the project has no access.tests.toml")?;
             let results = proton_core::cases::run(s, suite);
             let failed: Vec<_> = results.iter().filter(|r| !r.passed).collect();
-            Ok(json!({ "cases": results.len(), "failed": failed.len(), "failures": failed }))
+            let lists = proton_core::cases::run_lists(s, suite);
+            let wrong: Vec<_> = lists.iter().filter(|r| !r.passed).collect();
+            Ok(
+                json!({ "cases": results.len(), "failed": failed.len(), "failures": failed,
+                "lists": lists.len(), "lists_failed": wrong.len(), "list_failures": wrong }),
+            )
         }
         "migrate" => {
             let p = load(root, args, "dir")?;

@@ -218,6 +218,20 @@ References are ids, sets are lists of ids. Every case runs through Cedar,
 Proton's evaluator and (with `--sql` / `--pg`) the generated SQL; all must
 agree with `expect`. Save a counterexample as a case once it is fixed.
 
+A rule about what people find ("nobody finds notes not shared with them")
+is a list case: the ids a caller finds listing a model, optionally searching.
+The evaluator checks it, and with `--sql` the list query itself does too.
+
+```toml
+[[list]]
+caller = "user:12"
+tenant = 1
+model = "Project"
+search = "launch"      # optional: every word, in a field marked @search
+expect = [100]         # every id found, in any order; [] for none
+why = "members find their projects by name"
+```
+
 ## Migrations
 
 Tables reach the database through `migrations/<dialect>/NNNN_*.sql`. After a

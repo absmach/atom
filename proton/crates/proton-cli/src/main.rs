@@ -906,6 +906,8 @@ fn run(cli: Cli) -> Result<bool> {
                 bail!("no access.tests.toml in {}", dir.display());
             };
             let results = proton_core::cases::run(schema, suite);
+            let listed = proton_core::cases::run_lists(schema, suite);
+            let lists_ok = listed.iter().all(|r| r.passed);
             if sql || pg || pg_url.is_some() {
                 let d = if sql {
                     Dialect::Sqlite
@@ -969,6 +971,7 @@ fn run(cli: Cli) -> Result<bool> {
                         .all(|r| r.sql_allowed == r.eval_allowed && r.eval_allowed == r.expect));
                 }
                 report::cases(&results, verbose);
+                report::lists(&listed);
                 let mut ok = true;
                 for r in &rows {
                     if r.sql_allowed != r.eval_allowed {
@@ -1019,14 +1022,20 @@ fn run(cli: Cli) -> Result<bool> {
                         lists.len()
                     );
                 }
-                return Ok(ok && sweep_ok && !drifted && results.iter().all(|r| r.passed));
+                return Ok(ok
+                    && lists_ok
+                    && sweep_ok
+                    && !drifted
+                    && results.iter().all(|r| r.passed));
             }
             if json {
-                println!("{}", serde_json::to_string_pretty(&results)?);
+                let out = serde_json::json!({ "cases": results, "lists": listed });
+                println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
                 report::cases(&results, verbose);
+                report::lists(&listed);
             }
-            Ok(results.iter().all(|r| r.passed))
+            Ok(lists_ok && results.iter().all(|r| r.passed))
         }
         Cmd::Explain {
             dir,
