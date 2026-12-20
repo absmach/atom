@@ -241,7 +241,8 @@ impl App {
             &Value::Text(id.to_string()),
             &ctx,
             crate::dialect(db.kind()),
-        );
+        )
+        .map_err(ListError::Plan)?;
         // Nothing is looked for on behalf of one who may not delete it.
         if !self
             .check_in(&mut tx, caller, tenant, model, id, "delete", Default::default())
@@ -251,7 +252,7 @@ impl App {
         }
         // Found before the database deletes them with the record.
         let mut gone = self.cascaded(&mut tx, model, id).await?;
-        let Some(mut tx) = Self::written("delete_sql", tx, plan).await? else {
+        let Some(mut tx) = Self::written("delete_sql", tx, Ok(plan)).await? else {
             return Ok(None);
         };
         gone.push((model.to_string(), id));
