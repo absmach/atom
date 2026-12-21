@@ -1,6 +1,7 @@
 import { Database } from "lucide-react";
 
 import { ApiEndpointsTable } from "@/components/endpoints/api-endpoints-table";
+import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { graphqlServer } from "@/lib/graphql/server";
 
@@ -72,17 +73,11 @@ export async function ApiEndpointsWorkspace({
 
   return (
     <section className="grid gap-4">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            API Endpoints
-          </h1>
-        </div>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Custom HTTP routes backed by Atom GraphQL operations, request
-          validation, response mapping, and execution auth controls.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Developer"
+        title="API Endpoints"
+        description="Custom HTTP routes backed by Atom GraphQL operations, request validation, response mapping, and execution auth controls."
+      />
 
       {fetchError ? (
         <Alert variant="destructive">

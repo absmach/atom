@@ -7,7 +7,6 @@ import { EditorView, type ReactCodeMirrorProps } from "@uiw/react-codemirror";
 import { Plus } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
 import * as React from "react";
 import { type Control, useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -18,6 +17,7 @@ import type { ApiEndpointRow } from "@/components/endpoints/api-endpoints-worksp
 import { RequiredFormLabel } from "@/components/forms/required-form-label";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { codeTheme } from "@/components/ui/code-theme";
 import { DataTable } from "@/components/ui/data-table";
 import {
   Form,
@@ -86,7 +86,7 @@ const CodeMirror = dynamic<ReactCodeMirrorProps>(
   () => import("@uiw/react-codemirror").then((m) => m.default),
   { ssr: false },
 );
-const CODE_EXTENSIONS = [EditorView.lineWrapping];
+const CODE_EXTENSIONS = [codeTheme, EditorView.lineWrapping];
 
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const OPERATION_KINDS = ["query", "mutation"];
@@ -957,12 +957,10 @@ function ActorLabel({ id, name }: { id: string | null; name: string | null }) {
 }
 
 function GraphqlCodeEditor({ value }: { value: string }) {
-  const { resolvedTheme } = useTheme();
-
   return (
     <CodeMirror
       value={value}
-      theme={resolvedTheme === "dark" ? "dark" : "light"}
+      theme="none"
       editable={false}
       readOnly
       extensions={CODE_EXTENSIONS}
@@ -972,7 +970,7 @@ function GraphqlCodeEditor({ value }: { value: string }) {
         highlightActiveLine: false,
         highlightActiveLineGutter: false,
       }}
-      className="max-w-full overflow-hidden rounded-md border bg-background text-xs [&_.cm-content]:max-w-full [&_.cm-editor]:min-h-40 [&_.cm-gutters]:border-r [&_.cm-line]:wrap-break-word [&_.cm-scroller]:font-mono"
+      className="max-w-full overflow-hidden rounded-md border bg-card text-xs [&_.cm-content]:max-w-full [&_.cm-editor]:min-h-40 [&_.cm-gutters]:border-r [&_.cm-line]:wrap-break-word [&_.cm-scroller]:font-mono"
     />
   );
 }

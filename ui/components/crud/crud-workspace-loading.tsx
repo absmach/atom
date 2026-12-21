@@ -1,3 +1,5 @@
+import { sectionOf } from "@/components/app-shell/navigation";
+import { PageHeader } from "@/components/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -15,17 +17,11 @@ export function CrudWorkspaceLoading({ resourceKey }: { resourceKey: string }) {
   const resource = requireResource(resourceKey);
   return (
     <section className="grid gap-4">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <resource.icon className="size-5 text-primary" />
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {resource.title}
-          </h1>
-        </div>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          {resource.description}
-        </p>
-      </div>
+      <PageHeader
+        eyebrow={sectionOf(resource.route)}
+        title={resource.title}
+        description={resource.description}
+      />
       <div className="grid gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">

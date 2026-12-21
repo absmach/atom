@@ -1,7 +1,8 @@
 import { Database, ShieldX } from "lucide-react";
 import { cookies } from "next/headers";
-
+import { sectionOf } from "@/components/app-shell/navigation";
 import { CrudTable } from "@/components/crud/crud-table";
+import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   type CrudFilter,
@@ -151,17 +152,11 @@ export async function CrudWorkspace({ resourceKey, searchParams }: Props) {
 
   return (
     <section className="grid gap-4">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <resource.icon className="size-5 text-primary" />
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {resource.title}
-          </h1>
-        </div>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          {resource.description}
-        </p>
-      </div>
+      <PageHeader
+        eyebrow={sectionOf(resource.route)}
+        title={resource.title}
+        description={resource.description}
+      />
 
       {accessDenied ? (
         <Alert variant="destructive">

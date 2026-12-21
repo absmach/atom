@@ -1,6 +1,7 @@
 import { Activity, ShieldCheck, Users } from "lucide-react";
 import type { Metadata } from "next";
 import { DashboardOverview } from "@/components/dashboard/dashboard-overview";
+import { PageHeader } from "@/components/page-header";
 import {
   Card,
   CardContent,
@@ -21,17 +22,11 @@ const stats = [
 export default function DashboardPage() {
   return (
     <div className="grid gap-6">
-      <section className="grid gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Control plane overview
-          </h1>
-        </div>
-        <p className="max-w-3xl text-sm text-muted-foreground">
-          Operate Atom identity, tenants, credentials, audit, and operations
-          from task-driven workflows.
-        </p>
-      </section>
+      <PageHeader
+        eyebrow="Overview"
+        title="Control plane overview"
+        description="Operate Atom identity, tenants, credentials, audit, and operations from task-driven workflows."
+      />
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map((stat) => (
           <Card key={stat.label}>

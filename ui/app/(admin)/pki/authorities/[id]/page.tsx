@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { PageHeader } from "@/components/page-header";
 import {
   AuthorityKindBadge,
   AuthorityStatusBadge,
@@ -74,24 +75,20 @@ export default async function AuthorityDetailPage({
 
   return (
     <section className="grid gap-4">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {authority.subject}
-          </h1>
-          <AuthorityKindBadge kind={authority.kind} />
-          <AuthorityStatusBadge status={authority.status} />
-          <Badge variant="outline">v{authority.version}</Badge>
-          {authority.issuanceEnabled ? (
-            <Badge variant="secondary">issuance enabled</Badge>
-          ) : (
-            <Badge variant="outline">issuance disabled</Badge>
-          )}
-        </div>
-        <p className="mt-1 font-mono text-xs text-muted-foreground">
-          {authority.id}
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="PKI"
+        title={authority.subject}
+        description={<span className="font-mono text-xs">{authority.id}</span>}
+      >
+        <AuthorityKindBadge kind={authority.kind} />
+        <AuthorityStatusBadge status={authority.status} />
+        <Badge variant="outline">v{authority.version}</Badge>
+        {authority.issuanceEnabled ? (
+          <Badge variant="secondary">issuance enabled</Badge>
+        ) : (
+          <Badge variant="outline">issuance disabled</Badge>
+        )}
+      </PageHeader>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>

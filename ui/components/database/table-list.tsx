@@ -89,7 +89,7 @@ function Links({ tables, current }: { tables: DbTable[]; current: DbTable }) {
           <Link
             href={`/database?table=${encodeURIComponent(t.name)}`}
             aria-current={t === current ? "page" : undefined}
-            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-primary/10 aria-[current=page]:font-medium aria-[current=page]:text-primary dark:aria-[current=page]:bg-primary/25 dark:aria-[current=page]:text-foreground"
+            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-tint aria-[current=page]:font-medium aria-[current=page]:text-link"
           >
             <Table2 className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate" title={t.name}>

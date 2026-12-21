@@ -54,7 +54,7 @@ export function DatabasePage() {
       : undefined;
 
   return (
-    <div className="-m-4 flex h-[calc(100svh-3rem)] border-t sm:-m-6 lg:-m-8">
+    <div className="-mx-4 -mt-2 -mb-8 flex h-[calc(100svh-3rem)] border-t bg-card sm:-mx-6 lg:-mx-8">
       <TableList tables={data.items} current={table} />
       <div className="flex min-w-0 grow flex-col">
         <div className="p-3 pb-0 md:hidden">

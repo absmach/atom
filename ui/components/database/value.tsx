@@ -22,7 +22,7 @@ export function Value({
       <Link
         href={recordHref(named?.table ?? to, "id", value)}
         title={value}
-        className="text-primary hover:underline dark:text-chart-2"
+        className="text-link hover:underline"
         onClick={(e) => e.stopPropagation()}
       >
         {named?.label ?? shortId(value)}

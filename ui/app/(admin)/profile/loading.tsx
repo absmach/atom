@@ -1,15 +1,14 @@
+import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <div className="max-w-2xl space-y-6 p-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Profile</h1>
-        <p className="text-sm text-muted-foreground">
-          Manage your account details and password.
-        </p>
-      </div>
+    <div className="max-w-2xl space-y-6">
+      <PageHeader
+        title="Profile"
+        description="Manage your account details and password."
+      />
       <Card>
         <CardHeader>
           <Skeleton className="h-5 w-20" />

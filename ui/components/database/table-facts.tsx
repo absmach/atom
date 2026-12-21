@@ -44,7 +44,7 @@ export function ColumnList({ table }: { table: DbTable }) {
                     {c.references ? (
                       <Link
                         href={`/database?table=${encodeURIComponent(c.references)}`}
-                        className="text-primary hover:underline dark:text-chart-2"
+                        className="text-link hover:underline"
                       >
                         → {c.references}
                       </Link>

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { PageHeader } from "@/components/page-header";
 import { CertificateStatusBadge } from "@/components/pki/badges";
 import { PemViewer } from "@/components/pki/pem-viewer";
 import { RevokeCertificateButton } from "@/components/pki/revoke-certificate-button";
@@ -65,22 +66,20 @@ export default async function CertificateDetailPage({
 
   return (
     <section className="grid gap-4">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {cert.identityUri ?? cert.serialNumber ?? cert.credentialId}
-          </h1>
-          <CertificateStatusBadge status={cert.status} />
-          {cert.serialNumber ? (
-            <Badge variant="outline" className="font-mono">
-              serial {cert.serialNumber}
-            </Badge>
-          ) : null}
-        </div>
-        <p className="mt-1 font-mono text-xs text-muted-foreground">
-          {cert.credentialId}
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="PKI"
+        title={cert.identityUri ?? cert.serialNumber ?? cert.credentialId}
+        description={
+          <span className="font-mono text-xs">{cert.credentialId}</span>
+        }
+      >
+        <CertificateStatusBadge status={cert.status} />
+        {cert.serialNumber ? (
+          <Badge variant="outline" className="font-mono">
+            serial {cert.serialNumber}
+          </Badge>
+        ) : null}
+      </PageHeader>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>

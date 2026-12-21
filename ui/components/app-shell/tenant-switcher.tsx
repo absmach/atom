@@ -5,7 +5,6 @@ import { Building2, Check, ChevronsUpDown, Globe2 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import * as React from "react";
 import { useTenant } from "@/components/app-shell/tenant-provider";
-import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -72,7 +71,7 @@ export function TenantSwitcher() {
 
   const Icon = selection.id === GLOBAL_TENANT ? Globe2 : Building2;
   const label = tenantLabel(selection);
-  const badgeLabel = selection.id === GLOBAL_TENANT ? "platform" : "tenant";
+  const scope = selection.id === GLOBAL_TENANT ? "Every tenant" : "Tenant";
 
   return (
     <SidebarMenu>
@@ -80,18 +79,20 @@ export function TenantSwitcher() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
+              size="lg"
               tooltip={label}
-              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              className="border bg-card group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:bg-transparent data-[state=open]:bg-sidebar-accent"
             >
-              <Icon className="shrink-0" />
-              <span className="flex-1 truncate">{label}</span>
-              <Badge
-                variant="secondary"
-                className="text-[0.68rem] group-data-[collapsible=icon]:hidden"
-              >
-                {badgeLabel}
-              </Badge>
-              <ChevronsUpDown className="ml-auto shrink-0 group-data-[collapsible=icon]:hidden" />
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-tint text-link">
+                <Icon />
+              </span>
+              <span className="grid flex-1 leading-tight">
+                <span className="truncate font-semibold text-foreground">
+                  {label}
+                </span>
+                <span className="text-xs text-muted-foreground">{scope}</span>
+              </span>
+              <ChevronsUpDown className="ml-auto shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden" />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent

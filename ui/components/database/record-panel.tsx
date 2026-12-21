@@ -146,7 +146,7 @@ function NamedBy({
             href={recordHref(name, column, id)}
             className="flex items-baseline gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
           >
-            <span className="text-primary dark:text-chart-2">{name}</span>
+            <span className="text-link">{name}</span>
             <span className="truncate text-xs text-muted-foreground">
               {column}
             </span>

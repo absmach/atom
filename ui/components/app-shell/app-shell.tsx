@@ -1,31 +1,19 @@
 "use client";
 
-import {
-  Activity,
-  Boxes,
-  Building2,
-  Code2,
-  Database,
-  FileKey,
-  Fingerprint,
-  Home,
-  KeyRound,
-  Landmark,
-  Link2,
-  ScrollText,
-  Wrench,
-} from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type * as React from "react";
-import { Fragment } from "react";
+import { isAt, navSections, placeOf } from "@/components/app-shell/navigation";
 import { SessionRefresh } from "@/components/app-shell/session-refresh";
 import {
   TenantProvider,
   useTenant,
 } from "@/components/app-shell/tenant-provider";
 import { TenantSwitcher } from "@/components/app-shell/tenant-switcher";
+import { ThemeToggle } from "@/components/app-shell/theme-toggle";
 import { UserNav } from "@/components/app-shell/user-nav";
+import { BrandMark } from "@/components/brand";
 import {
   Sidebar,
   SidebarContent,
@@ -40,65 +28,9 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   SidebarRail,
-  SidebarSeparator,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
-import { GLOBAL_TENANT } from "@/lib/tenant/context";
-
-type NavItem = {
-  title: string;
-  href: string;
-  icon: React.ElementType;
-};
-type NavSection = {
-  title: string;
-  items: NavItem[];
-};
-
-const navSections: NavSection[] = [
-  {
-    title: "Overview",
-    items: [
-      { title: "Dashboard", href: "/dashboard", icon: Home },
-      { title: "Tenants", href: "/tenants", icon: Building2 },
-      { title: "App data", href: "/data", icon: Boxes },
-      { title: "Database", href: "/database", icon: Database },
-    ],
-  },
-  {
-    title: "Identity & Access",
-    items: [
-      { title: "Entities", href: "/entities", icon: Fingerprint },
-      { title: "Audit", href: "/audit", icon: ScrollText },
-    ],
-  },
-  {
-    title: "Operations",
-    items: [
-      { title: "System Health", href: "/operations/health", icon: Activity },
-      {
-        title: "Signing Keys",
-        href: "/operations/signing-keys",
-        icon: KeyRound,
-      },
-    ],
-  },
-  {
-    title: "PKI",
-    items: [
-      { title: "Authorities", href: "/pki/authorities", icon: Landmark },
-      { title: "Certificates", href: "/pki/certificates", icon: FileKey },
-      { title: "PKI Actions", href: "/pki/actions", icon: Wrench },
-    ],
-  },
-  {
-    title: "Developer",
-    items: [
-      { title: "Endpoints", href: "/endpoints", icon: Link2 },
-      { title: "Playground", href: "/playground", icon: Code2 },
-    ],
-  },
-];
+import { GLOBAL_TENANT, tenantLabel } from "@/lib/tenant/context";
 
 export function AppShell({
   children,
@@ -116,18 +48,48 @@ export function AppShell({
       <SessionRefresh expiresAt={sessionExpiresAt} />
       <SidebarProvider>
         <AppSidebar entityName={entityName} entityKind={entityKind} />
-        <SidebarInset className="min-w-0">
-          <header className="flex h-12 shrink-0 items-center gap-2 px-3">
+        <SidebarInset className="wash min-w-0">
+          <header className="flex h-12 shrink-0 items-center gap-2 px-3 lg:px-5">
             <SidebarTrigger />
+            <Breadcrumb />
+            <ThemeToggle />
           </header>
           <main>
-            <div className="mx-auto flex w-full flex-col gap-6 p-4 sm:p-6 lg:p-8">
+            <div className="mx-auto flex w-full flex-col gap-6 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
               {children}
             </div>
           </main>
         </SidebarInset>
       </SidebarProvider>
     </TenantProvider>
+  );
+}
+
+function Breadcrumb() {
+  const { selection } = useTenant();
+  const { item, title, below } = placeOf(usePathname());
+  return (
+    <nav
+      aria-label="Breadcrumb"
+      className="flex min-w-0 grow items-center gap-1.5 text-xs text-muted-foreground"
+    >
+      <Link href="/dashboard" className="truncate hover:text-foreground">
+        {tenantLabel(selection)}
+      </Link>
+      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
+      {item && below ? (
+        <Link href={item.href} className="truncate hover:text-foreground">
+          {item.title}
+        </Link>
+      ) : (
+        <span
+          aria-current="page"
+          className="truncate font-medium text-foreground"
+        >
+          {item?.title ?? title}
+        </span>
+      )}
+    </nav>
   );
 }
 
@@ -162,62 +124,49 @@ function AppSidebar({
               className="hover:bg-transparent active:bg-transparent"
             >
               <Link href="/dashboard">
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">
-                  A
-                </div>
-                <span className="text-lg font-bold">Atom</span>
+                <BrandMark />
+                <span className="text-lg font-semibold tracking-tight text-foreground">
+                  Atom
+                </span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
+        <TenantSwitcher />
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarSeparator className="mb-2" />
-
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <TenantSwitcher />
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarSeparator className="mb-2" />
-
-        {visibleSections.map((section, index) => (
-          <Fragment key={section.title}>
-            {index > 0 ? <SidebarSeparator /> : null}
-            <SidebarGroup>
-              <SidebarGroupLabel>{section.title}</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu className="space-y-2">
-                  {section.items.map((item) => {
-                    const active =
-                      pathname === item.href ||
-                      pathname.startsWith(`${item.href}/`);
-                    return (
-                      <SidebarMenuItem key={item.href}>
-                        <SidebarMenuButton
-                          asChild
-                          isActive={active}
-                          tooltip={item.title}
-                          className="data-active:bg-primary data-active:text-primary-foreground"
-                        >
-                          <Link href={item.href}>
-                            <item.icon />
-                            <span>{item.title}</span>
-                          </Link>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    );
-                  })}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          </Fragment>
+        {visibleSections.map((section) => (
+          <SidebarGroup key={section.items[0].href} className="py-1">
+            {section.title ? (
+              <SidebarGroupLabel className="h-7 text-[0.68rem] font-semibold tracking-wider uppercase">
+                {section.title}
+              </SidebarGroupLabel>
+            ) : null}
+            <SidebarGroupContent>
+              <SidebarMenu className="gap-0.5">
+                {section.items.map((item) => (
+                  <SidebarMenuItem key={item.href}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isAt(pathname, item.href)}
+                      tooltip={item.title}
+                      className="font-medium data-active:bg-tint data-active:text-link"
+                    >
+                      <Link href={item.href}>
+                        <item.icon />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
         ))}
       </SidebarContent>
 
-      <SidebarFooter>
+      <SidebarFooter className="border-t">
         <UserNav entityName={entityName} entityKind={entityKind} />
       </SidebarFooter>
 

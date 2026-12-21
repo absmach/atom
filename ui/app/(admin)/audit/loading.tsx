@@ -1,4 +1,4 @@
-import { ScrollText } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -14,16 +14,11 @@ const SKELETON_ROWS = ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"];
 export default function Loading() {
   return (
     <section className="grid gap-4">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <ScrollText className="size-5 text-primary" />
-          <h1 className="text-2xl font-semibold tracking-tight">Audit Logs</h1>
-        </div>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Immutable record of identity and authorization activity across the
-          platform.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Identity & access"
+        title="Audit Logs"
+        description="Immutable record of identity and authorization activity across the platform."
+      />
       <div className="grid gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">

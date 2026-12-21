@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -13,17 +14,11 @@ const SKELETON_ROWS = ["r1", "r2", "r3", "r4", "r5"];
 export default function Loading() {
   return (
     <section className="grid gap-4">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            API Endpoints
-          </h1>
-        </div>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Custom HTTP routes backed by Atom GraphQL operations, request
-          validation, response mapping, and execution auth controls.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Developer"
+        title="API Endpoints"
+        description="Custom HTTP routes backed by Atom GraphQL operations, request validation, response mapping, and execution auth controls."
+      />
       <div className="grid gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <Skeleton className="h-9 w-full sm:w-72" />

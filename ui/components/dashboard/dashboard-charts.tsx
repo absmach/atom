@@ -25,33 +25,24 @@ export type ChartDatum = {
 };
 
 const ENTITY_KIND_CONFIG = {
-  human: { label: "Humans", color: "oklch(0.72 0.15 164)" },
-  device: { label: "Devices", color: "oklch(0.70 0.14 220)" },
-  service: { label: "Services", color: "oklch(0.68 0.13 290)" },
-  workload: { label: "Workloads", color: "oklch(0.74 0.15 55)" },
-  application: { label: "Applications", color: "oklch(0.71 0.14 195)" },
+  human: { label: "Humans", color: "var(--chart-1)" },
+  device: { label: "Devices", color: "var(--chart-2)" },
+  service: { label: "Services", color: "var(--chart-3)" },
+  workload: { label: "Workloads", color: "var(--chart-4)" },
+  application: { label: "Applications", color: "var(--chart-5)" },
 } satisfies ChartConfig;
 
 const STATUS_CONFIG = {
-  value: { label: "Count", color: "var(--chart-2)" },
+  value: { label: "Count", color: "var(--chart-1)" },
 } satisfies ChartConfig;
 
 const RISK_CONFIG = {
-  value: { label: "Items", color: "var(--chart-4)" },
+  value: { label: "Items", color: "var(--chart-1)" },
 } satisfies ChartConfig;
 
 const RESOURCE_CONFIG = {
-  value: { label: "Resources" },
+  value: { label: "Resources", color: "var(--chart-1)" },
 } satisfies ChartConfig;
-
-const RESOURCE_KIND_COLORS = [
-  "oklch(0.72 0.15 164)", // green (on-theme)
-  "oklch(0.70 0.14 220)", // blue
-  "oklch(0.68 0.13 290)", // purple
-  "oklch(0.74 0.15 55)", // amber
-  "oklch(0.71 0.14 195)", // teal
-  "oklch(0.70 0.14 350)", // rose
-];
 
 export function EntityKindDonut({ data }: { data: ChartDatum[] }) {
   if (data.every((item) => item.value === 0)) {
@@ -151,14 +142,12 @@ export function ResourceKindBars({ data }: { data: ChartDatum[] }) {
         />
         <YAxis allowDecimals={false} tickLine={false} axisLine={false} />
         <ChartTooltip content={<ChartTooltipContent hideLabel />} />
-        <Bar dataKey="value" radius={4} isAnimationActive={false}>
-          {data.map((entry, index) => (
-            <Cell
-              key={entry.label}
-              fill={RESOURCE_KIND_COLORS[index % RESOURCE_KIND_COLORS.length]}
-            />
-          ))}
-        </Bar>
+        <Bar
+          dataKey="value"
+          radius={4}
+          fill="var(--color-value)"
+          isAnimationActive={false}
+        />
       </BarChart>
     </ChartContainer>
   );

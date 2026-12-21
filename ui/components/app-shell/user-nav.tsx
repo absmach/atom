@@ -55,13 +55,17 @@ export function UserNav({
   const avatarBlock = (
     <Avatar className="size-8 rounded-lg">
       <AvatarImage src={undefined} alt={entityName} />
-      <AvatarFallback className="rounded-lg">{abbr}</AvatarFallback>
+      <AvatarFallback className="rounded-lg bg-tint font-semibold text-link">
+        {abbr}
+      </AvatarFallback>
     </Avatar>
   );
 
   const nameBlock = (
     <div className="grid flex-1 text-left text-sm leading-tight">
-      <span className="truncate font-semibold">{entityName}</span>
+      <span className="truncate font-semibold text-foreground">
+        {entityName}
+      </span>
       {entityKind ? (
         <span className="truncate text-xs text-muted-foreground capitalize">
           {entityKind}

@@ -84,9 +84,7 @@ export function ResultGrid({
                     <Icon
                       className={cn(
                         "size-3.5 shrink-0",
-                        by
-                          ? "text-primary dark:text-chart-2"
-                          : "text-muted-foreground/60",
+                        by ? "text-link" : "text-muted-foreground/60",
                       )}
                     />
                   ) : null}
@@ -103,7 +101,7 @@ export function ResultGrid({
             key={r}
             aria-selected={row === selected}
             onClick={() => onSelect(row)}
-            className="cursor-pointer hover:bg-muted/60 aria-selected:bg-primary/10 dark:aria-selected:bg-primary/25"
+            className="cursor-pointer hover:bg-muted/60 aria-selected:bg-tint"
           >
             {columns.map(({ name, known, to, numeric }, i) => (
               <td

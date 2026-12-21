@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LoginForm } from "@/components/auth/login-form";
+import { BrandMark } from "@/components/brand";
 import { getDevLogin } from "@/lib/auth/dev-login";
 import { getRegistrationAvailability } from "@/lib/auth/registration";
 
@@ -17,14 +18,14 @@ export default async function LoginPage({
   const registration = await getRegistrationAvailability();
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
-      <div className="w-full max-w-md rounded-lg border bg-background p-6 pb-10">
-        <h2 className="mt-5 text-center text-2xl font-bold leading-9 tracking-tight">
-          Atom
-        </h2>
-        <p className="text-center font-semibold">Sign In</p>
+    <main className="flex min-h-screen items-center justify-center wash p-4">
+      <div className="w-full max-w-md rounded-xl border bg-card p-8 shadow-sm">
+        <BrandMark className="mx-auto size-10" />
+        <h1 className="mt-4 text-center text-xl font-semibold tracking-tight">
+          Sign in to Atom
+        </h1>
 
-        <div className="mt-4">
+        <div className="mt-6">
           <LoginForm devLogin={devLogin} />
         </div>
         {registration.uiRegistrationEnabled && registration.configLoaded ? (
@@ -47,7 +48,7 @@ function RegistrationPrompt({ enabled }: { enabled: boolean }) {
   return (
     <p className="mt-6 text-center text-sm text-muted-foreground">
       New to Atom?{" "}
-      <Link className="font-medium text-foreground underline" href="/register">
+      <Link className="font-medium text-link hover:underline" href="/register">
         Create account
       </Link>
     </p>

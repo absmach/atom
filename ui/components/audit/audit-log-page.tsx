@@ -498,7 +498,7 @@ function AuditTable({
     <div className="grid gap-4">
       {/* Toolbar row */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
           {/* Event search */}
           <div className="grid gap-1">
             <Label className="text-xs text-muted-foreground">Event</Label>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SignupForm } from "@/components/auth/signup-form";
+import { BrandMark } from "@/components/brand";
 import { getRegistrationAvailability } from "@/lib/auth/registration";
 
 export const metadata: Metadata = { title: "Create Account" };
@@ -15,14 +16,14 @@ export default async function RegisterPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
-      <div className="w-full max-w-md rounded-lg border bg-background p-6 pb-10">
-        <h2 className="mt-5 text-center text-2xl font-bold leading-9 tracking-tight">
-          Atom
-        </h2>
-        <p className="text-center font-semibold">Create account</p>
+    <main className="flex min-h-screen items-center justify-center wash p-4">
+      <div className="w-full max-w-md rounded-xl border bg-card p-8 shadow-sm">
+        <BrandMark className="mx-auto size-10" />
+        <h1 className="mt-4 text-center text-xl font-semibold tracking-tight">
+          Create account
+        </h1>
 
-        <div className="mt-4">
+        <div className="mt-6">
           <SignupForm
             emailVerificationRequired={registration.emailVerificationRequired}
             devAllowUnverifiedEmailLogin={
@@ -33,7 +34,7 @@ export default async function RegisterPage() {
 
         <p className="mt-6 text-center text-sm text-muted-foreground">
           Already have access?{" "}
-          <Link className="font-medium text-foreground underline" href="/login">
+          <Link className="font-medium text-link hover:underline" href="/login">
             Sign in
           </Link>
         </p>

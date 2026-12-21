@@ -34,7 +34,7 @@ export function TenantActionButtons({
             onClick={() => onStatusChange("freeze")}
             size="sm"
             variant="outline"
-            className="border-blue-500/50 text-blue-600 hover:bg-blue-500/10 hover:text-blue-600 dark:border-blue-500/40 dark:text-blue-400"
+            className="border-ring/50 text-link hover:bg-tint hover:text-link"
           >
             Freeze
           </Button>

@@ -264,7 +264,7 @@ export function AuditExportDialog({
                 <button
                   type="button"
                   onClick={selectAll}
-                  className="text-primary hover:underline"
+                  className="text-link hover:underline"
                 >
                   All
                 </button>
@@ -272,7 +272,7 @@ export function AuditExportDialog({
                 <button
                   type="button"
                   onClick={selectNone}
-                  className="text-primary hover:underline"
+                  className="text-link hover:underline"
                 >
                   None
                 </button>

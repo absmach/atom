@@ -8,8 +8,8 @@ import {
   type ReactCodeMirrorProps,
 } from "@uiw/react-codemirror";
 import dynamic from "next/dynamic";
-import { useTheme } from "next-themes";
 import * as React from "react";
+import { codeTheme } from "@/components/ui/code-theme";
 import type { Catalog } from "@/lib/database";
 
 const CodeMirror = dynamic<ReactCodeMirrorProps>(
@@ -29,7 +29,6 @@ export function SqlEditor({
   onRun: () => void;
   catalog: Catalog;
 }) {
-  const { resolvedTheme } = useTheme();
   // The editor keeps its keys; what they do is as of now.
   const run = React.useRef(onRun);
   React.useEffect(() => {
@@ -56,6 +55,7 @@ export function SqlEditor({
           },
         ]),
       ),
+      codeTheme,
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ "aria-label": "SQL" }),
     ],
@@ -67,7 +67,7 @@ export function SqlEditor({
       <CodeMirror
         value={value}
         onChange={onChange}
-        theme={resolvedTheme === "dark" ? "dark" : "light"}
+        theme="none"
         extensions={extensions}
         basicSetup={{
           lineNumbers: false,

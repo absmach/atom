@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import * as z from "zod";
 
 import { DisplayTimeCell } from "@/components/display-time";
+import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -276,13 +277,11 @@ export function ProfileForm({ entityId }: { entityId: string }) {
   const { entity } = data;
 
   return (
-    <div className="max-w-2xl space-y-6 p-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Profile</h1>
-        <p className="text-sm text-muted-foreground">
-          Manage your account details and password.
-        </p>
-      </div>
+    <div className="max-w-2xl space-y-6">
+      <PageHeader
+        title="Profile"
+        description="Manage your account details and password."
+      />
       <AccountSection
         entityId={entityId}
         defaultValues={{

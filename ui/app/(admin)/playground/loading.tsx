@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -6,12 +7,11 @@ const STARTER_ITEMS = ["s1", "s2", "s3", "s4"];
 export default function Loading() {
   return (
     <section className="grid gap-4">
-      <div className="min-w-0">
-        <h1 className="text-2xl font-semibold tracking-tight">Playground</h1>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Compose, run, inspect, and reuse authenticated Atom GraphQL requests.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Developer"
+        title="Playground"
+        description="Compose, run, inspect, and reuse authenticated Atom GraphQL requests."
+      />
       <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
         <div className="grid gap-4">
           <Card>

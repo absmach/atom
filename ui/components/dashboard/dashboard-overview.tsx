@@ -148,11 +148,11 @@ const PRODUCTION_POSTURE_QUERY = `
 `;
 
 const ENTITY_KIND_COLORS = [
-  "oklch(0.72 0.15 164)", // human    – green (on-theme)
-  "oklch(0.70 0.14 220)", // device   – blue
-  "oklch(0.68 0.13 290)", // service  – purple
-  "oklch(0.74 0.15 55)", // workload – amber
-  "oklch(0.71 0.14 195)", // application – teal
+  "var(--chart-1)", // human
+  "var(--chart-2)", // device
+  "var(--chart-3)", // service
+  "var(--chart-4)", // workload
+  "var(--chart-5)", // application
 ];
 const SUMMARY_SKELETONS = [
   "health",
@@ -701,13 +701,20 @@ function buildProductionPostureCards(
 
 function MetricList({ data }: { data: ChartDatum[] }) {
   return (
-    <div className="mt-4 grid gap-2 sm:grid-cols-2">
+    <div className="mt-4 grid gap-x-6 gap-y-2 sm:grid-cols-2">
       {data.map((item) => (
         <div
           key={item.label}
           className="flex items-center justify-between gap-2"
         >
-          <span className="truncate text-sm text-muted-foreground">
+          {item.fill ? (
+            <span
+              aria-hidden="true"
+              className="size-2.5 shrink-0 rounded-xs"
+              style={{ backgroundColor: item.fill }}
+            />
+          ) : null}
+          <span className="mr-auto truncate text-sm text-muted-foreground">
             {item.label}
           </span>
           <span className="font-mono text-sm tabular-nums">
