@@ -1,9 +1,9 @@
 ---
 title: Start the web console
-description: Create a tenant and two entities in the Atom Next UI.
+description: Create a tenant and two entities in Atom's console.
 ---
 
-This walkthrough uses only the Atom Next UI — no `curl`, no GraphQL. By the end
+This walkthrough uses only Atom's console — no `curl`, no GraphQL. By the end
 you will have:
 
 - a tenant (`acme-corp`), and
@@ -13,21 +13,23 @@ See [Access Control](/access-control) for how Atom decides what they may do.
 
 ## Prerequisites
 
-Start the [local Atom server](/quickstart). Leave it running. With Node.js
-and pnpm installed, open a second terminal at the repository root and run
+Atom's image serves the console itself. For the
+[local Atom server](/quickstart), build it once with Node.js and pnpm, at the
+repository root:
 
 ```bash
-cd ui
 pnpm install --frozen-lockfile
-PORT=3005 ATOM_GRAPHQL_URL=http://127.0.0.1:8080/graphql pnpm dev
+pnpm build
 ```
+
+Then start the server again with `ATOM_UI_DIR=ui/dist` in its environment.
 
 <Steps>
 <Step>
 
 ### Sign in
 
-Open `http://127.0.0.1:3005/login` and sign in as `admin` with the
+Open `http://127.0.0.1:8080/console/` and sign in as `admin` with the
 `ADMIN_SECRET` used when you first started the server. You land on
 the **Dashboard**, which summarizes tenants, entities, roles, and platform activity.
 

@@ -706,14 +706,11 @@ your browser, signed in as the first of the app's users.
 Studio lists the people in the database. **App** opens the app's own UI signed
 in as one of them, **Console** Atom's console with the form filled in. Everyone has the same
 password, `atom-development`, which is written to the development database only. The
-console fills the form in only on a development server, never in a production
-build.
+console fills the form in from the link, on this machine only.
 
 Atom comes from its repository: `cargo build` there makes the server, and
-`pnpm install` in `ui/` prepares the console. `ATOM_BIN` and `ATOM_UI_DIR`
-name others. The console is a Next.js development server, so it may rewrite
-`ui/AGENTS.md` and `ui/next-env.d.ts`, and only one can run in a folder at a
-time.
+`pnpm install` and `pnpm build` there make the console, which Atom serves at
+`/console/`. `ATOM_BIN` and `ATOM_UI_DIR` name others.
 
 ## Lists, indexes and the database
 

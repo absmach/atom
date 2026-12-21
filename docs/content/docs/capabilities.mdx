@@ -195,12 +195,13 @@ Redis is optional; deployments can run Atom directly against PostgreSQL or SQLit
 
 ## Administration UI
 
-Atom includes an optional web administration UI built on the public GraphQL
-surface. Operators can manage and inspect tenants, entities, credentials,
-audit records, and
-other Atom objects without making the UI part of the runtime dependency chain.
+Atom serves an optional web console at `/console/`, built on the same public
+API as any other client. Operators can manage and inspect tenants, entities,
+credentials, audit records, and other Atom objects in it. Atom's image has it
+built in; elsewhere `ATOM_UI_DIR` names its files.
 
-Headless deployments are fully supported.
+Headless deployments are fully supported: with an empty `ATOM_UI_DIR` Atom
+serves its API alone.
 
 ## Deployment shape
 

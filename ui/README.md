@@ -1,23 +1,25 @@
-# Atom UI
+# Atom's console
 
-The optional administration interface for Atom. It is a Next.js application
-that uses Atom's GraphQL API for identity, authorization, audit, and PKI
-management.
+The web console that administers a running Atom: tenants, entities, audit,
+certificates, the app's data and the database. It is a static app (React,
+Vite) that Atom serves itself under `/console/` when `ATOM_UI_DIR` names its
+built files, as Atom's image does. It uses Atom's own API with Atom's own
+session cookie.
 
 ## Development
 
-Start Atom first, then run:
+Start Atom first, then run in this folder:
 
 ```bash
 pnpm install --frozen-lockfile
-ATOM_GRAPHQL_URL=http://localhost:8080/graphql pnpm dev
+ATOM_URL=http://127.0.0.1:8080 pnpm dev
 ```
 
-On a development server, `ATOM_UI_DEV_PASSWORD` fills in the sign-in form for
-the person named in `/login?as=`, with that password. `proton run` uses it for
-its development database. Production builds ignore it.
+Open <http://127.0.0.1:3000/console/>. The development server passes every
+other address on to the Atom at `ATOM_URL`.
 
-Open <http://localhost:3000>.
+`proton run` prints the address of a console on a development database. It
+serves what `pnpm build` last made of this folder.
 
 ## Validation
 
@@ -30,7 +32,14 @@ pnpm test
 pnpm build
 ```
 
+End-to-end tests, in a browser and against the console of a running Atom:
+
+```bash
+cd ui
+ATOM_CONSOLE_URL=http://127.0.0.1:8080/console ATOM_ADMIN_SECRET=... pnpm e2e
+```
+
+Without `ATOM_ADMIN_SECRET` they use the password of a `proton run`.
+
 Its components and styles are in [`packages/`](../packages), shared with Proton
-Studio. The production container is built from [`Dockerfile`](Dockerfile), with
-the repository as its context. The root
-Compose stack starts the published UI profile with `make up`.
+Studio.

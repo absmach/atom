@@ -45,7 +45,10 @@ cargo run -p proton-gpui -- ../examples/proton-app
 
 At the root of the repository run `pnpm install --frozen-lockfile`, `pnpm lint`,
 `pnpm typecheck`, `pnpm test` and `pnpm build`: they cover the console in `ui/`
-and the components it shares with Proton Studio in `packages/`. The optional Atom console administers a running server.
+and the components it shares with Proton Studio in `packages/`. `pnpm build` puts
+the console in `ui/dist`, which Atom serves at `/console/` with
+`ATOM_UI_DIR=ui/dist`. `pnpm e2e` in `ui/` tests it in a browser, against a
+running Atom.
 Studio is the separate project editor.
 
 In `docs/` run `pnpm install --frozen-lockfile` and `pnpm build` to

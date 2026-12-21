@@ -1,13 +1,3 @@
-<!-- BEGIN:nextjs-agent-rules -->
-
-## This is NOT the Next.js you know
-
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->
-
 # Package manager
 
 Always use `pnpm` for all package management tasks in this project — installing, adding, removing, and running scripts. Never use `npm` or `yarn`.
@@ -18,6 +8,15 @@ Follow the root [AGENTS.md](../AGENTS.md) for app and authorization contracts.
 This console operates on the running Atom app. Proton Studio in
 `proton/apps/gpui` is the separate authoring and SQL exploration tool.
 
+- It is a static app: `main.tsx`, `routes.tsx`, a file per page in `pages/`,
+  components in `components/`, requests in `lib/`. Pages load their data in
+  the browser with React Query. There is no server of its own to put a secret
+  or a check in: both belong to Atom.
+- Ask Atom with `graphqlClient`, `appRequest` or `atomFetch`
+  (`lib/auth/session.ts`): they renew a session that ran out. Move between
+  pages with `@atom/ui/navigation`, not the router's own hooks.
+- Pages run under the content security policy in
+  `crates/atom-api/src/console.rs`: no inline scripts, no other hosts.
 - Build data views from model metadata in `lib/app-data.ts`. Respect model
   scope, typed fields, references and hidden values. Keep business-specific
   labels, role assumptions and fixed tenant model names out of generic views.
@@ -37,7 +36,7 @@ This console operates on the running Atom app. Proton Studio in
   and cursor semantics.
   Keep access denied, missing tenant, empty result and request failure distinct.
 - Components and styles shared with Proton Studio are in `packages/`. They do
-  not import Next.js or anything of the console: navigation comes from
+  not import the router or anything of the console: navigation comes from
   `@atom/ui/navigation`, data from what the console hands them.
 - Add focused tests for features and edge cases. From the root of the
   repository, run `pnpm test`, `pnpm typecheck` and `pnpm lint`. For changes

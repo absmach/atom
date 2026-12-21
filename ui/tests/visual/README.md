@@ -13,7 +13,7 @@ Opens a real browser and steps through the full PKI flow end-to-end so a human c
 
 ## Prerequisites
 
-- `make up` has the compose stack live (Postgres, atom `:18080`, atom-ui `:3006`). The trust anchor (`ATOM_PKI_ROOT_CERT_PATH` + `ATOM_PKI_PLATFORM_INTERMEDIATE_{CERT,KEY}_PATH`) is bootstrapped by `make pki-material`, which `make up` runs automatically.
+- `make up` has the compose stack live (Postgres, Atom with its console on `:8080`). The trust anchor (`ATOM_PKI_ROOT_CERT_PATH` + `ATOM_PKI_PLATFORM_INTERMEDIATE_{CERT,KEY}_PATH`) is bootstrapped by `make pki-material`, which `make up` runs automatically.
 - `openssl` on `PATH` (for the device CSR the walkthrough issues in step 6).
 - Node 20+ and `pnpm` (via `corepack enable`).
 - Playwright Chromium browser installed.
@@ -41,8 +41,8 @@ Env vars the spec / config respect:
 
 | Var | Default | Purpose |
 |---|---|---|
-| `UI_URL` | `http://localhost:3006` | Atom UI base URL |
-| `ATOM_BACKEND_URL` | `http://localhost:18080` | Atom GraphQL / HTTP |
+| `UI_URL` | `http://localhost:8080/console/` | The console, with the last `/` |
+| `ATOM_BACKEND_URL` | `http://localhost:8080` | Atom GraphQL / HTTP |
 | `ATOM_ADMIN_IDENTIFIER` | `admin` | Admin login |
 | `ATOM_ADMIN_SECRET` | *(read from repo `.env`)* | Admin password |
 | `PW_HEADLESS` | *(unset — headed)* | Set to `1` for headless CI-style runs |

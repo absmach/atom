@@ -148,6 +148,7 @@ crates/
   │  routes.rs         live router: GraphQL, gRPC, auth/session REST, custom endpoints,
   │                     JWKS, health/live, health/ready, cert artifacts (rate limit + CORS)
   │  app.rs            /app/* operations and tenant resolution
+  │  console.rs        serves the web console's files (/console/, ATOM_UI_DIR)
   │  database.rs       the SQL console (/database, off unless ATOM_SQL_CONSOLE_ENABLED)
   │  graphql/          schema + per-domain resolvers (the live admin/API surface)
   │  rest/             REST routes for tenants, members, invitations, entities, credentials,
@@ -169,7 +170,7 @@ crates/
      tests/it/         all integration tests, one binary (`cargo test --test it`)
 migrations/          — Atom kernel migrations for PostgreSQL and migrations/sqlite/
 proton/              — crates/proton-core, crates/proton-cli, crates/proton-z3, crates/proton-studio (what Studio does, no UI code), apps/gpui (its windows)
-ui/                  — Atom web console (also read ui/AGENTS.md)
+ui/                  — Atom web console, a static app Atom serves at /console/ (also read ui/AGENTS.md)
 packages/            — React components the console and Proton Studio share; one pnpm workspace with ui/
 ```
 

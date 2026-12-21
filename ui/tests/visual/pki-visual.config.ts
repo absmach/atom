@@ -6,11 +6,11 @@ import { defineConfig, devices } from "playwright/test";
  * - `headless: false` is unconditional (you want to see it).
  * - `slowMo` is baked in (no per-step waits in the spec).
  * - `webServer` is intentionally omitted; the compose stack is expected to
- *   be up (`make up`), and the browser drives the compose UI on :3006.
+ *   be up (`make up`), and the browser drives its console on :8080.
  * - `workers: 1` keeps a single visible browser window.
  *
  * Overridable via env:
- *   UI_URL             (default http://localhost:3006)
+ *   UI_URL             (default http://localhost:8080/console/)
  *   PW_SLOWMO_MS       (default 350; increase to slow it down further)
  *   PW_VIEWPORT_WIDTH  (default 1400)
  *   PW_VIEWPORT_HEIGHT (default 900)
@@ -25,7 +25,7 @@ export default defineConfig({
   workers: 1,
   reporter: [["list"]],
   use: {
-    baseURL: process.env.UI_URL ?? "http://localhost:3006",
+    baseURL: process.env.UI_URL ?? "http://localhost:8080/console/",
     // Default visible; PW_HEADLESS=1 lets CI / iteration runs stay headless.
     headless: process.env.PW_HEADLESS === "1",
     launchOptions: { slowMo },

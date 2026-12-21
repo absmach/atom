@@ -18,8 +18,8 @@
  *   8. Walk each tab of /pki/actions so the operator surface is visible.
  *
  * Prereqs:
- *   - `make up` (or equivalent) has the compose stack live (UI :3006,
- *     Atom :18080, Postgres up).
+ *   - `make up` (or equivalent) has the compose stack live (Atom :8080 with
+ *     its console, Postgres up).
  *   - Root + platform intermediate already bootstrapped via
  *     ATOM_PKI_ROOT_CERT_PATH / ATOM_PKI_PLATFORM_INTERMEDIATE_{CERT,KEY}_PATH.
  *     `make up` runs `make pki-material` which sets these up automatically.
@@ -41,7 +41,7 @@ import type { Browser, BrowserContext, Page } from "playwright/test";
 import { chromium, expect, test } from "playwright/test";
 
 const ATOM_BACKEND_URL =
-  process.env.ATOM_BACKEND_URL ?? "http://localhost:18080";
+  process.env.ATOM_BACKEND_URL ?? "http://localhost:8080";
 const ADMIN_IDENTIFIER = process.env.ATOM_ADMIN_IDENTIFIER ?? "admin";
 const ADMIN_SECRET =
   process.env.ATOM_ADMIN_SECRET ?? readAdminSecretFromDotenv() ?? "";
@@ -89,7 +89,7 @@ test.beforeAll(async () => {
     slowMo,
   });
   context = await browser.newContext({
-    baseURL: process.env.UI_URL ?? "http://localhost:3006",
+    baseURL: process.env.UI_URL ?? "http://localhost:8080/console/",
     viewport: {
       width: Number.parseInt(process.env.PW_VIEWPORT_WIDTH ?? "1400", 10),
       height: Number.parseInt(process.env.PW_VIEWPORT_HEIGHT ?? "900", 10),
@@ -110,7 +110,7 @@ function activePage(): Page {
 
 test("1. login as admin via the UI form", async () => {
   const page = activePage();
-  await page.goto("/login");
+  await page.goto("login");
   await banner(page, "Login as admin");
   await page.getByLabel(/Email or Username/i).fill(ADMIN_IDENTIFIER);
   await page.getByLabel(/^Password$/i).fill(ADMIN_SECRET);
@@ -121,7 +121,7 @@ test("1. login as admin via the UI form", async () => {
 
 test("2. explore the GraphQL playground", async () => {
   const page = activePage();
-  await page.goto("/playground");
+  await page.goto("playground");
   await banner(page, "GraphQL Playground — every operation, grouped");
   // Placeholder is either "Search N operations" (schema loaded) or plain
   // "Search operations" (schema not yet loaded / introspection off).
@@ -134,7 +134,7 @@ test("2. explore the GraphQL playground", async () => {
 
 test("3. browse PKI authorities", async () => {
   const page = activePage();
-  await page.goto("/pki/authorities");
+  await page.goto("pki/authorities");
   await banner(page, "Every managed CA in one table");
   await expect(page.getByText("PKI Authorities").first()).toBeVisible();
   await page.waitForTimeout(1500);
@@ -143,7 +143,7 @@ test("3. browse PKI authorities", async () => {
 test("4. view authority detail (seeded tenant intermediate)", async () => {
   const page = activePage();
   const s = requireSeed();
-  await page.goto(`/pki/authorities/${s.intermediateId}`);
+  await page.goto(`pki/authorities/${s.intermediateId}`);
   await banner(page, "Authority detail — chain, endpoints, lifecycle");
   await expect(page.getByText("Publication URLs", { exact: true })).toBeVisible(
     { timeout: 15_000 },
@@ -158,7 +158,7 @@ test("4. view authority detail (seeded tenant intermediate)", async () => {
 
 test("5. browse issued certificates", async () => {
   const page = activePage();
-  await page.goto("/pki/certificates");
+  await page.goto("pki/certificates");
   await banner(page, "Every issued leaf, filterable by tenant");
   await expect(page.getByText("PKI Certificates").first()).toBeVisible();
   await page.waitForTimeout(1500);
@@ -167,7 +167,7 @@ test("5. browse issued certificates", async () => {
 test("6. certificate detail — inspect the leaf we seeded", async () => {
   const page = activePage();
   const s = requireSeed();
-  await page.goto(`/pki/certificates/${s.credentialId}`);
+  await page.goto(`pki/certificates/${s.credentialId}`);
   await banner(page, "Certificate detail — subject, PEM, revoke button");
   await expect(
     page.getByText("Certificate (PEM)", { exact: true }),
@@ -180,7 +180,7 @@ test("6. certificate detail — inspect the leaf we seeded", async () => {
 test("7. revoke with a reason", async () => {
   const page = activePage();
   const s = requireSeed();
-  await page.goto(`/pki/certificates/${s.credentialId}`);
+  await page.goto(`pki/certificates/${s.credentialId}`);
   await banner(page, "Revoke with an RFC 5280 reason");
   await page.getByRole("button", { name: /^Revoke$/ }).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
@@ -193,7 +193,7 @@ test("7. revoke with a reason", async () => {
 
 test("8. walk every PKI Actions tab", async () => {
   const page = activePage();
-  await page.goto("/pki/actions");
+  await page.goto("pki/actions");
   await banner(page, "PKI Actions — forms for every managed mutation");
   // "Import Root" AND "Import Signed CA" are deliberately absent — both root
   // and platform intermediate are config-only (ATOM_PKI_ROOT_CERT_PATH,

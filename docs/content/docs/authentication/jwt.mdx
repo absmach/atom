@@ -69,7 +69,7 @@ mutation {
 Over REST it is `POST /auth/refresh` with `{"refresh_token": "atom_rt_..."}`,
 answering the same pair in snake_case.
 
-A browser needs to keep neither token. `POST /auth/login` also sets the refresh token as the `atom_refresh` cookie, beside `atom_token`: `HttpOnly`, so no script reads it, and `SameSite=Strict`. `POST /auth/refresh` with no body uses that cookie, sets both anew and answers only when they expire. The request must come from an origin in `ATOM_CORS_ALLOWED_ORIGINS`; a `401` clears both cookies: sign in again. Two tabs must not refresh at once, since the second would present a consumed token: take turns, for instance with the Web Locks API.
+A browser needs to keep neither token. `POST /auth/login` also sets the refresh token as the `atom_refresh` cookie, beside `atom_token`: `HttpOnly`, so no script reads it, and `SameSite=Strict`. `POST /auth/refresh` with no body uses that cookie, sets both anew and answers only when they expire. The request must come from a page on Atom's own address or from an origin in `ATOM_CORS_ALLOWED_ORIGINS`; a `401` clears both cookies: sign in again. Two tabs must not refresh at once, since the second would present a consumed token: take turns, for instance with the Web Locks API.
 
 Send this request **without an `Authorization` header** — the refresh token itself is the credential, and the normal request wrapper would otherwise reject an expired JWT before this resolver runs (the same reason `refreshSession`, below, cannot recover from an already-expired token).
 

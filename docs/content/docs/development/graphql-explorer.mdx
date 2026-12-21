@@ -5,12 +5,12 @@ description: Development guide for Atom's built-in GraphQL explorer.
 
 # GraphQL Explorer (Playground)
 
-Atom ships an authenticated GraphQL playground at `/playground` under the admin app. It replaces the need for hand-crafted curl commands during development and demos.
+Atom ships an authenticated GraphQL playground in its console. It replaces the need for hand-crafted curl commands during development and demos.
 
 ## Route
 
-- Path: `/playground`
-- Auth: platform-admin only (mounted inside the `(admin)` route group). The `/api/graphql` Next proxy attaches the current user's Bearer token server-side, so there are no tokens in the browser tab.
+- Path: `/console/playground`
+- Auth: platform-admin only for introspection and platform operations. Requests carry Atom's `HttpOnly` session cookie, so no script in the browser tab sees a token.
 - Backend: `POST /graphql` on the Atom process.
 
 ## What it does
@@ -43,9 +43,9 @@ This flag is defaulted **off** in production. Do not set it in production withou
 
 ## Auth model
 
-- The playground calls `/api/graphql` (the Next server route), which forwards to Atom's `POST /graphql` with the current session's Bearer token attached server-side.
+- The playground calls Atom's `POST /graphql` with the current session's cookie.
 - If you need to test as a different principal, log out and log back in — the playground has no "impersonate" surface by design.
-- Requests fail with HTTP 401 if the session is expired; refresh the page to re-authenticate.
+- A session that ran out is renewed when it can be; otherwise the console asks you to sign in again.
 
 ## Adding a new operation group
 
