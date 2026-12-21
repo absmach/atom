@@ -46,6 +46,10 @@ Rules that keep it shareable:
 
 ## Working rules while unattended
 
+**Changed on 2026-12-21:** full test suites, documentation, CI and image builds
+moved out of phases 3 to 7 into phase 8. Until then a commit has to compile and
+pass the tests of what it changed, and a phase its exit test on the real program.
+
 1. **Work order.** Phases run in order. Every commit builds and passes its
    checks alone.
 2. **Checks before each commit** stay small while the refactoring moves: format,
@@ -187,6 +191,17 @@ installed into a scratch folder, not system-wide.
 rule, the checks catch it, the repair passes, and undo restores every file. Stop
 leaves no process behind.
 
+## Phase 8 · Stabilize
+
+- All unit and integration suites on PostgreSQL and SQLite, clippy with warnings
+  denied, web tests, end-to-end tests, screenshots.
+- The modules that need Redis, AMQP and an EST client.
+- `cancelled_requests` failed once on SQLite ("kind 0 after 180µs"): find out
+  whether a transaction can stay open there too, or the test is at fault.
+- The Docker image with the console in it, built and run; `make docker_atom_dev`.
+- CI workflows, release and installer scripts.
+- Documentation of everything phases 3 to 7 changed.
+
 ## After this plan
 
 1. Canvas and annotations. Needs a decision on publishing Atomic's editor code.
@@ -205,3 +220,10 @@ One line per commit, decision, or item left out.
 | 2026-12-21 | 1 | Outside the plan: a request cancelled during `BEGIN` left its transaction open on a pooled PostgreSQL connection, and the next request on it failed. Fixed, with a test. |
 | 2026-12-21 | 1 | Outside the plan: the deployment contract lacked `ATOM_SQL_CONSOLE_ENABLED`, so its test failed. Added. |
 | 2026-12-21 | 1 | Exit test passed: 14 console pages in both themes as before, "View as" works, integration tests pass on both databases. Not run here: the two AMQP modules and EST, which need a broker and an EST client; the cache module ran on PostgreSQL only. |
+| 2026-12-21 | 2 | The console is a static app in `ui/`, served by Atom at `/console/`; `/` leads there. Gone: the image `atom-ui`, `ATOM_GRAPHQL_URL`, `ATOM_UI_REGISTRATION_ENABLED`, `ATOM_UI_DEV_PASSWORD`, `ATOM_UI_FORWARD_CLIENT_IP_HEADERS`. |
+| 2026-12-21 | 2 | The React Compiler is dropped with Next.js: the simplest setup, and no page needed it. |
+| 2026-12-21 | 2 | The console has to be at the root of its address, not under a path prefix. |
+| 2026-12-21 | 2 | Outside the plan, found on the way and fixed: the PKI authorities list was always empty, tenant certificates ignored the tenant, failed requests showed sample data, the event catalog lacked `database.query`. |
+| 2026-12-21 | 2 | Left as found: password reset, invitation and OAuth links point at console pages that do not exist. |
+| 2026-12-21 | 2 | MCP goes on accepting only listed origins, not a page's own address, against DNS rebinding. |
+| 2026-12-21 | 2 | Checked: unit tests, integration tests on both databases, web and end-to-end tests. Failing: modules without their service (Redis, AMQP, EST) and `cancelled_requests` on SQLite, see phase 8. The Docker image was not built to its end. |
