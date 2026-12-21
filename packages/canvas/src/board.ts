@@ -53,6 +53,8 @@ iframe { position: absolute; z-index: 1; inset: 0; will-change: transform; width
 .shield { position: absolute; inset: 0; display: none; cursor: grab; z-index: 3; }
 :host([data-panning]) .shield { display: block; }
 :host([data-panning]) .shield:active { cursor: grabbing; }
+/* While it zooms, what costs most to draw again at each scale waits. */
+:host([data-zooming]) .screen { box-shadow: none; }
 .pins { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
 .pin { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50% 50% 50% 4px; background: var(--canvas-accent, #6d5dfc); color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 12px; pointer-events: auto; cursor: pointer; transform-origin: 13px 13px; scale: var(--pin, 1); box-shadow: 0 1px 4px #0004; }
 .pin[data-done] { background: var(--canvas-muted, #6b6b66); }
@@ -83,6 +85,8 @@ export class AtomCanvas extends HTMLElement {
   #moving = 0;
   #watch = 0;
   #gliding = 0;
+  #settle = 0;
+  #zoomed = 0;
   #told = 0;
   #size = { width: 0, height: 0 };
   #fitted = false;
@@ -108,7 +112,7 @@ export class AtomCanvas extends HTMLElement {
     new ResizeObserver(([e]) => {
       this.#size = { width: e.contentRect.width, height: e.contentRect.height };
       if (!this.#fitted && this.#tiles.length) this.fit();
-      else this.#draw();
+      else this.#paint();
     }).observe(this);
   }
 
@@ -147,7 +151,7 @@ export class AtomCanvas extends HTMLElement {
     }
     if (!tiles.some((t) => t.key === this.#selected)) this.#selected = null;
     if (!this.#fitted && this.#size.width) this.fit();
-    this.#draw();
+    this.#paint();
   }
 
   get mode() {
@@ -172,7 +176,7 @@ export class AtomCanvas extends HTMLElement {
       node.setAttribute("aria-selected", String(k === key));
     this.#tell("pick", { on: this.#mode === "point" });
     this.#sendPins();
-    this.#draw();
+    this.#paint();
     this.#emit("select", { key });
   }
 
@@ -203,7 +207,7 @@ export class AtomCanvas extends HTMLElement {
   /** Load a screen again, as after its source changed. */
   reload(key: string) {
     this.#drop(key);
-    this.#draw();
+    this.#paint();
   }
 
   /** Every screen in view, or one. */
@@ -267,6 +271,12 @@ export class AtomCanvas extends HTMLElement {
     const zoom = Math.min(2, Math.max(0.03, v.zoom * factor));
     const k = zoom / v.zoom;
     this.#view = { zoom, x: p.x - (p.x - v.x) * k, y: p.y - (p.y - v.y) * k };
+    this.setAttribute("data-zooming", "");
+    clearTimeout(this.#zoomed);
+    this.#zoomed = window.setTimeout(() => {
+      this.removeAttribute("data-zooming");
+      this.#paint();
+    }, 160);
     this.#draw();
   }
 
@@ -360,9 +370,14 @@ export class AtomCanvas extends HTMLElement {
     this.#watch = requestAnimationFrame(tick);
   }
 
-  /** Move the board, and decide which screens are live: once a frame. */
+  /** After input: the board moves. */
   #draw() {
     this.#measure();
+    this.#paint();
+  }
+
+  /** Move the board, and decide which screens are live: once a frame. */
+  #paint() {
     if (this.#frame) return;
     this.#frame = requestAnimationFrame((now) => {
       this.#frame = 0;
@@ -373,8 +388,13 @@ export class AtomCanvas extends HTMLElement {
         this.#emit("zoom", { zoom });
       }
       // One property, which titles and pins read: no style per screen.
-      this.#board.style.setProperty("--head", String(Math.min(4, 0.6 / zoom)));
-      this.#board.style.setProperty("--pin", String(Math.min(6, 1 / zoom)));
+      if (!this.hasAttribute("data-zooming")) {
+        this.#board.style.setProperty(
+          "--head",
+          String(Math.min(4, 0.6 / zoom)),
+        );
+        this.#board.style.setProperty("--pin", String(Math.min(6, 1 / zoom)));
+      }
       this.#choose(now);
     });
   }
@@ -420,17 +440,31 @@ export class AtomCanvas extends HTMLElement {
       const live = this.#live.get(t.key);
       if (live) live.seen = now;
     }
-    // Kept a while after it leaves the view, so that panning back is free.
-    for (const [key, live] of this.#live) {
-      const gone = !this.#tiles.some((t) => t.key === key && t.src);
-      if (gone || (now - live.seen > 20000 && this.#live.size > this.capacity))
-        this.#drop(key);
+    // Loading a page takes the main thread too, as frames of the same site
+    // share it: none begins while the board moves.
+    if (performance.now() - this.#moving < 200) {
+      clearTimeout(this.#settle);
+      this.#settle = window.setTimeout(() => this.#paint(), 220);
+      return;
+    }
+    const keep = new Set(wanted.map((c) => c.t.key));
+    for (const [key] of this.#live) {
+      if (!this.#tiles.some((t) => t.key === key && t.src)) this.#drop(key);
     }
     const loading = [...this.#live.values()].filter((l) => !l.ready).length;
     let room = this.loading - loading;
     for (const { t } of wanted) {
       if (room <= 0) break;
       if (this.#live.has(t.key) || !t.src) continue;
+      // No more than `capacity`: those seen longest ago make room, kept till
+      // then so that panning back is free.
+      if (this.#live.size >= this.capacity) {
+        const old = [...this.#live]
+          .filter(([key]) => !keep.has(key))
+          .sort((a, b) => a[1].seen - b[1].seen)[0];
+        if (!old) break;
+        this.#drop(old[0]);
+      }
       room--;
       const frame = document.createElement("iframe");
       frame.title = t.title;
@@ -443,7 +477,7 @@ export class AtomCanvas extends HTMLElement {
         live.ready = true;
         this.#nodes.get(t.key)?.setAttribute("data-live", "");
         this.say({ type: "hello" }, t.key);
-        this.#draw();
+        this.#paint();
       });
       frame.src = t.src;
       this.#live.set(t.key, live);

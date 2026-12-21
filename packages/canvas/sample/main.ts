@@ -8,7 +8,8 @@ import "../src/board";
 import type { AtomCanvasComments, Comment, Host } from "../src/comments";
 import "../src/comments";
 
-const q = new URLSearchParams(location.search);
+// Behind `#` too, which no server sees: a hundred screens make a long address.
+const q = new URLSearchParams(location.search + "&" + location.hash.slice(1));
 const board = document.querySelector("atom-canvas") as AtomCanvas;
 const layer = document.querySelector(
   "atom-canvas-comments",
@@ -99,23 +100,35 @@ if (bench) {
           cancelable: true,
         }),
       );
-    board.smooth();
-    for (let i = 0; i < 240; i++) {
-      wheel(i % 60 < 30 ? 30 : -30, i % 40 < 20 ? 12 : -12);
-      await frame();
-    }
-    const pan = board.smooth();
-    for (let i = 0; i < 120; i++) {
-      wheel(0, i % 60 < 30 ? -20 : 20, true);
-      await frame();
-    }
-    const zoom = board.smooth();
+    const run = async (n: number, f: (i: number) => void) => {
+      board.smooth();
+      for (let i = 0; i < n; i++) {
+        f(i);
+        await frame();
+      }
+      return board.smooth();
+    };
+    const pan = await run(240, (i) =>
+      wheel(i % 60 < 30 ? 30 : -30, i % 40 < 20 ? 12 : -12),
+    );
+    const zoom = await run(120, (i) => wheel(0, i % 60 < 30 ? -20 : 20, true));
+    // Then close enough for screens to be live, across many of them.
+    board.fit();
+    await new Promise((r) => setTimeout(r, 400));
+    board.zoomTo(0.3);
+    await new Promise((r) => setTimeout(r, 2000));
+    const across = await run(300, (i) =>
+      wheel(i < 150 ? 60 : -60, i % 100 < 50 ? 20 : -20),
+    );
+    const most = live();
     await fetch(bench, {
       method: "POST",
       mode: "no-cors",
       body: JSON.stringify({
         agent: navigator.userAgent,
-        live: live(),
+        tiles: board.tiles.length,
+        live: most,
+        across,
         pan,
         zoom,
       }),
