@@ -18,12 +18,13 @@ export function ConsoleDatabase() {
       client: atomDatabase,
       path: "/database",
       tenant: selection.id === GLOBAL_TENANT ? null : selection,
+      onChange: "It is recorded in the audit trail as yours.",
     }),
     [selection],
   );
   return (
     <DatabaseProvider value={value}>
-      <DatabasePage />
+      <DatabasePage className="-mx-4 -mt-2 -mb-8 h-[calc(100svh-3rem)] border-t sm:-mx-6 lg:-mx-8" />
     </DatabaseProvider>
   );
 }

@@ -56,6 +56,7 @@ export function TableView({
   only,
   seen,
   onSee,
+  tools,
 }: {
   catalog: Catalog;
   table: DbTable;
@@ -63,9 +64,10 @@ export function TableView({
   /** Whose eyes to look through, if not the console's own. */
   seen: SeenAs | null;
   onSee: (seen: SeenAs | null) => void;
+  tools?: React.ReactNode;
 }) {
   const { dialect, items } = catalog;
-  const { client } = useDatabase();
+  const { client, onChange } = useDatabase();
   const queryClient = useQueryClient();
   const [tab, setTab] = React.useState("rows");
   const [view, setView] = React.useState<View>({ only });
@@ -159,6 +161,7 @@ export function TableView({
         </span>
         <span className="ml-auto flex gap-2">
           <ViewAs catalog={catalog} onView={onSee} />
+          {seen ? null : tools}
           {seen ? null : (
             <Button
               size="sm"
@@ -327,7 +330,7 @@ export function TableView({
             <AlertDialogTitle>This changes the database</AlertDialogTitle>
             <AlertDialogDescription>
               SQL goes past the app's access rules and sends no events, and
-              there is no undo. It is recorded in the audit trail as yours.
+              there is no undo. {onChange}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <pre className="max-h-60 min-w-0 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs whitespace-pre-wrap">

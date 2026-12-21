@@ -1,6 +1,7 @@
 "use client";
 
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
+import { cn } from "@atom/ui/cn";
 import { useNavigation } from "@atom/ui/navigation";
 import {
   Select,
@@ -12,11 +13,24 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import * as React from "react";
 import { DatabaseError, tableHref, useDatabase } from "./client";
-import type { Catalog, SeenAs, View } from "./sql";
+import type { Catalog, DbTable, SeenAs, View } from "./sql";
 import { TableList } from "./table-list";
 import { TableView } from "./table-view";
 
-export function DatabasePage() {
+export function DatabasePage({
+  className,
+  aside,
+  page,
+  tools,
+}: {
+  className?: string;
+  /** Below the tables: other pages about the database. */
+  aside?: React.ReactNode;
+  /** One of those pages, in place of a table. */
+  page?: React.ReactNode;
+  /** What else may be done with a table. */
+  tools?: (table: DbTable) => React.ReactNode;
+}) {
   // The address names a table and a value to look for, never SQL: a link
   // from elsewhere must not run any.
   const { search: params, navigate } = useNavigation();
@@ -53,8 +67,10 @@ export function DatabasePage() {
       : undefined;
 
   return (
-    <div className="-mx-4 -mt-2 -mb-8 flex h-[calc(100svh-3rem)] border-t bg-card sm:-mx-6 lg:-mx-8">
-      <TableList tables={data.items} current={table} />
+    <div className={cn("flex h-full bg-card", className)}>
+      <TableList tables={data.items} current={page ? null : table}>
+        {aside}
+      </TableList>
       <div className="flex min-w-0 grow flex-col">
         <div className="p-3 pb-0 md:hidden">
           <Select
@@ -73,14 +89,17 @@ export function DatabasePage() {
             </SelectContent>
           </Select>
         </div>
-        <TableView
-          key={`${table.name} ${only?.column} ${only?.value} ${seen?.caller.id} ${seen?.tenant?.id}`}
-          catalog={data}
-          table={table}
-          only={only}
-          seen={seen}
-          onSee={setSeen}
-        />
+        {page ?? (
+          <TableView
+            key={`${table.name} ${only?.column} ${only?.value} ${seen?.caller.id} ${seen?.tenant?.id}`}
+            catalog={data}
+            table={table}
+            only={only}
+            seen={seen}
+            onSee={setSeen}
+            tools={tools?.(table)}
+          />
+        )}
       </div>
     </div>
   );

@@ -62,6 +62,8 @@ export type DatabaseContextValue = {
   path: string;
   /** The tenant chosen in the app around it. */
   tenant: { id: string; name: string } | null;
+  /** Said to who is about to change rows, after what is so everywhere. */
+  onChange?: string;
 };
 
 const DatabaseContext = React.createContext<DatabaseContextValue | null>(null);

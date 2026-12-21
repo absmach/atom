@@ -11,7 +11,7 @@ use proton_cli::reset;
 use proton_cli::run::database::give_passwords;
 use proton_cli::seeds;
 use proton_core::list::{self, ListQuery, Value};
-use proton_core::schema::Schema;
+use proton_core::schema::{Runtime, Schema};
 use proton_core::sql::Dialect;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -155,11 +155,19 @@ pub fn explain(c: &mut Conn, schema: &Schema) -> Result<Vec<Plan>> {
             )
             .ok()?;
             let mut params = l.params.clone();
+            // Atom's ids are UUIDs and its times are the database's own.
+            let (id, now) = match schema.runtime {
+                Runtime::Atom => (
+                    Value::Text("00000000-0000-0000-0000-000000000001".into()),
+                    Value::Text("2000-01-01T00:00:00Z".into()),
+                ),
+                Runtime::Proton => (Value::Int(1), Value::Int(0)),
+            };
             params.extend([
-                ("caller".to_string(), Value::Int(1)),
+                ("caller".to_string(), id.clone()),
                 ("caller_kind".to_string(), Value::Text("user".into())),
-                ("tenant".to_string(), Value::Int(1)),
-                ("now".to_string(), Value::Int(0)),
+                ("tenant".to_string(), id),
+                ("now".to_string(), now),
             ]);
             Some((m.name.clone(), list::inline(&l.sql, &params, d)))
         })
@@ -210,8 +218,8 @@ pub fn rows(
 
 #[cfg(test)]
 mod tests {
-    use super::{add_rows, apply, explain, explore, load_new, rows, state, Dialect};
-    use proton_core::schema::{compile_for, Runtime, Source};
+    use super::{add_rows, apply, explain, explore, load_new, rows, state, Dialect, Runtime};
+    use proton_core::schema::{compile_for, Source};
 
     #[test]
     fn the_tables_of_the_app_come_first() {

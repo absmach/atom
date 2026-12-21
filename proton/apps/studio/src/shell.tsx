@@ -13,11 +13,15 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, FolderOpen, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
+import { DataTab } from "./data";
 import { Overview } from "./overview";
 import { type Project, useNews, useProject } from "./project";
 import { ask } from "./server";
 
-const TABS = [{ path: "/", label: "Project", Page: Overview }];
+const TABS = [
+  { path: "/", label: "Project", Page: Overview },
+  { path: "/data", label: "Data", Page: DataTab },
+];
 
 export function Shell() {
   const connected = useNews();

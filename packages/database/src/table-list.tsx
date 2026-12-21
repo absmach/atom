@@ -18,12 +18,14 @@ export function rowCount(table: DbTable) {
 export function TableList({
   tables,
   current,
+  children,
 }: {
   tables: DbTable[];
-  current: DbTable;
+  current: DbTable | null;
+  children?: React.ReactNode;
 }) {
   const [find, setFind] = React.useState("");
-  const [open, setOpen] = React.useState(!current.app);
+  const [open, setOpen] = React.useState(current?.app === false);
   const wanted = find.trim().toLowerCase();
   const found = tables.filter((t) => t.name.toLowerCase().includes(wanted));
   const own = found.filter((t) => t.app);
@@ -70,6 +72,7 @@ export function TableList({
           <p className="px-2 text-sm text-muted-foreground">No such table.</p>
         ) : null}
       </nav>
+      {children}
     </aside>
   );
 }
@@ -82,7 +85,13 @@ function Heading({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Links({ tables, current }: { tables: DbTable[]; current: DbTable }) {
+function Links({
+  tables,
+  current,
+}: {
+  tables: DbTable[];
+  current: DbTable | null;
+}) {
   const { path } = useDatabase();
   return (
     <ul className="mt-1 grid gap-0.5">
