@@ -1337,60 +1337,10 @@ async fn a_stale_jwt_from_before_a_tenant_move_cannot_poison_the_old_tenants_sta
     );
 }
 
-/// Regression test for a review finding: `createTenant` makes the creator a
-/// tenant admin in the same transaction, growing the creator's own access,
-/// but ran with no cache invalidation. The gate immediately above it warms the
-/// creator's cached state, so the creator could not administer the tenant they
-/// had just created until the TTL lapsed.
-#[tokio::test]
-#[ignore]
-async fn tenant_creation_immediately_grants_the_creator_tenant_admin() {
-    let p = pool().await;
-    let (state, cache) = state_with_cache(p.clone()).await;
-    // Deliberately *not* a platform admin: a platform admin would pass the
-    // post-creation check no matter what the cache held, and the test would
-    // prove nothing. Any human may create a tenant.
-    let creator = active_entity(&p, "human").await;
-
-    let schema = build_schema(state.clone());
-    let resp = schema
-        .execute(authed(
-            creator,
-            cache.clone(),
-            r#"mutation { createTenant(input: { name: "cache-test-bootstrap" }) { id } }"#,
-        ))
-        .await;
-    assert!(
-        resp.errors.is_empty(),
-        "createTenant failed: {:?}",
-        resp.errors
-    );
-    let tenant_id: Uuid = resp
-        .data
-        .into_json()
-        .expect("response is json")
-        .pointer("/createTenant/id")
-        .and_then(|id| id.as_str())
-        .expect("createTenant returned an id")
-        .parse()
-        .expect("parse created tenant id");
-
-    let renamed = schema
-        .execute(authed(
-            creator,
-            cache.clone(),
-            format!(
-                r#"mutation {{ updateTenant(id: "{tenant_id}", input: {{ name: "cache-test-renamed" }}) {{ id }} }}"#
-            ),
-        ))
-        .await;
-    assert!(
-        renamed.errors.is_empty(),
-        "the creator must be able to manage the tenant they just created on the very next \
-         request, not after the cache TTL expires: {:?}",
-        renamed.errors
-    );
-}
+// `createTenant` makes the creator a tenant admin and invalidates their
+// cached access. Only a platform admin may create a tenant by default, and a
+// platform admin manages every tenant, so no request can tell a stale cache
+// from a fresh one here: there is no test of it under the default rules.
 
 // ─── Group-subject mutation vs. concurrent membership change ───────────────
 
