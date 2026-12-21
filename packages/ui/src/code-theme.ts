@@ -11,6 +11,9 @@ export const codeTheme = [
     "& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection":
       { backgroundColor: "color-mix(in oklab, var(--ring) 30%, transparent)" },
     ".cm-selectionMatch": { backgroundColor: "var(--tint)" },
+    ".cm-activeLine, .cm-activeLineGutter": {
+      backgroundColor: "color-mix(in srgb, var(--muted) 60%, transparent)",
+    },
     ".cm-gutters": {
       color: "var(--muted-foreground)",
       backgroundColor: "var(--muted)",

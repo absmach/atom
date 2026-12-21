@@ -145,7 +145,11 @@ struct Running<'a> {
 }
 
 impl Running<'_> {
-    fn tell(&mut self, e: Event) {
+    fn tell(&mut self, mut e: Event) {
+        // Agents name files from the root of the disk.
+        if let Event::Tool { about, .. } = &mut e {
+            *about = about.replace(&format!("{}/", self.store.dir().display()), "");
+        }
         (self.say)(&e);
     }
 

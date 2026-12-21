@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
+import { hear } from "./chat";
 import type { Models } from "./design/model";
 import { ask, listen, type News } from "./server";
 
@@ -63,6 +64,8 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
   ],
   run: ["run"],
   terminals: ["terminals"],
+  // Its events are taken in one by one.
+  agent: [],
 };
 /** The steps of a run that change what is next; its log does not. */
 const STATE = ["starting", "running", "kept", "failed"];
@@ -86,6 +89,10 @@ export function useNews() {
           client.invalidateQueries({
             predicate: (q) => q.queryKey[0] !== "drafts",
           });
+          return;
+        }
+        if (news.what === "agent") {
+          hear(client, news.more as Parameters<typeof hear>[1]);
           return;
         }
         for (const key of OLD[news.what])

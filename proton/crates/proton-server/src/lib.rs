@@ -5,6 +5,7 @@
 //! `/api/database` and `/api/database/query` answer as Atom's `/database`
 //! does, so one explorer shows both.
 
+mod agent;
 mod api;
 mod asked;
 mod design;
@@ -56,6 +57,7 @@ struct App {
     news: broadcast::Sender<Value>,
     windows: Option<Arc<dyn Windows>>,
     terminals: terminal::Terminals,
+    turns: agent::Work,
     matrix: Kept<Matrix>,
     proofs: Kept<(String, Vec<Finding>)>,
     cases: Kept<Option<checks::Run>>,
@@ -121,7 +123,7 @@ impl App {
     }
 
     /// Say that `what` changed: `project`, `screens`, `database`, `run`
-    /// or `terminals`.
+    /// `terminals` or `agent`.
     fn tell(&self, what: &str, more: Value) {
         // Nobody listens while no window is open.
         let _ = self.news.send(json!({ "what": what, "more": more }));
@@ -198,6 +200,7 @@ impl Server {
             news,
             windows,
             terminals: Default::default(),
+            turns: Default::default(),
             matrix: Default::default(),
             proofs: Default::default(),
             cases: Default::default(),
@@ -269,6 +272,7 @@ impl Server {
             drop(runner);
             app.conn().take();
             app.terminals.end();
+            app.turns.end();
         })
         .await?;
         Ok(())

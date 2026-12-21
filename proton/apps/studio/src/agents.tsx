@@ -12,12 +12,42 @@ import { History, Play, Plus, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "./agent-context";
+import { Chat } from "./chat";
 import { Dock } from "./dock";
 import { ask } from "./server";
 import { atWork, bareTitle, TerminalView } from "./terminal";
 
-/** The agents at work on the project, each in a terminal of its own. */
+/** The agents at work on the project. */
 export function AgentPane() {
+  const { way, setWay } = useAgents();
+  return (
+    <Dock name="agents" label="Agents" width={560}>
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
+        {(
+          [
+            ["chat", "Conversation"],
+            ["terminal", "Terminals"],
+          ] as const
+        ).map(([to, label]) => (
+          <Button
+            key={to}
+            size="sm"
+            variant="ghost"
+            aria-pressed={way === to}
+            className="aria-pressed:bg-tint aria-pressed:text-link"
+            onClick={() => setWay(to)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {way === "chat" ? <Chat /> : <Terminals />}
+    </Dock>
+  );
+}
+
+/** Each agent in a terminal of its own. */
+function Terminals() {
   const client = useQueryClient();
   const {
     terminals: data,
@@ -57,7 +87,7 @@ export function AgentPane() {
   if (!data) return null;
   const choosing = starting || !current;
   return (
-    <Dock name="agents" label="Agents" width={560}>
+    <>
       {open.length > 0 ? (
         <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b px-2">
           {open.map((t) => {
@@ -171,6 +201,6 @@ export function AgentPane() {
           />
         </div>
       ))}
-    </Dock>
+    </>
   );
 }

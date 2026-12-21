@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@atom/access": "workspace:*",
+    "@atom/agent": "workspace:*",
     "@atom/database": "workspace:*",
     "@atom/ui": "workspace:*",
     "@codemirror/autocomplete": "^6.20.2",
