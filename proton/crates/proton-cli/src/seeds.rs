@@ -175,7 +175,7 @@ fn dangling(
 const ROWS: usize = 1000;
 
 /// The SQL that loads `suite` on `d`.
-fn render(schema: &Schema, suite: &Suite, d: Dialect) -> Result<String> {
+pub(crate) fn render(schema: &Schema, suite: &Suite, d: Dialect) -> Result<String> {
     let atom = schema.runtime == Runtime::Atom;
     let mut out = String::new();
     // Rows of one table, in the order they come, go in one statement.

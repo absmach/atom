@@ -8,6 +8,7 @@ pub mod draft;
 pub mod drift;
 pub mod equivalence;
 pub mod explain;
+pub mod explore;
 pub mod fuzz;
 pub mod generate;
 pub mod indexes;
