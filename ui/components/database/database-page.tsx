@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
+import * as React from "react";
 import { TableList } from "@/components/database/table-list";
 import { TableView } from "@/components/database/table-view";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -16,6 +17,7 @@ import {
   type Catalog,
   DatabaseError,
   databaseRequest,
+  type SeenAs,
   type View,
 } from "@/lib/database";
 
@@ -24,6 +26,8 @@ export function DatabasePage() {
   // from elsewhere must not run any.
   const params = useSearchParams();
   const router = useRouter();
+  // Kept while going from table to table, and gone with the page.
+  const [seen, setSeen] = React.useState<SeenAs | null>(null);
   const { data, error } = useQuery({
     queryKey: ["database"],
     queryFn: ({ signal }) => databaseRequest<Catalog>("", { signal }),
@@ -77,10 +81,12 @@ export function DatabasePage() {
           </Select>
         </div>
         <TableView
-          key={`${table.name} ${only?.column} ${only?.value}`}
+          key={`${table.name} ${only?.column} ${only?.value} ${seen?.caller.id} ${seen?.tenant?.id}`}
           catalog={data}
           table={table}
           only={only}
+          seen={seen}
+          onSee={setSeen}
         />
       </div>
     </div>

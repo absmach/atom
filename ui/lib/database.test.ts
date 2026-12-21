@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  asCaller,
+  callersSql,
   type DbColumn,
   type DbTable,
   deleteSql,
@@ -13,6 +15,7 @@ import {
   referenceOf,
   selectSql,
   shortId,
+  tenantsSql,
   updateSql,
 } from "./database";
 
@@ -124,6 +127,41 @@ describe("the SQL for a table", () => {
     expect(whole('SELECT * FROM "order_line"')).toBe(false);
     expect(whole('SELECT * FROM "order" JOIN human ON true')).toBe(false);
     expect(whole('SELECT id FROM "order"')).toBe(false);
+  });
+});
+
+describe("viewing as someone else", () => {
+  const device = table("device", [
+    column("id", "uuid", { references: "principals" }),
+    column("name"),
+    column("tenant_id", "uuid"),
+  ]);
+
+  it("finds the active callers of every kind by name", () => {
+    const sql = callersSql([...all, device], "o'n", "postgres");
+    expect(sql).toContain(`FROM "human" WHERE status = 'active'`);
+    expect(sql).toContain('UNION ALL SELECT id, name, kind FROM "device"');
+    expect(sql?.split(`ILIKE '%o''n%'`)).toHaveLength(3);
+    expect(sql).not.toContain('"order"');
+    expect(callersSql([order], "", "postgres")).toBeNull();
+  });
+
+  it("offers a caller's own tenant and those it is a member of", () => {
+    const sql = tenantsSql([...all, device], id, "postgres");
+    expect(sql).toContain(`principal_id = '${id}' AND status = 'active'`);
+    expect(sql).toContain(`SELECT tenant_id FROM "device" WHERE id = '${id}'`);
+    expect(sql).not.toContain('"human"');
+    expect(tenantsSql(all, id, "sqlite")).toContain(
+      `principal_id = x'${id.replaceAll("-", "")}'`,
+    );
+  });
+
+  it("says whom a query runs as only when it is someone else", () => {
+    const caller = { id, name: "Ada" };
+    expect(asCaller(null)).toEqual({});
+    expect(asCaller({ caller, tenant: null })).toEqual({
+      as: { caller: id, tenant: null },
+    });
   });
 });
 

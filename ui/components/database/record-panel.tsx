@@ -6,6 +6,7 @@ import Link from "next/link";
 import { recordHref, Value } from "@/components/database/value";
 import { Button } from "@/components/ui/button";
 import {
+  asCaller,
   type Catalog,
   type DbTable,
   databaseRequest,
@@ -15,6 +16,7 @@ import {
   type Page,
   type Row,
   referenceOf,
+  type SeenAs,
   updateSql,
 } from "@/lib/database";
 
@@ -24,7 +26,8 @@ export function RecordPanel({
   table,
   page,
   row,
-  editable,
+  whole,
+  seen,
   onSql,
   onClose,
 }: {
@@ -33,14 +36,17 @@ export function RecordPanel({
   page: Page;
   row: Row;
   /** It is a whole row of `table`. */
-  editable: boolean;
+  whole: boolean;
+  /** Through these eyes there is nothing to change. */
+  seen: SeenAs | null;
   /** Put SQL in the editor, for the person to finish and run. */
   onSql: (sql: string) => void;
   onClose: () => void;
 }) {
   const { dialect, items } = catalog;
+  const editable = whole && !seen;
   const remove = editable && deleteSql(table, page, row, dialect);
-  const id = editable ? row[page.columns.indexOf("id")] : null;
+  const id = whole ? row[page.columns.indexOf("id")] : null;
 
   return (
     <aside
@@ -49,7 +55,7 @@ export function RecordPanel({
     >
       <div className="flex items-center gap-1">
         <h2 className="grow font-semibold">
-          {editable ? "Record" : "Row of the result"}
+          {whole ? "Record" : "Row of the result"}
         </h2>
         {remove ? (
           <Button
@@ -103,7 +109,9 @@ export function RecordPanel({
           );
         })}
       </dl>
-      {id ? <NamedBy catalog={catalog} table={table} id={id} /> : null}
+      {id ? (
+        <NamedBy catalog={catalog} table={table} id={id} seen={seen} />
+      ) : null}
     </aside>
   );
 }
@@ -112,18 +120,24 @@ function NamedBy({
   catalog,
   table,
   id,
+  seen,
 }: {
   catalog: Catalog;
   table: DbTable;
   id: string;
+  seen: SeenAs | null;
 }) {
-  const from = incoming(catalog.items, table);
+  const from = incoming(
+    // The other tables look empty to anyone else.
+    seen ? catalog.items.filter((t) => t.app) : catalog.items,
+    table,
+  );
   const sql = incomingSql(catalog.items, from, id, catalog.dialect);
   const { data } = useQuery({
-    queryKey: ["database-incoming", sql],
+    queryKey: ["database-incoming", sql, asCaller(seen)],
     queryFn: ({ signal }) =>
       databaseRequest<Page>("/query", {
-        body: { sql, limit: 1000 },
+        body: { sql, limit: 1000, ...asCaller(seen) },
         signal,
       }),
     enabled: sql !== "",

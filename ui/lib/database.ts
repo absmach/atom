@@ -31,7 +31,22 @@ export type Page = {
   more: boolean;
   changed: number | null;
   names: Record<string, Record<string, { table: string; label: string }>>;
+  /** Tables no rule of the app is about: seen as someone else, empty. */
+  unruled?: string[];
 };
+
+/** Whom SQL runs as, and the tenant they work in; none is outside any. */
+export type SeenAs = {
+  caller: { id: string; name: string };
+  tenant: { id: string; name: string } | null;
+};
+
+/** How a query says it. */
+export function asCaller(seen: SeenAs | null) {
+  return seen
+    ? { as: { caller: seen.caller.id, tenant: seen.tenant?.id ?? null } }
+    : {};
+}
 
 /** `writes`: it did not run, as it would change the database. */
 export type Answer = Page | { writes: true };
@@ -107,6 +122,37 @@ function column(table: DbTable, name: string) {
 function equals(c: DbColumn, value: string | null, dialect: Dialect) {
   if (value === null) return `${ident(c.name)} IS NULL`;
   return `${ident(c.name)} = ${literal(value, c.type, dialect)}`;
+}
+
+/** The query for those SQL can run as, by name. */
+export function callersSql(tables: DbTable[], find: string, dialect: Dialect) {
+  const each = callers(tables).flatMap((t) => {
+    const name = column(t, "name");
+    if (!name) return [];
+    const where = ["status = 'active'", "deleted_at IS NULL"];
+    if (find) where.push(contains(name, find, dialect));
+    return `SELECT id, name, kind FROM ${ident(t.name)} WHERE ${where.join(" AND ")}`;
+  });
+  return each.length
+    ? `SELECT * FROM (\n${each.join("\nUNION ALL ")}\n) callers\nORDER BY name, id`
+    : null;
+}
+
+/** The query for the tenants a caller belongs to: its own, and those it is an
+ * active member of. */
+export function tenantsSql(
+  tables: DbTable[],
+  caller: string,
+  dialect: Dialect,
+) {
+  const id = literal(caller, dialect === "sqlite" ? "blob" : "uuid", dialect);
+  const of = [
+    `SELECT tenant_id FROM tenant_memberships WHERE principal_id = ${id} AND status = 'active'`,
+    ...callers(tables)
+      .filter((t) => column(t, "tenant_id"))
+      .map((t) => `SELECT tenant_id FROM ${ident(t.name)} WHERE id = ${id}`),
+  ];
+  return `SELECT id, name FROM tenants\nWHERE id IN (\n${of.join("\nUNION ")}\n)\nORDER BY name`;
 }
 
 /** The query for the rows of `view`. */

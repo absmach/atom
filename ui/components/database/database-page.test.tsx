@@ -20,26 +20,29 @@ vi.mock("@/components/database/sql-editor", () => ({
   ),
 }));
 
-const column = (name: string, primary = false) => ({
+const column = (name: string, primary = false, references?: string) => ({
   name,
   type: "text",
   nullable: false,
   default: null,
   primary,
-  references: null,
+  references: references ?? null,
 });
-const tables = ["audit_logs", "shop"].map((name) => ({
+const tables = ["audit_logs", "shop", "human"].map((name) => ({
   name,
   app: name === "shop",
   rows: 1,
   estimated: false,
-  columns: [column("id", true), column("name")],
+  columns: [
+    column("id", true, name === "human" ? "principals" : undefined),
+    column("name"),
+  ],
   checks: [],
   indexes: [],
 }));
 
 describe("DatabasePage", () => {
-  let asked: { sql: string; write?: boolean }[];
+  let asked: { sql: string; write?: boolean; as?: unknown }[];
   let refused: Response | undefined;
 
   beforeEach(() => {
@@ -55,6 +58,12 @@ describe("DatabasePage", () => {
         return Response.json({ writes: true });
       if (/nope/.test(q.sql))
         return Response.json({ error: "no column nope" }, { status: 400 });
+      if (/UNION ALL|\) callers/.test(q.sql))
+        return Response.json({ rows: [["u1", "Ada", "human"]], more: false });
+      if (/tenant_memberships/.test(q.sql))
+        return Response.json({ rows: [["t1", "North"]], more: false });
+      if (/count\(\*\)/.test(q.sql))
+        return Response.json({ rows: [["0"]], more: false });
       const rows = q.write ? [] : [["s1", "Acme"]];
       return Response.json({
         columns: q.write ? [] : ["id", "name"],
@@ -136,6 +145,43 @@ describe("DatabasePage", () => {
     const editor = screen.getByLabelText("SQL") as HTMLTextAreaElement;
     expect(editor.value).toContain(`UPDATE "shop"\nSET "name" = 'Acme'`);
     expect(asked.every((q) => q.sql.startsWith("SELECT"))).toBe(true);
+  });
+
+  it("shows what someone else may read, with nothing to change", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    show();
+    await screen.findByText("Acme");
+    await userEvent.click(screen.getByRole("button", { name: "View as" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Who" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Ada/ }));
+    const view = await screen.findByRole("button", { name: "View as Ada" });
+    await waitFor(() => expect(view).toHaveProperty("disabled", false));
+    const before = asked.length;
+    expect(asked.every((q) => q.as === undefined)).toBe(true);
+    await userEvent.click(view);
+
+    expect(await screen.findByText("Sees 0 of 1 rows")).toBeTruthy();
+    expect((await screen.findByRole("status")).textContent).toContain(
+      "Viewing as Ada in North",
+    );
+    expect(screen.queryByRole("button", { name: "Insert row" })).toBeNull();
+    await userEvent.click(await screen.findByText("Acme"));
+    expect(screen.queryByRole("button", { name: "Change name" })).toBeNull();
+    const since = asked.slice(before);
+    expect(since.length).toBeGreaterThan(1);
+    for (const q of since) expect(q.as).toEqual({ caller: "u1", tenant: "t1" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.getByRole("button", { name: "Insert row" })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("tells who may not from where it is off", async () => {

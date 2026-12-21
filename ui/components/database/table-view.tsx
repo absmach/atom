@@ -14,6 +14,7 @@ import { ResultGrid } from "@/components/database/result-grid";
 import { SqlEditor } from "@/components/database/sql-editor";
 import { ColumnList, IndexList } from "@/components/database/table-facts";
 import { rowCount } from "@/components/database/table-list";
+import { SeenAsBar, ViewAs } from "@/components/database/view-as";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   type Answer,
+  asCaller,
   type Catalog,
   type DbTable,
   databaseRequest,
@@ -37,6 +39,7 @@ import {
   namings,
   type Page,
   type Row,
+  type SeenAs,
   selectSql,
   shortId,
   type View,
@@ -51,10 +54,15 @@ export function TableView({
   catalog,
   table,
   only,
+  seen,
+  onSee,
 }: {
   catalog: Catalog;
   table: DbTable;
   only: View["only"];
+  /** Whose eyes to look through, if not the console's own. */
+  seen: SeenAs | null;
+  onSee: (seen: SeenAs | null) => void;
 }) {
   const { dialect, items } = catalog;
   const queryClient = useQueryClient();
@@ -70,10 +78,16 @@ export function TableView({
 
   const names = React.useMemo(() => namings(items, table), [items, table]);
   const query = useQuery({
-    queryKey: ["database-query", ran],
+    queryKey: ["database-query", ran, asCaller(seen)],
     queryFn: ({ signal }) =>
       databaseRequest<Answer>("/query", {
-        body: { sql: ran.sql, offset: ran.offset, limit: PAGE_SIZE, names },
+        body: {
+          sql: ran.sql,
+          offset: ran.offset,
+          limit: PAGE_SIZE,
+          names,
+          ...asCaller(seen),
+        },
         signal,
       }),
     placeholderData: keepPreviousData,
@@ -142,14 +156,18 @@ export function TableView({
           {rowCount(table)} rows ·{" "}
           {dialect === "sqlite" ? "SQLite" : "PostgreSQL"}
         </span>
-        <Button
-          size="sm"
-          variant="outline"
-          className="ml-auto"
-          onClick={() => edit(insertSql(table))}
-        >
-          <Plus /> Insert row
-        </Button>
+        <span className="ml-auto flex gap-2">
+          <ViewAs catalog={catalog} onView={onSee} />
+          {seen ? null : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => edit(insertSql(table))}
+            >
+              <Plus /> Insert row
+            </Button>
+          )}
+        </span>
       </header>
       <div className="border-b px-4 pt-2">
         <TabsList variant="line">
@@ -159,6 +177,9 @@ export function TableView({
         </TabsList>
       </div>
 
+      {seen ? (
+        <SeenAsBar seen={seen} table={table} onStop={() => onSee(null)} />
+      ) : null}
       <TabsContent value="columns" className="overflow-y-auto p-4">
         <ColumnList table={table} />
       </TabsContent>
@@ -209,6 +230,11 @@ export function TableView({
             </div>
           </div>
 
+          {page?.unruled?.some((name) => name !== table.name) ? (
+            <p className="border-b px-4 py-1.5 text-xs text-muted-foreground">
+              No rule of the app is about {page.unruled.join(", ")}: empty here.
+            </p>
+          ) : null}
           {error ? (
             <p
               role="alert"
@@ -283,7 +309,8 @@ export function TableView({
             table={table}
             page={page}
             row={selected}
-            editable={ofTable}
+            whole={ofTable}
+            seen={seen}
             onSql={edit}
             onClose={() => setSelected(null)}
           />
