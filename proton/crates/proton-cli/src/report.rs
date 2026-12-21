@@ -111,9 +111,20 @@ pub fn finding(f: &Finding, smt: bool, verbose: bool) {
             // The calendar, when the rules read it.
             let c = d.req.clock;
             if c != proton_core::clock::Clock::default() {
-                const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+                const DAYS: [&str; 7] = [
+                    "Monday",
+                    "Tuesday",
+                    "Wednesday",
+                    "Thursday",
+                    "Friday",
+                    "Saturday",
+                    "Sunday",
+                ];
                 let day = DAYS.get((c.weekday - 1) as usize).copied().unwrap_or("?");
-                println!("    at: {day} {:02}:{:02} in the tenant's time zone", c.hour, c.minute);
+                println!(
+                    "    at: {day} {:02}:{:02} in the tenant's time zone",
+                    c.hour, c.minute
+                );
             }
             println!("    records:");
             print!("{}", world(&d.world));

@@ -70,7 +70,8 @@ impl Workspace {
                     // checks and proves everything again.
                     let input = |p: &Path| {
                         inputs.iter().any(|i| p.starts_with(i))
-                            || p.extension().is_some_and(|x| x == "cedarschema" || x == "cedar")
+                            || p.extension()
+                                .is_some_and(|x| x == "cedarschema" || x == "cedar")
                                 && p.parent() == Some(dir_.as_path())
                     };
                     if ev.paths.iter().any(|p| input(p)) {

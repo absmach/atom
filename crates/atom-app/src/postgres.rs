@@ -512,12 +512,26 @@ mod tests {
     /// Rules read the calendar in the tenant's time zone.
     #[test]
     fn the_clock_is_the_tenant_time_zones() {
-        let who = crate::Who { caller: uuid::Uuid::nil(), token: None };
-        let row = |zone: Option<&str>| ("human".to_string(), true, vec![], vec![], zone.map(String::from));
+        let who = crate::Who {
+            caller: uuid::Uuid::nil(),
+            token: None,
+        };
+        let row = |zone: Option<&str>| {
+            (
+                "human".to_string(),
+                true,
+                vec![],
+                vec![],
+                zone.map(String::from),
+            )
+        };
         let utc = access_context(who, None, row(None), None);
         assert_eq!(utc.clock, proton_core::clock::Clock::at(utc.now, None));
         let there = access_context(who, None, row(Some("Asia/Kathmandu")), None);
-        assert_eq!(there.clock, proton_core::clock::Clock::at(there.now, Some("Asia/Kathmandu")));
+        assert_eq!(
+            there.clock,
+            proton_core::clock::Clock::at(there.now, Some("Asia/Kathmandu"))
+        );
         // Kathmandu is 5:45 ahead: the minute differs from UTC's.
         assert_ne!(there.clock.minute, utc.clock.minute);
     }

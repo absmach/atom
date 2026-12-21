@@ -116,7 +116,14 @@ mod tests {
     fn the_clock_reads_the_time_zone_and_its_daylight_saving() {
         // 2026-07-06 07:30 UTC, a Monday.
         let summer = 1_783_323_000;
-        assert_eq!(Clock::at(summer, None), Clock { weekday: 1, hour: 7, minute: 30 });
+        assert_eq!(
+            Clock::at(summer, None),
+            Clock {
+                weekday: 1,
+                hour: 7,
+                minute: 30
+            }
+        );
         let local = Clock::at(summer, Some("Europe/Belgrade"));
         assert_eq!((local.weekday, local.hour), (1, 9));
         // In winter the same zone is an hour from UTC.
@@ -124,7 +131,10 @@ mod tests {
         assert_eq!(Clock::at(winter, Some("Europe/Belgrade")).hour, 8);
         // A day earlier across the date line.
         assert_eq!(Clock::at(summer, Some("Pacific/Honolulu")).weekday, 7);
-        assert_eq!(Clock::at(summer, Some("Nowhere/Else")), Clock::at(summer, None));
+        assert_eq!(
+            Clock::at(summer, Some("Nowhere/Else")),
+            Clock::at(summer, None)
+        );
         assert!(known("America/New_York") && !known("Nowhere/Else"));
     }
 }

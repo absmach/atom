@@ -312,9 +312,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("proton-keep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let s = project(&dir, "");
-        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "").unwrap();
-        let s = project(&dir, "entity Note in [Shop] { shop: Shop, title: String };\n");
-        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "notes").unwrap();
+        load(&dir, &s, Dialect::Sqlite)
+            .unwrap()
+            .write(&dir, &s, "")
+            .unwrap();
+        let s = project(
+            &dir,
+            "entity Note in [Shop] { shop: Shop, title: String };\n",
+        );
+        load(&dir, &s, Dialect::Sqlite)
+            .unwrap()
+            .write(&dir, &s, "notes")
+            .unwrap();
         let folder = dir.join("migrations/sqlite");
         let second = folder.join(&load(&dir, &s, Dialect::Sqlite).unwrap().files[1].name);
         let trigger = "-- proton: keep\nCREATE TRIGGER note_title AFTER INSERT ON note BEGIN SELECT 1; END;\n-- proton: end\n";
@@ -325,24 +334,42 @@ mod tests {
         std::fs::write(folder.join("0003_mine.sql"), index).unwrap();
         // An unclosed block is refused, before anything changes.
         std::fs::write(folder.join("0004_open.sql"), "-- proton: keep\nSELECT 1;\n").unwrap();
-        let e = squash(&dir, &s, Dialect::Sqlite, false).unwrap_err().to_string();
-        assert!(e.contains("0004_open.sql: `-- proton: keep` without `-- proton: end`"), "{e}");
+        let e = squash(&dir, &s, Dialect::Sqlite, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("0004_open.sql: `-- proton: keep` without `-- proton: end`"),
+            "{e}"
+        );
         std::fs::remove_file(folder.join("0004_open.sql")).unwrap();
 
         squash(&dir, &s, Dialect::Sqlite, false).unwrap();
         let m = load(&dir, &s, Dialect::Sqlite).unwrap();
         assert_eq!(m.files.len(), 1);
         let init = &m.files[0].text;
-        assert!(init.contains(trigger) && init.contains("CREATE INDEX note_title_lower"), "{init}");
+        assert!(
+            init.contains(trigger) && init.contains("CREATE INDEX note_title_lower"),
+            "{init}"
+        );
         // The kept SQL runs on the tables it follows.
         let (ddl, _) = tables_sql(&dir, &s, Dialect::Sqlite).unwrap();
         crate::sandbox::Sandbox::with_tables(&ddl).unwrap();
         // Squashed again, it stays: what is kept is no loss.
-        let s = project(&dir, "entity Note in [Shop] { shop: Shop, title: String, body?: String };\n");
-        load(&dir, &s, Dialect::Sqlite).unwrap().write(&dir, &s, "body").unwrap();
+        let s = project(
+            &dir,
+            "entity Note in [Shop] { shop: Shop, title: String, body?: String };\n",
+        );
+        load(&dir, &s, Dialect::Sqlite)
+            .unwrap()
+            .write(&dir, &s, "body")
+            .unwrap();
         squash(&dir, &s, Dialect::Sqlite, false).unwrap();
         let init = &load(&dir, &s, Dialect::Sqlite).unwrap().files[0].text;
-        assert_eq!(init.matches("CREATE TRIGGER note_title").count(), 1, "{init}");
+        assert_eq!(
+            init.matches("CREATE TRIGGER note_title").count(),
+            1,
+            "{init}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

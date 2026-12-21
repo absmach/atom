@@ -114,7 +114,12 @@ fn dangling(
                     (FieldType::Many { .. }, Some(Val::List(es))) => {
                         es.iter().map(|e| (e.model.clone(), e.id)).collect()
                     }
-                    (_, None) if !f.optional && f.default.is_none() && !f.implicit && f.stamp.is_none() => {
+                    (_, None)
+                        if !f.optional
+                            && f.default.is_none()
+                            && !f.implicit
+                            && f.stamp.is_none() =>
+                    {
                         if !matches!(f.ty, FieldType::Many { .. }) {
                             out.push(format!("{model}#{id} leaves out `{}`", f.name));
                         }

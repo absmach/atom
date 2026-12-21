@@ -696,11 +696,7 @@ impl Render for Studio {
                 let pick = |this: &mut Self, v| this.design = v;
                 let beside = self.with_views(DESIGN_VIEWS, self.design, pick, beside, cx);
                 vec![
-                    (
-                        PaneId::Source,
-                        "Source",
-                        cached(&self.source),
-                    ),
+                    (PaneId::Source, "Source", cached(&self.source)),
                     (PaneId::Graph, "Model", beside),
                 ]
             }

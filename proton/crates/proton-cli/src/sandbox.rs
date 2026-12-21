@@ -836,7 +836,11 @@ impl Sandbox {
             (":tenant".into(), req.tenant.map_or(Sq::Null, Sq::Integer)),
             (":now".into(), Sq::Integer(now)),
         ];
-        params.extend(req.clock.params().map(|(n, v)| (format!(":{n}"), Sq::Integer(v))));
+        params.extend(
+            req.clock
+                .params()
+                .map(|(n, v)| (format!(":{n}"), Sq::Integer(v))),
+        );
         params.extend(l.params.iter().map(|(n, v)| {
             let v = match v {
                 Value::Bool(b) => Sq::Integer(i64::from(*b)),

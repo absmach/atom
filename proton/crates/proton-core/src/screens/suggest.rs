@@ -267,7 +267,12 @@ impl Suggestion<'_> {
             .collect();
         let fields = if safe.is_empty() { fields } else { &safe };
         let mut s = self.screen(Kind::Edit, &format!("edit {name}"), who, fields);
-        for f in self.m.fields.values().filter(|f| f.stamp.is_none() && touched(f)) {
+        for f in self
+            .m
+            .fields
+            .values()
+            .filter(|f| f.stamp.is_none() && touched(f))
+        {
             let may = |r: &String| {
                 *self.rules.field_access(&self.m.name, "update", &f.name, r) != Access::No
             };

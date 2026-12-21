@@ -1115,7 +1115,7 @@ impl Resolver {
             search: None,
             implicit: false,
             cascade: false,
-        stamp: None,
+            stamp: None,
         };
         match v {
             Value::String(s) => {
@@ -2029,7 +2029,7 @@ impl Resolver {
                             search: None,
                             implicit: true,
                             cascade: false,
-        stamp: None,
+                            stamp: None,
                         },
                     );
                     m.scope = Scope::Tenant { field: name };
@@ -2045,7 +2045,12 @@ impl Resolver {
         let tenant = self.tenant.clone();
         if let Some(tm) = tenant.as_ref().and_then(|t| self.models.get_mut(t)) {
             if let Some(f) = tm.fields.get(TIME_ZONE) {
-                if !matches!(f.ty, FieldType::Scalar { scalar: Scalar::Text }) {
+                if !matches!(
+                    f.ty,
+                    FieldType::Scalar {
+                        scalar: Scalar::Text
+                    }
+                ) {
                     let at = format!("{}.{TIME_ZONE}", tm.name);
                     self.diags.push(
                         err("P0182", format!("`{at}` is the tenant's time zone: a String, such as \"Europe/Belgrade\""))
@@ -2054,7 +2059,13 @@ impl Resolver {
                     return;
                 }
             }
-            let mut tz = implicit_field(TIME_ZONE, FieldType::Scalar { scalar: Scalar::Text }, true);
+            let mut tz = implicit_field(
+                TIME_ZONE,
+                FieldType::Scalar {
+                    scalar: Scalar::Text,
+                },
+                true,
+            );
             // The tenant's admins set it, as they set its other fields.
             tz.implicit = false;
             tz.length = Some((1, 64));
@@ -2226,7 +2237,7 @@ impl Resolver {
                             search: None,
                             implicit: true,
                             cascade: false,
-        stamp: None,
+                            stamp: None,
                         },
                     );
                 }
@@ -2333,7 +2344,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
                 search: None,
                 implicit: true,
                 cascade: false,
-        stamp: None,
+                stamp: None,
             },
         );
     }
@@ -2740,14 +2751,18 @@ mod tests {
                 .unwrap_or_default()
         };
         assert_eq!(
-            kept(r#"@tenant entity Shop { admin: Role };
+            kept(
+                r#"@tenant entity Shop { admin: Role };
             entity Folder in [Shop] { shop: Shop, name: String };
-            entity Human { @on_delete("cascade") folder?: Folder };"#),
+            entity Human { @on_delete("cascade") folder?: Folder };"#
+            ),
             "Human is a principal: deleting another record must not delete one"
         );
         assert_eq!(
-            kept(r#"@tenant entity Shop { admin: Role, @on_delete("cascade") folder?: Folder };
-            entity Folder in [Shop] { shop: Shop, name: String };"#),
+            kept(
+                r#"@tenant entity Shop { admin: Role, @on_delete("cascade") folder?: Folder };
+            entity Folder in [Shop] { shop: Shop, name: String };"#
+            ),
             "Shop is the tenant: deleting another record must not delete one"
         );
     }

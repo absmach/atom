@@ -4,8 +4,8 @@
 pub mod advise;
 pub mod cases;
 pub mod cedar;
-pub mod clock;
 mod cedar_src;
+pub mod clock;
 pub mod condition;
 pub mod contract;
 pub mod diag;
