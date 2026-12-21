@@ -1,0 +1,217 @@
+//! Agents at work on a project: the tools they get, and what their work is
+//! held to.
+
+use crate::checks;
+use anyhow::Result;
+use proton_core::project::{self, Project};
+use proton_core::schema::Schema;
+use proton_core::sql::Dialect;
+use proton_core::verify::{Status, Verifier};
+use proton_harness::launch::Tools;
+use proton_harness::turn;
+use proton_z3::Z3;
+use std::path::{Path, PathBuf};
+
+/// Proton's MCP server and skills. The server is the `proton` beside this
+/// program, or this one, which is it too.
+pub fn tools() -> Result<Tools> {
+    let own = std::env::current_exe()?;
+    let name = format!("proton{}", std::env::consts::EXE_SUFFIX);
+    let server = Some(own.with_file_name(name))
+        .filter(|p| p.is_file())
+        .unwrap_or(own);
+    Ok(Tools {
+        server,
+        plugin: crate::shared::plugin_dir(),
+    })
+}
+
+/// Everything Proton can say about a project without running it. What the
+/// project was before the turn tells what a person has to agree to.
+pub struct Checks {
+    dir: PathBuf,
+    before: Option<Project>,
+}
+
+impl Checks {
+    pub fn new(dir: &Path) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            before: project::load(dir).ok(),
+        }
+    }
+
+    /// Access that is wider than before, and examples and properties that
+    /// are gone or changed: the checks themselves are not an agent's to
+    /// loosen.
+    fn held(&self, now: &Project, schema: &Schema) -> Vec<String> {
+        let Some(before) = &self.before else {
+            return Vec::new();
+        };
+        let mut held = Vec::new();
+        if let Some(old) = &before.schema {
+            let z3 = Z3::default();
+            for f in Verifier::new(schema, &z3).diff(old) {
+                if f.property != "gained" {
+                    continue;
+                }
+                match f.status {
+                    Status::Refuted => {
+                        held.push(format!("access to {} widened: {}", f.model, f.message));
+                    }
+                    Status::Unknown => held.push(format!(
+                        "whether access to {} widened is not known: {}",
+                        f.model, f.title
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(old) = &before.suite {
+            let now = now.suite.as_ref();
+            let gone = old
+                .cases
+                .iter()
+                .filter(|c| !now.is_some_and(|n| n.cases.iter().any(|m| same(*c, m))))
+                .count()
+                + old
+                    .lists
+                    .iter()
+                    .filter(|c| !now.is_some_and(|n| n.lists.iter().any(|m| same(*c, m))))
+                    .count();
+            if gone > 0 {
+                held.push(format!("{gone} of the access tests are gone or changed"));
+            }
+        }
+        for p in &before.props.items {
+            // What it says, not where it stands in the file.
+            let is = |n: &proton_core::verify::Prop| format!("{n:?}") == format!("{p:?}");
+            if !now.props.items.iter().any(is) {
+                held.push(format!("the property “{}” is gone or changed", p.name));
+            }
+        }
+        held
+    }
+}
+
+fn same(a: &impl serde::Serialize, b: &impl serde::Serialize) -> bool {
+    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+}
+
+impl turn::Checks for Checks {
+    fn check(&self) -> turn::Checked {
+        let mut out = turn::Checked::default();
+        let now = match project::load(&self.dir) {
+            Ok(p) => p,
+            Err(e) => {
+                out.problems
+                    .push(format!("the project cannot be read: {e}"));
+                return out;
+            }
+        };
+        out.problems.extend(now.diagnostics.iter().map(|d| {
+            let place: Vec<&str> = [&d.file, &d.path]
+                .into_iter()
+                .filter_map(|p| p.as_deref())
+                .collect();
+            let help = d.help.as_ref().map(|h| format!(" ({h})"));
+            format!(
+                "{} {}: {}{}",
+                d.code,
+                place.join(", "),
+                d.message,
+                help.unwrap_or_default()
+            )
+        }));
+        let Some(schema) = &now.schema else {
+            return out;
+        };
+        for f in checks::prove(schema, &now.props).1 {
+            if f.status == Status::Refuted {
+                out.problems
+                    .push(format!("{}: {} (check {})", f.title, f.message, f.id));
+            }
+        }
+        if let Some(suite) = now.suite.clone() {
+            let run = checks::cases(&self.dir, schema, suite);
+            for (i, r) in run.results.iter().enumerate().filter(|(i, _)| !run.ok(*i)) {
+                let c = &r.case;
+                out.problems.push(format!(
+                    "access.tests.toml, case {}: {} {} {} {}#{}{}, but the rules say otherwise",
+                    i + 1,
+                    c.caller,
+                    if c.expect { "may" } else { "may not" },
+                    c.action.as_str(),
+                    c.model,
+                    c.id,
+                    c.field
+                        .as_ref()
+                        .map(|f| format!(".{f}"))
+                        .unwrap_or_default(),
+                ));
+            }
+            for l in run.listed.iter().filter(|l| !l.passed) {
+                out.problems.push(format!(
+                    "access.tests.toml: {} lists {} {:?}, expected {:?}",
+                    l.case.caller, l.case.model, l.found, l.case.expect
+                ));
+            }
+            for l in run.lists.iter().filter(|l| !l.passed) {
+                out.problems.push(format!(
+                    "in SQL, {} lists {} {:?}, expected {:?}",
+                    l.caller, l.model, l.listed, l.expected
+                ));
+            }
+        }
+        for d in [Dialect::Sqlite, Dialect::Postgres] {
+            // Where PostgreSQL does not run its files cannot be tried.
+            let Ok(Some(report)) = crate::drift::check(&self.dir, schema, d) else {
+                continue;
+            };
+            let wrong = report.findings.iter().filter(|f| f.error);
+            out.problems
+                .extend(wrong.map(|f| format!("migrations: {} {}", f.code, f.message)));
+        }
+        out.held = self.held(&now, schema);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proton_harness::turn::Checks as _;
+    use std::fs;
+
+    #[test]
+    fn a_check_cannot_be_loosened_unseen() {
+        let dir = std::env::temp_dir().join(format!("proton-held-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("schema")).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+        write(
+            "schema/app.cedarschema",
+            "entity Shop {};\nentity Item in [Shop] { shop: Shop, listed: Bool };\n",
+        );
+        let rule = |when: &str| {
+            format!("permit (principal, action == Action::\"read\", resource is Item)\nwhen {{ {when} }};\n")
+        };
+        write("schema/access.cedar", &rule("resource.listed"));
+        let tests = "[fixtures]\nShop = [{ id = 1 }]\nItem = [{ id = 5, shop = 1, listed = false }]\nHuman = [{ id = 9 }]\n";
+        let case = "[[case]]\ncaller = \"human:9\"\ntenant = 1\nmodel = \"Item\"\nid = 5\naction = \"read\"\nexpect = false\n";
+        write("access.tests.toml", &format!("{tests}{case}"));
+
+        let checks = Checks::new(&dir);
+        let now = checks.check();
+        assert_eq!((now.problems, now.held), (vec![], vec![]));
+
+        write("schema/access.cedar", &rule("true"));
+        assert!(!checks.check().problems.is_empty(), "the case fails");
+        write("access.tests.toml", tests);
+        let now = checks.check();
+        assert!(now.held.iter().any(|h| h.contains("Item widened")));
+        assert!(now.held.iter().any(|h| h.contains("tests are gone")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -1,0 +1,10 @@
+{"type": "thread.started", "thread_id": "01a29a82-5bbb-7d90-880b-60c4d37dd33c"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "Model metadata for `m` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.", "severity": "warning"}}
+{"type": "turn.started"}
+{"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": "I write a file."}}
+{"type": "item.started", "item": {"id": "item_2", "type": "command_execution", "command": "/usr/bin/bash -lc 'echo hi > d.txt'", "aggregated_output": "", "exit_code": null, "status": "in_progress"}}
+{"type": "item.completed", "item": {"id": "item_2", "type": "command_execution", "command": "/usr/bin/bash -lc 'echo hi > d.txt'", "aggregated_output": "", "exit_code": 0, "status": "completed"}}
+{"type": "item.started", "item": {"id": "item_3", "type": "command_execution", "command": "/usr/bin/bash -lc 'cat d.txt; exit 3'", "aggregated_output": "", "exit_code": null, "status": "in_progress"}}
+{"type": "item.completed", "item": {"id": "item_3", "type": "command_execution", "command": "/usr/bin/bash -lc 'cat d.txt; exit 3'", "aggregated_output": "hi\n", "exit_code": 3, "status": "failed"}}
+{"type": "item.completed", "item": {"id": "item_4", "type": "agent_message", "text": "Done."}}
+{"type": "turn.completed", "usage": {"input_tokens": 300, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 60, "reasoning_output_tokens": 0}}

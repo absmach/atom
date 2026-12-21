@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 proton-core.workspace = true
+proton-harness.workspace = true
 proton-cli.workspace = true
 proton-z3.workspace = true
 anyhow.workspace = true

@@ -1,7 +1,7 @@
 //! The checks on the access rules: the proofs, what each role may do, and the
 //! cases of `access.tests.toml`.
 
-use proton_cli::sandbox::{ListCheck, Sandbox, SqlCase};
+use crate::sandbox::{ListCheck, Sandbox, SqlCase};
 use proton_core::cases::{self, CaseResult, Suite};
 use proton_core::eval::World;
 use proton_core::project::Project;
@@ -86,7 +86,7 @@ pub fn cases(dir: &Path, schema: &Schema, suite: Suite) -> Run {
     let results = cases::run(schema, &suite);
     let listed = cases::run_lists(schema, &suite);
     let checks = (|| {
-        let (ddl, _) = proton_cli::migrations::tables_sql(dir, schema, Dialect::Sqlite)?;
+        let (ddl, _) = crate::migrations::tables_sql(dir, schema, Dialect::Sqlite)?;
         let sb = Sandbox::with_tables(&ddl)?;
         sb.load(schema, &suite)?;
         let mut lists = sb.lists(schema, &suite)?;

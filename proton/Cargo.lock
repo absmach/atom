@@ -7078,6 +7078,7 @@ dependencies = [
  "clap",
  "postgres",
  "proton-core",
+ "proton-harness",
  "proton-z3",
  "regex",
  "rusqlite",
@@ -7135,6 +7136,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "proton-harness"
+version = "2.0.0-rc.1"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "proton-server"
 version = "2.0.0-rc.1"
 dependencies = [
@@ -7145,6 +7156,7 @@ dependencies = [
  "portable-pty",
  "proton-cli",
  "proton-core",
+ "proton-harness",
  "proton-studio",
  "serde",
  "serde_json",
@@ -7161,6 +7173,7 @@ dependencies = [
  "notify 8.2.2",
  "proton-cli",
  "proton-core",
+ "proton-harness",
  "proton-z3",
  "quick-xml 0.41.0",
  "serde",

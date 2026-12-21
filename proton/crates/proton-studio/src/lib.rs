@@ -7,7 +7,7 @@ pub mod agent;
 pub mod answers;
 pub mod asks;
 pub mod brief;
-pub mod checks;
+pub use proton_cli::checks;
 pub mod data;
 pub mod database;
 pub mod drift;

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server", "apps/gpui", "apps/desktop"]
-default-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server"]
+members = ["crates/proton-core", "crates/proton-harness", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server", "apps/gpui", "apps/desktop"]
+default-members = ["crates/proton-core", "crates/proton-harness", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server"]
 
 [workspace.package]
 version = "2.0.0-rc.1"
@@ -11,6 +11,7 @@ repository = "https://github.com/absmach/proton"
 
 [workspace.dependencies]
 proton-core = { path = "crates/proton-core" }
+proton-harness = { path = "crates/proton-harness" }
 proton-z3 = { path = "crates/proton-z3" }
 proton-cli = { path = "crates/proton-cli" }
 proton-studio = { path = "crates/proton-studio" }

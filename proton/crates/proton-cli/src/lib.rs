@@ -1,7 +1,9 @@
 //! The `proton` command line, the MCP server and the SQLite and Postgres
 //! sandboxes.
 
+pub mod agent;
 pub mod catalog;
+pub mod checks;
 pub mod db;
 pub mod docker_pg;
 pub mod draft;

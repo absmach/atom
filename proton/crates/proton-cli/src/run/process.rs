@@ -2,11 +2,13 @@
 //! are stopped together with whatever they started themselves.
 
 use anyhow::{bail, Context as _, Result};
+pub use proton_harness::process::command;
+use proton_harness::process::Group;
 use std::collections::VecDeque;
 use std::io::{BufRead as _, BufReader, Read};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -56,24 +58,6 @@ pub fn free_port() -> Result<u16> {
         .port())
 }
 
-/// Starts the program in this process's place, beside a watcher that stops
-/// the group when our end of its input closes: when we end, however we do.
-#[cfg(unix)]
-const WATCHED: &str =
-    "exec 3<&0; { cat <&3; kill -TERM 0; } >/dev/null 2>&1 & exec \"$@\" </dev/null 3<&-";
-
-/// A command that runs `program`, to set up and give to [`Process::start`].
-pub fn command(program: &Path) -> Command {
-    #[cfg(unix)]
-    {
-        let mut c = Command::new("/bin/sh");
-        c.args(["-c", WATCHED, "sh"]).arg(program);
-        c
-    }
-    #[cfg(not(unix))]
-    Command::new(program)
-}
-
 /// Work on a thread of its own beside the run, which ends when this is
 /// dropped: it watches the flag it gets.
 pub struct Beside {
@@ -102,20 +86,13 @@ impl Drop for Beside {
 }
 
 pub struct Process {
-    child: Child,
+    child: Group,
     last: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl Process {
-    pub fn start(mut command: Command, log: &Log) -> Result<Self> {
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        // A group of its own, to stop what it starts with it.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command.spawn().context("starting a program")?;
+    pub fn start(command: Command, log: &Log) -> Result<Self> {
+        let mut child = Group::start(command)?;
         let last = Arc::new(Mutex::new(VecDeque::new()));
         let pipes: [Option<Box<dyn Read + Send>>; 2] = [
             child.stdout.take().map(|p| Box::new(p) as _),
@@ -144,7 +121,7 @@ impl Process {
     }
 
     pub fn ended(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
+        self.child.ended()
     }
 
     /// Why it ended: its error, or the last it said.
@@ -212,40 +189,16 @@ impl Process {
         }
         None
     }
-
-    #[cfg(unix)]
-    fn signal(&self, signal: &str) {
-        let _ = Command::new("kill")
-            .args([signal, "--", &format!("-{}", self.child.id())])
-            .stderr(Stdio::null())
-            .status();
-    }
 }
 
 fn answers(port: u16, path: &str) -> bool {
     super::http::ask(port, "GET", path, &[], "").is_ok_and(|a| a.status == 200)
 }
 
-impl Drop for Process {
-    /// Ask it to stop, and make it after five seconds.
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        {
-            self.signal("-TERM");
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !self.ended() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            self.signal("-KILL");
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::process::Stdio;
 
     fn sh(script: &str) -> Process {
         let mut c = command(Path::new("/bin/sh"));
