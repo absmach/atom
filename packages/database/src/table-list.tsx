@@ -2,10 +2,11 @@
 
 import { cn } from "@atom/ui/cn";
 import { Input } from "@atom/ui/input";
+import { Link } from "@atom/ui/navigation";
 import { ChevronRight, Search, Table2 } from "lucide-react";
-import Link from "next/link";
 import * as React from "react";
-import type { DbTable } from "@/lib/database";
+import { tableHref, useDatabase } from "./client";
+import type { DbTable } from "./sql";
 
 export function rowCount(table: DbTable) {
   if (table.rows === null) return "";
@@ -82,12 +83,13 @@ function Heading({ children }: { children: React.ReactNode }) {
 }
 
 function Links({ tables, current }: { tables: DbTable[]; current: DbTable }) {
+  const { path } = useDatabase();
   return (
     <ul className="mt-1 grid gap-0.5">
       {tables.map((t) => (
         <li key={t.name}>
           <Link
-            href={`/database?table=${encodeURIComponent(t.name)}`}
+            href={tableHref(path, t.name)}
             aria-current={t === current ? "page" : undefined}
             className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-tint aria-[current=page]:font-medium aria-[current=page]:text-link"
           >

@@ -14,19 +14,17 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Eye, X } from "lucide-react";
 import * as React from "react";
-import { useTenant } from "@/components/app-shell/tenant-provider";
+import { useDatabase } from "./client";
 import {
   asCaller,
   type Catalog,
   callersSql,
   type DbTable,
-  databaseRequest,
   ident,
   type Page,
   type SeenAs,
   tenantsSql,
-} from "@/lib/database";
-import { GLOBAL_TENANT } from "@/lib/tenant/context";
+} from "./sql";
 
 const OUTSIDE = "outside";
 const CALLERS = 20;
@@ -39,7 +37,7 @@ export function ViewAs({
   onView: (seen: SeenAs) => void;
 }) {
   const { dialect, items } = catalog;
-  const { selection } = useTenant();
+  const { client, tenant: current } = useDatabase();
   const [open, setOpen] = React.useState(false);
   const [caller, setCaller] = React.useState<ComboOption | null>(null);
   const [callerId, setCallerId] = React.useState("");
@@ -52,7 +50,7 @@ export function ViewAs({
   }) {
     const sql = callersSql(items, at.search.trim(), dialect);
     if (!sql) return { items: [], nextOffset: null };
-    const page = await databaseRequest<Page>("/query", {
+    const page = await client.request<Page>("/query", {
       body: { sql, limit: CALLERS, offset: at.offset },
       signal: at.signal,
     });
@@ -67,10 +65,10 @@ export function ViewAs({
   }
 
   const { data, error, isFetching } = useQuery({
-    queryKey: ["database-tenants", callerId],
+    queryKey: ["database-tenants", client.id, callerId],
     enabled: callerId !== "",
     queryFn: ({ signal }) =>
-      databaseRequest<Page>("/query", {
+      client.request<Page>("/query", {
         body: { sql: tenantsSql(items, callerId, dialect), limit: 1000 },
         signal,
       }),
@@ -81,15 +79,11 @@ export function ViewAs({
     name: name ?? id ?? "",
   }));
   // Who runs the platform may work in a tenant without being its member.
-  if (
-    data &&
-    selection.id !== GLOBAL_TENANT &&
-    !tenants.some((t) => t.id === selection.id)
-  ) {
-    tenants.push({ id: selection.id, name: selection.name });
+  if (data && current && !tenants.some((t) => t.id === current.id)) {
+    tenants.push(current);
   }
   const suggested =
-    tenants.find((t) => t.id === selection.id)?.id ?? tenants[0]?.id ?? OUTSIDE;
+    tenants.find((t) => t.id === current?.id)?.id ?? tenants[0]?.id ?? OUTSIDE;
   const tenant = picked ?? suggested;
 
   return (
@@ -113,7 +107,7 @@ export function ViewAs({
               setPicked(null);
             }}
             onSelectedChange={setCaller}
-            queryKey={["database-callers"]}
+            queryKey={["database-callers", client.id]}
             fetchPage={callers}
             placeholder="A person, device or service"
             searchPlaceholder="Find by name"
@@ -172,11 +166,12 @@ export function SeenAsBar({
   table: DbTable;
   onStop: () => void;
 }) {
+  const { client } = useDatabase();
   const sql = `SELECT count(*) FROM ${ident(table.name)}`;
   const { data } = useQuery({
-    queryKey: ["database-seen", sql, asCaller(seen)],
+    queryKey: ["database-seen", client.id, sql, asCaller(seen)],
     queryFn: ({ signal }) =>
-      databaseRequest<Page>("/query", {
+      client.request<Page>("/query", {
         body: { sql, ...asCaller(seen) },
         signal,
       }),

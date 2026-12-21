@@ -10,8 +10,8 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@atom/database": "workspace:*",
     "@atom/ui": "workspace:*",
-    "@codemirror/lang-sql": "^6.10.0",
     "@hookform/resolvers": "^5.2.0",
     "@peculiar/x509": "^2.0.0",
     "@tanstack/react-query": "catalog:",

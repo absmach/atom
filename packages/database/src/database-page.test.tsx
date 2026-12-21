@@ -1,16 +1,12 @@
+import { NavigationProvider } from "@atom/ui/navigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DatabasePage } from "@/components/database/database-page";
+import { type DatabaseClient, DatabaseProvider, databaseOver } from "./client";
+import { DatabasePage } from "./database-page";
 
-const mocks = vi.hoisted(() => ({ searchParams: new URLSearchParams() }));
-
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
-  useSearchParams: () => mocks.searchParams,
-}));
-vi.mock("@/components/database/sql-editor", () => ({
+vi.mock("./sql-editor", () => ({
   SqlEditor: (p: { value: string; onChange: (v: string) => void }) => (
     <textarea
       aria-label="SQL"
@@ -44,13 +40,15 @@ const tables = ["audit_logs", "shop", "human"].map((name) => ({
 describe("DatabasePage", () => {
   let asked: { sql: string; write?: boolean; as?: unknown }[];
   let refused: Response | undefined;
+  let search: URLSearchParams;
+  let client: DatabaseClient;
 
   beforeEach(() => {
     asked = [];
     refused = undefined;
-    mocks.searchParams = new URLSearchParams();
-    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      if (url === "/api/database")
+    search = new URLSearchParams();
+    client = databaseOver("test", async (path, init) => {
+      if (path === "")
         return refused ?? Response.json({ dialect: "postgres", items: tables });
       const q = JSON.parse(String(init.body));
       asked.push(q);
@@ -74,15 +72,23 @@ describe("DatabasePage", () => {
       });
     });
   });
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-  });
+  afterEach(cleanup);
 
   function show() {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <DatabasePage />
+        <NavigationProvider
+          value={{
+            Link: ({ scroll: _, replace: __, ...link }) => <a {...link} />,
+            pathname: "/database",
+            search,
+            navigate: () => {},
+          }}
+        >
+          <DatabaseProvider value={{ client, path: "/database", tenant: null }}>
+            <DatabasePage />
+          </DatabaseProvider>
+        </NavigationProvider>
       </QueryClientProvider>,
     );
   }
@@ -121,7 +127,7 @@ describe("DatabasePage", () => {
   });
 
   it("runs no SQL from its address", async () => {
-    mocks.searchParams = new URLSearchParams(
+    search = new URLSearchParams(
       "table=shop&column=name&value=' OR 1=1&sql=DELETE FROM shop",
     );
     show();

@@ -17,7 +17,7 @@ import {
   shortId,
   tenantsSql,
   updateSql,
-} from "./database";
+} from "./sql";
 
 function column(name: string, type = "text", more: Partial<DbColumn> = {}) {
   return {

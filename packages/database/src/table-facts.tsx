@@ -1,4 +1,5 @@
 import { Badge } from "@atom/ui/badge";
+import { Link } from "@atom/ui/navigation";
 import {
   Table,
   TableBody,
@@ -7,10 +8,11 @@ import {
   TableHeader,
   TableRow,
 } from "@atom/ui/table";
-import Link from "next/link";
-import type { DbTable } from "@/lib/database";
+import { tableHref, useDatabase } from "./client";
+import type { DbTable } from "./sql";
 
 export function ColumnList({ table }: { table: DbTable }) {
+  const { path } = useDatabase();
   return (
     <div className="grid gap-6">
       <div className="rounded-md border bg-card">
@@ -43,7 +45,7 @@ export function ColumnList({ table }: { table: DbTable }) {
                     ) : null}
                     {c.references ? (
                       <Link
-                        href={`/database?table=${encodeURIComponent(c.references)}`}
+                        href={tableHref(path, c.references)}
                         className="text-link hover:underline"
                       >
                         → {c.references}

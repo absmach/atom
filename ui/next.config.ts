@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: workspace,
   turbopack: { root: workspace },
   // The shared packages are TypeScript; there is no build of them.
-  transpilePackages: ["@atom/ui"],
+  transpilePackages: ["@atom/ui", "@atom/database"],
   reactCompiler: true,
 };
 

@@ -1,15 +1,14 @@
 "use client";
 
 import { Button } from "@atom/ui/button";
+import { Link } from "@atom/ui/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil, Trash2, X } from "lucide-react";
-import Link from "next/link";
-import { recordHref, Value } from "@/components/database/value";
+import { tableHref, useDatabase } from "./client";
 import {
   asCaller,
   type Catalog,
   type DbTable,
-  databaseRequest,
   deleteSql,
   incoming,
   incomingSql,
@@ -18,7 +17,8 @@ import {
   referenceOf,
   type SeenAs,
   updateSql,
-} from "@/lib/database";
+} from "./sql";
+import { Value } from "./value";
 
 /** A row in full: its values, what names it, and the SQL to change it. */
 export function RecordPanel({
@@ -127,6 +127,7 @@ function NamedBy({
   id: string;
   seen: SeenAs | null;
 }) {
+  const { client, path } = useDatabase();
   const from = incoming(
     // The other tables look empty to anyone else.
     seen ? catalog.items.filter((t) => t.app) : catalog.items,
@@ -134,9 +135,9 @@ function NamedBy({
   );
   const sql = incomingSql(catalog.items, from, id, catalog.dialect);
   const { data } = useQuery({
-    queryKey: ["database-incoming", sql, asCaller(seen)],
+    queryKey: ["database-incoming", client.id, sql, asCaller(seen)],
     queryFn: ({ signal }) =>
-      databaseRequest<Page>("/query", {
+      client.request<Page>("/query", {
         body: { sql, limit: 1000, ...asCaller(seen) },
         signal,
       }),
@@ -157,7 +158,7 @@ function NamedBy({
         return (
           <Link
             key={place}
-            href={recordHref(name, column, id)}
+            href={tableHref(path, name, { column, value: id })}
             className="flex items-baseline gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
           >
             <span className="text-link">{name}</span>

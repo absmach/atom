@@ -5,7 +5,7 @@ import { codeTheme } from "@atom/ui/code-theme";
 import { PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
 import { EditorView, keymap, Prec } from "@uiw/react-codemirror";
 import * as React from "react";
-import type { Catalog } from "@/lib/database";
+import type { Catalog } from "./sql";
 
 /** SQL with the names of the catalog to complete; Ctrl or ⌘ + Enter runs it. */
 export function SqlEditor({

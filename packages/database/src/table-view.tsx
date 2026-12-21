@@ -22,18 +22,14 @@ import {
 import { ChevronLeft, ChevronRight, Play, Plus, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
-import { RecordPanel } from "@/components/database/record-panel";
-import { ResultGrid } from "@/components/database/result-grid";
-import { SqlEditor } from "@/components/database/sql-editor";
-import { ColumnList, IndexList } from "@/components/database/table-facts";
-import { rowCount } from "@/components/database/table-list";
-import { SeenAsBar, ViewAs } from "@/components/database/view-as";
+import { useDatabase } from "./client";
+import { RecordPanel } from "./record-panel";
+import { ResultGrid } from "./result-grid";
 import {
   type Answer,
   asCaller,
   type Catalog,
   type DbTable,
-  databaseRequest,
   givesRowsOf,
   insertSql,
   namings,
@@ -43,7 +39,11 @@ import {
   selectSql,
   shortId,
   type View,
-} from "@/lib/database";
+} from "./sql";
+import { SqlEditor } from "./sql-editor";
+import { ColumnList, IndexList } from "./table-facts";
+import { rowCount } from "./table-list";
+import { SeenAsBar, ViewAs } from "./view-as";
 
 const PAGE_SIZE = 100;
 
@@ -65,6 +65,7 @@ export function TableView({
   onSee: (seen: SeenAs | null) => void;
 }) {
   const { dialect, items } = catalog;
+  const { client } = useDatabase();
   const queryClient = useQueryClient();
   const [tab, setTab] = React.useState("rows");
   const [view, setView] = React.useState<View>({ only });
@@ -78,9 +79,9 @@ export function TableView({
 
   const names = React.useMemo(() => namings(items, table), [items, table]);
   const query = useQuery({
-    queryKey: ["database-query", ran, asCaller(seen)],
+    queryKey: ["database-query", client.id, ran, asCaller(seen)],
     queryFn: ({ signal }) =>
-      databaseRequest<Answer>("/query", {
+      client.request<Answer>("/query", {
         body: {
           sql: ran.sql,
           offset: ran.offset,
@@ -97,7 +98,7 @@ export function TableView({
   });
   const write = useMutation({
     mutationFn: ({ sql }: Ran) =>
-      databaseRequest<Page>("/query", {
+      client.request<Page>("/query", {
         body: { sql, write: true, limit: PAGE_SIZE },
       }),
     onSuccess: ({ changed }) => {

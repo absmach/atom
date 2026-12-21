@@ -1,6 +1,7 @@
 "use client";
 
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
+import { useNavigation } from "@atom/ui/navigation";
 import {
   Select,
   SelectContent,
@@ -9,28 +10,22 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { useQuery } from "@tanstack/react-query";
-import { useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
-import { TableList } from "@/components/database/table-list";
-import { TableView } from "@/components/database/table-view";
-import {
-  type Catalog,
-  DatabaseError,
-  databaseRequest,
-  type SeenAs,
-  type View,
-} from "@/lib/database";
+import { DatabaseError, tableHref, useDatabase } from "./client";
+import type { Catalog, SeenAs, View } from "./sql";
+import { TableList } from "./table-list";
+import { TableView } from "./table-view";
 
 export function DatabasePage() {
   // The address names a table and a value to look for, never SQL: a link
   // from elsewhere must not run any.
-  const params = useSearchParams();
-  const router = useRouter();
+  const { search: params, navigate } = useNavigation();
+  const { client, path } = useDatabase();
   // Kept while going from table to table, and gone with the page.
   const [seen, setSeen] = React.useState<SeenAs | null>(null);
   const { data, error } = useQuery({
-    queryKey: ["database"],
-    queryFn: ({ signal }) => databaseRequest<Catalog>("", { signal }),
+    queryKey: ["database", client.id],
+    queryFn: ({ signal }) => client.request<Catalog>("", { signal }),
     retry: false,
     staleTime: 60_000,
   });
@@ -64,9 +59,7 @@ export function DatabasePage() {
         <div className="p-3 pb-0 md:hidden">
           <Select
             value={table.name}
-            onValueChange={(name) =>
-              router.push(`/database?table=${encodeURIComponent(name)}`)
-            }
+            onValueChange={(name) => navigate(tableHref(path, name))}
           >
             <SelectTrigger aria-label="Table" className="w-full">
               <SelectValue />

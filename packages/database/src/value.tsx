@@ -1,9 +1,6 @@
-import Link from "next/link";
-import { shortId } from "@/lib/database";
-
-export function recordHref(table: string, column: string, value: string) {
-  return `/database?${new URLSearchParams({ table, column, value })}`;
-}
+import { Link } from "@atom/ui/navigation";
+import { tableHref, useDatabase } from "./client";
+import { shortId } from "./sql";
 
 /** A value of a row: a link to the record when it names one. */
 export function Value({
@@ -15,12 +12,13 @@ export function Value({
   to: string | null;
   named?: { table: string; label: string };
 }) {
+  const { path } = useDatabase();
   if (value === null)
     return <span className="text-muted-foreground/70 italic">null</span>;
   if (to) {
     return (
       <Link
-        href={recordHref(named?.table ?? to, "id", value)}
+        href={tableHref(path, named?.table ?? to, { column: "id", value })}
         title={value}
         className="text-link hover:underline"
         onClick={(e) => e.stopPropagation()}

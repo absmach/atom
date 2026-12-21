@@ -11,6 +11,7 @@ FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY ui/package.json ui/
 COPY packages/ui/package.json packages/ui/
+COPY packages/database/package.json packages/database/
 # BuildKit cache for pnpm's content-addressable store lets repeated builds
 # skip re-downloading every package tarball when only lockfile hashes match.
 RUN --mount=type=cache,target=/pnpm-store,sharing=locked \

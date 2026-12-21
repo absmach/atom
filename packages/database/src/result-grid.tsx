@@ -2,7 +2,6 @@
 
 import { cn } from "@atom/ui/cn";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
-import { Value } from "@/components/database/value";
 import {
   type DbTable,
   type Page,
@@ -10,7 +9,8 @@ import {
   referenceOf,
   shortId,
   type View,
-} from "@/lib/database";
+} from "./sql";
+import { Value } from "./value";
 
 const NUMERIC = /^(small|big)?int|^integer|^numeric|^real|^double|^decimal/;
 
