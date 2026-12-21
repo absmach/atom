@@ -1,8 +1,21 @@
 import type { AtomCanvas } from "@atom/canvas";
-import { Canvas as Board, type Mode, type Tile } from "@atom/canvas/react";
+import {
+  Canvas as Board,
+  type Element,
+  type Mode,
+  type Tile,
+} from "@atom/canvas/react";
 import { Button } from "@atom/ui/button";
 import { useQuery } from "@tanstack/react-query";
-import { Hand, Maximize, MousePointer2, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  Crosshair,
+  Hand,
+  Maximize,
+  MousePointer2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import * as React from "react";
 import { ask, send } from "../server";
 import type { Ui } from "./ui";
@@ -31,6 +44,11 @@ export function Canvas({ ui }: { ui: Ui }) {
   const [mode, setMode] = React.useState<Mode>("move");
   const [selected, setSelected] = React.useState<string | null>(null);
   const board = React.useRef<AtomCanvas>(null);
+  const [zoom, setZoom] = React.useState(0);
+  const [picked, setPicked] = React.useState<{
+    tile: string;
+    element: Element;
+  } | null>(null);
   const { data, error, isFetching } = useQuery({
     queryKey: ["ui", "canvas", chosen],
     queryFn: ({ signal }) =>
@@ -100,6 +118,16 @@ export function Canvas({ ui }: { ui: Ui }) {
             <MousePointer2 /> Use
           </Button>
           <Button
+            size="sm"
+            variant={mode === "point" ? "secondary" : "ghost"}
+            aria-pressed={mode === "point"}
+            title="Point at an element of the chosen screen"
+            disabled={!selected}
+            onClick={() => setMode("point")}
+          >
+            <Crosshair /> Point
+          </Button>
+          <Button
             size="icon"
             variant="ghost"
             aria-label="Zoom out"
@@ -116,6 +144,15 @@ export function Canvas({ ui }: { ui: Ui }) {
             <ZoomIn />
           </Button>
           <Button
+            size="sm"
+            variant="ghost"
+            className="w-14 tabular-nums"
+            title="The screens at their own size"
+            onClick={() => board.current?.zoomTo(1)}
+          >
+            {Math.round(zoom * 100)}%
+          </Button>
+          <Button
             size="icon"
             variant="ghost"
             aria-label="Show every screen"
@@ -130,18 +167,32 @@ export function Canvas({ ui }: { ui: Ui }) {
       ) : !data ? (
         <Say>{isFetching ? "Finding what each screen shows…" : ""}</Say>
       ) : (
-        <Board
-          ref={board}
-          className="min-h-0 grow"
-          label={`The screens as ${chosen}`}
-          tiles={tiles}
-          token={data.token}
-          size={data.size}
-          mode={mode}
-          pins={[]}
-          selected={selected}
-          onSelect={setSelected}
-        />
+        <div className="flex min-h-0 grow">
+          <Board
+            ref={board}
+            className="min-h-0 grow"
+            label={`The screens as ${chosen}`}
+            tiles={tiles}
+            token={data.token}
+            size={data.size}
+            mode={mode}
+            pins={[]}
+            selected={selected}
+            onSelect={(key) => {
+              setSelected(key);
+              if (!key && mode !== "move") setMode("move");
+            }}
+            onZoom={setZoom}
+            onPick={(tile, element) => setPicked({ tile, element })}
+          />
+          {picked ? (
+            <Picked
+              {...picked}
+              title={tiles.find((t) => t.key === picked.tile)?.title ?? ""}
+              onClose={() => setPicked(null)}
+            />
+          ) : null}
+        </div>
       )}
     </div>
   );
@@ -194,4 +245,80 @@ function usePictures(ui: Ui, role: string) {
     };
   }, [key]);
   return urls;
+}
+
+/** What was pointed at: where it is written, and what it is. */
+function Picked({
+  title,
+  element: e,
+  onClose,
+}: {
+  tile: string;
+  title: string;
+  element: Element;
+  onClose: () => void;
+}) {
+  const { data, error } = useQuery({
+    queryKey: ["ui", "source", e.at],
+    queryFn: ({ signal }) =>
+      ask<{ file: string; line: number; from: number; lines: string[] }>(
+        `/ui/source?${new URLSearchParams({ at: e.at ?? "" })}`,
+        { signal },
+      ),
+    enabled: !!e.at,
+  });
+  return (
+    <aside
+      aria-label="What you pointed at"
+      className="grid w-80 shrink-0 content-start gap-3 overflow-y-auto border-l bg-card p-4 text-sm"
+    >
+      <header className="flex items-start gap-2">
+        <div className="grow">
+          <h2 className="font-semibold">
+            {e.field
+              ? `The ${e.field}`
+              : e.text
+                ? `“${e.text.slice(0, 40)}”`
+                : `A ${e.tag}`}
+          </h2>
+          <p className="text-muted-foreground">on {title}</p>
+        </div>
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="Close"
+          onClick={onClose}
+        >
+          <X />
+        </Button>
+      </header>
+      {e.at ? (
+        error ? (
+          <p className="text-destructive">{error.message}</p>
+        ) : data ? (
+          <figure className="grid gap-1">
+            <figcaption className="text-muted-foreground">
+              {data.file}, line {data.line}
+              {e.exact ? "" : " (the nearest element written in the source)"}
+            </figcaption>
+            <pre className="overflow-x-auto rounded-md border bg-muted/40 p-2 font-mono text-xs leading-5">
+              {data.lines.map((l, i) => (
+                <div
+                  key={`${data.from + i}`}
+                  className={data.from + i === data.line ? "bg-primary/10" : ""}
+                >
+                  {l || " "}
+                </div>
+              ))}
+            </pre>
+          </figure>
+        ) : null
+      ) : (
+        <p className="text-muted-foreground">
+          The page does not say where this is written. It is found again by{" "}
+          <code className="break-all font-mono text-xs">{e.selector}</code>.
+        </p>
+      )}
+    </aside>
+  );
 }

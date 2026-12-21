@@ -12,6 +12,7 @@ type Events = {
   onPin?: (key: string) => void;
   onReady?: (key: string, path: string, marks: boolean) => void;
   onMoved?: (key: string, path: string) => void;
+  onZoom?: (zoom: number) => void;
 };
 
 /** The board, for React. Its element is the ref, for what props do not say. */
@@ -85,6 +86,7 @@ export const Canvas = React.forwardRef<
           ),
       ],
       ["moved", (e) => events.current.onMoved?.(detail(e).key, detail(e).path)],
+      ["zoom", (e) => events.current.onZoom?.(detail(e).zoom)],
     ];
     for (const [type, h] of handlers) c.addEventListener(type, h);
     return () => {

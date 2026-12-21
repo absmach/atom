@@ -43,13 +43,17 @@ const STYLE = `
 .head small { color: var(--canvas-muted, #6b6b66); }
 .screen { position: absolute; inset: 0; border-radius: 10px; overflow: hidden; background: var(--canvas-card, #fff); box-shadow: 0 1px 3px #0002, 0 12px 32px #0001; }
 .tile[aria-selected="true"] .screen { outline: 4px solid var(--canvas-accent, #6d5dfc); }
-iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; background: #fff; }
+iframe { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; background: #fff; }
 .tile[aria-selected="true"][data-mode="use"] iframe, .tile[aria-selected="true"][data-mode="point"] iframe { pointer-events: auto; }
+.tile[data-live] .picture, .tile[data-live] .none { display: none; }
 .picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .none { position: absolute; inset: 0; display: grid; place-items: center; padding: 48px; text-align: center; font-size: 28px; color: var(--canvas-muted, #6b6b66); }
-.cover { position: absolute; inset: 0; cursor: pointer; }
+.cover { position: absolute; z-index: 2; inset: 0; cursor: pointer; }
 .tile[aria-selected="true"][data-mode="use"] .cover, .tile[aria-selected="true"][data-mode="point"] .cover { display: none; }
-.pins { position: absolute; inset: 0; pointer-events: none; }
+.shield { position: absolute; inset: 0; display: none; cursor: grab; z-index: 3; }
+:host([data-panning]) .shield { display: block; }
+:host([data-panning]) .shield:active { cursor: grabbing; }
+.pins { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
 .pin { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50% 50% 50% 4px; background: var(--canvas-accent, #6d5dfc); color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 12px; pointer-events: auto; cursor: pointer; transform-origin: 13px 13px; box-shadow: 0 1px 4px #0004; }
 .pin[data-done] { background: var(--canvas-muted, #6b6b66); }
 `;
@@ -78,6 +82,8 @@ export class AtomCanvas extends HTMLElement {
   #last = 0;
   #moving = 0;
   #watch = 0;
+  #gliding = 0;
+  #told = 0;
   #size = { width: 0, height: 0 };
   #fitted = false;
 
@@ -88,7 +94,9 @@ export class AtomCanvas extends HTMLElement {
     style.textContent = STYLE;
     this.#board = document.createElement("div");
     this.#board.className = "board";
-    root.append(style, this.#board);
+    const shield = document.createElement("div");
+    shield.className = "shield";
+    root.append(style, this.#board, shield);
     this.#listen();
   }
 
@@ -216,12 +224,40 @@ export class AtomCanvas extends HTMLElement {
       h: Math.max(...ys) - Math.min(...ys),
     };
     const zoom = Math.min(2, (width - 64) / box.w, (height - 64) / box.h);
-    this.#view = {
+    this.#glide({
       zoom,
       x: (width - box.w * zoom) / 2 - box.x * zoom,
       y: (height - box.h * zoom) / 2 - box.y * zoom,
+    });
+  }
+
+  /** Go to a view in a few frames, unless people asked for less motion. */
+  #glide(to: { x: number; y: number; zoom: number }) {
+    cancelAnimationFrame(this.#gliding);
+    const from = { ...this.#view };
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (still || !this.isConnected) {
+      this.#view = to;
+      this.#draw();
+      return;
+    }
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / 220);
+      const k = 1 - (1 - t) ** 3;
+      // Zoom on a log scale, so that it feels even.
+      const zoom = from.zoom * (to.zoom / from.zoom) ** k;
+      const at = (a: number, b: number) => a + (b - a) * k;
+      this.#view = { zoom, x: at(from.x, to.x), y: at(from.y, to.y) };
+      this.#draw();
+      if (t < 1) this.#gliding = requestAnimationFrame(step);
     };
-    this.#draw();
+    this.#gliding = requestAnimationFrame(step);
+  }
+
+  /** Zoom to a level about the middle: 1 is the screens' own size. */
+  zoomTo(zoom: number) {
+    this.zoom(zoom / this.#view.zoom);
   }
 
   /** Zoom by `factor` about a point of the element, its middle by default. */
@@ -298,6 +334,7 @@ export class AtomCanvas extends HTMLElement {
   #drop(key: string) {
     const live = this.#live.get(key);
     live?.frame.remove();
+    this.#nodes.get(key)?.removeAttribute("data-live");
     this.#live.delete(key);
   }
 
@@ -331,6 +368,10 @@ export class AtomCanvas extends HTMLElement {
       this.#frame = 0;
       const { x, y, zoom } = this.#view;
       this.#board.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+      if (zoom !== this.#told) {
+        this.#told = zoom;
+        this.#emit("zoom", { zoom });
+      }
       // Titles stay the size to read.
       this.style.setProperty("--unzoom", String(1 / zoom));
       for (const node of this.#nodes.values()) {
@@ -405,6 +446,7 @@ export class AtomCanvas extends HTMLElement {
       const live: Live = { frame, ready: false, seen: now };
       frame.addEventListener("load", () => {
         live.ready = true;
+        this.#nodes.get(t.key)?.setAttribute("data-live", "");
         this.say({ type: "hello" }, t.key);
         this.#draw();
       });
@@ -505,6 +547,15 @@ export class AtomCanvas extends HTMLElement {
     );
     this.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 && e.button !== 1) return;
+      // Middle button pans always; the left one on the board, or with space.
+      const panning = e.button === 1 || this.hasAttribute("data-panning");
+      if (
+        !panning &&
+        this.#mode !== "move" &&
+        this.#tileAt(e.clientX, e.clientY) === this.#selected &&
+        this.#selected
+      )
+        return;
       drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
       moved = false;
       this.setPointerCapture(e.pointerId);
@@ -532,6 +583,20 @@ export class AtomCanvas extends HTMLElement {
       const key = this.#tileAt(e.clientX, e.clientY);
       if (key) this.fit(key);
     });
+    // Space held: the board moves, whatever the mode, as in drawing tools.
+    const space = (down: boolean) => (e: KeyboardEvent) => {
+      if (e.key !== " " || e.repeat) return;
+      const typing = (e.composedPath()[0] as HTMLElement)?.closest?.(
+        "input, textarea, [contenteditable]",
+      );
+      if (typing) return;
+      if (down && !this.matches(":hover")) return;
+      e.preventDefault();
+      this.toggleAttribute("data-panning", down);
+    };
+    addEventListener("keydown", space(true));
+    addEventListener("keyup", space(false));
+    addEventListener("blur", () => this.removeAttribute("data-panning"));
     this.addEventListener("keydown", (e) => {
       const step = e.shiftKey ? 200 : 60;
       const keys: Record<string, () => void> = {
