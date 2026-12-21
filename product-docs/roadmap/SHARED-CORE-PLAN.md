@@ -10,7 +10,7 @@ without a window, so that Atomic can run it later.
 **Decided.** React for Studio, no Svelte. Atomic stays on Phoenix. Atom serves
 its own UI, without a Next.js server. Current Atomic apps need no migration.
 
-**Not in this plan.** Canvas and annotations, templates, any change to Atomic,
+**Not in this plan.** Templates, any change to Atomic,
 Clara or Airlock, conditional writes (M72). Atomic's repository is private and
 this one is public, so no Atomic source is copied here. The harness is written
 new.
@@ -47,7 +47,7 @@ Rules that keep it shareable:
 ## Working rules while unattended
 
 **Changed on 2026-12-21:** full test suites, documentation, CI and image builds
-moved out of phases 3 to 7 into phase 8. Until then a commit has to compile and
+moved out of phases 3 to 7 into phase 9. Until then a commit has to compile and
 pass the tests of what it changed, and a phase its exit test on the real program.
 
 1. **Work order.** Phases run in order. Every commit builds and passes its
@@ -133,7 +133,7 @@ origin, or with `../` are refused.
 | 4 | Add agents in a terminal | xterm over a WebSocket: several sessions, resize, stop, restart. Claude Code, Codex, OpenCode and Pi, each with Proton's tools where the agent supports them. |
 
 GPUI Studio stays as it is, with its name and build commands, until the last
-commit of phase 8. The new one is `proton-studio-next` until then.
+commit of phase 9. The new one is `proton-studio-next` until then.
 
 **Exit test and gate.** Open a sample app, look through its tables, add rows,
 apply a migration, run it, sign in, and start a terminal agent. Tested as the
@@ -189,7 +189,47 @@ installed into a scratch folder, not system-wide.
 rule, the checks catch it, the repair passes, and undo restores every file. Stop
 leaves no process behind.
 
-## Phase 8 · Stabilize
+## Phase 8 · Canvas
+
+All screens of the app's UI on one board, live, to look at, point at and change.
+One implementation for Studio and Atomic, in three parts that know neither:
+
+- **The board**, `@atom/canvas`: plain TypeScript and a custom element, with a thin
+  React wrapper. LiveView mounts the element from a hook. It is given a *host*: the
+  screens and their addresses, pictures, notes, edits, and whom to ask. Studio's host
+  is `proton-server`; Atomic's would be its own channel and database.
+- **The page's half**, a small script in the app's page while it is developed: which
+  element is under the pointer, where it is, what it says, and a picture of the page.
+  It speaks a versioned message protocol, only with the origin and token it was given.
+- **The source's half**, a Vite plugin that marks each element with the file and line it
+  was written at, and a Node program that changes text, theme classes and size there.
+  It runs where the app's source is: this machine, or Atomic's.
+
+What stays each product's own: storing, revisions, queues, people, permissions.
+
+**Smooth.** One transform moves the board, written once a frame; nothing is measured
+while it moves. Only screens in view are live, a few at a time, the rest are pictures;
+the selected one is always live. Frames load one or two at a time and are kept, not
+reloaded. WebKitGTK is the slowest place it runs, so it is measured there first, and
+what is live there is lowered if panning misses frames.
+
+| # | Commit | Contents |
+|---|---|---|
+| 1 | Put the screens on a board | Pan, zoom, fit; live frames and pictures; as each role, on each device. A Canvas view in the UI tab. |
+| 2 | Point at an element | The page's half and the marks. Without marks (a UI not built with Vite) an element is known by selector and text. |
+| 3 | Leave notes for the agent | Notes on elements, kept with the project; one or many sent as a turn of the harness, with the source around each; its answer and state on the note. |
+| 4 | Change it in place | Text, theme colours, spacing and size, written to the source with no model; undo. What cannot be changed safely becomes a note. |
+| 5 | Let a host add comments | Threads with people on elements, shown when the host has them. A sample host without React shows that Atomic can use it. |
+
+Written new, from the design. No source of Atomic's is copied into this repository;
+Atomic changes over to the package later, in its own repository.
+
+**Exit test.** On a sample app with a React UI, in Chrome and in Studio's window on
+Linux: twelve screens pan and zoom without a missed beat that can be seen (frame times
+in the log), a note reaches a scripted agent and is marked done, a text changed in place
+is in the source and undone again. The sample host does the same without React.
+
+## Phase 9 · Stabilize
 
 - All unit and integration suites on PostgreSQL and SQLite, clippy with warnings
   denied, web tests, end-to-end tests, screenshots.
@@ -210,9 +250,8 @@ leaves no process behind.
 
 ## After this plan
 
-1. Canvas and annotations. Needs a decision on publishing Atomic's editor code.
-2. One Atomic template end to end on Atom v2, through `proton agent run`.
-3. M72 conditional writes, then M73.
+1. One Atomic template end to end on Atom v2, through `proton agent run`.
+2. M72 conditional writes, then M73.
 
 ## Log
 
@@ -255,3 +294,4 @@ One line per commit, decision, or item left out.
 | 2026-12-21 | 6 | What the old Studio does, and the new one does too. Design: graph with built-in and generated models, fit, arrange, zoom; models, fields and indexes; source with errors; generated Cedar and SQL. Data: tables, filters, SQL, added rows, migrations (write, finish, discard, squash, review), seeds, index advice, reset, the database's address. Access: who may, roles, proofs, tests, why, save as a test. UI: screens, look, build, browser check, skip. Run: start, stop, log, console signed in. Agents: start, continue, several at once, requests from every tab. New app from questions or documents, next step, guide. |
 | 2026-12-21 | 6 | Not in the new Studio: a look at a database server of your own, agents in a window of their own, swapping two panels, showing only the proofs with one result. An agent at work no longer locks the source; a file that changed under a draft is pointed out instead. A generated statement is copied with sample values, not loaded into the SQL editor. |
 | 2026-12-21 | 6 | Exit test: the UI tab, guide, new app and migrations were driven in Chrome on the SQLite shop and an empty folder; the graph and source, tables and runs on the PostgreSQL shop as well. The rest of the list was checked against the code. Agents were stand-ins that print what they are given. Not tried: building an app's UI with a real agent, and so the browser check from the new Studio and its pictures. |
+| 2026-12-21 | 6 | Canvas added as phase 8, on request; stabilizing is phase 9, and the review comes after it, as before. In entries above, "phase 8" means what is now phase 9. |
