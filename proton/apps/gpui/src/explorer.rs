@@ -20,8 +20,9 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::db::Conn;
 use proton_cli::explore::{self, Named, Page, Table, View};
 use proton_cli::more;
-use proton_core::schema::{Origin, Schema, Scope};
+use proton_core::schema::{Origin, Scope};
 use proton_core::sql::Dialect;
+use proton_studio::{asks, database};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -421,22 +422,6 @@ fn arranged(page: Page, table: Option<&Table>) -> Page {
     }
 }
 
-/// The tables that are the app's: those of its own models, the members, and
-/// the ones these name directly.
-fn ours(schema: &Schema, tables: &[Table]) -> HashSet<String> {
-    let own: HashSet<&str> = (schema.models.values())
-        .filter(|m| {
-            matches!(m.origin, Origin::Project | Origin::Extended) || m.join || m.membership
-        })
-        .map(|m| m.table.as_str())
-        .collect();
-    let named = (tables.iter())
-        .filter(|t| own.contains(t.name.as_str()))
-        .flat_map(|t| t.columns.iter().filter_map(|c| c.to.as_deref()))
-        .filter(|t| *t != "principals");
-    own.iter().copied().chain(named).map(String::from).collect()
-}
-
 /// `3001` as `3,001`.
 fn grouped(n: i64) -> String {
     let digits = n.to_string();
@@ -647,7 +632,7 @@ impl ExplorerView {
                 }
                 let project = v.workspace.read(cx).project.as_ref();
                 if let Some(s) = project.and_then(|p| p.schema.as_ref()) {
-                    v.ours = ours(s, &v.tables);
+                    v.ours = database::ours(s, &v.tables);
                 }
                 *v.names.borrow_mut() = {
                     let columns = v.tables.iter().flat_map(|t| &t.columns);
@@ -786,13 +771,9 @@ impl ExplorerView {
         let of = table.clone();
         let job = cx.background_spawn(async move {
             let mut c = conn.lock().map_err(|_| "the connection broke")?;
-            let page = match &of {
-                Some(_) => explore::read(&mut c, &sql, skip, PAGE),
-                None => explore::run(&mut c, &sql, allow, MOST),
-            }
-            .map_err(|e| format!("{e:#}"))?;
-            let names = explore::named(&mut c, &all, of.as_ref(), &page).unwrap_or_default();
-            Ok::<_, String>((page, names))
+            let limit = if of.is_some() { PAGE } else { MOST };
+            database::rows(&mut c, &sql, &all, of.as_ref(), (skip, limit), allow)
+                .map_err(|e| format!("{e:#}"))
         });
         self._load = Some(cx.spawn(async move |this, cx| {
             let read = job.await;
@@ -1259,7 +1240,7 @@ impl ExplorerView {
                 let (me, model) = (me.clone(), model.clone());
                 menu.separator().item(PopupMenuItem::new("Describe them to the agent…").on_click(
                     move |_, _, cx| {
-                        let task = format!("Add seed data for {model}: a new numbered file in seeds/, with [fixtures] for records that matter one by one and [[generate]] for many. Ask me first what the records should be like. Check it with the seeds tool, and change nothing else.");
+                        let task = asks::more_rows(&model);
                         let _ = me.update(cx, |_, cx| cx.emit(ExplorerEvent::Ask(task)));
                     },
                 ))
@@ -1503,12 +1484,7 @@ impl ExplorerView {
         let tables = !matches!(self.place, Place::Migrations | Place::Seeds | Place::Advice);
         let at = self.at.clone().filter(|_| tables);
         if let (true, Some(t)) = (idle, &at) {
-            let ask = [
-                ("Who can see these rows?", format!("Who may read, create, change and delete records of the table {t}, by role and by relation to the record? Read the policies and answer in a few lines. Change nothing.")),
-                ("Which indexes would help?", format!("Which indexes would help the queries on the table {t}? Use the advise and list tools, say what each would serve and cost, and change nothing until I choose.")),
-                ("Add rows that test the rules", format!("Add seed data around the table {t} that exercises its access rules: records that some callers may see and others may not, in more than one tenant. Write a new numbered file in seeds/, check it with the seeds tool, then tell me who should see what.")),
-                ("Describe this table", format!("What is the table {t} for, how does it relate to the others, and which rules hold for its fields? Answer in a few lines. Change nothing.")),
-            ];
+            let ask = asks::about_table(t);
             out =
                 out.child(ui::label("Suggested questions", cx).py_1())
                     .children(ask.into_iter().map(|(q, task)| {
@@ -1808,33 +1784,11 @@ impl Render for ExplorerView {
 
 #[cfg(test)]
 mod tests {
-    use super::{explore, grouped, ours, Dialect};
-    use proton_core::schema::{compile_for, Runtime, Source};
+    use super::grouped;
 
     #[test]
     fn counts_are_grouped() {
         let all = [0, 999, 1000, 3001, 1234567].map(grouped);
         assert_eq!(all, ["0", "999", "1,000", "3,001", "1,234,567"]);
-    }
-
-    #[test]
-    fn the_tables_of_the_app_come_first() {
-        let source = Source {
-            name: "app.cedarschema".into(),
-            text: "@tenant entity Shop { admin: Role };
-                   entity Tag in [Shop] { shop: Shop, name: String };
-                   entity Order in [Shop] { shop: Shop, customer: Human, tags: Set<Tag> };"
-                .into(),
-        };
-        let schema = compile_for(&[source], Runtime::Atom).schema.unwrap();
-        let mut c = proton_cli::db::memory().unwrap();
-        c.batch(&proton_core::sql::ddl(&schema, Dialect::Sqlite))
-            .unwrap();
-        let tables = explore::tables(&mut c).unwrap();
-        let ours = ours(&schema, &tables);
-        for t in ["tenants", "tag", "order", "order_tags", "human"] {
-            assert!(ours.contains(t), "{t} in {ours:?}");
-        }
-        assert!(tables.len() > ours.len() && !ours.contains("device"));
     }
 }

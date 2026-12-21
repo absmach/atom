@@ -3,8 +3,6 @@
 //! MCP server, so agents started from the app need nothing else installed.
 
 mod agent;
-mod agent_context;
-mod answers;
 mod build;
 mod database;
 mod db_dialog;
@@ -13,20 +11,15 @@ mod drift;
 mod explorer;
 mod graph;
 mod inspect;
-mod layout;
 mod matrix;
 mod model_edit;
 mod new_app;
-mod next;
 mod projects;
 mod proofs;
 mod query;
 mod run;
-mod sandbox;
-mod schema_edit;
 mod screens;
 mod source;
-mod spec;
 mod split;
 mod sql;
 mod studio;
@@ -38,6 +31,7 @@ mod ui;
 mod workspace;
 
 use proton_cli::{db, docker_pg};
+use proton_studio::{answers, layout, next, recent, samples, schema_edit, spec};
 use std::path::PathBuf;
 
 fn main() {
@@ -58,7 +52,7 @@ fn main() {
     }
     let dir = match args.first().map(String::as_str) {
         // From the desktop's menu: the project opened last, if any is left.
-        Some("--recent") => projects::last().unwrap_or_else(|| PathBuf::from(".")),
+        Some("--recent") => recent::last().unwrap_or_else(|| PathBuf::from(".")),
         Some(d) => PathBuf::from(d),
         None => PathBuf::from("."),
     };

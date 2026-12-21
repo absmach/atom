@@ -14,21 +14,13 @@ path = "src/main.rs"
 bundled = ["proton-cli/bundled"]
 
 [dependencies]
-proton-core = { path = "../../crates/proton-core" }
-proton-cli = { path = "../../crates/proton-cli" }
-proton-z3.workspace = true
-rusqlite.workspace = true
-postgres.workspace = true
+proton-core.workspace = true
+proton-cli.workspace = true
+proton-studio.workspace = true
 gpui-kit = "0.12"
 anyhow.workspace = true
-notify.workspace = true
 env_logger = "0.11"
 alacritty_terminal = "0.26.0"
 serde_json = "1"
 futures = "0.3"
 lsp-types = { version = "0.97", features = ["proposed"] }
-zip = { version = "9.8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-quick-xml = "0.41"
-
-[build-dependencies]
-serde_json = "1"

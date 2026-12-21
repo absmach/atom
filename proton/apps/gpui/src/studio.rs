@@ -2,7 +2,6 @@
 //! the views inside Design and Access, and the agent beside them.
 
 use crate::agent::{AgentEvent, AgentPane};
-use crate::agent_context;
 use crate::build::{BuildEvent, BuildView};
 use crate::database::DatabaseEvent;
 use crate::db_dialog::DatabaseDialog;
@@ -10,7 +9,7 @@ use crate::explorer::{ExplorerEvent, ExplorerView};
 use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
-use crate::next::{Facts, Place, Tone};
+use crate::next::{AccessView, Facts, Place, Tab, Tone, UiView};
 use crate::proofs::{ProofsEvent, ProofsView};
 use crate::run::{RunEvent, RunView};
 use crate::screens::ScreensView;
@@ -30,38 +29,14 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::schema::Runtime;
 use proton_core::sql::Dialect;
 use proton_core::verify::Status;
+use proton_studio::brief;
 use std::sync::{Arc, LazyLock};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab {
-    Design,
-    Data,
-    Access,
-    Ui,
-    Run,
-}
-
-/// The steps to the app's own UI.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum UiView {
-    Screens,
-    Look,
-    Build,
-}
 
 /// What Design shows beside the source.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DesignView {
     Model,
     Cedar,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum AccessView {
-    Who,
-    Proofs,
-    Tests,
-    Why,
 }
 
 const TABS: [(Tab, &str, &str); 5] = [
@@ -129,9 +104,6 @@ const UI_VIEWS: [(UiView, &str, &str); 3] = [
         "Have the agent build it, and check it in a browser",
     ),
 ];
-
-/// There when the person skipped the app's own UI in this project.
-const UI_SKIPPED: &str = ".proton/ui-skipped";
 
 pub struct Studio {
     focus: FocusHandle,
@@ -267,7 +239,7 @@ impl Studio {
             let db = sql.read(cx).database.clone();
             cx.new(|cx| DatabaseDialog::new(db, window, cx))
         };
-        let skip_ui = workspace.read(cx).dir.join(UI_SKIPPED).exists();
+        let skip_ui = workspace.read(cx).skips_ui();
         // Once there are tables, the data is where the time goes.
         let tab = match sql.read(cx).migrated().0 {
             true if !workspace.read(cx).is_empty() => Tab::Data,
@@ -313,7 +285,7 @@ impl Studio {
     fn remember(&mut self, cx: &App) {
         let ws = self.workspace.read(cx);
         if !self.remembered && !ws.is_empty() {
-            crate::projects::remember(&ws.dir);
+            crate::recent::remember(&ws.dir);
             self.remembered = true;
         }
     }
@@ -382,8 +354,8 @@ impl Studio {
     fn ask_agent(&mut self, task: &str, window: &mut Window, cx: &mut Context<Self>) {
         let database = self.sql.read(cx).database.read(cx).described();
         let ws = self.workspace.read(cx);
-        let text = agent_context::request(
-            &agent_context::brief(&ws.dir, ws.project.as_ref(), database.as_deref()),
+        let text = brief::request(
+            &brief::brief(&ws.dir, ws.project.as_ref(), database.as_deref()),
             task,
         );
         // In the window the agents are shown in, so a new terminal is
@@ -442,19 +414,12 @@ impl Studio {
     /// Leave the app's own UI out of what to do next, or take it in again.
     /// The project remembers it; a plan or a UI already there stays.
     fn set_skip_ui(&mut self, skip: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let ws = self.workspace.read(cx);
-        let saved = if skip {
-            ws.save(UI_SKIPPED, "")
-        } else {
-            std::fs::remove_file(ws.dir.join(UI_SKIPPED))
-        };
-        match saved {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+        match self.workspace.read(cx).skip_ui(skip) {
+            Err(e) => {
                 use gpui_kit::component::{notification::Notification, WindowExt as _};
-                let note = format!("cannot save {UI_SKIPPED}: {e}");
-                window.push_notification(Notification::error(note), cx);
+                window.push_notification(Notification::error(e), cx);
             }
-            _ => self.skip_ui = skip,
+            Ok(()) => self.skip_ui = skip,
         }
         cx.notify();
     }

@@ -16,7 +16,6 @@ use proton_core::screens::{
     choices, fix_all, suggest, Choices, Finding, Fix, Kind, Level, Rules, Screen, Screens, FILE,
     MEMBER,
 };
-use std::io::ErrorKind;
 
 pub struct ScreensView {
     workspace: Entity<Workspace>,
@@ -114,13 +113,9 @@ impl ScreensView {
     /// Read the file, and compare it with the rules as they are now.
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
-        (self.plan, self.error) = match std::fs::read_to_string(ws.dir.join(FILE)) {
-            Ok(text) => match Screens::parse(&text) {
-                Ok(s) => (Some(s), None),
-                Err(e) => (None, Some(format!("{FILE} cannot be read: {e}"))),
-            },
-            Err(e) if e.kind() == ErrorKind::NotFound => (None, None),
-            Err(e) => (None, Some(format!("reading {FILE}: {e}"))),
+        (self.plan, self.error) = match ws.screens() {
+            Ok(plan) => (plan, None),
+            Err(e) => (None, Some(e)),
         };
         if self.opened().is_none() {
             let first = self.plan.as_ref().and_then(|p| p.screens.first());

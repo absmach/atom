@@ -802,7 +802,8 @@ entity Project in [Workspace] { ... };
 | `crates/proton-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL, list queries, index advice, row-level security and materialized access, SMT generation, verification |
 | `crates/proton-z3` | Z3 as the solver (the system libz3, or compiled in with `bundled`) |
 | `crates/proton-cli` | the `proton` binary, the MCP server, the SQLite and Postgres sandboxes |
-| `apps/gpui` | Proton Studio, the native desktop app (GPUI, GPUI Kit) |
+| `crates/proton-studio` | what Studio does, without the windows: the project and its changes on disk, the checks, the database, migrations and seeds, starting the agents and what they are asked. It knows of no UI toolkit |
+| `apps/gpui` | Proton Studio, the native desktop app (GPUI, GPUI Kit): it shows what `proton-studio` finds and calls it on background threads |
 | `plugin` | the Claude Code plugin: its skills and the MCP server |
 
 `cargo test` runs the tests of the default crates, `make test` those of the

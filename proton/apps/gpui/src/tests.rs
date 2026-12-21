@@ -10,10 +10,8 @@ use gpui_kit::component::{
     Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use proton_cli::sandbox::{ListCheck, Sandbox, SqlCase};
-use proton_core::cases::{self, Case, CaseResult};
-use proton_core::eval::World;
-use proton_core::sql::Dialect;
+use proton_core::cases::Case;
+use proton_studio::checks::{self, Run};
 
 pub enum TestsEvent {
     /// Open this request in Why?.
@@ -21,17 +19,6 @@ pub enum TestsEvent {
 }
 
 impl EventEmitter<TestsEvent> for TestsView {}
-
-struct Run {
-    results: Vec<CaseResult>,
-    /// The `[[list]]` cases, by the evaluator.
-    listed: Vec<cases::ListResult>,
-    sql: Vec<SqlCase>,
-    lists: Vec<ListCheck>,
-    /// Why the SQL checks could not run; the cases still show.
-    sql_error: Option<String>,
-    world: World,
-}
 
 pub struct TestsView {
     workspace: Entity<Workspace>,
@@ -43,19 +30,6 @@ pub struct TestsView {
     search: Entity<InputState>,
     _task: Option<Task<()>>,
     _subs: Vec<Subscription>,
-}
-
-impl Run {
-    /// Whether case `i` gives what it expects, in SQL too where that ran.
-    fn ok(&self, i: usize) -> bool {
-        let r = &self.results[i];
-        r.passed
-            && (self.sql_error.is_some()
-                || self
-                    .sql
-                    .get(i)
-                    .is_some_and(|s| s.sql_allowed == r.decision.allowed))
-    }
 }
 
 impl TestsView {
@@ -83,11 +57,8 @@ impl TestsView {
 
     /// The cases and lists that do not give what they should.
     pub fn failing(&self) -> usize {
-        let Some(Ok(run)) = &self.run else { return 0 };
-        let cases = (0..run.results.len()).filter(|&i| !run.ok(i)).count();
-        cases
-            + run.listed.iter().filter(|l| !l.passed).count()
-            + run.lists.iter().filter(|l| !l.passed).count()
+        let run = self.run.as_ref().and_then(|r| r.as_ref().ok());
+        run.map_or(0, Run::failing)
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
@@ -100,60 +71,15 @@ impl TestsView {
             return;
         };
         let Some(suite) = suite else {
-            // Problems in the file keep it from loading: show them.
-            let problems: Vec<String> = p
-                .diagnostics
-                .iter()
-                .filter(|d| d.file.as_deref() == Some("access.tests.toml"))
-                .map(|d| {
-                    format!(
-                        "{} {}{}",
-                        d.code,
-                        d.message,
-                        d.help
-                            .as_ref()
-                            .map(|h| format!(" ({h})"))
-                            .unwrap_or_default()
-                    )
-                })
-                .collect();
-            self.run = Some(Err(if problems.is_empty() {
-                "No access.tests.toml in this project.".into()
-            } else {
-                format!("access.tests.toml has problems:\n{}", problems.join("\n"))
-            }));
+            self.run = Some(Err(checks::why_no_cases(p)));
             cx.notify();
             return;
         };
-        let work = cx.background_spawn(async move {
-            let results = cases::run(&schema, &suite);
-            let listed = cases::run_lists(&schema, &suite);
-            let checks = (|| {
-                let (ddl, _) = proton_cli::migrations::tables_sql(&root, &schema, Dialect::Sqlite)?;
-                let sb = Sandbox::with_tables(&ddl)?;
-                sb.load(&schema, &suite)?;
-                let mut lists = sb.lists(&schema, &suite)?;
-                lists.extend(sb.list_cases(&schema, &suite)?);
-                Ok::<_, anyhow::Error>((sb.run(&schema, &suite)?, lists))
-            })()
-            .map_err(|e| format!("{e:#}"));
-            let (sql, lists, sql_error) = match checks {
-                Ok((sql, lists)) => (sql, lists, None),
-                Err(e) => (Vec::new(), Vec::new(), Some(e)),
-            };
-            Ok::<_, String>(Run {
-                results,
-                listed,
-                sql,
-                lists,
-                sql_error,
-                world: suite.world,
-            })
-        });
+        let work = cx.background_spawn(async move { checks::cases(&root, &schema, suite) });
         self._task = Some(cx.spawn(async move |this, cx| {
             let r = work.await;
             let _ = this.update(cx, |v, cx| {
-                v.run = Some(r);
+                v.run = Some(Ok(r));
                 cx.notify();
             });
         }));

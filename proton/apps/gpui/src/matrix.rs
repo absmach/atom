@@ -11,8 +11,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::condition;
-use proton_core::verify::{Cell, CellKind, Matrix, Verifier};
-use proton_z3::Z3;
+use proton_core::verify::{Cell, CellKind, Matrix};
+use proton_studio::checks;
 
 /// A cell: its model, target and role.
 type Key = (String, String, String);
@@ -59,8 +59,7 @@ impl MatrixView {
             return;
         };
         self.running = true;
-        let work =
-            cx.background_spawn(async move { Verifier::new(&schema, &Z3::default()).matrix() });
+        let work = cx.background_spawn(async move { checks::matrix(&schema) });
         self._task = Some(cx.spawn(async move |this, cx| {
             let m = work.await;
             let _ = this.update(cx, |v, cx| {

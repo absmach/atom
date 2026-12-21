@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "apps/gpui"]
-default-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli"]
+members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "apps/gpui"]
+default-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio"]
 
 [workspace.package]
 version = "2.0.0-rc.1"
@@ -12,6 +12,8 @@ repository = "https://github.com/absmach/proton"
 [workspace.dependencies]
 proton-core = { path = "crates/proton-core" }
 proton-z3 = { path = "crates/proton-z3" }
+proton-cli = { path = "crates/proton-cli" }
+proton-studio = { path = "crates/proton-studio" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = { version = "0.8", features = ["preserve_order"] }

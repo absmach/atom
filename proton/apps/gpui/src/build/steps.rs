@@ -11,6 +11,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::ui::settings::TECHNOLOGIES;
 use proton_cli::ui::test::{self, Report, Visit, SIGN_IN};
 use proton_cli::ui::{self, GUIDE};
+use proton_studio::asks;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -26,7 +27,7 @@ impl BuildView {
             Ok(_) => {
                 let built = !self.settings.dev.trim().is_empty();
                 self.error = None;
-                cx.emit(BuildEvent::Ask(task(built)));
+                cx.emit(BuildEvent::Ask(asks::build_ui(built)));
             }
             Err(e) => self.error = Some(format!("{e:#}")),
         }
@@ -112,7 +113,7 @@ impl BuildView {
             .iter()
             .filter(|v| !v.problems.is_empty())
             .collect();
-        let fix = fix(&wrong);
+        let fix = asks::fix_ui(&wrong);
         let buttons = div()
             .flex()
             .gap_2()
@@ -252,52 +253,5 @@ impl BuildView {
                     .children(pictures),
             )
             .children(lines)
-    }
-}
-
-/// What the agent is asked to do.
-fn task(built: bool) -> String {
-    let what = if built {
-        "Bring the app's own UI up to date: the models, the planned screens or the look may have \
-         changed. Compare ui/ with them, and change what differs."
-    } else {
-        "Build the app's own UI."
-    };
-    format!(
-        "{what} Read {GUIDE} first and work as it says: one screen at a time, each checked with \
-         the ui_test tool before the next. Ask me only when something is missing that you cannot \
-         decide."
-    )
-}
-
-fn fix(wrong: &[&Visit]) -> String {
-    let mut s = format!(
-        "Proton opened the app's UI in a browser and found these problems. Fix them in ui/ as \
-         {GUIDE} says, and check the screens again with the ui_test tool:\n"
-    );
-    for v in wrong {
-        for p in &v.problems {
-            s.push_str(&format!("- {} as {} ({}): {p}\n", v.screen, v.role, v.path));
-        }
-    }
-    s
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{fix, task, Visit};
-
-    #[test]
-    fn the_agent_is_told_what_is_wrong_and_where() {
-        let v = Visit {
-            screen: "orders".into(),
-            role: "support".into(),
-            path: "/orders".into(),
-            problems: vec!["offers `delete`".into()],
-            ..Visit::default()
-        };
-        let text = fix(&[&v]);
-        assert!(text.contains("- orders as support (/orders): offers `delete`\n"));
-        assert!(text.contains("ui/AGENTS.md") && task(false).contains("ui/AGENTS.md"));
     }
 }

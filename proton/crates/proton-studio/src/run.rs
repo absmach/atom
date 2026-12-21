@@ -1,0 +1,102 @@
+//! The app as it runs: what its runner has said so far.
+
+use crate::next::Running;
+use proton_cli::run::database::Person;
+use proton_cli::run::look::Seen;
+use proton_cli::run::Event;
+use std::collections::VecDeque;
+
+const LOG_LINES: usize = 200;
+
+/// Atom's console.
+#[derive(Default)]
+pub enum Console {
+    #[default]
+    Starting,
+    Ready(String),
+    Missing(String),
+}
+
+/// The app's own UI.
+#[derive(Default)]
+pub enum Web {
+    #[default]
+    None,
+    Starting,
+    Ready(String),
+    Missing(String),
+}
+
+#[derive(Default)]
+pub struct Heard {
+    /// What Atom does: starting, running at an address, or why not.
+    pub state: Option<Event>,
+    pub console: Console,
+    pub web: Web,
+    pub people: Vec<Person>,
+    /// What some of them see of the seeds, once a database was filled.
+    pub seen: Option<Seen>,
+    /// What it runs on, in a few words.
+    pub database: String,
+    /// The project has other seeds than the database was built with.
+    pub old_seeds: bool,
+    pub log: VecDeque<String>,
+}
+
+impl Heard {
+    /// It is started: what an earlier run said no longer holds.
+    pub fn start(&mut self) {
+        *self = Self {
+            state: Some(Event::Starting),
+            database: std::mem::take(&mut self.database),
+            old_seeds: self.old_seeds,
+            ..Self::default()
+        };
+    }
+
+    pub fn running(&self) -> Running {
+        match &self.state {
+            Some(Event::Starting) => Running::Starting,
+            Some(Event::Running(_)) => Running::Yes,
+            Some(Event::Kept(_)) => Running::Behind,
+            Some(Event::Failed(why)) => Running::Failed(why.clone()),
+            _ => Running::No,
+        }
+    }
+
+    /// Take in what the run said; whether the app is up, when that may have
+    /// changed.
+    pub fn hear(&mut self, e: Event) -> Option<bool> {
+        match e {
+            Event::People(p) => self.people = p,
+            Event::Seen(seen) => self.seen = Some(seen),
+            Event::Database(d) => self.database = d,
+            Event::OldSeeds => self.old_seeds = true,
+            Event::Console(url) => self.console = Console::Ready(url),
+            Event::NoConsole(why) => self.console = Console::Missing(why),
+            Event::UiStarting => self.web = Web::Starting,
+            Event::Ui(url) => self.web = Web::Ready(url),
+            Event::NoUi(why) => self.web = Web::Missing(why),
+            Event::Log(line) => {
+                self.log.push_back(line);
+                if self.log.len() > LOG_LINES {
+                    self.log.pop_front();
+                }
+            }
+            Event::Starting | Event::Running(_) | Event::Kept(_) | Event::Failed(_) => {
+                self.old_seeds &= e != Event::Starting;
+                self.state = Some(e);
+                // An earlier version that still runs is up too.
+                if !matches!(self.state, Some(Event::Starting)) {
+                    return Some(self.up());
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether some version of the app answers.
+    pub fn up(&self) -> bool {
+        matches!(self.state, Some(Event::Running(_) | Event::Kept(_)))
+    }
+}

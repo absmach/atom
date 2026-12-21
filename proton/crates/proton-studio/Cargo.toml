@@ -1,0 +1,20 @@
+[package]
+name = "proton-studio"
+description = "What Proton Studio does, without the windows that show it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+proton-core.workspace = true
+proton-cli.workspace = true
+proton-z3.workspace = true
+anyhow.workspace = true
+notify.workspace = true
+serde_json.workspace = true
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.41"
+
+[build-dependencies]
+serde_json.workspace = true

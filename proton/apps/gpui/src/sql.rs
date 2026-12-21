@@ -2,9 +2,8 @@
 //! indexes of a table or of all, and the filters the policies become.
 
 use crate::database::DatabaseView;
-use crate::db;
 use crate::drift::DriftView;
-use crate::sandbox;
+use crate::samples;
 use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
@@ -15,156 +14,15 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::draft;
-use proton_cli::indexes::{self, Row};
-use proton_cli::migrations::{self, tables_in, Migrations};
-use proton_cli::seeds::{self, Seed};
+use proton_cli::indexes;
+use proton_cli::migrations::{self, tables_in};
+use proton_cli::seeds::Seed;
 use proton_core::migrate::Change;
-use proton_core::policy::{Action, Target};
-use proton_core::schema::{FieldType, Runtime, Schema};
-use proton_core::sql::{self, Dialect, Origin};
-use std::collections::HashMap;
+use proton_core::schema::Schema;
+use proton_core::sql::{Dialect, Origin};
+use proton_studio::data::{self, Data, Filter};
+use proton_studio::{asks, model};
 use std::path::{Path, PathBuf};
-
-struct Filter {
-    model: String,
-    target: String,
-    sql: String,
-}
-
-struct Data {
-    /// The rules may be Postgres row-level security too.
-    rls: bool,
-    /// There are `@materialize` models, with access tables.
-    materialize: bool,
-    advice: Vec<proton_core::advise::Advice>,
-    indexes: Vec<Row>,
-    /// The table of each model.
-    tables: HashMap<String, String>,
-    runtime: Runtime,
-    filters: Vec<Filter>,
-    migrations: Migrations,
-    /// The seed files, with what they say.
-    seeds: Vec<(Seed, String)>,
-    /// What is wrong with the seeds in the fixture format.
-    seed_errors: Vec<String>,
-}
-
-fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, String> {
-    let p = ws.project.as_ref().ok_or("the project could not be read")?;
-    let s = p
-        .schema
-        .as_ref()
-        .ok_or("the sources do not compile; see Design")?;
-    let roles = role.map(|r| s.role_closure(&[r.to_string()]));
-    let mut filters = Vec::new();
-    for m in s.models.values().filter(|m| !m.access.is_empty()) {
-        let mut targets: Vec<Target> = Action::ALL.into_iter().map(Target::Action).collect();
-        for (f, rules) in &m.access.fields {
-            targets.extend(rules.keys().map(|fa| Target::Field(f.clone(), *fa)));
-        }
-        for t in targets {
-            filters.push(Filter {
-                model: m.name.clone(),
-                target: proton_core::smt::target_label(&t),
-                sql: sql::select(s, &m.name, &t, roles.as_ref(), d),
-            });
-        }
-        // The list query: readable records, hidden fields NULL.
-        let q = proton_core::list::ListQuery {
-            model: m.name.clone(),
-            ..Default::default()
-        };
-        if let Ok(l) = proton_core::list::list(s, &q, roles.as_ref(), d) {
-            filters.push(Filter {
-                model: m.name.clone(),
-                target: "list".into(),
-                sql: l.sql,
-            });
-        }
-    }
-    // An open draft follows the model.
-    let migrations = draft::follow(&ws.dir, s, d)
-        .and_then(|_| migrations::load(&ws.dir, s, d))
-        .map_err(|e| format!("{e:#}"))?;
-    Ok(Data {
-        // Atom applies the rules in the SQL it runs; Postgres's row-level
-        // security is for Proton's own runtime.
-        rls: d == Dialect::Postgres && s.runtime == Runtime::Proton,
-        materialize: s.models.values().any(|m| m.materialize),
-        advice: proton_core::advise::advise(s),
-        indexes: indexes::list(s, &migrations),
-        tables: (s.models.values())
-            .map(|m| (m.name.clone(), m.table.clone()))
-            .collect(),
-        runtime: s.runtime,
-        filters,
-        migrations,
-        seeds: seeds::list(&ws.dir)
-            .into_iter()
-            .map(|s| {
-                let text = std::fs::read_to_string(ws.dir.join(&s.file)).unwrap_or_default();
-                (s, text)
-            })
-            .collect(),
-        seed_errors: seeds::problems(&ws.dir, s),
-    })
-}
-
-/// What a change does, for its card: a short verb and what it acts on.
-fn describe(c: &Change) -> (&'static str, String) {
-    let first = c
-        .sql
-        .lines()
-        .find(|l| !l.trim_start().starts_with("--"))
-        .unwrap_or("")
-        .trim();
-    let quoted: Vec<&str> = first.split('"').skip(1).step_by(2).collect();
-    let on = match quoted.as_slice() {
-        [t, col, ..] if first.contains("COLUMN") => format!("{t}.{col}"),
-        [t, ..] => t.to_string(),
-        [] => first.chars().take(60).collect(),
-    };
-    let verb = match first
-        .split_whitespace()
-        .take(3)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_uppercase()
-    {
-        v if v.starts_with("CREATE TABLE") => "new table",
-        v if v.starts_with("CREATE UNIQUE INDEX") || v.starts_with("CREATE INDEX") => "new index",
-        v if v.starts_with("DROP TABLE") => "drop table",
-        v if v.starts_with("DROP INDEX") => "drop index",
-        _ if first.to_ascii_uppercase().contains("ADD COLUMN") => "new column",
-        _ if first.to_ascii_uppercase().contains("DROP COLUMN") => "drop column",
-        v if v.starts_with("ALTER TABLE") => "change table",
-        _ => "change",
-    };
-    (verb, on)
-}
-
-/// A pending change as it would read in the migration file.
-fn change_text(c: &Change) -> String {
-    let body = if c.commented {
-        c.sql
-            .lines()
-            .map(|l| {
-                if l.starts_with("--") {
-                    l.to_string()
-                } else {
-                    format!("-- {l}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        c.sql.clone()
-    };
-    match &c.note {
-        Some(n) => format!("-- review: {n}\n{body}"),
-        None => body,
-    }
-}
 
 pub enum SqlEvent {
     /// Hand the agent this task.
@@ -210,47 +68,6 @@ pub struct SqlView {
 
 fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
-}
-
-/// A reason as a sentence, without the marks of code.
-fn plain(why: &str) -> String {
-    let why = why.replace('`', "");
-    let mut c = why.chars();
-    let first = c.next().map(|c| c.to_ascii_uppercase());
-    first.into_iter().chain(c).collect()
-}
-
-/// `new column`, `order.note` as a person would say it.
-fn sentence((verb, on): &(&'static str, String)) -> String {
-    plain(&format!("{verb} {on}"))
-}
-
-/// The statements of a file, as changes to describe.
-fn statements(sql: &str) -> Vec<Change> {
-    let says = |s: &&str| {
-        s.lines()
-            .any(|l| !l.trim().is_empty() && !l.starts_with("--"))
-    };
-    let one = |s: &str| Change {
-        sql: s.trim().into(),
-        note: None,
-        commented: false,
-    };
-    sql.split(";\n").filter(says).map(one).collect()
-}
-
-/// A short name for a migration of `changes`.
-fn named(changes: &[Change]) -> String {
-    let Some(first) = changes.first() else {
-        return "update".into();
-    };
-    let (verb, on) = describe(first);
-    let verb = verb.replace("new ", "add ");
-    let name: String = format!("{verb} {on}")
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    name.to_lowercase()
 }
 
 impl SqlView {
@@ -330,7 +147,7 @@ impl SqlView {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
         self.dialect = ws.database();
-        self.data = compute(ws, self.dialect, self.role.as_deref());
+        self.data = data::load(ws, self.role.as_deref());
         cx.notify();
     }
 
@@ -344,21 +161,10 @@ impl SqlView {
         }
     }
 
-    /// Change the `@indexes` of a model in its source with `edit`.
-    fn edit_indexes(
-        &mut self,
-        model: &str,
-        fields: &[String],
-        edit: fn(&str, &str, &[String]) -> Result<String, String>,
-        done: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let ws = self.workspace.read(cx);
-        let edited = crate::model_edit::declaring(ws, model)
-            .ok_or_else(|| format!("{model} is not declared in the sources"))
-            .and_then(|(file, text)| Ok((file, edit(&text, model, fields)?)))
-            .and_then(|(file, text)| ws.save(&file, &text).map_err(|e| e.to_string()));
-        self.note = match edited {
+    /// Declare an index of a model in its source, or no longer.
+    fn set_index(&mut self, model: &str, fields: &[String], on: bool, cx: &mut Context<Self>) {
+        let done = if on { "added" } else { "removed" };
+        self.note = match model::set_index(self.workspace.read(cx), model, fields, on) {
             Ok(()) => format!(
                 "{done} the index on {model} ({}); generate a migration for it",
                 fields.join(", ")
@@ -374,13 +180,12 @@ impl SqlView {
         let text = format!("{model} ({})", self.index.read(cx).value());
         let p = self.workspace.read(cx).project.as_ref();
         let wanted = match p.and_then(|p| p.schema.as_ref()) {
-            Some(s) => typed_index(&text, s),
+            Some(s) => model::typed_index(&text, s),
             None => Err("the sources do not compile; see Design".into()),
         };
         match wanted {
             Ok((model, fields)) => {
-                let add = crate::schema_edit::add_index;
-                self.edit_indexes(&model, &fields, add, "added", cx);
+                self.set_index(&model, &fields, true, cx);
                 self.index.update(cx, |n, cx| n.set_value("", window, cx));
             }
             Err(e) => self.note = e.into(),
@@ -408,12 +213,7 @@ impl SqlView {
     /// Write the pending changes, as a draft that follows the model.
     fn generate(&mut self, cx: &mut Context<Self>) {
         let write = |dir: &Path, s: &Schema, d| {
-            let m = migrations::load(dir, s, d)?;
-            let name = match m.files.is_empty() {
-                true => "init".into(),
-                false => named(&m.pending),
-            };
-            let written = m.draft(dir, s, &name)?;
+            let written = data::generate(dir, s, d)?;
             Ok(written.map_or("up to date".into(), |f| format!("wrote {f}")))
         };
         self.change_migrations(write, cx);
@@ -528,7 +328,7 @@ impl SqlView {
                 .collect();
             let title = match sql.is_empty() {
                 true => "Atom's view of callers".into(),
-                false => sentence(&describe(&d.migrations.pending[0])),
+                false => data::sentence(&data::describe(&d.migrations.pending[0])),
             };
             let title = match sql.len() {
                 0 | 1 => title,
@@ -663,14 +463,14 @@ impl SqlView {
         let changes: Vec<Change> = match (file, draft) {
             (None, _) => m.pending.clone(),
             (_, Some(x)) if !x.by_hand => x.changes.clone(),
-            (Some(f), _) => statements(&f.text),
+            (Some(f), _) => data::statements(&f.text),
         };
         let view = m.view_change().filter(|_| file.is_none());
         let mut text = match file {
             Some(f) => f.text.clone(),
             None => changes
                 .iter()
-                .map(change_text)
+                .map(data::change_text)
                 .collect::<Vec<_>>()
                 .join("\n"),
         };
@@ -771,7 +571,7 @@ impl SqlView {
         let mut lines: Vec<(String, Hsla)> = changes
             .iter()
             .map(|c| {
-                let (verb, on) = describe(c);
+                let (verb, on) = data::describe(c);
                 let (sign, color) = match verb.split(' ').next() {
                     _ if c.note.is_some() => ("!", theme.warning),
                     Some("new") => ("+", theme.success),
@@ -800,7 +600,7 @@ impl SqlView {
             Some(f) => format!("the migration {}/{}", m.dir, f.name),
             None => format!("the changes of the model that no {dialect} migration has yet (see the migrate tool, without writing)"),
         };
-        let task = format!("Review {what}. Say in a few lines what it does to the tables and to the rows already in them, whether anything in it can lose data, lock a large table or fail on existing rows, and whether each new index earns its cost. Change nothing.");
+        let task = asks::review(&what);
         ui::card(cx)
             .child(head)
             .child(
@@ -859,22 +659,11 @@ impl SqlView {
 
     /// Have the agent squash, as files were changed by hand.
     fn squash_task(&self) -> String {
-        let folder = db::dialect_dir(self.dialect);
-        let edited: Vec<&str> = (self.data.iter())
-            .flat_map(|d| &d.migrations.files)
-            .filter(|f| f.edited)
+        let files = (self.data.iter()).flat_map(|d| &d.migrations.files);
+        let edited: Vec<&str> = (files.filter(|f| f.edited))
             .map(|f| f.name.as_str())
             .collect();
-        format!(
-            "Squash the migrations in migrations/{folder}/ into one file, now that the model has settled: call the \
-             proton migrate tool with squash: true and force: true (dialect {folder}), which writes \
-             migrations/{folder}/0001_init.sql from the model. These files were changed by hand: {}. Before \
-             squashing, read them (git has them too) and afterwards add what their edits did that the new file \
-             lacks (indexes, extra statements, data fixes) to the end of 0001_init.sql. Then check with the proton \
-             check tool (migrations: true) that the migrations match the schema. Do not change the Cedar schema or \
-             policies.",
-            edited.join(", ")
-        )
+        asks::squash(self.dialect, &edited)
     }
 
     /// Where the migrations no longer give the tables Cedar describes.
@@ -884,22 +673,7 @@ impl SqlView {
         if found.is_empty() {
             return None;
         }
-        let folder = db::dialect_dir(self.dialect);
-        let listed: Vec<String> = found
-            .iter()
-            .map(|f| {
-                let file = f.file.as_ref().map(|x| format!(" (from {x})"));
-                format!("{} {}{}", f.code, f.message, file.unwrap_or_default())
-            })
-            .collect();
-        let task = format!(
-            "The {folder} migrations no longer give the tables the Cedar schema describes: {}. Fix it with a new \
-             migration in migrations/{folder}/ (do not edit migrations that may have run): match the columns, types, \
-             NULL, defaults, foreign keys, unique and check constraints Cedar gives; indexes and extra nullable \
-             columns may stay. Check with the proton check tool (migrations: true). Do not change the Cedar schema to \
-             match the SQL unless I ask.",
-            listed.join("; ")
-        );
+        let task = asks::drift(self.dialect, found);
         let lines = found.iter().map(|f| {
             let color = match f.error {
                 true => theme.danger,
@@ -1149,17 +923,15 @@ impl SqlView {
                                     .label("Remove")
                                     .tooltip("Take it out of the model's @indexes; the next migration drops it")
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        let remove = crate::schema_edit::remove_index;
-                                        this.edit_indexes(&model, &fields, remove, "removed", cx)
+                                        this.set_index(&model, &fields, false, cx)
                                     }))
                             })),
                     )
-                    .child(div().text_sm().text_color(muted).child(plain(&why)))
+                    .child(div().text_sm().text_color(muted).child(data::plain(&why)))
             })
             .collect();
         let tips = self.suggested(d, Some(table), cx);
-        let own =
-            model.filter(|m| crate::model_edit::declaring(self.workspace.read(cx), m).is_some());
+        let own = model.filter(|m| self.workspace.read(cx).declaring(m).is_some());
         div()
             .flex()
             .flex_col()
@@ -1231,8 +1003,7 @@ impl SqlView {
                                         .label("Add to model")
                                         .tooltip("Add it to the model's @indexes in the schema")
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            let add = crate::schema_edit::add_index;
-                                            this.edit_indexes(&model, &fields, add, "added", cx)
+                                            this.set_index(&model, &fields, true, cx)
                                         })),
                                 ),
                                 false => el.child(
@@ -1243,7 +1014,12 @@ impl SqlView {
                                 ),
                             }),
                     )
-                    .child(div().text_sm().text_color(muted).child(plain(&a.reason)))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(data::plain(&a.reason)),
+                    )
             })
             .collect()
     }
@@ -1284,38 +1060,6 @@ impl SqlView {
                 .child(this.clone())
         });
     }
-}
-
-/// `Order (shop, status)` as a model and its fields, when they are there and
-/// have no such index yet.
-fn typed_index(text: &str, s: &Schema) -> Result<(String, Vec<String>), String> {
-    let (model, fields) = text
-        .split_once('(')
-        .ok_or("write an index as Model (field, field)")?;
-    let name = model.trim();
-    let m = s
-        .models
-        .get(name)
-        .ok_or_else(|| format!("there is no model {name}"))?;
-    let fields: Vec<String> = fields
-        .trim()
-        .trim_end_matches(')')
-        .split(',')
-        .map(|f| f.trim().to_string())
-        .collect();
-    for f in &fields {
-        match m.fields.get(f).map(|f| &f.ty) {
-            None => return Err(format!("{name} has no field {f}")),
-            Some(FieldType::Many { .. }) => {
-                return Err(format!("{name}.{f} is a list, kept in a table of its own"))
-            }
-            Some(_) => {}
-        }
-    }
-    if m.indexes.contains(&fields) {
-        return Err(format!("{name} has that index already"));
-    }
-    Ok((name.to_string(), fields))
 }
 
 /// The filters of a table's rules, as its dialog shows them.
@@ -1385,7 +1129,7 @@ impl Render for SqlView {
             })
             .collect();
         let sample =
-            sandbox::sample_without_roles(&f.model, &f.target, &f.sql, d.runtime, self.dialect);
+            samples::sample_without_roles(&f.model, &f.target, &f.sql, d.runtime, self.dialect);
         let shown = ui::sql(&f.sql, true, cx).p_3();
         let script = |id: &'static str, text: &'static str, tip: &'static str| {
             Button::new(id).small().outline().label(text).tooltip(tip)
@@ -1438,38 +1182,5 @@ impl Render for SqlView {
                     }),
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{named, statements, typed_index};
-
-    #[test]
-    fn a_migration_is_named_after_its_first_change() {
-        let of = |sql: &str| named(&statements(sql));
-        assert_eq!(
-            of("-- why\nALTER TABLE \"order\" ADD COLUMN \"note\" TEXT;\n"),
-            "add_column_order_note"
-        );
-        assert_eq!(
-            of("CREATE TABLE \"tag\" (\n  id INT\n);\nCREATE INDEX \"x\" ON \"tag\" (id);\n"),
-            "add_table_tag"
-        );
-        assert_eq!(of("-- nothing\n"), "update");
-    }
-
-    #[test]
-    fn an_index_is_typed_as_the_list_shows_it() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
-        let s = proton_core::project::load(&dir).unwrap().schema.unwrap();
-        let (model, fields) = typed_index(" Task ( project,title )", &s).unwrap();
-        assert_eq!(
-            (model.as_str(), &fields[..]),
-            ("Task", &["project".to_string(), "title".into()][..])
-        );
-        for wrong in ["Task", "Tusk (title)", "Task (tytle)", "Task ()"] {
-            assert!(typed_index(wrong, &s).is_err(), "{wrong}");
-        }
     }
 }

@@ -1,7 +1,32 @@
 //! What to do next on the project as it stands: the one line under the
 //! header, and the dot on each tab.
 
-use crate::studio::{AccessView, Tab, UiView};
+/// The parts of Studio.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Design,
+    Data,
+    Access,
+    Ui,
+    Run,
+}
+
+/// The steps to the app's own UI.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UiView {
+    Screens,
+    Look,
+    Build,
+}
+
+/// The parts of Access.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AccessView {
+    Who,
+    Proofs,
+    Tests,
+    Why,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {

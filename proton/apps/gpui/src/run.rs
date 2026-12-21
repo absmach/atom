@@ -12,28 +12,12 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use proton_cli::run::database::{Person, PASSWORD};
+use proton_cli::run::database::PASSWORD;
 use proton_cli::run::gateway;
 use proton_cli::run::look::Seen;
 use proton_cli::run::{sign_in_url, Event, Options, Runner};
 use proton_cli::ui::{settings::Settings, GUIDE};
-use std::collections::VecDeque;
-
-const LOG_LINES: usize = 200;
-
-enum Console {
-    Starting,
-    Ready(String),
-    Missing(String),
-}
-
-/// The app's own UI.
-enum Web {
-    None,
-    Starting,
-    Ready(String),
-    Missing(String),
-}
+use proton_studio::run::{Console, Heard, Web};
 
 pub enum RunEvent {
     /// The app is up on the project's database, or went down.
@@ -45,18 +29,8 @@ impl EventEmitter<RunEvent> for RunView {}
 pub struct RunView {
     workspace: Entity<Workspace>,
     runner: Option<Runner>,
-    /// What Atom does: starting, running at an address, or why not.
-    state: Option<Event>,
-    console: Console,
-    web: Web,
-    people: Vec<Person>,
-    /// What some of them see of the seeds, once a database was filled.
-    seen: Option<Seen>,
-    /// What it runs on, in a few words.
-    database: String,
-    /// The project has other seeds than the database was built with.
-    old_seeds: bool,
-    log: VecDeque<String>,
+    /// What the run says of itself.
+    heard: Heard,
     show_log: bool,
     /// Reset was clicked once: the next click does it.
     confirm_reset: bool,
@@ -79,14 +53,7 @@ impl RunView {
         Self {
             workspace,
             runner: None,
-            state: None,
-            console: Console::Starting,
-            web: Web::None,
-            people: Vec::new(),
-            seen: None,
-            database: String::new(),
-            old_seeds: false,
-            log: VecDeque::new(),
+            heard: Heard::default(),
             show_log: false,
             confirm_reset: false,
             _events: None,
@@ -95,29 +62,18 @@ impl RunView {
     }
 
     pub fn running(&self) -> Running {
-        match &self.state {
-            Some(Event::Starting) => Running::Starting,
-            Some(Event::Running(_)) => Running::Yes,
-            Some(Event::Kept(_)) => Running::Behind,
-            Some(Event::Failed(why)) => Running::Failed(why.clone()),
-            _ => Running::No,
-        }
+        self.heard.running()
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
         let dir = self.workspace.read(cx).dir.clone();
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
-        self.state = Some(Event::Starting);
-        self.console = Console::Starting;
-        self.web = Web::None;
-        self.people.clear();
-        self.seen = None;
-        self.log.clear();
+        self.heard.start();
         match Runner::start(&dir, Options::default(), move |e| {
             let _ = tx.unbounded_send(e);
         }) {
             Ok(r) => self.runner = Some(r),
-            Err(e) => self.state = Some(Event::Failed(format!("{e:#}"))),
+            Err(e) => self.heard.state = Some(Event::Failed(format!("{e:#}"))),
         }
         self._events = Some(cx.spawn(async move |this, cx| {
             while let Some(e) = rx.next().await {
@@ -128,8 +84,11 @@ impl RunView {
                     batch.push(e);
                 }
                 let heard = this.update(cx, |v, cx| {
+                    cx.notify();
                     for e in batch {
-                        v.hear(e, cx);
+                        if let Some(up) = v.heard.hear(e) {
+                            cx.emit(RunEvent::Up(up));
+                        }
                     }
                 });
                 if heard.is_err() {
@@ -140,40 +99,11 @@ impl RunView {
         cx.notify();
     }
 
-    fn hear(&mut self, e: Event, cx: &mut Context<Self>) {
-        match e {
-            Event::People(p) => self.people = p,
-            Event::Seen(seen) => self.seen = Some(seen),
-            Event::Database(d) => self.database = d,
-            Event::OldSeeds => self.old_seeds = true,
-            Event::Console(url) => self.console = Console::Ready(url),
-            Event::NoConsole(why) => self.console = Console::Missing(why),
-            Event::UiStarting => self.web = Web::Starting,
-            Event::Ui(url) => self.web = Web::Ready(url),
-            Event::NoUi(why) => self.web = Web::Missing(why),
-            Event::Log(line) => {
-                self.log.push_back(line);
-                if self.log.len() > LOG_LINES {
-                    self.log.pop_front();
-                }
-            }
-            Event::Starting | Event::Running(_) | Event::Kept(_) | Event::Failed(_) => {
-                self.old_seeds &= e != Event::Starting;
-                self.state = Some(e);
-                // An earlier version that still runs is up too.
-                if !matches!(self.state, Some(Event::Starting)) {
-                    cx.emit(RunEvent::Up(self.up()));
-                }
-            }
-        }
-        cx.notify();
-    }
-
     /// Stop Atom and the console, off the UI thread: they get a moment to
     /// finish.
     fn stop(&mut self, cx: &mut Context<Self>) {
         let runner = self.runner.take();
-        self.state = None;
+        self.heard.state = None;
         self._events = None;
         self.confirm_reset = false;
         cx.background_spawn(async move { drop(runner) }).detach();
@@ -184,7 +114,7 @@ impl RunView {
     /// Build the database of the running app anew, and run on that.
     pub fn reset(&mut self) {
         if let Some(r) = &self.runner {
-            self.seen = None;
+            self.heard.seen = None;
             r.reset();
         }
     }
@@ -221,7 +151,7 @@ impl RunView {
                     "Reset and reseed"
                 })
                 .tooltip("Build the database anew from the migrations and seeds")
-                .disabled(matches!(self.state, Some(Event::Starting)))
+                .disabled(matches!(self.heard.state, Some(Event::Starting)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_reset = !this.confirm_reset;
                     if !this.confirm_reset {
@@ -234,13 +164,13 @@ impl RunView {
 
     fn status(&self, cx: &App) -> Div {
         let theme = cx.theme();
-        let (color, title, detail) = match &self.state {
+        let (color, title, detail) = match &self.heard.state {
             Some(Event::Running(url)) => (
                 theme.success,
                 "Running",
                 format!(
                     "Atom at {url} on {}. Save a change and it starts again with it.",
-                    self.database
+                    self.heard.database
                 ),
             ),
             Some(Event::Kept(why)) => (
@@ -291,10 +221,6 @@ impl RunView {
         Settings::load(&self.workspace.read(cx).dir).is_ok_and(|s| !s.dev.trim().is_empty())
     }
 
-    fn up(&self) -> bool {
-        matches!(self.state, Some(Event::Running(_) | Event::Kept(_)))
-    }
-
     /// The app's own UI: that it starts, where it is, or why it does not run.
     fn app(&self, cx: &App) -> Option<Div> {
         let theme = cx.theme();
@@ -309,13 +235,13 @@ impl RunView {
             .flex_col()
             .gap_2()
             .child(div().font_weight(FontWeight::BOLD).child("The app's UI"));
-        Some(match &self.web {
+        Some(match &self.heard.web {
             Web::Starting => card.child(muted(
                 "Starting… The first time, its packages are installed too.".into(),
             )),
             Web::Ready(url) => {
                 // The administrator runs the platform, and is no user of the app.
-                let user = self.people.iter().find(|p| !p.tenants.is_empty());
+                let user = self.heard.people.iter().find(|p| !p.tenants.is_empty());
                 let (link, says) = match user {
                     Some(p) => (
                         gateway::sign_in_url(url, &p.identifier, "/"),
@@ -333,7 +259,7 @@ impl RunView {
                                 .primary()
                                 .label("Open the app")
                                 .tooltip("The app's own UI, in your browser")
-                                .disabled(!self.up())
+                                .disabled(!self.heard.up())
                                 .on_click(move |_, _, cx| cx.open_url(&link)),
                         )
                         // Selectable, to copy the address or who is signed in.
@@ -361,8 +287,8 @@ impl RunView {
     fn sign_in(&self, cx: &App) -> Div {
         let theme = cx.theme();
         let muted = || div().text_sm().text_color(theme.muted_foreground);
-        let up = self.up();
-        let (url, note) = match &self.console {
+        let up = self.heard.up();
+        let (url, note) = match &self.heard.console {
             Console::Ready(url) => (
                 up.then_some(url),
                 format!("Opens in your browser. Everyone's password here is {PASSWORD}."),
@@ -373,9 +299,9 @@ impl RunView {
             ),
             Console::Missing(why) => (None, format!("The console is not running: {why}")),
         };
-        let rows = self.people.iter().enumerate().map(|(i, p)| {
+        let rows = self.heard.people.iter().enumerate().map(|(i, p)| {
             let link = url.map(|u| sign_in_url(u, &p.identifier));
-            let app = match &self.web {
+            let app = match &self.heard.web {
                 Web::Ready(u) if up && !p.tenants.is_empty() => {
                     Some(gateway::sign_in_url(u, &p.identifier, "/"))
                 }
@@ -432,13 +358,13 @@ impl RunView {
             .child(div().font_weight(FontWeight::BOLD).child("Sign in as"))
             .child(muted().child(note))
             .children(rows)
-            .when(self.old_seeds, |d| {
+            .when(self.heard.old_seeds, |d| {
                 d.child(div().text_sm().text_color(cx.theme().warning).child(
                     "The seeds changed since this database was built, or were never loaded. \
                      Reset and reseed loads them, without what was done in it since.",
                 ))
             })
-            .when(self.people.len() == 1 && !self.old_seeds, |d| {
+            .when(self.heard.people.len() == 1 && !self.heard.old_seeds, |d| {
                 d.child(muted().child(
                     "Only the administrator so far. To try the app as its users, put seed data \
                      in seeds/ (the agent can write it from the Data tab), then Reset and reseed.",
@@ -474,7 +400,7 @@ impl RunView {
                     div()
                         .font_family(theme.mono_font_family.clone())
                         .text_xs()
-                        .children(self.log.iter().rev().map(|l| div().child(l.clone()))),
+                        .children(self.heard.log.iter().rev().map(|l| div().child(l.clone()))),
                 )
             })
     }
@@ -482,7 +408,7 @@ impl RunView {
 
 impl Render for RunView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let people = self.runner.is_some() && !self.people.is_empty();
+        let people = self.runner.is_some() && !self.heard.people.is_empty();
         div().id("run-view").size_full().overflow_y_scroll().child(
             div()
                 .w_full()
@@ -495,9 +421,9 @@ impl Render for RunView {
                 .child(self.status(cx))
                 .child(self.controls(cx))
                 .children(self.runner.as_ref().and_then(|_| self.app(cx)))
-                .children(self.seen.as_ref().map(|s| looked(s, cx)))
+                .children(self.heard.seen.as_ref().map(|s| looked(s, cx)))
                 .when(people, |d| d.child(self.sign_in(cx)))
-                .when(!self.log.is_empty(), |d| d.child(self.log(cx))),
+                .when(!self.heard.log.is_empty(), |d| d.child(self.log(cx))),
         )
     }
 }

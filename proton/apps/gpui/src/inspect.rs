@@ -14,17 +14,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::cases::{self, Case, Suite};
-use proton_core::cedar::{CedarDecision, Engine};
-use proton_core::eval::{principal_model, Decision, Ent, Evaluator, Request, Val};
+use proton_core::cedar::CedarDecision;
+use proton_core::eval::{Decision, Request};
 use proton_core::policy::{Action, FieldAction, Target};
-use proton_core::schema::{Schema, Scope};
-
-/// One record's row: its decisions per action, the evaluator's and Cedar's.
-struct Row {
-    id: i64,
-    label: String,
-    cells: Vec<(Action, bool, bool)>,
-}
+use proton_core::schema::Schema;
+use proton_studio::why::{self, Row};
 
 #[derive(Clone, PartialEq)]
 struct Pick {
@@ -55,40 +49,6 @@ fn matches(query: &str, model: &str, r: &Row) -> bool {
         || format!("#{}", r.id).contains(query)
         || r.id.to_string() == query
         || r.label.to_lowercase().contains(query)
-}
-
-/// A short name for a record: its name, title or email when it has one.
-fn label_of(rec: &std::collections::BTreeMap<String, Val>) -> String {
-    ["name", "title", "email", "serial", "sku"]
-        .iter()
-        .find_map(|k| match rec.get(*k) {
-            Some(Val::Str(s)) => Some(s.clone()),
-            _ => None,
-        })
-        .unwrap_or_default()
-}
-
-fn in_tenant(
-    schema: &Schema,
-    model: &str,
-    id: i64,
-    rec: &std::collections::BTreeMap<String, Val>,
-    tenant: Option<i64>,
-) -> bool {
-    let Some(m) = schema.models.get(model) else {
-        return false;
-    };
-    match (&m.scope, tenant) {
-        (Scope::Global, _) => true,
-        (Scope::TenantRoot, Some(t)) => id == t,
-        // Fixtures write references as ids or as records.
-        (Scope::Tenant { field }, Some(t)) => match rec.get(field) {
-            Some(Val::Ent(e)) => e.id == t,
-            Some(Val::Int(i)) => *i == t,
-            _ => false,
-        },
-        _ => false,
-    }
 }
 
 impl InspectView {
@@ -142,35 +102,8 @@ impl InspectView {
             cx.notify();
             return;
         };
-        self.callers = schema
-            .principal_kinds()
-            .into_iter()
-            .flat_map(|k| {
-                let model = principal_model(&schema, &k);
-                let kind = k.as_str().to_string();
-                suite
-                    .world
-                    .records
-                    .get(&model)
-                    .into_iter()
-                    .flatten()
-                    .map(move |(id, rec)| {
-                        (
-                            format!("{kind}:{id}"),
-                            format!("{kind}:{id} {}", label_of(rec)),
-                        )
-                    })
-            })
-            .collect();
-        self.tenants = vec![(None, "no tenant".to_string())];
-        if let Some(t) = &schema.tenant {
-            for (id, rec) in suite.world.records.get(t).into_iter().flatten() {
-                self.tenants.insert(
-                    self.tenants.len() - 1,
-                    (Some(*id), format!("{t}#{id} {}", label_of(rec))),
-                );
-            }
-        }
+        self.callers = why::callers(&schema, &suite.world);
+        self.tenants = why::tenants(&schema, &suite.world);
         let labels = |v: &[(String, String)]| {
             v.iter()
                 .map(|(_, l)| SharedString::from(l.clone()))
@@ -219,35 +152,7 @@ impl InspectView {
             cx.notify();
             return;
         };
-        let engine = Engine::new(&schema).ok();
-        let ev = Evaluator::new(&schema, &suite.world, &req);
-        for (model, recs) in &suite.world.records {
-            let rows: Vec<Row> = recs
-                .iter()
-                .filter(|(id, rec)| in_tenant(&schema, model, **id, rec, tenant))
-                .map(|(id, rec)| Row {
-                    id: *id,
-                    label: label_of(rec),
-                    cells: Action::ALL
-                        .iter()
-                        .map(|&a| {
-                            let ent = Ent {
-                                model: model.clone(),
-                                id: *id,
-                            };
-                            let cedar = engine.as_ref().is_some_and(|e| {
-                                e.decide(&schema, &suite.world, &req, &ent, &Target::Action(a))
-                                    .allowed
-                            });
-                            (a, ev.decide(model, a, *id).allowed, cedar)
-                        })
-                        .collect(),
-                })
-                .collect();
-            if !rows.is_empty() {
-                self.grid.push((model.clone(), rows));
-            }
-        }
+        self.grid = why::answers(&schema, &suite.world, &req, tenant);
         self.request = Some(req);
         cx.notify();
     }
@@ -287,16 +192,14 @@ impl InspectView {
     fn decide(&self, p: &Pick, cx: &App) -> Option<(Decision, Option<CedarDecision>)> {
         let (schema, suite) = self.data(cx)?;
         let req = self.request.as_ref()?;
-        let ev = Evaluator::new(&schema, &suite.world, req);
-        let d = ev.decide_target(&p.model, &p.target, p.id);
-        let ent = Ent {
-            model: p.model.clone(),
-            id: p.id,
-        };
-        let cedar = Engine::new(&schema)
-            .ok()
-            .map(|e| e.decide(&schema, &suite.world, req, &ent, &p.target));
-        Some((d, cedar))
+        Some(why::decide(
+            &schema,
+            &suite.world,
+            req,
+            &p.model,
+            p.id,
+            &p.target,
+        ))
     }
 
     /// Append the open decision to access.tests.toml as a case.
@@ -304,35 +207,12 @@ impl InspectView {
         let Some((caller, tenant)) = self.chosen(cx) else {
             return;
         };
-        let (action, field) = match &p.target {
-            Target::Action(a) => (a.as_str(), None),
-            Target::Field(f, fa) => (fa.as_action().as_str(), Some(f.clone())),
-            Target::Custom(n) => (n.as_str(), None),
-        };
-        let mut case = format!("\n[[case]]\ncaller = \"{caller}\"\n");
-        if let Some(t) = tenant {
-            case += &format!("tenant = {t}\n");
-        }
-        case += &format!(
-            "model = \"{}\"\nid = {}\naction = \"{action}\"\n",
-            p.model, p.id
-        );
-        if let Some(f) = field {
-            case += &format!("field = \"{f}\"\n");
-        }
-        case += &format!("expect = {allowed}\nwhy = \"saved from Inspect\"\n");
+        let text = why::case(&caller, tenant, &p.model, p.id, &p.target, allowed);
         let ws = self.workspace.read(cx);
-        let path = ws.dir.join("access.tests.toml");
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        self.note = Some(
-            match ws.save(
-                "access.tests.toml",
-                &format!("{}\n{}", text.trim_end(), case),
-            ) {
-                Ok(()) => "saved as a test case in access.tests.toml".into(),
-                Err(e) => format!("cannot save: {e}").into(),
-            },
-        );
+        self.note = Some(match why::save_case(ws, &text) {
+            Ok(()) => "saved as a test case in access.tests.toml".into(),
+            Err(e) => format!("cannot save: {e}").into(),
+        });
         cx.notify();
     }
 

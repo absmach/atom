@@ -6177,13 +6177,22 @@ dependencies = [
  "futures",
  "gpui-kit",
  "lsp-types",
+ "proton-cli",
+ "proton-core",
+ "proton-studio",
+ "serde_json",
+]
+
+[[package]]
+name = "proton-studio"
+version = "2.0.0-rc.1"
+dependencies = [
+ "anyhow",
  "notify 8.2.2",
- "postgres",
  "proton-cli",
  "proton-core",
  "proton-z3",
  "quick-xml",
- "rusqlite",
  "serde_json",
  "zip",
 ]

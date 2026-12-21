@@ -11,9 +11,8 @@ use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use proton_core::smt::Solver as _;
-use proton_core::verify::{Finding, Status, Verifier};
-use proton_z3::Z3;
+use proton_core::verify::{Finding, Status};
+use proton_studio::{asks, checks};
 
 pub enum ProofsEvent {
     /// Hand the agent a request to fix a check.
@@ -45,36 +44,6 @@ fn found(query: &str, f: &Finding) -> bool {
         || [&f.title, &f.id, &f.property, &f.group, &f.message]
             .iter()
             .any(|s| s.to_lowercase().contains(query))
-}
-
-fn rank(s: Status) -> u8 {
-    match s {
-        Status::Refuted => 0,
-        Status::Unknown => 1,
-        Status::Skipped => 2,
-        Status::Proved => 3,
-    }
-}
-
-fn label(s: Status) -> &'static str {
-    match s {
-        Status::Proved => "proved",
-        Status::Refuted => "refuted",
-        Status::Unknown => "unknown",
-        Status::Skipped => "skipped",
-    }
-}
-
-pub fn fix_request(f: &Finding) -> String {
-    format!(
-        "Proton {} \"{}\" ({}): {}. Call the proton `prove` tool to see the full counterexample, then fix the \
-         Cedar policies in schema/ and prove again until it holds. Keep the properties in access.props.cedar as \
-         they are; if the property itself is wrong, explain why instead of changing it.",
-        if f.status == Status::Unknown { "could not decide" } else { "refuted" },
-        f.title,
-        f.id,
-        f.message
-    )
 }
 
 impl ProofsView {
@@ -123,13 +92,7 @@ impl ProofsView {
         let props = p.props.clone();
         self.running = true;
         self.proved = version;
-        let work = cx.background_spawn(async move {
-            let z3 = Z3::default();
-            let v = Verifier::new(&schema, &z3);
-            let mut f = v.builtins();
-            f.extend(v.properties(&props));
-            (z3.name(), f)
-        });
+        let work = cx.background_spawn(async move { checks::prove(&schema, &props) });
         self._task = Some(cx.spawn(async move |this, cx| {
             let (solver, findings) = work.await;
             let _ = this.update(cx, |v, cx| {
@@ -137,7 +100,6 @@ impl ProofsView {
                 v.error = None;
                 v.solver = solver;
                 v.findings = findings;
-                v.findings.sort_by_key(|f| rank(f.status));
                 if !v
                     .selected
                     .as_ref()
@@ -205,7 +167,7 @@ impl ProofsView {
                     .children(filters.map(|f| {
                         let text = match f {
                             None => format!("all {}", self.findings.len()),
-                            Some(s) => format!("{} {}", label(s), count(s)),
+                            Some(s) => format!("{} {}", checks::status(s), count(s)),
                         };
                         Button::new(SharedString::from(text.clone()))
                             .tooltip("Show only the checks with this result")
@@ -254,7 +216,9 @@ impl ProofsView {
                                     .flex()
                                     .gap_2()
                                     .items_start()
-                                    .child(ui::pill(label(f.status), color).flex_shrink_0())
+                                    .child(
+                                        ui::pill(checks::status(f.status), color).flex_shrink_0(),
+                                    )
                                     .child(
                                         div().flex_1().min_w_0().text_sm().child(f.title.clone()),
                                     ),
@@ -289,7 +253,7 @@ impl ProofsView {
                 });
         };
         let failing = matches!(f.status, Status::Refuted | Status::Unknown);
-        let request = fix_request(f);
+        let request = asks::fix_check(f);
         div()
             .p_3()
             .flex()
@@ -300,7 +264,10 @@ impl ProofsView {
                     .flex()
                     .gap_2()
                     .items_center()
-                    .child(ui::pill(label(f.status), status_color(f.status, &theme)))
+                    .child(ui::pill(
+                        checks::status(f.status),
+                        status_color(f.status, &theme),
+                    ))
                     .child(
                         div()
                             .text_lg()

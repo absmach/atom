@@ -15,9 +15,8 @@ use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures::StreamExt as _;
 use gpui_kit::component::theme::ActiveTheme as _;
 use gpui_kit::*;
+use proton_studio::agent::Command;
 use std::cell::Cell;
-use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -56,13 +55,6 @@ pub enum TerminalEvent {
     Title(String),
     /// The program rang the bell: it is done, or waits for an answer.
     Bell,
-}
-
-pub struct Command {
-    pub program: String,
-    pub args: Vec<String>,
-    pub cwd: PathBuf,
-    pub env: HashMap<String, String>,
 }
 
 pub struct TerminalView {

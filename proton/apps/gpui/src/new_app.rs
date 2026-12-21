@@ -3,7 +3,6 @@
 //! happen, and its optional parts. The answers are kept in a file in the
 //! project, which the agent reads first.
 
-use crate::agent::{installed, AGENTS};
 use crate::answers::{Answers, ANSWERS, PARTS, QUESTIONS, STEPS};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -14,6 +13,7 @@ use gpui_kit::component::{
     Disableable as _, IndexPath,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use proton_studio::agent::{installed, AGENTS};
 use std::path::PathBuf;
 
 /// The answers are saved: start the agent on them.

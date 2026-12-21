@@ -9,7 +9,7 @@ use std::rc::Rc;
 const THEMES: &str = include_str!("proton-theme.json");
 
 fn saved() -> Option<PathBuf> {
-    crate::projects::setting("studio-theme")
+    crate::recent::setting("studio-theme")
 }
 
 /// Install both themes and switch to the one chosen last (dark at first).

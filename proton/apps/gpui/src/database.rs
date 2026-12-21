@@ -13,27 +13,12 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use proton_cli::draft;
 use proton_cli::indexes::Found;
-use proton_cli::more;
 use proton_cli::reset;
-use proton_cli::run::database::give_passwords;
-use proton_cli::seeds;
 use proton_core::sql::Dialect;
-use std::path::{Path, PathBuf};
+use proton_studio::asks;
+use proton_studio::database::{self, Plan, State};
 use std::sync::{Arc, Mutex};
-
-/// What the agent is asked when the project needs sample data.
-const SEED_TASK: &str = "Write sample data for this project in seeds/0001_demo.toml, or the next numbered \
-     file when there are seeds already: [fixtures] and [[grant]], as access.tests.toml has them. It is for any \
-     database, so write no SQL, and no script that fills a database. Cover at least two tenants; in each, people \
-     holding every role, one member with no role, and someone who belongs only to the other tenant; records of \
-     every model, owned by and shared with different people, including the cases the policies single out \
-     (statuses, owners, members, optional fields set and unset). Use names and texts a person would recognise. \
-     Where a list would hold more than a handful, add [[generate]] blocks instead of writing the records out. \
-     Then call the seeds tool (or run `proton seeds`), which checks it, and fix what it reports. Do not change the schema, \
-     policies, properties or migrations. When it passes, say what the data holds and that Reset and reseed \
-     loads it.";
 
 pub enum DatabaseEvent {
     /// Hand the agent this task.
@@ -43,29 +28,6 @@ pub enum DatabaseEvent {
 }
 
 impl EventEmitter<DatabaseEvent> for DatabaseView {}
-
-/// A list query's plan on the database, and the lines that scan a whole
-/// table.
-#[derive(Clone)]
-struct Plan {
-    model: String,
-    lines: Vec<String>,
-    scans: Vec<String>,
-}
-
-#[derive(Default, Clone)]
-struct State {
-    /// The migrations it has not applied, and a draft that changed since.
-    pending: Vec<String>,
-    /// Why it cannot go on with the migrations there are.
-    stuck: Option<String>,
-    /// The seed files for this database that it does not have yet.
-    seeds: Vec<String>,
-    /// Seed files changed, or went, since they were loaded.
-    old_seeds: bool,
-    /// `None` when they could not be read.
-    indexes: Option<Vec<Found>>,
-}
 
 pub struct DatabaseView {
     workspace: Entity<Workspace>,
@@ -92,19 +54,6 @@ pub struct DatabaseView {
     running: bool,
     _task: Option<Task<()>>,
     _subs: Vec<Subscription>,
-}
-
-/// Load the seed files that the database does not have.
-fn load_new(c: &mut Conn, dir: &Path) -> anyhow::Result<Option<String>> {
-    let loaded = c.seeded()?;
-    for (name, text) in seeds::sql(dir, c.dialect())? {
-        if !loaded.iter().any(|l| l.0 == name) {
-            c.seed(&name, &text)?;
-        }
-    }
-    // They sign in like the people who were there.
-    give_passwords(c)?;
-    Ok(None)
 }
 
 impl DatabaseView {
@@ -378,50 +327,15 @@ impl DatabaseView {
         self.open(db::connect_pg(&url), cx);
     }
 
-    fn migrations(&self, cx: &App) -> Option<PathBuf> {
-        let folder = db::dialect_dir(self.dialect()?);
-        Some(self.workspace.read(cx).dir.join("migrations").join(folder))
-    }
-
     /// Pending migrations, seed files and row counts, read off the UI thread.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (Some(conn), Some(mig), Some(dialect)) =
-            (self.conn.clone(), self.migrations(cx), self.dialect())
-        else {
+        let Some(conn) = self.conn.clone() else {
             return;
         };
         let dir = self.workspace.read(cx).dir.clone();
         let job = cx.background_spawn(async move {
             let mut c = conn.lock().ok()?;
-            let applied = c.applied().unwrap_or_default();
-            let files = db::sql_files(&mig).into_iter().map(|f| f.0);
-            let mut pending: Vec<String> = files
-                .filter(|n| !applied.iter().any(|a| a.0 == *n))
-                .collect();
-            let stuck = match draft::step(&dir, dialect, &applied) {
-                Ok(step) => {
-                    pending.splice(0..0, step.map(|s| s.name));
-                    None
-                }
-                Err(e) => Some(format!("{e:#}")),
-            };
-            // Seeds that are wrong are shown as such with the files.
-            let files = seeds::sql(&dir, dialect).unwrap_or_default();
-            let (files, loaded) = (db::checksums(&files), c.seeded().unwrap_or_default());
-            let old_seeds = loaded.iter().any(|l| !files.contains(l));
-            let seeds = files
-                .into_iter()
-                .map(|f| f.0)
-                .filter(|n| !loaded.iter().any(|l| l.0 == *n))
-                .collect();
-            let indexes = c.indexes().ok();
-            Some(State {
-                pending,
-                stuck,
-                seeds,
-                old_seeds,
-                indexes,
-            })
+            Some(database::state(&mut c, &dir))
         });
         cx.spawn(async move |this, cx| {
             if let Some(s) = job.await {
@@ -436,32 +350,19 @@ impl DatabaseView {
     }
 
     pub fn apply(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.migrations(cx) else {
-            return;
-        };
-        let root = self.workspace.read(cx).dir.clone();
-        self.run(
-            "Apply migrations",
-            move |c| {
-                if let Some(step) = draft::step(&root, c.dialect(), &c.applied()?)? {
-                    c.follow(&step)?;
-                }
-                let applied = c.applied()?;
-                for (name, text) in db::sql_files(&dir) {
-                    if !applied.iter().any(|a| a.0 == name) {
-                        c.apply(&name, &text)?;
-                    }
-                }
-                Ok(None)
-            },
-            cx,
-        );
+        let dir = self.workspace.read(cx).dir.clone();
+        let work = move |c: &mut Conn| database::apply(c, &dir).map(|_| None);
+        self.run("Apply migrations", work, cx);
     }
 
     /// Load the seed files that are new.
     pub fn seed(&mut self, cx: &mut Context<Self>) {
         let dir = self.workspace.read(cx).dir.clone();
-        self.run("Load seeds", move |c| load_new(c, &dir), cx);
+        self.run(
+            "Load seeds",
+            move |c: &mut Conn| database::load_new(c, &dir).map(|_| None),
+            cx,
+        );
     }
 
     /// Make up `count` more rows for `table`, keep them as a seed file and
@@ -476,11 +377,7 @@ impl DatabaseView {
         self.run(
             &format!("Add {count} rows to {table}"),
             move |c| {
-                let name = more::add(&dir, &schema, &table, count)?;
-                load_new(c, &dir).inspect_err(|_| {
-                    // Rows the database refuses are not worth keeping.
-                    let _ = std::fs::remove_file(dir.join("seeds").join(&name));
-                })?;
+                let name = database::add_rows(c, &dir, &schema, &table, count)?;
                 Ok(Some(format!("done, and kept in seeds/{name}")))
             },
             cx,
@@ -500,12 +397,7 @@ impl DatabaseView {
         self.conn = None;
         self.busy = true;
         self.message = Some("Reset and reseed…".into());
-        let job = cx.background_spawn(async move {
-            match reset::reset(&dir, kind) {
-                Ok((c, filled)) => (Ok(Some(c)), format!("Started over: {}", filled.summary())),
-                Err(e) => (reset::find(&dir, kind), format!("Not reset: {e:#}")),
-            }
-        });
+        let job = cx.background_spawn(async move { database::reset(&dir, kind) });
         self._task = Some(cx.spawn(async move |this, cx| {
             let (opened, message) = job.await;
             let _ = this.update(cx, |v, cx| {
@@ -526,73 +418,16 @@ impl DatabaseView {
     /// sample caller values and no roles, so the relationship paths are the
     /// ones planned; flag whole-table scans.
     fn explain(&mut self, cx: &mut Context<Self>) {
-        use proton_core::list::{self, ListQuery, Value};
-        let (Some(conn), Some(d)) = (self.conn.clone(), self.dialect()) else {
+        let schema = self.workspace.read(cx).schema().cloned();
+        let (Some(conn), Some(schema)) = (self.conn.clone(), schema) else {
             return;
         };
-        let Some(schema) = self
-            .workspace
-            .read(cx)
-            .project
-            .as_ref()
-            .and_then(|p| p.schema.clone())
-        else {
-            return;
-        };
-        let none = std::collections::BTreeSet::new();
-        let queries: Vec<(String, String)> = schema
-            .models
-            .values()
-            .filter(|m| !m.join && m.access.action(proton_core::policy::Action::Read).is_some())
-            .filter_map(|m| {
-                let l = list::list(
-                    &schema,
-                    &ListQuery {
-                        model: m.name.clone(),
-                        ..Default::default()
-                    },
-                    Some(&none),
-                    d,
-                )
-                .ok()?;
-                let mut params = l.params.clone();
-                params.extend([
-                    ("caller".to_string(), Value::Int(1)),
-                    ("caller_kind".to_string(), Value::Text("user".into())),
-                    ("tenant".to_string(), Value::Int(1)),
-                    ("now".to_string(), Value::Int(0)),
-                ]);
-                Some((m.name.clone(), list::inline(&l.sql, &params, d)))
-            })
-            .collect();
         self.busy = true;
         let job = cx.background_spawn(async move {
             let mut c = conn
                 .lock()
                 .map_err(|_| "the connection broke".to_string())?;
-            queries
-                .into_iter()
-                .map(|(model, sql)| {
-                    let (prefix, col, scan) = match d {
-                        Dialect::Sqlite => ("EXPLAIN QUERY PLAN ", 3, "SCAN "),
-                        Dialect::Postgres => ("EXPLAIN ", 0, "Seq Scan"),
-                    };
-                    let rows = c
-                        .query(&format!("{prefix}{sql}"))
-                        .map_err(|e| format!("{model}: {e:#}"))?;
-                    let lines: Vec<String> = rows
-                        .1
-                        .into_iter()
-                        .filter_map(|r| r.get(col).cloned())
-                        .collect();
-                    let scans = lines.iter().filter(|l| l.contains(scan)).cloned().collect();
-                    Ok(Plan {
-                        model,
-                        lines,
-                        scans,
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()
+            database::explain(&mut c, &schema).map_err(|e| format!("{e:#}"))
         });
         self._task = Some(cx.spawn(async move |this, cx| {
             let r = job.await;
@@ -608,36 +443,20 @@ impl DatabaseView {
     /// Build the access tables of the `@materialize` models, with their
     /// triggers.
     pub fn build_access(&mut self, cx: &mut Context<Self>) {
-        let (Some(schema), Some(d)) = (
-            self.workspace
-                .read(cx)
-                .project
-                .as_ref()
-                .and_then(|p| p.schema.clone()),
-            self.dialect(),
-        ) else {
+        let (Some(schema), Some(d)) = (self.workspace.read(cx).schema(), self.dialect()) else {
             return;
         };
-        let script = proton_core::materialize::script(&schema, d);
-        self.run(
-            "Build access tables",
-            move |c| c.batch(&script).map(|_| None),
-            cx,
-        );
+        let script = proton_core::materialize::script(schema, d);
+        let work = move |c: &mut Conn| c.batch(&script).map(|_| None);
+        self.run("Build access tables", work, cx);
     }
 
     /// Postgres only: apply the row-level security script.
     pub fn apply_rls(&mut self, cx: &mut Context<Self>) {
-        let Some(schema) = self
-            .workspace
-            .read(cx)
-            .project
-            .as_ref()
-            .and_then(|p| p.schema.clone())
-        else {
+        let Some(schema) = self.workspace.read(cx).schema() else {
             return;
         };
-        let script = proton_core::rls::script(&schema);
+        let script = proton_core::rls::script(schema);
         self.run(
             "Apply row-level security",
             move |c| c.batch(&script).map(|_| None),
@@ -647,24 +466,12 @@ impl DatabaseView {
 
     fn ask_indexes(&mut self, cx: &mut Context<Self>) {
         let Some(Ok(plans)) = &self.plans else { return };
-        let scans: Vec<String> = plans
-            .iter()
-            .filter(|p| !p.scans.is_empty())
-            .map(|p| format!("{}: {}", p.model, p.scans.join(" | ")))
-            .collect();
-        let task = format!(
-            "The list queries scan whole tables on {} ({}). Find why with the proton list and advise tools, add \
-             @indexes to the entities in the .cedarschema files where an index serves the access rules or the lists \
-             (field names, the tenant field first for tenant models), then write the migration with the migrate \
-             tool. Do not change the policies. Small tables are scanned anyway: say so if that is all it is.",
-            self.described,
-            scans.join("; ")
-        );
+        let task = asks::indexes(&self.described, plans);
         cx.emit(DatabaseEvent::Ask(task));
     }
 
     pub fn ask_seed(&mut self, cx: &mut Context<Self>) {
-        cx.emit(DatabaseEvent::Ask(SEED_TASK.into()));
+        cx.emit(DatabaseEvent::Ask(asks::SEED.into()));
     }
 
     /// Start over: the first click asks, the second does it.

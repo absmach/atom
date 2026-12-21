@@ -14,44 +14,8 @@ use gpui_kit::component::{
     IndexPath, Selectable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use proton_core::schema::{FieldType, Origin, Scalar};
-
-/// Scalar choices: the label, its `@type` and the Cedar type it refines.
-const SCALARS: [(&str, Option<&str>, &str); 10] = [
-    ("String", None, "String"),
-    ("Long", None, "Long"),
-    ("Bool", None, "Bool"),
-    ("bigint", Some("bigint"), "Long"),
-    ("timestamp", Some("timestamp"), "Long"),
-    ("date", Some("date"), "Long"),
-    ("duration", Some("duration"), "Long"),
-    ("money", Some("money"), "Long"),
-    ("uuid", Some("uuid"), "String"),
-    ("json", Some("json"), "String"),
-];
-
-/// The type picker's label for a field, as it was declared.
-fn type_label(ty: &FieldType) -> String {
-    match ty {
-        FieldType::Scalar { scalar } => match scalar {
-            Scalar::Text => "String",
-            Scalar::Int => "Long",
-            Scalar::BigInt => "bigint",
-            Scalar::Bool => "Bool",
-            Scalar::Money => "money",
-            Scalar::Uuid => "uuid",
-            Scalar::Timestamp => "timestamp",
-            Scalar::Date => "date",
-            Scalar::Duration => "duration",
-            Scalar::Json => "json",
-        }
-        .to_string(),
-        FieldType::Enum { name: Some(n), .. } => n.clone(),
-        FieldType::Ref { target } => target.clone(),
-        FieldType::Many { target, .. } => format!("Set<{target}>"),
-        _ => "String".to_string(),
-    }
-}
+use proton_core::schema::{FieldType, Origin};
+use proton_studio::model;
 
 pub enum ModelEditEvent {
     Created(String),
@@ -70,25 +34,6 @@ pub struct ModelEditor {
     editing: Option<String>,
     new_model: Entity<InputState>,
     message: Option<SharedString>,
-}
-
-/// The `.cedarschema` source declaring `entity <name>`, if one does.
-pub(crate) fn declaring(ws: &Workspace, name: &str) -> Option<(String, String)> {
-    let p = ws.project.as_ref()?;
-    p.sources
-        .iter()
-        .filter(|s| s.name.ends_with(".cedarschema"))
-        .find(|s| edit::find_entity(&s.text, name).is_some())
-        .map(|s| (s.name.clone(), s.text.clone()))
-}
-
-fn first_schema_file(ws: &Workspace) -> Option<(String, String)> {
-    let p = ws.project.as_ref()?;
-    let s = p
-        .sources
-        .iter()
-        .find(|s| s.name.ends_with(".cedarschema"))?;
-    Some((s.name.clone(), s.text.clone()))
 }
 
 impl ModelEditor {
@@ -122,40 +67,8 @@ impl ModelEditor {
             self.editing = None;
         }
         self.model = model;
-        let mut types: Vec<SharedString> =
-            SCALARS.iter().map(|s| SharedString::from(s.0)).collect();
-        if let Some(s) = self
-            .workspace
-            .read(cx)
-            .project
-            .as_ref()
-            .and_then(|p| p.schema.as_ref())
-        {
-            let mut enums: Vec<String> = s
-                .models
-                .values()
-                .flat_map(|m| m.fields.values())
-                .filter_map(|f| match &f.ty {
-                    FieldType::Enum { name: Some(n), .. } => Some(n.clone()),
-                    _ => None,
-                })
-                .collect();
-            enums.sort();
-            enums.dedup();
-            let models: Vec<&String> = s
-                .models
-                .values()
-                .filter(|m| !m.join && !m.membership)
-                .map(|m| &m.name)
-                .collect();
-            types.extend(enums.into_iter().map(SharedString::from));
-            types.extend(models.iter().map(|m| SharedString::from(m.to_string())));
-            types.extend(
-                models
-                    .iter()
-                    .map(|m| SharedString::from(format!("Set<{m}>"))),
-            );
-        }
+        let types = model::types(self.workspace.read(cx).schema());
+        let types: Vec<SharedString> = types.into_iter().map(SharedString::from).collect();
         self.ty.update(cx, |s, cx| {
             let keep = s.selected_value().cloned();
             let at = keep
@@ -167,14 +80,8 @@ impl ModelEditor {
         cx.notify();
     }
 
-    /// Rewrite one file and report how it went.
-    fn write(&mut self, file: &str, text: Result<String, String>, cx: &mut Context<Self>) -> bool {
-        let r = text.and_then(|t| {
-            self.workspace
-                .read(cx)
-                .save(file, &t)
-                .map_err(|e| e.to_string())
-        });
+    /// Say what is wrong with a change; whether nothing is.
+    fn told(&mut self, r: Result<(), String>, cx: &mut Context<Self>) -> bool {
         self.message = r.as_ref().err().map(|e| SharedString::from(e.clone()));
         cx.notify();
         r.is_ok()
@@ -182,57 +89,15 @@ impl ModelEditor {
 
     /// Add the field in the form, or save the one being edited.
     fn save_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(model) = self.model.clone() else {
+        let Some(of) = self.model.clone() else {
             return;
         };
         let name = self.name.read(cx).value().trim().to_string();
-        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            self.message = Some("a field name is letters, digits and _".into());
-            cx.notify();
-            return;
-        }
-        let ty = self
-            .ty
-            .read(cx)
-            .selected_value()
-            .cloned()
-            .unwrap_or_else(|| "String".into());
-        let (type_of, base) = SCALARS
-            .iter()
-            .find(|s| s.0 == ty.as_ref())
-            .map_or((None, ty.to_string()), |s| (s.1, s.2.to_string()));
-        let ws = self.workspace.read(cx);
-        let (file, text) = match (&self.editing, declaring(ws, &model)) {
-            (Some(old), Some((f, t))) => (
-                f,
-                edit::update_attr(&t, &model, old, &name, self.optional, &base, type_of),
-            ),
-            (Some(_), None) => return,
-            (None, found) => {
-                let annotation = type_of
-                    .map(|t| format!("@type(\"{t}\") "))
-                    .unwrap_or_default();
-                let decl = format!(
-                    "{annotation}{name}{}: {base}",
-                    if self.optional { "?" } else { "" }
-                );
-                match found {
-                    Some((f, t)) => (f, edit::add_attr(&t, &model, &decl)),
-                    // A built-in model the project does not declare yet.
-                    None => match first_schema_file(ws) {
-                        Some((f, t)) => (
-                            f,
-                            Ok(edit::add_entity(
-                                &t,
-                                &format!("entity {model} {{\n  {decl},\n}};"),
-                            )),
-                        ),
-                        None => return,
-                    },
-                }
-            }
-        };
-        if self.write(&file, text, cx) {
+        let ty = self.ty.read(cx).selected_value().cloned();
+        let ty = ty.unwrap_or_else(|| "String".into());
+        let (ws, old) = (self.workspace.read(cx), self.editing.as_deref());
+        let saved = model::save_field(ws, &of, old, &name, &ty, self.optional);
+        if self.told(saved, cx) {
             self.cancel(window, cx);
         }
     }
@@ -246,7 +111,7 @@ impl ModelEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let label = SharedString::from(type_label(ty));
+        let label = SharedString::from(model::type_label(ty));
         self.name
             .update(cx, |n, cx| n.set_value(name.to_string(), window, cx));
         self.ty
@@ -273,36 +138,14 @@ impl ModelEditor {
         let Some(model) = self.model.clone() else {
             return;
         };
-        let Some((file, text)) = declaring(self.workspace.read(cx), &model) else {
-            return;
-        };
-        let out = f(&text, &model, field);
-        self.write(&file, out, cx);
+        let changed = model::change_field(self.workspace.read(cx), &model, field, f);
+        self.told(changed, cx);
     }
 
     fn add_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.new_model.read(cx).value().trim().to_string();
-        if !name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-            || !name.chars().all(|c| c.is_alphanumeric())
-        {
-            self.message = Some("a model name is a capitalised word, like Invoice".into());
-            cx.notify();
-            return;
-        }
-        let ws = self.workspace.read(cx);
-        let tenant = ws
-            .project
-            .as_ref()
-            .and_then(|p| p.schema.as_ref())
-            .and_then(|s| s.tenant.clone());
-        let Some((file, text)) = first_schema_file(ws) else {
-            return;
-        };
-        let decl = match tenant {
-            Some(t) => format!("entity {name} in [{t}] {{\n}};"),
-            None => format!("entity {name} {{\n}};"),
-        };
-        if self.write(&file, Ok(edit::add_entity(&text, &decl)), cx) {
+        let added = model::add_model(self.workspace.read(cx), &name);
+        if self.told(added, cx) {
             self.new_model
                 .update(cx, |n, cx| n.set_value("", window, cx));
             cx.emit(ModelEditEvent::Created(name));
@@ -313,10 +156,8 @@ impl ModelEditor {
         let Some(model) = self.model.clone() else {
             return;
         };
-        let Some((file, text)) = declaring(self.workspace.read(cx), &model) else {
-            return;
-        };
-        if self.write(&file, edit::remove_entity(&text, &model), cx) {
+        let removed = model::remove_model(self.workspace.read(cx), &model);
+        if self.told(removed, cx) {
             cx.emit(ModelEditEvent::Deleted);
         }
     }
@@ -362,14 +203,15 @@ impl Render for ModelEditor {
             .and_then(|p| p.schema.as_ref())
             .and_then(|s| s.models.get(&name))
             .cloned();
-        let declared: Vec<edit::Attr> = declaring(ws, &name)
+        let declared: Vec<edit::Attr> = ws
+            .declaring(&name)
             .and_then(|(_, t)| {
                 let e = edit::find_entity(&t, &name)?;
                 Some(e.body.map(|b| edit::attributes(&t, &b)).unwrap_or_default())
             })
             .unwrap_or_default();
         let deletable = model.as_ref().is_some_and(|m| m.origin == Origin::Project)
-            && declaring(ws, &name).is_some();
+            && ws.declaring(&name).is_some();
         let Some(m) = model else { return div() };
         let glyph = |id: SharedString, label: &'static str, active: bool, tip: &'static str| {
             Button::new(id)

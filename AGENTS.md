@@ -167,7 +167,7 @@ crates/
      contract_tests.rs  cross-crate contract tests (wire formats, schemas, enums)
      tests/it/         all integration tests, one binary (`cargo test --test it`)
 migrations/          — Atom kernel migrations for PostgreSQL and migrations/sqlite/
-proton/              — crates/proton-core, crates/proton-cli, crates/proton-z3, apps/gpui
+proton/              — crates/proton-core, crates/proton-cli, crates/proton-z3, crates/proton-studio (what Studio does, no UI code), apps/gpui (its windows)
 ui/                  — Atom web console (also read ui/AGENTS.md)
 ```
 
