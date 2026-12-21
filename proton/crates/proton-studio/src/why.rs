@@ -8,6 +8,7 @@ use proton_core::policy::{Action, Target};
 use proton_core::schema::{Schema, Scope};
 
 /// One record's row: its decisions per action, the evaluator's and Cedar's.
+#[derive(serde::Serialize)]
 pub struct Row {
     pub id: i64,
     pub label: String,
@@ -162,7 +163,7 @@ pub fn case(
     if let Some(f) = field {
         case += &format!("field = \"{f}\"\n");
     }
-    case += &format!("expect = {allowed}\nwhy = \"saved from Inspect\"\n");
+    case += &format!("expect = {allowed}\nwhy = \"saved from Studio\"\n");
     case
 }
 

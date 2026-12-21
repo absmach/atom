@@ -23,6 +23,11 @@ use std::time::Instant;
 
 /// What an id of a seed starts with; its number follows, in hex.
 const SEEDED: &str = "00000000-0000-4000-8000-";
+
+/// The number a seed gave the record with this id, when a seed made it.
+pub fn number_of(id: &str) -> Option<i64> {
+    i64::from_str_radix(id.strip_prefix(SEEDED)?, 16).ok()
+}
 /// What is said of a statement that would do more than read.
 pub const READS: &str = "This would change the database, and the editor only reads.";
 /// The columns that name a record, the best first.

@@ -75,70 +75,87 @@ const PAGES = {
   advice: { label: "Index advice", Icon: Gauge, Page: IndexAdvice },
 };
 
-export function DataTab({ project }: { project: Project }) {
+/** The pages about the project's own database, once there is one. */
+export function ProjectDatabase({
+  project,
+  children,
+}: {
+  project: Project;
+  children: (state: State) => React.ReactNode;
+}) {
   const { data, error } = useDatabaseState();
-  const { search } = useNavigation();
   const value = React.useMemo<DatabaseContextValue>(
     () => ({
       client: databaseOver(project.database, (path, init) =>
         send(`/database${path}`, init),
       ),
       path: "/data",
+      accessPath: "/access",
       tenant: null,
     }),
     [project.database],
   );
-  const page = PAGES[search.get("page") as keyof typeof PAGES];
-
   if (error) {
     return <p className="p-6 text-sm text-destructive">{error.message}</p>;
   }
   if (!data) return null;
   if (!data.state) return <NoDatabase state={data} />;
+  return <DatabaseProvider value={value}>{children(data)}</DatabaseProvider>;
+}
+
+export function DataTab({ project }: { project: Project }) {
+  return (
+    <ProjectDatabase project={project}>
+      {(state) => <Data state={state} />}
+    </ProjectDatabase>
+  );
+}
+
+function Data({ state: data }: { state: State }) {
+  const { search } = useNavigation();
+  const page = PAGES[search.get("page") as keyof typeof PAGES];
   const waiting = {
-    migrations: data.state.pending.length,
-    seeds: data.state.seeds.length,
+    migrations: data.state?.pending.length ?? 0,
+    seeds: data.state?.seeds.length ?? 0,
     advice: 0,
   };
   return (
-    <DatabaseProvider value={value}>
-      <div className="flex h-full flex-col">
-        <StateBar state={data} />
-        <DatabasePage
-          className="min-h-0 grow"
-          tools={(t) => (t.app ? <AddRows table={t.name} /> : null)}
-          page={
-            page ? (
-              <div className="overflow-y-auto">
-                <page.Page state={data} />
-              </div>
-            ) : undefined
-          }
-          aside={
-            <nav aria-label="Review" className="grid gap-0.5 border-t pt-3">
-              {Object.entries(PAGES).map(([name, { label, Icon }]) => (
-                <Link
-                  key={name}
-                  href={`/data?page=${name}`}
-                  aria-current={
-                    PAGES[name as "seeds"] === page ? "page" : undefined
-                  }
-                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-tint aria-[current=page]:font-medium aria-[current=page]:text-link"
-                >
-                  <Icon className="size-3.5 text-muted-foreground" />
-                  {label}
-                  {waiting[name as "seeds"] > 0 ? (
-                    <Badge variant="secondary" className="ml-auto">
-                      {waiting[name as "seeds"]}
-                    </Badge>
-                  ) : null}
-                </Link>
-              ))}
-            </nav>
-          }
-        />
-      </div>
-    </DatabaseProvider>
+    <div className="flex h-full flex-col">
+      <StateBar state={data} />
+      <DatabasePage
+        className="min-h-0 grow"
+        tools={(t) => (t.app ? <AddRows table={t.name} /> : null)}
+        page={
+          page ? (
+            <div className="overflow-y-auto">
+              <page.Page state={data} />
+            </div>
+          ) : undefined
+        }
+        aside={
+          <nav aria-label="Review" className="grid gap-0.5 border-t pt-3">
+            {Object.entries(PAGES).map(([name, { label, Icon }]) => (
+              <Link
+                key={name}
+                href={`/data?page=${name}`}
+                aria-current={
+                  PAGES[name as "seeds"] === page ? "page" : undefined
+                }
+                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-tint aria-[current=page]:font-medium aria-[current=page]:text-link"
+              >
+                <Icon className="size-3.5 text-muted-foreground" />
+                {label}
+                {waiting[name as "seeds"] > 0 ? (
+                  <Badge variant="secondary" className="ml-auto">
+                    {waiting[name as "seeds"]}
+                  </Badge>
+                ) : null}
+              </Link>
+            ))}
+          </nav>
+        }
+      />
+    </div>
   );
 }
 

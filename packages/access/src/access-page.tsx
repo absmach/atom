@@ -9,6 +9,7 @@ import {
   type Row,
   recordsSql,
   type SeenAs,
+  shortId,
 } from "@atom/database/sql";
 import { AsyncCombobox, type ComboOption } from "@atom/ui/async-combobox";
 import { cn } from "@atom/ui/cn";
@@ -136,7 +137,7 @@ function RecordPicker({
   const { client } = useDatabase();
   const option = ([id, name]: Row): ComboOption => ({
     value: id ?? "",
-    label: name ?? id ?? "",
+    label: name && name !== id ? name : shortId(id ?? ""),
   });
   const read = async (sql: string | null, offset: number, s?: AbortSignal) =>
     sql

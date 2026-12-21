@@ -20,6 +20,7 @@ import {
 import { useTheme } from "next-themes";
 import * as React from "react";
 import { toast } from "sonner";
+import { AccessTab } from "./access";
 import { AgentPane } from "./agents";
 import { DataTab } from "./data";
 import { Overview } from "./overview";
@@ -30,6 +31,7 @@ import { ask } from "./server";
 const TABS = [
   { path: "/", label: "Project", Page: Overview },
   { path: "/data", label: "Data", Page: DataTab },
+  { path: "/access", label: "Access", Page: AccessTab },
   { path: "/run", label: "Run", Page: RunTab },
 ];
 

@@ -194,3 +194,47 @@ async fn a_project_goes_from_its_model_to_rows_as_someone_sees_them() {
     assert_eq!(ask(gone).await["changed"], 6);
     std::fs::remove_dir_all(&s.dir).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_becomes_a_test_when_the_test_data_gives_it() {
+    let s = studio("case").await;
+    let data = r#"[fixtures]
+Shop = [{ id = 1 }]
+Human = [{ id = 10 }, { id = 11 }]
+Membership = [{ id = 1, shop = 1, principal = "human:10", roles = [] }]
+Tag = [{ id = 5, shop = 1, owner = 10, name = "a" }]
+"#;
+    let file = json!({ "name": "access.tests.toml", "text": data });
+    s.good("PUT /api/files", file).await;
+    let id = |n: u8| format!("00000000-0000-4000-8000-0000000000{n:02x}");
+    // As the database has them, and as the test data does.
+    let case = json!({
+        "caller": id(10), "tenant": id(1), "model": "Tag", "id": id(5),
+        "action": "read", "expect": true,
+    });
+    s.good("POST /api/tests/case", case.clone()).await;
+    let mine = json!({
+        "caller": "human:11", "tenant": 1, "model": "Tag", "id": 5,
+        "action": "read", "expect": false,
+    });
+    s.good("POST /api/tests/case", mine).await;
+    let tests = s.good("GET /api/tests", Value::Null).await;
+    assert_eq!(tests["ok"], json!([true, true]), "{tests}");
+
+    for (field, other) in [
+        ("expect", json!(false)),
+        ("id", json!(id(6))),
+        ("caller", json!(id(12))),
+        ("caller", json!("4b0f3b52-7c3e-4e4e-9a57-2a7a6f1f2d11")),
+        ("action", json!("sell")),
+    ] {
+        let mut of = case.clone();
+        of["expect"] = json!(true);
+        of[field] = other;
+        let (status, why) = s.ask("POST /api/tests/case", of).await;
+        assert_eq!(status, 400, "{field}: {why}");
+    }
+    let tests = s.good("GET /api/tests", Value::Null).await;
+    assert_eq!(tests["ok"].as_array().map(Vec::len), Some(2));
+    std::fs::remove_dir_all(&s.dir).unwrap();
+}

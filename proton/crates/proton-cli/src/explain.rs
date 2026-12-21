@@ -1,7 +1,7 @@
 //! One decision against the test fixtures, decided by the evaluator (with its
 //! trace) and by Cedar. Shared by `proton explain`, Studio and the MCP server.
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use proton_core::cases::{self, Suite};
 use proton_core::cedar::{CedarDecision, Engine};
 use proton_core::eval::{Decision, Ent, Evaluator, Request};
@@ -33,31 +33,35 @@ pub struct Explained {
     pub cedar: CedarDecision,
 }
 
+/// What `action` on `model`, or on one `field` of it, asks for.
+pub fn target(schema: &Schema, model: &str, action: &str, field: Option<String>) -> Result<Target> {
+    let m = schema
+        .models
+        .get(model)
+        .with_context(|| format!("unknown model `{model}`"))?;
+    let of = Action::parse(action);
+    if let Some(f) = field.filter(|f| !f.is_empty()) {
+        ensure!(m.fields.contains_key(&f), "`{model}` has no field `{f}`");
+        return Ok(match of {
+            Some(Action::Read) => Target::Field(f, FieldAction::Read),
+            Some(Action::Update) => Target::Field(f, FieldAction::Update),
+            _ => bail!("a field is read or updated"),
+        });
+    }
+    if let Some(a) = of {
+        return Ok(Target::Action(a));
+    }
+    ensure!(
+        m.actions.iter().any(|a| a == action),
+        "action is read, create, update or delete, or one of the model's own"
+    );
+    Ok(Target::Custom(action.into()))
+}
+
 pub fn explain(schema: &Schema, suite: &Suite, ask: Ask) -> Result<Explained> {
     let request = cases::request(schema, &suite.world, &ask.caller, ask.tenant, suite.now)
         .context("caller must look like user:10 or device:3")?;
-    let a = Action::parse(&ask.action).context("action is read, create, update or delete")?;
-    ensure!(
-        schema.models.contains_key(&ask.model),
-        "unknown model `{}`",
-        ask.model
-    );
-    let target = match ask.field.filter(|f| !f.is_empty()) {
-        Some(f) => {
-            ensure!(
-                schema.models[&ask.model].fields.contains_key(&f),
-                "`{}` has no field `{f}`",
-                ask.model
-            );
-            let fa = if a == Action::Read {
-                FieldAction::Read
-            } else {
-                FieldAction::Update
-            };
-            Target::Field(f, fa)
-        }
-        None => Target::Action(a),
-    };
+    let target = target(schema, &ask.model, &ask.action, ask.field)?;
     let ev = Evaluator::new(schema, &suite.world, &request);
     let decision = ev.decide_target(&ask.model, &target, ask.id);
     let engine = Engine::new(schema).map_err(anyhow::Error::msg)?;

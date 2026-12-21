@@ -1,7 +1,7 @@
 //! The calls. Those that work do so on a thread that may block.
 
 use crate::{files, terminal, App};
-use anyhow::{anyhow, Context as _, Result};
+use anyhow::{anyhow, ensure, Context as _, Result};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -14,13 +14,14 @@ use proton_cli::run::database::{Person, PASSWORD};
 use proton_cli::run::{self, gateway, Options, Runner};
 use proton_cli::{explain, reset};
 use proton_core::access::Ask;
+use proton_core::cases;
 use proton_core::explore::listed;
 use proton_core::project::Project;
 use proton_core::sql::Dialect;
 use proton_core::Schema;
 use proton_studio::project::Open;
 use proton_studio::run::{Console, Web};
-use proton_studio::{checks, data, database, recent};
+use proton_studio::{checks, data, database, recent, why};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::convert::Infallible;
@@ -55,6 +56,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/checks", get(proofs))
         .route("/matrix", get(matrix))
         .route("/tests", get(tests))
+        .route("/tests/answers", post(answers))
+        .route("/tests/case", post(save_case))
         .route("/explain", post(explained))
         .route("/data", get(of_data))
         .route("/migrations", post(migrate))
@@ -210,9 +213,116 @@ async fn tests(State(app): Shared) -> Answer {
         let Some(suite) = p.suite.clone() else {
             return Ok(json!({ "missing": checks::why_no_cases(p) }));
         };
+        let callers = why::callers(s, &suite.world);
+        let tenants = why::tenants(s, &suite.world);
         let run = checks::cases(&app.dir, s, suite);
         let ok: Vec<bool> = (0..run.results.len()).map(|i| run.ok(i)).collect();
-        Ok(json!({ "ok": ok, "failing": run.failing(), "run": run }))
+        Ok(json!({
+            "ok": ok,
+            "failing": run.failing(),
+            "run": run,
+            "callers": callers,
+            "tenants": tenants,
+        }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Asker {
+    /// `human:10`.
+    caller: String,
+    tenant: Option<i64>,
+}
+
+/// What a caller of the test data may do with each of its records.
+async fn answers(State(app): Shared, Json(who): Json<Asker>) -> Answer {
+    work(app, move |app| {
+        let open = app.open();
+        let (p, s) = compiled(&open)?;
+        let suite = p.suite.as_ref().context("there is no test data")?;
+        let req = cases::request(s, &suite.world, &who.caller, who.tenant, suite.now)
+            .context("no such caller")?;
+        Ok(json!(why::answers(s, &suite.world, &req, who.tenant)))
+    })
+    .await
+}
+
+/// A record's number in the test data, or its id in the database.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Key {
+    Number(i64),
+    Id(String),
+}
+
+impl Key {
+    fn number(&self) -> Result<i64> {
+        match self {
+            Key::Number(n) => Ok(*n),
+            Key::Id(id) => explore::number_of(id)
+                .context("tests know only records from seeds, and this one was made in the app"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct NewCase {
+    /// `human:10`, or its id in the database.
+    caller: String,
+    tenant: Option<Key>,
+    model: String,
+    id: Key,
+    action: String,
+    field: Option<String>,
+    expect: bool,
+}
+
+/// Keep an answer as a test. One from the database must be the answer on
+/// the test data too, or the test would fail from the start.
+async fn save_case(State(app): Shared, Json(c): Json<NewCase>) -> Answer {
+    work(app, move |app| {
+        let open = app.open();
+        let (p, s) = compiled(&open)?;
+        let suite = p
+            .suite
+            .as_ref()
+            .ok_or_else(|| anyhow!(checks::why_no_cases(p)))?;
+        let world = &suite.world;
+        let (tenant, id) = (c.tenant.map(|t| t.number()).transpose()?, c.id.number()?);
+        let known = why::callers(s, world).into_iter().map(|(name, _)| name);
+        let caller = match explore::number_of(&c.caller) {
+            None => known.into_iter().find(|name| *name == c.caller),
+            Some(n) => known
+                .into_iter()
+                .find(|name| name.ends_with(&format!(":{n}"))),
+        };
+        let share = "Put `seeds = true` in access.tests.toml to test with the seeds' records.";
+        let caller =
+            caller.with_context(|| format!("The test data has no such caller. {share}"))?;
+        ensure!(
+            world
+                .records
+                .get(&c.model)
+                .is_some_and(|r| r.contains_key(&id)),
+            "The test data has no {}#{id}. {share}",
+            c.model
+        );
+        let target = explain::target(s, &c.model, &c.action, c.field)?;
+        if matches!(c.id, Key::Id(_)) {
+            let req = cases::request(s, world, &caller, tenant, suite.now).context("no caller")?;
+            let (there, _) = why::decide(s, world, &req, &c.model, id, &target);
+            ensure!(
+                there.allowed == c.expect,
+                "The answer on the test data is another: its records differ from the database's."
+            );
+        }
+        why::save_case(
+            &open,
+            &why::case(&caller, tenant, &c.model, id, &target, c.expect),
+        )?;
+        app.reload();
+        Ok(json!({ "caller": caller, "id": id }))
     })
     .await
 }
