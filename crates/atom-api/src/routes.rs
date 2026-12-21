@@ -403,13 +403,19 @@ pub fn create_router(state: AppState) -> Router {
         app
     };
 
-    app.with_state(state)
+    let console = state.config.ui_dir.as_deref().map(crate::console::router);
+    let app = app
+        .with_state(state)
         .layer(Extension(graphql_schema))
         .layer(middleware::from_fn_with_state(
             rate_limit_state,
             rate_limit::middleware,
-        ))
-        .layer(TraceLayer::new_for_http())
+        ));
+    let app = match console {
+        Some(console) => app.merge(console),
+        None => app,
+    };
+    app.layer(TraceLayer::new_for_http())
         .layer(TimeoutLayer::new(request_timeout))
         .layer(cors)
         // Outermost: every response — including ones CORS, rate limiting, or

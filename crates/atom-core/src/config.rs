@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::{Duration, Utc};
 use ipnet::IpNet;
@@ -54,6 +54,9 @@ pub struct Config {
     /// (`ATOM_SQL_CONSOLE_ENABLED`). Off by default: SQL sees every tenant's
     /// rows and Atom's own secrets, whatever the app's rules say.
     pub sql_console_enabled: bool,
+    /// The console's files, served under `/console/` (`ATOM_UI_DIR`). None
+    /// serves no console.
+    pub ui_dir: Option<std::path::PathBuf>,
     /// What the app leaves out on purpose (`ATOM_APP_WITHOUT`, comma-separated:
     /// `files`, `pki`, `endpoints`, `check`): neither warned of nor refused.
     pub app_without: Vec<String>,
@@ -1174,6 +1177,7 @@ impl Config {
             jwt_issuer,
             app_strict: env_bool_default("ATOM_APP_STRICT", true)?,
             sql_console_enabled: env_bool("ATOM_SQL_CONSOLE_ENABLED")?,
+            ui_dir: ui_dir_from_env()?,
             app_without: comma_list("ATOM_APP_WITHOUT"),
             refresh_tokens,
             admin_entity_id: env_parse("ADMIN_ENTITY_ID", ADMIN_ENTITY_ID)?,
@@ -1291,6 +1295,7 @@ impl Config {
             jwt_audience: "http://localhost:8080".to_string(),
             app_strict: true,
             sql_console_enabled: false,
+            ui_dir: None,
             app_without: Vec::new(),
             refresh_tokens: RefreshTokenConfig::default_with(3600),
             admin_entity_id: ADMIN_ENTITY_ID,
@@ -1453,6 +1458,20 @@ fn db_pool_from_env() -> Result<DbPoolConfig> {
         anyhow::bail!("ATOM_DB_MIN_CONNECTIONS cannot exceed ATOM_DB_MAX_CONNECTIONS");
     }
     Ok(cfg)
+}
+
+/// The folder of `ATOM_UI_DIR`, which must hold a built console.
+fn ui_dir_from_env() -> Result<Option<std::path::PathBuf>> {
+    let Some(dir) = std::env::var_os("ATOM_UI_DIR").filter(|dir| !dir.is_empty()) else {
+        return Ok(None);
+    };
+    let dir = std::path::PathBuf::from(dir);
+    ensure!(
+        dir.join("index.html").is_file(),
+        "ATOM_UI_DIR has no built console: {} is missing",
+        dir.join("index.html").display()
+    );
+    Ok(Some(dir))
 }
 
 fn http_server_from_env() -> Result<HttpServerConfig> {

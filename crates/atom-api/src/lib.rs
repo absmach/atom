@@ -14,6 +14,7 @@ use atom_platform::{audit, cache, keys, rate_limit, state};
 pub mod api_endpoints;
 pub mod app;
 pub mod checks;
+pub mod console;
 pub mod database;
 pub mod graphql;
 pub mod grpc;

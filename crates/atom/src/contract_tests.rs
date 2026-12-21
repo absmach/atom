@@ -929,7 +929,7 @@ fn deployment_environment_surface_matches_v1_contract() {
     );
     assert_eq!(
         artifact_names.len(),
-        192,
+        193,
         "review any deployment API addition"
     );
 
