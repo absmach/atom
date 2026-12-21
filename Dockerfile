@@ -7,8 +7,14 @@ WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY ui/package.json ui/
-COPY packages/ui/package.json packages/ui/
+COPY packages/access/package.json packages/access/
+COPY packages/agent/package.json packages/agent/
+COPY packages/canvas/package.json packages/canvas/
 COPY packages/database/package.json packages/database/
+COPY packages/records/package.json packages/records/
+COPY packages/ui/package.json packages/ui/
+# A member of the workspace too: the lockfile names it.
+COPY proton/apps/studio/package.json proton/apps/studio/
 RUN --mount=type=cache,target=/pnpm-store,sharing=locked \
     pnpm config set store-dir /pnpm-store \
     && pnpm install --frozen-lockfile

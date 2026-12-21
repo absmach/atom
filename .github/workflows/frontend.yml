@@ -6,6 +6,7 @@ on:
     paths:
       - "ui/**"
       - "packages/**"
+      - "proton/apps/studio/**"
       - "*.json"
       - "*.ts"
       - "pnpm-*.yaml"
@@ -16,6 +17,7 @@ on:
     paths:
       - "ui/**"
       - "packages/**"
+      - "proton/apps/studio/**"
       - "*.json"
       - "*.ts"
       - "pnpm-*.yaml"
@@ -82,6 +84,10 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Build Proton Studio
+        if: matrix.project == 'ui'
+        run: pnpm --filter proton-studio build
 
       # Skipped on push, which is the path that publishes images: a CVE
       # disclosed after the code froze would otherwise block shipping an
