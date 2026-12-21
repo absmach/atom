@@ -1,0 +1,278 @@
+//! The app's own UI: its screens, how it should look, and what a browser
+//! found of it. All of it is in files of the project, which others change too.
+
+use crate::api::{compiled, work, Answer, Error, Shared};
+use anyhow::{anyhow, ensure, Context as _, Result};
+use axum::extract::{Query, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use proton_cli::ui::settings::{Settings, COLORS, DEVICES, STYLES, TECHNOLOGIES};
+use proton_cli::ui::test::{self, Report, SIGN_IN};
+use proton_core::screens::{choices, fix_all, suggest, Level, Rules, Screen, Screens, FILE};
+use proton_studio::next;
+use proton_studio::project::Open;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+/// How far the UI is.
+pub fn state(open: &Open, rules: &Rules) -> next::Screens {
+    let plan = match open.screens() {
+        Err(_) => return next::Screens::Broken(1),
+        Ok(None) => return next::Screens::None,
+        Ok(Some(plan)) => plan,
+    };
+    let schema = rules.schema;
+    let found = proton_cli::ui::found(&open.dir, &plan, schema, rules);
+    let problems = found.iter().filter(|f| f.level == Level::Problem).count();
+    if problems > 0 {
+        return next::Screens::Broken(problems);
+    }
+    if !Settings::load(&open.dir).is_ok_and(|s| !s.dev.trim().is_empty()) {
+        return next::Screens::Planned;
+    }
+    let report = Report::load(&open.dir);
+    match report.visits.iter().map(|v| v.problems.len()).sum() {
+        0 => next::Screens::Built,
+        n => next::Screens::Wrong(n),
+    }
+}
+
+pub async fn ui(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        let schema = compiled(&open)?.1;
+        let matrix = app.matrix(&open)?;
+        let rules = Rules::new(schema, &matrix);
+        let (plan, error) = match open.screens() {
+            Ok(plan) => (plan, None),
+            Err(e) => (None, Some(e)),
+        };
+        let found: Vec<Value> = (plan.iter())
+            .flat_map(|p| proton_cli::ui::found(&open.dir, p, schema, &rules))
+            .map(|f| {
+                json!({
+                    "level": f.level,
+                    "screen": f.screen,
+                    "message": f.message,
+                    "fix": f.fix.as_ref().map(|x| x.label()),
+                })
+            })
+            .collect();
+        let choices: Map<String, Value> = (plan.iter())
+            .flat_map(|p| &p.screens)
+            .map(|s| (s.id.clone(), json!(choices(s, &rules))))
+            .collect();
+        let (settings, settings_error) = match Settings::load(&open.dir) {
+            Ok(s) => (s, None),
+            Err(e) => (Settings::default(), Some(format!("{e:#}"))),
+        };
+        Ok(json!({
+            "error": error,
+            "plan": plan.map(|p| p.screens),
+            "suggested": suggest(&rules).screens,
+            "people": rules.people(),
+            "found": found,
+            "choices": choices,
+            "settings": settings,
+            "settings_error": settings_error,
+            "offers": {
+                "styles": STYLES,
+                "technologies": TECHNOLOGIES,
+                "colors": COLORS,
+                "devices": DEVICES,
+            },
+            "report": Report::load(&open.dir).visits,
+            "sign_in": SIGN_IN,
+            "checking": *app.checking(),
+            "skipped": open.skips_ui(),
+        }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Change {
+    /// Take the screens that the rules call for, in place of any there are.
+    Suggest,
+    /// Take one of them.
+    Add {
+        id: String,
+    },
+    Remove {
+        id: String,
+    },
+    /// Give a role its screens, or none.
+    Person {
+        role: String,
+    },
+    Title {
+        id: String,
+        title: String,
+    },
+    Role {
+        id: String,
+        role: String,
+    },
+    Field {
+        id: String,
+        field: String,
+    },
+    Action {
+        id: String,
+        action: String,
+        role: String,
+    },
+    Part {
+        id: String,
+        model: String,
+    },
+    /// Do what takes one problem away.
+    Fix {
+        id: String,
+        message: String,
+    },
+    FixAll,
+}
+
+impl Change {
+    fn make(&self, plan: &mut Screens, open: &Open, rules: &Rules) -> Result<()> {
+        fn screen<'a>(plan: &'a mut Screens, id: &str) -> Result<&'a mut Screen> {
+            (plan.screens.iter_mut().find(|s| s.id == id))
+                .with_context(|| format!("there is no screen `{id}`"))
+        }
+        match self {
+            Self::Suggest => *plan = suggest(rules),
+            Self::Add { id } => {
+                let all = suggest(rules).screens.into_iter();
+                let s = all.into_iter().find(|s| s.id == *id);
+                plan.add(s.with_context(|| format!("no screen `{id}` is suggested"))?);
+            }
+            Self::Remove { id } => plan.remove(id),
+            Self::Person { role } => plan.toggle_person(role, &suggest(rules), rules),
+            Self::Title { id, title } => screen(plan, id)?.title = title.clone(),
+            Self::Role { id, role } => screen(plan, id)?.toggle_role(role, rules),
+            Self::Field { id, field } => screen(plan, id)?.toggle_field(field, rules),
+            Self::Action { id, action, role } => screen(plan, id)?.toggle_action(action, role),
+            Self::Part { id, model } => screen(plan, id)?.toggle_part(model),
+            Self::Fix { id, message } => {
+                let found = proton_cli::ui::found(&open.dir, plan, rules.schema, rules);
+                let mut found = found.into_iter();
+                let f = found.find(|f| f.screen.as_ref() == Some(id) && f.message == *message);
+                let fix = f.and_then(|f| f.fix).context("this problem is gone")?;
+                fix.apply(plan, id);
+            }
+            Self::FixAll => fix_all(plan, rules),
+        }
+        Ok(())
+    }
+}
+
+pub async fn change(State(app): Shared, Json(change): Json<Change>) -> Answer {
+    work(app, move |app| {
+        let open = app.open();
+        let schema = compiled(&open)?.1;
+        let matrix = app.matrix(&open)?;
+        let rules = Rules::new(schema, &matrix);
+        // Broken files are someone's to mend, not ours to replace.
+        let mut plan = open.screens().map_err(|e| anyhow!(e))?.unwrap_or_default();
+        change.make(&mut plan, &open, &rules)?;
+        open.save(FILE, &plan.to_toml())?;
+        app.tell("screens", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+/// What a person chooses of the look; the rest of the file is the agent's.
+#[derive(Deserialize)]
+pub struct Look {
+    technology: Option<String>,
+    style: Option<String>,
+    color: Option<String>,
+    device: Option<String>,
+    notes: Option<String>,
+}
+
+pub async fn look(State(app): Shared, Json(look): Json<Look>) -> Answer {
+    work(app, move |app| {
+        let mut s = Settings::load(&app.dir)?;
+        for (now, wanted) in [
+            (&mut s.technology, look.technology),
+            (&mut s.style, look.style),
+            (&mut s.color, look.color),
+            (&mut s.device, look.device),
+            (&mut s.notes, look.notes),
+        ] {
+            if let Some(wanted) = wanted {
+                *now = wanted;
+            }
+        }
+        s.save(&app.dir)?;
+        app.tell("screens", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Skip {
+    skip: bool,
+}
+
+pub async fn skip(State(app): Shared, Json(s): Json<Skip>) -> Answer {
+    work(app, move |app| {
+        app.open().skip_ui(s.skip).map_err(|e| anyhow!(e))?;
+        app.tell("screens", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+/// Open each screen in a browser as a person of each role. The news say
+/// where it is.
+pub async fn check(State(app): Shared) -> Answer {
+    work(app, |app| {
+        {
+            let mut checking = app.checking();
+            ensure!(checking.is_none(), "it is being checked already");
+            *checking = Some("starting".into());
+        }
+        app.tell("screens", Value::Null);
+        // Also when it panics, or it would be checked for ever.
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            test::test(&app.dir, &[], &|now| {
+                *app.checking() = Some(now);
+                app.tell("screens", Value::Null);
+            })
+        }));
+        *app.checking() = None;
+        app.tell("screens", Value::Null);
+        let report = done.map_err(|_| anyhow!("the check stopped"))??;
+        let problems: usize = report.visits.iter().map(|v| v.problems.len()).sum();
+        Ok(json!({ "problems": problems }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Visited {
+    screen: String,
+    role: String,
+}
+
+/// What someone saw in the last check.
+pub async fn picture(State(app): Shared, Query(of): Query<Visited>) -> Result<Response, Error> {
+    let visits = Report::load(&app.dir).visits.into_iter();
+    let mut pictures = visits.filter(|v| v.screen == of.screen && v.role == of.role);
+    let file = pictures.find_map(|v| v.picture);
+    let file = app.dir.join(file.context("there is no picture of it")?);
+    // The report is a file like any other: it may not lead elsewhere.
+    let file = file.canonicalize().context("the picture is gone")?;
+    if !file.starts_with(app.dir.join(".proton")) || file.extension().is_none_or(|e| e != "png") {
+        return Err(anyhow!("the report names no picture of this project").into());
+    }
+    let bytes = tokio::fs::read(file).await?;
+    Ok(([(header::CONTENT_TYPE, "image/png")], bytes).into_response())
+}

@@ -20,6 +20,7 @@ export type Project = {
   version: number;
   error: string | null;
   empty: boolean;
+  skips_ui: boolean;
   database: "sqlite" | "postgres";
   runtime: string | null;
   diagnostics: Problem[] | null;
@@ -39,7 +40,7 @@ export function useProject() {
 }
 
 /** What of the page each piece of news makes old. */
-const OLD: Record<News["what"], string[]> = {
+const OLD: Record<Exclude<News["what"], "all">, string[]> = {
   project: [
     "project",
     "design",
@@ -48,30 +49,30 @@ const OLD: Record<News["what"], string[]> = {
     "state",
     "data",
     "rules",
+    "ui",
+    "next",
   ],
-  screens: ["project"],
+  screens: ["project", "ui", "next"],
   database: [
     "database",
     "database-query",
     "database-incoming",
     "database-facts",
     "state",
+    "next",
   ],
   run: ["run"],
   terminals: ["terminals"],
-  all: [
-    "project",
-    "design",
-    "projects",
-    "database",
-    "database-query",
-    "state",
-    "data",
-    "rules",
-    "run",
-    "terminals",
-  ],
 };
+/** The steps of a run that change what is next; its log does not. */
+const STATE = ["starting", "running", "kept", "failed"];
+
+function saysState(more: unknown) {
+  // None says that it ended.
+  if (more === null) return true;
+  const name = typeof more === "string" ? more : Object.keys(more as object)[0];
+  return STATE.includes(name);
+}
 
 /** Keep the page in step with the project, wherever it is changed. */
 export function useNews() {
@@ -81,8 +82,16 @@ export function useNews() {
     const stop = new AbortController();
     listen(
       (news) => {
+        if (news.what === "all") {
+          client.invalidateQueries({
+            predicate: (q) => q.queryKey[0] !== "drafts",
+          });
+          return;
+        }
         for (const key of OLD[news.what])
           client.invalidateQueries({ queryKey: [key] });
+        if (news.what === "run" && saysState(news.more))
+          client.invalidateQueries({ queryKey: ["next"] });
       },
       setConnected,
       stop.signal,

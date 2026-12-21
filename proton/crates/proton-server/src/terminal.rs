@@ -3,6 +3,7 @@
 //! page that is loaded again finds it where it was.
 
 use crate::api::{work, Answer, Error, Shared};
+use crate::asked::Task;
 use crate::App;
 use anyhow::{anyhow, Context as _, Result};
 use axum::body::Bytes;
@@ -106,6 +107,46 @@ pub async fn list(State(app): Shared) -> Answer {
         .map(|(id, t)| json!({ "id": id, "kind": t.kind }))
         .collect();
     Ok(Json(json!({ "agents": agents, "open": open })))
+}
+
+#[derive(Deserialize)]
+pub struct Request {
+    #[serde(flatten)]
+    task: Task,
+    /// The terminal that is asked; without one, `kind` is started.
+    id: Option<u64>,
+    kind: String,
+    size: (u16, u16),
+}
+
+/// Ask an agent for something, in words of Proton's.
+pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
+    work(app, move |app| {
+        let text = r.task.text(app)?;
+        let there =
+            r.id.and_then(|id| Some((id, lock(&app.terminals.all).get(&id)?.clone())));
+        let id = match there {
+            Some((id, t)) => {
+                // Pasted, so that a line's end in it does not send it early.
+                let typed = format!("\x1b[200~{text}\x1b[201~\r");
+                t.typed
+                    .send(typed.into_bytes())
+                    .context("this agent has ended")?;
+                id
+            }
+            None => open(
+                app,
+                Start {
+                    kind: r.kind,
+                    prompt: Some(text),
+                    again: false,
+                    size: r.size,
+                },
+            )?,
+        };
+        Ok(json!({ "id": id }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]

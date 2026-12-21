@@ -1,8 +1,8 @@
 //! The calls. Those that work do so on a thread that may block.
 
-use crate::{design, files, terminal, App};
+use crate::{asked, design, files, terminal, ui, App};
 use anyhow::{anyhow, ensure, Context as _, Result};
-use axum::extract::{Query, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -54,6 +54,19 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/projects", get(projects).post(open_project))
         .route("/files", get(read_file).put(write_file))
         .route("/design", get(design::design).post(design::change))
+        .route("/ui", get(ui::ui).put(ui::look))
+        .route("/ui/screens", post(ui::change))
+        .route("/ui/skip", put(ui::skip))
+        .route("/ui/check", post(ui::check))
+        .route("/ui/picture", get(ui::picture))
+        .route("/next", get(asked::next))
+        .route("/questions", get(asked::questions))
+        .route("/new-app", get(asked::new_app).put(asked::answer))
+        .route(
+            "/new-app/document",
+            post(asked::document).layer(DefaultBodyLimit::max(64 << 20)),
+        )
+        .route("/guide", get(asked::guide))
         .route("/checks", get(proofs))
         .route("/matrix", get(matrix))
         .route("/tests", get(tests))
@@ -61,7 +74,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/tests/case", post(save_case))
         .route("/explain", post(explained))
         .route("/data", get(of_data))
-        .route("/migrations", post(migrate))
+        .route("/migrations", post(migrate).put(asked::migrating))
+        .route("/migrations/differences", get(asked::differences))
         .route("/kind", put(set_kind))
         .route("/database", get(tables))
         .route("/database/query", post(query))
@@ -76,6 +90,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/run", get(running).post(start).delete(stop))
         .route("/run/reset", post(rerun))
         .route("/terminals", get(terminal::list).post(terminal::start))
+        .route("/terminals/ask", post(terminal::ask))
         .route("/terminals/{id}", delete(terminal::stop))
         .route("/terminals/{id}/socket", get(terminal::attach))
 }
@@ -192,8 +207,7 @@ async fn write_file(State(app): Shared, Json(f): Json<File>) -> Answer {
 async fn proofs(State(app): Shared) -> Answer {
     work(app, |app| {
         let open = app.open();
-        let (p, s) = compiled(&open)?;
-        let (solver, findings) = checks::prove(s, &p.props);
+        let (solver, findings) = &*app.proofs(&open)?;
         Ok(json!({ "solver": solver, "findings": findings }))
     })
     .await
@@ -202,7 +216,7 @@ async fn proofs(State(app): Shared) -> Answer {
 async fn matrix(State(app): Shared) -> Answer {
     work(app, |app| {
         let open = app.open();
-        Ok(json!(checks::matrix(compiled(&open)?.1)))
+        Ok(json!(*app.matrix(&open)?))
     })
     .await
 }
@@ -211,12 +225,11 @@ async fn tests(State(app): Shared) -> Answer {
     work(app, |app| {
         let open = app.open();
         let (p, s) = compiled(&open)?;
-        let Some(suite) = p.suite.clone() else {
+        let (Some(suite), Some(run)) = (&p.suite, &*app.cases(&open)?) else {
             return Ok(json!({ "missing": checks::why_no_cases(p) }));
         };
         let callers = why::callers(s, &suite.world);
         let tenants = why::tenants(s, &suite.world);
-        let run = checks::cases(&app.dir, s, suite);
         let ok: Vec<bool> = (0..run.results.len()).map(|i| run.ok(i)).collect();
         Ok(json!({
             "ok": ok,
@@ -378,7 +391,7 @@ async fn set_kind(State(app): Shared, Json(k): Json<Kind>) -> Answer {
 }
 
 /// Work on the project's database as it is; none is made for it.
-fn on<T>(app: &App, work: impl FnOnce(&mut Conn) -> T) -> Result<T> {
+pub fn on<T>(app: &App, work: impl FnOnce(&mut Conn) -> T) -> Result<T> {
     let mut held = app.conn();
     if held.is_none() {
         *held = reset::find(&app.dir, app.open().database())?;

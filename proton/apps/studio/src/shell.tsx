@@ -11,6 +11,7 @@ import {
 import { Link, useNavigation } from "@atom/ui/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
+  BookOpen,
   ChevronDown,
   FolderOpen,
   Moon,
@@ -18,31 +19,44 @@ import {
   Sun,
 } from "lucide-react";
 import { useTheme } from "next-themes";
-import * as React from "react";
+import type * as React from "react";
 import { toast } from "sonner";
 import { AccessTab } from "./access";
+import { useAgents } from "./agent-context";
 import { AgentPane } from "./agents";
 import { DataTab } from "./data";
 import { DesignTab } from "./design/design";
 import { useKeepDrafts } from "./design/drafts";
+import { Guide } from "./guide";
+import { NewApp } from "./new-app";
+import { Dot, NextLine, PATHS, type Tab, useNext } from "./next";
 import { type Project, useNews, useProject } from "./project";
 import { RunTab } from "./run";
 import { ask } from "./server";
+import { UiTab } from "./ui/ui";
 
-const TABS = [
-  { path: "/", label: "Design", Page: DesignTab },
-  { path: "/data", label: "Data", Page: DataTab },
-  { path: "/access", label: "Access", Page: AccessTab },
-  { path: "/run", label: "Run", Page: RunTab },
+const TABS: {
+  tab: Tab;
+  label: string;
+  Page: React.ComponentType<{ project: Project }>;
+}[] = [
+  { tab: "design", label: "Design", Page: DesignTab },
+  { tab: "data", label: "Data", Page: DataTab },
+  { tab: "access", label: "Access", Page: AccessTab },
+  { tab: "ui", label: "UI", Page: UiTab },
+  { tab: "run", label: "Run", Page: RunTab },
 ];
+const GUIDE = "/guide";
 
 export function Shell() {
   const connected = useNews();
   useKeepDrafts();
   const { data: project, error } = useProject();
   const { pathname } = useNavigation();
-  const [agents, setAgents] = React.useState(false);
-  const { Page } = TABS.find((t) => t.path === pathname) ?? TABS[0];
+  const { pane, setPane } = useAgents();
+  const { data: next } = useNext();
+  const guide = pathname === GUIDE;
+  const { tab, Page } = TABS.find((t) => PATHS[t.tab] === pathname) ?? TABS[0];
 
   if (!project) {
     return error ? (
@@ -62,12 +76,13 @@ export function Shell() {
         <nav aria-label="Studio" className="ml-3 flex h-full">
           {TABS.map((t) => (
             <Link
-              key={t.path}
-              href={t.path}
-              aria-current={t.Page === Page ? "page" : undefined}
+              key={t.tab}
+              href={PATHS[t.tab]}
+              aria-current={t.tab === tab && !guide ? "page" : undefined}
               className="flex items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-[current=page]:border-link aria-[current=page]:text-link"
             >
               {t.label}
+              <Dot tone={project.empty ? undefined : next?.tones[t.tab]} />
             </Link>
           ))}
         </nav>
@@ -80,20 +95,32 @@ export function Shell() {
           <Button
             size="sm"
             variant="ghost"
-            aria-pressed={agents}
+            aria-pressed={pane}
             className="aria-pressed:bg-tint aria-pressed:text-link"
-            onClick={() => setAgents(!agents)}
+            onClick={() => setPane(!pane)}
           >
             <SquareTerminal /> Agents
+          </Button>
+          <Button size="icon" variant="ghost" asChild>
+            <Link href={GUIDE} aria-label="Guide" title="Guide">
+              <BookOpen />
+            </Link>
           </Button>
           <ThemeButton />
         </div>
       </header>
+      <NextLine project={project} />
       <div className="flex min-h-0 grow">
         <main className="min-w-0 grow overflow-auto">
-          <Page project={project} />
+          {guide ? (
+            <Guide />
+          ) : tab === "design" && project.empty ? (
+            <NewApp />
+          ) : (
+            <Page project={project} />
+          )}
         </main>
-        {agents ? <AgentPane /> : null}
+        {pane ? <AgentPane /> : null}
       </div>
     </div>
   );

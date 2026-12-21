@@ -10,6 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Check, X } from "lucide-react";
 import * as React from "react";
+import { AskAgent } from "./ask-agent";
 import { ask } from "./server";
 
 export function useRules<T>(name: string) {
@@ -171,7 +172,19 @@ function FindingRow({ finding: f }: { finding: Finding }) {
       )}
     </span>
   );
-  if (!example) return <div className="px-4 py-2.5">{about}</div>;
+  const fix =
+    f.status === "refuted" || f.status === "unknown" ? (
+      <AskAgent task={{ task: "fix_check", id: f.id }}>
+        Have the agent fix it
+      </AskAgent>
+    ) : null;
+  if (!example) {
+    return (
+      <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+        {about} {fix}
+      </div>
+    );
+  }
   const { req, world, after } = example.decoded;
   return (
     <details>
@@ -202,6 +215,7 @@ function FindingRow({ finding: f }: { finding: Finding }) {
             The solver and Cedar do not agree on this example.
           </p>
         )}
+        {fix ? <div>{fix}</div> : null}
       </div>
     </details>
   );

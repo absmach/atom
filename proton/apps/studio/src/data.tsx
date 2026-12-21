@@ -17,6 +17,12 @@ import {
 } from "@atom/ui/alert-dialog";
 import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@atom/ui/dropdown-menu";
 import { Input } from "@atom/ui/input";
 import { Link, useNavigation } from "@atom/ui/navigation";
 import { Popover, PopoverContent, PopoverTrigger } from "@atom/ui/popover";
@@ -28,9 +34,17 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Database, FileStack, Gauge, ListPlus, RotateCcw } from "lucide-react";
+import {
+  Database,
+  FileStack,
+  Gauge,
+  ListPlus,
+  RotateCcw,
+  Sparkles,
+} from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
+import { useAgents } from "./agent-context";
 import { IndexAdvice, Migrations, Seeds } from "./data-pages";
 import type { Project } from "./project";
 import { ask, send } from "./server";
@@ -60,11 +74,13 @@ export function useDatabaseState() {
 /** Something done to the database; the server says what it made old. */
 export function useWork<T = unknown, V = void>(
   work: (of: V) => Promise<T>,
-  done: (answer: T) => string,
+  done?: (answer: T) => string,
 ) {
   return useMutation({
     mutationFn: work,
-    onSuccess: (answer) => toast.success(done(answer)),
+    onSuccess: (answer) => {
+      if (done) toast.success(done(answer));
+    },
     onError: (e) => toast.error(e.message),
   });
 }
@@ -124,7 +140,14 @@ function Data({ state: data }: { state: State }) {
       <StateBar state={data} />
       <DatabasePage
         className="min-h-0 grow"
-        tools={(t) => (t.app ? <AddRows table={t.name} /> : null)}
+        tools={(t) =>
+          t.app ? (
+            <>
+              <AboutTable table={t.name} />
+              <AddRows table={t.name} />
+            </>
+          ) : null
+        }
         page={
           page ? (
             <div className="overflow-y-auto">
@@ -263,6 +286,39 @@ export function Reset() {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+/** Questions about a table, for the agent. */
+function AboutTable({ table }: { table: string }) {
+  const { request } = useAgents();
+  const { data } = useQuery({
+    queryKey: ["questions"],
+    queryFn: ({ signal }) => ask<string[]>("/questions", { signal }),
+  });
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="outline">
+          <Sparkles /> Ask
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {data?.map((q, question) => (
+          <DropdownMenuItem
+            key={q}
+            onClick={() => request({ task: "about_table", table, question })}
+          >
+            {q}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuItem
+          onClick={() => request({ task: "more_rows", model: table })}
+        >
+          Add rows like these, as I describe them
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

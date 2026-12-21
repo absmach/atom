@@ -1,7 +1,19 @@
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@atom/ui/alert-dialog";
 import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import type * as React from "react";
+import { AskAgent } from "./ask-agent";
 import { type State, useWork } from "./data";
 import { useChange } from "./design/model-edit";
 import { ask } from "./server";
@@ -44,7 +56,7 @@ function Page({
   children: React.ReactNode;
 }) {
   return (
-    <div className="grid max-w-4xl gap-4 p-4">
+    <div className="grid max-w-4xl grid-cols-[minmax(0,1fr)] gap-4 p-4">
       <header>
         <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
         <p className="text-sm text-muted-foreground">{about}</p>
@@ -63,11 +75,14 @@ function FileText({
   text,
   open,
   children,
+  tools,
 }: {
   name: string;
   text: string;
   open?: boolean;
   children?: React.ReactNode;
+  /** What can be done with it. */
+  tools?: React.ReactNode;
 }) {
   return (
     <details open={open} className="rounded-lg border">
@@ -77,12 +92,98 @@ function FileText({
       <pre className="max-h-96 overflow-auto border-t bg-muted p-3 font-mono text-xs">
         {text}
       </pre>
+      {tools ? (
+        <div className="flex flex-wrap gap-2 border-t p-2">{tools}</div>
+      ) : null}
     </details>
+  );
+}
+
+type Difference = {
+  code: string;
+  error: boolean;
+  message: string;
+  file: string | null;
+};
+
+/** What the migrations make that the model does not say, or the reverse. */
+function Differences() {
+  const { data } = useQuery({
+    queryKey: ["data", "differences"],
+    queryFn: ({ signal }) =>
+      ask<Difference[] | null>("/migrations/differences", { signal }),
+  });
+  if (!data?.length) return null;
+  return (
+    <section className="grid gap-2 rounded-lg border p-3 text-sm">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="font-semibold">The migrations differ from the model</h2>
+        <AskAgent task={{ task: "drift" }}>Have the agent fix it</AskAgent>
+      </div>
+      <ul className="grid gap-1">
+        {data.map((d) => (
+          <li key={`${d.code} ${d.message}`}>
+            <span className={d.error ? "text-destructive" : undefined}>
+              {d.message}
+            </span>{" "}
+            <span className="text-xs text-muted-foreground">
+              {d.code}, {d.file ?? "in no migration yet"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+type Work = { do: "finish" | "discard" | "squash"; force: boolean };
+
+function useMigrating() {
+  return useWork(
+    (work: Work) =>
+      ask<{ said: string }>("/migrations", { method: "PUT", body: work }),
+    ({ said }) => said,
+  );
+}
+
+/** Something that cannot be taken back, asked twice. */
+function Sure({
+  label,
+  title,
+  about,
+  onSure,
+}: {
+  label: string;
+  title: string;
+  about: string;
+  onSure: () => void;
+}) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button size="sm" variant="outline">
+          {label}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{about}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onSure}>
+            {label}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
 export function Migrations({ state }: { state: State }) {
   const { data, error } = useData();
+  const change = useMigrating();
   const write = useWork(
     () => ask<{ wrote: string | null }>("/migrations", { method: "POST" }),
     ({ wrote }) => (wrote ? `Wrote ${wrote}` : "Nothing has changed"),
@@ -114,11 +215,71 @@ export function Migrations({ state }: { state: State }) {
           ))}
         </section>
       ) : null}
+      <Differences />
+      {m && m.files.length > 1 ? (
+        <div>
+          {m.files.some((f) => f.edited) ? (
+            <AskAgent task={{ task: "squash" }}>
+              Have the agent squash them
+            </AskAgent>
+          ) : (
+            <Sure
+              label="Squash into one"
+              title="Replace every migration with one?"
+              about="It makes the tables as the model has them now. A database that has the old migrations must be reset, so do not do this once the app is in use."
+              onSure={() => change.mutate({ do: "squash", force: false })}
+            />
+          )}
+        </div>
+      ) : null}
       {m?.files.length === 0 && m.pending.length === 0 ? (
         <p className="text-sm text-muted-foreground">No migrations yet.</p>
       ) : null}
       {m?.files.toReversed().map((f, i) => (
-        <FileText key={f.name} name={f.name} text={f.text} open={i === 0}>
+        <FileText
+          key={f.name}
+          name={f.name}
+          text={f.text}
+          open={i === 0}
+          tools={
+            <>
+              <AskAgent
+                task={{
+                  task: "review",
+                  what: `the migration ${m.dir}/${f.name}`,
+                }}
+              >
+                Have the agent review it
+              </AskAgent>
+              {m.draft?.file === f.name ? (
+                <>
+                  <Button
+                    size="sm"
+                    disabled={change.isPending}
+                    title="Later changes of the model go in the next migration"
+                    onClick={() =>
+                      change.mutate({ do: "finish", force: false })
+                    }
+                  >
+                    Finish it
+                  </Button>
+                  <Sure
+                    label="Discard"
+                    title={`Discard ${f.name}?`}
+                    about={
+                      f.edited
+                        ? "It has SQL written by hand, which would be lost. The model keeps its changes."
+                        : "The model keeps its changes, which wait for a migration again."
+                    }
+                    onSure={() =>
+                      change.mutate({ do: "discard", force: f.edited })
+                    }
+                  />
+                </>
+              ) : null}
+            </>
+          }
+        >
           {waits.includes(f.name) ? (
             <Badge variant="secondary">Not applied</Badge>
           ) : null}
@@ -161,6 +322,11 @@ export function Seeds({ state }: { state: State }) {
       about="The rows a new database begins with."
       error={error}
     >
+      <div>
+        <AskAgent task={{ task: "seed" }}>
+          Have the agent write sample data
+        </AskAgent>
+      </div>
       {data?.seed_errors.map((e) => (
         <p key={e} className="text-sm text-destructive">
           {e}
@@ -247,6 +413,13 @@ export function IndexAdvice() {
             <p className="text-sm text-muted-foreground">
               A database reads a small table whole even where there is an index.
             </p>
+          ) : null}
+          {scans.length > 0 ? (
+            <div>
+              <AskAgent task={{ task: "indexes" }}>
+                Have the agent add indexes
+              </AskAgent>
+            </div>
           ) : null}
           {scans.map((p) => (
             <FileText key={p.model} name={p.model} text={p.lines.join("\n")} />

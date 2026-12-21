@@ -2,7 +2,8 @@
 //! header, and the dot on each tab.
 
 /// The parts of Studio.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tab {
     Design,
     Data,
@@ -12,7 +13,8 @@ pub enum Tab {
 }
 
 /// The steps to the app's own UI.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UiView {
     Screens,
     Look,
@@ -20,7 +22,8 @@ pub enum UiView {
 }
 
 /// The parts of Access.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AccessView {
     Who,
     Proofs,
@@ -28,7 +31,8 @@ pub enum AccessView {
     Why,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tone {
     Good,
     Wait,
@@ -92,14 +96,14 @@ pub struct Facts {
 }
 
 /// Where a step is done.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct Place {
     pub tab: Tab,
     pub access: Option<AccessView>,
     pub ui: Option<UiView>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct Step {
     pub text: String,
     pub tone: Tone,

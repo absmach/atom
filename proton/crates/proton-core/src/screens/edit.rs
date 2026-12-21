@@ -6,7 +6,7 @@ use super::{Kind, Screen, Screens};
 use crate::schema::{FieldType, Model};
 
 /// What a screen could have: every choice with the roles it can be for.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Choices {
     /// Who could open it.
     pub roles: Vec<String>,

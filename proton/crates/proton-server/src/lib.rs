@@ -6,11 +6,15 @@
 //! does, so one explorer shows both.
 
 mod api;
+mod asked;
 mod design;
 mod files;
 mod guard;
+mod kept;
 mod terminal;
+mod ui;
 
+use crate::kept::Kept;
 use anyhow::{Context as _, Result};
 use axum::extract::State;
 use axum::http::{header, HeaderValue};
@@ -19,6 +23,8 @@ use axum::{middleware, Router};
 use proton_cli::db::Conn;
 use proton_cli::draft;
 use proton_cli::run::{self, Runner};
+use proton_core::verify::{Finding, Matrix};
+use proton_studio::checks;
 use proton_studio::project::{self, News, Open};
 use proton_studio::run::Heard;
 use serde_json::{json, Value};
@@ -50,6 +56,12 @@ struct App {
     news: broadcast::Sender<Value>,
     windows: Option<Arc<dyn Windows>>,
     terminals: terminal::Terminals,
+    matrix: Kept<Matrix>,
+    proofs: Kept<(String, Vec<Finding>)>,
+    cases: Kept<Option<checks::Run>>,
+    drifted: Kept<Option<Vec<proton_cli::drift::Finding>>>,
+    /// Where the check of the app's UI is, while one runs.
+    checking: Mutex<Option<String>>,
 }
 
 impl App {
@@ -70,6 +82,30 @@ impl App {
 
     fn reload(&self) {
         self.reopen(Open::reload);
+    }
+
+    /// What each role may do, by the solver.
+    fn matrix(&self, open: &Open) -> Result<Arc<Matrix>> {
+        let s = api::compiled(open)?.1;
+        Ok(self.matrix.get(open.version, || checks::matrix(s)))
+    }
+
+    /// The solver's name, and what it found.
+    fn proofs(&self, open: &Open) -> Result<Arc<(String, Vec<Finding>)>> {
+        let (p, s) = api::compiled(open)?;
+        let made = || checks::prove(s, &p.props);
+        Ok(self.proofs.get(open.version, made))
+    }
+
+    /// The cases of `access.tests.toml`, when there are any.
+    fn cases(&self, open: &Open) -> Result<Arc<Option<checks::Run>>> {
+        let (p, s) = api::compiled(open)?;
+        let made = || Some(checks::cases(&self.dir, s, p.suite.clone()?));
+        Ok(self.cases.get(open.version, made))
+    }
+
+    fn checking(&self) -> MutexGuard<'_, Option<String>> {
+        self.checking.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn conn(&self) -> MutexGuard<'_, Option<Conn>> {
@@ -162,6 +198,11 @@ impl Server {
             news,
             windows,
             terminals: Default::default(),
+            matrix: Default::default(),
+            proofs: Default::default(),
+            cases: Default::default(),
+            drifted: Default::default(),
+            checking: Default::default(),
             dir: dir.clone(),
         });
         let told = Arc::downgrade(&app);

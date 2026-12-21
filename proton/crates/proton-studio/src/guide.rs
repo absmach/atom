@@ -6,6 +6,8 @@ use std::sync::LazyLock;
 const PAGES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/guide.rs"));
 
 pub struct Page {
+    /// `guide/cedar`, as in the site's address.
+    pub slug: &'static str,
     pub title: &'static str,
     pub body: &'static str,
     index: String,
@@ -22,6 +24,7 @@ pub static GUIDE: LazyLock<Vec<Page>> = LazyLock::new(|| {
                 .find_map(|l| l.strip_prefix("title: "))
                 .unwrap_or(slug);
             Page {
+                slug,
                 title,
                 body: body.trim(),
                 index: format!("{title}\n{body}").to_lowercase(),

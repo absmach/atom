@@ -7,37 +7,35 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@atom/ui/select";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { History, Play, Plus, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
+import { useAgents } from "./agent-context";
 import { Dock } from "./dock";
 import { ask } from "./server";
 import { atWork, bareTitle, TerminalView } from "./terminal";
 
-type Terminals = {
-  agents: { kind: string; label: string; installed: boolean }[];
-  open: { id: number; kind: string }[];
-};
-
-const KIND = "proton-agent";
-
 /** The agents at work on the project, each in a terminal of its own. */
 export function AgentPane() {
   const client = useQueryClient();
-  const { data } = useQuery({
-    queryKey: ["terminals"],
-    queryFn: ({ signal }) => ask<Terminals>("/terminals", { signal }),
-  });
-  const [kind, setKind] = React.useState(() => localStorage.getItem(KIND));
-  const [shown, setShown] = React.useState<number | null>(null);
+  const {
+    terminals: data,
+    installed: agents,
+    chosen,
+    choose,
+    current,
+    show: setShown,
+  } = useAgents();
   const [starting, setStarting] = React.useState(false);
   const [titles, setTitles] = React.useState<Record<number, string>>({});
-
-  const agents = data?.agents.filter((a) => a.installed) ?? [];
-  const chosen = agents.find((a) => a.kind === kind) ?? agents[0];
   const open = data?.open ?? [];
-  const current = open.find((t) => t.id === shown) ?? open.at(-1);
+  // One that was asked for something elsewhere is what to see.
+  const [last, setLast] = React.useState(current?.id);
+  if (current?.id !== last) {
+    setLast(current?.id);
+    setStarting(false);
+  }
 
   const start = useMutation({
     mutationFn: (again: boolean) =>
@@ -122,13 +120,7 @@ export function AgentPane() {
           </p>
           {chosen ? (
             <>
-              <Select
-                value={chosen.kind}
-                onValueChange={(k) => {
-                  localStorage.setItem(KIND, k);
-                  setKind(k);
-                }}
-              >
+              <Select value={chosen.kind} onValueChange={choose}>
                 <SelectTrigger aria-label="Agent" className="w-full">
                   <SelectValue />
                 </SelectTrigger>

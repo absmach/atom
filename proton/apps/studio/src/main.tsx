@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { AgentsProvider } from "./agent-context";
 import { StudioNavigation } from "./navigation";
 import { Shell } from "./shell";
 import "./globals.css";
@@ -35,7 +36,9 @@ createRoot(root).render(
       <TooltipProvider delayDuration={150}>
         <QueryClientProvider client={queries}>
           <StudioNavigation>
-            <Shell />
+            <AgentsProvider>
+              <Shell />
+            </AgentsProvider>
           </StudioNavigation>
         </QueryClientProvider>
         <Toaster richColors />
