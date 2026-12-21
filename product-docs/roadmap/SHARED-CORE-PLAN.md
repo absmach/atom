@@ -199,7 +199,10 @@ leaves no process behind.
 - The Docker image with the console in it, built and run; `make docker_atom_dev`.
 - CI workflows, release and installer scripts.
 - Documentation of everything phases 3 to 7 changed.
-- **Last commit of all: replace the GPUI Studio.** One commit deletes `apps/gpui`,
+- **Stop here and wait for a review.** When tests and docs are up to date, work
+  parks. The whole change gets a thorough review and a cleanup first, and the
+  maintainer says when to go on. GPUI Studio is still there until then.
+- **Last commit of all, after that review: replace the GPUI Studio.** One commit deletes `apps/gpui`,
   gives the new Studio the name `proton-studio`, and switches the build, install,
   release and CI commands and the docs to it. Only when the feature list of
   phase 6 has nothing missing; until then no earlier commit touches those
@@ -235,3 +238,9 @@ One line per commit, decision, or item left out.
 | 2026-12-21 | 3 | One server serves one project. The window starts another to open another, so no call can point a server at a folder. |
 | 2026-12-21 | 3 | Exit test passed: `proton/conformance/explorer.mjs` asks both 139 questions, 700 rows of them as other callers, on PostgreSQL and SQLite, and every answer is the same. Calls without a token, from another origin or host, with `..` or through a link are refused. |
 | 2026-12-21 | 4 | GPUI Studio and its build commands stay untouched to the very end; one commit then removes it and switches the commands, for a cleaner history. Phase 6 has no such commit any more. |
+| 2026-12-21 | 4 | Phase 8 parks after tests and docs for a thorough review and cleanup; the GPUI Studio goes only after it. |
+| 2026-12-21 | 4 | "Its own process" became a server in the shell's process, one for each window: nothing to find, start or leave behind. The pages get none of Tauri's commands. |
+| 2026-12-21 | 4 | With no project given and none opened before, Studio asks for a folder with the system's dialog instead of a start page. |
+| 2026-12-21 | 4 | OpenCode gets Proton's tools through `OPENCODE_CONFIG_CONTENT` and a server of its own (`--standalone`), Pi through an extension file for the run. Both were seen to connect. Nothing is written to their settings. |
+| 2026-12-21 | 4 | Left for phase 6: a request to the agent from other tabs, and the questions for a new app. |
+| 2026-12-21 | 4 | Exit test passed on Linux, WebKitGTK under i3 on a virtual display: tables, a run, a terminal agent, and closing leaves no process. In Chrome, on PostgreSQL and SQLite: rows added, a run, sign-in to the console; a migration applied on PostgreSQL. All four agents started; none was asked anything. |
