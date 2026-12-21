@@ -4,6 +4,19 @@ Documentation site for Atom, built with Fumadocs and Next.js.
 
 The site is served under `/docs/atom/`.
 
+## Editing the product guide
+
+The site and Proton Studio share [the quick start](content/docs/quickstart.mdx)
+and [the product guide](content/docs/guide/). Use plain Markdown with a
+single-line title in the front matter. Keep these pages usable offline.
+Avoid JSX, imports, relative web links and site-specific components there.
+
+Add new pages to both `content/docs/guide/meta.json` and
+`proton/apps/gpui/src/docs.rs` in the same order. From `proton/`, run
+`cargo test -p proton-gpui docs::` to check the catalog and search, then rebuild
+Studio. The site indexes the pages through Fumadocs. Keep future features
+in [the roadmap](../product-docs/roadmap/MASTER-PLAN.md).
+
 ## Development
 
 ```bash

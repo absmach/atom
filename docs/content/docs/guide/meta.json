@@ -1,0 +1,16 @@
+{
+  "title": "Product guide",
+  "pages": [
+    "studio",
+    "models",
+    "policies",
+    "tenants",
+    "queries",
+    "writes",
+    "migrations",
+    "verification",
+    "agents",
+    "integrations",
+    "deployment"
+  ]
+}

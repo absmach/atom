@@ -1,0 +1,42 @@
+---
+title: Test and compare access
+description: Check fixtures, inspect a counterexample and review an access change before release.
+---
+
+Write expected outcomes from the requirements. Include denials, field
+visibility, ordering and write effects. A test generated from the same
+rule as the implementation can repeat the same mistake.
+
+## Run checks from the project folder
+
+```bash
+proton check
+proton test --sql
+proton matrix
+proton prove
+```
+
+Use `proton test --pg` with the local Docker sandbox or supply a disposable
+server using `--pg-url`. Check both dialects before releasing a portable
+app. A `[[case]]` describes a decision. A `[[list]]` describes which rows
+a caller should find. An evaluator and SQL agreeing on the same result
+does not establish that it was the intended result.
+
+## Understand proof results
+
+**Proved** applies to the property and modeled assumptions. **Refuted**
+comes with a counterexample. Inspect the caller, records and replay through
+Cedar and the evaluator. Investigate disagreement before treating it as a
+runtime result. **Unknown** and **skipped** leave work outstanding.
+
+## Review an edit
+
+Run `proton diff old-project new-project` with both project directories.
+For example, add a permit for marketplace admins to read booking emails in
+the new copy. Look for a gained `read.contactEmail` decision. Record the
+example as a regression test if the change is intended.
+
+Review the findings even when the command succeeds. The comparison covers
+shared models and supported decisions. Check new models and custom actions
+separately. Run end-to-end API tests for concurrent writes, audit and
+rollback. A policy proof does not exercise those paths.

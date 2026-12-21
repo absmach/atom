@@ -1,0 +1,40 @@
+---
+title: Migrations and seeds
+description: Generate and review SQL for two databases, then load representative data.
+---
+
+After editing a model, run these commands from the project folder containing
+`proton.toml`. Policy-only changes usually need no table changes.
+
+```bash
+proton check
+proton migrate --dialect sqlite --name add_notes
+proton migrate --dialect postgres --name add_notes
+proton migrate --dialect sqlite --check
+proton migrate --dialect postgres --check
+```
+
+Review the numbered SQL and `schema.json` in each directory. Check required
+values for existing rows, foreign keys, indexes and any table rebuilds.
+Keep both snapshots and migration histories with the app. A deployment
+records applied migrations and rejects changes to their contents. Add a
+forward migration for the next change.
+
+## Check for drift
+
+`proton check --migrations` compares the migrated tables with the schema.
+When PostgreSQL migrations are present this check needs a Postgres sandbox.
+The lighter `migrate --check` checks for pending generation changes.
+A clean compile alone cannot validate the upgrade of a populated database.
+
+## Load fixtures
+
+Seed files such as `seeds/0001_people.toml` supply sample records.
+Run `proton seeds` to generate SQL and `proton seeds --check` to check
+freshness. Use separate identities with different roles and at least one
+tenant that should be inaccessible.
+
+**Reset and reseed** replaces the development data. Studio's Data database
+and the copy used by Run are separate. Check the selected database first.
+For the Run copy, `proton run --fresh` rebuilds `.proton/atom.sqlite`.
+Never use a reset to repair a deployed database.

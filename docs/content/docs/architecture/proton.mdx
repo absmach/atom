@@ -11,7 +11,7 @@ validation, tests, proofs), generates its tables, and turns each request into
 SQL for the caller. Atom authenticates the caller, knows their tenant and roles,
 and runs exactly that SQL.
 
-Status: proof of concept on Atom's `proton` branch.
+This guide describes Atom v2.
 Apps run on PostgreSQL and SQLite: on both, the app's tables hold Atom's
 tenants, callers and memberships, and Atom runs the app's plans.
 
@@ -156,6 +156,9 @@ With `runtime = "atom"` the project gets Atom's built-ins without declaring them
 | `Human` | `human` | people; sign in with a password or an identity provider |
 | `Device` | `device` | machines; sign in with a certificate or a shared key |
 | `ServiceAccount` | `service_account` | other systems acting for themselves (kind `service`) |
+| `Workload` | `workload` | running software with its own credentials |
+| `Application` | `application` | client applications |
+| `Agent` | `agent` | software acting with its own roles, grants and credentials |
 | `Membership` | `tenant_memberships` | a caller in a tenant, with its roles and status |
 | the `@tenant` model | `tenants` | the tenant, with alias, status and timestamps added |
 
@@ -531,7 +534,7 @@ of its own, which Atom runs outside a transaction with
 `CREATE INDEX CONCURRENTLY`. Atom finishes building it before it starts
 serving; other Atom processes keep writing meanwhile.
 
-The database must be new: the `proton` branch rebaselined Atom's migrations
+The database must be new: v2 rebaselined Atom's migrations
 onto the tables Proton generates, so a database made by `main` does not fit.
 
 ## Limits and trade-offs, today

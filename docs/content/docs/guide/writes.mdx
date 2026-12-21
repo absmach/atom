@@ -1,0 +1,50 @@
+---
+title: Create, edit and delete
+description: Send an authorized write and understand its transaction boundary.
+---
+
+Start by discovering model names and fields. The caller needs a policy
+permit and a token that allows the action. Atom supplies the authenticated
+caller. Select the tenant separately from the values being written.
+
+## Create a record
+
+In the booking example a provider can block time for a business they own.
+Replace the example IDs and supply the following JSON to `POST /app/create`,
+`appCreate(input: …)` or `app_create`.
+
+```json
+{
+  "tenant_id": "11111111-1111-1111-1111-111111111111",
+  "model": "TimeOff",
+  "values": {
+    "business": "22222222-2222-2222-2222-222222222222",
+    "startsAt": 1893456000,
+    "endsAt": 1893459600
+  }
+}
+```
+
+Save the returned `id`. Leave the ID out of `values` on creation.
+Timestamps here are Unix seconds.
+
+## Edit or remove it
+
+Use `POST /app/update`, `appUpdate` or `app_update` with the tenant, model,
+ID and only the fields to change in `values`. Atom checks the update
+against the original row and the result in one transaction. Try an end
+time before the start. The example policy refuses it and leaves the
+stored row unchanged.
+
+Use `POST /app/delete`, `appDelete` or `app_delete` with the tenant, model
+and ID. Omit `values`. A successful REST delete returns HTTP 204.
+For tenant and identity deletion use their lifecycle operations so Atom
+can handle credentials and sessions.
+
+## Understand the boundary
+
+One app mutation commits its changes and any enabled outbox event
+together. Distinct GraphQL mutation fields commit independently. A check
+followed by an insert cannot guarantee an unoccupied slot under contention.
+For multi-record invariants, design a database transaction and test races
+before relying on the workflow.

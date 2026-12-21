@@ -3,7 +3,7 @@ title: Data Model
 description: Current schema overview for Atom's main database tables.
 ---
 
-Atom stores security state in Postgres. All primary keys are UUIDs. Most objects have `tenant_id` so the same Atom instance can serve many domains or customers.
+Atom stores application and identity data in PostgreSQL or SQLite. Records have UUIDs and tenant-scoped models reference the tenant declared in the app.
 
 ## Data Model Diagram
 
@@ -64,7 +64,7 @@ memberships, platform roles and grants. Audit logs record what happened.
 Every tenant and entity may carry an optional `alias`: a short, human-friendly handle used in place of the UUID. The UUID stays the canonical identity — aliases are a convenience layer for addressing and never appear as foreign keys, audit subjects, or in a rule.
 
 - **Slug shape.** An alias is a lowercase slug of 1–63 characters using `a–z`, `0–9`, and `-`, with no leading or trailing dash. It is case-folded on write, may not be UUID-shaped, and is validated both in the service and by a database `CHECK`.
-- **Uniqueness.** Tenant aliases are unique across the platform. Entity aliases are unique **within their tenant**, so the same alias (for example `watermeters`) may be reused in different tenants.
+- **Uniqueness.** Tenant aliases are unique across the platform. Entity aliases are unique **within their tenant and caller kind**, so the same alias (for example `watermeters`) may be reused in different tenants.
 - **Resolution.** `AliasService.ResolveAlias` (gRPC) resolves a tenant alias plus an entity alias to the underlying UUIDs in one call. Global entities use the request's explicit `global` selector. Resolution reveals only the UUIDs; the decision is the subsequent check by UUID.
 
 Aliases stay an alias, not a replacement: rename one and every UUID-keyed membership, grant, session, and audit row is unaffected.
@@ -121,17 +121,17 @@ record:
 - a scoped token's scopes, which narrow every plan Proton runs for it;
 - the record's own fields.
 
-Nothing is cached: every decision reads them at that moment.
+Atom resolves current access in the operation snapshot and never caches a verdict.
 
 ## Certificate State
 
 Atom stores every managed authority certificate and its lifecycle state in
-Postgres. Managed CA private keys are envelope-encrypted in Postgres by default;
-an authority can instead store an opaque reference to a non-exportable PKCS#11
+the configured database. Managed CA private keys are envelope-encrypted by default.
+An authority can instead store an opaque reference to a non-exportable PKCS#11
 key. The production root private key remains offline and is never accepted by
 Atom.
 
-Postgres stores certificate lifecycle state including:
+Certificate lifecycle state includes
 
 - authority rows in `pki_authorities`;
 - issued certificate rows in `credentials`;

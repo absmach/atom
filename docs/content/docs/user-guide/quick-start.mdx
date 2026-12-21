@@ -1,5 +1,5 @@
 ---
-title: Quick Start
+title: Start the web console
 description: Create a tenant and two entities in the Atom Next UI.
 ---
 
@@ -13,17 +13,22 @@ See [Access Control](/access-control) for how Atom decides what they may do.
 
 ## Prerequisites
 
-Atom is running (`make up`) and reachable at `http://localhost:8080` (API) and
-`http://localhost:3005` (UI). See [Quickstart](/quickstart) if you have not started the stack
-yet.
+Start the [local Atom server](/quickstart). Leave it running. With Node.js
+and pnpm installed, open a second terminal at the repository root and run
+
+```bash
+cd ui
+pnpm install --frozen-lockfile
+PORT=3005 ATOM_GRAPHQL_URL=http://127.0.0.1:8080/graphql pnpm dev
+```
 
 <Steps>
 <Step>
 
 ### Sign in
 
-Open `http://localhost:3005/login` and sign in with `admin` / `12345678` (the default dev
-credentials — change `ADMIN_SECRET` in `.env` before running this anywhere else). You land on
+Open `http://127.0.0.1:3005/login` and sign in as `admin` with the
+`ADMIN_SECRET` used when you first started the server. You land on
 the **Dashboard**, which summarizes tenants, entities, roles, and platform activity.
 
 ![Sign in and dashboard](/img/user-guide/dashboard/dashboard-overview.png)

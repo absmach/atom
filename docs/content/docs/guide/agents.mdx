@@ -1,0 +1,41 @@
+---
+title: Agents and app creation
+description: Use a coding assistant in Studio and provision a separate runtime principal for an MCP client.
+---
+
+An authoring agent works on project files. A runtime agent uses Atom
+with its own identity. Keep these credentials and responsibilities separate.
+
+## Start from a specification
+
+In a new Studio project, describe the tenants, records, relationships,
+actors and operations. You can also supply a specification document.
+Choose your installed coding agent. Give concrete requirements, for example
+
+> Authors edit their drafts. Reviewers see assigned drafts and can leave
+> comments. A reviewer in another workspace cannot see the title. Show the
+> expected rows for each person before generating the policies.
+
+Review the schema, Cedar rules, fixtures and migrations. Run the tests
+and inspect the generated SQL. Keep expected, observed and unexecuted
+results separate. `proton mcp` exposes project tools to a coding client
+over standard input and output.
+
+## Build a frontend
+
+`proton ui plan` proposes screens. Review `ui/screens.toml` and run
+`proton ui prepare` to write `ui/app.openapi.json` and update the UI guide.
+`proton ui test` uses a browser and seeded identities to compare screens
+with the plan. Add your own form submission and mutation tests.
+
+## Give a runtime agent access
+
+Create an entity of kind `agent` using the identity API. Assign membership
+roles and record grants independently. Issue a scoped access token, deliver
+the secret through a protected channel and send it as a Bearer token to
+`POST /mcp`. The `Agent` kind gives no automatic access.
+
+Try `app_models` and `app_list` with two agents. Check that the restricted
+agent cannot write or switch to a foreign tenant. Rotate its credential,
+revoke the old one and verify the other agent still works. Inspect the
+acting identity in the audit trail.

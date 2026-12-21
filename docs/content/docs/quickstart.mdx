@@ -1,275 +1,73 @@
 ---
-title: Quickstart
-description: Get Atom running and ask the app's rules your first question.
+title: Run your first app
+description: Start the default Atom app on SQLite, sign in and inspect the models. Then try an editable booking project.
 ---
 
-## Prerequisites
+Atom serves an app. Proton turns its Cedar schema and policies into database
+migrations and queries. Start with Atom's built-in app. It has tenants,
+identities and files, so you can make an authenticated request before writing
+any rules.
 
-- Docker and Docker Compose
-- `make`
-- `jq` for command examples
-- `openssl` only if you enable certificates (off by default in dev env)
+## Start a disposable server
 
-## Steps
+From a clean Atom v2 checkout, use a current Rust toolchain, a C toolchain,
+protobuf compiler, OpenSSL, curl and jq. On Ubuntu, install the host packages
+with `sudo apt install build-essential clang mold protobuf-compiler pkg-config libssl-dev openssl curl jq`.
 
-<Steps>
-<Step>
-
-### Create Local Dev Config
+Run this from the repository root in a shell without existing Atom overrides.
+It uses a new directory so the server won't load the checkout's development
+configuration. Keep the terminal open.
 
 ```bash
-cp .env.example .env
+cargo build --locked -p atom
+(
+  set -e
+  atom="$PWD/target/debug/atom"
+  cd "$(mktemp -d)"
+  export DATABASE_URL=sqlite://atom.db
+  export LISTEN_ADDR=127.0.0.1:8080 GRPC_ADDR=127.0.0.1:0
+  export ADMIN_SECRET=local-only-Atom-1234
+  export ATOM_KEY_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+  "$atom"
+)
 ```
 
-There is one config file. `.env.example` ships working local defaults — admin
-login `admin` / `12345678`, password login allowed before email verification,
-and certificates disabled — so a fresh copy boots with no SMTP, OAuth, or CA
-setup. Edit `ADMIN_SECRET` before first boot to change the admin password.
+The password is public and the key disappears when the subshell ends. Use
+this only for a disposable local database. Each run creates a new database.
 
-</Step>
-<Step>
+## Sign in and discover the schema
 
-### Start Atom
+In another terminal, wait for readiness to report `ok`. The second request
+returns a token. The third uses it to list model names.
 
 ```bash
-make up
-```
-
-This starts (building the images the first time, then reusing them):
-
-- Atom REST and GraphQL at `http://localhost:8080`
-- Atom Next UI at `http://localhost:3005`
-- Postgres at `127.0.0.1:5432`
-
-When upgrading an existing checkout, `make up` automatically updates the two
-legacy demo paths in `.env` to their current locations under `config/demo/`.
-Custom paths are never changed.
-
-After changing backend or UI code, rebuild with `make build` (or
-`make atom-build` / `make ui-build`) before `make up`.
-
-</Step>
-<Step>
-
-### Watch Logs
-
-```bash
-make logs
-```
-
-Atom applies migrations automatically on startup.
-
-</Step>
-<Step>
-
-### Log In
-
-```bash
-TOKEN=$(curl -s -X POST http://localhost:8080/auth/login \
+base=http://127.0.0.1:8080
+curl -fsS "$base/health/ready" | jq -r .status
+token=$(curl -fsS "$base/auth/login" \
   -H 'Content-Type: application/json' \
-  -d '{"identifier": "admin", "secret": "12345678"}' \
-  | jq -r .token)
+  -d '{"identifier":"admin","secret":"local-only-Atom-1234"}' \
+  | jq -er .token)
+curl -fsS "$base/app/models" -H "Authorization: Bearer $token" \
+  | jq '{tenant_model,models: [.items[].name]}'
 ```
 
-</Step>
-<Step>
+Expect `Tenant` as the tenant model and names including `Human`, `Device`,
+`Agent` and `File`. Model discovery describes the schema. Access to each
+record is decided when you read or change it. Press Ctrl+C in the first
+terminal to stop Atom.
 
-### Create A Tenant And A Device
+## Try an editable project
 
-Use GraphQL at `POST http://localhost:8080/graphql`. Creating a tenant makes
-you its `admin` member:
+With the Proton CLI on PATH, run these from the checkout root. The tests
+use fixtures and SQLite independently of the server above.
 
 ```bash
-curl -s http://localhost:8080/graphql \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "query": "mutation { createTenant(input: { name: \"factory-a\", alias: \"factory-a\" }) { id name alias } }"
-  }'
+proton check examples/proton-app
+proton test examples/proton-app --sql
+proton-studio examples/proton-app
 ```
 
-Create a device in the tenant:
-
-```graphql
-mutation {
-  createEntity(input: {
-    kind: device
-    name: "meter-001"
-    alias: "meter-001"
-    tenantId: "tenant-id"
-  }) {
-    id
-    name
-    kind
-  }
-}
-```
-
-</Step>
-<Step>
-
-### Add A Member
-
-Create a person and make them a member of the tenant, holding no other role:
-
-```graphql
-mutation {
-  createEntity(input: { kind: human, name: "alice" }) {
-    id
-  }
-}
-```
-
-```graphql
-mutation {
-  addTenantMember(tenantId: "tenant-id", entityId: "alice-id", roles: ["member"])
-}
-```
-
-</Step>
-<Step>
-
-### Check Access
-
-Ask whether Alice may read the device. Atom's default rules show a tenant's
-devices to its admins only:
-
-```graphql
-mutation {
-  authzCheck(input: {
-    subjectId: "alice-id"
-    model: "Device"
-    id: "device-id"
-    action: "read"
-    tenantId: "tenant-id"
-  }) {
-    allowed
-    reason
-  }
-}
-```
-
-The answer is `allowed: false`. Make Alice an admin and ask again:
-
-```graphql
-mutation {
-  setTenantMemberRoles(tenantId: "tenant-id", entityId: "alice-id", roles: ["admin"])
-}
-```
-
-This time the answer is `allowed: true`. `authzExplain` with the same input
-shows each step of the rule and whether it holds.
-
-</Step>
-</Steps>
-
-## Makefile Commands
-
-Run `make help` for the current target list.
-
-| Command                     | What it does                                                                           |
-| --------------------------- | -------------------------------------------------------------------------------------- |
-| `make db`                   | Starts only Postgres (for a host `cargo run`).                                         |
-| `make dev`                  | Host `cargo run` (:8090) + UI dev (:3000) on the shared Postgres; runs with `make up`. |
-| `make up`                   | Starts Postgres, Atom, and Atom UI (builds images only if missing).                    |
-| `make logs`                 | Follows Atom backend and Atom UI logs.                                                 |
-| `make down`                 | Stops the local Compose stack.                                                         |
-| `make restart`              | Stops and starts the Compose stack again (no rebuild).                                 |
-| `make build`                | Builds Atom backend and Atom UI images.                                                |
-| `make latest`               | Builds both `:latest` images with Git-derived version and revision metadata.           |
-| `make release`              | Builds both images from a clean exact `vX.Y.Z` tag, tagging `vX.Y.Z` and `:latest`.    |
-| `make atom-build`           | Builds only the Atom backend image.                                                    |
-| `make ui-build`             | Builds only the Atom UI image.                                                         |
-| `make docker-build`         | Builds the raw Atom Docker image using Makefile variables.                             |
-| `make docker-build-release` | Builds the raw release Docker image.                                                   |
-
-For a versioned release, tag the exact clean commit and build both images:
-
-```bash
-git tag v1.0.0
-make release
-```
-
-The result is `ghcr.io/absmach/atom:v1.0.0` and
-`ghcr.io/absmach/atom-ui:v1.0.0` in the local image store, with the local
-`:latest` tags moved onto the same images so `make up` runs what was just
-released. `make release` does not push; pushing the Git tag triggers the image
-workflow, which runs the Rust and Frontend suites first and then publishes both
-the versioned tags and `:latest`. Publishing is serialized across branch and
-tag events, and CI enforces the same exact `vX.Y.Z` guard as `make release`.
-`make latest` uses `git describe --tags --always --dirty` for the embedded
-runtime version while keeping the mutable `latest` image tag.
-
-Common overrides:
-
-```bash
-# Use another env file
-DEV_ENV_FILE=.env.local make up
-
-# Use different host ports
-POSTGRES_HOST_PORT=55432 ATOM_HTTP_PORT=28080 ATOM_UI_HTTP_PORT=3006 make up
-
-# Start only backend services, without the UI profile
-COMPOSE_PROFILES="--profile default" make up
-```
-
-## Direct Cargo Development
-
-Run the Rust service on your host and keep only Postgres in Docker. Postgres is
-published on `127.0.0.1:5432` and `.env` points `DATABASE_URL` at
-`localhost:5432`, so this works with no extra setup:
-
-```bash
-make db        # start only Postgres
-cargo run      # Atom on http://localhost:8080
-```
-
-Plain `cargo run` uses `LISTEN_ADDR` from `.env` (`8080`), so it collides with
-`make up`. To run both at once, use `make dev` (below), which moves the host
-backend to a separate port.
-
-## UI Development And Running Everything At Once
-
-The host dev flow uses its own ports so it can run **alongside** `make up` on
-the same Postgres. `make dev` starts Postgres (Docker) plus Atom and the Next
-UI on the host (Ctrl-C stops both; needs host `cargo` and `pnpm`):
-
-```bash
-make dev                 # cargo run (:8090) + pnpm dev (:3000), Postgres shared
-```
-
-| Flow                | Backend | UI      | Postgres          |
-| ------------------- | ------- | ------- | ----------------- |
-| `make up` (Compose) | `:8080` | `:3005` | `:5432`           |
-| `make dev` (host)   | `:8090` | `:3000` | `:5432` (same DB) |
-
-Log in to either with the same admin credentials (`admin` / `12345678`); both
-read `ADMIN_SECRET` from `.env` and share one database.
-
-Run both together to compare a code change against the released image — they
-share one Postgres volume. Override with `DEV_HTTP_PORT` / `DEV_UI_PORT`.
-
-To run the UI pieces yourself instead:
-
-```bash
-make db && cargo run     # backend on :8080
-
-cd ui
-pnpm install
-ATOM_GRAPHQL_URL=http://localhost:8080/graphql pnpm dev   # UI on :3000
-```
-
-The dev UI reads the backend GraphQL endpoint from `ATOM_GRAPHQL_URL`
-(server-side). Origins `:3000` and `:3005` are already allowed by the default
-`ATOM_CORS_ALLOWED_ORIGINS` in `.env`.
-
-## What Just Happened
-
-1. You created a tenant and became its admin.
-2. You created a device in it and added Alice as a member.
-3. Atom asked the app's Cedar rules whether Alice may read the device: a
-   member may not, an admin may.
-4. Changing Alice's roles on her membership changed the answer at once.
-
-See [Atom In Simple Words](/simple-words) for the layman explanation, and
-[Access Control](/access-control) for the full model.
+Open **Access → Tests**. Find the case where a guest sees a reserved slot
+but cannot see another guest's contact email. Follow it into **Why?** to
+see which rule protects the field. The Studio guide explains how to edit
+and run this project.

@@ -15,7 +15,7 @@ export const metadata: Metadata = {
     template: '%s | Atom',
     default: 'Atom Docs',
   },
-  description: 'Identity and Authorization service for IoT and cloud-native systems',
+  description: 'Build and run applications with Cedar data models and access policies.',
 };
 
 export default function Layout({ children }: { children: ReactNode }) {

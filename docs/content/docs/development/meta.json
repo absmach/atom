@@ -1,4 +1,4 @@
 {
   "title": "Development",
-  "pages": ["graphql-explorer", "pki-test-plan", "pki-release-testing"]
+  "pages": ["build", "graphql-explorer", "pki-test-plan", "pki-release-testing"]
 }

@@ -1,110 +1,216 @@
-# Atom Master Plan: Full Native Universal Backend
+# Atom v2 roadmap
 
-## 1. Strategic Charter
+This is the active plan for Atom and Proton, updated 21 December 2026.
+For shipping behavior see the [product guide](../../docs/content/docs/index.mdx).
+M72–M77 are planned work. The order below describes dependencies and priority,
+without promising delivery dates.
 
-| Decision Dimension | Locked Direction | Strategic Consequence |
+An app author should be able to define records, relationships and access
+rules together, then ship a working app without writing a second copy of
+those rules. Simple apps should need only a Proton project and Atom.
+More complex apps need a way to add business logic without taking over
+authentication, authorization, transactions and event delivery.
+
+The [Supabase comparison](research/atom-vs-supabase-v2.md) explains where
+developers still need more flexibility and proposes ways to test the design.
+Its experiments are separate from the agreed milestones.
+
+## Priorities
+
+| Priority | Milestone | What a developer can do when it ships |
 | --- | --- | --- |
-| **1. Product Scope** | **Full Native Universal Backend inside Atom** (all 21 epics natively) | Atom owns the complete backend stack — Auth, PKI, Data, Files, Realtime, Jobs, Functions, Workflows, Search/Vectors, Notifications, CMS, Commerce, IoT/SCADA, and Cloud Control — inside one cohesive Rust platform with zero mandatory external backend servers per generated app. |
-| **2. Primary Beachhead** | **Atomic AI App Builder** | Every interface is designed for two clear callers: **Atomic's build-time agent** (declarative `AppSpec` plan/apply via MCP/GraphQL) and **generated web/mobile/desktop frontends** (`@absmach/atom-sdk` runtime calls with zero per-request LLM). |
-| **3. Hosted Isolation Model** | **Per-App Isolated Instance First** (`1 App = 1 SQLite Fly Machine + Volume`; Shared/Dedicated Postgres for scale & enterprise) | Gives every generated app hard user/data/blast-radius isolation immediately, and frees Atom's `tenants` table inside each app database to represent that app's own B2B customer workspaces/organizations. |
-| **4. Immediate 30-Day Focus** | **4 Core Kernel Foundations** (`#112` resource schemas, per-collection create/list policies, `AppSpec` plan/apply, TypeScript SDK) | Unlocks schema-safe, permission-enforced Atomic app generation before layering native realtime, jobs, CMS, commerce, and execution subsystems on top. |
+| P0 · First | [M72](#m72--conditional-writes-and-invariants) | Edit the revision they saw and trust the database to reject invalid records. |
+| P0 · Next | [M73](#m73--transactional-application-operations) | Make several authorized changes together and safely retry after a lost response. |
+| P1 · Data | [M74](#m74--complete-the-application-data-api) | Fetch one record, select related fields, compute summaries and write bounded batches. |
+| P1 · Clients | [M75](#m75--typed-apis-and-clients) | Build against the app's actual models and catch mistakes before sending a request. |
+| P1 · Release | [M76](#m76--deployment-and-recovery) | Preview a release on existing data, deploy it and rehearse recovery. |
+| P2 · Delegation | [M77](#m77--delegated-agents) | Give an agent limited authority for a task and trace who authorized each action. |
 
-Reference research and structured backlog archives live in [`research/`](research/):
-- [`universal-backend-plan-2026-11-19.md`](research/universal-backend-plan-2026-11-19.md)
-- [`atom-roadmap-and-backlog-2026-11-19.md`](research/atom-roadmap-and-backlog-2026-11-19.md) & [`.json`](research/atom-roadmap-and-backlog-2026-11-19.json)
-- [`atom-serverless-deployment-plan-2026-11-19.md`](research/atom-serverless-deployment-plan-2026-11-19.md)
+**Start here.** Capture the ordinary update baseline. Write a failing
+two-editor test on both backends. Decide how a schema opts into revision
+checks, then implement the SQL guard and shared API contract. Demonstrate
+one complete edit from a typed client before generalizing the SDK.
 
----
+Correctness and performance regressions block the affected milestone.
+Existing deployment and credential defects take priority over new features.
+In particular, reconcile the Compose demo bootstrap with v2 before restoring
+it as a first-run path. Exercise a clean deployment and sign-in in CI.
 
-## 2. Concentric Native Architecture: Scaling All 21 Epics Cleanly
+## What already exists
 
-To build all 21 epics natively in Rust without breaking Atom's migration rules (`scripts/check-migrations.sh`) or dual-database native SQL discipline (`scripts/check-db-boundary.sh`), Atom is structured into **four concentric native layers** inside the `atom` workspace:
+Atom uses Proton's schema and policies for app records and control-plane
+decisions. Typed tables, tenant selection, field masking, record grants,
+scoped tokens, authorized lists and single-record mutations are in place.
+The same service operations back REST, GraphQL and MCP. Agent identities,
+AMQP event delivery and Studio's project, SQL, test and proof tools already
+exist. Keep tests for these while extending them. The old generic resource
+store, permission blocks and AppSpec proposal are retired.
 
-```mermaid
-flowchart TD
-    subgraph L3["Layer 3: AI Builder Control Plane & Client Surfaces"]
-        APPSPEC["src/appspec/ (Declarative AppSpec Plan / Dry-Run / Apply)"]
-        MCP["src/mcp.rs (Builder + Ops MCP Tools)"]
-        SDK["sdk/ts/ (@absmach/atom-sdk + CLI)"]
-        UI["ui/ (Operator & App Admin Console)"]
-    end
+## M72 · Conditional writes and invariants
 
-    subgraph L2["Layer 2: Native First-Party Domain Engines (Activated via AppSpec)"]
-        CMS["src/cms/ (ATOM-E21: Revisions, Previews, Approvals, Locales/SEO)"]
-        COM["src/commerce/ (ATOM-E17: Catalog, Exact Money Carts, Stock Leases, Orders/Payments)"]
-        WF["src/workflows/ & src/notifications/ (ATOM-E12/E13: Webhooks, Durable Steps, Inbox, Push/Email)"]
-        IOT["src/iot/ & src/scada/ & src/cloud_control/ (ATOM-E18/E19/E20: Telemetry, Twins, Alarms, Reconcilers)"]
-        ENT["Enterprise Auth & IdP (ATOM-E15/E16: SAML, Enterprise OIDC, SCIM, OIDC Issuer)"]
-    end
+Atom already checks an update against the original and resulting record.
+It can retry a concurrent write using a new snapshot. That still leaves a
+client unable to say which revision it edited.
 
-    subgraph L1["Layer 1: Universal Data, Event, Job & Compute Engine"]
-        DATA["Validated Collections: resources + profiles JSON Schema + Relations + #143 Queries (ATOM-E03)"]
-        COORD["Atomic Coordination: commitObjectChanges + Revisions + Fenced Leases (#113)"]
-        EVT["Local Changefeed & Realtime: Broker-free event_outbox + Authorized SSE/WS (ATOM-E07/E08)"]
-        JOBS["Durable Jobs & Scheduler: Leased Queue + Retries + Cron/One-Off Timers (ATOM-E10)"]
-        SRCH["Authorized Search & AI: PG tsvector / SQLite FTS5 + Scoped Vectors + Governed AI (ATOM-E14)"]
-        FN["Managed Actions & Functions: Built-in Rules + Isolated Deno Subprocess Worker (ATOM-E11)"]
-        MEDIA["Media Pipeline: Pluggable Files + Resumable Sessions + Native Image Presets (ATOM-E09)"]
-    end
+- Let the app opt a model into runtime-managed revisions. Specify which
+  changes advance the revision, including membership edits. Keep client
+  values and wall-clock timestamps out of revision generation.
+- Carry the expected revision through update and delete into the authorized
+  SQL statement. Preserve it on every retry. A conflict must reveal nothing
+  about a record the caller cannot access.
+- Start with row constraints that both databases can enforce, such as a
+  positive quantity or a start time before an end time. Generate migrations
+  and diagnose existing invalid rows before deployment. Cedar still decides
+  who may change a valid record.
 
-    subgraph L0["Layer 0: High-Assurance Security & Persistence Kernel (Shipped v1 Core)"]
-        IAM["Identity & AuthN (Passwords, Sessions, Refresh, OAuth, MFA/Passkeys)"]
-        PDP["Online AuthZ PDP (subject_effective_grants, RBAC/ABAC, Token Ceilings)"]
-        PKI["Multi-Tenant PKI (CA, CSR, EST, CRL, OCSP, PKCS#11 HSM) + Broker Callout"]
-        DB["Dual Native Storage (PostgreSQL + SQLite Adapters, BlobStore, Redis Barriers, Audit)"]
-    end
+**Exit test.** Two editors submit changes to the same revision. Exactly one
+commits. The other gets a conflict and creates no success event. Repeat with
+an unauthorized caller, a deleted row and a revoked token. Verify constraints
+on fresh and upgraded databases, including direct invalid inserts.
 
-    L3 --> L2
-    L3 --> L1
-    L2 --> L1
-    L1 --> L0
-```
+## M73 · Transactional application operations
 
-### Non-Negotiable Architectural Invariants
-1. **One Permission Authority (`subject_effective_grants`):** Every new subsystem (Realtime SSE, Search/FTS, CMS Previews, Commerce Orders, Notifications, Functions) authorizes through the canonical PDP and shared listing visibility predicates — never a parallel ACL table.
-2. **Paired PostgreSQL + SQLite Native Repositories:** Every new domain module exposes typed operations backed by private `postgres.rs` and `sqlite.rs` files enforced by `scripts/check-db-boundary.sh`, plus paired forward-only migrations in `migrations/` and `migrations/sqlite/`.
-3. **Process Containment for Untrusted Code (`ATOM-E11`):** Customer/AI-authored JS/TS functions run in a supervised child worker process (`atom function-worker` / Deno sandbox with strict CPU/memory/egress caps) using short-lived scoped Atom tokens — never inside the Axum/Tonic process address space.
-4. **Runtime Role Modes (`src/main.rs` & `src/runtime.rs`):** Keep `atom` (default combined process for `1 App = 1 SQLite Fly Machine`) while exposing `atom api`, `atom worker`, `atom job <kind>`, `atom migrate`, and `atom appspec` for horizontally scaled PostgreSQL and serverless deployments.
+Start with named operations implemented in a small Rust example outside the
+generic runtime. Prototype passing one transaction through existing Proton
+plans before choosing how app authors distribute custom code.
 
----
+- Bind the authenticated actor, tenant and token scopes once per attempt.
+  Authorize the named action and its effects. Specify which facts must
+  remain true at commit and protect them with constraints, locks or
+  conditional writes. A direct CRUD call must not bypass those requirements.
+- Commit changes, the retry result and required outbox entries together.
+  Bind a retry key to actor, tenant, operation and input. Reject changed
+  input and recheck access before replaying sensitive results.
+  If delivery is required, refuse to run without a durable destination.
+- Deliver external work after commit. Give consumers a stable event ID
+  for deduplication. Document recovery if a downstream service fails.
 
-## 3. Immediate 30-Day Execution Plan: The 4 Core Kernel Foundations
+**Exit tests.** Run the same execution interface against several apps.
 
-### Week 1 — Foundation 1: Resource Schemas & Write-Path Validation (`#112` / `ATOM-E03-S01..S02`)
-- **Database (`007_resource_profiles.sql` in PostgreSQL + SQLite):**
-  - Add `profile_id` and `profile_version_id` to `resources` (mirroring `entities`), plus `enforced` on `profiles` so a collection (`(tenant_id, 'resource', kind)`) can require an active schema across every writer.
-- **Shared Validation Engine (`src/authz/resources/` & `src/object_changes/`):**
-  - Validate `attributes` against `profile_versions.json_schema` across `createResource`, `updateResource`, `commitObjectChanges` (create & update), and custom endpoints, preventing unprofiled bypasses when a collection has an enforced profile.
+| App example | Required outcome |
+| --- | --- |
+| Webshop | Two buyers race for the last item. One order wins, priced from stored data, with all lines and one payment request. |
+| Clara | A reviewer can approve only the submitted revision. A concurrent edit invalidates approval. |
+| Atomic | Publishing moves the active version and records deployment work together. A retry cannot queue a second deployment. |
+| Booking | Two concurrent overlapping reservations cannot both succeed, even when they insert different rows. |
+| Device fleet | A failed group assignment leaves no partially provisioned device. Atom retains ownership of credentials and identity lifecycle. |
 
-### Week 2 — Foundation 2: Per-Collection Create & App-Friendly Visibility (`ATOM-E04-S01..S02`)
-- **Collection-Scoped Create Gate (`src/auth.rs` & `src/graphql/resources.rs`):**
-  - Extend `auth::Scope` with `Scope::ObjectType` (`resource:<kind>`) and `create` applicability so app roles can create records in specific collections without tenant-wide `write` across all resources.
-  - Support candidate-object PDP evaluation (including `owner_id` binding).
-- **Owner & Published Visibility in Listings (`src/authz/sql/`):**
-  - Support first-class owner-scoped grants and Object Group visibility patterns across PostgreSQL and SQLite authorized listings.
-- **Hygiene Fixes (`#121`, `#122`, `#130`):**
-  - Reconcile invitation `resend` handling, config-managed token retirement, and multipart upload cleanup.
+Inject failures after each write and during outbox insertion. Test revocation
+between attempts and recovery after losing the response to a successful commit.
 
-### Week 3 — Foundation 3: Declarative `AppSpec v1` Plan / Dry-Run / Apply (`ATOM-E01-S02..S04`)
-- **`src/appspec/` Module:**
-  - Versioned `AppSpec v1` JSON Schema declaring collections (`profiles`), actions, `object_groups`, `permission_blocks`, `roles`, default member bindings, `api_endpoints`, and secret references.
-  - `planAppSpec` (strict zero-side-effect dry-run diff) and `applyAppSpec` (idempotent, version-checked apply) exposed via GraphQL and builder-scoped MCP tools in `src/mcp.rs`.
+## M74 · Complete the application data API
 
-### Week 4 — Foundation 4: `@absmach/atom-sdk` + Atomic Fly/SQLite Qualification (`ATOM-E05` & `ATOM-E06`)
-- **TypeScript Runtime SDK (`sdk/ts/` → `@absmach/atom-sdk`):**
-  - Auth (signup, login, OAuth, refresh, workspace switching), typed collection CRUD + `commitObjectChanges`, file upload/signed URLs, and typed `AtomError` (`public_contract()`).
-- **Fly Machine + SQLite Volume Qualification (`ATOM-E06-S01..S02`):**
-  - Owner-safe maintenance locks, CLI subcommands, and end-to-end Atomic prompt → `AppSpec` → generated frontend → live persistence, regeneration, and off-host backup/restore qualification.
+- Add a direct read by ID using the same visibility and projection rules as
+  a filtered list. Support field selection and bounded related projections.
+- Add grouping and aggregates over authorized rows. Prevent a hidden field
+  from leaking through filtering, grouping, sorting or counts.
+- Define limits, error reporting and atomicity for bulk create, update and
+  delete. Reuse M72 and M73. Keep the simplest single-record call cheap.
 
----
+**Exit test.** Compare records, masks, ordering, cursors, totals and write
+effects across REST, GraphQL and MCP. Include empty results, sparse access,
+overlapping grants, denied batch members and conflicting revisions.
 
-## 4. Complete Master Roadmap Across All 21 Epics (Waves 1–6)
+## M75 · Typed APIs and clients
 
-| Wave | Target Horizon | Epics Covered | Native Capabilities Delivered |
-| --- | --- | --- | --- |
-| **Wave 1: App Kernel & AI Control Plane** | **Days 1–30** | `ATOM-E01`, `E02` *(core)*, `E03` *(core)*, `E04` *(core)*, `E05`, `E06` *(Fly SQLite)* | Resource schemas (`#112`), collection-scoped create & owner/group listings, `AppSpec v1` plan/apply, MCP builder tools, `@absmach/atom-sdk`, isolated Fly SQLite launch + restore qualification. |
-| **Wave 2: Events, Realtime, Jobs & Media** | **Months 2–3** | `ATOM-E07`, `E08`, `E09`, `E10`, `E06-S04` *(Serverless)* | Broker-free `event_outbox` changefeed + commit-safe replay cursors; Authorized SSE/WebSocket subscriptions with instant revocation invalidation; Durable leased `jobs` + cron/one-off scheduler; Resumable uploads, version-bound signed URLs & native image presets; `atom api`/`worker` Lambda + Postgres scale-to-zero. |
-| **Wave 3: Content (CMS), Search/AI & Notifications** | **Months 3–4** | `ATOM-E21`, `ATOM-E14`, `ATOM-E13` | **Native Headless CMS** (draft/published revisions, preview tokens, revision-bound editorial approvals, locales/slugs/SEO, scheduled publish); **Permission-aware Search & AI** (`PG tsvector` + `SQLite FTS5`, scoped vectors, governed model/RAG proxy); **Notifications** (durable user inbox, templated email, Web Push/FCM/APNs). |
-| **Wave 4: Execution, Workflows & Native Commerce** | **Months 5–6** | `ATOM-E11`, `ATOM-E12`, `ATOM-E17` | **Managed Actions & Deno Functions** (declarative rules + isolated Deno worker sandbox with scoped invocation tokens); **Workflows & Webhooks** (signed outbound webhooks, verified inbound callbacks, durable multi-step workflows); **Native Commerce Engine** (exact-money catalog/variants, server-authoritative carts/taxes, leased stock reservations, payment reconciliation, orders/fulfillment/returns). |
-| **Wave 5: Enterprise Identity, Multi-App SSO & Scale** | **Months 6–7** | `ATOM-E02` *(MFA/Passkeys)*, `ATOM-E15`, `ATOM-E16`, `#99`, `#131` | Native TOTP/MFA & WebAuthn Passkeys; Inbound Enterprise OIDC/SAML + SCIM directory sync; Atom as full OIDC Provider + opt-in multi-app SSO; `#99` tenant-local human identities + `atom export`/`import` SQLite-to-Postgres live graduation (`#131`). |
-| **Wave 6: Connected Devices, SCADA & Cloud Control** | **Months 7–9** | `ATOM-E18`, `ATOM-E19`, `ATOM-E20` | **Native IoT/IIoT** (MQTT/HTTP telemetry ingestion, historian retention/downsampling, desired/reported device twins, command acks on top of PKI/EST); **Supervisory SCADA** (industrial/OPC-UA quality/timestamps, durable alarm/ack state machine, edge store-and-forward); **Cloud Resource Control Plane** (provider credentials, desired/observed state reconcilers, quotas & finalizers). |
+Extend [Proton's existing OpenAPI generation](../../proton/crates/proton-cli/src/ui/contract.rs)
+so it works independently of screen definitions. Generate model-specific
+GraphQL types and a first typed SDK from the compiled app contract.
+Start with TypeScript. Represent optional, hidden and
+runtime-managed fields accurately. Generate tool inputs for agents from the
+same contract. Reuse the shared operation services.
+
+**Exit test.** A small client can discover, query, edit and handle a conflict
+without hand-written wire types. Invalid fields fail during development.
+CI detects drift after a schema or operation change.
+
+## M76 · Deployment and recovery
+
+Give the CLI and Studio the same release checks. Show schema, migration,
+access and client contract diffs. Validate bootstrap requirements and
+intentional omissions. Rehearse upgrades on populated databases, including
+SQLite rebuilds. Provide one documented deployment command per supported
+target and a recovery procedure covering database, files and key material.
+
+**Exit test.** Start with a clean install, upgrade a populated app, interrupt
+an upgrade and restore a consistent copy. Verify records, files, permissions
+and pending work. Record recovery time and any data loss.
+
+## M77 · Delegated agents
+
+Build on [independent agent identities and MCP tests](../../crates/atom/tests/it/m60_app_grants.rs).
+Add time-limited delegation, approvals bound to specific inputs and revisions,
+and an activity history naming both the acting agent and the delegator.
+Show the effective scope in Studio. Keep authoring credentials separate from
+runtime credentials.
+
+**Exit test.** Two agents act on the same data with different rights. Test
+denied writes, restricted lists, changed inputs, expired approval, credential
+rotation, revocation and cross-tenant attempts through MCP using each agent's
+own credentials. Verify attribution and recheck authority at execution.
+
+## Work that starts with M72 and continues throughout
+
+- **Correctness.** Run affected operations on PostgreSQL and SQLite through
+  REST, GraphQL and MCP. Compare decisions with the evaluator where applicable.
+  Include gRPC for existing integrations. Track unsupported cases and tests
+  that did not run.
+- **Performance.** Establish a reproducible baseline before changing hot paths.
+  Keep small cases in CI and run 100k, 1M and 3M record fixtures separately.
+  Include sparse and tenant-wide access, unrelated tenant growth, overlapping
+  grants, joins, search, pagination, totals, denials and concurrent writes.
+  Record query counts, plans, index size and maintenance cost, throughput and
+  p50/p95 latency for SQL and end-to-end requests. Compare equivalent results
+  on the same hardware and publish regressions.
+- **Simplicity.** Keep a small app working from editable project files with
+  no custom code. Check every proposed abstraction against several apps.
+  Keep product rules in the app and measure any cost paid by ordinary CRUD.
+  Defer a workflow language until repeated examples justify it.
+
+### Query and scale checks
+
+Keep a reproducible comparison with `ATOM_APP_LISTS=plain`. Compare the
+same caller, clock, filters and database contents. Capture PostgreSQL
+custom and generic plans with buffers, plus SQLite plans and VM steps.
+Exercise late and early matches, zero matches, overlapping groups, token
+restrictions, cursor walks and the SQLite compound-query limit.
+
+Hold one shop at 100 listed items and grow an unrelated shop to 3M.
+Require identical results and no extra full-catalog scan on the indexed
+fixture. Repeat with sparse grants in a fleet, project memberships and
+shared posts. Track exact totals separately. The [original performance
+targets](archive/atom-on-proton.md#order-of-work) came from one workload
+and a debug baseline. Re-establish release measurements before adopting
+numerical budgets. Keep workload-specific indexes in app schemas.
+
+## Candidates after the core milestones
+
+These are decisions to revisit, in order. Promote a candidate only after
+demonstrating a need in multiple apps and naming the simplest alternative.
+
+1. **Delivery without a broker.** After M73, try a signed webhook destination
+   with retry, replay and duplicate suppression. Check subscriber visibility
+   at delivery. Then evaluate a resumable change feed against polling and
+   authorized refetch. Test revocation, deletion and reconnect.
+2. **Recurring work and authentication.** Try scheduled work through a
+   scoped worker before introducing a scheduler. Evaluate MFA, recovery
+   and passkeys with a browser client. Keep enterprise federation separate.
+3. **Storage and search.** Measure resumable file transfer, full-text and
+   vector retrieval under field and row restrictions. Compare optional
+   adapters and database features against a portable implementation.
+4. **Packaging and operations.** Evaluate optional builds for PKI, files,
+   broker auth and callouts, deployment profiles and a verified transfer
+   between databases. Measure the size and maintenance trade-off.
+
+Commerce, CMS, industrial automation and cloud provisioning remain example
+apps. Keep their models and processes outside the runtime. Revisit a hosted
+function language, live schema swaps or materialized access only when a
+concrete workload demonstrates the need.
+
+## Planning history
+
+The [Atom on Proton plan](archive/atom-on-proton.md) preserves the original
+integration decisions, benchmark methodology and tenant scenarios.
+The [earlier universal backend plan](archive/universal-backend.md) preserves
+the broader feature inventory and links to its research. Their schedules,
+feature commitments and implementation assumptions are historical.

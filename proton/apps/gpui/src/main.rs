@@ -8,6 +8,7 @@ mod answers;
 mod build;
 mod database;
 mod db_dialog;
+mod docs;
 mod graph;
 mod inspect;
 mod layout;

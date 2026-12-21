@@ -38,30 +38,11 @@ DATABASE_URL=sqlite::memory:                     # in-memory; lost on exit, for 
 
 ### Run locally
 
-Start from the development environment example if you do not already have an
-`.env` file. The command below preserves an existing configuration:
-
-```bash
-test -f .env || cp .env.example .env
-mkdir -p data
-DATABASE_URL="sqlite://data/atom.db" cargo run --locked
-```
-
-The example contains development credentials and an encryption key. For a real
-deployment, replace `ADMIN_SECRET` with a strong administrator password and
-generate a unique `ATOM_KEY_ENCRYPTION_KEY` with `openssl rand -base64 32`. Save
-that value securely in your deployment configuration. Atom generates its ES256
-signing keys automatically; there is no `JWT_SECRET`.
-
-Check readiness from another terminal:
-
-```bash
-curl http://localhost:8080/health/ready
-```
-
-PostgreSQL is not required for this configuration. Keep the same
-`ATOM_KEY_ENCRYPTION_KEY` across restarts; replacing it makes existing encrypted
-credentials and keys unreadable.
+Use the [quick start](/quickstart) for a disposable local instance.
+For persistent data, set `DATABASE_URL` to a file on local disk and supply
+a strong initial `ADMIN_SECRET`. Generate a unique `ATOM_KEY_ENCRYPTION_KEY`
+once with `openssl rand -base64 32`. Save it securely across restarts.
+Atom creates the database file and signing keys automatically.
 
 ## Fixed runtime policy
 

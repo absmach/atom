@@ -1,0 +1,42 @@
+---
+title: Deploy and troubleshoot
+description: Select the app, configure storage, protect keys and diagnose startup failures.
+---
+
+## Choose a database
+
+Set `DATABASE_URL` to a PostgreSQL URL for shared deployments or high write
+concurrency. Use `sqlite:///var/lib/atom/atom.db` for one process on a
+persistent local disk. Create a writable parent directory first. SQLite
+serializes writers. Changing the URL does not transfer records.
+
+## Select the app
+
+Set `ATOM_APP_DIR` to a complete project with migrations for the selected
+database. Without it Atom loads the embedded app. A custom project replaces
+the embedded rules. Atom validates required declarations at startup.
+Review any deliberate feature omissions before using `ATOM_APP_WITHOUT`.
+`ATOM_APP_STRICT=false` relaxes diagnostics for development and grants no
+permissions.
+
+Store a unique `ATOM_KEY_ENCRYPTION_KEY` securely and retain it across
+restarts. Generate a fresh value for a new deployment with
+`openssl rand -base64 32`. Keep credentials and keys out of project files.
+`ADMIN_SECRET` bootstraps the initial password. Changing it later does
+not reset that password. Protect HTTP and gRPC traffic and keep administrative
+endpoints private.
+
+## Diagnose a failure
+
+- **Startup fails.** Check the first contract or migration error. Verify the
+  app directory, selected database, keys and any `ATOM_BOOTSTRAP_FILE`.
+  Legacy tenant tags and generic resource configuration do not belong in
+  a v2 project.
+- **Readiness fails.** Inspect `GET /health/ready` for the failing component.
+  Liveness alone does not mean the app can handle a request.
+- **An edit seems ignored.** Check whether Studio kept the last working
+  version. For a deployed server, rebuild the app package and restart Atom
+  with the intended files.
+- **A restore is incomplete.** Recover the database, corresponding blobs and
+  required keys. Verify login, tenant isolation, file contents and pending
+  outbox delivery on an isolated copy before switching traffic.

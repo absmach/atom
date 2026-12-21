@@ -1,0 +1,53 @@
+---
+title: Model application data
+description: Define tables, relationships, required fields and record lifecycles in an Atom project.
+---
+
+Start with the records your users keep. In a booking marketplace a business
+offers services, a booking refers to one service and a guest, and a
+cancellation refers to one booking. A tenant contains many businesses.
+Use a reference for a relationship you need to query or protect.
+
+## Project files
+
+- `proton.toml` selects `runtime = "atom"`.
+- `schema/*.cedarschema` defines models, fields, roles and actions.
+- `schema/*.cedar` holds permit and forbid policies.
+- `access.tests.toml` contains fixtures and expected decisions. Use
+  `access.props.cedar` for properties to prove.
+- `migrations/postgres/` and `migrations/sqlite/` hold generated SQL and
+  schema snapshots. Commit them with the project.
+
+## Define a relationship
+
+This excerpt illustrates a tenant and a tenant-owned model. For a complete
+app, start from an example with Atom's required control-plane actions.
+
+```cedar
+@tenant
+entity Marketplace {
+  @includes("member") admin: Role,
+  member: Role,
+};
+
+entity Business in [Marketplace] {
+  marketplace: Marketplace,
+  owner: Human,
+  @length("1,120") name: String,
+  @default("true") active: Bool,
+};
+```
+
+A `Role` defines a role on the tenant. `Human` is a built-in principal.
+Proton turns stored models into tables and references into keys. Add
+`?` to a field name for an optional value. Use `@unique` for uniqueness
+and `@indexes` for measured lookup patterns. Mark text with `@search`
+to include it in search.
+
+## Plan for changes and deletion
+
+Use `@created` or `@updated` on a `Long` field for runtime-managed Unix
+seconds. Two writes can share a timestamp. Never treat it as a revision
+counter. Use `@soft_delete` to hide deleted records from ordinary reads.
+Review references and cascade behavior before deploying a deletion.
+Use Atom's identity and tenant operations when their lifecycle changes.

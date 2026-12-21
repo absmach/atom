@@ -1,42 +1,33 @@
 # Proton
 
-Proton reads an application's data model and access policies, both written
-in [Cedar](https://www.cedarpolicy.com/), and **proves** what those policies
-allow. It is meant for schemas that agents write: the policies validate, the
-tests pass, and Proton still finds the request that gets through, as
-concrete records you can read.
+Proton compiles Cedar models and policies into migrations and authorized
+queries. Atom runs those queries on PostgreSQL or SQLite. Studio and the CLI
+use the same compiler to inspect SQL, test fixtures and check properties.
 
-Every check ends in one of three results:
-
-- **proved**: holds for every possible record, caller and role, not only for
-  test fixtures;
-- **refuted**: comes with a counterexample, which is replayed through Cedar's
-  authorizer and through Proton's own evaluator before it is shown;
-- **unknown**: the solver gave up; this never counts as passing.
-
-The models are a Cedar schema with a few annotations for storage; the access
-rules are ordinary Cedar policies, validated by Cedar against that schema and
-decided by Cedar's authorizer at runtime. From the same sources Proton
-generates SQL tables and row filters (Postgres and SQLite), and it checks
-Cedar, its own evaluator and the SQL against each other on the test fixtures.
-
-Proton is meant to become the kernel crate of Atom: it turns models and
-policies into a checked app model (data model, access layer, proofs), and Atom
-binds that model to storage, GraphQL and agent-written WASM functions. The
-diagram and the boundary are in
-[docs/design.md, "Proton inside Atom"](docs/design.md#proton-inside-atom).
-
-Status: prototype. The design is in [docs/design.md](docs/design.md).
+Start with the [product guide](../docs/content/docs/index.mdx) or open
+**Docs** in Studio with **F1**. This file covers the tools in detail.
+The [v2 roadmap](../product-docs/roadmap/MASTER-PLAN.md) tracks planned work.
+[Design notes](docs/design.md) include proposals beyond the current runtime.
 
 ## Getting started
 
 You need Rust (`rust-toolchain.toml` pins the version; rustup installs it),
-a C compiler and [Z3](#z3). Docker is only needed for `proton test --pg`;
-Claude Code or Codex only for the agent pane.
+a C compiler and [Z3](#z3). Studio also needs desktop libraries. On
+Ubuntu, install the build dependencies with
 
 ```sh
-git clone https://github.com/absmach/proton.git
-cd proton
+sudo apt install build-essential clang mold pkg-config libz3-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+  libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libssl-dev
+```
+
+The local PostgreSQL sandbox uses Docker. Claude Code or Codex is optional.
+Build from the full Atom checkout so Studio can embed the same pages as the
+documentation site.
+
+```sh
+git clone --branch v2 https://github.com/absmach/atom.git
+cd atom/proton
 make install
 proton-studio examples/projects
 ```
@@ -90,12 +81,11 @@ To use Proton from Claude Code or Codex, after `make install`:
 
 ```sh
 # Claude Code: the plugin brings the skills and the MCP tools
-claude plugin marketplace add absmach/proton   # or the path of your clone
+claude plugin marketplace add .   # from atom/proton
 claude plugin install proton@proton
 ```
 
-Inside Claude Code, `/plugin install proton --marketplace absmach/proton`
-does both. The proton-cedar skill teaches the agent the Cedar format and
+The proton-cedar skill teaches the agent the Cedar format and
 annotations and the check, prove, fix loop; ask it, for example, to "add a
 Comment model to this Proton project with access rules, and prove them". The
 proton-new-app skill starts an app: ask for one, and the agent interviews you
@@ -396,13 +386,8 @@ args = ["mcp", "/path/to/project"]
 write and annotate the Cedar schema, policies, properties and tests, and how
 to fix what the proofs refute), the **proton-new-app** skill (the questions
 that start a new Atom app, and the rules every one needs) and the MCP server
-above. This repository is also its marketplace:
-
-```sh
-/plugin install proton --marketplace absmach/proton
-# or, from a shell
-claude plugin marketplace add absmach/proton && claude plugin install proton@proton
-```
+above. Follow the [local marketplace instructions](#with-your-coding-agent)
+from the `proton/` directory.
 
 The plugin runs `proton` from PATH (`PROTON_BIN` overrides it). For
 Codex, copy the skills: `cp -r plugin/skills/* ~/.codex/skills/`.

@@ -1,37 +1,35 @@
 ---
-title: Atom v1 Capabilities
-description: A concise inventory of the identity, authentication, authorization, PKI, API, and operational capabilities available in Atom v1.
+title: Atom capabilities
+description: Application storage, authorization, identity, credentials and runtime services in Atom v2.
 ---
 
-# Atom v1 Capabilities
+## Application data
 
-Atom v1 is a security control plane for connected software. It brings identity,
-authentication, authorization, machine identity, and audit into one system so
-applications do not have to build or synchronize those concerns independently.
-
-This page is the high-level capability inventory for the v1 line. Detailed
-behavior, constraints, and configuration live in the linked documentation.
+Proton generates typed tables and authorized SQL for SQLite and PostgreSQL
+from an app's models and policies. Atom executes the queries with the caller,
+scope and current membership. Explore [the model](/guide/models),
+[listing and totals](/guide/queries) and [writes](/guide/writes).
 
 ## At a glance
 
-| Area | Atom v1 provides |
+| Area | Atom provides |
 |---|---|
-| **Identity** | First-class entities for humans, devices, services, workloads, and applications |
+| **Identity** | First-class entities for humans, devices, agents, services, workloads, and applications |
 | **Authentication** | Passwords, JWT sessions, access tokens, shared keys, OAuth/OIDC, and certificate identity |
 | **Authorization** | Cedar rules compiled by Proton: online decisions, lists filtered in SQL, and rules proved before they run |
 | **Multi-tenancy** | Tenant isolation, tenant membership, tenant-owned objects, and lifecycle enforcement |
 | **Machine identity** | Managed multi-tenant PKI, enrollment, renewal, revocation, CRL, OCSP, and EST |
-| **Management APIs** | GraphQL-first administration plus generated API contracts |
+| **Management APIs** | GraphQL, REST and MCP with shared application operations |
 | **Runtime APIs** | gRPC authentication, authorization, and certificate-resolution paths |
 | **Operations** | Audit, transactional events, metrics, readiness, rate limiting, and graceful shutdown |
-| **Deployment** | One Rust binary and PostgreSQL, with optional Redis, UI, and PKCS#11 HSM integration |
+| **Deployment** | One Rust binary and PostgreSQL or SQLite, with optional Redis, UI, and PKCS#11 HSM integration |
 
 ## Identity and tenancy
 
 Atom uses one entity model for principals instead of maintaining separate user,
 device, and service identity systems.
 
-- human, device, service, workload, and application entity kinds;
+- human, device, agent, service, workload, and application entity kinds;
 - global and tenant-owned entities;
 - first-class tenants as isolation boundaries;
 - human tenant memberships without duplicating the global human identity;
@@ -49,7 +47,7 @@ model.
 Credentials belong to entities, so multiple authentication methods can use the
 same identity and authorization model.
 
-Atom v1 supports:
+Atom supports:
 
 - password authentication;
 - JWT sessions with revocation;
@@ -92,7 +90,7 @@ See [Access Control](/access-control).
 
 ## Multi-tenant PKI and machine identity
 
-Atom v1 includes managed certificate infrastructure as part of the same entity
+Atom includes managed certificate infrastructure as part of the same entity
 and tenant model used for other credentials.
 
 Capabilities include:
@@ -159,8 +157,7 @@ keeping both backed by the same state.
 - API Endpoint Builder for controlled custom HTTP surfaces backed by Atom
   GraphQL.
 
-The v1 public contracts are treated as compatibility surfaces. Breaking changes
-belong in a future major version.
+Use the API contracts from the version of Atom you deploy.
 
 See [API Endpoints](/endpoints).
 
@@ -186,7 +183,7 @@ management, and [Audit queries](/queries/audit) for inspecting audit records.
 
 ## Performance and optional Redis acceleration
 
-PostgreSQL remains the source of truth. Atom can optionally use Redis to
+The configured database remains the source of truth. Atom can optionally use Redis to
 accelerate authentication and authorization inputs.
 
 The cache design uses mutation-aware invalidation barriers for security-sensitive
@@ -194,7 +191,7 @@ state instead of treating authorization decisions as ordinary TTL-cached data.
 Revocation and policy changes therefore remain part of the live authorization
 model.
 
-Redis is optional; deployments can run Atom directly against PostgreSQL.
+Redis is optional; deployments can run Atom directly against PostgreSQL or SQLite.
 
 ## Administration UI
 
@@ -213,7 +210,7 @@ The core deployment remains intentionally small:
 Atom (one Rust binary)
         |
         v
-   PostgreSQL
+ PostgreSQL or SQLite
 ```
 
 Optional components can be added when needed:

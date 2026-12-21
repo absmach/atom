@@ -1,119 +1,24 @@
 ---
-title: Atom In Simple Words
-description: A plain-language explanation of what Atom is and how it works.
+title: Concepts and terminology
+description: How identities, app records and permissions work together.
 ---
 
-Atom is one place that knows:
+Think of a calendar. A guest can see that a slot is taken without seeing
+the other guest's email. The booking is a record, the guest is a principal,
+and a field rule protects the address. The same rule applies when a person
+uses the UI and when an agent calls a tool with the same authority.
 
-- who exists;
-- how they prove who they are;
-- what they are allowed to do.
+| Term | Meaning |
+| --- | --- |
+| Project | Editable files describing the app, including schema, policies, tests and migrations. |
+| Model | A type of record such as a booking, post or device. |
+| Principal | A human, device, service, workload, application or agent that can authenticate. |
+| Credential | A way to prove identity, such as a password, token or certificate. |
+| Tenant | The workspace, shop or other boundary selected for an operation. |
+| Membership | A principal's roles and status in one tenant. |
+| Policy | A Cedar rule permitting or forbidding an action. |
+| Grant | Access to a record given at runtime under a template or custom role. |
+| Scope | A restriction on what an access token can do. |
+| Plan | SQL, typed parameters and result columns generated for an operation. |
 
-In Magistrala terms, Atom is the security brain behind domains, users, clients, channels, roles, credentials, and certificates.
-
-## The Short Version
-
-Think of a factory gate.
-
-1. The gate has a list of known people, devices, and services.
-2. Each one has a way to prove its identity, such as a password, API key, or certificate.
-3. The gate has rules that say what each one may do.
-4. Every time someone tries to enter or use something, the gate checks the live rules.
-
-That gate is Atom.
-
-Atom does not just create users. It also answers runtime questions such as:
-
-```text
-Can device meter-001 publish to channel telemetry?
-Can Alice manage this tenant?
-Can this certificate still identify this client?
-```
-
-## Glossary
-
-| Atom term | Simple meaning | Magistrala example |
-|---|---|---|
-| Tenant | Top boundary for a customer, domain, or workspace | Domain `factory-a` |
-| Entity | Anything that can log in or receive access | User `alice`, device `meter-001`, service `fluxmq-auth` |
-| Credential | A way an entity proves who it is | Password, API key, certificate |
-| Membership | An entity's place in a tenant, with the roles it holds there | Alice is an `admin` of `factory-a` |
-| App | Your data models and the Cedar rules over them | A `Channel` model, and who may publish to it |
-| Rule | One Cedar statement of who may do what | Admins of a tenant read its devices |
-| Grant | Access to one record, given at runtime by someone allowed to share it | Give `meter-001` publish on channel `telemetry` |
-| Scope | What an access token may do: an action on one model | `read` on `Device`, in one tenant |
-| Principal Group | A group of identities | Field devices |
-| Audit Log | History of important security events | Login failed, credential created, access denied |
-
-## Login Flow
-
-<Mermaid chart={`sequenceDiagram
-  actor PersonOrDevice as User or Device
-  participant App as App or Runtime Service
-  participant Atom as Atom
-  participant DB as Postgres
-
-  PersonOrDevice->>App: Sends username/device id and secret
-  App->>Atom: Login or authenticate request
-  Atom->>DB: Find entity and credential
-  DB-->>Atom: Stored hash and entity status
-  Atom->>Atom: Verify secret and create session
-  Atom-->>App: JWT/session or authentication result
-  App-->>PersonOrDevice: Access can continue
-`} />
-
-**What this means:** a user, device, or service proves its identity with a secret. Atom checks that secret against the database. If it is valid and the entity is active, Atom returns an authenticated session or runtime authentication result.
-
-## Authorization In One Sentence
-
-Authorization means Atom answers this question:
-
-```text
-Can this subject perform this action on this object right now?
-```
-
-For example:
-
-```text
-Can meter-001 publish to telemetry?
-```
-
-The app's Cedar rules answer, from the caller's memberships and roles, its
-grants, and the record itself. Tokens do not carry permissions: a scoped token
-only narrows what its owner may do. The decision is checked live, so a change
-of role or grant takes effect on the next request.
-
-The rules are code, not data: they are checked by a solver before the app
-runs, and the same rules filter every list in SQL.
-
-## Certificates In One Sentence
-
-Certificates are another kind of credential.
-
-Atom can issue a certificate for an entity, store the issued certificate as a credential row, and later resolve that certificate back to the entity during mTLS runtime traffic.
-
-Atom stores every managed authority in Postgres. CA keys are envelope-encrypted
-there by default or kept as non-exportable objects in a PKCS#11 HSM. The
-production root private key stays offline and never enters Atom.
-
-## How Magistrala Uses Atom
-
-Magistrala, rebuilt as an app on Atom, maps its objects like this:
-
-| Magistrala | Atom |
-|---|---|
-| Domain | Tenant |
-| User | Entity with `kind = human` |
-| Client | Entity with `kind = device` or `service` |
-| Channel | A `Channel` model of the app |
-| Client key | Password credential or API key credential |
-| Client certificate | Certificate credential |
-| Client-channel access | A rule, or a grant on the channel |
-
-Runtime services such as FluxMQ ask Atom whether a client is authenticated and whether it can publish or subscribe. Atom returns the decision; Magistrala keeps handling messages, storage, and application behavior.
-
-## What Atom Does Not Do
-
-Atom does not store telemetry messages, run device protocols, or replace application logic. It owns identity, credentials, access decisions, certificates, and audit history.
-
-That split keeps security centralized while letting applications stay focused on their own domain.
+Continue with the [quick start](/quickstart) or [the data model](/guide/models).

@@ -1,0 +1,61 @@
+---
+title: Build and test Atom
+description: Work in the server, Proton, web console and documentation workspaces.
+---
+
+Start with the [local setup](/quickstart). The Rust server lives in
+`crates/`. The separate `proton/` workspace builds the compiler, CLI,
+solver integration and native Studio. The server depends only on the
+compiler core.
+
+## Server
+
+Run from the repository root.
+
+```bash
+cargo build --locked -p atom
+cargo fmt --all --check
+cargo clippy --locked -- -D warnings
+cargo test --locked
+bash scripts/check-db-boundary.sh
+bash scripts/check-migrations.sh
+```
+
+Database integration tests under `crates/atom/tests/it/` are normally
+ignored. Set `DATABASE_URL` to a fresh disposable PostgreSQL database.
+Run one module at a time, recreating the database for each module.
+
+```bash
+cargo test --test it m71_tenant_context:: -- --include-ignored --test-threads=1
+```
+
+## Proton
+
+Install the [Proton build dependencies](https://github.com/absmach/atom/blob/v2/proton/README.md#getting-started),
+including Z3 and the Linux desktop libraries for Studio. From `proton/` run
+
+```bash
+cargo fmt --check
+cargo test -p proton-core
+cargo test -p proton-gpui
+cargo run -p proton-gpui -- ../examples/proton-app
+```
+
+## Web applications
+
+In `ui/` run `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm test`
+and `pnpm build`. The optional Atom console administers a running server.
+Studio is the separate project editor.
+
+In `docs/` run `pnpm install --frozen-lockfile` and `pnpm build` to
+export the site and its search index.
+
+## Contracts and migrations
+
+REST and GraphQL contracts live in `apidocs/`. After changing Atom's
+protobuf files run `make proto`, `make proto-lint` and `make proto-check`.
+Keep the vendored broker contract unchanged.
+
+Add paired forward migrations under `migrations/` and `migrations/sqlite/`
+for Atom's tables. For application models use [Proton migrations](/guide/migrations).
+Exercise populated upgrades as well as fresh databases.

@@ -1,0 +1,45 @@
+---
+title: Work in Proton Studio
+description: Open a project, follow a rule from schema to test, and run the app locally.
+---
+
+Use **Docs** in the header or press **F1** to open this guide beside your
+project. Search finds words in titles, explanations and code. Enter moves
+to the next matching topic. The guide is bundled with the Studio build
+and works offline.
+
+## Open or create a project
+
+Use the project menu to open a folder containing `proton.toml`. A new
+folder lets you describe the app, choose a coding agent or start from a
+specification. For a manual project, copy `examples/proton-app` and edit
+the copy. The CLI and editor use the same files.
+
+1. **Design** shows the Cedar sources and a graph. Search for `Booking`
+   and follow its `service` reference. Resolve compiler errors before
+   inspecting generated SQL.
+2. **Data** shows tables, migrations, seeds and queries. Select the
+   database you intend to inspect. Use a disposable database for reset.
+3. **Access** compares roles, proofs and fixture tests. Use **Why?** for
+   one caller, action and record.
+4. **Run** starts the app locally. A failed recompilation can leave the
+   last working version running. Check its status before testing a change.
+5. **UI** plans screens and prepares a contract for a frontend. It is
+   optional for a service or an existing client.
+
+## Start the runtime
+
+The Studio archive ships the tools and solver. Running an app also needs
+the Atom server. Build it with `cargo build --locked -p atom` in the Atom
+checkout. If Studio cannot find it, launch Studio from that checkout with
+
+```bash
+ATOM_BIN="$PWD/target/debug/atom" proton-studio examples/proton-app
+```
+
+The optional administration console needs `pnpm install` in `ui/` and
+`ATOM_UI_DIR` pointing at that folder for an installed Studio. To run the
+server without the console, set `ATOM_BIN` and use
+`proton run examples/proton-app --no-console`. The Run database lives at
+`.proton/atom.sqlite`. Its sign-in shortcuts and development credentials
+belong only on a local machine.

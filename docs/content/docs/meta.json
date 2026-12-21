@@ -2,9 +2,10 @@
   "title": "Atom",
   "pages": [
     "index",
+    "quickstart",
+    "guide",
     "simple-words",
     "capabilities",
-    "quickstart",
     "architecture",
     "access-control",
     "authentication",

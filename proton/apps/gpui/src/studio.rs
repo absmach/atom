@@ -129,6 +129,7 @@ const UI_VIEWS: [(UiView, &str, &str); 3] = [
 ];
 
 pub struct Studio {
+    focus: FocusHandle,
     workspace: Entity<Workspace>,
     tab: Tab,
     design: DesignView,
@@ -241,6 +242,7 @@ impl Studio {
             cx.new(|cx| DatabaseDialog::new(db, window, cx))
         };
         let mut s = Self {
+            focus: cx.focus_handle(),
             database,
             workspace,
             tab: Tab::Design,
@@ -267,6 +269,9 @@ impl Studio {
         };
         s.update_cedar(window, cx);
         s.remember(cx);
+        if window.focused(cx).is_none() {
+            s.focus.focus(window, cx);
+        }
         s
     }
 
@@ -636,6 +641,14 @@ impl Studio {
             )
             .child(nav)
             .child(div().flex_1())
+            .child(
+                Button::new("product-guide")
+                    .ghost()
+                    .small()
+                    .label("Docs")
+                    .tooltip("Search the product guide (F1)")
+                    .on_click(|_, window, cx| crate::docs::open(window, cx)),
+            )
             .child(crate::projects::menu(&self.workspace.read(cx).dir))
             .child(
                 Button::new("theme")
@@ -775,6 +788,14 @@ impl Render for Studio {
         let edges = self.split.edges(&ids);
         let facts = (!self.workspace.read(cx).is_empty()).then(|| self.facts(cx));
         div()
+            .track_focus(&self.focus)
+            .capture_key_down(|event, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "f1" && !key.modifiers.modified() {
+                    crate::docs::open(window, cx);
+                    cx.stop_propagation();
+                }
+            })
             // The source editor can hold focus after the graph reveals a declaration.
             .on_key_down(cx.listener(Self::key_down))
             .size_full()

@@ -1,0 +1,38 @@
+---
+title: Tenants, roles and sharing
+description: Select one tenant, manage membership and grant access to individual records.
+---
+
+A tenant is the boundary of one workspace, shop or fleet. Declare one
+`@tenant` model even for a single-tenant Atom app. A person's identity
+can be global while their roles vary by tenant.
+
+## Select a tenant
+
+- A caller with a home tenant can omit `tenant_id`. A different tenant
+  returns HTTP 403.
+- A global caller names the tenant for a tenant-scoped operation. Missing
+  scope returns HTTP 400. Omission never selects every tenant.
+- Each bulk check resolves its own scope. Permission to ask about someone
+  else does not transfer that subject's roles across tenants.
+
+Atom checks admission and the app's policies. A membership is enough for
+only those actions its roles and the rules permit. An access token can
+narrow access further.
+
+## Choose a role or a grant
+
+Use membership roles for workspace responsibilities. `@includes("member")`
+on a role gives it the included role too. Use a grant when someone needs
+access to a particular record. Declare the grant template and the matching
+rules in the app. Protect sharing with `manage_access`.
+
+Use `POST /app/grants` to grant access to an active local principal, an
+active global principal with active membership, or a group in that tenant.
+Check recipients and expiry through `GET /app/grants`. Use `GET /app/holders`
+to inspect holders of an action on a record. Revoke a grant with
+`DELETE /app/grants/{id}`.
+
+Test the recipient's next list after revocation. Another role or grant
+may still permit access. Deleting a record removes its grants. A request
+already using a snapshot can finish with the permissions it observed.

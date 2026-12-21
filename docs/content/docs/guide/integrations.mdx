@@ -1,0 +1,37 @@
+---
+title: Files, events and callouts
+description: Decide where to store bytes, when to contact another service and how to authorize a message broker.
+---
+
+## Store a file
+
+Atom keeps file metadata in the database and the bytes in the configured
+blob store. Use the file routes for upload, replacement, download and
+deletion. The app's File model and policies determine access. Keep signed
+download URLs short lived and treat them as credentials. When restoring
+data, verify the stored objects as well as the database records.
+
+## Ask before a write
+
+Use a callout when an external service needs to refuse a protected
+operation. Set `ATOM_CALLOUTS_FILE` and configure the operation by its
+GraphQL name for shared API operations. Include only the fields needed by
+the external service. An allow continues to Atom's normal checks. Test
+denial, timeout and the configured error behavior.
+
+## React after a write
+
+With event publishing enabled, Atom records the event in the database
+transaction and publishes to AMQP asynchronously. Consumers can receive
+the same event again. Deduplicate by event ID and test a broker outage.
+Delivery and the best-effort audit trail have different guarantees. A
+callout may run even if the later mutation fails, so keep irreversible
+external effects out of it.
+
+## Authorize a broker
+
+The optional broker gRPC integration authenticates credentials and checks
+publish or subscribe actions against records mapped from topics. Configure
+the model and topic template for the app. Restrict the listener to trusted
+brokers with mutual TLS. Treat the topic allow list as an explicit bypass.
+Use Atom's PKI operations for certificate issuance and revocation.

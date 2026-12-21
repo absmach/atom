@@ -1,191 +1,36 @@
 ---
-title: Overview
-description: A plain-language overview of Atom, the security control plane for connected software.
+title: Atom and Proton
+description: Build an application from records, relationships and access rules. Run it on SQLite or PostgreSQL.
 ---
 
-Atom is the security control plane for connected software.
+Atom serves your app through REST, GraphQL and MCP. Proton compiles its Cedar
+schema and policies into database migrations and authorized queries. You can
+work in a text editor, use Proton Studio or ask a coding agent to edit the
+same files.
 
-It gives one answer to three questions every serious platform must ask:
+[Start a local server and make an authenticated request](/quickstart).
+The quick start and product guide are also available offline through
+**Docs** in Proton Studio. Search by topic, API name or command.
 
-- Who is this user, device, service, AI agent, workload, or application?
-- How did it prove its identity?
-- What is it allowed to do right now?
+## Build a project
 
-Most products start with simple login. As they grow, they add devices, API keys,
-services, AI agents, tenants, certificates, roles, audit logs, and custom
-permission logic. That security logic often becomes scattered across many
-services and databases.
+1. [Work in Studio](/guide/studio) or use the CLI from the project directory.
+2. [Model your data](/guide/models) and [write policies](/guide/policies).
+3. [Choose tenant roles and sharing rules](/guide/tenants).
+4. [Generate migrations and seed records](/guide/migrations).
+5. [Test decisions and compare access](/guide/verification).
 
-Atom centralizes it in one focused system.
+## Use the app
 
-Built for [Magistrala](https://github.com/absmach/magistrala), but generic enough for IoT, AI, SaaS, edge, and cloud-native systems.
+- [Query records](/guide/queries) and [create, edit or delete them](/guide/writes).
+- [Build a UI or connect a runtime agent](/guide/agents).
+- [Store files, publish events and integrate services](/guide/integrations).
+- [Deploy and troubleshoot](/guide/deployment).
 
-## Why it matters
+## Go deeper
 
-Modern platforms are no longer only people logging into dashboards.
-
-They also have:
-
-- devices sending data;
-- AI agents logging in and calling tools or APIs;
-- services calling other services;
-- customers separated into tenants;
-- certificates used for machine identity;
-- API keys used by long-running clients;
-- operators and auditors asking who had access and why.
-
-Without a shared security control plane, each product team usually builds part
-of this themselves. That creates duplicated work, inconsistent behavior, hidden
-access bugs, and weak auditability.
-
-Atom makes those decisions consistent, visible, and reusable.
-
-## What it does
-
-| Concern | What Atom provides |
-|---|---|
-| **Identity** | CRUD for any principal type — humans, devices, services, workloads, applications, and AI agents represented through those entity kinds. All are first-class _entities_. |
-| **Authentication** | Password login returning a JWT, long-lived API keys, scoped access tokens for CLI/API use, and session management with revocation. |
-| **Authorization** | Cedar rules written with the app's models, compiled by Proton: one decision, every list filtered in SQL, and proofs checked before the app runs. Roles live on tenant memberships; grants share single records at runtime. |
-| **Apps** | Your models, as tables Proton generates, with their rules, tests and migrations kept together. |
-| **Ownership** | Parent–child relationships between entities. |
-| **Multi-tenancy** | First-class tenants. Magistrala domains map directly to Atom tenants. |
-
-## Where Atom is useful
-
-AI agents can be represented as service, workload, or application entities,
-depending on how the platform runs them.
-
-| Use case | What Atom answers | Why it is valuable |
-|---|---|---|
-| IoT device access | Can `meter-001` publish telemetry? Can this certificate still identify this device? | Device identity, credentials, publish/subscribe authorization, and audit share one model. |
-| AI agent access | Can this agent log in, call this tool, read this data, or act for this tenant? | Agents get explicit, revocable, auditable permissions instead of broad platform keys. |
-| Multi-tenant platforms | Can this operator manage assets in `factory-a` but not `factory-b`? | Tenant isolation becomes a platform capability instead of custom app logic. |
-| Service-to-service permissions | Can this internal service call this API or rotate this credential? | Internal trust becomes explicit, reviewable, and revocable. |
-| Certificate-based identity | Which entity owns this mTLS certificate, and is it still active? | Machine identity works with the same roles, tenants, and audit history as users and API keys. |
-| Audit and investigation | Why was access denied? Who can access this resource? Who revoked this credential? | Operators can answer security questions without reverse-engineering many permission systems. |
-
-## Plain-language summary
-
-Atom is the access-control brain behind a platform.
-
-Applications still do their own business work. IoT systems still move messages.
-AI platforms still run agents and workflows. Atom handles the security questions
-behind those systems:
-
-```text
-Who is this?
-How did it authenticate?
-What can it do?
-Why was it allowed or denied?
-Can we audit that later?
-```
-
-That is the value of Atom: it turns security from scattered custom logic into a
-shared platform capability.
-
-## Source of truth
-
-This site is the documentation source of truth:
-
-- [Product requirements](./reference/product-requirements)
-- [Access model](./reference/access-model)
-- [Magistrala integration](./magistrala-on-atom)
-- [Certificate lifecycle](./reference/certificate-lifecycle)
-
-## GraphQL
-
-Atom exposes GraphQL at `POST /graphql`. GraphQL uses the same Bearer token authentication as Auth/OIDC REST endpoints. The schema covers health, login/logout/session lookup, tenants and their members, platform roles, entities, credentials and access tokens, ownerships, PKI, the check API (`authzCheck`, `authzExplain`, `authzBulkCheck`, `authorizedObjectIds`), and audit logs. The app's records are served under `/app` (`list`, `check`, `create`, `update`, `delete`, grants). Non-GraphQL public endpoints are intentionally limited to Auth/OIDC, health, JWKS, public PKI artifacts, and custom endpoint execution.
-
-The Atom Next UI is a separate optional frontend. In Docker Compose it is enabled with the `atom-ui` profile and uses Atom GraphQL through `ATOM_GRAPHQL_URL`.
-
-The Atom Next UI contains the GraphQL playground and API Builder. It uses GraphQL introspection and Atom GraphQL operations only, does not inspect raw database tables, and does not provide Magistrala-specific mutations or aliases.
-
-Atom rate limits use the socket peer IP by default. `X-Forwarded-For` and
-`X-Real-IP` are trusted only when the immediate peer is inside
-`ATOM_TRUSTED_PROXY_CIDRS`. Keep this empty unless Atom is behind an ingress or
-proxy that overwrites client IP headers.
-
-Atom GraphQL is generic. No Magistrala-specific GraphQL aliases exist; use the generic application mappings below.
-
-GraphQL uses typed enums for Atom's fixed vocabularies, including `EntityKind`, `EntityStatus`, `TenantStatus`, `CredentialKind`, and `AuditOutcome`. Inline GraphQL uses enum values without quotes, such as `kind: device`. When using variables, send the same value as a JSON string, such as `"device"`.
-
-Entity creation takes the entity's `kind` explicitly; it is the entity's model in the app's rules.
-
-```graphql
-mutation {
-  login(input: {
-    identifier: "atom-admin",
-    secret: "change-me",
-    kind: "password"
-  }) {
-    token
-    entityId
-    sessionId
-    expiresAt
-  }
-}
-
-mutation {
-  createTenant(input: {
-    name: "factory-a",
-    alias: "factory-a"
-  }) {
-    id
-    name
-    alias
-    status
-  }
-}
-
-mutation {
-  createEntity(input: {
-    kind: device,
-    name: "meter-001",
-    alias: "meter-001",
-    externalId: "WM-001"
-  }) {
-    id
-    kind
-    alias
-    externalId
-  }
-}
-
-mutation {
-  authzCheck(input: {
-    subjectId: "client-entity-id",
-    model: "Device",
-    id: "device-entity-id",
-    action: "read",
-    tenantId: "tenant-id"
-  }) {
-    allowed
-    reason
-  }
-}
-```
-
-Generic application mapping: a domain-like app calls `createTenant`, a client-like app calls `createEntity` with kind `device`, and everything else (channels, rules, alarms) is a model of the app with Cedar rules over it. Roles are names on a tenant membership; sharing one record at runtime is a grant.
-
-## Core design principles
-
-**Entity-first** — everything is an entity. There is no special "user" class. Humans, devices, and services are all modeled identically and are all callers of the app's rules.
-
-**Online authorization** — tokens carry no embedded permissions. Every decision asks the app's rules against the database at that moment, so a role or grant change takes effect on the next request, without token reissuance.
-
-**Deny by default** — no rule that allows means denied, and a Cedar `forbid` overrides every `permit`.
-
-**Single binary** — one Rust binary, one Postgres database. No sidecars, no service mesh required.
-
-## Where to start
-
-<Cards>
-  <Card title="Atom In Simple Words" href="/simple-words" description="Plain-language explanation for operators, teammates, and new engineers." />
-  <Card title="Architecture" href="/architecture" description="System diagram, modules, storage, and deployment shape." />
-  <Card title="Certificates" href="/authentication/certificates" description="Managed authorities, certificate credentials, trust distribution, per-issuer CRL/OCSP, and runtime lookup." />
-  <Card title="Magistrala On Atom" href="/magistrala-on-atom" description="How domains, clients, channels, FluxMQ, and Atom fit together." />
-  <Card title="Access Control" href="/access-control" description="Cedar rules, memberships and roles, grants, scoped tokens, and how a decision is made." />
-  <Card title="Quickstart" href="/quickstart" description="Get Atom running and ask the app's rules your first question." />
-  <Card title="User Guide" href="/user-guide" description="Operate Atom Next — every page, dialog, and button in the web UI." />
-</Cards>
+Read [Apps with Proton](/architecture/proton) for the compiler and runtime
+boundary. See [authentication](/authentication), [access control](/access-control)
+and [SQLite operations](/operations/sqlite) for runtime details. Contributors
+can [build and test the workspaces](/development/build). Planned features
+and release criteria live in the [v2 roadmap](https://github.com/absmach/atom/blob/v2/product-docs/roadmap/MASTER-PLAN.md).

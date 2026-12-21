@@ -1,0 +1,52 @@
+---
+title: Query records and totals
+description: Filter, join, sort and paginate authorized records with REST, GraphQL or MCP.
+---
+
+Discover model and field names through `GET /app/models`, `appModels`
+or `app_models`. Use the exact names from the app. These names describe
+the available schema. The caller's policy determines which values come back.
+
+## Request a page
+
+For the booking example, replace the tenant ID with one where the caller
+is a member. Send the JSON to `POST /app/list`, supply it as the `input`
+variable of `appList`, or pass it as the arguments of the `app_list` MCP tool.
+
+```json
+{
+  "model": "Booking",
+  "tenant_id": "11111111-1111-1111-1111-111111111111",
+  "filters": [{"field": "status", "op": "eq", "value": "confirmed"}],
+  "sort": {"field": "startsAt", "desc": false},
+  "limit": 20,
+  "total": true
+}
+```
+
+```graphql
+query Page($input: JSON!) {
+  appList(input: $input)
+}
+```
+
+The result contains `items` and, when requested, `total`. To fetch a
+single record, filter `id` with `op` set to `eq` and the ID as `value`.
+A hidden field may be null. A joined record must pass its own read rule.
+
+## Continue the list
+
+Keep the same scope, filters and order. Add `after` with `id` and `sort`
+from the last row. Here `sort` is that row's `startsAt` value. Use null
+for a missing sort value. The total counts the entire filtered result.
+Each subsequent page uses a fresh snapshot, so a new grant or revocation
+can affect the next request.
+
+## Investigate a slow query
+
+Use `search` for fields marked `@search` and `joins` for references.
+In **Data**, inspect the SQL and explain its plan on representative data.
+Compare a member with a few grants against a tenant admin. Try the same
+page without totals. Exact totals can cost more than the first page.
+Use `proton advise` to find candidate indexes and measure write cost
+before adding one.
