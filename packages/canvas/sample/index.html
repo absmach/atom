@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>A canvas without React</title>
+    <style>
+      body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr; font: 13px system-ui, sans-serif; }
+      header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #e4e4df; }
+      header .zoom { margin-left: auto; font-variant-numeric: tabular-nums; }
+      main { position: relative; min-height: 0; }
+      atom-canvas { position: absolute; inset: 0; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>Screens</strong>
+      <button type="button" data-mode="move">Move</button>
+      <button type="button" data-mode="use">Use</button>
+      <button type="button" data-mode="point">Comment</button>
+      <span class="zoom"></span>
+      <button type="button" data-fit>Fit</button>
+    </header>
+    <main>
+      <atom-canvas aria-label="Screens"></atom-canvas>
+      <atom-canvas-comments></atom-canvas-comments>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

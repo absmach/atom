@@ -55,6 +55,8 @@ export type FromPage =
   | { type: "picked"; element: Element }
   | { type: "rects"; rects: Record<string, Rect | null> }
   | { type: "moved"; path: string }
-  | { type: "tried"; key: string; ok: boolean };
+  | { type: "tried"; key: string; ok: boolean }
+  /** A pinch on the page, where the page has it. */
+  | { type: "wheel"; x: number; y: number; dy: number; lines: boolean };
 
 export const VERSION = 1;

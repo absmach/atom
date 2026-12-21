@@ -7,10 +7,12 @@
     ".": "./src/board.ts",
     "./react": "./src/react.tsx",
     "./source": "./src/source.js",
-    "./page.js": "./src/page.js"
+    "./page.js": "./src/page.js",
+    "./comments": "./src/comments.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "sample": "vite sample"
   },
   "peerDependencies": {
     "react": "catalog:"
@@ -19,6 +21,7 @@
     "@types/react": "catalog:",
     "react": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "vite": "catalog:"
   }
 }

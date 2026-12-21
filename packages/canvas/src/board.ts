@@ -487,6 +487,19 @@ export class AtomCanvas extends HTMLElement {
       case "tried":
         this.#emit("tried", { key, change: m.key, ok: m.ok });
         break;
+      case "wheel": {
+        // From the page's place to the board's.
+        const frame = this.#live.get(key)?.frame.getBoundingClientRect();
+        const box = this.getBoundingClientRect();
+        if (!frame) break;
+        const k = frame.width / this.size[0];
+        const at = {
+          x: frame.left + m.x * k - box.left,
+          y: frame.top + m.y * k - box.top,
+        };
+        this.zoom(Math.exp(-m.dy / (m.lines ? 20 : 300)), at);
+        break;
+      }
     }
   };
 

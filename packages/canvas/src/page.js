@@ -176,6 +176,21 @@ if (window.parent !== window && token) {
     true,
   );
   addEventListener("scroll", place, true);
+  // A pinch, or Ctrl and the wheel, zooms the board, not the page.
+  addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      say("wheel", {
+        x: e.clientX,
+        y: e.clientY,
+        dy: e.deltaY,
+        lines: e.deltaMode !== 0,
+      });
+    },
+    { passive: false },
+  );
   addEventListener("resize", place);
   new MutationObserver(place).observe(document.documentElement, {
     subtree: true,
