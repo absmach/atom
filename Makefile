@@ -1,9 +1,6 @@
 IMAGE_NAME ?= ghcr.io/absmach/atom
 IMAGE_TAG ?= latest
 ATOM_IMAGE ?= $(IMAGE_NAME):$(IMAGE_TAG)
-ATOM_UI_IMAGE_NAME ?= ghcr.io/absmach/atom-ui
-ATOM_UI_IMAGE_TAG ?= $(IMAGE_TAG)
-ATOM_UI_IMAGE ?= $(ATOM_UI_IMAGE_NAME):$(ATOM_UI_IMAGE_TAG)
 BUILD_TARGET ?= release
 DOCKERFILE ?= Dockerfile
 BUILD_CONTEXT ?= .
@@ -29,38 +26,35 @@ DOCKER_CACHE_FLAG = $(if $(DOCKER_NO_CACHE),--no-cache,)
 # Second tag applied alongside the primary one; `release` uses it to move
 # `:latest` in the same build. Empty for every other target.
 ATOM_IMAGE_EXTRA ?=
-ATOM_UI_IMAGE_EXTRA ?=
 ATOM_EXTRA_TAG = $(if $(ATOM_IMAGE_EXTRA),-t "$(ATOM_IMAGE_EXTRA)")
-ATOM_UI_EXTRA_TAG = $(if $(ATOM_UI_IMAGE_EXTRA),-t "$(ATOM_UI_IMAGE_EXTRA)")
 COMPOSE ?= docker compose
-COMPOSE_PROFILES ?= --profile default --profile atom-ui
+COMPOSE_PROFILES ?= --profile default
 DEV_ENV_FILE ?= .env
-COMPOSE_ENV = ATOM_IMAGE="$(ATOM_IMAGE)" ATOM_UI_IMAGE="$(ATOM_UI_IMAGE)"
-# Ports for the host `make dev` flow. Kept distinct from the Compose ports
-# (8080 / 3005) so `make up` and `make dev` can run at once on one Postgres.
+COMPOSE_ENV = ATOM_IMAGE="$(ATOM_IMAGE)"
+# Ports for the host `make dev` flow. Kept distinct from the Compose port
+# (8080) so `make up` and `make dev` can run at once on one Postgres.
 DEV_HTTP_PORT ?= 8090
 DEV_UI_PORT ?= 3000
 
-.PHONY: help migrate-dev-env db dev check build build-dev build-prod latest release release-check atom-build atom-build-prod docker_atom_dev local local-image ui-build ui-build-prod up down logs restart docker-build docker-build-prod docker-build-release docker-build-release-prod proto proto-lint proto-check pki-material
+.PHONY: help migrate-dev-env db dev check build build-dev build-prod latest release release-check atom-build atom-build-prod docker_atom_dev local local-image console up down logs restart docker-build docker-build-prod docker-build-release docker-build-release-prod proto proto-lint proto-check pki-material
 
 help:
 	@echo "First run: create .env in the repo root — see README Quick Start"
 	@echo "  (PKI trust anchor material is generated into ./certs/ automatically)"
 	@echo ""
 	@echo "Available targets:"
-	@echo "  make build                     Rebuild both images with BuildKit cache reuse (release backend)"
-	@echo "  make build-dev                 Rebuild both images with an incremental development backend"
-	@echo "  make build-prod                Rebuild both images with --no-cache (release-clean)"
-	@echo "  make latest                    Build both images as :latest with Git-derived build metadata"
-	@echo "  make release                   Build both images from a clean exact vX.Y.Z tag, also tagging :latest (no-cache)"
-	@echo "  make atom-build                Rebuild only the Atom backend image (cached)"
-	@echo "  make atom-build-prod           Rebuild only the Atom backend image (--no-cache)"
+	@echo "  make build                     Rebuild the image with BuildKit cache reuse (release backend)"
+	@echo "  make build-dev                 Rebuild the image with an incremental development backend"
+	@echo "  make build-prod                Rebuild the image with --no-cache (release-clean)"
+	@echo "  make latest                    Build the image as :latest with Git-derived build metadata"
+	@echo "  make release                   Build the image from a clean exact vX.Y.Z tag, also tagging :latest (no-cache)"
+	@echo "  make atom-build                The same as build (cached)"
+	@echo "  make atom-build-prod           The same as build (--no-cache)"
 	@echo "  make docker_atom_dev           Build Atom on the host, then copy the binary into a Docker image"
+	@echo "  make console                   Build the console on this machine: ui/dist, for ATOM_UI_DIR"
 	@echo "  make local                     Compile Atom on this machine (release): target/release/atom"
 	@echo "  make local-image               make local, then package that binary as $(LOCAL_IMAGE) (no compile in Docker)"
 	@echo "                                 Run anything on it with ATOM_IMAGE=$(LOCAL_IMAGE), e.g. ATOM_IMAGE=$(LOCAL_IMAGE) make up"
-	@echo "  make ui-build                  Rebuild only the Atom UI image (cached)"
-	@echo "  make ui-build-prod             Rebuild only the Atom UI image (--no-cache)"
 	@echo "  make up                        Start Postgres, Atom, and Atom UI (builds images only if missing)"
 	@echo "  make check                     Type-check only (cargo check — no codegen or linking)"
 	@echo "  make db                        Start only Postgres (for host 'cargo run')"
@@ -87,7 +81,6 @@ help:
 	@echo "  IMAGE_NAME=$(IMAGE_NAME)"
 	@echo "  IMAGE_TAG=$(IMAGE_TAG)"
 	@echo "  ATOM_IMAGE=$(ATOM_IMAGE)"
-	@echo "  ATOM_UI_IMAGE=$(ATOM_UI_IMAGE)"
 	@echo "  ATOM_VERSION=$(ATOM_VERSION)"
 	@echo "  ATOM_REVISION=$(ATOM_REVISION)"
 	@echo "  BUILD_TARGET=$(BUILD_TARGET)"
@@ -132,9 +125,9 @@ migrate-dev-env: $(DEV_ENV_FILE)
 db: migrate-dev-env
 	$(COMPOSE_ENV) $(COMPOSE) --env-file $(DEV_ENV_FILE) up -d postgres
 
-# Full host dev loop: Postgres in Docker, Atom and the Next UI on the host.
-# Backend on :$(DEV_HTTP_PORT), UI on :$(DEV_UI_PORT), sharing the Compose
-# Postgres. Distinct from `make up` (8080 / 3005), so both can run at once.
+# Full host dev loop: Postgres in Docker, Atom and the console on the host.
+# Atom on :$(DEV_HTTP_PORT), the console on :$(DEV_UI_PORT)/console/, sharing
+# the Compose Postgres. Distinct from `make up` (8080), so both can run at once.
 # Ctrl-C stops both host processes.
 dev: db
 	@command -v cargo >/dev/null 2>&1 || { echo "cargo is required for 'make dev'"; exit 1; }
@@ -142,13 +135,13 @@ dev: db
 	@trap 'kill 0' INT TERM EXIT; \
 	LISTEN_ADDR=0.0.0.0:$(DEV_HTTP_PORT) ATOM_PUBLIC_BASE_URL=http://localhost:$(DEV_HTTP_PORT) cargo run & \
 	( cd ui && pnpm install --frozen-lockfile && \
-	  ATOM_GRAPHQL_URL=http://localhost:$(DEV_HTTP_PORT)/graphql PORT=$(DEV_UI_PORT) pnpm dev ) & \
+	  ATOM_URL=http://127.0.0.1:$(DEV_HTTP_PORT) pnpm dev --port $(DEV_UI_PORT) ) & \
 	wait
 
 check:
 	cargo check
 
-build: atom-build ui-build
+build: atom-build
 
 build-dev:
 	$(MAKE) build BUILD_TARGET=dev
@@ -165,7 +158,7 @@ latest:
 # --no-cache so a release never reuses a stale intermediate layer.
 release: release-check
 	$(MAKE) build IMAGE_TAG="$(RELEASE_TAG)" ATOM_VERSION="$(RELEASE_TAG)" ATOM_REVISION="$(ATOM_REVISION)" \
-		ATOM_IMAGE_EXTRA="$(IMAGE_NAME):latest" ATOM_UI_IMAGE_EXTRA="$(ATOM_UI_IMAGE_NAME):latest" \
+		ATOM_IMAGE_EXTRA="$(IMAGE_NAME):latest" \
 		DOCKER_NO_CACHE=1
 
 release-check:
@@ -218,7 +211,12 @@ atom-build:
 atom-build-prod:
 	$(MAKE) atom-build DOCKER_NO_CACHE=1
 
-docker_atom_dev:
+# The console built on this machine: ui/dist, for ATOM_UI_DIR.
+console:
+	pnpm install --frozen-lockfile
+	pnpm build
+
+docker_atom_dev: console
 	@command -v cargo >/dev/null 2>&1 || { echo "cargo is required for 'make docker_atom_dev'"; exit 1; }
 	@test -n "$(DOCKER_ATOM_DEV_CONTEXT)" || { echo "DOCKER_ATOM_DEV_CONTEXT must not be empty"; exit 1; }
 	ATOM_BUILD_VERSION="$(ATOM_VERSION)" ATOM_BUILD_REVISION="$(ATOM_REVISION)" cargo build --release
@@ -226,6 +224,7 @@ docker_atom_dev:
 	mkdir -p "$(DOCKER_ATOM_DEV_CONTEXT)"
 	install -m 0755 target/release/atom "$(DOCKER_ATOM_DEV_CONTEXT)/atom"
 	cp -R migrations "$(DOCKER_ATOM_DEV_CONTEXT)/migrations"
+	cp -R ui/dist "$(DOCKER_ATOM_DEV_CONTEXT)/console"
 	cp docker/Dockerfile.host-built "$(DOCKER_ATOM_DEV_CONTEXT)/Dockerfile"
 	docker build \
 		$(DOCKER_BUILD_ARGS) \
@@ -241,23 +240,11 @@ local:
 local-image:
 	$(MAKE) docker_atom_dev DOCKER_ATOM_DEV_IMAGE="$(LOCAL_IMAGE)"
 
-ui-build:
-	docker build \
-		$(DOCKER_CACHE_FLAG) \
-		-f ui/Dockerfile \
-		$(DOCKER_BUILD_ARGS) \
-		-t "$(ATOM_UI_IMAGE)" \
-		$(ATOM_UI_EXTRA_TAG) \
-		.
-
-ui-build-prod:
-	$(MAKE) ui-build DOCKER_NO_CACHE=1
-
 up: migrate-dev-env pki-material
-	$(COMPOSE_ENV) $(COMPOSE) --env-file $(DEV_ENV_FILE) $(COMPOSE_PROFILES) up -d postgres atom atom-ui
+	$(COMPOSE_ENV) $(COMPOSE) --env-file $(DEV_ENV_FILE) $(COMPOSE_PROFILES) up -d postgres atom
 	@echo ""
 	@echo "  Atom is coming up. When health checks pass:"
-	@echo "    UI:        http://localhost:$${ATOM_UI_HTTP_PORT:-3005}"
+	@echo "    Console:   http://localhost:$${ATOM_HTTP_PORT:-8080}/console/"
 	@echo "    GraphQL:   http://localhost:$${ATOM_HTTP_PORT:-8080}/graphql"
 	@echo "    Playbook:  ui/tests/visual/README.md  # visual PKI walkthrough"
 	@echo ""
@@ -265,7 +252,7 @@ up: migrate-dev-env pki-material
 restart: down up
 
 logs:
-	$(COMPOSE_ENV) $(COMPOSE) --env-file $(DEV_ENV_FILE) $(COMPOSE_PROFILES) logs -f atom atom-ui
+	$(COMPOSE_ENV) $(COMPOSE) --env-file $(DEV_ENV_FILE) $(COMPOSE_PROFILES) logs -f atom
 
 down:
 	$(COMPOSE_ENV) $(COMPOSE) --env-file $(DEV_ENV_FILE) $(COMPOSE_PROFILES) down $(args)

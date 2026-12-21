@@ -1,6 +1,21 @@
 ARG ATOM_VERSION=dev
 ARG ATOM_REVISION=unknown
 
+# The console, a static app: the same files whatever machine the image is for.
+FROM --platform=$BUILDPLATFORM node:24.15.0-bookworm-slim AS console
+WORKDIR /app
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY ui/package.json ui/
+COPY packages/ui/package.json packages/ui/
+COPY packages/database/package.json packages/database/
+RUN --mount=type=cache,target=/pnpm-store,sharing=locked \
+    pnpm config set store-dir /pnpm-store \
+    && pnpm install --frozen-lockfile
+COPY packages packages
+COPY ui ui
+RUN pnpm build
+
 FROM rust:1.89-alpine AS base
 # BuildKit apk cache lets repeated builds skip re-downloading the toolchain
 # packages when the tag hasn't rolled forward. `--no-cache` is dropped so
@@ -97,6 +112,9 @@ WORKDIR /app
 COPY --from=builder-release /usr/local/bin/atom /usr/local/bin/atom
 COPY migrations ./migrations
 COPY email-templates ./email-templates
+COPY --from=console /app/ui/dist ./console
+# An empty ATOM_UI_DIR serves the API alone.
+ENV ATOM_UI_DIR=/app/console
 # /app/data is the atom-owned place for state a deployment mounts a volume on,
 # such as `ATOM_STORAGE_LOCAL_PATH=/app/data/files`: an empty named volume
 # copies the ownership of the directory it is mounted on, so it must exist in
@@ -124,6 +142,9 @@ WORKDIR /app
 COPY --from=builder-dev /usr/local/bin/atom /usr/local/bin/atom
 COPY migrations ./migrations
 COPY email-templates ./email-templates
+COPY --from=console /app/ui/dist ./console
+# An empty ATOM_UI_DIR serves the API alone.
+ENV ATOM_UI_DIR=/app/console
 # /app/data is the atom-owned place for state a deployment mounts a volume on,
 # such as `ATOM_STORAGE_LOCAL_PATH=/app/data/files`: an empty named volume
 # copies the ownership of the directory it is mounted on, so it must exist in

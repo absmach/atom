@@ -1,37 +1,6 @@
-//! Atom's console beside a run: its development server, with the sign-in form
-//! ready to be filled in.
+//! The way into Atom's console, with the sign-in form ready to be filled in.
 
 use super::database::PASSWORD;
-use super::process::{self, Beside, Log, Process};
-use anyhow::{anyhow, Result};
-use std::sync::atomic::AtomicBool;
-use std::time::Duration;
-
-/// Start the console for Atom at `atom` beside the run, since its first page
-/// takes a while; `ready` hears its address, or why there is none.
-pub fn start(atom: String, log: Log, ready: impl Fn(Result<String>) + Send + 'static) -> Beside {
-    Beside::start(move |stopping| match serve(&atom, &log, stopping) {
-        Ok((mut process, url)) => {
-            ready(Ok(url));
-            if let Some(why) = process.stay(stopping) {
-                ready(Err(anyhow!("{why}")));
-            }
-        }
-        Err(e) => ready(Err(e)),
-    })
-}
-
-fn serve(atom: &str, log: &Log, stopping: &AtomicBool) -> Result<(Process, String)> {
-    let dir = process::console()?;
-    let port = process::free_port()?;
-    let mut c = process::command(&dir.join("node_modules/.bin/vite"));
-    c.args(["--strictPort", "--port", &port.to_string()])
-        .current_dir(&dir)
-        .env("ATOM_URL", atom);
-    let mut p = Process::start(c, log)?;
-    p.ready(port, "/console/", Duration::from_secs(120), stopping)?;
-    Ok((p, format!("http://127.0.0.1:{port}/console")))
-}
 
 /// The console's sign-in page, filled in for `who`, whoever is signed in now.
 pub fn sign_in_url(console: &str, who: &str) -> String {

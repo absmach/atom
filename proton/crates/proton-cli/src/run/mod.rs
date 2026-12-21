@@ -1,6 +1,7 @@
-//! Run the app: Atom on the project's folder and its database, Atom's console beside it, and the app's own UI when it has one. When the
-//! schema, policies or migrations change, Atom starts again on them, but only
-//! once they would work: until then the last version that did keeps running.
+//! Run the app: Atom on the project's folder and its database, with its
+//! console, and the app's own UI when it has one. When the schema, policies or
+//! migrations change, Atom starts again on them, but only once they would
+//! work: until then the last version that did keeps running.
 
 pub mod console;
 pub mod database;
@@ -93,6 +94,7 @@ impl Runner {
             atom: process::atom()?,
             web: web::Web::start(&dir, ports[0])?,
             ports,
+            console: None,
             dir,
             server: None,
             ran: None,
@@ -100,7 +102,9 @@ impl Runner {
         };
         let (orders, inbox) = mpsc::channel();
         let thread = std::thread::spawn(move || {
-            let _console = (!options.no_console).then(|| run.console());
+            if !options.no_console {
+                run.find_console();
+            }
             let mut seen = inputs(&run.dir);
             run.launch(options.fresh);
             loop {
@@ -200,6 +204,8 @@ struct Run {
     stopping: Arc<AtomicBool>,
     /// HTTP and gRPC, the same for the whole run.
     ports: [u16; 2],
+    /// The console Atom serves.
+    console: Option<PathBuf>,
     web: web::Web,
     server: Option<Process>,
     /// The kind of database it ran on last, and the migrations that has,
@@ -345,6 +351,9 @@ impl Run {
                 "ATOM_PKI_CA_KEY_ENCRYPTION_KEY",
                 "YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=",
             );
+        if let Some(dir) = &self.console {
+            c.env("ATOM_UI_DIR", dir);
+        }
         std::fs::create_dir_all(local.join("files"))?;
         let mut p = Process::start(c, &self.log())?;
         p.ready(
@@ -356,14 +365,14 @@ impl Run {
         Ok(p)
     }
 
-    fn console(&self) -> process::Beside {
-        let tell = self.tell.clone();
-        let ready = move |url: Result<String>| {
-            tell(match url {
-                Ok(url) => Event::Console(url),
-                Err(e) => Event::NoConsole(format!("{e:#}")),
-            });
-        };
-        console::start(self.address(), self.log(), ready)
+    /// Have Atom serve its console, where there is one.
+    fn find_console(&mut self) {
+        match process::console() {
+            Ok(dir) => {
+                self.console = Some(dir);
+                self.tell(Event::Console(format!("{}/console", self.address())));
+            }
+            Err(e) => self.tell(Event::NoConsole(format!("{e:#}"))),
+        }
     }
 }

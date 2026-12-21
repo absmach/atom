@@ -34,14 +34,15 @@ pub fn atom() -> Result<PathBuf> {
         .context("no Atom server found: run `cargo build` in Atom's repository, or set ATOM_BIN to its program")
 }
 
-/// Atom's console: `ATOM_UI_DIR`, else the repository's `ui`, with its
-/// packages installed.
+/// Atom's console, built: `ATOM_UI_DIR`, else what the repository's `ui` was
+/// built to.
 pub fn console() -> Result<PathBuf> {
     let dir =
-        std::env::var_os("ATOM_UI_DIR").map_or_else(|| repository().join("ui"), PathBuf::from);
-    if !dir.join("node_modules/.bin/vite").exists() {
+        std::env::var_os("ATOM_UI_DIR").map_or_else(|| repository().join("ui/dist"), PathBuf::from);
+    if !dir.join("index.html").exists() {
         bail!(
-            "no console at {}: run `pnpm install` there, or set ATOM_UI_DIR to Atom's `ui` folder",
+            "no console at {}: run `pnpm install` and `pnpm build` in Atom's repository, or set \
+             ATOM_UI_DIR to a built console",
             dir.display()
         );
     }

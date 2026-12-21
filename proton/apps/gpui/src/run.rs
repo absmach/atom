@@ -293,10 +293,7 @@ impl RunView {
                 up.then_some(url),
                 format!("Opens in your browser. Everyone's password here is {PASSWORD}."),
             ),
-            Console::Starting => (
-                None,
-                "The console is starting; its first page takes a few seconds.".into(),
-            ),
+            Console::Starting => (None, "The console is starting.".into()),
             Console::Missing(why) => (None, format!("The console is not running: {why}")),
         };
         let rows = self.heard.people.iter().enumerate().map(|(i, p)| {
