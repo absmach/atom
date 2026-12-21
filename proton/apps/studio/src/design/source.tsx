@@ -1,0 +1,180 @@
+import { Button } from "@atom/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@atom/ui/select";
+import * as React from "react";
+import { useWork } from "../data";
+import type { Problem, Project } from "../project";
+import { ask } from "../server";
+import { place } from "./cedar";
+import { CodeFile } from "./code";
+import { useDrafts } from "./drafts";
+
+/** A place in the sources: a file's, or the first that has it. */
+export type Goal = { file: string | null; path: string };
+
+/** The files the project is written in, to edit. */
+export function Source({
+  project,
+  goal,
+}: {
+  project: Project;
+  goal: Goal | null;
+}) {
+  const { inputs, diagnostics, error } = project;
+  const [drafts, setDraft] = useDrafts();
+  const [chosen, setChosen] = React.useState<string | null>(null);
+  const [asked, setAsked] = React.useState<Goal | null>(null);
+  const [target, setTarget] = React.useState<Goal | null>(null);
+
+  /** Show `to`, opening the file it is in. */
+  function go(to: Goal) {
+    const file =
+      inputs.find((f) => f.name === to.file) ??
+      inputs.find((f) => place(f.text, to.path));
+    if (file) setChosen(file.name);
+    setTarget({ ...to });
+  }
+  if (goal !== asked) {
+    setAsked(goal);
+    if (goal) go(goal);
+  }
+
+  const file = inputs.find((f) => f.name === chosen) ?? inputs[0];
+  const draft = file ? drafts[file.name] : undefined;
+  const text = draft?.text ?? file?.text ?? "";
+  const save = useWork(
+    (of: { name: string; text: string }) =>
+      ask("/files", { method: "PUT", body: of }),
+    () => "Saved",
+  );
+  const names = React.useMemo(() => {
+    const models = Object.values(project.schema?.models ?? {});
+    const fields = models.flatMap((m) => Object.keys(m.fields));
+    const roles = project.schema?.roles ?? [];
+    return [...new Set([...models.map((m) => m.name), ...fields, ...roles])];
+  }, [project.schema]);
+  const here = React.useMemo(
+    () => (diagnostics ?? []).filter((p) => !p.file || p.file === file?.name),
+    [diagnostics, file?.name],
+  );
+
+  if (!file) return <p className="p-4 text-sm">There are no sources yet.</p>;
+  const problems = diagnostics ?? [];
+  // Saved, or typed back to what it was.
+  if (draft && draft.text === file.text) setDraft(file.name, null);
+  const moved = draft && draft.base !== file.text;
+
+  return (
+    <div className="flex min-h-0 grow flex-col">
+      <div className="flex items-center gap-2 border-b px-2 py-1.5">
+        <Select value={file.name} onValueChange={setChosen}>
+          <SelectTrigger size="sm" aria-label="File" className="min-w-0">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {inputs.map((f) => (
+              <SelectItem key={f.name} value={f.name}>
+                {f.label}
+                {drafts[f.name] ? " · not saved" : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          size="sm"
+          className="ml-auto"
+          title="Ctrl+S"
+          disabled={!draft || save.isPending}
+          onClick={() => save.mutate({ name: file.name, text })}
+        >
+          Save
+        </Button>
+      </div>
+      {moved ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 border-b bg-muted px-3 py-2 text-sm"
+        >
+          The file changed meanwhile. Saving replaces what it says now.
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setDraft(file.name, null)}
+          >
+            Drop my changes
+          </Button>
+        </div>
+      ) : null}
+      <div className="min-h-0 grow">
+        <CodeFile
+          key={file.name}
+          name={file.name}
+          text={text}
+          names={names}
+          problems={here}
+          goal={target}
+          onChange={(now) =>
+            setDraft(file.name, {
+              base: draft?.base ?? file.text,
+              text: now,
+            })
+          }
+          onSave={(now) => {
+            if (now !== file.text) save.mutate({ name: file.name, text: now });
+          }}
+        />
+      </div>
+      <section
+        aria-label="Problems"
+        className="max-h-56 shrink-0 overflow-y-auto border-t text-sm"
+      >
+        {error ? <p className="px-3 py-2 text-destructive">{error}</p> : null}
+        {problems.length === 0 && !error ? (
+          <p className="px-3 py-2 text-emerald-700 dark:text-emerald-400">
+            No problems
+          </p>
+        ) : null}
+        <ul className="divide-y">
+          {problems.map((p, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: two may be the same
+            <li key={i}>
+              <ProblemLine
+                problem={p}
+                onOpen={() => go({ file: p.file, path: p.path ?? "" })}
+              />
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+function ProblemLine({
+  problem: p,
+  onOpen,
+}: {
+  problem: Problem;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-muted"
+      onClick={onOpen}
+    >
+      <span>
+        <code className="text-destructive">{p.code}</code> {p.message}
+      </span>
+      {p.help ? <span className="text-muted-foreground">{p.help}</span> : null}
+      <span className="text-xs text-muted-foreground">
+        {[p.file, p.path].filter(Boolean).join(" · ")}
+      </span>
+    </button>
+  );
+}

@@ -7,13 +7,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@atom/ui/dropdown-menu";
-import { Link, useNavigation } from "@atom/ui/navigation";
 import { FlaskConical } from "lucide-react";
 import { Proofs, Roles } from "./access-rules";
 import { Tests } from "./access-tests";
 import { ProjectDatabase, useWork } from "./data";
 import type { Project } from "./project";
 import { ask } from "./server";
+import { useView, Views } from "./views";
 
 const VIEWS = {
   ask: { label: "Playground", View: Playground },
@@ -24,22 +24,10 @@ const VIEWS = {
 
 /** Who may do what: asked, listed, proved and tested. */
 export function AccessTab({ project }: { project: Project }) {
-  const { search } = useNavigation();
-  const { View } = VIEWS[search.get("view") as "ask"] ?? VIEWS.ask;
+  const { View } = useView(VIEWS);
   return (
     <div className="grid gap-5 p-5">
-      <nav aria-label="Access" className="flex flex-wrap gap-1">
-        {Object.entries(VIEWS).map(([name, v]) => (
-          <Link
-            key={name}
-            href={name === "ask" ? "/access" : `/access?view=${name}`}
-            aria-current={v.View === View ? "page" : undefined}
-            className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted aria-[current=page]:bg-tint aria-[current=page]:text-link"
-          >
-            {v.label}
-          </Link>
-        ))}
-      </nav>
+      <Views label="Access" path="/access" views={VIEWS} />
       <View project={project} />
     </div>
   );

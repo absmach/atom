@@ -10,6 +10,7 @@ export const codeTheme = [
     ".cm-cursor": { borderLeftColor: "var(--foreground)" },
     "& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection":
       { backgroundColor: "color-mix(in oklab, var(--ring) 30%, transparent)" },
+    ".cm-selectionMatch": { backgroundColor: "var(--tint)" },
     ".cm-gutters": {
       color: "var(--muted-foreground)",
       backgroundColor: "var(--muted)",
@@ -37,6 +38,7 @@ export const codeTheme = [
       { tag: t.keyword, color: "var(--link)", fontWeight: "600" },
       { tag: t.typeName, color: "var(--code-type)" },
       { tag: t.string, color: "var(--code-string)" },
+      { tag: [t.meta, t.propertyName], color: "var(--code-number)" },
       { tag: t.special(t.string), color: "var(--foreground)" },
       { tag: [t.number, t.bool, t.null], color: "var(--code-number)" },
       { tag: t.comment, color: "var(--muted-foreground)", fontStyle: "italic" },

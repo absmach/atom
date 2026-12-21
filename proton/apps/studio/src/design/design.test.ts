@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { place, quoted } from "./cedar";
 import {
   type Field,
   type FieldType,
@@ -60,5 +61,45 @@ describe("the model graph", () => {
     expect(v.x + (3000 + WIDTH) * v.zoom).toBeLessThanOrEqual(size.w);
     const near = zoomAt(v, 2, 100, 50);
     expect((100 - near.x) / near.zoom).toBeCloseTo((100 - v.x) / v.zoom);
+  });
+});
+
+describe("a problem's place", () => {
+  const at = (text: string, path: string) => {
+    const r = place(text, path);
+    return r && text.slice(r.from, r.to);
+  };
+  const schema = `// entity Order is below
+@tenant
+entity Shop { total: Long };
+entity Order, Refund in [Shop] {
+  @default("total: 1") note?: String,
+  total: Long,
+};`;
+
+  it("is a model or its field, not a word in a comment", () => {
+    expect(place(schema, "Order")?.from).toBe(schema.indexOf("Order, Refund"));
+    expect(at(schema, "Refund.note")).toBe("note");
+    expect(place(schema, "model.Order.fields.total")?.from).toBe(
+      schema.lastIndexOf("total"),
+    );
+    expect(at(schema, "Order.missing")).toBe("Order");
+    expect(at(schema, "Nothing")).toBeNull();
+  });
+
+  it("is a policy or a line", () => {
+    const rules = `// permit (
+permit (a);
+forbid (b)
+when { c };`;
+    expect(at(rules, "policy 2")).toBe("forbid (b)\nwhen { c };");
+    expect(at(rules, "line 2")).toBe("permit (a);");
+    expect(at(rules, "policy 9")).toBeNull();
+  });
+
+  it("knows a comment or a string, where nothing is completed", () => {
+    expect(quoted('x == "a\\" b')).toBe(true);
+    expect(quoted("a // b")).toBe(true);
+    expect(quoted('x == "a // b" && ')).toBe(false);
   });
 });

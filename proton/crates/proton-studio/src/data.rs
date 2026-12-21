@@ -2,6 +2,7 @@
 //! its seeds and indexes, and the filters its policies become.
 
 use crate::project::Open;
+use crate::samples::sample_without_roles;
 use proton_cli::draft;
 use proton_cli::indexes::{self, Row};
 use proton_cli::migrations::{self, Migrations};
@@ -19,6 +20,8 @@ pub struct Filter {
     pub model: String,
     pub target: String,
     pub sql: String,
+    /// The same as a statement that runs, with a caller of the seeds.
+    pub sample: String,
 }
 
 /// What the project says of its data.
@@ -51,6 +54,12 @@ pub fn load(ws: &Open, role: Option<&str>) -> Result<Data, String> {
         .as_ref()
         .ok_or("the sources do not compile; see Design")?;
     let roles = role.map(|r| s.role_closure(&[r.to_string()]));
+    let filter = |model: &str, target: String, sql: String| Filter {
+        sample: sample_without_roles(model, &target, &sql, s.runtime, d),
+        model: model.into(),
+        target,
+        sql,
+    };
     let mut filters = Vec::new();
     for m in s.models.values().filter(|m| !m.access.is_empty()) {
         let mut targets: Vec<Target> = Action::ALL.into_iter().map(Target::Action).collect();
@@ -58,11 +67,9 @@ pub fn load(ws: &Open, role: Option<&str>) -> Result<Data, String> {
             targets.extend(rules.keys().map(|fa| Target::Field(f.clone(), *fa)));
         }
         for t in targets {
-            filters.push(Filter {
-                model: m.name.clone(),
-                target: proton_core::smt::target_label(&t),
-                sql: sql::select(s, &m.name, &t, roles.as_ref(), d),
-            });
+            let target = proton_core::smt::target_label(&t);
+            let sql = sql::select(s, &m.name, &t, roles.as_ref(), d);
+            filters.push(filter(&m.name, target, sql));
         }
         // The list query: readable records, hidden fields NULL.
         let q = proton_core::list::ListQuery {
@@ -70,11 +77,7 @@ pub fn load(ws: &Open, role: Option<&str>) -> Result<Data, String> {
             ..Default::default()
         };
         if let Ok(l) = proton_core::list::list(s, &q, roles.as_ref(), d) {
-            filters.push(Filter {
-                model: m.name.clone(),
-                target: "list".into(),
-                sql: l.sql,
-            });
+            filters.push(filter(&m.name, "list".into(), l.sql));
         }
     }
     // An open draft follows the model.

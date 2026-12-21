@@ -1,13 +1,71 @@
+import { Button } from "@atom/ui/button";
 import { useQuery } from "@tanstack/react-query";
+import { FileCode } from "lucide-react";
 import * as React from "react";
+import { Dock } from "../dock";
 import type { Project } from "../project";
 import { ask } from "../server";
+import { useView, Views } from "../views";
+import { GeneratedCedar, GeneratedSql } from "./generated";
 import { Graph, type Show } from "./graph";
 import type { Design } from "./model";
 import { Card, ModelCard, Part } from "./model-card";
+import { NewModel } from "./model-edit";
+import { type Goal, Source } from "./source";
 
-/** The models and rules of the app, and how they relate. */
+const SOURCE = "proton-source";
+const VIEWS = {
+  model: { label: "Model", View: ModelView },
+  cedar: { label: "Generated Cedar", View: GeneratedCedar },
+  sql: { label: "Generated SQL", View: GeneratedSql },
+};
+
+type ViewProps = { project: Project; onShow: (model: string) => void };
+
+/** The models and rules of the app, and the files that say them. */
 export function DesignTab({ project }: { project: Project }) {
+  const { View } = useView(VIEWS);
+  const [open, setOpen] = React.useState(
+    () => localStorage.getItem(SOURCE) !== "closed",
+  );
+  const [goal, setGoal] = React.useState<Goal | null>(null);
+  const show = React.useCallback(
+    (model: string) => setGoal({ file: null, path: model }),
+    [],
+  );
+  return (
+    <div className="flex h-full">
+      <div className="flex min-w-0 grow flex-col">
+        <div className="flex items-center justify-between border-b bg-card px-3 py-1.5">
+          <Views label="Design" path="/" views={VIEWS} />
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={open}
+            className="aria-pressed:bg-tint aria-pressed:text-link"
+            onClick={() => {
+              localStorage.setItem(SOURCE, open ? "closed" : "open");
+              setOpen(!open);
+            }}
+          >
+            <FileCode /> Source
+          </Button>
+        </div>
+        <div className="flex min-h-0 grow flex-col">
+          <View project={project} onShow={show} />
+        </div>
+      </div>
+      {open ? (
+        <Dock name="source" label="Source" width={520}>
+          <Source project={project} goal={goal} />
+        </Dock>
+      ) : null}
+    </div>
+  );
+}
+
+/** The models, and how they relate. */
+function ModelView({ project, onShow }: ViewProps) {
   const [show, setShow] = React.useState<Show>({
     built_in: false,
     generated: false,
@@ -22,6 +80,10 @@ export function DesignTab({ project }: { project: Project }) {
       ),
     placeholderData: (before) => before,
   });
+  function select(name: string | null) {
+    setSelected(name);
+    if (name) onShow(name);
+  }
   const model = selected ? data?.models[selected] : undefined;
   if (!data) {
     return error ? (
@@ -31,7 +93,7 @@ export function DesignTab({ project }: { project: Project }) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape closes the card
     <div
-      className="flex h-full"
+      className="min-h-0 grow"
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.defaultPrevented) setSelected(null);
       }}
@@ -41,7 +103,7 @@ export function DesignTab({ project }: { project: Project }) {
         show={show}
         onShow={setShow}
         selected={model ? selected : null}
-        onSelect={setSelected}
+        onSelect={select}
       >
         {project.schema ? null : (
           <output className="absolute bottom-12 left-2 rounded-md bg-destructive px-2 py-1 text-sm text-white">
@@ -49,16 +111,22 @@ export function DesignTab({ project }: { project: Project }) {
           </output>
         )}
         {model ? (
-          <ModelCard design={data} model={model} onSelect={setSelected} />
+          <ModelCard design={data} model={model} onSelect={select} />
         ) : (
-          <Summary design={data} />
+          <Summary design={data} onSelect={select} />
         )}
       </Graph>
     </div>
   );
 }
 
-function Summary({ design }: { design: Design }) {
+function Summary({
+  design,
+  onSelect,
+}: {
+  design: Design;
+  onSelect: (name: string) => void;
+}) {
   const includes = Object.entries(design.role_includes);
   return (
     <Card
@@ -72,6 +140,9 @@ function Summary({ design }: { design: Design }) {
             {role} is also {others.join(", ")}
           </p>
         ))}
+      </Part>
+      <Part title="New model">
+        <NewModel onMade={onSelect} />
       </Part>
     </Card>
   );

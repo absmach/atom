@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
+import type { Models } from "./design/model";
 import { ask, listen, type News } from "./server";
 
 export type Problem = {
@@ -10,11 +11,8 @@ export type Problem = {
   help: string | null;
 };
 
-export type Model = {
-  name: string;
-  table: string;
-  origin: string;
-};
+/** A file the project is written in. */
+export type Input = { name: string; label: string; text: string };
 
 export type Project = {
   dir: string;
@@ -25,8 +23,12 @@ export type Project = {
   database: "sqlite" | "postgres";
   runtime: string | null;
   diagnostics: Problem[] | null;
-  schema: { models: Record<string, Model> } | null;
-  inputs: { name: string; label: string }[];
+  schema: {
+    models: Models;
+    roles: string[];
+    cedar: { schema: string; policies: string };
+  } | null;
+  inputs: Input[];
 };
 
 export function useProject() {

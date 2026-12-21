@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { History, Play, Plus, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
+import { Dock } from "./dock";
 import { ask } from "./server";
 import { atWork, bareTitle, TerminalView } from "./terminal";
 
@@ -20,7 +21,6 @@ type Terminals = {
 };
 
 const KIND = "proton-agent";
-const WIDTH = "proton-agents-width";
 
 /** The agents at work on the project, each in a terminal of its own. */
 export function AgentPane() {
@@ -59,7 +59,7 @@ export function AgentPane() {
   if (!data) return null;
   const choosing = starting || !current;
   return (
-    <Dock>
+    <Dock name="agents" label="Agents" width={560}>
       {open.length > 0 ? (
         <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b px-2">
           {open.map((t) => {
@@ -180,45 +180,5 @@ export function AgentPane() {
         </div>
       ))}
     </Dock>
-  );
-}
-
-/** A pane at the right, as wide as it was last dragged. */
-function Dock({ children }: { children: React.ReactNode }) {
-  const [width, setWidth] = React.useState(
-    () => Number(localStorage.getItem(WIDTH)) || 560,
-  );
-  const fits = (w: number) =>
-    Math.round(Math.min(Math.max(w, 320), innerWidth - 480));
-  function resize(to: number) {
-    setWidth(fits(to));
-    localStorage.setItem(WIDTH, String(fits(to)));
-  }
-  return (
-    <aside
-      aria-label="Agents"
-      style={{ width }}
-      className="relative flex max-w-[60%] shrink-0 flex-col border-l bg-card"
-    >
-      {/* biome-ignore lint/a11y/useSemanticElements: a rule cannot be dragged */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Width of the agents"
-        aria-valuenow={width}
-        tabIndex={0}
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-link/20 focus-visible:bg-link/30 focus-visible:outline-none"
-        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId))
-            resize(innerWidth - e.clientX);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowLeft") resize(width + 20);
-          if (e.key === "ArrowRight") resize(width - 20);
-        }}
-      />
-      {children}
-    </aside>
   );
 }

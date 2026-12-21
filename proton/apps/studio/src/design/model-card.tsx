@@ -1,14 +1,8 @@
 import { Button } from "@atom/ui/button";
 import { X } from "lucide-react";
 import type * as React from "react";
-import {
-  type Design,
-  type Link,
-  links,
-  type Model,
-  rules,
-  typeText,
-} from "./model";
+import { type Design, type Link, links, type Model, rules } from "./model";
+import { Fields, Indexes, RemoveModel } from "./model-edit";
 
 /** A panel over the graph, at its right. */
 export function Card({
@@ -88,20 +82,7 @@ export function ModelCard({
       onClose={() => onSelect(null)}
     >
       <Part title="Fields">
-        <ul className="grid gap-1 font-mono text-xs">
-          {Object.values(m.fields).map((f) => (
-            <li key={f.name} className="flex justify-between gap-3">
-              <span className={f.implicit ? "opacity-60" : undefined}>
-                {f.name}
-              </span>
-              <span className="min-w-0 truncate text-muted-foreground">
-                {typeText(f.ty)}
-                {f.optional ? "?" : ""}
-                {f.unique ? " unique" : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <Fields key={m.name} design={design} model={m} />
       </Part>
       <Links title="Refers to" links={out} onSelect={onSelect} />
       <Links title="Referred to by" links={into} onSelect={onSelect} />
@@ -134,6 +115,12 @@ export function ModelCard({
           </ul>
         )}
       </Part>
+      <Part title="Indexes">
+        <Indexes key={m.name} model={m} />
+      </Part>
+      {design.declared[m.name]?.deletable ? (
+        <RemoveModel name={m.name} onRemoved={() => onSelect(null)} />
+      ) : null}
       {Object.keys(m.skip).length > 0 ? (
         <Part title="Properties not proved">
           {Object.entries(m.skip).map(([property, why]) => (

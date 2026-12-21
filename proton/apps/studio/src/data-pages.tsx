@@ -3,6 +3,7 @@ import { Button } from "@atom/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import type * as React from "react";
 import { type State, useWork } from "./data";
+import { useChange } from "./design/model-edit";
 import { ask } from "./server";
 
 type Change = { sql: string; note: string | null; commented: boolean };
@@ -184,6 +185,7 @@ export function Seeds({ state }: { state: State }) {
 
 export function IndexAdvice() {
   const { data, error } = useData();
+  const add = useChange("The index is in the model. A migration adds it");
   const plans = useQuery({
     queryKey: ["state", "plans"],
     queryFn: ({ signal }) =>
@@ -205,11 +207,31 @@ export function IndexAdvice() {
       {data && data.advice.length > 0 ? (
         <ul className="divide-y rounded-lg border text-sm">
           {data.advice.map((a) => (
-            <li key={`${a.model} ${a.fields}`} className="grid gap-1 px-3 py-2">
-              <code>
-                {a.model} ({a.fields.join(", ")})
-              </code>
-              <span className="text-muted-foreground">{a.reason}</span>
+            <li
+              key={`${a.model} ${a.fields}`}
+              className="flex items-center justify-between gap-3 px-3 py-2"
+            >
+              <div className="grid gap-1">
+                <code>
+                  {a.model} ({a.fields.join(", ")})
+                </code>
+                <span className="text-muted-foreground">{a.reason}</span>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={add.isPending}
+                onClick={() =>
+                  add.mutate({
+                    do: "set_index",
+                    model: a.model,
+                    fields: a.fields,
+                    on: true,
+                  })
+                }
+              >
+                Add to the model
+              </Button>
             </li>
           ))}
         </ul>

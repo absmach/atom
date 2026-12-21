@@ -24,6 +24,7 @@ import { AccessTab } from "./access";
 import { AgentPane } from "./agents";
 import { DataTab } from "./data";
 import { DesignTab } from "./design/design";
+import { useKeepDrafts } from "./design/drafts";
 import { type Project, useNews, useProject } from "./project";
 import { RunTab } from "./run";
 import { ask } from "./server";
@@ -37,6 +38,7 @@ const TABS = [
 
 export function Shell() {
   const connected = useNews();
+  useKeepDrafts();
   const { data: project, error } = useProject();
   const { pathname } = useNavigation();
   const [agents, setAgents] = React.useState(false);
