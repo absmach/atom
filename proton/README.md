@@ -418,28 +418,27 @@ It has five tabs, and the agent beside them:
   rewriting just that declaration in the schema file. **Generated Cedar**
   shows the whole schema and policies, with what Proton adds to yours.
 - **Data** is where Studio opens once the project has migrations. **Tables**
-  shows the development database: the app's tables first, and a table's rows a
-  page at a time, to sort, search (text, or a seed's `#12`) and narrow (right
-  click a value). A reference reads as the name of the record it points at and
-  leads to it, and a record in view lists the ones that reference it. **Add
-  rows** makes up 10, 100 or 1000 that fit the model, writes them down as a
-  seed file (`seeds/0003_more_order.toml`) and loads it, with no reset. **SQL**
-  has the query behind the rows, to change and run with Ctrl+Enter. It only
-  reads, for 10 seconds at most, until **Allow changes** is on, which the
-  project's own database offers. **Fixtures** shows the records of
-  `access.tests.toml` the same way. **Setup** has the database itself (apply
-  migrations, load seeds, reset, explain the list queries, apply row-level
-  security, build access tables), the migration and seed files (opened in your
-  editor, with what the database has applied), drift from Cedar (each
-  difference with its migration), pending table changes, and the indexes: why
-  there is each, the migration that builds it and whether the database has it,
-  those the rules lack, and adding or removing one, which edits `@indexes`. Row
-  filters and list queries (click one to run it with the tables) and the
-  generated scripts fold below. **Compare tables** lists the tables as
-  generated from the Cedar sources, as they stand after each migration in order
-  (replayed in a scratch database: SQLite in memory, Postgres in the local
-  Docker container), and in the connected database, each marked against the
-  step before.
+  shows the development database: the app's tables first, and a table's rows
+  under the query that reads them, to change and run with Ctrl+Enter. The
+  editor only reads, for 10 seconds at most; a statement that would change the
+  project's own database asks first. Rows can be sorted, searched (text, or a
+  seed's `#12`) and narrowed (right click a value). A reference reads as the
+  name of the record it points at and leads to it. The record picked shows
+  under the agent, with the ones that reference it and questions to ask about
+  the table. **Add rows** makes up 10, 100 or 1000 that fit the model, writes
+  them down as a seed file (`seeds/0003_more_order.toml`) and loads it, with no
+  reset. **Columns**, **Indexes** (why there is each, those the rules lack, and
+  adding or removing one, which edits `@indexes`) and **History** (the
+  migrations that touch it) are tabs of the table. **Migrations** lists the
+  files with what the database has applied, the model changes that wait, and
+  drift from Cedar, each difference with its migration; pick one to read,
+  apply, finish or discard it. **Seeds** lists the seed files, to load, or to
+  start over with. **Index advice** covers every table and explains the list
+  queries on the database. **Row filters and list queries** shows the SQL the
+  policies become for a role and an action, to load into the editor, and
+  applies row-level security or builds the access tables. The menu at the
+  right switches to the records of `access.tests.toml` (**Test fixtures**) or
+  opens the database settings.
 - **Access** answers who may do what. **Who may do what** shows each role's
   answers: yes, no, or only when a condition holds, said in words. **Proofs**
   proves the properties on every change and shows each counterexample.
@@ -465,7 +464,7 @@ The header names the database the project runs on, Postgres or SQLite; click it
 for the **Database** dialog, which chooses the kind and writes it to
 `proton.toml`. Postgres is a server Studio runs in Docker for you (one
 `proton-studio-postgres` container, its data in the `proton-studio-pgdata`
-volume); the Data tab can look at another server too, under Advanced. **Reset
+volume); the database settings can point at another server too, under Advanced. **Reset
 and reseed** there, or beside the open database, starts it over (see
 [Development database](#development-database)).
 
@@ -748,7 +747,7 @@ membership in (the caller's first when lists use it), and each reference column 
 rule follows references to the caller (`resource.post.author == principal`). The rules of other actions are asked about one record, found
 by its id, so only their membership checks count. Advice says when an index
 on the field alone is there, which may be enough; filters and sorts of your
-own are not in the rules, so declare indexes for them yourself. Studio's **Add to schema** writes it as `@indexes`, and the
+own are not in the rules, so declare indexes for them yourself. Studio's **Add to model** writes it as `@indexes`, and the
 next migration creates it. On a connected database, **Explain lists** runs
 every list query through the planner and flags whole-table scans.
 

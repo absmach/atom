@@ -310,9 +310,45 @@ pub fn tables_sql(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, S
     })
 }
 
+/// The tables that `sql` makes, changes or drops, each once.
+pub fn tables_in(sql: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in sql.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let is = |w: &str| words.iter().position(|x| x.eq_ignore_ascii_case(w));
+        let at = match (is("TABLE"), is("INDEX")) {
+            _ if line.starts_with("--") || line.starts_with(' ') => None,
+            (Some(1), _) => Some(2),
+            (_, Some(1 | 2)) => is("ON").map(|i| i + 1),
+            _ => None,
+        };
+        let Some(at) = at else { continue };
+        let skip =
+            |w: &&&str| !["IF", "NOT", "EXISTS", "ONLY"].contains(&w.to_uppercase().as_str());
+        let Some(name) = words[at..].iter().find(skip) else {
+            continue;
+        };
+        let name = name.split('(').next().unwrap_or(name);
+        let name = name.trim_matches(['"', ';', ',']).to_string();
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_names_the_tables_it_touches() {
+        let sql = "-- CREATE TABLE no\nCREATE TABLE \"order\" (\n  \"on\" TEXT\n);\n\
+                   CREATE UNIQUE INDEX \"a_ix\" ON \"item\" (\"x\");\nDROP INDEX \"b_ix\";\n\
+                   ALTER TABLE \"order\" ADD COLUMN y TEXT;\ncreate table if not exists tag(id INT);\n\
+                   DROP TABLE old;\nCREATE VIEW v AS SELECT 1;";
+        assert_eq!(tables_in(sql), ["order", "item", "tag", "old"]);
+    }
 
     fn project(dir: &Path, extra: &str) -> Schema {
         std::fs::create_dir_all(dir.join("schema")).unwrap();

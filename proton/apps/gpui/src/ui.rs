@@ -144,6 +144,50 @@ pub fn heading(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
+/// A small heading over a list: `TABLES · 7`.
+pub fn label(s: impl Into<String>, cx: &App) -> Div {
+    div()
+        .text_size(px(11.))
+        .font_weight(FontWeight::BOLD)
+        .text_color(cx.theme().muted_foreground)
+        .child(s.into().to_uppercase())
+}
+
+/// A fact in a few words, on a quiet ground.
+pub fn badge(s: impl Into<SharedString>) -> Div {
+    div()
+        .px_2()
+        .py_0p5()
+        .rounded_md()
+        .text_xs()
+        .bg(gpui_kit::white().opacity(0.06))
+        .child(s.into())
+}
+
+/// Something on its own: a record, an index, a change.
+pub fn card(cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_4()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+}
+
+/// A link in the flow of a page.
+pub fn link(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    div()
+        .id(id)
+        .text_color(cx.theme().link)
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .child(text.into())
+}
+
 /// SQL as it reads best: coloured (keywords, strings, parameters, comments)
 /// and, for a query, laid out one clause per line. Scripts and DDL keep the
 /// lines they were written with.

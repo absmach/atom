@@ -1,9 +1,10 @@
-//! The database block of the Data tab. It shows the project's one database,
-//! which the app runs on too: apply the migrations, load seed data (written
-//! by the agent on request), start it over, explain the list queries, and apply row-level
+//! The project's one database, which the app runs on too: open it, apply the
+//! migrations, load seed data (written by the agent on request) and make more
+//! of it, start it over, explain the list queries, and apply row-level
 //! security and the access tables.
 
 use crate::db::{self, Conn};
+use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -18,7 +19,7 @@ use proton_cli::more;
 use proton_cli::reset;
 use proton_cli::run::database::give_passwords;
 use proton_cli::seeds;
-use proton_core::sql::{self, Dialect};
+use proton_core::sql::Dialect;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -37,8 +38,6 @@ const SEED_TASK: &str = "Write sample data for this project in seeds/0001_demo.t
 pub enum DatabaseEvent {
     /// Hand the agent this task.
     Ask(String),
-    /// Open the Database dialog.
-    Setup,
     /// The app runs on the database: have the run start it over.
     Reset,
 }
@@ -64,7 +63,6 @@ struct State {
     seeds: Vec<String>,
     /// Seed files changed, or went, since they were loaded.
     old_seeds: bool,
-    counts: Vec<(String, Option<i64>)>,
     /// `None` when they could not be read.
     indexes: Option<Vec<Found>>,
 }
@@ -158,8 +156,21 @@ impl DatabaseView {
     }
 
     /// Seed files it does not have yet.
-    pub fn unseeded(&self) -> usize {
-        self.state.seeds.len()
+    pub fn unseeded(&self) -> &[String] {
+        match self.conn {
+            Some(_) => &self.state.seeds,
+            None => &[],
+        }
+    }
+
+    /// Whether seed files changed, or went, since they were loaded.
+    pub fn old_seeds(&self) -> bool {
+        self.conn.is_some() && self.state.old_seeds
+    }
+
+    /// Why it cannot go on with the migrations there are.
+    pub fn why_stuck(&self) -> Option<String> {
+        self.conn.as_ref().and(self.state.stuck.clone())
     }
 
     /// Goes up when the database may hold something else.
@@ -180,15 +191,6 @@ impl DatabaseView {
     /// What the agent should know about the database, when one is open.
     pub fn described(&self) -> Option<String> {
         self.conn.as_ref().map(|_| self.described.clone())
-    }
-
-    fn materialized(&self, cx: &App) -> bool {
-        self.workspace
-            .read(cx)
-            .project
-            .as_ref()
-            .and_then(|p| p.schema.as_ref())
-            .is_some_and(|s| s.models.values().any(|m| m.materialize))
     }
 
     pub fn dialect(&self) -> Option<Dialect> {
@@ -388,17 +390,6 @@ impl DatabaseView {
         else {
             return;
         };
-        let tables: Vec<String> = match (
-            self.workspace
-                .read(cx)
-                .project
-                .as_ref()
-                .and_then(|p| p.schema.as_ref()),
-            self.dialect(),
-        ) {
-            (Some(s), Some(d)) => sql::tables(s, d).into_iter().map(|t| t.name).collect(),
-            _ => Vec::new(),
-        };
         let dir = self.workspace.read(cx).dir.clone();
         let job = cx.background_spawn(async move {
             let mut c = conn.lock().ok()?;
@@ -423,23 +414,12 @@ impl DatabaseView {
                 .map(|f| f.0)
                 .filter(|n| !loaded.iter().any(|l| l.0 == *n))
                 .collect();
-            let counts = tables
-                .into_iter()
-                .map(|t| {
-                    let n = c
-                        .query(&format!("SELECT count(*) FROM \"{t}\""))
-                        .ok()
-                        .and_then(|r| r.1.first()?.first()?.parse().ok());
-                    (t, n)
-                })
-                .collect();
             let indexes = c.indexes().ok();
             Some(State {
                 pending,
                 stuck,
                 seeds,
                 old_seeds,
-                counts,
                 indexes,
             })
         });
@@ -627,7 +607,7 @@ impl DatabaseView {
 
     /// Build the access tables of the `@materialize` models, with their
     /// triggers.
-    fn build_access(&mut self, cx: &mut Context<Self>) {
+    pub fn build_access(&mut self, cx: &mut Context<Self>) {
         let (Some(schema), Some(d)) = (
             self.workspace
                 .read(cx)
@@ -647,7 +627,7 @@ impl DatabaseView {
     }
 
     /// Postgres only: apply the row-level security script.
-    fn apply_rls(&mut self, cx: &mut Context<Self>) {
+    pub fn apply_rls(&mut self, cx: &mut Context<Self>) {
         let Some(schema) = self
             .workspace
             .read(cx)
@@ -686,133 +666,76 @@ impl DatabaseView {
     pub fn ask_seed(&mut self, cx: &mut Context<Self>) {
         cx.emit(DatabaseEvent::Ask(SEED_TASK.into()));
     }
-}
 
-impl Render for DatabaseView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let connected = self.conn.is_some();
-        let sqlite = self.dialect() == Some(Dialect::Sqlite);
-        // Row-level security is for Proton's own runtime: Atom applies the rules in the SQL it runs.
-        let atom = (self.workspace.read(cx).project.as_ref())
-            .is_some_and(|p| p.runtime == proton_core::Runtime::Atom);
-        let s = self.state.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().font_weight(FontWeight::BOLD).mr_2().child("Database"))
-                    .child(Button::new("setup").tooltip("Choose Postgres or SQLite for the project, see its address, or look at another server").small().outline().label("Database…").on_click(cx.listener(|_, _, _, cx| cx.emit(DatabaseEvent::Setup)))),
-            )
-            .when(!connected && !self.busy, |d| {
-                let why = match self.kind {
-                    Dialect::Postgres => "Not open: its server is stopped, or there is none yet.",
-                    Dialect::Sqlite => "No database yet.",
-                };
-                d.child(div().text_sm().text_color(theme.muted_foreground).child(format!(
-                    "{why} Open it here, or run the app, which does the same: a new one gets its tables from the \
-                     migrations and its first rows from the seeds.",
-                )))
-                .child(div().flex().child(Button::new("make").small().primary().label("Open the database").tooltip("Start its server when needed; a new database gets the migrations and seeds, one that has rows stays as it is").on_click(cx.listener(|this, _, _, cx| this.start(cx)))))
-            })
-            .when(connected, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(if self.own { self.named(cx) } else { format!("Another database: {}", self.described) }))
-                        .when(!self.own, |d| {
-                            d.child(Button::new("back").small().outline().label("Back to the project's").on_click(cx.listener(|this, _, _, cx| this.find(cx))))
-                        })
-                        .child(
-                            Button::new("apply").tooltip(if self.running { "The running app applies them itself" } else { "Run the migrations this database has not applied yet, each in a transaction" }).small().primary().disabled(self.busy || self.running || s.stuck.is_some() || s.pending.is_empty())
-                                .label(if s.pending.is_empty() { "Migrations applied".to_string() } else { format!("Apply {} migration(s)", s.pending.len()) })
-                                .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
-                        )
-                        .when(!s.seeds.is_empty(), |d| {
-                            d.child(
-                                Button::new("seed").tooltip("Load the seed files this database does not have yet").small().disabled(self.busy || !s.pending.is_empty())
-                                    .label(format!("Load {} new seed file(s)", s.seeds.len()))
-                                    .on_click(cx.listener(|this, _, _, cx| this.seed(cx))),
-                            )
-                        })
-                        .when(self.own, |d| {
-                            let asked = self.confirm_reset;
-                            d.child(
-                                Button::new("reset").tooltip("Wipe this database, apply every migration and load every seed file; if one fails, the old database stays").small().disabled(self.busy)
-                                    .map(|b| if asked { b.danger() } else { b.outline() })
-                                    .label(if asked { "Wipe every row? Click again" } else { "Reset and reseed" })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.confirm_reset = !this.confirm_reset;
-                                        if !this.confirm_reset {
-                                            this.reset(cx);
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                        })
-                        .child(Button::new("ask-seed").tooltip("Have the agent write seed data that exercises the access rules").small().label("Ask the agent for seed data").on_click(cx.listener(|this, _, _, cx| this.ask_seed(cx))))
-                        .child(Button::new("explain").tooltip("Run every list query through the database's planner and flag whole-table scans").small().label("Explain lists").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.explain(cx))))
-                        .when(self.materialized(cx), |d| {
-                            d.child(Button::new("build-access").tooltip("Create the access tables of the @materialize models, with their triggers").small().label("Build access tables").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.build_access(cx))))
-                        })
-                        .when(!sqlite && !atom, |d| {
-                            d.child(Button::new("apply-rls").tooltip("Install row-level security: Postgres then enforces the access rules itself").small().label("Apply row-level security").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.apply_rls(cx))))
-                        })
-,
-                )
-                .child(div().flex().flex_wrap().gap_x_3().text_sm().text_color(theme.muted_foreground).children(s.counts.iter().map(|(t, n)| {
-                    div().child(match n {
-                        Some(n) => format!("{t} {n}"),
-                        None => format!("{t} –"),
-                    })
-                })))
-            })
-            .when_some(s.stuck.filter(|_| self.own()), |d, why| {
-                d.child(div().text_sm().text_color(theme.warning).child(why))
-            })
-            .when(connected && s.old_seeds, |d| {
-                d.child(div().text_sm().text_color(theme.warning).child(
-                    "Seed files changed since they were loaded: Reset and reseed loads them as they are now.",
-                ))
-            })
-            .when_some(self.message.clone(), |d, m| d.child(div().text_sm().text_color(theme.warning).child(m)))
-            .map(|d| match &self.plans {
-                None => d,
-                Some(Err(e)) => d.child(div().text_sm().text_color(theme.danger).child(e.clone())),
-                Some(Ok(plans)) => {
-                    let scanning = plans.iter().filter(|p| !p.scans.is_empty()).count();
-                    d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_sm()
-                            .child(div().text_color(if scanning == 0 { theme.success } else { theme.warning }).child(if scanning == 0 {
-                                "every list query uses an index".to_string()
-                            } else {
-                                format!("{scanning} of {} list queries scan a whole table", plans.len())
-                            }))
-                            .when(scanning > 0, |d| {
-                                d.child(Button::new("ask-indexes").tooltip("Hand the scanning plans to the agent, to add indexes").small().label("Ask the agent to fix the scans").on_click(cx.listener(|this, _, _, cx| this.ask_indexes(cx))))
-                            }),
-                    )
-                    .children(plans.iter().map(|p| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .text_xs()
-                            .child(div().font_weight(FontWeight::BOLD).text_color(if p.scans.is_empty() { theme.foreground } else { theme.warning }).child(p.model.clone()))
-                            .children(p.lines.iter().map(|l| div().pl_3().font_family(theme.mono_font_family.clone()).child(l.clone())))
-                    }))
+    /// Start over: the first click asks, the second does it.
+    pub fn reset_button(&self, cx: &mut Context<Self>) -> Button {
+        let asked = self.confirm_reset;
+        Button::new("reset")
+            .small()
+            .map(|b| if asked { b.danger() } else { b.outline() })
+            .label(if asked { "Wipe every row? Click again" } else { "Reset and reseed" })
+            .tooltip("Wipe this database, apply every migration and load every seed file; if one fails, the old database stays")
+            .disabled(self.busy)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_reset = !this.confirm_reset;
+                if !this.confirm_reset {
+                    this.reset(cx);
                 }
-            })
+                cx.notify();
+            }))
+    }
+
+    /// How the database runs the list queries, once asked.
+    pub fn plans(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.conn.as_ref()?;
+        let theme = cx.theme().clone();
+        let head = |text: String| div().flex_1().font_weight(FontWeight::SEMIBOLD).child(text);
+        let card = ui::card(cx).mt_4();
+        let explain = Button::new("explain")
+            .small()
+            .outline()
+            .label("Check on the database")
+            .tooltip("Ask the database how it would run every list query, and flag those that read a whole table")
+            .disabled(self.busy)
+            .on_click(cx.listener(|this, _, _, cx| this.explain(cx)));
+        let row = || div().flex().items_center().gap_2();
+        Some(match &self.plans {
+            None => card
+                .child(row().child(head("List queries".into())).child(explain))
+                .into_any_element(),
+            Some(Err(e)) => card
+                .child(row().child(head("List queries".into())).child(explain))
+                .child(div().text_sm().text_color(theme.danger).child(e.clone()))
+                .into_any_element(),
+            Some(Ok(plans)) => {
+                let slow: Vec<&Plan> = plans.iter().filter(|p| !p.scans.is_empty()).collect();
+                let title = match slow.len() {
+                    0 => "Every list query uses an index".to_string(),
+                    n => format!("{n} of {} list queries read a whole table", plans.len()),
+                };
+                card.child(row().child(head(title)).child(explain))
+                    .children(slow.iter().map(|p| {
+                        div().text_sm().child(p.model.clone()).child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .font_family(theme.mono_font_family.clone())
+                                .children(p.lines.iter().map(|l| div().child(l.clone()))),
+                        )
+                    }))
+                    .when(!slow.is_empty(), |d| {
+                        d.child(
+                            div().flex().child(
+                                Button::new("ask-indexes")
+                                    .small()
+                                    .outline()
+                                    .label("Ask agent to fix")
+                                    .on_click(cx.listener(|this, _, _, cx| this.ask_indexes(cx))),
+                            ),
+                        )
+                    })
+                    .into_any_element()
+            }
+        })
     }
 }

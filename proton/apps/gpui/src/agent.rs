@@ -279,6 +279,11 @@ impl AgentPane {
         [started, from_spec]
     }
 
+    /// Whether no agent runs.
+    pub fn idle(&self) -> bool {
+        self.sessions.is_empty()
+    }
+
     /// Shown now in `window`: what the agents and the form say is heard
     /// there, so focus, attention and new tabs go to the window they are in.
     pub fn move_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {

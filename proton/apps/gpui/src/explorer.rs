@@ -4,12 +4,13 @@
 
 use crate::database::DatabaseView;
 use crate::query::SqlCompletion;
+use crate::sql::{SqlEvent, SqlView};
 use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, GutterStyle, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     table::{Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState},
     theme::ActiveTheme as _,
@@ -32,12 +33,25 @@ const MOST: usize = 1000;
 pub enum ExplorerEvent {
     /// Hand the agent this task.
     Ask(String),
-    /// Show the migrations and seeds.
-    Setup,
+    /// Open the Database dialog.
+    Settings,
 }
 
 impl EventEmitter<ExplorerEvent> for ExplorerView {}
 
+/// What the middle shows: a table, by its tabs, or a page of its own.
+#[derive(Clone, PartialEq)]
+pub enum Place {
+    Rows,
+    Columns,
+    Indexes,
+    History,
+    Migrations,
+    Seeds,
+    Advice,
+}
+
+type Act = fn(&mut ExplorerView, &mut Window, &mut Context<ExplorerView>);
 type Shared = Arc<Mutex<Conn>>;
 /// By table and column, how many records name the one in view.
 type Around = Vec<(String, String, i64)>;
@@ -50,6 +64,10 @@ struct Record {
 pub struct ExplorerView {
     workspace: Entity<Workspace>,
     database: Entity<DatabaseView>,
+    pages: Entity<SqlView>,
+    place: Place,
+    /// There is no agent beside it to show the record with.
+    pub alone: bool,
     /// The test fixtures in place of the database, once asked for.
     fixtures: Option<Shared>,
     on_fixtures: bool,
@@ -57,18 +75,17 @@ pub struct ExplorerView {
     /// The tables that are the app's, not the runtime's.
     ours: HashSet<String>,
     built_in: bool,
-    /// The table in view; none while a query of one's own is.
+    /// The table in view.
     at: Option<String>,
     view: View,
-    columns: bool,
+    /// The rows are of a query of one's own.
+    custom: bool,
     /// The views before this one.
     before: Vec<(String, View)>,
-    sql: Entity<EditorState>,
-    show_sql: bool,
-    /// The query of the view, as the editor was given it.
+    editor: Entity<EditorState>,
+    /// The query of the rows in view.
     given: String,
     names: Rc<std::cell::RefCell<Vec<String>>>,
-    allow: bool,
     tables_like: Entity<InputState>,
     find: Entity<InputState>,
     grid: Entity<TableState<Grid>>,
@@ -150,11 +167,11 @@ impl Grid {
         let columns = self.page.columns.iter().enumerate().map(|(i, name)| {
             let longest = (0..self.page.rows.len().min(50))
                 .map(|r| self.shown(r, i).chars().count())
-                .chain([name.chars().count() + 3])
+                .chain([name.chars().count() + 4, kind(self.ty(i)).len() + 6])
                 .max()
                 .unwrap_or(0);
             let c = Column::new(name.clone(), name.clone())
-                .width(px((longest as f32 * 7.6 + 24.).clamp(70., 300.)))
+                .width(px((longest as f32 * 7.6 + 28.).clamp(90., 300.)))
                 .movable(false);
             let number = ["int", "real", "numeric", "double"];
             let c = match number.iter().any(|n| self.ty(i).contains(n)) {
@@ -213,6 +230,7 @@ impl TableDelegate for Grid {
         };
         self.then(window, cx, |v, window, cx| {
             v.view.sort = sort;
+            v.custom = false;
             v.load(window, cx);
         });
     }
@@ -230,10 +248,14 @@ impl TableDelegate for Grid {
             .named(row, col)
             .map(|(id, n)| (n.table.clone(), id.clone()));
         let none = self.value(row, col).is_none();
+        // One of a few, like a status, stands out.
+        let choice = self.table.as_ref().zip(self.page.columns.get(col));
+        let choice = !none && choice.is_some_and(|(t, c)| t.chosen(c));
         let cell = div()
             .id(("cell", row * 1000 + col))
             .size_full()
             .overflow_hidden()
+            .text_sm()
             .whitespace_nowrap()
             .on_mouse_down(
                 MouseButton::Right,
@@ -258,8 +280,40 @@ impl TableDelegate for Grid {
                 .when(none, |d| {
                     d.italic().text_color(theme.muted_foreground.opacity(0.6))
                 })
-                .child(text),
+                .map(|d| match choice {
+                    true => d.flex().items_center().child(ui::badge(text)),
+                    false => d.child(text),
+                }),
         }
+    }
+
+    fn render_th(
+        &mut self,
+        col: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let ty = Some(kind(self.ty(col))).filter(|t| !t.is_empty());
+        let name = self.columns[col].name.clone();
+        let of = self.table.as_ref().and_then(|t| t.column(&name));
+        let key = match of {
+            Some(c) if c.name == "id" => " · PK",
+            Some(c) if c.to.is_some() => " · FK",
+            _ => "",
+        };
+        div()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .line_height(px(15.))
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(name))
+            .children(ty.map(|t| {
+                div()
+                    .text_size(px(10.))
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{t}{key}"))
+            }))
     }
 
     fn cell_text(&self, row: usize, col: usize, _: &App) -> String {
@@ -341,7 +395,7 @@ impl TableDelegate for Grid {
 
     fn load_more(&mut self, window: &mut Window, cx: &mut Context<TableState<Self>>) {
         self.loading = true;
-        self.then(window, cx, |v, _, cx| v.fetch(true, cx));
+        self.then(window, cx, |v, _, cx| v.fetch(true, false, cx));
     }
 }
 
@@ -399,12 +453,13 @@ fn grouped(n: i64) -> String {
 impl ExplorerView {
     pub fn new(
         workspace: Entity<Workspace>,
-        database: Entity<DatabaseView>,
+        pages: Entity<SqlView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let database = pages.read(cx).database.clone();
         let names = Rc::default();
-        let sql = cx.new(|cx| {
+        let editor = cx.new(|cx| {
             let mut e = EditorState::new(window, cx).soft_wrap(false);
             crate::syntax::install(&mut e, "sql", cx);
             e.lsp_mut().completion_provider = Some(Rc::new(SqlCompletion::new(Rc::clone(&names))));
@@ -429,13 +484,28 @@ impl ExplorerView {
             t
         });
         let subs = vec![
+            cx.observe(&pages, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &pages,
+                window,
+                |this, _, ev: &SqlEvent, window, cx| match ev {
+                    // Studio hands it on.
+                    SqlEvent::Ask(_) => {}
+                    SqlEvent::Migrations => this.go(Place::Migrations, cx),
+                    SqlEvent::Explore(table) => {
+                        this.before.clear();
+                        this.open(table, View::default(), window, cx);
+                    }
+                    SqlEvent::Query(table, sql) => this.query(table, sql.clone(), window, cx),
+                },
+            ),
             cx.observe_in(&database, window, |this, _, window, cx| {
                 this.follow_database(window, cx)
             }),
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 // The fixtures may have changed with the sources.
                 if this.fixtures.take().is_some() && this.on_fixtures {
-                    this.pick(true, window, cx);
+                    this.source_is(true, window, cx);
                 }
             }),
             cx.subscribe(&tables_like, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -446,12 +516,12 @@ impl ExplorerView {
                     this.load(window, cx);
                 }
             }),
-            cx.subscribe_in(&sql, window, |this, _, ev, window, cx| {
+            cx.subscribe_in(&editor, window, |this, _, ev, _, cx| {
                 if let InputEvent::PressEnter {
                     secondary: true, ..
                 } = ev
                 {
-                    this.run(window, cx);
+                    this.run(false, cx);
                 }
             }),
             cx.subscribe(&grid, |this, _, ev: &TableEvent, cx| match ev {
@@ -466,6 +536,9 @@ impl ExplorerView {
         let mut v = Self {
             workspace,
             database,
+            pages,
+            place: Place::Rows,
+            alone: false,
             fixtures: None,
             on_fixtures: false,
             tables: Arc::default(),
@@ -473,13 +546,11 @@ impl ExplorerView {
             built_in: false,
             at: None,
             view: View::default(),
-            columns: false,
+            custom: false,
             before: Vec::new(),
-            sql,
-            show_sql: false,
+            editor,
             given: String::new(),
             names,
-            allow: false,
             tables_like,
             find,
             grid,
@@ -530,11 +601,11 @@ impl ExplorerView {
     }
 
     /// Look at the test fixtures, or at the database.
-    fn pick(&mut self, fixtures: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn source_is(&mut self, fixtures: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.on_fixtures = fixtures;
-        self.allow = false;
         self.before.clear();
         self.view = View::default();
+        self.custom = false;
         if fixtures && self.fixtures.is_none() {
             let ws = self.workspace.read(cx);
             let made = match &ws.project {
@@ -587,7 +658,7 @@ impl ExplorerView {
                     all.into_iter().collect()
                 };
                 // A query of one's own stays; its result is not run again.
-                if v.at.is_none() && !v.given.is_empty() {
+                if v.custom {
                     cx.notify();
                 } else if v.table().is_some() {
                     v.load(window, cx);
@@ -617,9 +688,8 @@ impl ExplorerView {
     }
 
     fn open(&mut self, table: &str, view: View, window: &mut Window, cx: &mut Context<Self>) {
-        if self.at.as_deref() != Some(table) {
-            self.columns = false;
-        }
+        self.place = Place::Rows;
+        self.custom = false;
         self.at = Some(table.into());
         let find = view.find.clone();
         self.view = view;
@@ -655,44 +725,49 @@ impl ExplorerView {
     ) {
         self.view.only.retain(|o| o.0 != column);
         self.view.only.push((column, value));
+        self.custom = false;
         self.load(window, cx);
     }
 
     /// Show the rows of the view from the first.
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let d = self.dialect(cx);
-        if let Some(t) = self.table() {
-            self.given = t.select(&self.view, d);
+        if let Some(sql) = self.table().map(|t| t.select(&self.view, d)) {
+            self.custom = false;
+            self.given = sql;
             let given = self.given.clone();
-            self.sql.update(cx, |e, cx| e.set_value(given, window, cx));
+            self.editor
+                .update(cx, |e, cx| e.set_value(given, window, cx));
         }
-        self.fetch(false, cx);
+        self.fetch(false, false, cx);
     }
 
-    /// Put a query in the editor, to read, edit and run.
-    pub fn set_query(&mut self, sql: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_sql = true;
-        self.sql.update(cx, |e, cx| e.set_value(sql, window, cx));
-        self.run(window, cx);
+    /// Run a query with `table` in view, to read, edit and run again.
+    fn query(&mut self, table: &str, sql: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.place = Place::Rows;
+        self.at = Some(table.into());
+        self.view = View::default();
+        self.editor.update(cx, |e, cx| e.set_value(sql, window, cx));
+        self.run(false, cx);
     }
 
-    /// Run what the editor holds.
-    fn run(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let text = self.sql.read(cx).value().to_string();
+    /// Run what the editor holds; it changes the database only when `allow`ed.
+    fn run(&mut self, allow: bool, cx: &mut Context<Self>) {
+        let text = self.editor.read(cx).value().to_string();
         if text != self.given {
-            self.at = None;
+            self.custom = true;
             self.given = text;
         }
-        self.fetch(false, cx);
+        self.fetch(false, allow, cx);
     }
 
     /// The rows of the query in view, or those after the ones it has.
-    fn fetch(&mut self, more: bool, cx: &mut Context<Self>) {
+    fn fetch(&mut self, more: bool, allow: bool, cx: &mut Context<Self>) {
         let Some(conn) = self.conn(cx) else {
             return;
         };
-        let table = self.table().cloned();
-        let (sql, all, allow) = (self.given.clone(), self.tables.clone(), self.allow);
+        let table = self.table().filter(|_| !self.custom).cloned();
+        let (sql, all) = (self.given.clone(), self.tables.clone());
         self.turn += 1;
         let turn = self.turn;
         let skip = self.grid.update(cx, |g, _| {
@@ -784,7 +859,8 @@ impl ExplorerView {
     fn look_at(&mut self, row: usize, cx: &mut Context<Self>) {
         self.record = Some(Record { row, around: None });
         let id = self.grid.read(cx).delegate().id(row).cloned();
-        if let (Some(conn), Some(t), Some(id)) = (self.conn(cx), self.table().cloned(), id) {
+        let table = self.table().filter(|_| !self.custom).cloned();
+        if let (Some(conn), Some(t), Some(id)) = (self.conn(cx), table, id) {
             let all = self.tables.clone();
             let job = cx.background_spawn(async move {
                 let mut c = conn.lock().map_err(|_| "the connection broke")?;
@@ -817,34 +893,159 @@ impl ExplorerView {
         own.then(|| m.name.clone())
     }
 
+    pub fn go(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.place = place;
+        cx.notify();
+    }
+
+    /// Which database is in view, and what else could be.
+    fn source(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.weak_entity();
+        let db = self.database.read(cx);
+        let (own, open) = (db.own(), db.conn().is_some());
+        let label = match (self.on_fixtures, own || !open) {
+            (true, _) => "Test fixtures".to_string(),
+            // Where it is; its name is in the tip.
+            (_, true) => (db.named(cx).split(',').next().unwrap_or_default()).to_string(),
+            _ => db.described().unwrap_or_default(),
+        };
+        let fixtures = self.on_fixtures;
+        Button::new("source")
+            .small()
+            .ghost()
+            .label(label)
+            .dropdown_caret(true)
+            .tooltip(format!("The database in view: {}", db.named(cx)))
+            .dropdown_menu(move |menu, _, _| {
+                let item = |label: &'static str, on: bool, act: Act| {
+                    let me = me.clone();
+                    PopupMenuItem::new(label)
+                        .checked(on)
+                        .on_click(move |_, window, cx| {
+                            let _ = me.update(cx, |v, cx| act(v, window, cx));
+                        })
+                };
+                menu.item(item(
+                    "Project database",
+                    !fixtures && own,
+                    |v, window, cx| {
+                        if !v.database.read(cx).own() {
+                            v.database.update(cx, |d, cx| d.find(cx));
+                        }
+                        v.source_is(false, window, cx);
+                    },
+                ))
+                .item(item("Test fixtures", fixtures, |v, window, cx| {
+                    v.source_is(true, window, cx)
+                }))
+                .separator()
+                .item(item("Read again", false, |v, window, cx| {
+                    v.look(window, cx)
+                }))
+                .item(item("Database settings…", false, |_, _, cx| {
+                    cx.emit(ExplorerEvent::Settings)
+                }))
+            })
+    }
+
+    /// The pages, what waits on each, and the database in view.
+    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let waits = self.pages.read(cx).waits(cx);
+        let new = self.database.read(cx).unseeded().len();
+        let page = |id: &'static str, waits: Option<String>, on: bool| {
+            let label = match &waits {
+                Some(w) => format!("{id} · {w}"),
+                None => id.to_string(),
+            };
+            div()
+                .id(id)
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .text_sm()
+                .cursor_pointer()
+                .map(|d| match (on, waits.is_some()) {
+                    (true, _) => d.bg(theme.accent).text_color(theme.link),
+                    (_, true) => d.text_color(theme.warning),
+                    _ => d,
+                })
+                .when(!on, |d| d.hover(|s| s.bg(theme.muted)))
+                .child(label)
+        };
+        let tables = !matches!(self.place, Place::Migrations | Place::Seeds);
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .py_1p5()
+            .bg(theme.sidebar)
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                page("Tables", None, tables)
+                    .on_click(cx.listener(|this, _, _, cx| this.go(Place::Rows, cx))),
+            )
+            .child(
+                page("Migrations", waits, self.place == Place::Migrations).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.pages.update(cx, |p, cx| p.pick(None, cx));
+                        this.go(Place::Migrations, cx)
+                    },
+                )),
+            )
+            .child(
+                page(
+                    "Seeds",
+                    (new > 0).then(|| format!("{new} to load")),
+                    self.place == Place::Seeds,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.go(Place::Seeds, cx))),
+            )
+            .child(div().flex_1())
+            .child(self.source(cx))
+    }
+
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let like = self.tables_like.read(cx).value().trim().to_lowercase();
         let (own, rest): (Vec<&Table>, Vec<&Table>) = (self.tables.iter())
             .filter(|t| t.name.contains(&like))
             .partition(|t| self.ours.contains(&t.name));
-        let mut row = |t: &Table| {
-            let name = t.name.clone();
-            let on = self.at.as_ref() == Some(&t.name);
+        let item = |id: String, on: bool| {
             div()
-                .id(SharedString::from(format!("table-{name}")))
+                .id(SharedString::from(id))
                 .flex()
                 .items_center()
                 .gap_2()
-                .px_2()
-                .py_1()
+                .px_2p5()
+                .py_1p5()
                 .rounded_md()
                 .text_sm()
                 .cursor_pointer()
                 .map(|d| match on {
-                    true => d.bg(theme.primary.opacity(0.18)),
-                    false => d.hover(|s| s.bg(theme.secondary)),
+                    true => d.bg(theme.accent).text_color(theme.link),
+                    false => d.hover(|s| s.bg(theme.muted)),
                 })
+        };
+        let muted = theme.muted_foreground;
+        let in_tables = !matches!(self.place, Place::Advice);
+        let row = |t: &Table, cx: &mut Context<Self>| {
+            let name = t.name.clone();
+            let on = in_tables && self.at.as_ref() == Some(&t.name);
+            item(format!("table-{name}"), on)
+                .child(
+                    div()
+                        .text_xs()
+                        .when(!on, |d| d.text_color(muted))
+                        .child("▦"),
+                )
                 .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                 .child(
                     div()
                         .text_xs()
-                        .text_color(theme.muted_foreground)
+                        .text_color(muted)
                         .child(t.rows.map_or("?".into(), grouped)),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -853,83 +1054,57 @@ impl ExplorerView {
                 }))
                 .into_any_element()
         };
-        let own: Vec<AnyElement> = own.into_iter().map(&mut row).collect();
+        let (many, count) = (own.len(), rest.len());
+        let own: Vec<AnyElement> = own.into_iter().map(|t| row(t, cx)).collect();
         // What is looked for is not hidden.
         let open = self.built_in || !like.is_empty();
-        let count = rest.len();
         let rest: Vec<AnyElement> = match open {
-            true => rest.into_iter().map(&mut row).collect(),
+            true => rest.into_iter().map(|t| row(t, cx)).collect(),
             false => Vec::new(),
         };
-        let connected = self.database.read(cx).conn().is_some();
-        let source = |id, label, tip, fixtures: bool| {
-            Button::new(id)
-                .small()
-                .flex_1()
-                .label(label)
-                .tooltip(tip)
-                .map(|b| ui::chosen(b, self.on_fixtures == fixtures, cx))
-        };
-        let database = source(
-            "on-database",
-            "Database",
-            "The project's database, which the app runs on",
-            false,
-        );
-        let fixtures = source(
-            "on-fixtures",
-            "Fixtures",
-            "The records of access.tests.toml, in a database of their own",
-            true,
-        );
+        let tips = self.pages.read(cx).tips(None);
+        let line = || div().my_3().h(px(1.)).bg(theme.border);
+        let label = |text: String| ui::label(text, cx).px_2p5().py_1p5();
+        let advice = item("advice".into(), self.place == Place::Advice)
+            .child(div().text_xs().text_color(theme.warning).child("◇"))
+            .child(div().flex_1().child("Index advice"))
+            .when(tips > 0, |d| {
+                d.child(div().text_xs().text_color(muted).child(tips.to_string()))
+            });
+        let filters = item("filters".into(), false)
+            .child(div().text_xs().text_color(muted).child("⌘"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child("Row filters and list queries"),
+            );
         div()
-            .w(px(210.))
+            .w(px(250.))
             .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_2()
+            .p_3()
+            .bg(theme.sidebar)
             .border_r_1()
             .border_color(theme.border)
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(database.on_click(cx.listener(|this, _, window, cx| {
-                        this.pick(false, window, cx)
-                    })))
-                    .child(fixtures.on_click(cx.listener(|this, _, window, cx| {
-                        this.pick(true, window, cx)
-                    }))),
-            )
-            .when(connected && !self.on_fixtures, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(self.database.read(cx).named(cx)),
-                )
-            })
-            .child(Input::new(&self.tables_like).small().cleanable(true))
+            .child(Input::new(&self.tables_like).cleanable(true))
             .child(
                 div()
                     .id("tables")
                     .flex_1()
                     .min_h_0()
+                    .mt_3()
                     .overflow_y_scroll()
+                    .child(label(format!("Tables · {many}")))
                     .children(own)
                     .when(count > 0, |d| {
-                        d.child(
-                            div()
+                        let mark = if open { "▾" } else { "▸" };
+                        d.child(line()).child(
+                            label(format!("{mark}  Built in · {count}"))
                                 .id("built-in")
-                                .mt_2()
-                                .px_2()
-                                .py_1()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
                                 .cursor_pointer()
-                                .child(format!("{} Built in ({count})", if open { "▾" } else { "▸" }))
                                 .tooltip(ui::tip("Tables that come with the runtime: other kinds of callers, credentials, grants, the audit log"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.built_in = !this.built_in;
@@ -937,181 +1112,124 @@ impl ExplorerView {
                                 })),
                         )
                     })
-                    .children(rest),
+                    .children(rest)
+                    .child(line())
+                    .child(label("Review".into()))
+                    .child(advice.on_click(cx.listener(|this, _, _, cx| {
+                        this.go(Place::Advice, cx)
+                    })))
+                    .child(filters.on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(t) = this.at.clone() {
+                            SqlView::open_filters(this.pages.clone(), t, window, cx);
+                        }
+                    }))),
             )
     }
 
-    /// What waits for the database, with the button that does it.
-    fn waiting(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The table's name, what waits for it, and its tabs.
+    fn header(&self, t: &Table, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let db = self.database.read(cx);
-        if self.on_fixtures || db.conn().is_none() {
-            return None;
-        }
-        let pending = db.pending().map_or(0, <[_]>::len);
-        let seeds = db.unseeded();
-        let (text, stuck) = match (db.stuck(), pending, seeds) {
-            (true, ..) => (
-                "The database cannot go on with these migrations.".to_string(),
-                true,
-            ),
-            (_, 1.., _) => (format!("Migrations to apply: {pending}"), false),
-            (_, _, 1..) => (format!("Seed files to load: {seeds}"), false),
-            _ => return None,
-        };
-        let button = Button::new("go-on").small().primary().disabled(db.busy());
-        let button = match (stuck, pending) {
-            (true, _) => button.label("See why").on_click(cx.listener(|_, _, _, cx| {
-                cx.emit(ExplorerEvent::Setup);
-            })),
-            (_, 1..) => button
-                .label("Apply")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.database.update(cx, |d, cx| d.apply(cx));
-                })),
-            _ => button.label("Load").on_click(cx.listener(|this, _, _, cx| {
-                this.database.update(cx, |d, cx| d.seed(cx));
-            })),
-        };
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_3()
-                .py_1p5()
-                .text_sm()
-                .bg(theme.warning.opacity(0.12))
-                .child(div().flex_1().min_w_0().child(text))
-                .child(button)
+        let muted = theme.muted_foreground;
+        let waits = self.pages.read(cx).waits(cx);
+        let tips = self.pages.read(cx).tips(Some(&t.name));
+        let rows = t.rows.map(|n| match n {
+            1 => "· 1 row".to_string(),
+            n => format!("· {} rows", grouped(n)),
+        });
+        let above = match self.before.last() {
+            Some((from, _)) => ui::link("back", format!("← {from}"), cx)
+                .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
                 .into_any_element(),
-        )
-    }
-
-    /// The value of a filter, as its record is called where it names one.
-    fn chip(&self, value: &Option<String>, cx: &App) -> String {
-        let Some(v) = value else {
-            return "NULL".into();
+            None => div().child("Tables").into_any_element(),
         };
-        let named = &self.grid.read(cx).delegate().names;
-        let label = named.get(v).and_then(|n| n.label.clone());
-        label.unwrap_or_else(|| explore::short(v))
-    }
-
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let grid = self.grid.read(cx).delegate();
-        let (shown, more) = (grid.page.rows.len(), grid.page.more);
-        let narrowed = !self.view.only.is_empty() || !self.view.find.trim().is_empty();
-        let count = match self.table() {
-            _ if self.error.is_some() => String::new(),
-            Some(t) if !narrowed => t.rows.map_or(String::new(), |n| {
-                format!("{} {}", grouped(n), if n == 1 { "row" } else { "rows" })
-            }),
-            _ if more => format!("the first {}", grouped(shown as i64)),
-            _ => format!("{shown} {}", if shown == 1 { "row" } else { "rows" }),
+        let add = self
+            .seeded(cx)
+            .map(|model| self.add(model, cx).into_any_element());
+        let tab = |label: &'static str, place: Place, tip: Option<String>| {
+            let on = self.place == place;
+            div()
+                .id(label)
+                .flex()
+                .gap_1()
+                .px_1()
+                .pb_2p5()
+                .mb(px(-1.))
+                .border_b_2()
+                .border_color(match on {
+                    true => theme.link,
+                    false => gpui_kit::transparent_black(),
+                })
+                .cursor_pointer()
+                .text_color(if on { theme.link } else { muted })
+                .when(!on, |d| d.hover(|s| s.text_color(theme.foreground)))
+                .child(label)
+                .children(tip.map(|t| div().text_color(theme.warning).child(t)))
+                .on_click(cx.listener(move |this, _, _, cx| this.go(place.clone(), cx)))
         };
-        let chips: Vec<AnyElement> = (self.view.only.iter().enumerate())
-            .filter(|_| self.at.is_some())
-            .map(|(i, (column, value))| {
-                let text = format!("{column} = {} ✕", self.chip(value, cx));
-                div()
-                    .id(("only", i))
-                    .px_2()
-                    .rounded_full()
-                    .text_xs()
-                    .border_1()
-                    .border_color(theme.primary)
-                    .text_color(theme.link)
-                    .cursor_pointer()
-                    .child(text)
-                    .tooltip(ui::tip("Show the other rows too"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.view.only.remove(i);
-                        this.load(window, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        let tab = |id, label, columns: bool| {
-            Button::new(id)
-                .small()
-                .label(label)
-                .map(|b| ui::chosen(b, self.columns == columns, cx))
-        };
-        let (rows, columns) = (
-            tab("rows-tab", "Rows", false),
-            tab("columns-tab", "Columns", true),
-        );
+        let tips = (tips > 0).then(|| match tips {
+            1 => "· 1 tip".to_string(),
+            n => format!("· {n} tips"),
+        });
         div()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
+            .flex_col()
             .border_b_1()
             .border_color(theme.border)
-            .when(!self.before.is_empty(), |d| {
-                d.child(
-                    Button::new("back")
-                        .small()
-                        .ghost()
-                        .icon(IconName::ArrowLeft)
-                        .tooltip("Back to the rows before")
-                        .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
-                )
-            })
+            .px_5()
+            .pt_4()
+            .child(div().text_xs().text_color(muted).child(above))
             .child(
                 div()
-                    .font_weight(FontWeight::BOLD)
-                    .child(self.at.clone().unwrap_or_else(|| "Your query".into())),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_end()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(25.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(t.name.clone()),
+                            )
+                            .children(
+                                rows.map(|r| div().pb_1().text_sm().text_color(muted).child(r)),
+                            ),
+                    )
+                    .children(waits.filter(|_| !self.on_fixtures).map(|w| {
+                        div()
+                            .id("waits")
+                            .text_sm()
+                            .text_color(theme.warning)
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child(match w.strip_suffix(" to apply") {
+                                Some("1") => "1 migration to apply →".to_string(),
+                                Some(n) => format!("{n} migrations to apply →"),
+                                None => format!("{w} →"),
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.pages.update(cx, |p, cx| p.pick(None, cx));
+                                this.go(Place::Migrations, cx)
+                            }))
+                    }))
+                    .children(add),
             )
             .child(
                 div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(count),
+                    .mt_4()
+                    .flex()
+                    .gap_5()
+                    .child(tab("Rows", Place::Rows, None))
+                    .child(tab("Columns", Place::Columns, None))
+                    .child(tab("Indexes", Place::Indexes, tips))
+                    .child(tab("History", Place::History, None)),
             )
-            .children(chips)
-            .child(div().flex_1())
-            .when(self.at.is_some(), |d| {
-                d.child(rows.on_click(cx.listener(|this, _, _, cx| {
-                    this.columns = false;
-                    cx.notify();
-                })))
-                .child(columns.on_click(cx.listener(|this, _, _, cx| {
-                    this.columns = true;
-                    cx.notify();
-                })))
-            })
-            .child(
-                Button::new("sql")
-                    .small()
-                    .label("SQL")
-                    .tooltip("The query behind these rows, to read or to change")
-                    .map(|b| ui::chosen(b, self.show_sql, cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_sql = !this.show_sql;
-                        cx.notify();
-                    })),
-            )
-            .when(self.at.is_some() && !self.columns, |d| {
-                d.child(
-                    div()
-                        .w(px(180.))
-                        .child(Input::new(&self.find).small().cleanable(true)),
-                )
-            })
-            .child(
-                Button::new("reload")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Redo2)
-                    .tooltip("Read the tables and rows again")
-                    .on_click(cx.listener(|this, _, window, cx| this.look(window, cx))),
-            )
-            .children(self.seeded(cx).map(|model| self.add(model, cx)))
     }
 
     /// More rows for the table in view.
@@ -1122,7 +1240,7 @@ impl ExplorerView {
         let wait = db.busy() || db.stuck() || db.pending().is_some_and(|p| !p.is_empty());
         Button::new("add-rows")
             .small()
-            .primary()
+            .outline()
             .label("Add rows")
             .dropdown_caret(true)
             .disabled(wait)
@@ -1148,120 +1266,229 @@ impl ExplorerView {
             })
     }
 
-    fn editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The query behind the rows, and what came of it.
+    fn rows(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let own = !self.on_fixtures && self.database.read(cx).own();
-        div()
+        let muted = theme.muted_foreground;
+        let lines = self
+            .editor
+            .read(cx)
+            .value()
+            .split('\n')
+            .count()
+            .clamp(1, 10);
+        let changed = self.custom || self.view != View::default();
+        // A line or two need no numbers, which the editor cannot leave out.
+        let bare = GutterStyle::default()
+            .with_gap(px(0.))
+            .with_line_number_font_size(px(1.))
+            .with_line_number_color(gpui_kit::transparent_black())
+            .with_active_line_number_color(gpui_kit::transparent_black());
+        let editor = div()
             .flex()
             .flex_col()
             .gap_2()
-            .p_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(div().h(px(130.)).child(Editor::new(&self.sql).h_full()))
+            .px_4()
+            .py_3()
+            .child(
+                // The gutter is out of sight at the left.
+                div()
+                    .h(px(lines as f32 * 20. + 18.))
+                    .overflow_hidden()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.muted)
+                    .child(
+                        div().h_full().ml(px(-16.)).child(
+                            Editor::new(&self.editor)
+                                .gutter_style(bare)
+                                .appearance(false)
+                                .h_full(),
+                        ),
+                    ),
+            )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         Button::new("run-sql")
                             .small()
                             .primary()
-                            .label("Run")
-                            .tooltip("Run the query (Ctrl+Enter)")
-                            .on_click(cx.listener(|this, _, window, cx| this.run(window, cx))),
+                            .label("▶ Run query")
+                            .on_click(cx.listener(|this, _, _, cx| this.run(false, cx))),
                     )
-                    .when(own, |d| {
+                    .child(div().text_xs().text_color(muted).child("Ctrl + Enter"))
+                    .child(div().flex_1())
+                    .when(changed, |d| {
                         d.child(
-                            Button::new("allow")
+                            Button::new("reset-sql")
                                 .small()
-                                .label("Allow changes")
-                                .tooltip("Let INSERT, UPDATE and DELETE through, on the project's own database only")
-                                .map(|b| ui::chosen(b, self.allow, cx))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.allow = !this.allow;
-                                    cx.notify();
+                                .ghost()
+                                .label("Reset SQL")
+                                .tooltip("Back to every row of the table")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Some(t) = this.at.clone() {
+                                        this.open(&t, View::default(), window, cx);
+                                    }
                                 })),
                         )
                     })
                     .child(
                         div()
-                            .text_xs()
-                            .map(|d| match self.allow {
-                                true => d
-                                    .text_color(theme.warning)
-                                    .child("Statements change the database for good."),
-                                false => d
-                                    .text_color(theme.muted_foreground)
-                                    .child(format!("Reads only: at most {MOST} rows, 10 seconds.")),
-                            }),
+                            .w(px(180.))
+                            .child(Input::new(&self.find).small().cleanable(true)),
                     ),
+            );
+        let own = !self.on_fixtures && self.database.read(cx).own();
+        let result = match &self.error {
+            Some(e) => {
+                let changes = own && e.as_ref() == explore::READS;
+                div()
+                    .px_5()
+                    .py_3()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_3()
+                    .text_sm()
+                    .child(div().text_color(theme.danger).child(e.clone()))
+                    .when(changes, |d| {
+                        d.child(
+                            Button::new("change")
+                                .small()
+                                .danger()
+                                .label("Run it and change the database")
+                                .on_click(cx.listener(|this, _, _, cx| this.run(true, cx))),
+                        )
+                    })
+                    .into_any_element()
+            }
+            None => DataTable::new(&self.grid)
+                .stripe(false)
+                .bordered(false)
+                .large()
+                .into_any_element(),
+        };
+        let grid = self.grid.read(cx).delegate();
+        let (n, more) = (grid.page.rows.len(), grid.page.more);
+        let count = match (more, n) {
+            (true, n) => format!("The first {} rows", grouped(n as i64)),
+            (_, 1) => "1 row".into(),
+            (_, n) => format!("{} rows", grouped(n as i64)),
+        };
+        // A whole table has its count in the title.
+        let count =
+            (changed && self.error.is_none() && !grid.loading && grid.page.changed.is_none())
+                .then_some(count);
+        let said = match self.on_fixtures {
+            true => None,
+            false => self.database.read(cx).message().map(|m| m.to_string()),
+        };
+        let note = Some(self.note.to_string()).filter(|n| !n.is_empty());
+        let foot: Vec<String> = [count, note.or(said)].into_iter().flatten().collect();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(editor)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(result),
             )
+            .when(!foot.is_empty(), |d| {
+                d.child(
+                    div()
+                        .px_5()
+                        .py_1p5()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .text_xs()
+                        .text_color(muted)
+                        .child(foot.join(" · ")),
+                )
+            })
+            .into_any_element()
     }
 
     fn structure(&self, t: &Table, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
-        let row = || {
-            div()
-                .flex()
-                .gap_3()
-                .px_3()
-                .py_1()
-                .border_b_1()
-                .border_color(theme.border.opacity(0.5))
-        };
-        let cell = |w: f32| div().w(px(w)).flex_shrink_0().truncate();
-        let columns = t.columns.iter().enumerate().map(|(i, c)| {
-            let to = c.to.clone().map(|to| {
-                let label = format!("→ {to}");
+        let mono = theme.mono_font_family.clone();
+        let columns: Vec<Div> = (t.columns.iter().enumerate())
+            .map(|(i, c)| {
+                let to = c.to.clone().map(|to| {
+                    ui::link(("goes", i), format!("→ {to}"), cx).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.open(&to, View::default(), window, cx);
+                            this.go(Place::Columns, cx);
+                        },
+                    ))
+                });
+                let default = c.default.as_ref().map(|d| {
+                    // `'open'::text` is `open` to a person.
+                    let d = d.split("::").next().unwrap_or(d);
+                    format!("default {}", d.trim_matches('\''))
+                });
                 div()
-                    .id(("goes", i))
-                    .text_color(theme.link)
-                    .cursor_pointer()
-                    .hover(|s| s.underline())
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open(&to, View::default(), window, cx);
-                        this.columns = true;
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .py_2()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.muted)
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(c.name.clone()),
+                    )
+                    .children(to)
+                    .children(default.map(|d| {
+                        div()
+                            .max_w(px(220.))
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(d)
                     }))
-            });
-            row()
-                .child(
-                    cell(180.)
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(c.name.clone()),
-                )
-                .child(cell(170.).text_color(muted).child(c.ty.clone()))
-                .child(cell(80.).text_color(muted).child(match c.nullable {
-                    true => "optional",
-                    false => "",
-                }))
-                .child(cell(130.).children(to))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(muted)
-                        .children(c.default.clone().map(|d| format!("default {d}"))),
-                )
-        });
-        let columns: Vec<_> = columns.collect();
+                    .child(
+                        div()
+                            .font_family(mono.clone())
+                            .text_xs()
+                            .text_color(theme.link)
+                            .child(kind(&c.ty)),
+                    )
+                    .children(
+                        (c.name == "id")
+                            .then(|| ui::badge("Primary key"))
+                            .or((!c.nullable).then(|| ui::badge("Required"))),
+                    )
+            })
+            .collect();
         div()
-            .id("structure")
-            .size_full()
-            .overflow_y_scroll()
-            .text_sm()
+            .flex()
+            .flex_col()
+            .gap_2()
             .children(columns)
             .when(!t.checks.is_empty(), |d| {
-                d.child(ui::heading("Checks").px_3())
+                d.child(ui::label("Checks", cx).mt_3())
                     .children(t.checks.iter().map(|c| {
                         div()
-                            .px_3()
-                            .py_0p5()
                             .text_xs()
-                            .font_family(theme.mono_font_family.clone())
+                            .font_family(mono.clone())
                             .text_color(muted)
                             .child(c.clone())
                     }))
@@ -1269,116 +1496,115 @@ impl ExplorerView {
             .into_any_element()
     }
 
+    /// What goes with the agent: things to ask about the table in view,
+    /// while no agent runs, and the record picked in the grid.
+    pub fn aside(&self, idle: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut out = div().flex().flex_col().gap_2().p_3();
+        let tables = !matches!(self.place, Place::Migrations | Place::Seeds | Place::Advice);
+        let at = self.at.clone().filter(|_| tables);
+        if let (true, Some(t)) = (idle, &at) {
+            let ask = [
+                ("Who can see these rows?", format!("Who may read, create, change and delete records of the table {t}, by role and by relation to the record? Read the policies and answer in a few lines. Change nothing.")),
+                ("Which indexes would help?", format!("Which indexes would help the queries on the table {t}? Use the advise and list tools, say what each would serve and cost, and change nothing until I choose.")),
+                ("Add rows that test the rules", format!("Add seed data around the table {t} that exercises its access rules: records that some callers may see and others may not, in more than one tenant. Write a new numbered file in seeds/, check it with the seeds tool, then tell me who should see what.")),
+                ("Describe this table", format!("What is the table {t} for, how does it relate to the others, and which rules hold for its fields? Answer in a few lines. Change nothing.")),
+            ];
+            out =
+                out.child(ui::label("Suggested questions", cx).py_1())
+                    .children(ask.into_iter().map(|(q, task)| {
+                        let theme = cx.theme();
+                        div()
+                            .id(q)
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.muted)
+                            .text_sm()
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(theme.primary))
+                            .child(format!("{q} ↗"))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(ExplorerEvent::Ask(task.clone()))
+                            }))
+                    }));
+        }
+        let card = self.card(cx);
+        let any = card.is_some() || (idle && at.is_some());
+        any.then(|| out.children(card).into_any_element())
+    }
+
     /// The record picked in the grid: its fields, and what names it.
-    fn beside(&self, r: &Record, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let r = (self.record.as_ref()).filter(|_| self.place == Place::Rows)?;
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let grid = self.grid.read(cx).delegate();
         let id = grid.id(r.row).cloned();
-        let title = (self.table().and_then(Table::label))
-            .and_then(|l| grid.page.columns.iter().position(|c| c == l))
-            .and_then(|i| grid.value(r.row, i).cloned())
-            .or(id.as_ref().map(|i| explore::short(i)))
-            .unwrap_or_else(|| format!("Row {}", r.row + 1));
-        let values = grid.page.rows.get(r.row)?;
-        type Field = (String, Option<String>, Option<(String, String, String)>);
-        let fields: Vec<Field> = (grid.page.columns.iter().zip(values).enumerate())
-            .map(|(i, (name, value))| {
-                let to = grid.named(r.row, i).map(|(id, n)| {
-                    let shown = n.label.clone().unwrap_or_else(|| explore::short(id));
-                    (n.table.clone(), id.clone(), shown)
-                });
-                (name.clone(), value.clone(), to)
-            })
-            .collect();
-        let link = |id: ElementId, text: String| {
-            div()
-                .id(id)
-                .text_color(theme.link)
-                .cursor_pointer()
-                .hover(|s| s.underline())
-                .child(text)
+        let title = match (&id, grid.table.is_some()) {
+            (Some(id), true) => format!("Record {}", explore::short(id)),
+            _ => format!("Result row {}", r.row + 1),
         };
-        let fields: Vec<_> = fields
-            .into_iter()
+        let line = |name: String, value: AnyElement| {
+            div()
+                .flex()
+                .gap_3()
+                .text_sm()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(relative(0.5))
+                        .truncate()
+                        .text_color(muted)
+                        .child(name),
+                )
+                .child(div().flex_1().min_w_0().flex().justify_end().child(value))
+        };
+        let mut lines: Vec<Div> = Vec::new();
+        for (i, (name, value)) in (grid.page.columns.iter())
+            .zip(grid.page.rows.get(r.row)?)
             .enumerate()
-            .map(|(i, (name, value, to))| {
-                let shown = match (to, value) {
-                    (Some((table, id, shown)), _) => link(("field", i).into(), shown)
+        {
+            let shown = match (grid.named(r.row, i), value) {
+                (Some((id, n)), _) => {
+                    let (table, id) = (n.table.clone(), id.clone());
+                    let text = n.label.clone().unwrap_or_else(|| explore::short(&id));
+                    ui::link(("field", i), format!("{text} ↗"), cx)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.follow(&table, "id", id.clone(), window, cx)
                         }))
-                        .into_any_element(),
-                    (None, Some(v)) => div().child(v).into_any_element(),
-                    (None, None) => div()
-                        .italic()
-                        .text_color(muted.opacity(0.6))
-                        .child("NULL")
-                        .into_any_element(),
-                };
-                div()
-                    .child(div().text_xs().text_color(muted).child(name))
-                    .child(div().text_sm().min_w_0().child(shown))
-            })
-            .collect();
-        let around = match (&r.around, id) {
-            (Some(Ok(found)), Some(id)) if !found.is_empty() => {
-                let rows: Vec<_> =
-                    (found.iter().enumerate())
-                        .map(|(i, (table, column, n))| {
-                            let (t, c, id) = (table.clone(), column.clone(), id.clone());
-                            div()
-                                .flex()
-                                .gap_2()
-                                .text_sm()
-                                .child(link(("around", i).into(), table.clone()).on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.follow(&t, &c, id.clone(), window, cx)
-                                    }),
-                                ))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(column.clone()),
-                                )
-                                .child(div().text_color(muted).child(grouped(*n)))
-                        })
-                        .collect();
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(ui::heading("Referenced by"))
-                        .children(rows),
-                )
-            }
-            (Some(Err(e)), _) => Some(div().text_sm().text_color(theme.danger).child(e.clone())),
-            _ => None,
+                        .into_any_element()
+                }
+                (None, Some(v)) => div().min_w_0().child(explore::short(v)).into_any_element(),
+                // What is not set says nothing.
+                (None, None) => continue,
+            };
+            lines.push(line(name.clone(), shown));
+        }
+        let around = match (&r.around, &id) {
+            (Some(Ok(found)), Some(id)) => found
+                .iter()
+                .enumerate()
+                .map(|(i, (table, column, n))| {
+                    let (t, c, id) = (table.clone(), column.clone(), id.clone());
+                    let to = ui::link(("around", i), format!("{} ↗", grouped(*n)), cx).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.follow(&t, &c, id.clone(), window, cx)
+                        }),
+                    );
+                    line(table.clone(), to.into_any_element())
+                })
+                .collect(),
+            _ => Vec::new(),
         };
         Some(
-            div()
-                .id("record")
-                .w(px(270.))
-                .flex_shrink_0()
-                .h_full()
-                .overflow_y_scroll()
-                .border_l_1()
-                .border_color(theme.border)
-                .p_3()
-                .flex()
-                .flex_col()
-                .gap_2()
+            ui::card(cx)
+                .mt_2()
                 .child(
                     div()
                         .flex()
-                        .flex_shrink_0()
                         .items_center()
-                        .gap_2()
                         .child(
                             div()
                                 .flex_1()
@@ -1389,10 +1615,9 @@ impl ExplorerView {
                         )
                         .child(
                             Button::new("close-record")
-                                .small()
+                                .xsmall()
                                 .ghost()
                                 .icon(IconName::Close)
-                                .tooltip("Close the record")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.record = None;
                                     this.grid.update(cx, |g, cx| g.clear_selection(cx));
@@ -1400,8 +1625,11 @@ impl ExplorerView {
                                 })),
                         ),
                 )
-                .children(fields)
-                .children(around)
+                .children(lines)
+                .when(!around.is_empty(), |d| {
+                    d.child(ui::label("Referenced by", cx).mt_2())
+                        .children(around)
+                })
                 .into_any_element(),
         )
     }
@@ -1420,6 +1648,7 @@ impl ExplorerView {
             .gap_3()
             .child(
                 div()
+                    .text_lg()
                     .font_weight(FontWeight::BOLD)
                     .child("This project has no database yet"),
             )
@@ -1448,72 +1677,132 @@ impl ExplorerView {
             )
             .into_any_element()
     }
-}
 
-impl Render for ExplorerView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let note = match self.on_fixtures {
-            true => None,
-            false => self.database.read(cx).message(),
+    /// A page of its own, with the way back to the table.
+    fn page(&self, title: &'static str, body: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id(title)
+            .size_full()
+            .overflow_y_scroll()
+            .p_5()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .mb_4()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(25.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(title),
+                    )
+                    .children(self.at.clone().map(|t| {
+                        Button::new("to-table")
+                            .small()
+                            .outline()
+                            .label(format!("← Back to {t}"))
+                            .on_click(cx.listener(|this, _, _, cx| this.go(Place::Rows, cx)))
+                    })),
+            )
+            .child(body)
+            .into_any_element()
+    }
+
+    /// What is in the middle.
+    fn main(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pages = self.pages.clone();
+        match self.place {
+            Place::Migrations => {
+                let body = pages.update(cx, |p, cx| p.migrations(cx));
+                return self.page("Migrations", body, cx);
+            }
+            Place::Seeds => {
+                let body = pages.update(cx, |p, cx| p.seeds(cx));
+                return self.page("Seeds", body, cx);
+            }
+            Place::Advice => {
+                let body = pages.update(cx, |p, cx| p.advice(cx));
+                return self.page("Index advice", body, cx);
+            }
+            _ => {}
         }
-        .or(Some(self.note.clone()).filter(|n| !n.is_empty()));
-        let body = if self.conn(cx).is_none() && !self.on_fixtures {
-            self.nothing(cx)
-        } else {
-            let main = match (self.table(), &self.error) {
-                (_, Some(e)) => div()
-                    .p_4()
-                    .text_sm()
-                    .text_color(theme.danger)
-                    .child(e.clone())
-                    .into_any_element(),
-                (Some(t), _) if self.columns => {
-                    let t = t.clone();
-                    self.structure(&t, cx)
-                }
-                _ => DataTable::new(&self.grid)
-                    .stripe(false)
-                    .bordered(false)
-                    .small()
-                    .into_any_element(),
-            };
-            let record = match (&self.record, self.columns) {
-                (Some(r), false) => self.beside(r, cx),
-                _ => None,
-            };
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .children(self.waiting(cx))
-                .child(self.header(cx))
-                .when(self.show_sql, |d| d.child(self.editor(cx)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(div().flex_1().min_w_0().h_full().child(main))
-                        .children(record),
-                )
-                .children(note.map(|n| {
-                    div()
-                        .px_3()
-                        .py_1()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(n)
-                }))
-                .into_any_element()
+        if self.conn(cx).is_none() && !self.on_fixtures {
+            return self.nothing(cx);
+        }
+        let Some(t) = self.table().cloned() else {
+            let theme = cx.theme();
+            return div()
+                .p_5()
+                .text_color(theme.muted_foreground)
+                .child(self.error.clone().unwrap_or("No tables yet.".into()))
+                .into_any_element();
+        };
+        let body = match self.place {
+            Place::Rows => self.rows(cx),
+            _ => {
+                let body = match self.place {
+                    Place::Columns => self.structure(&t, cx),
+                    Place::Indexes => pages.update(cx, |p, cx| p.indexes(&t.name, cx)),
+                    _ => {
+                        let changes = pages.update(cx, |p, cx| p.timeline(Some(&t.name), cx));
+                        div().flex().flex_col().children(changes).into_any_element()
+                    }
+                };
+                div()
+                    .id("tab")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .p_5()
+                    .child(body)
+                    .into_any_element()
+            }
         };
         div()
             .size_full()
             .flex()
-            .child(self.list(cx))
-            .child(div().flex_1().min_w_0().h_full().child(body))
+            .flex_col()
+            .child(self.header(&t, cx))
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
+    }
+}
+
+/// A type in as few words as it takes.
+fn kind(ty: &str) -> String {
+    let ty = ty.strip_suffix(" with time zone").unwrap_or(ty);
+    ty.replace("character varying", "varchar")
+}
+
+impl Render for ExplorerView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let alone = self.alone;
+        let record = alone.then(|| self.aside(false, cx)).flatten();
+        let border = cx.theme().border;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.bar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.list(cx))
+                    .child(div().flex_1().min_w_0().h_full().child(self.main(cx)))
+                    .children(record.map(|r| {
+                        div()
+                            .id("beside")
+                            .w(px(290.))
+                            .flex_shrink_0()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .border_l_1()
+                            .border_color(border)
+                            .child(r)
+                    })),
+            )
     }
 }
 

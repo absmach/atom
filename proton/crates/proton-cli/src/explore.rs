@@ -18,6 +18,8 @@ use std::time::Duration;
 const LONGEST: Duration = Duration::from_secs(10);
 /// What an id of a seed starts with; its number follows, in hex.
 const SEEDED: &str = "00000000-0000-4000-8000-";
+/// What is said of a statement that would do more than read.
+pub const READS: &str = "This would change the database, and the editor only reads.";
 /// The columns that name a record, the best first.
 const NAMES: [&str; 8] = [
     "name", "title", "label", "subject", "email", "alias", "filename", "code",
@@ -123,6 +125,20 @@ impl Table {
         NAMES.into_iter().find(|n| self.column(n).is_some())
     }
 
+    /// Whether a check lets a column hold only one of a few values.
+    pub fn chosen(&self, column: &str) -> bool {
+        self.checks.iter().any(|c| {
+            let of = c
+                .trim_start_matches("CHECK")
+                .trim_start_matches(['(', ' ', '"']);
+            let rest = of
+                .strip_prefix(column)
+                .unwrap_or("")
+                .trim_start_matches(['"', ')']);
+            rest.starts_with(" IN (") || rest.starts_with(" = ANY")
+        })
+    }
+
     /// The query for the rows of `v`.
     pub fn select(&self, v: &View, d: Dialect) -> String {
         let mut cond: Vec<String> = v
@@ -157,6 +173,8 @@ impl Table {
                 cond.push(format!("({})", any.join("\n    OR ")));
             }
         }
+        // On a line, while it is short.
+        let line = if cond.is_empty() { ' ' } else { '\n' };
         let mut sql = format!("SELECT * FROM {}", ident(&self.name));
         if !cond.is_empty() {
             sql.push_str(&format!("\nWHERE {}", cond.join("\n  AND ")));
@@ -178,7 +196,7 @@ impl Table {
             order.push("id".into());
         }
         if !order.is_empty() {
-            sql.push_str(&format!("\nORDER BY {}", order.join(", ")));
+            sql.push_str(&format!("{line}ORDER BY {}", order.join(", ")));
         }
         sql
     }
@@ -380,10 +398,7 @@ pub fn read(c: &mut Conn, sql: &str, skip: usize, limit: usize) -> Result<Page> 
                 "write the values in place of $1, $2, …"
             );
             let columns: Vec<String> = one.columns().iter().map(|c| c.name().into()).collect();
-            ensure!(
-                !columns.is_empty(),
-                "`{verb}` returns no rows: this box only reads, unless changes are allowed"
-            );
+            ensure!(!columns.is_empty(), "{READS}");
             if ["explain", "show"].contains(&verb.as_str()) {
                 return Ok(taken(
                     columns,
@@ -470,7 +485,7 @@ fn said(e: postgres::Error) -> anyhow::Error {
             anyhow::anyhow!("stopped after {} seconds", LONGEST.as_secs())
         }
         Some(d) if d.code().code() == "25006" => {
-            anyhow::anyhow!("this box only reads, unless changes are allowed")
+            anyhow::anyhow!(READS)
         }
         Some(d) => match d.hint() {
             Some(h) => anyhow::anyhow!("{} ({h})", d.message()),
@@ -526,7 +541,7 @@ fn in_time(
                 anyhow::anyhow!("stopped after {} seconds", LONGEST.as_secs())
             }
             rusqlite::ErrorCode::ReadOnly => {
-                anyhow::anyhow!("this box only reads, unless changes are allowed")
+                anyhow::anyhow!(READS)
             }
             _ => e,
         },
@@ -543,7 +558,7 @@ fn lite(c: &rusqlite::Connection, sql: &str, skip: usize, limit: usize) -> Resul
         .map(ToString::to_string)
         .collect();
     if columns.is_empty() {
-        bail!("this returns no rows: the box only reads, unless changes are allowed");
+        bail!(READS);
     }
     let mut out = Page {
         columns,
@@ -778,6 +793,24 @@ mod tests {
         let plan = read(&mut c, "EXPLAIN SELECT * FROM note", 0, 1).unwrap();
         assert_eq!(plan.columns, ["QUERY PLAN"]);
         c.drop_scratch();
+    }
+
+    #[test]
+    fn a_column_of_few_values_is_known_by_its_check() {
+        let of = |check: &str| Table {
+            name: "order".into(),
+            columns: Vec::new(),
+            checks: vec![check.into()],
+            rows: None,
+            kind: None,
+        };
+        let status = |check: &str| of(check).chosen("status");
+        assert!(status(
+            "CHECK ((status = ANY (ARRAY['open'::text, 'paid'::text])))"
+        ));
+        assert!(status("CHECK (\"status\" IN ('open', 'paid'))"));
+        assert!(!status("CHECK (length(\"status\") BETWEEN 1 AND 64)"));
+        assert!(!status("CHECK (\"status_note\" IN ('a'))"));
     }
 
     #[test]

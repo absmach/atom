@@ -58,7 +58,7 @@ impl Default for Split {
         let weight = |id| match id {
             PaneId::Source => 1.,
             PaneId::Graph => 1.2,
-            PaneId::Main => 2.,
+            PaneId::Main => 2.4,
             PaneId::Agent => 0.9,
         };
         let order = vec![PaneId::Source, PaneId::Graph, PaneId::Main, PaneId::Agent];

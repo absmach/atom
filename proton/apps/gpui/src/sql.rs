@@ -1,32 +1,29 @@
-//! SQL: the schema (generated, after each migration, in the database), the
-//! migration and seed files (opened in your editor), the database, a query
-//! box, and the generated row filters and scripts, which stay as proved.
+//! The pages of the Data tab beside its tables: migrations, seeds, the
+//! indexes of a table or of all, and the filters the policies become.
 
 use crate::database::DatabaseView;
 use crate::db;
+use crate::drift::DriftView;
 use crate::sandbox;
-use crate::schema_view::SchemaView;
+use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    input::{Input, InputState},
-    select::{Select, SelectEvent, SelectState},
+    input::{Input, InputEvent, InputState},
     theme::ActiveTheme as _,
-    Disableable as _, IndexPath, Sizable as _,
+    Disableable as _, Sizable as _, WindowExt as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use proton_cli::draft::{self, Draft};
+use proton_cli::draft;
 use proton_cli::indexes::{self, Row};
-use proton_cli::migrations::{self, Migrations};
+use proton_cli::migrations::{self, tables_in, Migrations};
 use proton_cli::seeds::{self, Seed};
 use proton_core::migrate::Change;
 use proton_core::policy::{Action, Target};
 use proton_core::schema::{FieldType, Runtime, Schema};
 use proton_core::sql::{self, Dialect, Origin};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-
-const NO_ROLE: &str = "none";
 
 struct Filter {
     model: String,
@@ -35,18 +32,19 @@ struct Filter {
 }
 
 struct Data {
-    /// Postgres row-level security, for the Postgres dialect.
-    rls: Option<String>,
-    /// The access tables of the `@materialize` models, when there are any.
-    materialize: Option<String>,
+    /// The rules may be Postgres row-level security too.
+    rls: bool,
+    /// There are `@materialize` models, with access tables.
+    materialize: bool,
     advice: Vec<proton_core::advise::Advice>,
     indexes: Vec<Row>,
-    /// The models that the project's own sources declare.
-    declared: HashSet<String>,
+    /// The table of each model.
+    tables: HashMap<String, String>,
     runtime: Runtime,
     filters: Vec<Filter>,
     migrations: Migrations,
-    seeds: Vec<Seed>,
+    /// The seed files, with what they say.
+    seeds: Vec<(Seed, String)>,
     /// What is wrong with the seeds in the fixture format.
     seed_errors: Vec<String>,
 }
@@ -91,19 +89,23 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
     Ok(Data {
         // Atom applies the rules in the SQL it runs; Postgres's row-level
         // security is for Proton's own runtime.
-        rls: (d == Dialect::Postgres && s.runtime == proton_core::Runtime::Proton)
-            .then(|| proton_core::rls::script(s)),
-        materialize: Some(proton_core::materialize::script(s, d)).filter(|m| !m.is_empty()),
+        rls: d == Dialect::Postgres && s.runtime == Runtime::Proton,
+        materialize: s.models.values().any(|m| m.materialize),
         advice: proton_core::advise::advise(s),
         indexes: indexes::list(s, &migrations),
-        declared: (s.models.keys())
-            .filter(|m| crate::model_edit::declaring(ws, m).is_some())
-            .cloned()
+        tables: (s.models.values())
+            .map(|m| (m.name.clone(), m.table.clone()))
             .collect(),
         runtime: s.runtime,
         filters,
         migrations,
-        seeds: seeds::list(&ws.dir),
+        seeds: seeds::list(&ws.dir)
+            .into_iter()
+            .map(|s| {
+                let text = std::fs::read_to_string(ws.dir.join(&s.file)).unwrap_or_default();
+                (s, text)
+            })
+            .collect(),
         seed_errors: seeds::problems(&ws.dir, s),
     })
 }
@@ -167,28 +169,38 @@ fn change_text(c: &Change) -> String {
 pub enum SqlEvent {
     /// Hand the agent this task.
     Ask(String),
-    /// Run this query with the tables in view.
-    Query(String),
+    /// Run this query with a table in view.
+    Query(String, String),
+    /// Show the rows of a table.
+    Explore(String),
+    /// Show the migrations, with one picked.
+    Migrations,
 }
 
 impl EventEmitter<SqlEvent> for SqlView {}
+
+/// What the Migrations page has under its list.
+#[derive(Clone, PartialEq)]
+pub enum Pick {
+    /// The changes of the model that no migration has.
+    Model,
+    File(String),
+}
 
 pub struct SqlView {
     workspace: Entity<Workspace>,
     dialect: Dialect,
     role: Option<String>,
-    roles: Entity<SelectState<Vec<SharedString>>>,
     data: Result<Data, String>,
-    name: Entity<InputState>,
-    /// An index to add.
+    /// An index to add to the table in view.
     index: Entity<InputState>,
     note: SharedString,
-    schema: Entity<SchemaView>,
-    show_schema: bool,
-    scroll: ScrollHandle,
+    drift: Entity<DriftView>,
     pub database: Entity<DatabaseView>,
-    /// The folding sections that are open.
-    open: HashSet<&'static str>,
+    pick: Option<Pick>,
+    seed: Option<String>,
+    /// The table and target the filters dialog is on.
+    filter: (String, String),
     /// Squash was clicked once: the next click squashes.
     squash_asked: bool,
     /// So was Discard, of the draft.
@@ -196,64 +208,79 @@ pub struct SqlView {
     _subs: Vec<Subscription>,
 }
 
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// A reason as a sentence, without the marks of code.
+fn plain(why: &str) -> String {
+    let why = why.replace('`', "");
+    let mut c = why.chars();
+    let first = c.next().map(|c| c.to_ascii_uppercase());
+    first.into_iter().chain(c).collect()
+}
+
+/// `new column`, `order.note` as a person would say it.
+fn sentence((verb, on): &(&'static str, String)) -> String {
+    plain(&format!("{verb} {on}"))
+}
+
+/// The statements of a file, as changes to describe.
+fn statements(sql: &str) -> Vec<Change> {
+    let says = |s: &&str| {
+        s.lines()
+            .any(|l| !l.trim().is_empty() && !l.starts_with("--"))
+    };
+    let one = |s: &str| Change {
+        sql: s.trim().into(),
+        note: None,
+        commented: false,
+    };
+    sql.split(";\n").filter(says).map(one).collect()
+}
+
+/// A short name for a migration of `changes`.
+fn named(changes: &[Change]) -> String {
+    let Some(first) = changes.first() else {
+        return "update".into();
+    };
+    let (verb, on) = describe(first);
+    let verb = verb.replace("new ", "add ");
+    let name: String = format!("{verb} {on}")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    name.to_lowercase()
+}
+
 impl SqlView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let roles = cx.new(|cx| {
-            SelectState::new(
-                vec![SharedString::from(NO_ROLE)],
-                Some(IndexPath::new(0)),
-                window,
-                cx,
-            )
-        });
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("what it does"));
-        let index = cx.new(|cx| InputState::new(window, cx).placeholder("Model (field, field)"));
+        let index = cx.new(|cx| InputState::new(window, cx).placeholder("field, field"));
         let database = cx.new(|cx| DatabaseView::new(workspace.clone(), window, cx));
-        let schema = cx.new(|cx| SchemaView::new(workspace.clone(), cx));
+        let drift = cx.new(|cx| DriftView::new(workspace.clone(), cx));
         let subs = vec![
-            cx.observe_in(&workspace, window, |this, _, window, cx| {
-                this.refresh(window, cx)
-            }),
-            cx.subscribe_in(
-                &roles,
-                window,
-                |this, _, ev: &SelectEvent<Vec<SharedString>>, window, cx| {
-                    let SelectEvent::Confirm(v) = ev;
-                    this.role = v
-                        .as_ref()
-                        .filter(|r| r.as_ref() != NO_ROLE)
-                        .map(|r| r.to_string());
-                    this.refresh(window, cx);
-                },
-            ),
-            // The schema sidebar shows the connected database too.
-            cx.observe(&database, |this, db, cx| {
-                let conn = db.read(cx).conn();
-                this.schema.update(cx, |s, cx| s.set_database(conn, cx));
-                cx.notify();
-            }),
+            cx.observe(&workspace, |this, _, cx| this.refresh(cx)),
+            cx.observe(&database, |_, _, cx| cx.notify()),
+            cx.observe(&drift, |_, _, cx| cx.notify()),
+            cx.subscribe(&index, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
-        let dialect = workspace.read(cx).database();
-        schema.update(cx, |s, cx| s.set_dialect(dialect, cx));
         let mut v = Self {
+            dialect: workspace.read(cx).database(),
             workspace,
-            dialect,
             role: None,
-            roles,
             data: Err(String::new()),
-            name,
             index,
             note: "".into(),
+            drift,
+            database,
+            pick: None,
+            seed: None,
+            filter: Default::default(),
             squash_asked: false,
             discard_asked: false,
-            schema,
-            show_schema: false,
-            scroll: ScrollHandle::new(),
-            database,
-            open: HashSet::from(["indexes"]),
             _subs: subs,
         };
-        v.refresh(window, cx);
+        v.refresh(cx);
         v
     }
 
@@ -264,30 +291,46 @@ impl SqlView {
         })
     }
 
-    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// What waits for a person about the migrations, in a few words.
+    pub fn waits(&self, cx: &App) -> Option<String> {
+        let db = self.database.read(cx);
+        let changes = self.changes();
+        match db.pending().map_or(0, <[_]>::len) {
+            _ if db.stuck() => Some("needs a look".into()),
+            n if n > 0 => Some(format!("{n} to apply")),
+            _ if changes > 0 => Some(count(changes, "model change", "model changes")),
+            _ => None,
+        }
+    }
+
+    /// How many changes of the model no migration has.
+    fn changes(&self) -> usize {
+        self.data.as_ref().map_or(0, |d| {
+            let m = &d.migrations;
+            m.pending.len() + usize::from(m.view_change().is_some())
+        })
+    }
+
+    /// Indexes that the rules would use and `table`, or any, does not have.
+    pub fn tips(&self, table: Option<&str>) -> usize {
+        self.data.as_ref().map_or(0, |d| {
+            let on = |m: &String| table.is_none_or(|t| d.tables.get(m).is_some_and(|x| x == t));
+            d.advice.iter().filter(|a| on(&a.model)).count()
+        })
+    }
+
+    pub fn pick(&mut self, pick: Option<Pick>, cx: &mut Context<Self>) {
+        self.pick = pick;
+        self.squash_asked = false;
+        self.discard_asked = false;
+        self.note = "".into();
+        cx.notify();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
         self.dialect = ws.database();
         self.data = compute(ws, self.dialect, self.role.as_deref());
-        let roles: Vec<SharedString> = std::iter::once(NO_ROLE.to_string())
-            .chain(
-                ws.project
-                    .iter()
-                    .flat_map(|p| p.schema.iter())
-                    .flat_map(|s| s.roles.clone()),
-            )
-            .map(SharedString::from)
-            .collect();
-        let at = self
-            .role
-            .as_ref()
-            .and_then(|r| roles.iter().position(|x| x.as_ref() == r))
-            .unwrap_or(0);
-        self.roles.update(cx, |s, cx| {
-            s.set_items(roles, window, cx);
-            s.set_selected_index(Some(IndexPath::new(at)), window, cx);
-        });
-        let d = self.dialect;
-        self.schema.update(cx, |s, cx| s.set_dialect(d, cx));
         cx.notify();
     }
 
@@ -327,8 +370,8 @@ impl SqlView {
     }
 
     /// Declare the index in the box, written as the list shows one.
-    fn add_typed_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.index.read(cx).value().to_string();
+    fn add_typed_index(&mut self, model: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = format!("{model} ({})", self.index.read(cx).value());
         let p = self.workspace.read(cx).project.as_ref();
         let wanted = match p.and_then(|p| p.schema.as_ref()) {
             Some(s) => typed_index(&text, s),
@@ -349,7 +392,6 @@ impl SqlView {
     fn change_migrations(
         &mut self,
         what: impl FnOnce(&Path, &Schema, Dialect) -> anyhow::Result<String>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let ws = self.workspace.read(cx);
@@ -360,164 +402,23 @@ impl SqlView {
             None => "the sources do not compile; see Design".into(),
         };
         self.discard_asked = false;
-        self.refresh(window, cx);
+        self.refresh(cx);
     }
 
     /// Write the pending changes, as a draft that follows the model.
-    fn generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.name.read(cx).value().to_string();
+    fn generate(&mut self, cx: &mut Context<Self>) {
         let write = |dir: &Path, s: &Schema, d| {
-            let written = migrations::load(dir, s, d)?.draft(dir, s, &name)?;
+            let m = migrations::load(dir, s, d)?;
+            let name = match m.files.is_empty() {
+                true => "init".into(),
+                false => named(&m.pending),
+            };
+            let written = m.draft(dir, s, &name)?;
             Ok(written.map_or("up to date".into(), |f| format!("wrote {f}")))
         };
-        self.change_migrations(write, window, cx);
-        self.name.update(cx, |n, cx| n.set_value("", window, cx));
-    }
-
-    /// The migration and seed files, with what the open database has applied.
-    fn files(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let mono = theme.mono_font_family.clone();
-        let dir = self.workspace.read(cx).dir.clone();
-        let db = self.database.read(cx);
-        let pending: Option<Vec<String>> = (db.dialect() == Some(self.dialect))
-            .then(|| db.pending().map(|p| p.to_vec()))
-            .flatten();
-        let stuck = db.stuck();
-        let open_folder = |path: PathBuf, shown: String, cx: &mut Context<Self>| {
-            let id = SharedString::from(format!("dir-{shown}"));
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .font_family(mono.clone())
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(shown),
-                )
-                .child(
-                    Button::new(id)
-                        .tooltip("Open the folder in your file manager")
-                        .small()
-                        .ghost()
-                        .label("Open folder")
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx)),
-                        ),
-                )
-        };
-        // A file: its name, what to say of it, and a button to open it.
-        let row = |path: PathBuf,
-                   shown: String,
-                   says: Option<(&'static str, Hsla)>,
-                   cx: &mut Context<Self>| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .pl_3()
-                .text_sm()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(mono.clone())
-                        .child(shown),
-                )
-                .when_some(says, |el, (text, color)| {
-                    el.child(div().text_color(color).child(text))
-                })
-                .child(
-                    Button::new(SharedString::from(format!("open-{}", path.display())))
-                        .tooltip("Open in your default editor")
-                        .small()
-                        .ghost()
-                        .label("Open")
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx)),
-                        ),
-                )
-        };
-        let none = || {
-            div()
-                .pl_3()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child("none yet")
-        };
-        let kept = format!("migrations/{}", db::dialect_dir(self.dialect));
-        let base = dir.join(&kept);
-        let mut migrations = vec![open_folder(base.clone(), kept, cx)];
-        for f in &d.migrations.files {
-            let shown = match f.edited {
-                true => format!("{} ✎", f.name),
-                false => f.name.clone(),
-            };
-            let draft = d.migrations.draft.as_ref();
-            let draft = draft.is_some_and(|draft| draft.file == f.name);
-            let shown = match draft {
-                true => format!("{shown} (draft)"),
-                false => shown,
-            };
-            let says = pending.as_ref().map(|p| match p.contains(&f.name) {
-                false if draft && stuck => ("an older version applied", theme.warning),
-                true => ("pending", theme.warning),
-                false => ("✓ applied", theme.success),
-            });
-            migrations.push(row(base.join(&f.name), shown, says, cx));
-        }
-        if d.migrations.files.is_empty() {
-            migrations.push(none());
-        }
-        let mut seeds = vec![open_folder(dir.join("seeds"), "seeds".into(), cx)];
-        for f in &d.seeds {
-            // Fixtures load into any database, and need no word about it.
-            let says = f.only.map(|d| match d {
-                Dialect::Postgres => ("SQL, for Postgres only", theme.muted_foreground),
-                Dialect::Sqlite => ("SQL, for SQLite only", theme.muted_foreground),
-            });
-            let shown = f.file.trim_start_matches("seeds/").to_string();
-            seeds.push(row(dir.join(&f.file), shown, says, cx));
-        }
-        if d.seeds.is_empty() {
-            seeds.push(none());
-        }
-        let wrong = d.seed_errors.iter().map(|e| {
-            div()
-                .pl_3()
-                .text_sm()
-                .text_color(theme.danger)
-                .child(e.clone())
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .child(
-                section(
-                    "Migrations",
-                    "They make and change the tables. ✎ marks one changed by hand.",
-                    cx,
-                )
-                .children(migrations)
-                .when(d.migrations.files.len() > 1, |el| {
-                    el.child(self.squash_row(d, cx))
-                })
-                .children(self.drift(cx))
-                .child(self.pending(d, cx)),
-            )
-            .child(
-                section(
-                    "Seeds",
-                    "Sample people and records, loaded on a reset. The same .toml files fill \
-                     Postgres and SQLite.",
-                    cx,
-                )
-                .children(seeds)
-                .children(wrong),
-            )
+        self.change_migrations(write, cx);
+        // The file it became is the one to look at.
+        self.pick = None;
     }
 
     /// Replace the dialect's migration files with one, from the model.
@@ -528,538 +429,861 @@ impl SqlView {
         };
         self.squash_asked = false;
         self.note = match migrations::squash(&ws.dir, &schema, self.dialect, false) {
-            Ok(Some(file)) => format!("squashed into {file}: a database that applied the old files needs to start fresh (Purge in the Database dialog)").into(),
+            Ok(Some(file)) => format!("squashed into {file}: a database that applied the old files needs to start fresh (Reset and reseed, under Seeds)").into(),
             Ok(None) => "nothing to squash".into(),
             Err(e) => format!("{e:#}").into(),
         };
         cx.notify();
     }
 
-    /// Squash, or have the agent do it when files were changed by hand.
-    fn squash_row(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
+    /// What came of the last thing done here.
+    fn noted(&self, cx: &App) -> Option<Div> {
+        let muted = cx.theme().muted_foreground;
+        let note = self.note.clone();
+        (!note.is_empty()).then(|| div().text_sm().text_color(muted).child(note))
+    }
+
+    fn broken(&self, cx: &App) -> AnyElement {
+        let e = self.data.as_ref().err().cloned().unwrap_or_default();
+        let theme = cx.theme();
+        div().text_color(theme.danger).child(e).into_any_element()
+    }
+
+    /// The changes to the tables, or to one, the newest first.
+    pub fn timeline(&self, table: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Ok(d) = &self.data else {
+            return vec![self.broken(cx)];
+        };
         let theme = cx.theme().clone();
-        let files = &d.migrations.files;
-        let edited: Vec<String> = files
-            .iter()
-            .filter(|f| f.edited)
-            .map(|f| f.name.clone())
-            .collect();
-        let dir = format!("migrations/{}", db::dialect_dir(self.dialect));
-        let task = format!(
-            "Squash the migrations in {dir}/ into one file, now that the model has settled: call the proton migrate tool \
-             with squash: true and force: true (dialect {}), which writes {dir}/0001_init.sql from the model. {}Then check \
-             with the proton check tool (migrations: true) that the migrations match the schema. Do not change the Cedar \
-             schema or policies.",
-            db::dialect_dir(self.dialect),
-            if edited.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "These files were changed by hand: {}. Before squashing, read them (git has them too) and afterwards add \
-                     what their edits did that the new file lacks (indexes, extra statements, data fixes) to the end of \
-                     0001_init.sql. ",
-                    edited.join(", ")
-                )
+        let db = self.database.read(cx);
+        let pending: Option<Vec<String>> = (db.dialect() == Some(self.dialect))
+            .then(|| db.pending().map(|p| p.to_vec()))
+            .flatten();
+        let stuck = db.stuck();
+        let draft = d.migrations.draft.as_ref().map(|f| f.file.as_str());
+        let on = self.picked(d);
+        let mut out = Vec::new();
+        let mut entry = |pick: Pick, title: String, tables: Vec<String>, says: (String, Hsla)| {
+            if table.is_some_and(|t| !tables.iter().any(|x| x == t)) {
+                return;
             }
-        );
+            let on = table.is_none() && on.as_ref() == Some(&pick);
+            let mut names = tables
+                .iter()
+                .take(6)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if tables.len() > 6 {
+                names.push_str(&format!(" · {} more", tables.len() - 6));
+            }
+            out.push(
+                div()
+                    .id(("change", out.len()))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .cursor_pointer()
+                    .map(|d| match on {
+                        true => d.bg(theme.accent),
+                        false => d.hover(|s| s.bg(theme.muted)),
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .when(on, |d| d.text_color(theme.link))
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(names),
+                            ),
+                    )
+                    .child(div().text_sm().text_color(says.1).child(says.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pick(Some(pick.clone()), cx);
+                        cx.emit(SqlEvent::Migrations);
+                    }))
+                    .into_any_element(),
+            );
+        };
+        if self.changes() > 0 {
+            let sql: Vec<&str> = d
+                .migrations
+                .pending
+                .iter()
+                .map(|c| c.sql.as_str())
+                .collect();
+            let title = match sql.is_empty() {
+                true => "Atom's view of callers".into(),
+                false => sentence(&describe(&d.migrations.pending[0])),
+            };
+            let title = match sql.len() {
+                0 | 1 => title,
+                n => format!("{title}, and {} more", n - 1),
+            };
+            let says = ("Model change".into(), theme.warning);
+            entry(Pick::Model, title, tables_in(&sql.join("\n")), says);
+        }
+        for f in d.migrations.files.iter().rev() {
+            let is_draft = draft == Some(f.name.as_str());
+            let says = match &pending {
+                None => (String::new(), theme.muted_foreground),
+                Some(_) if is_draft && stuck => ("Older version applied".into(), theme.warning),
+                Some(p) if p.contains(&f.name) => ("Pending".into(), theme.warning),
+                Some(_) if is_draft => ("✓ Applied · draft".into(), theme.success),
+                Some(_) => ("✓ Applied".into(), theme.success),
+            };
+            entry(
+                Pick::File(f.name.clone()),
+                f.name.clone(),
+                tables_in(&f.text),
+                says,
+            );
+        }
+        if out.is_empty() {
+            let text = match table {
+                Some(t) => format!("No migration names {t}."),
+                None => "No migrations yet.".into(),
+            };
+            let muted = theme.muted_foreground;
+            out.push(div().text_color(muted).child(text).into_any_element());
+        }
+        out
+    }
+
+    /// What is under the list: what was picked, or what is newest.
+    fn picked(&self, d: &Data) -> Option<Pick> {
+        let there = |p: &Pick| match p {
+            Pick::Model => self.changes() > 0,
+            Pick::File(f) => d.migrations.files.iter().any(|x| x.name == *f),
+        };
+        self.pick.clone().filter(there).or_else(|| {
+            let last = d.migrations.files.last();
+            match self.changes() {
+                0 => last.map(|f| Pick::File(f.name.clone())),
+                _ => Some(Pick::Model),
+            }
+        })
+    }
+
+    pub fn migrations(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Ok(d) = &self.data else {
+            return self.broken(cx);
+        };
+        let theme = cx.theme().clone();
+        let db = self.database.read(cx);
+        let files = d.migrations.files.len();
+        let pending = db.pending().map(<[_]>::len);
+        let drift = self.drift.read(cx).found().map(<[_]>::len);
+        let facts = [
+            pending.map(|p| format!("{} applied", files.saturating_sub(p))),
+            Some(self.waits(cx).unwrap_or("✓ Schema matches".into())),
+            drift.map(|n| match n {
+                0 => "No drift".to_string(),
+                n => count(n, "difference", "differences"),
+            }),
+        ];
+        let stuck = db.why_stuck();
         let asked = self.squash_asked;
+        let edited = d.migrations.files.iter().any(|f| f.edited);
+        let entries = self.timeline(None, cx);
+        let card = self.picked(d).map(|p| self.change(d, &p, cx));
         div()
-            .pl_3()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
+            .flex_col()
+            .gap_4()
             .child(
-                Button::new("squash")
-                    .small()
-                    .map(|b| if asked { b.danger() } else { b.outline() })
-                    .label(if asked { format!("Replace {} files with one? Click again", files.len()) } else { format!("Squash {} files into one", files.len()) })
-                    .tooltip("Once the model has settled: one migration that creates the tables as they stand. A database that applied the old files needs to start fresh.")
-                    .disabled(!edited.is_empty())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.squash_asked {
-                            this.squash(cx);
-                        } else {
-                            this.squash_asked = true;
-                            cx.notify();
-                        }
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .children(facts.into_iter().flatten().map(ui::badge))
+                    .child(div().flex_1())
+                    .when(files > 1, |el| {
+                        el.child(
+                            Button::new("squash")
+                                .small()
+                                .map(|b| if asked { b.danger() } else { b.outline() })
+                                .label(match asked {
+                                    true => format!("Replace {files} files with one? Click again"),
+                                    false => "Squash…".into(),
+                                })
+                                .tooltip("Once the model has settled: one migration that creates the tables as they stand. A database that applied the old files needs to start fresh")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if edited {
+                                        // Hand edits are not Proton's to drop.
+                                        cx.emit(SqlEvent::Ask(this.squash_task()));
+                                    } else if this.squash_asked {
+                                        this.squash(cx);
+                                    } else {
+                                        this.squash_asked = true;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .children(stuck.map(|why| div().text_sm().text_color(theme.warning).child(why)))
+            .children(self.noted(cx))
+            .child(div().flex().flex_col().children(entries))
+            .children(card)
+            .children(self.differences(cx))
+            .into_any_element()
+    }
+
+    /// One change: what it does, its SQL, and what to do about it.
+    fn change(&self, d: &Data, pick: &Pick, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let m = &d.migrations;
+        let db = self.database.read(cx);
+        let dialect = match self.dialect {
+            Dialect::Postgres => "Postgres",
+            Dialect::Sqlite => "SQLite",
+        };
+        let row = || div().flex().flex_wrap().items_center().gap_2();
+        let file = match pick {
+            Pick::Model => None,
+            Pick::File(name) => m.files.iter().find(|f| f.name == *name),
+        };
+        let draft = (m.draft.as_ref()).filter(|x| file.is_some_and(|f| f.name == x.file));
+        let changes: Vec<Change> = match (file, draft) {
+            (None, _) => m.pending.clone(),
+            (_, Some(x)) if !x.by_hand => x.changes.clone(),
+            (Some(f), _) => statements(&f.text),
+        };
+        let view = m.view_change().filter(|_| file.is_none());
+        let mut text = match file {
+            Some(f) => f.text.clone(),
+            None => changes
+                .iter()
+                .map(change_text)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        if let Some(Some(v)) = view {
+            text.push_str(&format!("\n-- Atom's view of every caller\n{v}"));
+        }
+        let waits = file.is_some_and(|f| db.pending().is_some_and(|p| p.contains(&f.name)));
+        let first = file.and_then(|f| tables_in(&f.text).into_iter().next());
+        let (title, about) = match (file, draft) {
+            (None, _) => ("Not in a migration yet".to_string(), "Proposed from the model".to_string()),
+            (Some(f), Some(x)) if x.by_hand => (f.name.clone(), "Draft, changed by hand: it no longer follows the model. Finish it, and later changes go in the next one".into()),
+            (Some(f), Some(_)) => (f.name.clone(), "Draft: it follows the model as you change it. Finish it before you deploy".into()),
+            (Some(f), None) if f.edited => (f.name.clone(), "Changed by hand".into()),
+            (Some(f), None) => (f.name.clone(), "Written by Proton".into()),
+        };
+        let asked = self.discard_asked;
+        let head = row()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .when(file.is_none(), |el| {
+                el.child(
+                    Button::new("generate")
+                        .primary()
+                        .small()
+                        // Changed by hand, the draft is to be finished first.
+                        .disabled(m.draft.is_some())
+                        .label("Generate migration")
+                        .tooltip("Write these changes as a draft that follows the model until you finish it")
+                        .on_click(cx.listener(|this, _, _, cx| this.generate(cx))),
+                )
+            })
+            .when(draft.is_some(), |el| {
+                el.child(
+                    Button::new("draft-discard")
+                        .small()
+                        .map(|b| if asked { b.danger() } else { b.ghost() })
+                        .label(if asked { "Delete the file? Click again" } else { "Discard" })
+                        .tooltip("Delete this file, with any SQL you added to it. The model keeps its changes, which wait for a migration again")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !this.discard_asked {
+                                this.discard_asked = true;
+                                return cx.notify();
+                            }
+                            let discard = |dir: &Path, s: &Schema, d| {
+                                Ok(format!("discarded {}", draft::discard(dir, s, d, true)?))
+                            };
+                            this.change_migrations(discard, cx)
+                        })),
+                )
+                .child(
+                    Button::new("draft-finish")
+                        .small()
+                        .outline()
+                        .label("Finish")
+                        .tooltip("Keep it as it is: later changes go in the next migration")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let finish = |dir: &Path, s: &Schema, d| {
+                                Ok(format!("finished {}", draft::finish(dir, s, d)?))
+                            };
+                            this.change_migrations(finish, cx)
+                        })),
+                )
+            })
+            .when(waits, |el| {
+                el.child(
+                    Button::new("apply")
+                        .small()
+                        .primary()
+                        .label("Apply")
+                        .disabled(db.busy() || db.running() || db.stuck())
+                        .tooltip(match db.running() {
+                            true => "The running app applies it itself",
+                            false => "Run the migrations this database does not have, each in a transaction",
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.database.update(cx, |d, cx| d.apply(cx))
+                        })),
+                )
+            })
+            .when_some(first.filter(|_| !waits), |el, table| {
+                el.child(
+                    Button::new("explore")
+                        .small()
+                        .outline()
+                        .label(format!("Explore {table} →"))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(SqlEvent::Explore(table.clone()))
+                        })),
+                )
+            });
+        let mut lines: Vec<(String, Hsla)> = changes
+            .iter()
+            .map(|c| {
+                let (verb, on) = describe(c);
+                let (sign, color) = match verb.split(' ').next() {
+                    _ if c.note.is_some() => ("!", theme.warning),
+                    Some("new") => ("+", theme.success),
+                    Some("drop") => ("−", theme.danger),
+                    _ => ("~", theme.warning),
+                };
+                let note = c.note.as_ref().map(|n| format!(" · {n}"));
+                (
+                    format!("{sign}  {verb}  {on}{}", note.unwrap_or_default()),
+                    color,
+                )
+            })
+            .collect();
+        // A first migration makes everything: its tables say enough.
+        if lines.len() > 12 {
+            let all = lines.len();
+            lines.retain(|l| l.0.contains("  new table  "));
+            let rest = all - lines.len();
+            lines.push((
+                format!("+  {rest} indexes and other changes"),
+                theme.muted_foreground,
+            ));
+        }
+        let path = file.map(|f| self.workspace.read(cx).dir.join(&m.dir).join(&f.name));
+        let what = match file {
+            Some(f) => format!("the migration {}/{}", m.dir, f.name),
+            None => format!("the changes of the model that no {dialect} migration has yet (see the migrate tool, without writing)"),
+        };
+        let task = format!("Review {what}. Say in a few lines what it does to the tables and to the rows already in them, whether anything in it can lose data, lock a large table or fail on existing rows, and whether each new index earns its cost. Change nothing.");
+        ui::card(cx)
+            .child(head)
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{about} · {dialect}")),
+            )
+            .child(ui::label("Schema diff", cx).mt_2())
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(theme.success.opacity(0.08))
+                    .font_family(theme.mono_font_family.clone())
+                    .text_xs()
+                    .line_height(px(22.))
+                    .children(
+                        lines
+                            .into_iter()
+                            .map(|(l, color)| div().text_color(color).child(l)),
+                    ),
+            )
+            .child(
+                row()
+                    .mt_2()
+                    .child(ui::label("SQL", cx).flex_1())
+                    .children(path.map(|path| {
+                        ui::link("open-file", "Open file ↗", cx).text_sm().on_click(
+                            cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx)),
+                        )
                     })),
             )
-            .child(Button::new("ask-squash").small().ghost().label("Ask the agent to squash").tooltip("The agent squashes and carries hand edits over").on_click(cx.listener(move |_, _, _, cx| cx.emit(SqlEvent::Ask(task.clone())))))
-            .when(!edited.is_empty(), |d| d.child(div().text_sm().text_color(theme.warning).child("✎ files changed by hand: the agent keeps their edits")))
+            .child(
+                div()
+                    .id("change-sql")
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .rounded_md()
+                    .child(ui::sql(&text, false, cx).bg(theme.background).p_3()),
+            )
+            .child(
+                div().flex().child(
+                    Button::new("review")
+                        .small()
+                        .outline()
+                        .label("Ask agent to review")
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| cx.emit(SqlEvent::Ask(task.clone()))),
+                        ),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// Have the agent squash, as files were changed by hand.
+    fn squash_task(&self) -> String {
+        let folder = db::dialect_dir(self.dialect);
+        let edited: Vec<&str> = (self.data.iter())
+            .flat_map(|d| &d.migrations.files)
+            .filter(|f| f.edited)
+            .map(|f| f.name.as_str())
+            .collect();
+        format!(
+            "Squash the migrations in migrations/{folder}/ into one file, now that the model has settled: call the \
+             proton migrate tool with squash: true and force: true (dialect {folder}), which writes \
+             migrations/{folder}/0001_init.sql from the model. These files were changed by hand: {}. Before \
+             squashing, read them (git has them too) and afterwards add what their edits did that the new file \
+             lacks (indexes, extra statements, data fixes) to the end of 0001_init.sql. Then check with the proton \
+             check tool (migrations: true) that the migrations match the schema. Do not change the Cedar schema or \
+             policies.",
+            edited.join(", ")
+        )
     }
 
     /// Where the migrations no longer give the tables Cedar describes.
-    fn drift(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn differences(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
-        let findings = self.schema.read(cx).drift()?;
-        let dir = self
-            .workspace
-            .read(cx)
-            .dir
-            .join("migrations")
-            .join(db::dialect_dir(self.dialect));
-        let errors = findings.iter().filter(|f| f.error).count();
+        let found = (self.drift.read(cx).found())?;
+        if found.is_empty() {
+            return None;
+        }
+        let folder = db::dialect_dir(self.dialect);
+        let listed: Vec<String> = found
+            .iter()
+            .map(|f| {
+                let file = f.file.as_ref().map(|x| format!(" (from {x})"));
+                format!("{} {}{}", f.code, f.message, file.unwrap_or_default())
+            })
+            .collect();
         let task = format!(
-            "The {} migrations no longer give the tables the Cedar schema describes: {}. Fix it with a new migration in \
-             migrations/{}/ (do not edit migrations that may have run): match the columns, types, NULL, defaults, \
-             foreign keys, unique and check constraints Cedar gives; indexes and extra nullable columns may stay. Check \
-             with the proton check tool (migrations: true). Do not change the Cedar schema to match the SQL unless I ask.",
-            db::dialect_dir(self.dialect),
-            findings.iter().map(|f| format!("{} {}{}", f.code, f.message, f.file.as_ref().map(|x| format!(" (from {x})")).unwrap_or_default())).collect::<Vec<_>>().join("; "),
-            db::dialect_dir(self.dialect),
+            "The {folder} migrations no longer give the tables the Cedar schema describes: {}. Fix it with a new \
+             migration in migrations/{folder}/ (do not edit migrations that may have run): match the columns, types, \
+             NULL, defaults, foreign keys, unique and check constraints Cedar gives; indexes and extra nullable \
+             columns may stay. Check with the proton check tool (migrations: true). Do not change the Cedar schema to \
+             match the SQL unless I ask.",
+            listed.join("; ")
         );
-        Some(
+        let lines = found.iter().map(|f| {
+            let color = match f.error {
+                true => theme.danger,
+                false => theme.warning,
+            };
+            let file = f.file.clone().unwrap_or("not in a migration yet".into());
             div()
-                .flex()
-                .flex_col()
-                .gap_1()
+                .text_sm()
+                .child(div().text_color(color).child(f.message.clone()))
                 .child(
                     div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(div().text_sm().text_color(if findings.is_empty() { theme.success } else if errors > 0 { theme.danger } else { theme.warning }).child(if findings.is_empty() {
-                            "● They give the tables the model describes".to_string()
-                        } else {
-                            let count = |n: usize, one: &str| match n {
-                                0 => None,
-                                1 => Some(format!("1 {one}")),
-                                n => Some(format!("{n} {one}s")),
-                            };
-                            let counts = [count(errors, "error"), count(findings.len() - errors, "warning")];
-                            let counts: Vec<String> = counts.into_iter().flatten().collect();
-                            format!("The migrations differ from Cedar: {}", counts.join(", "))
-                        }))
-                        .when(!findings.is_empty(), |d| {
-                            d.child(Button::new("ask-drift").small().label("Ask the agent to fix the drift").tooltip("Hand these differences to the agent, to write a migration that fixes them").on_click(cx.listener(
-                                move |_, _, _, cx| cx.emit(SqlEvent::Ask(task.clone())),
-                            )))
-                        }),
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("{} · {file}", f.code)),
                 )
-                .children(findings.iter().enumerate().map(|(i, f)| {
-                    let path = f.file.as_ref().map(|file| dir.join(file));
+        });
+        let lines: Vec<Div> = lines.collect();
+        Some(
+            ui::card(cx)
+                .child(
                     div()
-                        .flex()
-                        .items_start()
-                        .gap_2()
-                        .text_sm()
-                        .child(div().text_color(if f.error { theme.danger } else { theme.warning }).child(f.code))
-                        .child(
-                            div().flex_1().min_w_0().child(f.message.clone()).child(
-                                div()
-                                    .font_family(theme.mono_font_family.clone())
-                                    .text_color(theme.muted_foreground)
-                                    .child(f.file.clone().unwrap_or_else(|| "not in a migration yet".into())),
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("The migrations differ from the model"),
+                )
+                .children(lines)
+                .child(
+                    div().flex().child(
+                        Button::new("ask-drift")
+                            .small()
+                            .outline()
+                            .label("Ask agent to fix")
+                            .on_click(
+                                cx.listener(move |_, _, _, cx| {
+                                    cx.emit(SqlEvent::Ask(task.clone()))
+                                }),
                             ),
-                        )
-                        .when_some(path, |d, path| {
-                            d.child(Button::new(("drift-open", i)).small().ghost().label("Open").tooltip("Open the migration that brought this in").on_click(cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx))))
-                        })
-                }))
+                    ),
+                )
                 .into_any_element(),
         )
     }
 
-    /// The open draft: what it changes, and finishing or discarding it.
-    fn draft(&self, draft: &Draft, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let asked = self.discard_asked;
-        let cards = draft.changes.iter().map(|c| change_card(c, cx));
-        let changes = div().flex().flex_col().gap_2().children(cards);
-        let (color, says) = match draft.by_hand {
-            true => (
-                theme.warning,
-                "Changed by hand, so it no longer follows the model. Finish it, and what the model changes since goes in the next one.",
-            ),
-            false => (
-                theme.muted_foreground,
-                "It follows the model as you change it. Finish it when the change is done, and always before you deploy it.",
-            ),
+    pub fn seeds(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Ok(d) = &self.data else {
+            return self.broken(cx);
         };
+        let theme = cx.theme().clone();
+        let db = self.database.read(cx);
+        let (open, busy) = (db.conn().is_some(), db.busy());
+        let new = db.unseeded().to_vec();
+        let old = db.old_seeds();
+        let picked = (self.seed.as_ref())
+            .and_then(|s| d.seeds.iter().find(|x| x.0.file == *s))
+            .or(d.seeds.last());
+        let name = |s: &Seed| s.file.trim_start_matches("seeds/").to_string();
+        let entries: Vec<_> = (d.seeds.iter().enumerate())
+            .map(|(i, (s, _))| {
+                let on = picked.is_some_and(|p| p.0.file == s.file);
+                let says = match (open, new.contains(&name(s)), s.only) {
+                    (_, _, Some(of)) if of != self.dialect => {
+                        ("For another database", theme.muted_foreground)
+                    }
+                    (false, ..) => ("", theme.muted_foreground),
+                    (_, true, _) => ("Not loaded", theme.warning),
+                    _ => ("✓ Loaded", theme.success),
+                };
+                let file = s.file.clone();
+                div()
+                    .id(("seed", i))
+                    .flex()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .cursor_pointer()
+                    .map(|d| match on {
+                        true => d.bg(theme.accent).text_color(theme.link),
+                        false => d.hover(|s| s.bg(theme.muted)),
+                    })
+                    .child(div().flex_1().min_w_0().truncate().child(name(s)))
+                    .child(div().text_sm().text_color(says.1).child(says.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.seed = Some(file.clone());
+                        cx.notify();
+                    }))
+            })
+            .collect();
+        let card = picked.map(|(s, text)| {
+            let path = self.workspace.read(cx).dir.join(&s.file);
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(ui::label(name(s), cx).flex_1())
+                        .child(ui::link("open-seed", "Open file ↗", cx).text_sm().on_click(
+                            cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx)),
+                        )),
+                )
+                .child(
+                    div()
+                        .p_4()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.muted)
+                        .font_family(theme.mono_font_family.clone())
+                        .text_xs()
+                        .child(text.clone()),
+                )
+        });
+        let reset = db
+            .own()
+            .then(|| self.database.update(cx, |d, cx| d.reset_button(cx)));
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_2()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.primary)
+            .gap_4()
             .child(
                 div()
                     .flex()
-                                        .items_center()
+                    .flex_wrap()
+                    .items_center()
                     .gap_2()
-                    .child(crate::ui::pill("draft", theme.primary))
-                    .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(format!("{}, {} change(s)", draft.file, draft.changes.len())))
                     .child(
-                        Button::new("draft-finish")
-                            .small()
-                            .primary()
-                            .label("Finish")
-                            .tooltip("Keep it as it is: later changes go in the next migration")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let finish = |dir: &Path, s: &Schema, d| {
-                                    Ok(format!("finished {}", draft::finish(dir, s, d)?))
-                                };
-                                this.change_migrations(finish, window, cx)
-                            })),
+                        div()
+                            .flex_1()
+                            .min_w(px(200.))
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child("Sample records for a new database. Add rows on a table writes one too."),
                     )
                     .child(
-                        Button::new("draft-discard")
+                        Button::new("ask-seed")
                             .small()
-                            .map(|b| if asked { b.danger() } else { b.outline() })
-                            .label(if asked { "Delete the file? Click again" } else { "Discard" })
-                            .tooltip("Delete this file, with any SQL you added to it. The model keeps its changes, which wait for a migration again")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if !this.discard_asked {
-                                    this.discard_asked = true;
-                                    return cx.notify();
-                                }
-                                let discard = |dir: &Path, s: &Schema, d| {
-                                    Ok(format!("discarded {}", draft::discard(dir, s, d, true)?))
-                                };
-                                this.change_migrations(discard, window, cx)
+                            .ghost()
+                            .label("Ask agent for more")
+                            .tooltip("Have the agent write seed data that exercises the access rules")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.database.update(cx, |d, cx| d.ask_seed(cx))
                             })),
-                    ),
+                    )
+                    .children(reset)
+                    .when(!new.is_empty(), |el| {
+                        el.child(
+                            Button::new("load-seeds")
+                                .small()
+                                .primary()
+                                .label(format!("Load {}", count(new.len(), "file", "files")))
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.database.update(cx, |d, cx| d.seed(cx))
+                                })),
+                        )
+                    }),
             )
-            .child(div().text_sm().text_color(color).child(says))
-            .child(self.fold(
-                "draft-changes",
-                "What it changes".into(),
-                || changes.into_any_element(),
-                cx,
-            ))
+            .when(old, |el| {
+                el.child(div().text_sm().text_color(theme.warning).child(
+                    "Files changed since they were loaded: Reset and reseed loads them as they are now.",
+                ))
+            })
+            .children(d.seed_errors.iter().map(|e| {
+                div().text_sm().text_color(theme.danger).child(e.clone())
+            }))
+            .children(self.noted(cx))
+            .child(match entries.is_empty() {
+                true => div().text_color(theme.muted_foreground).child("No seeds yet."),
+                false => div().flex().flex_col().children(entries),
+            })
+            .children(card)
             .into_any_element()
     }
 
-    /// Table changes not in a migration yet.
-    fn pending(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The indexes of `table`: those there are, and those the rules lack.
+    pub fn indexes(&self, table: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Ok(d) = &self.data else {
+            return self.broken(cx);
+        };
         let theme = cx.theme().clone();
-        let mono = theme.mono_font_family.clone();
-        let m = &d.migrations;
+        let muted = theme.muted_foreground;
+        let mut rows = d.indexes.clone();
+        if let Some(found) = self.database.read(cx).indexes() {
+            indexes::compare(&mut rows, found);
+        }
+        rows.retain(|r| r.table == table);
+        let model = d.tables.iter().find(|t| t.1 == table).map(|t| t.0.clone());
+        let title = |text: String| {
+            div()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text)
+        };
+        let cards: Vec<Div> = (rows.iter().enumerate())
+            .map(|(i, r)| {
+                let why = match &r.origin {
+                    Some(Origin::Declared(_)) if r.used.is_empty() => {
+                        "Declared; the access rules do without it".to_string()
+                    }
+                    Some(Origin::Declared(_)) => r.used.join("; "),
+                    Some(Origin::Unique(f)) => format!("No two share {}", f.join(", ")),
+                    Some(Origin::Search(f)) => format!("Searches {f}"),
+                    Some(Origin::Automatic(what)) => what.to_string(),
+                    None if r.leaves => "Removed: the next migration drops it".into(),
+                    None => "Added by hand, not from the model".into(),
+                };
+                // Only what is out of the ordinary.
+                let odd = match (&r.file, r.found) {
+                    (None, _) if r.origin.is_some() => Some("in the next migration"),
+                    (_, Some(false)) => Some("not in the database"),
+                    _ => None,
+                };
+                let declared = match (&r.origin, &r.model) {
+                    (Some(Origin::Declared(f)), Some(m)) => Some((m.clone(), f.clone())),
+                    _ => None,
+                };
+                let on = match r.unique {
+                    true => format!("unique {}", r.on),
+                    false => r.on.clone(),
+                };
+                ui::card(cx)
+                    .py_3()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_sm()
+                                    .text_color(theme.link)
+                                    .child(on),
+                            )
+                            .children(odd.map(|o| div().text_sm().text_color(theme.warning).child(o)))
+                            .children(declared.map(|(model, fields)| {
+                                Button::new(("index-remove", i))
+                                    .small()
+                                    .ghost()
+                                    .label("Remove")
+                                    .tooltip("Take it out of the model's @indexes; the next migration drops it")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let remove = crate::schema_edit::remove_index;
+                                        this.edit_indexes(&model, &fields, remove, "removed", cx)
+                                    }))
+                            })),
+                    )
+                    .child(div().text_sm().text_color(muted).child(plain(&why)))
+            })
+            .collect();
+        let tips = self.suggested(d, Some(table), cx);
+        let own =
+            model.filter(|m| crate::model_edit::declaring(self.workspace.read(cx), m).is_some());
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .map(|el| {
-                let el = el.children(m.draft.as_ref().map(|draft| self.draft(draft, cx)));
-                if m.up_to_date() {
-                    return el.child(div().text_sm().text_color(theme.success).child("● Nothing waits for a migration"));
-                }
-                let changes = m.pending.len() + usize::from(m.view_change().is_some());
+            .gap_3()
+            .children(self.noted(cx))
+            .when(!tips.is_empty(), |el| {
+                el.child(title(format!("Suggested · {}", tips.len())).text_color(theme.warning))
+                    .children(tips)
+            })
+            .child(title(format!("Installed · {}", rows.len())))
+            .children(cards)
+            .when_some(own, |el, model| {
+                let model = model.clone();
                 el.child(
                     div()
                         .flex()
-                        .flex_col()
                         .gap_2()
-                        .p_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(theme.warning)
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(format!("{changes} change(s) not in a migration yet")))
+                        .child(div().w(px(240.)).child(Input::new(&self.index).small()))
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().flex_1().min_w(px(120.)).child(Input::new(&self.name).small()))
-                                .child(
-                                    Button::new("generate").tooltip("Write these changes as the next migration, a draft that follows the model until you finish it")
-                                        .primary()
-                                        .small()
-                                        // Changed by hand, the draft is to be finished first.
-                                        .disabled(m.draft.is_some())
-                                        .label(if m.files.is_empty() { "Create first migration" } else { "Generate migration" })
-                                        .on_click(cx.listener(|this, _, window, cx| this.generate(window, cx))),
-                                ),
-                        )
-                        .children(m.pending.iter().map(|c| change_card(c, cx)))
-                        .when_some(m.view_change(), |d, view| {
-                            d.child(div().flex().flex_col().gap_1()
-                                .child(div().flex().items_center().gap_2().text_sm()
-                                    .child(crate::ui::pill("Atom", theme.link))
-                                    .child(div().font_family(mono.clone()).child("principal_info")))
-                                .child(div().text_xs().text_color(theme.muted_foreground).child("Atom's view of every caller, remade over the principal models' tables."))
-                                .when_some(view, |d, v| d.child(crate::ui::sql(v, false, cx))))
-                        }),
+                            Button::new("index-new")
+                                .small()
+                                .outline()
+                                .label("Add index")
+                                .tooltip("Its fields, in the order to search by. This edits @indexes in the schema")
+                                .disabled(self.index.read(cx).value().trim().is_empty())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.add_typed_index(&model, window, cx)
+                                })),
+                        ),
                 )
             })
+            .into_any_element()
     }
 
-    /// The indexes: why there is each, the migration that builds it, and
-    /// whether the database has it; those the rules lack; and a box to add one.
-    fn indexes(&self, rows: &[Row], d: &Data, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let mono = theme.mono_font_family.clone();
-        let muted = theme.muted_foreground;
-        // The built-in models last: their indexes are not the project's to change.
-        let (own, builtin): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|r| {
-            let model = r.model.as_ref();
-            r.origin.is_none() || model.is_some_and(|m| d.declared.contains(m))
-        });
-        let line = |i: usize, r: &Row, cx: &mut Context<Self>| {
-            let (kind, color, why) = match &r.origin {
-                Some(Origin::Declared(_)) => (
-                    "@indexes",
-                    theme.primary,
-                    match r.used.as_slice() {
-                        [] => "the access rules do without it".to_string(),
-                        used => used.join("; "),
-                    },
-                ),
-                Some(Origin::Unique(f)) => (
-                    "@unique",
-                    theme.link,
-                    format!("no two share {}", f.join(", ")),
-                ),
-                Some(Origin::Search(f)) => ("@search", theme.link, format!("searches {f}")),
-                Some(Origin::Automatic(what)) => ("automatic", muted, what.to_string()),
-                None if r.leaves => (
-                    "removed",
-                    theme.warning,
-                    "the next migration drops it".into(),
-                ),
-                None => ("by hand", theme.warning, "not from the model".into()),
-            };
-            let file = match (&r.file, &r.origin) {
-                (Some(f), _) => (f.clone(), muted),
-                (None, Some(_)) => ("in the next migration".into(), theme.warning),
-                (None, None) => ("in no migration".into(), theme.warning),
-            };
-            let found = r.found.map(|f| match f {
-                true => ("✓ database", theme.success),
-                false => ("not in database", theme.warning),
-            });
-            let what = match r.unique {
-                true => format!("{} unique {}", r.table, r.on),
-                false => format!("{} {}", r.table, r.on),
-            };
-            let declared = match (&r.origin, &r.model) {
-                (Some(Origin::Declared(f)), Some(m)) => Some((m.clone(), f.clone())),
-                _ => None,
-            };
-            let name = r.name.clone().unwrap_or("a constraint of the table".into());
-            div()
-                .id(("index-row", i))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x_3()
-                .gap_y_1()
-                .py_1()
-                .border_b_1()
-                .border_color(theme.border)
-                .text_sm()
-                .child(
-                    div()
-                        .id(("index-name", i))
-                        .w(px(260.))
-                        .font_family(mono.clone())
-                        .tooltip(crate::ui::tip(name))
-                        .child(what),
-                )
-                .child(div().w(px(80.)).flex().child(crate::ui::pill(kind, color)))
-                .child(div().flex_1().min_w(px(160.)).text_color(muted).child(why))
-                .child(div().w(px(170.)).text_color(file.1).child(file.0))
-                .child(
-                    div()
-                        .w(px(110.))
-                        .when_some(found, |el, (text, color)| el.text_color(color).child(text)),
-                )
-                .child(div().w(px(80.)).when_some(declared, |el, (model, fields)| {
-                    el.child(
-                        Button::new(("index-remove", i))
-                            .tooltip(
-                                "Take it out of the model's @indexes; the next migration drops it",
-                            )
-                            .small()
-                            .ghost()
-                            .label("Remove")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let remove = crate::schema_edit::remove_index;
-                                this.edit_indexes(&model, &fields, remove, "removed", cx)
-                            })),
-                    )
-                }))
-        };
-        let shown = |rows: &[&Row], from: usize, cx: &mut Context<Self>| {
-            let rows = rows.iter().enumerate();
-            rows.map(|(i, r)| line(from + i, r, cx)).collect::<Vec<_>>()
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_sm().text_color(muted).child(
-                "Proton makes these from the model. Add or remove one of yours here: that edits @indexes in the schema, and the next migration builds or drops it.",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().w(px(330.)).child(Input::new(&self.index).small()))
-                    .child(
-                        Button::new("index-new")
-                            .small()
-                            .label("Add index")
-                            .tooltip("Written as Model (field, field), in the order to search by")
-                            .on_click(cx.listener(|this, _, window, cx| this.add_typed_index(window, cx))),
-                    ),
-            )
-            .children(d.advice.iter().enumerate().map(|(i, a)| {
+    /// The indexes the rules would use and the model lacks.
+    fn suggested(&self, d: &Data, table: Option<&str>, cx: &mut Context<Self>) -> Vec<Div> {
+        let muted = cx.theme().muted_foreground;
+        let on = |m: &String| table.is_none_or(|t| d.tables.get(m).is_some_and(|x| x == t));
+        let advice = d.advice.iter().filter(|a| on(&a.model)).enumerate();
+        advice
+            .map(|(i, a)| {
                 let (model, fields) = (a.model.clone(), a.fields.clone());
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .text_sm()
-                    .child(crate::ui::pill("advised", theme.warning))
-                    .child(div().font_family(mono.clone()).child(format!("{} ({})", a.model, a.fields.join(", "))))
-                    .child(div().flex_1().min_w_0().text_color(muted).child(a.reason.clone()))
-                    .map(|el| match a.declarable {
-                        true => el.child(Button::new(("index", i)).tooltip("Add this index to the model's @indexes in the schema").small().label("Add to schema").on_click(cx.listener(move |this, _, _, cx| {
-                            this.edit_indexes(&model, &fields, crate::schema_edit::add_index, "added", cx)
-                        }))),
-                        false => el.child(div().text_color(muted).child("generated: declare it with @through")),
-                    })
-            }))
-            .children(shown(&own, 0, cx))
-            .when(!builtin.is_empty(), |el| {
-                let body = shown(&builtin, own.len(), cx);
-                let title = format!("On the built-in models ({})", builtin.len());
-                el.child(self.fold("builtin-indexes", title, || div().children(body).into_any_element(), cx))
+                let mono = cx.theme().mono_font_family.clone();
+                let of = match table {
+                    Some(_) => format!("({})", a.fields.join(", ")),
+                    None => format!("{} ({})", a.model, a.fields.join(", ")),
+                };
+                ui::card(cx)
+                    .py_3()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .font_family(mono)
+                                    .text_sm()
+                                    .child(of),
+                            )
+                            .map(|el| match a.declarable {
+                                true => el.child(
+                                    Button::new(("index", i))
+                                        .small()
+                                        .outline()
+                                        .label("Add to model")
+                                        .tooltip("Add it to the model's @indexes in the schema")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let add = crate::schema_edit::add_index;
+                                            this.edit_indexes(&model, &fields, add, "added", cx)
+                                        })),
+                                ),
+                                false => el.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(muted)
+                                        .child("declare it with @through"),
+                                ),
+                            }),
+                    )
+                    .child(div().text_sm().text_color(muted).child(plain(&a.reason)))
             })
-            .into_any_element()
+            .collect()
     }
 
-    /// A section that folds, open when its name is in `open`.
-    fn fold(
-        &self,
-        key: &'static str,
-        title: String,
-        body: impl FnOnce() -> AnyElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme().clone();
-        let open = self.open.contains(key);
+    /// Every suggested index, and how the database runs the list queries.
+    pub fn advice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Ok(d) = &self.data else {
+            return self.broken(cx);
+        };
+        let muted = cx.theme().muted_foreground;
+        let tips = self.suggested(d, None, cx);
+        let plans = self.database.update(cx, |d, cx| d.plans(cx));
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .id(key)
-                    .flex()
-                    .gap_2()
-                    .cursor_pointer()
-                    .font_weight(FontWeight::BOLD)
-                    .hover(|s| s.text_color(theme.link))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.open.remove(key) {
-                            this.open.insert(key);
-                        }
-                        cx.notify();
-                    }))
-                    .child(if open { "▾" } else { "▸" })
-                    .child(title),
-            )
-            .when(open, |el| el.child(body()))
-            .into_any_element()
-    }
-
-    fn filters(&self, d: &Data, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let mono = theme.mono_font_family.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_sm().text_color(theme.muted_foreground).child(
-                "Generated from the policies, as proved. Click one to run it with the tables, with sample values and every role taken as not held; or pick a role to take as held.",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_sm()
-                    .child("Role")
-                    .child(div().w(px(180.)).child(Select::new(&self.roles).small())),
-            )
-            .children(d.filters.iter().enumerate().map(|(i, f)| {
-                let pick = sandbox::sample_without_roles(&f.model, &f.target, &f.sql, d.runtime, self.dialect);
-                div()
-                    .id(("filter", i))
-                    .p_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(theme.primary))
-                    .tooltip(crate::ui::tip("Run this with the tables, with sample values"))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(SqlEvent::Query(pick.clone()));
-                    }))
-                    .child(div().flex().gap_2().text_sm().child(div().font_weight(FontWeight::BOLD).child(f.model.clone())).child(div().font_family(mono.clone()).child(f.target.clone())))
-                    .child(crate::ui::sql(&f.sql, true, cx))
+            .gap_3()
+            .child(div().text_color(muted).child(match tips.is_empty() {
+                true => "The access rules have every index they would use.",
+                false => "Indexes the access rules would use. Each one takes space and slows writes a little, so small tables do without.",
             }))
+            .children(self.noted(cx))
+            .children(tips)
+            .children(plans)
             .into_any_element()
     }
-}
 
-/// A change of the tables: what it does, why to look at it, and its SQL.
-fn change_card(c: &Change, cx: &App) -> Div {
-    let theme = cx.theme();
-    let (verb, on) = describe(c);
-    let (verb, color) = match c.note.is_some() {
-        true => ("review", theme.warning),
-        false => (verb, theme.primary),
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .child(crate::ui::pill(verb, color))
-                .child(div().font_family(theme.mono_font_family.clone()).child(on)),
-        )
-        .when_some(c.note.clone(), |d, n| {
-            d.child(div().text_xs().text_color(theme.warning).child(n))
-        })
-        .when(c.commented, |d| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("Left commented out: Proton will not run it; edit the file to decide."),
-            )
-        })
-        .child(crate::ui::sql(&change_text(c), false, cx))
-}
-
-/// The section's name, with what wants a look in it.
-fn index_title(rows: &[Row], d: &Data) -> String {
-    let count = |of: fn(&Row) -> bool| rows.iter().filter(|r| of(r)).count();
-    let notes = [
-        (count(|r| r.origin.is_some() && r.file.is_none()), "new"),
-        (count(|r| r.leaves), "removed"),
-        (count(|r| r.found == Some(false)), "not in the database"),
-        (d.advice.len(), "advised"),
-    ];
-    let mut title = format!("Indexes ({}", rows.len());
-    for (n, what) in notes.into_iter().filter(|(n, _)| *n > 0) {
-        title.push_str(&format!(", {n} {what}"));
+    /// Show the filters of a table's rules in a dialog.
+    pub fn open_filters(this: Entity<Self>, table: String, window: &mut Window, cx: &mut App) {
+        this.update(cx, |v, _| {
+            let target = std::mem::take(&mut v.filter).1;
+            let target = Some(target).filter(|t| !t.is_empty());
+            v.filter = (table, target.unwrap_or("list".into()));
+        });
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title("Row filters and list queries")
+                .w(px(660.))
+                .child(this.clone())
+        });
     }
-    title + ")"
 }
 
 /// `Order (shop, status)` as a model and its fields, when they are there and
@@ -1094,154 +1318,146 @@ fn typed_index(text: &str, s: &Schema) -> Result<(String, Vec<String>), String> 
     Ok((name.to_string(), fields))
 }
 
-/// A part of the view: its name, and what it is for.
-fn section(name: &'static str, note: &'static str, cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(div().font_weight(FontWeight::BOLD).child(name))
-        .child(
-            div()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(note),
-        )
-}
-
-fn script(text: String, note: &'static str, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(note),
-        )
-        .child(crate::ui::sql(&text, false, cx))
-        .into_any_element()
-}
-
+/// The filters of a table's rules, as its dialog shows them.
 impl Render for SqlView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let bar = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .p_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                Button::new("schema-toggle")
-                    .tooltip("Show or hide the tables, as the model, each migration and the database have them")
-                    .small()
-                    .label("Compare tables")
-                    .map(|b| crate::ui::chosen(b, self.show_schema, cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_schema = !this.show_schema;
-                        cx.notify();
-                    })),
-            )
-            .child(
+        let Ok(d) = &self.data else {
+            return self.broken(cx);
+        };
+        let (table, target) = self.filter.clone();
+        let filters: Vec<&Filter> = (d.filters.iter())
+            .filter(|f| d.tables.get(&f.model) == Some(&table))
+            .collect();
+        let Some(f) = (filters.iter().find(|f| f.target == target)).or(filters.last()) else {
+            let text = format!("No rules let anyone read or change {table} through the API.");
+            return div()
+                .text_color(theme.muted_foreground)
+                .child(text)
+                .into_any_element();
+        };
+        let roles = self.workspace.read(cx).project.as_ref();
+        let roles = roles
+            .and_then(|p| p.schema.as_ref())
+            .map(|s| s.roles.clone());
+        let row = |label: &'static str| {
+            div().flex().flex_wrap().items_center().gap_1().child(
                 div()
-                    .ml_2()
+                    .w(px(60.))
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(self.note.clone()),
-            );
-        let main = match &self.data {
-            Err(e) => div()
-                .p_4()
-                .text_color(theme.danger)
-                .child(e.clone())
-                .into_any_element(),
-            Ok(d) => {
-                let filters = self.filters(d, cx);
-                // Beside each other where there is room, else one below the other.
-                let half = || div().flex_1().min_w(px(400.)).flex().flex_col().gap_5();
-                let tables = half().child(self.database.clone()).child(self.files(d, cx));
-                // Long, and wide as SQL is: below both, over the whole width.
-                let mut rows = d.indexes.clone();
-                if let Some(found) = self.database.read(cx).indexes() {
-                    indexes::compare(&mut rows, found);
-                }
-                let listed = self.indexes(&rows, d, cx);
-                let mut below = div()
-                    .flex()
-                    .flex_col()
-                    .gap_5()
-                    .child(self.fold("indexes", index_title(&rows, d), || listed, cx))
-                    .child(self.fold(
-                        "filters",
-                        format!("Row filters and list queries ({})", d.filters.len()),
-                        || filters,
-                        cx,
-                    ));
-                if let Some(rls) = d.rls.clone() {
-                    let body = script(rls, "The same rules enforced by Postgres on every query: the application sets proton.caller, proton.caller_kind and proton.tenant; membership and roles come from the membership table. Apply it as the tables' owner.", cx);
-                    below = below.child(self.fold("rls", "Row-level security".into(), || body, cx));
-                }
-                if let Some(m) = d.materialize.clone() {
-                    let body = script(m, "Who may read each record of the @materialize models, kept in access tables by triggers; their list queries look it up.", cx);
-                    below = below.child(self.fold(
-                        "materialize",
-                        "Materialized access".into(),
-                        || body,
-                        cx,
-                    ));
-                }
-                div()
-                    .id("sql-main")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .flex_wrap()
-                            .items_start()
-                            .gap_6()
-                            .child(tables),
-                    )
-                    .child(below.flex_shrink_0())
-                    .into_any_element()
-            }
+                    .child(label),
+            )
         };
-        div().size_full().flex().flex_col().child(bar).child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .when(self.show_schema, |el| {
-                    el.child(
-                        div()
-                            .w(px(300.))
-                            .flex_shrink_0()
-                            .h_full()
-                            .border_r_1()
-                            .border_color(theme.border)
-                            .child(self.schema.clone()),
-                    )
+        let pick = |id: String, label: String, on: bool| {
+            Button::new(SharedString::from(id))
+                .small()
+                .label(label)
+                .map(|b| {
+                    if on {
+                        ui::chosen(b, true, cx)
+                    } else {
+                        b.ghost()
+                    }
                 })
-                .child(main),
-        )
+        };
+        let role = std::iter::once(None).chain(roles.into_iter().flatten().map(Some));
+        let roles: Vec<Button> = role
+            .map(|r| {
+                let label = r.clone().unwrap_or("None".into());
+                pick(format!("role-{label}"), label, self.role == r).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.role = r.clone();
+                        this.refresh(cx);
+                    },
+                ))
+            })
+            .collect();
+        let actions: Vec<Button> = (filters.iter())
+            .map(|x| {
+                let t = x.target.clone();
+                pick(format!("action-{t}"), t.clone(), x.target == f.target).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.filter.1 = t.clone();
+                        cx.notify();
+                    },
+                ))
+            })
+            .collect();
+        let sample =
+            sandbox::sample_without_roles(&f.model, &f.target, &f.sql, d.runtime, self.dialect);
+        let shown = ui::sql(&f.sql, true, cx).p_3();
+        let script = |id: &'static str, text: &'static str, tip: &'static str| {
+            Button::new(id).small().outline().label(text).tooltip(tip)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("What the policies let a caller reach in {table}.")),
+            )
+            .child(row("Role").children(roles))
+            .child(row("Action").children(actions))
+            .child(div().id("filter-sql").max_h(px(320.)).overflow_y_scroll().child(shown))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("load-filter")
+                            .primary()
+                            .label("Load SQL into editor")
+                            .tooltip("With sample values for person #10 of tenant #1, to edit and run")
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                window.close_dialog(cx);
+                                cx.emit(SqlEvent::Query(table.clone(), sample.clone()));
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .when(d.materialize, |el| {
+                        el.child(
+                            script("build-access", "Build access tables", "Create the access tables of the @materialize models, with their triggers")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.database.update(cx, |d, cx| d.build_access(cx))
+                                })),
+                        )
+                    })
+                    .when(d.rls, |el| {
+                        el.child(
+                            script("apply-rls", "Apply row-level security", "Install the same rules in Postgres, which then enforces them on every query")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.database.update(cx, |d, cx| d.apply_rls(cx))
+                                })),
+                        )
+                    }),
+            )
+            .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::typed_index;
+    use super::{named, statements, typed_index};
+
+    #[test]
+    fn a_migration_is_named_after_its_first_change() {
+        let of = |sql: &str| named(&statements(sql));
+        assert_eq!(
+            of("-- why\nALTER TABLE \"order\" ADD COLUMN \"note\" TEXT;\n"),
+            "add_column_order_note"
+        );
+        assert_eq!(
+            of("CREATE TABLE \"tag\" (\n  id INT\n);\nCREATE INDEX \"x\" ON \"tag\" (id);\n"),
+            "add_table_tag"
+        );
+        assert_eq!(of("-- nothing\n"), "update");
+    }
 
     #[test]
     fn an_index_is_typed_as_the_list_shows_it() {

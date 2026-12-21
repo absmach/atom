@@ -49,13 +49,6 @@ pub enum UiView {
     Build,
 }
 
-/// What Data shows.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DataView {
-    Tables,
-    Setup,
-}
-
 /// What Design shows beside the source.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DesignView {
@@ -119,19 +112,6 @@ const ACCESS_VIEWS: [(AccessView, &str, &str); 4] = [
     ),
 ];
 
-const DATA_VIEWS: [(DataView, &str, &str); 2] = [
-    (
-        DataView::Tables,
-        "Tables",
-        "Look around in the database, run queries and add rows",
-    ),
-    (
-        DataView::Setup,
-        "Setup",
-        "The database itself, migrations, seeds, indexes and generated SQL",
-    ),
-];
-
 const UI_VIEWS: [(UiView, &str, &str); 3] = [
     (
         UiView::Screens,
@@ -165,7 +145,6 @@ pub struct Studio {
     cedar: Entity<EditorState>,
     sql: Entity<SqlView>,
     explorer: Entity<ExplorerView>,
-    data: DataView,
     proofs: Entity<ProofsView>,
     matrix: Entity<MatrixView>,
     tests: Entity<TestsView>,
@@ -197,10 +176,7 @@ impl Studio {
             e
         });
         let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
-        let explorer = {
-            let db = sql.read(cx).database.clone();
-            cx.new(|cx| ExplorerView::new(workspace.clone(), db, window, cx))
-        };
+        let explorer = cx.new(|cx| ExplorerView::new(workspace.clone(), sql.clone(), window, cx));
         let proofs = cx.new(|cx| ProofsView::new(workspace.clone(), window, cx));
         let matrix = cx.new(|cx| MatrixView::new(workspace.clone(), cx));
         let tests = cx.new(|cx| TestsView::new(workspace.clone(), window, cx));
@@ -238,28 +214,20 @@ impl Studio {
                 let ProofsEvent::Ask(task) = ev;
                 this.ask_agent(task, window, cx);
             }),
-            cx.subscribe_in(
-                &sql,
-                window,
-                |this, _, ev: &SqlEvent, window, cx| match ev {
-                    SqlEvent::Ask(task) => this.ask_agent(task, window, cx),
-                    SqlEvent::Query(sql) => {
-                        this.data = DataView::Tables;
-                        this.explorer
-                            .update(cx, |v, cx| v.set_query(sql.clone(), window, cx));
-                        cx.notify();
-                    }
-                },
-            ),
+            cx.subscribe_in(&sql, window, |this, _, ev: &SqlEvent, window, cx| {
+                if let SqlEvent::Ask(task) = ev {
+                    this.ask_agent(task, window, cx);
+                }
+            }),
+            cx.observe(&explorer, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &explorer,
                 window,
-                |this, _, ev: &ExplorerEvent, window, cx| {
-                    match ev {
-                        ExplorerEvent::Ask(task) => this.ask_agent(task, window, cx),
-                        ExplorerEvent::Setup => this.data = DataView::Setup,
+                |this, _, ev: &ExplorerEvent, window, cx| match ev {
+                    ExplorerEvent::Ask(task) => this.ask_agent(task, window, cx),
+                    ExplorerEvent::Settings => {
+                        DatabaseDialog::open(this.database.clone(), window, cx)
                     }
-                    cx.notify();
                 },
             ),
             cx.subscribe_in(
@@ -267,7 +235,6 @@ impl Studio {
                 window,
                 |this, _, ev: &DatabaseEvent, window, cx| match ev {
                     DatabaseEvent::Ask(task) => this.ask_agent(task, window, cx),
-                    DatabaseEvent::Setup => DatabaseDialog::open(this.database.clone(), window, cx),
                     DatabaseEvent::Reset => this.run.update(cx, |v, _| v.reset()),
                 },
             ),
@@ -311,7 +278,6 @@ impl Studio {
             database,
             workspace,
             tab,
-            data: DataView::Tables,
             design: DesignView::Model,
             access: AccessView::Who,
             ui: UiView::Screens,
@@ -720,6 +686,42 @@ impl Studio {
             .into_any_element()
     }
 
+    /// The agent, with what Data has to go with it: questions about the table
+    /// in view, and the record picked there.
+    fn with_aside(&mut self, agent: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let alone = self.popped.is_some() || self.split.is_collapsed(PaneId::Agent);
+        let data = self.tab == Tab::Data && !self.workspace.read(cx).is_empty();
+        let idle = self.agent.read(cx).idle();
+        let aside = self.explorer.update(cx, |v, cx| {
+            if v.alone != alone {
+                v.alone = alone;
+                cx.notify();
+            }
+            (data && !alone).then(|| v.aside(idle, cx)).flatten()
+        });
+        let Some(aside) = aside else {
+            return agent;
+        };
+        let theme = cx.theme();
+        let below = div().id("aside").overflow_y_scroll().bg(theme.sidebar);
+        let whole = div().size_full().flex().flex_col();
+        match idle {
+            // With no agent there, its few words take little room.
+            true => whole
+                .child(div().h(px(140.)).flex_shrink_0().child(agent))
+                .child(below.flex_1().min_h_0().child(aside)),
+            false => whole.child(div().flex_1().min_h_0().child(agent)).child(
+                below
+                    .max_h(relative(0.45))
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(aside),
+            ),
+        }
+        .into_any_element()
+    }
+
     fn header(
         &self,
         edges: (Option<PaneId>, Option<PaneId>),
@@ -843,15 +845,7 @@ impl Render for Studio {
                     (PaneId::Graph, "Model", beside),
                 ]
             }
-            Tab::Data => {
-                let view = match self.data {
-                    DataView::Tables => cached(&self.explorer),
-                    DataView::Setup => cached(&self.sql),
-                };
-                let pick = |this: &mut Self, v| this.data = v;
-                let view = self.with_views(DATA_VIEWS, self.data, pick, view, cx);
-                vec![(PaneId::Main, "Data", view)]
-            }
+            Tab::Data => vec![(PaneId::Main, "Data", cached(&self.explorer))],
             Tab::Access => {
                 let view = match self.access {
                     AccessView::Who => cached(&self.matrix),
@@ -921,6 +915,7 @@ impl Render for Studio {
                 )
                 .into_any_element(),
         };
+        let agent = self.with_aside(agent, cx);
         panes.push((PaneId::Agent, "Agent", agent));
         let ids: Vec<PaneId> = panes.iter().map(|p| p.0).collect();
         let edges = self.split.edges(&ids);
