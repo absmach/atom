@@ -133,6 +133,22 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
     kept
 }
 
+/// What would be advised if `model` did not declare its index on `fields`:
+/// what the rules use that index for. Empty when they do without it.
+pub fn without(schema: &Schema, model: &str, fields: &[String]) -> Vec<Advice> {
+    let mut less = schema.clone();
+    if let Some(m) = less.models.get_mut(model) {
+        m.indexes.retain(|ix| ix != fields);
+    }
+    let now = advise(schema);
+    let mut then = advise(&less);
+    then.retain(|a| {
+        !now.iter()
+            .any(|n| n.model == a.model && n.fields == a.fields)
+    });
+    then
+}
+
 /// `lists`: the rule filters lists, rather than being asked about one record.
 fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mut Vec<Advice>) {
     let rule = match (lists, what) {

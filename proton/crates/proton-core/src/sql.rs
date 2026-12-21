@@ -11,7 +11,7 @@ use crate::policy::Op;
 use crate::policy::{Action, Pred, Target, Term};
 use crate::schema::{Field, FieldType, Lit, Model, Runtime, Scalar, Schema, Scope};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -259,6 +259,54 @@ pub fn tables(schema: &Schema, d: Dialect) -> Vec<Table> {
         .collect()
 }
 
+/// Why a table has an index.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Origin {
+    /// `@indexes`, with these fields.
+    Declared(Vec<String>),
+    /// `@unique`, with these fields.
+    Unique(Vec<String>),
+    /// `@search`, of this field.
+    Search(String),
+    /// Proton's own: what it is for.
+    Automatic(&'static str),
+}
+
+/// An index of a model's table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Index {
+    pub model: String,
+    pub table: String,
+    /// `None` for a `UNIQUE` constraint, which the database names.
+    pub name: Option<String>,
+    /// Its `CREATE INDEX` statement, or the constraint.
+    pub sql: String,
+    pub origin: Origin,
+}
+
+/// Every index the schema gives its tables, but for the primary keys.
+pub fn indexes(schema: &Schema, d: Dialect) -> Vec<Index> {
+    let mut out = Vec::new();
+    for m in table_order(schema).into_iter().filter(|m| !m.external) {
+        let (t, mut origins) = build(schema, m, d);
+        let named = t.indexes.into_iter().map(|(n, sql)| (Some(n), sql));
+        let constraints = t.constraints.into_iter().map(|c| (None, c));
+        for (name, sql) in constraints.chain(named) {
+            // A constraint that is no index (a foreign key, a check) has none.
+            if let Some(origin) = origins.remove(name.as_ref().unwrap_or(&sql)) {
+                out.push(Index {
+                    model: m.name.clone(),
+                    table: m.table.clone(),
+                    name,
+                    sql,
+                    origin,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// On Atom: every caller's id with its kind. Each principal model's table
 /// references its row, and so do Atom's own tables (credentials, sessions,
 /// ...): deleting a row here deletes the caller everywhere.
@@ -286,6 +334,13 @@ fn principals_table(schema: &Schema, d: Dialect) -> Table {
 }
 
 fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
+    build(schema, m, d).0
+}
+
+/// A model's table, and why it has each of its indexes, by the index's name
+/// or the text of its `UNIQUE` constraint.
+fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Origin>) {
+    let mut origins = HashMap::new();
     let mut cols: Vec<(String, String)> = vec![("id".into(), id_column(schema, d))];
     let mut cons = Vec::new();
     let atom = schema.runtime == Runtime::Atom;
@@ -473,6 +528,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             FieldType::Many { .. } => {}
         }
         if f.unique {
+            let origin = Origin::Unique(vec![f.name.clone()]);
             match (&m.soft_delete, &tenant_col) {
                 // Unique among the live rows only: a deleted row frees the
                 // value. A row with no tenant counts in a scope of its own.
@@ -488,6 +544,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                         _ => String::new(),
                     };
                     let name = format!("{}_{}_live", m.table, f.column);
+                    origins.insert(name.clone(), origin);
                     live_unique.push((
                         name.clone(),
                         format!(
@@ -499,15 +556,22 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                         ),
                     ));
                 }
-                (None, Some(tc)) if tc != &f.column => {
-                    cons.push(format!("UNIQUE ({}, {col})", ident(tc)))
+                (_, tc) => {
+                    cons.push(match tc.as_ref().filter(|tc| *tc != &f.column) {
+                        Some(tc) => format!("UNIQUE ({}, {col})", ident(tc)),
+                        None => format!("UNIQUE ({col})"),
+                    });
+                    origins.insert(cons[cons.len() - 1].clone(), origin);
                 }
-                _ => cons.push(format!("UNIQUE ({col})")),
             }
         }
     }
     if let Some(tc) = &tenant_col {
         cons.push(format!("UNIQUE ({}, id)", ident(tc)));
+        origins.insert(
+            cons[cons.len() - 1].clone(),
+            Origin::Automatic("keeps references within one tenant"),
+        );
     }
     if let (true, Some(c)) = (atom, &m.soft_delete) {
         let ty = match d {
@@ -535,6 +599,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             ident(&m.table),
             list.join(", ")
         );
+        origins.insert(name.clone(), Origin::Declared(ix.clone()));
         indexes.push((name, sql));
     }
     indexes.extend(live_unique);
@@ -547,6 +612,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             .map(|f| ident(&f.column))
             .collect();
         let name = short(format!("{}_{}_unique", m.table, set.join("_")));
+        origins.insert(name.clone(), Origin::Unique(set.clone()));
         if let Some(tc) = tenant_col.as_ref().filter(|tc| !cols.contains(&ident(tc))) {
             let optional = m.fields.values().any(|x| &x.column == tc && x.optional);
             cols.push(match optional {
@@ -575,7 +641,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         let lead = format!(" ({}", ident(col));
         ixs.iter().any(|(_, sql)| sql.contains(&lead))
     };
-    let mut auto: Vec<(String, Vec<String>)> = m
+    let mut auto: Vec<(String, Vec<String>, &str)> = m
         .parents
         .iter()
         .filter(|f| matches!(m.fields[*f].ty, FieldType::Ref { .. }))
@@ -583,13 +649,18 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             (
                 format!("{}_{}_parent", m.table, m.fields[f].column),
                 vec![m.fields[f].column.clone()],
+                "finds the records of a parent",
             )
         })
         .collect();
     if let Scope::Tenant { field } = &m.scope {
         if m.fields[field].optional {
             let c = m.fields[field].column.clone();
-            auto.push((format!("{}_{c}_list", m.table), vec![c, "id".into()]));
+            auto.push((
+                format!("{}_{c}_list", m.table),
+                vec![c, "id".into()],
+                "lists the records of a tenant",
+            ));
         }
     }
     // A reference another model's `@reverse` names: a list filter or a
@@ -600,6 +671,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
                 auto.push((
                     format!("{}_{}_reverse", m.table, f.column),
                     vec![f.column.clone()],
+                    "finds the records a @reverse names",
                 ));
             }
         }
@@ -610,6 +682,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
         auto.push((
             format!("{}_{}_cascade", m.table, f.column),
             vec![f.column.clone()],
+            "finds what a deletion takes with it",
         ));
     }
     if m.join {
@@ -619,11 +692,13 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             auto.push((
                 format!("{}_{}_owners", m.table, f.column),
                 vec![f.column.clone()],
+                "finds the lists a member is in",
             ));
         }
     }
-    for (name, cols) in auto {
+    for (name, cols, what) in auto {
         if !leads(&cols[0], &indexes) {
+            origins.insert(name.clone(), Origin::Automatic(what));
             let list = cols
                 .iter()
                 .map(|c| if c == "id" { c.clone() } else { ident(c) })
@@ -653,6 +728,7 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             .filter(|f| f.search.is_some() || reached(f))
         {
             let name = short(format!("{}_{}_search", m.table, f.column));
+            origins.insert(name.clone(), Origin::Search(f.name.clone()));
             let only = searched_while(m, f, "").map_or(String::new(), |w| format!(" WHERE {w}"));
             let sql = format!(
                 "CREATE INDEX {} ON {} USING gin ({} {TRIGRAMS}){only};",
@@ -667,6 +743,8 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     // once: giving it again renews it.
     if m.name == crate::schema::GRANT {
         let name = format!("{}_once", m.table);
+        let what = "gives a holder the same grant once";
+        origins.insert(name.clone(), Origin::Automatic(what));
         let nulls = match d {
             Dialect::Postgres => " NULLS NOT DISTINCT",
             Dialect::Sqlite => "",
@@ -686,12 +764,13 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
             cons.push(r#"CHECK (("group_type" IS NULL) = ("group_id" IS NULL))"#.into());
         }
     }
-    Table {
+    let table = Table {
         name: m.table.clone(),
         columns: cols,
         constraints: cons,
         indexes,
-    }
+    };
+    (table, origins)
 }
 
 /// What tells one grant from another: its tenant, record, template or
