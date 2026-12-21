@@ -11,9 +11,9 @@ use proton_cli::reset;
 use proton_cli::run::database::give_passwords;
 use proton_cli::seeds;
 use proton_core::list::{self, ListQuery, Value};
-use proton_core::schema::{Origin, Schema};
+use proton_core::schema::Schema;
 use proton_core::sql::Dialect;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// A list query's plan on the database, and the lines that scan a whole
@@ -189,22 +189,6 @@ pub fn explain(c: &mut Conn, schema: &Schema) -> Result<Vec<Plan>> {
         .collect::<anyhow::Result<Vec<_>>>()
 }
 
-/// The tables that are the app's: those of its own models, the members, and
-/// the ones these name directly.
-pub fn ours(schema: &Schema, tables: &[Table]) -> HashSet<String> {
-    let own: HashSet<&str> = (schema.models.values())
-        .filter(|m| {
-            matches!(m.origin, Origin::Project | Origin::Extended) || m.join || m.membership
-        })
-        .map(|m| m.table.as_str())
-        .collect();
-    let named = (tables.iter())
-        .filter(|t| own.contains(t.name.as_str()))
-        .flat_map(|t| t.columns.iter().filter_map(|c| c.to.as_deref()))
-        .filter(|t| *t != "principals");
-    own.iter().copied().chain(named).map(String::from).collect()
-}
-
 /// The rows of `sql` after the first `skip`, at most `limit`, with the names
 /// of the records they point at. `of` is the table they are of; without it
 /// the query is a person's own, which may change the database when `allow`ed.
@@ -218,7 +202,7 @@ pub fn rows(
 ) -> Result<(Page, HashMap<String, Named>)> {
     let page = match of {
         Some(_) => explore::read(c, sql, skip, limit)?,
-        None => explore::run(c, sql, allow, limit)?,
+        None => explore::run(c, sql, allow, (skip, limit))?,
     };
     let names = explore::named(c, all, of, &page).unwrap_or_default();
     Ok((page, names))
@@ -226,7 +210,7 @@ pub fn rows(
 
 #[cfg(test)]
 mod tests {
-    use super::{add_rows, apply, explain, explore, load_new, ours, rows, state, Dialect};
+    use super::{add_rows, apply, explain, explore, load_new, rows, state, Dialect};
     use proton_core::schema::{compile_for, Runtime, Source};
 
     #[test]
@@ -243,7 +227,7 @@ mod tests {
         c.batch(&proton_core::sql::ddl(&schema, Dialect::Sqlite))
             .unwrap();
         let tables = explore::tables(&mut c).unwrap();
-        let ours = ours(&schema, &tables);
+        let ours = proton_core::explore::app_tables(&schema, &tables);
         for t in ["tenants", "tag", "order", "order_tags", "human"] {
             assert!(ours.contains(t), "{t} in {ours:?}");
         }

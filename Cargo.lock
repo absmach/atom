@@ -607,6 +607,7 @@ dependencies = [
  "md-5",
  "metrics",
  "metrics-exporter-prometheus",
+ "proton-core",
  "rand 0.8.6",
  "regex",
  "ring",

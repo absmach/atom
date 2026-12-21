@@ -18,12 +18,12 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::db::Conn;
-use proton_cli::explore::{self, Named, Page, Table, View};
+use proton_cli::explore::{self, Named, Page, Shown as _, Table, View};
 use proton_cli::more;
 use proton_core::schema::{Origin, Scope};
 use proton_core::sql::Dialect;
 use proton_studio::{asks, database};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -74,7 +74,7 @@ pub struct ExplorerView {
     on_fixtures: bool,
     tables: Arc<Vec<Table>>,
     /// The tables that are the app's, not the runtime's.
-    ours: HashSet<String>,
+    ours: BTreeSet<String>,
     built_in: bool,
     /// The table in view.
     at: Option<String>,
@@ -300,7 +300,7 @@ impl TableDelegate for Grid {
         let of = self.table.as_ref().and_then(|t| t.column(&name));
         let key = match of {
             Some(c) if c.name == "id" => " · PK",
-            Some(c) if c.to.is_some() => " · FK",
+            Some(c) if c.to().is_some() => " · FK",
             _ => "",
         };
         div()
@@ -527,7 +527,7 @@ impl ExplorerView {
             fixtures: None,
             on_fixtures: false,
             tables: Arc::default(),
-            ours: HashSet::new(),
+            ours: BTreeSet::new(),
             built_in: false,
             at: None,
             view: View::default(),
@@ -632,7 +632,7 @@ impl ExplorerView {
                 }
                 let project = v.workspace.read(cx).project.as_ref();
                 if let Some(s) = project.and_then(|p| p.schema.as_ref()) {
-                    v.ours = database::ours(s, &v.tables);
+                    v.ours = proton_core::explore::app_tables(s, &v.tables);
                 }
                 *v.names.borrow_mut() = {
                     let columns = v.tables.iter().flat_map(|t| &t.columns);
@@ -1404,7 +1404,7 @@ impl ExplorerView {
         let mono = theme.mono_font_family.clone();
         let columns: Vec<Div> = (t.columns.iter().enumerate())
             .map(|(i, c)| {
-                let to = c.to.clone().map(|to| {
+                let to = c.to().map(str::to_string).map(|to| {
                     ui::link(("goes", i), format!("→ {to}"), cx).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.open(&to, View::default(), window, cx);

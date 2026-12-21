@@ -1,21 +1,24 @@
 //! A database to look around in: its tables and what they point at, their
-//! rows a page at a time, and the records around one. Reading is only ever
-//! that: a query here changes nothing, ends after a while and returns a page.
+//! rows a page at a time, and the records around one. What a statement may do
+//! and how a table is described is shared with Atom ([`proton_core::explore`]);
+//! this is the driver, and what only Studio's explorer asks for.
 
 use crate::db::Conn;
-use anyhow::{bail, ensure, Context as _, Result};
+use anyhow::{Context as _, Result};
 use postgres::SimpleQueryMessage as Message;
+use proton_core::explore::{self as shared, Cells, Reading, Veil, LONGEST, MOST_ROWS};
+pub use proton_core::explore::{
+    Column, Index, Name, Naming, Page, Query, Refusal, SeenAs, Sight, Table,
+};
 use proton_core::project::Project;
-use proton_core::schema::Runtime;
+use proton_core::schema::{Runtime, Schema};
 use proton_core::sql::{ident, Dialect};
+use rusqlite::fallible_iterator::FallibleIterator as _;
 use rusqlite::types::ValueRef;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
-use std::sync::mpsc;
-use std::time::Duration;
+use std::time::Instant;
 
-/// How long a query may take.
-const LONGEST: Duration = Duration::from_secs(10);
 /// What an id of a seed starts with; its number follows, in hex.
 const SEEDED: &str = "00000000-0000-4000-8000-";
 /// What is said of a statement that would do more than read.
@@ -24,37 +27,6 @@ pub const READS: &str = "This would change the database, and the editor only rea
 const NAMES: [&str; 8] = [
     "name", "title", "label", "subject", "email", "alias", "filename", "code",
 ];
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Column {
-    pub name: String,
-    pub ty: String,
-    pub nullable: bool,
-    pub default: Option<String>,
-    /// The table whose record it names.
-    pub to: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Table {
-    pub name: String,
-    pub columns: Vec<Column>,
-    pub checks: Vec<String>,
-    pub rows: Option<i64>,
-    /// The kind of caller its records are, on Atom.
-    pub kind: Option<String>,
-}
-
-/// Rows as a query gives them; `None` is NULL.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Page {
-    pub columns: Vec<String>,
-    pub rows: Vec<Vec<Option<String>>>,
-    /// There are more after these.
-    pub more: bool,
-    /// How many rows it changed, where it may.
-    pub changed: Option<u64>,
-}
 
 /// The rows of a table a person asked for.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,64 +41,48 @@ pub struct View {
 
 /// The tables with their references and row counts, by name.
 pub fn tables(c: &mut Conn) -> Result<Vec<Table>> {
-    let mut out = Vec::new();
-    for t in c.shape()? {
-        let count = format!("SELECT count(*) FROM {}", ident(&t.name));
-        let rows = read(c, &count, 0, 1).ok();
-        let rows = rows.and_then(|p| p.rows.first()?.first()?.as_ref()?.parse().ok());
-        let to: HashMap<String, String> = t.keys.iter().filter_map(|k| reference(k)).collect();
-        let kind = t.columns.iter().find(|c| c.name == "kind").and_then(|c| {
-            let text = c.default.as_ref()?.strip_prefix('\'')?;
-            Some(text.split_once('\'')?.0.to_string())
-        });
-        let columns = t.columns.into_iter().map(|c| Column {
-            to: to.get(&c.name).filter(|_| c.name != "id").cloned(),
-            name: c.name,
-            ty: c.ty,
-            nullable: c.nullable,
-            default: c.default,
-        });
-        out.push(Table {
-            columns: columns.collect(),
-            name: t.name,
-            checks: t.checks,
-            rows,
-            kind: kind.filter(|_| to.get("id").is_some_and(|t| t == "principals")),
-        });
+    let d = c.dialect();
+    let mut catalog: [Vec<Cells>; 4] = Default::default();
+    for (rows, sql) in catalog.iter_mut().zip(shared::catalog(d)) {
+        if !sql.is_empty() {
+            *rows = all(c, sql)?;
+        }
+    }
+    let mut out = shared::tables(catalog, d);
+    for sql in shared::counts(&out) {
+        let rows = all(c, &sql)?;
+        shared::counted(&mut out, &rows);
     }
     Ok(out)
 }
 
-/// The column of a foreign key that holds the other record's id, and its
-/// table: `(shop_id, owner_id) → "human" (tenant_id, id)`.
-fn reference(key: &str) -> Option<(String, String)> {
-    let (from, to) = key.split_once(" → ")?;
-    let (table, rest) = to.split_once('(')?;
-    let list = |s: &str| -> Vec<String> {
-        s.trim_matches(['(', ')', ' '])
-            .split(',')
-            .map(|c| c.trim().trim_matches('"').to_string())
-            .collect()
-    };
-    let at = list(rest.split_once(')')?.0)
-        .iter()
-        .position(|c| c == "id")?;
-    let table = table.trim().trim_matches('"').to_string();
-    Some((list(from).into_iter().nth(at)?, table))
+/// Every row of a query of Proton's own.
+fn all(c: &mut Conn, sql: &str) -> Result<Vec<Cells>> {
+    match c {
+        Conn::Sqlite(c, _) => {
+            let mut stmt = c.prepare(sql)?;
+            let rows = stmt.query_map([], cells)?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        }
+        Conn::Pg(c, _) => Ok(rows_of(c.simple_query(sql)?)),
+    }
 }
 
-impl Table {
-    pub fn column(&self, name: &str) -> Option<&Column> {
-        self.columns.iter().find(|c| c.name == name)
-    }
+/// What Studio's own explorer asks of a table.
+pub trait Shown {
+    fn label(&self) -> Option<&str>;
+    fn chosen(&self, column: &str) -> bool;
+    fn select(&self, v: &View, d: Dialect) -> String;
+}
 
+impl Shown for Table {
     /// The column that names its records.
-    pub fn label(&self) -> Option<&str> {
+    fn label(&self) -> Option<&str> {
         NAMES.into_iter().find(|n| self.column(n).is_some())
     }
 
     /// Whether a check lets a column hold only one of a few values.
-    pub fn chosen(&self, column: &str) -> bool {
+    fn chosen(&self, column: &str) -> bool {
         self.checks.iter().any(|c| {
             let of = c
                 .trim_start_matches("CHECK")
@@ -140,7 +96,7 @@ impl Table {
     }
 
     /// The query for the rows of `v`.
-    pub fn select(&self, v: &View, d: Dialect) -> String {
+    fn select(&self, v: &View, d: Dialect) -> String {
         let mut cond: Vec<String> = v
             .only
             .iter()
@@ -206,8 +162,8 @@ impl Table {
 /// those that name any kind of caller too.
 pub fn incoming<'a>(all: &'a [Table], t: &Table) -> Vec<(&'a Table, &'a Column)> {
     let names = |c: &Column| {
-        let to = c.to.as_deref();
-        to == Some(t.name.as_str()) || (t.kind.is_some() && to == Some("principals"))
+        let to = c.to();
+        to == Some(t.name.as_str()) || (t.kind().is_some() && to == Some("principals"))
     };
     all.iter()
         // A caller's own row in `principals` is itself.
@@ -285,15 +241,8 @@ pub fn named(
     let mut ids: HashMap<&str, BTreeSet<String>> = HashMap::new();
     for (i, name) in page.columns.iter().enumerate() {
         let to: BTreeSet<&str> = match t {
-            Some(t) => t
-                .column(name)
-                .and_then(|c| c.to.as_deref())
-                .into_iter()
-                .collect(),
-            None => all
-                .iter()
-                .filter_map(|t| t.column(name)?.to.as_deref())
-                .collect(),
+            Some(t) => t.column(name).and_then(|c| c.to()).into_iter().collect(),
+            None => all.iter().filter_map(|t| t.column(name)?.to()).collect(),
         };
         if let (1, Some(to)) = (to.len(), to.first()) {
             let of = page.rows.iter().filter_map(|r| r[i].clone());
@@ -310,7 +259,7 @@ pub fn named(
         let any = to == "principals";
         for t in all
             .iter()
-            .filter(|t| t.name == to || (any && t.kind.is_some()))
+            .filter(|t| t.name == to || (any && t.kind().is_some()))
         {
             // What a query calls by such a name may be something else.
             for (id, label) in labels(c, t, &ids).unwrap_or_default() {
@@ -357,253 +306,356 @@ pub fn around(
     Ok(out)
 }
 
-/// The first word of a statement, past its comments.
-fn verb(sql: &str) -> String {
-    let mut rest = sql.trim_start();
-    loop {
-        rest = match (rest.strip_prefix("--"), rest.strip_prefix("/*")) {
-            (Some(r), _) => r.split_once('\n').map_or("", |r| r.1).trim_start(),
-            (_, Some(r)) => r.split_once("*/").map_or("", |r| r.1).trim_start(),
-            _ => break,
-        };
+/// Why a statement did not run, or what broke.
+#[derive(Debug)]
+pub enum Refused {
+    Refusal(Refusal),
+    Broken(anyhow::Error),
+}
+
+impl From<Refusal> for Refused {
+    fn from(why: Refusal) -> Self {
+        Self::Refusal(why)
     }
-    let end = rest
-        .find(|c: char| !c.is_ascii_alphabetic())
-        .unwrap_or(rest.len());
-    rest[..end].to_lowercase()
+}
+
+impl From<anyhow::Error> for Refused {
+    fn from(e: anyhow::Error) -> Self {
+        Self::Broken(e)
+    }
+}
+
+impl From<postgres::Error> for Refused {
+    fn from(e: postgres::Error) -> Self {
+        match e.as_db_error() {
+            Some(d) => Refusal::of(Some(d.code().code()), d.message(), d.hint()).into(),
+            None => Self::Broken(e.into()),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Refused {
+    fn from(e: rusqlite::Error) -> Self {
+        use rusqlite::Error::{SqlInputError, SqliteFailure};
+        match &e {
+            SqliteFailure(f, said) => {
+                let code = f.extended_code.to_string();
+                let said = said.clone().unwrap_or_else(|| f.to_string());
+                Refusal::of(Some(&code), &said, None).into()
+            }
+            SqlInputError { msg, .. } => Refusal::statement(msg).into(),
+            _ => Self::Broken(e.into()),
+        }
+    }
+}
+
+impl From<Refused> for anyhow::Error {
+    fn from(why: Refused) -> Self {
+        match why {
+            Refused::Refusal(Refusal::Writes) => anyhow::anyhow!(READS),
+            Refused::Refusal(Refusal::Statement(why)) => anyhow::anyhow!(why),
+            Refused::Broken(e) => e,
+        }
+    }
+}
+
+/// Answer `q`: a statement that changes nothing, `q.limit` of its rows after
+/// `q.offset`; or with `q.write` any number of them, all of which happen or
+/// none. `schema` is the app's, for what others may read.
+pub fn ask(c: &mut Conn, schema: Option<&Schema>, q: &Query) -> Result<Page, Refused> {
+    if shared::verb(&q.sql).is_empty() {
+        return Err(Refusal::statement("there is no statement to run").into());
+    }
+    let veil = match &q.seen_as {
+        Some(of) => Some(veil(c, schema, of, q)?),
+        None => None,
+    };
+    let past = (q.offset, q.limit.min(MOST_ROWS));
+    let page = match (&mut *c, q.write) {
+        (Conn::Pg(c, _), true) => write_pg(c, &q.sql, past.1),
+        (Conn::Pg(c, _), false) => read_pg(c, &q.sql, past, &q.names, veil.as_ref()),
+        (Conn::Sqlite(c, _), write) => {
+            let started = Instant::now();
+            c.progress_handler(10_000, Some(move || started.elapsed() > LONGEST));
+            let page = match write {
+                true => write_lite(c, &q.sql, past.1),
+                false => veiled(c, &q.sql, past, &q.names, veil.as_ref()),
+            };
+            c.progress_handler(0, None::<fn() -> bool>);
+            page
+        }
+    };
+    match (page, veil) {
+        (Err(Refused::Refusal(Refusal::Writes)), Some(_)) => Err(shared::only_reads().into()),
+        (Ok(page), Some(veil)) => Ok(Page {
+            unruled: veil.unruled,
+            ..page
+        }),
+        (page, _) => page,
+    }
+}
+
+/// What stands before the tables for `of`.
+fn veil(c: &mut Conn, schema: Option<&Schema>, of: &SeenAs, q: &Query) -> Result<Veil, Refused> {
+    let d = c.dialect();
+    let no = |why: String| Refused::from(Refusal::Statement(why));
+    let schema = schema.ok_or_else(|| no("the app's rules do not compile".into()))?;
+    if schema.runtime != Runtime::Atom {
+        return Err(no("only an app on Atom has callers to see as".into()));
+    }
+    let relations = all(c, shared::relations(d))?;
+    let platform = (relations.iter()).any(|r| r[1].as_deref() == Some("platform_roles"));
+    let who = shared::caller_sql(schema, of, platform, d).map_err(no)?;
+    let who = all(c, &who)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let ctx = shared::context(schema, of, &who, now).map_err(no)?;
+    let sights = shared::sights(schema, &ctx, d).map_err(no)?;
+    Ok(shared::veil(
+        &sights,
+        (&q.sql, q.write),
+        &q.names,
+        relations,
+        d,
+    )?)
 }
 
 /// Run one query that changes nothing: `limit` of its rows, after `skip`.
 pub fn read(c: &mut Conn, sql: &str, skip: usize, limit: usize) -> Result<Page> {
-    let verb = verb(sql);
-    ensure!(!verb.is_empty(), "there is no query to run");
-    match c {
-        Conn::Sqlite(c, _) => {
-            c.execute_batch("PRAGMA query_only = ON;")?;
-            let page = in_time(c, |c| lite(c, sql, skip, limit));
-            c.execute_batch("PRAGMA query_only = OFF;")?;
-            page
-        }
-        Conn::Pg(c, _) => {
-            // Rolled back as it goes out of scope.
-            let mut t = c.build_transaction().read_only(true).start()?;
-            t.batch_execute(&format!(
-                "SET LOCAL statement_timeout = {}",
-                LONGEST.as_millis()
-            ))?;
-            // Takes a single statement, so none can end the transaction.
-            let one = t.prepare(sql).map_err(said)?;
-            ensure!(
-                one.params().is_empty(),
-                "write the values in place of $1, $2, …"
-            );
-            let columns: Vec<String> = one.columns().iter().map(|c| c.name().into()).collect();
-            ensure!(!columns.is_empty(), "{READS}");
-            if ["explain", "show"].contains(&verb.as_str()) {
-                return Ok(taken(
-                    columns,
-                    t.simple_query(sql).map_err(said)?,
-                    usize::MAX,
-                ));
-            }
-            t.batch_execute(&format!("DECLARE page NO SCROLL CURSOR FOR {sql}"))
-                .map_err(said)?;
-            if skip > 0 {
-                t.batch_execute(&format!("MOVE FORWARD {skip} FROM page"))
-                    .map_err(said)?;
-            }
-            let next = format!("FETCH {} FROM page", limit + 1);
-            Ok(taken(columns, t.simple_query(&next).map_err(said)?, limit))
-        }
-    }
+    run(c, sql, false, (skip, limit))
 }
 
 /// Run what a person wrote: a query, or, where changes are allowed, anything.
-pub fn run(c: &mut Conn, sql: &str, allow: bool, limit: usize) -> Result<Page> {
-    // `WITH` may start either.
-    let reads = ["select", "values", "table", "explain", "show"];
-    match allow && !reads.contains(&verb(sql).as_str()) {
-        true => write(c, sql, limit),
-        false => read(c, sql, 0, limit),
+pub fn run(c: &mut Conn, sql: &str, allow: bool, (skip, limit): (usize, usize)) -> Result<Page> {
+    let mut q = Query {
+        sql: sql.into(),
+        write: false,
+        offset: skip,
+        limit,
+        names: Vec::new(),
+        seen_as: None,
+    };
+    match ask(c, None, &q) {
+        Err(Refused::Refusal(Refusal::Writes)) if allow => {
+            q.write = true;
+            Ok(ask(c, None, &q)?)
+        }
+        page => Ok(page?),
     }
 }
 
-/// Run statements that may change the database, all of them or none, and
-/// return up to `limit` rows of what they return.
-pub fn write(c: &mut Conn, sql: &str, limit: usize) -> Result<Page> {
-    ensure!(!verb(sql).is_empty(), "there is no statement to run");
-    match c {
-        Conn::Sqlite(c, _) => {
-            c.execute_batch("BEGIN IMMEDIATE;")?;
-            let before = c.total_changes();
-            let page = in_time(c, |c| {
-                let one = c.prepare(sql).map(|s| s.column_count() > 0);
-                match one {
-                    Ok(true) => lite(c, sql, 0, limit),
-                    Ok(false) | Err(rusqlite::Error::MultipleStatement) => {
-                        c.execute_batch(sql)?;
-                        Ok(Page::default())
-                    }
-                    Err(e) => Err(e.into()),
-                }
-            });
-            match page.and_then(|p| Ok((p, c.execute_batch("COMMIT;")?))) {
-                Ok((mut page, ())) => {
-                    page.changed = Some(c.total_changes() - before);
-                    Ok(page)
-                }
-                Err(e) => {
-                    let _ = c.execute_batch("ROLLBACK;");
-                    Err(e)
-                }
-            }
+fn read_pg(
+    c: &mut postgres::Client,
+    sql: &str,
+    (skip, limit): (usize, usize),
+    names: &[Naming],
+    veil: Option<&Veil>,
+) -> Result<Page, Refused> {
+    // Rolled back as it goes out of scope. The views come first; from then on
+    // nothing may change.
+    let mut t = c.build_transaction().read_only(veil.is_none()).start()?;
+    let limits = LONGEST.as_millis();
+    t.batch_execute(&format!("SET LOCAL statement_timeout = {limits}"))?;
+    if let Some(veil) = veil {
+        t.batch_execute(&format!("{}; SET TRANSACTION READ ONLY", veil.put))?;
+    }
+    // Takes a single statement, so none can end the transaction.
+    let one = match t.prepare(sql) {
+        Err(e) if (e.as_db_error()).is_some_and(|d| d.message().contains("multiple commands")) => {
+            return Err(Refusal::Writes.into())
         }
-        Conn::Pg(c, _) => {
-            let mut t = c.transaction()?;
-            t.batch_execute(&format!(
-                "SET LOCAL statement_timeout = {}",
-                LONGEST.as_millis()
-            ))?;
-            let said_back = t.simple_query(sql).map_err(said)?;
-            t.commit().map_err(said)?;
-            let changed = said_back.iter().map(|m| match m {
-                Message::CommandComplete(n) => *n,
-                _ => 0,
-            });
-            let changed = changed.sum();
-            let mut page = taken(Vec::new(), said_back, limit);
-            page.changed = Some(changed);
-            Ok(page)
+        one => one?,
+    };
+    if !one.params().is_empty() {
+        return Err(Refusal::statement("write the values in place of $1, $2, …").into());
+    }
+    let columns: Vec<String> = one.columns().iter().map(|c| c.name().into()).collect();
+    let rows = match shared::reading(sql, Dialect::Postgres) {
+        Some(Reading::Paged) if !columns.is_empty() => {
+            match t.batch_execute(&format!("DECLARE page NO SCROLL CURSOR FOR {sql}")) {
+                // It is well formed, as it was prepared: a `WITH` that writes.
+                Err(e) if e.code().is_some_and(|c| c.code() == "42601") => {
+                    return Err(Refusal::Writes.into())
+                }
+                opened => opened?,
+            }
+            if skip > 0 {
+                t.batch_execute(&format!("MOVE FORWARD {skip} FROM page"))?;
+            }
+            rows_of(t.simple_query(&format!("FETCH {} FROM page", limit + 1))?)
+        }
+        Some(Reading::Whole) => rows_of(t.simple_query(sql)?),
+        _ => return Err(Refusal::Writes.into()),
+    };
+    let mut page = paged(columns, rows, limit);
+    for n in names {
+        if let Some(sql) = shared::naming(&page, n, Dialect::Postgres) {
+            // Only the names are lost, and with the transaction the rest.
+            let Ok(found) = t.simple_query(&sql) else {
+                break;
+            };
+            page.name(n, rows_of(found));
         }
     }
+    Ok(page)
 }
 
-/// What Postgres says is wrong, without the driver's own words.
-fn said(e: postgres::Error) -> anyhow::Error {
-    match e.as_db_error() {
-        Some(d) if d.code().code() == "57014" => {
-            anyhow::anyhow!("stopped after {} seconds", LONGEST.as_secs())
-        }
-        Some(d) if d.code().code() == "25006" => {
-            anyhow::anyhow!(READS)
-        }
-        Some(d) => match d.hint() {
-            Some(h) => anyhow::anyhow!("{} ({h})", d.message()),
-            None => anyhow::anyhow!("{}", d.message()),
-        },
-        None => e.into(),
-    }
-}
-
-/// The rows of the last result, `limit` of them.
-fn taken(mut columns: Vec<String>, messages: Vec<Message>, limit: usize) -> Page {
-    let mut rows: Vec<Vec<Option<String>>> = Vec::new();
-    for m in messages {
-        match m {
-            Message::RowDescription(of) => {
-                columns = of.iter().map(|c| c.name().into()).collect();
-                rows.clear();
-            }
-            Message::Row(r) => {
-                rows.push((0..r.len()).map(|i| r.get(i).map(String::from)).collect());
-            }
-            _ => {}
-        }
-    }
+fn paged(columns: Vec<String>, mut rows: Vec<Cells>, limit: usize) -> Page {
     let more = rows.len() > limit;
     rows.truncate(limit);
     Page {
         columns,
         rows,
         more,
-        changed: None,
+        ..Page::default()
     }
 }
 
-/// Interrupt `work` when it takes too long.
-fn in_time(
-    c: &rusqlite::Connection,
-    work: impl FnOnce(&rusqlite::Connection) -> Result<Page>,
-) -> Result<Page> {
-    let stop = c.get_interrupt_handle();
-    let (done, over) = mpsc::channel::<()>();
-    let watch = std::thread::spawn(move || {
-        if over.recv_timeout(LONGEST) == Err(mpsc::RecvTimeoutError::Timeout) {
-            stop.interrupt();
+fn write_pg(c: &mut postgres::Client, sql: &str, limit: usize) -> Result<Page, Refused> {
+    let mut t = c.transaction()?;
+    let limits = LONGEST.as_millis();
+    t.batch_execute(&format!("SET LOCAL statement_timeout = {limits}"))?;
+    let said = t.simple_query(sql)?;
+    let (mut results, mut changed, mut fresh) = (0, 0, true);
+    let (mut columns, mut rows) = (Vec::new(), Vec::new());
+    for next in said {
+        match next {
+            Message::Row(r) => {
+                if std::mem::take(&mut fresh) {
+                    columns = r.columns().iter().map(|c| c.name().into()).collect();
+                    rows.clear();
+                }
+                // What writes has to run to its end.
+                if rows.len() <= limit {
+                    rows.push(cells_pg(&r));
+                }
+            }
+            Message::CommandComplete(n) => {
+                (results, changed, fresh) = (results + 1, changed + n, true);
+            }
+            _ => {}
         }
-    });
-    let page = work(c);
-    drop(done);
-    let _ = watch.join();
-    page.map_err(|e| match e.downcast_ref::<rusqlite::Error>() {
-        Some(rusqlite::Error::SqliteFailure(f, _)) => match f.code {
-            rusqlite::ErrorCode::OperationInterrupted => {
-                anyhow::anyhow!("stopped after {} seconds", LONGEST.as_secs())
-            }
-            rusqlite::ErrorCode::ReadOnly => {
-                anyhow::anyhow!(READS)
-            }
-            _ => e,
-        },
-        Some(rusqlite::Error::MultipleStatement) => anyhow::anyhow!("run one query at a time"),
-        _ => e,
+    }
+    t.commit()?;
+    // PostgreSQL counts the rows a `SELECT` gives too.
+    let changed = (results < 2 || columns.is_empty()).then_some(changed);
+    Ok(Page {
+        changed,
+        ..paged(columns, rows, limit)
     })
 }
 
-fn lite(c: &rusqlite::Connection, sql: &str, skip: usize, limit: usize) -> Result<Page> {
-    let mut stmt = c.prepare(sql)?;
-    let columns: Vec<String> = stmt
-        .column_names()
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    if columns.is_empty() {
-        bail!(READS);
+fn rows_of(said: Vec<Message>) -> Vec<Cells> {
+    let rows = said.iter().filter_map(|m| match m {
+        Message::Row(r) => Some(cells_pg(r)),
+        _ => None,
+    });
+    rows.collect()
+}
+
+fn cells_pg(r: &postgres::SimpleQueryRow) -> Cells {
+    (0..r.len()).map(|i| r.get(i).map(shared::cut)).collect()
+}
+
+/// [`read_lite`] behind a veil, on a connection that is then as it was.
+fn veiled(
+    c: &rusqlite::Connection,
+    sql: &str,
+    past: (usize, usize),
+    names: &[Naming],
+    veil: Option<&Veil>,
+) -> Result<Page, Refused> {
+    let page = (|| {
+        if let Some(veil) = veil {
+            c.execute_batch(&veil.put)?;
+        }
+        c.execute_batch("PRAGMA query_only = ON")?;
+        read_lite(c, sql, past, names)
+    })();
+    c.progress_handler(0, None::<fn() -> bool>);
+    c.execute_batch("PRAGMA query_only = OFF")?;
+    if let Some(veil) = veil {
+        c.execute_batch(&veil.lift)?;
     }
-    let mut out = Page {
-        columns,
-        ..Page::default()
+    page
+}
+
+fn read_lite(
+    c: &rusqlite::Connection,
+    sql: &str,
+    (skip, limit): (usize, usize),
+    names: &[Naming],
+) -> Result<Page, Refused> {
+    if shared::reading(sql, Dialect::Sqlite).is_none() {
+        return Err(Refusal::Writes.into());
+    }
+    let mut each = rusqlite::Batch::new(c, sql);
+    let Some(mut stmt) = each.next()? else {
+        return Err(Refusal::Writes.into());
     };
-    let mut rows = stmt.query([])?;
-    let mut at = 0;
-    while let Some(r) = rows.next()? {
-        at += 1;
-        if at <= skip {
-            continue;
+    let columns: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+    let more = !matches!(each.next(), Ok(None));
+    if more || columns.is_empty() || !stmt.readonly() {
+        return Err(Refusal::Writes.into());
+    }
+    let rows = stmt.query_map([], cells)?.skip(skip).take(limit + 1);
+    let rows = rows.collect::<rusqlite::Result<_>>()?;
+    let mut page = paged(columns, rows, limit);
+    for n in names {
+        if let Some(sql) = shared::naming(&page, n, Dialect::Sqlite) {
+            let found = c.prepare(&sql).and_then(|mut s| {
+                let rows = s.query_map([], cells)?;
+                rows.collect::<rusqlite::Result<_>>()
+            });
+            page.name(n, found.unwrap_or_default());
         }
-        if out.rows.len() == limit {
-            out.more = true;
-            break;
+    }
+    Ok(page)
+}
+
+fn write_lite(c: &rusqlite::Connection, sql: &str, limit: usize) -> Result<Page, Refused> {
+    c.execute_batch("BEGIN IMMEDIATE")?;
+    let page = (|| {
+        let before = c.total_changes();
+        let mut page = Page::default();
+        let mut each = rusqlite::Batch::new(c, sql);
+        while let Some(mut stmt) = each.next()? {
+            let columns = stmt.column_names().iter().map(|n| n.to_string()).collect();
+            let (mut rows, mut said) = (Vec::new(), stmt.query([])?);
+            while let Some(r) = said.next()? {
+                // What writes has to run to its end.
+                if rows.len() <= limit {
+                    rows.push(cells(r)?);
+                }
+            }
+            if !rows.is_empty() {
+                page = paged(columns, rows, limit);
+            }
         }
-        let row = (0..out.columns.len()).map(|i| {
+        page.changed = Some(c.total_changes() - before);
+        c.execute_batch("COMMIT")?;
+        Ok(page)
+    })();
+    if page.is_err() {
+        // Its own error is the one to tell; it may have ended it already.
+        let _ = c.execute_batch("ROLLBACK");
+    }
+    page
+}
+
+fn cells(r: &rusqlite::Row) -> rusqlite::Result<Cells> {
+    (0..r.as_ref().column_count())
+        .map(|i| {
             Ok(match r.get_ref(i)? {
                 ValueRef::Null => None,
                 ValueRef::Integer(v) => Some(v.to_string()),
                 ValueRef::Real(v) => Some(v.to_string()),
-                ValueRef::Text(t) => Some(String::from_utf8_lossy(t).into_owned()),
-                ValueRef::Blob(b) => Some(blob(b)),
+                ValueRef::Text(t) => Some(shared::cut(&String::from_utf8_lossy(t))),
+                ValueRef::Blob(b) => Some(shared::blob(b)),
             })
-        });
-        out.rows.push(row.collect::<rusqlite::Result<_>>()?);
-    }
-    Ok(out)
-}
-
-/// Sixteen bytes are an id on Atom.
-fn blob(b: &[u8]) -> String {
-    if b.len() != 16 {
-        return format!("<{} bytes>", b.len());
-    }
-    let hex: String = b.iter().map(|b| format!("{b:02x}")).collect();
-    let part = |r: std::ops::Range<usize>| &hex[r];
-    [
-        part(0..8),
-        part(8..12),
-        part(12..16),
-        part(16..20),
-        part(20..32),
-    ]
-    .join("-")
+        })
+        .collect()
 }
 
 /// The test fixtures as a database of their own, in memory.
@@ -645,13 +697,10 @@ mod tests {
         let get = |n: &str| all.iter().find(|t| t.name == n).unwrap();
         let (note, human) = (get("note"), get("human"));
         assert_eq!(note.rows, Some(3));
-        assert_eq!(human.kind.as_deref(), Some("human"));
-        assert_eq!(human.column("id").unwrap().to, None);
-        assert_eq!(
-            note.column("owner_id").unwrap().to.as_deref(),
-            Some("human")
-        );
-        assert_eq!(note.column("shop_id").unwrap().to, None);
+        assert_eq!(human.kind(), Some("human"));
+        assert_eq!(human.column("id").unwrap().to(), None);
+        assert_eq!(note.column("owner_id").unwrap().to(), Some("human"));
+        assert_eq!(note.column("shop_id").unwrap().to(), None);
         let mut titles = |v: View| -> Vec<String> {
             let p = read(c, &note.select(&v, d), 0, 10).unwrap();
             let id = p.columns.iter().position(|c| c == "id").unwrap();
@@ -730,7 +779,13 @@ mod tests {
             Some("3")
         );
         // Changes are all made, or none.
-        assert!(write(c, "UPDATE note SET n = 9; SELECT nothing_here", 5).is_err());
+        assert!(run(
+            c,
+            "UPDATE note SET n = 9; SELECT nothing_here",
+            true,
+            (0, 5)
+        )
+        .is_err());
         let left = |c: &mut Conn| {
             read(c, "SELECT id FROM note WHERE n = 9", 0, 5)
                 .unwrap()
@@ -739,19 +794,24 @@ mod tests {
         };
         assert_eq!(left(c), 0);
         assert_eq!(
-            write(c, "UPDATE note SET n = 9 WHERE title = 'plain'", 5)
-                .unwrap()
-                .changed,
+            run(
+                c,
+                "UPDATE note SET n = 9 WHERE title = 'plain'",
+                true,
+                (0, 5)
+            )
+            .unwrap()
+            .changed,
             Some(2)
         );
         assert_eq!(left(c), 2);
-        assert!(run(c, "DELETE FROM note", false, 5).is_err());
+        assert!(run(c, "DELETE FROM note", false, (0, 5)).is_err());
         assert_eq!(
-            run(c, "SELECT id FROM note", true, 5).unwrap().changed,
+            run(c, "SELECT id FROM note", true, (0, 5)).unwrap().changed,
             None
         );
         assert_eq!(
-            run(c, "DELETE FROM note", true, 5).unwrap().changed,
+            run(c, "DELETE FROM note", true, (0, 5)).unwrap().changed,
             Some(3)
         );
     }
@@ -802,7 +862,8 @@ mod tests {
             columns: Vec::new(),
             checks: vec![check.into()],
             rows: None,
-            kind: None,
+            estimated: false,
+            indexes: Vec::new(),
         };
         let status = |check: &str| of(check).chosen("status");
         assert!(status(

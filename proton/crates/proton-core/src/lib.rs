@@ -10,6 +10,7 @@ pub mod condition;
 pub mod contract;
 pub mod diag;
 pub mod eval;
+pub mod explore;
 pub mod list;
 pub mod materialize;
 pub mod migrate;

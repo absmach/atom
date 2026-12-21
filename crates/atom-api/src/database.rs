@@ -4,18 +4,17 @@
 //! turns it on, takes a caller with every right of its own, and records each
 //! statement.
 
-use std::collections::BTreeSet;
-
 use atom_app::{App, ListError, Who, PLATFORM_MODEL};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+pub use crate::db::explore::{Query, Tables};
 use crate::{
     audit::{self, AuditEvent, AuditMeta},
     auth::AuthContext,
     authz::proton::{self, Check},
-    db::explore::{self, Naming, Page, Refused, Sight, Table},
+    db::explore::{self, listed, Page, Refused, SeenAs, Sight},
     error::AppError,
     models::enums::AuditOutcome,
     operation::audited,
@@ -29,51 +28,6 @@ const RECORDED: usize = 4000;
 const MANAGE: &str = "manage_platform";
 /// The platform role of Atom's first administrator.
 const ADMIN: &str = "atom-admin";
-
-#[derive(Debug, Serialize)]
-pub struct Tables {
-    dialect: &'static str,
-    items: Vec<TableInfo>,
-}
-
-#[derive(Debug, Serialize)]
-struct TableInfo {
-    #[serde(flatten)]
-    table: Table,
-    /// Whether the app keeps a model in it, or a model of the app names it.
-    app: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Query {
-    sql: String,
-    /// It may change the database.
-    #[serde(default)]
-    write: bool,
-    #[serde(default)]
-    offset: usize,
-    #[serde(default = "page")]
-    limit: usize,
-    /// What to call the records that columns of the answer name.
-    #[serde(default)]
-    names: Vec<Naming>,
-    /// See the app's tables as this caller reads them.
-    #[serde(default, rename = "as")]
-    seen_as: Option<SeenAs>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct SeenAs {
-    caller: Uuid,
-    /// The tenant it works in; none is outside any.
-    tenant: Option<Uuid>,
-}
-
-fn page() -> usize {
-    100
-}
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
@@ -120,31 +74,22 @@ pub async fn tables(state: &AppState, auth: &AuthContext) -> Result<Tables, AppE
     let tables = explore::tables(state.pool())
         .await
         .map_err(AppError::Database)?;
-    let own = app()?.tables();
-    let named: BTreeSet<String> = tables
-        .iter()
-        .filter(|t| own.contains(t.name.as_str()))
-        .flat_map(|t| t.columns.iter().filter_map(|c| c.references.clone()))
-        .filter(|t| t != "principals")
-        .collect();
-    let items = tables.into_iter().map(|table| TableInfo {
-        app: own.contains(table.name.as_str()) || named.contains(&table.name),
-        table,
-    });
-    Ok(Tables {
-        dialect: state.pool().kind().as_str(),
-        items: items.collect(),
-    })
+    let dialect = atom_app::dialect(state.pool().kind());
+    Ok(listed(tables, app()?.schema(), dialect))
 }
 
 /// The app's tables as a caller reads them: with all it may do itself, not
 /// what a token of its would leave it.
 async fn sights(state: &AppState, of: &SeenAs) -> Result<Vec<Sight>, AppError> {
+    let id = |id: &str| {
+        Uuid::parse_str(id).map_err(|_| AppError::bad_request(format!("`{id}` is not an id")))
+    };
     let who = Who {
-        caller: of.caller,
+        caller: id(&of.caller)?,
         token: None,
     };
-    let sights = app()?.sight(state.pool(), who, of.tenant).await;
+    let tenant = of.tenant.as_deref().map(id).transpose()?;
+    let sights = app()?.sight(state.pool(), who, tenant).await;
     sights.map_err(|e| match e {
         ListError::Database(e) => AppError::Database(e),
         e => AppError::bad_request(e.to_string()),
