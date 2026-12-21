@@ -48,7 +48,8 @@ const OLD: Record<News["what"], string[]> = {
     "state",
   ],
   run: ["run"],
-  all: ["project", "projects", "database", "state", "data", "run"],
+  terminals: ["terminals"],
+  all: ["project", "projects", "database", "state", "data", "run", "terminals"],
 };
 
 /** Keep the page in step with the project, wherever it is changed. */

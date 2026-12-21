@@ -1,12 +1,12 @@
 //! The calls. Those that work do so on a thread that may block.
 
-use crate::{files, App};
+use crate::{files, terminal, App};
 use anyhow::{anyhow, Context as _, Result};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use proton_cli::db::Conn;
 use proton_cli::explore::{self, Refusal, Refused};
@@ -42,8 +42,8 @@ impl<E: Into<anyhow::Error>> From<E> for Error {
     }
 }
 
-type Answer = Result<Json<Value>, Error>;
-type Shared = State<Arc<App>>;
+pub type Answer = Result<Json<Value>, Error>;
+pub type Shared = State<Arc<App>>;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -69,10 +69,13 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/database/plans", get(plans))
         .route("/run", get(running).post(start).delete(stop))
         .route("/run/reset", post(rerun))
+        .route("/terminals", get(terminal::list).post(terminal::start))
+        .route("/terminals/{id}", delete(terminal::stop))
+        .route("/terminals/{id}/socket", get(terminal::attach))
 }
 
 /// Answer with what `work` gives, on a thread that may block.
-async fn work<T: Serialize + Send + 'static>(
+pub async fn work<T: Serialize + Send + 'static>(
     app: Arc<App>,
     work: impl FnOnce(&Arc<App>) -> Result<T> + Send + 'static,
 ) -> Answer {

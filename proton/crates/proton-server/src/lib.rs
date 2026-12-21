@@ -8,11 +8,15 @@
 mod api;
 mod files;
 mod guard;
+mod terminal;
 
 use anyhow::{Context as _, Result};
+use axum::extract::State;
 use axum::http::{header, HeaderValue};
+use axum::response::Response;
 use axum::{middleware, Router};
 use proton_cli::db::Conn;
+use proton_cli::draft;
 use proton_cli::run::{self, Runner};
 use proton_studio::project::{self, News, Open};
 use proton_studio::run::Heard;
@@ -44,6 +48,7 @@ struct App {
     /// What changed, for every window: see [`App::tell`].
     news: broadcast::Sender<Value>,
     windows: Option<Arc<dyn Windows>>,
+    terminals: terminal::Terminals,
 }
 
 impl App {
@@ -56,6 +61,7 @@ impl App {
         let version = {
             let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
             change(Arc::make_mut(&mut open));
+            follow(&open);
             open.version
         };
         self.tell("project", json!({ "version": version }));
@@ -77,7 +83,8 @@ impl App {
         self.runner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Say that `what` changed: `project`, `screens`, `database` or `run`.
+    /// Say that `what` changed: `project`, `screens`, `database`, `run`
+    /// or `terminals`.
     fn tell(&self, what: &str, more: Value) {
         // Nobody listens while no window is open.
         let _ = self.news.send(json!({ "what": what, "more": more }));
@@ -93,6 +100,14 @@ impl App {
         let said = json!(e);
         self.heard().hear(e);
         self.tell("run", said);
+    }
+}
+
+/// Bring an open draft up to date with the model, before anyone asks what the
+/// database lacks. Why it cannot is said with the migrations.
+fn follow(open: &Open) {
+    if let Some(schema) = open.schema() {
+        let _ = draft::follow(&open.dir, schema, open.database());
     }
 }
 
@@ -135,13 +150,17 @@ impl Server {
             .with_context(|| format!("opening {}", dir.display()))?;
         anyhow::ensure!(dir.is_dir(), "{} is not a folder", dir.display());
         let (news, _) = broadcast::channel(256);
+        // The model may have changed while nothing was open.
+        let open = Open::new(dir.clone());
+        follow(&open);
         let app = Arc::new(App {
-            open: Mutex::new(Arc::new(Open::new(dir.clone()))),
+            open: Mutex::new(Arc::new(open)),
             conn: Mutex::new(None),
             runner: Mutex::new(None),
             heard: Mutex::new(Heard::default()),
             news,
             windows,
+            terminals: Default::default(),
             dir: dir.clone(),
         });
         let told = Arc::downgrade(&app);
@@ -165,7 +184,7 @@ impl Server {
         let router = Router::new()
             .nest("/api", api)
             .fallback_service(ServeDir::new(&pages).fallback(index))
-            .layer(middleware::map_response(protected))
+            .layer(middleware::map_response_with_state(policy(addr), protected))
             .layer(middleware::from_fn_with_state(guard.clone(), guard::local));
         Ok(Self {
             addr,
@@ -207,18 +226,29 @@ impl Server {
             let runner = app.runner().take();
             drop(runner);
             app.conn().take();
+            app.terminals.end();
         })
         .await?;
         Ok(())
     }
 }
 
-/// What a page of Studio may load: its own files, and only it itself.
-async fn protected<B>(mut response: axum::http::Response<B>) -> axum::http::Response<B> {
-    const POLICY: &str = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+/// What a page of Studio may load: its own files, and only it itself. A web
+/// view may not count a socket on the same address as its own.
+fn policy(addr: SocketAddr) -> HeaderValue {
+    let port = addr.port();
+    let text = format!(
+        "default-src 'self'; connect-src 'self' ws://127.0.0.1:{port} ws://localhost:{port}; \
+         img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
+         frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    );
+    HeaderValue::from_str(&text).expect("a policy is a header's text")
+}
+
+async fn protected(State(policy): State<HeaderValue>, mut response: Response) -> Response {
     let headers = response.headers_mut();
+    headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     for (name, value) in [
-        (header::CONTENT_SECURITY_POLICY, POLICY),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
     ] {

@@ -10,9 +10,17 @@ import {
 } from "@atom/ui/dropdown-menu";
 import { Link, useNavigation } from "@atom/ui/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, FolderOpen, Moon, Sun } from "lucide-react";
+import {
+  ChevronDown,
+  FolderOpen,
+  Moon,
+  SquareTerminal,
+  Sun,
+} from "lucide-react";
 import { useTheme } from "next-themes";
+import * as React from "react";
 import { toast } from "sonner";
+import { AgentPane } from "./agents";
 import { DataTab } from "./data";
 import { Overview } from "./overview";
 import { type Project, useNews, useProject } from "./project";
@@ -29,6 +37,7 @@ export function Shell() {
   const connected = useNews();
   const { data: project, error } = useProject();
   const { pathname } = useNavigation();
+  const [agents, setAgents] = React.useState(false);
   const { Page } = TABS.find((t) => t.path === pathname) ?? TABS[0];
 
   if (!project) {
@@ -64,12 +73,24 @@ export function Shell() {
               Not connected
             </output>
           )}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={agents}
+            className="aria-pressed:bg-tint aria-pressed:text-link"
+            onClick={() => setAgents(!agents)}
+          >
+            <SquareTerminal /> Agents
+          </Button>
           <ThemeButton />
         </div>
       </header>
-      <main className="min-h-0 grow overflow-auto">
-        <Page project={project} />
-      </main>
+      <div className="flex min-h-0 grow">
+        <main className="min-w-0 grow overflow-auto">
+          <Page project={project} />
+        </main>
+        {agents ? <AgentPane /> : null}
+      </div>
     </div>
   );
 }

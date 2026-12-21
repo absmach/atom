@@ -53,7 +53,7 @@ export async function ask<T>(
 }
 
 export type News = {
-  what: "project" | "screens" | "database" | "run" | "all";
+  what: "project" | "screens" | "database" | "run" | "terminals" | "all";
   more: unknown;
 };
 

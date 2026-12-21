@@ -1,15 +1,20 @@
-//! Claude Code and Codex, as installed on this machine: how each is started
-//! in the project folder, with Proton's tools configured for that run only
-//! (nothing is written to their settings). Claude Code loads Proton's plugin
-//! for the run; Codex has no such option, so Proton's skills are linked into
-//! the project's `.agents/skills`, where Codex finds them.
+//! The coding agents installed on this machine: how each is started in the
+//! project folder, with Proton's tools configured for that run only (nothing
+//! is written to their settings). Claude Code loads Proton's plugin and Pi its
+//! skills for the run; Codex and OpenCode have no such option, so the skills
+//! are linked into the project's `.agents/skills`, where both find them.
 
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The agents Studio can start: what each is called, and its program.
-pub const AGENTS: [(&str, &str); 2] = [("Claude Code", "claude"), ("Codex", "codex")];
+pub const AGENTS: [(&str, &str); 4] = [
+    ("Claude Code", "claude"),
+    ("Codex", "codex"),
+    ("OpenCode", "opencode"),
+    ("Pi", "pi"),
+];
 
 /// A program to run in a terminal.
 pub struct Command {
@@ -49,12 +54,20 @@ pub enum Begin<'a> {
     Continue,
 }
 
-/// The agent's command line. Claude Code gets Proton's plugin (the Cedar
-/// skills and the MCP server, run by this binary); Codex gets the MCP server.
-/// A prompt is the first thing the agent is asked.
+/// The program that is Proton's MCP server: the `proton` beside this one, or
+/// this one, which is it too.
+fn proton() -> Result<PathBuf, String> {
+    let own = std::env::current_exe().map_err(|e| e.to_string())?;
+    let name = format!("proton{}", std::env::consts::EXE_SUFFIX);
+    Ok(Some(own.with_file_name(name))
+        .filter(|p| p.is_file())
+        .unwrap_or(own))
+}
+
+/// The agent's command line, with Proton's MCP server and skills. A prompt is
+/// the first thing the agent is asked.
 pub fn command(kind: &str, dir: &Path, begin: Begin) -> Result<Command, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let (exe, dir_s) = (exe.display().to_string(), dir.display().to_string());
+    let (exe, dir_s) = (proton()?.display().to_string(), dir.display().to_string());
     let program = find(kind)
         .ok_or_else(|| format!("`{kind}` is not installed, or not on PATH or in ~/.local/bin"))?;
     let plugin = proton_cli::shared::plugin_dir();
@@ -63,12 +76,24 @@ pub fn command(kind: &str, dir: &Path, begin: Begin) -> Result<Command, String> 
         ("COLORTERM".to_string(), "truecolor".to_string()),
     ]);
     let has_plugin = plugin.join(".claude-plugin/plugin.json").exists();
-    if kind == "codex" {
+    if matches!(kind, "codex" | "opencode") {
         link_skills(dir, &plugin.join("skills"))
             .map_err(|e| format!("cannot link Proton's skills into {SKILLS}: {e}"))?;
     }
-    if kind == "claude" && has_plugin {
-        env.insert("PROTON_BIN".into(), exe.clone());
+    match kind {
+        "claude" if has_plugin => {
+            env.insert("PROTON_BIN".into(), exe.clone());
+        }
+        "opencode" => {
+            let server = json!({ "type": "local", "command": [exe, "mcp", dir_s] });
+            let config = json!({ "mcp": { "servers": { "proton": server } } });
+            env.insert("OPENCODE_CONFIG_CONTENT".into(), config.to_string());
+        }
+        "pi" => {
+            env.insert("PROTON_BIN".into(), exe.clone());
+            env.insert("PROTON_PROJECT".into(), dir_s.clone());
+        }
+        _ => {}
     }
     Ok(Command {
         program: program.display().to_string(),
@@ -84,7 +109,7 @@ pub fn command(kind: &str, dir: &Path, begin: Begin) -> Result<Command, String> 
     })
 }
 
-/// Where Codex looks for a project's own skills.
+/// Where Codex and OpenCode look for a project's own skills.
 const SKILLS: &str = ".agents/skills";
 
 /// Link each of Proton's skills into the project's [`SKILLS`], and keep the
@@ -116,7 +141,7 @@ fn link_skills(dir: &Path, skills: &Path) -> std::io::Result<()> {
     }
     names.sort();
     let ignore = format!(
-        "# Proton Studio links its skills here for Codex; they point into this machine's install.\n{}\n",
+        "# Proton Studio links its skills here for Codex and OpenCode; they point into this machine's install.\n{}\n",
         names.join("\n")
     );
     let path = into.join(".gitignore");
@@ -149,31 +174,45 @@ fn link_dir(from: &Path, link: &Path) -> std::io::Result<()> {
 /// The agent's arguments: Proton's tools for this run (Claude Code's plugin
 /// when there is one), and how the session begins.
 fn args(kind: &str, begin: Begin, exe: &str, dir: &str, plugin: Option<&Path>) -> Vec<String> {
-    // Codex resumes with a command of its own, which takes the options too.
-    let mut args = match (kind, begin) {
-        ("codex", Begin::Continue) => vec!["resume".to_string(), "--last".to_string()],
-        ("claude", Begin::Continue) => vec!["--continue".to_string()],
-        _ => Vec::new(),
+    let resume: &[&str] = match (begin, kind) {
+        (Begin::New(_), _) => &[],
+        // Codex resumes with a command of its own, which takes the options too.
+        (Begin::Continue, "codex") => &["resume", "--last"],
+        (Begin::Continue, _) => &["--continue"],
     };
-    args.extend(if let (Some(plugin), "claude") = (plugin, kind) {
-        vec!["--plugin-dir".to_string(), plugin.display().to_string()]
-    } else if kind == "claude" {
-        let config =
-            json!({ "mcpServers": { "proton": { "command": exe, "args": ["mcp", dir] } } });
-        vec!["--mcp-config".to_string(), config.to_string()]
-    } else {
+    let mut args: Vec<String> = resume.iter().map(|a| a.to_string()).collect();
+    let within = |p: &Path, name: &str| p.join(name).display().to_string();
+    args.extend(match (kind, plugin) {
+        ("claude", Some(plugin)) => vec!["--plugin-dir".into(), plugin.display().to_string()],
+        ("claude", None) => {
+            let config =
+                json!({ "mcpServers": { "proton": { "command": exe, "args": ["mcp", dir] } } });
+            vec!["--mcp-config".into(), config.to_string()]
+        }
+        // Its background service keeps the settings it was started with; a
+        // server of its own takes this run's.
+        ("opencode", _) => vec!["--standalone".into()],
+        ("pi", Some(plugin)) => vec![
+            "--extension".into(),
+            within(plugin, "pi/proton.ts"),
+            "--skill".into(),
+            within(plugin, "skills"),
+        ],
+        ("pi", None) => Vec::new(),
         // `-c key=value` takes TOML values; JSON strings and arrays of
         // strings are valid TOML.
-        vec![
-            "-c".to_string(),
+        _ => vec![
+            "-c".into(),
             format!("mcp_servers.proton.command={}", json!(exe)),
-            "-c".to_string(),
+            "-c".into(),
             format!("mcp_servers.proton.args={}", json!(["mcp", dir])),
-        ]
+        ],
     });
-    // After `--`, so that no option before it takes the prompt as its value.
     if let Begin::New(Some(p)) = begin {
-        args.extend(["--".into(), p.into()]);
+        // After `--`, so that no option before it takes the prompt as its
+        // value.
+        let how = if kind == "opencode" { "--prompt" } else { "--" };
+        args.extend([how.into(), p.into()]);
     }
     args
 }
@@ -233,6 +272,21 @@ mod tests {
         assert!(codex[5].ends_with(r#"["mcp","/app"]"#), "{codex:?}");
         let bare = args("claude", Begin::New(None), "/bin/ps", "/app", None);
         assert_eq!(bare[0], "--mcp-config");
+        let of = |kind, b| args(kind, b, "/bin/ps", "/app", plugin);
+        assert_eq!(
+            of("opencode", Begin::New(Some("hi"))),
+            ["--standalone", "--prompt", "hi"]
+        );
+        assert_eq!(
+            of("pi", Begin::Continue),
+            [
+                "--continue",
+                "--extension",
+                "/p/pi/proton.ts",
+                "--skill",
+                "/p/skills"
+            ]
+        );
     }
 
     #[test]
