@@ -8,9 +8,9 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use proton_cli::run::gateway;
-use proton_cli::ui::notes;
 use proton_cli::ui::settings::{Settings, COLORS, DEVICES, STYLES, TECHNOLOGIES};
 use proton_cli::ui::test::{self, Report, SIGN_IN};
+use proton_cli::ui::{edit, notes};
 use proton_core::screens::{choices, fix_all, suggest, Level, Rules, Screen, Screens, FILE};
 use proton_studio::next;
 use proton_studio::project::Open;
@@ -399,6 +399,23 @@ pub async fn remove_note(State(app): Shared, Path(id): Path<u64>) -> Answer {
         notes::remove(&app.dir, id)?;
         app.tell("notes", Value::Null);
         Ok(Value::Null)
+    })
+    .await
+}
+
+/// Write a change made on the canvas into the UI's source.
+pub async fn edit(State(app): Shared, Json(change): Json<edit::Change>) -> Answer {
+    work(app, move |app| {
+        let file = edit::write(&app.dir, &change)?;
+        Ok(json!({ "file": file, "undoable": edit::undoable(&app.dir) }))
+    })
+    .await
+}
+
+pub async fn undo_edit(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let file = edit::undo(&app.dir)?;
+        Ok(json!({ "file": file, "undoable": edit::undoable(&app.dir) }))
     })
     .await
 }

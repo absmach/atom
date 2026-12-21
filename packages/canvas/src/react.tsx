@@ -1,10 +1,10 @@
 "use client";
 
 import * as React from "react";
-import type { AtomCanvas, Element, Mode, Pin, Tile } from "./board";
+import type { AtomCanvas, Element, Mode, Pin, Tile, ToPage } from "./board";
 import "./board";
 
-export type { AtomCanvas, Element, Mode, Pin, Tile };
+export type { AtomCanvas, Element, Mode, Pin, Tile, ToPage };
 
 type Events = {
   onSelect?: (key: string | null) => void;

@@ -31,7 +31,8 @@ export function change(source, at, { text, was, classes }) {
   const open = openingTag(source, start);
   if (!open) return { refused: "the element's tag does not end" };
   let out = source;
-  if (classes !== undefined) {
+  // Null is no change, as undefined is: JSON has no undefined.
+  if (classes != null) {
     const tag = out.slice(start, open.end);
     const attr = /\sclassName=("([^"]*)"|'([^']*)')/.exec(tag);
     if (/\sclassName=\{/.test(tag))
@@ -49,7 +50,7 @@ export function change(source, at, { text, was, classes }) {
     out = out.slice(0, start) + next + out.slice(open.end);
     open.end += next.length - tag.length;
   }
-  if (text !== undefined) {
+  if (text != null) {
     if (open.selfClosing) return { refused: "it has no text of its own" };
     const end = out.indexOf("<", open.end);
     const inside = out.slice(open.end, end);
@@ -57,7 +58,7 @@ export function change(source, at, { text, was, classes }) {
       return { refused: "its text is worked out by code" };
     if (out.startsWith("</", end) === false)
       return { refused: "it holds other elements: point at the text itself" };
-    if (was !== undefined && inside.trim() !== was.trim())
+    if (was != null && inside.trim() !== was.trim())
       return { refused: "its text in the source is not what the page shows" };
     if (/[<>{}]/.test(text))
       return {

@@ -5,6 +5,7 @@ import {
   type Mode,
   type Pin,
   type Tile,
+  type ToPage,
 } from "@atom/canvas/react";
 import { Button } from "@atom/ui/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,6 +20,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import * as React from "react";
+import { toast } from "sonner";
 import { useAgents } from "../agent-context";
 import { ask, send } from "../server";
 import type { Ui } from "./ui";
@@ -260,6 +262,7 @@ export function Canvas({ ui }: { ui: Ui }) {
           {picked ? (
             <Picked
               {...picked}
+              say={(m) => board.current?.say(m)}
               role={chosen}
               title={tiles.find((t) => t.key === picked.tile)?.title ?? ""}
               onClose={() => setPicked(null)}
@@ -326,12 +329,14 @@ function Picked({
   role,
   title,
   element: e,
+  say,
   onClose,
 }: {
   tile: string;
   role: string;
   title: string;
   element: Element;
+  say: (m: ToPage) => void;
   onClose: () => void;
 }) {
   const [text, setText] = React.useState("");
@@ -415,6 +420,7 @@ function Picked({
           <code className="break-all font-mono text-xs">{e.selector}</code>.
         </p>
       )}
+      {e.at && e.exact ? <Change element={e} say={say} /> : null}
       <form
         className="grid gap-2"
         onSubmit={(ev) => {
@@ -542,5 +548,127 @@ function Notes({
         </Button>
       ) : null}
     </aside>
+  );
+}
+
+/** Change the element where it is written: seen at once, written on Save. */
+function Change({
+  element: e,
+  say,
+}: {
+  element: Element;
+  say: (m: ToPage) => void;
+}) {
+  // What the source says now: the element's, until a change is saved.
+  const [base, setBase] = React.useState({ text: e.text, classes: e.classes });
+  const [text, setText] = React.useState(e.text);
+  const [classes, setClasses] = React.useState(e.classes);
+  const [undoable, setUndoable] = React.useState(0);
+  const changed = (e.leaf && text !== base.text) || classes !== base.classes;
+  const where = { key: "change", at: e.at, selector: e.selector };
+  // Put back what was tried when the panel goes.
+  React.useEffect(() => () => say({ type: "untry" }), [say]);
+  const write = useMutation({
+    mutationFn: () =>
+      ask<{ file: string; undoable: number }>("/ui/edit", {
+        body: {
+          at: e.at,
+          ...(e.leaf && text !== base.text ? { text, was: base.text } : {}),
+          ...(classes !== base.classes ? { classes } : {}),
+        },
+      }),
+    onSuccess: (r) => {
+      say({ type: "forget" });
+      setBase({ text, classes });
+      setUndoable(r.undoable);
+      toast.success(`Written to ${r.file}`);
+    },
+  });
+  const undo = useMutation({
+    mutationFn: () =>
+      ask<{ file: string; undoable: number }>("/ui/edit/undo", {
+        method: "POST",
+      }),
+    onSuccess: (r) => {
+      setUndoable(r.undoable);
+      // What was before it is not known here: the element is as it was first.
+      if (!r.undoable) {
+        setBase({ text: e.text, classes: e.classes });
+        setText(e.text);
+        setClasses(e.classes);
+      }
+      toast.success(`Put back ${r.file}`);
+    },
+  });
+  return (
+    <form
+      className="grid gap-2 border-y py-3"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        if (changed) write.mutate();
+      }}
+    >
+      <span className="font-medium">Change it here</span>
+      {e.leaf ? (
+        <label className="grid gap-1">
+          <span className="text-muted-foreground">Text</span>
+          <input
+            className="rounded-md border bg-background px-2 py-1"
+            value={text}
+            onChange={(ev) => {
+              setText(ev.target.value);
+              say({ type: "try", ...where, text: ev.target.value });
+            }}
+          />
+        </label>
+      ) : null}
+      <label className="grid gap-1">
+        <span className="text-muted-foreground">Classes</span>
+        <input
+          className="rounded-md border bg-background px-2 py-1 font-mono text-xs"
+          value={classes}
+          onChange={(ev) => {
+            setClasses(ev.target.value);
+            say({ type: "try", ...where, classes: ev.target.value });
+          }}
+        />
+      </label>
+      {write.error ? (
+        <p className="text-destructive">{write.error.message}</p>
+      ) : null}
+      {undo.error ? (
+        <p className="text-destructive">{undo.error.message}</p>
+      ) : null}
+      <div className="flex gap-2">
+        <Button size="sm" type="submit" disabled={!changed || write.isPending}>
+          Save
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          type="button"
+          disabled={!changed}
+          onClick={() => {
+            setText(base.text);
+            setClasses(base.classes);
+            say({ type: "untry" });
+          }}
+        >
+          Cancel
+        </Button>
+        {undoable ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            className="ml-auto"
+            disabled={undo.isPending}
+            onClick={() => undo.mutate()}
+          >
+            Undo
+          </Button>
+        ) : null}
+      </div>
+    </form>
   );
 }

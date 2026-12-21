@@ -12,6 +12,8 @@ export type Element = {
   /** What finds it again without a mark. */
   selector: string;
   tag: string;
+  /** Whether it holds only text. */
+  leaf: boolean;
   text: string;
   classes: string;
   screen: string | null;
@@ -44,7 +46,9 @@ export type ToPage =
       text?: string;
       classes?: string;
     }
-  | { type: "untry" };
+  | { type: "untry" }
+  /** What was tried is in the source now: nothing to put back. */
+  | { type: "forget" };
 
 export type FromPage =
   | { type: "ready"; path: string; marks: boolean; version: number }

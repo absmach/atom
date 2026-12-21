@@ -69,6 +69,7 @@ if (window.parent !== window && token) {
       exact: el.hasAttribute(MARK),
       selector: selector(el),
       tag: el.tagName.toLowerCase(),
+      leaf: el.children.length === 0,
       text: (el.innerText ?? el.textContent ?? "").trim().slice(0, 200),
       classes: typeof el.className === "string" ? el.className : "",
       screen: el.closest("[data-screen]")?.getAttribute("data-screen") ?? null,
@@ -235,6 +236,9 @@ if (window.parent !== window && token) {
         break;
       case "try":
         say("tried", { key: m.key, ok: tryOn(m) });
+        break;
+      case "forget":
+        tried.clear();
         break;
       case "untry":
         for (const [el, was] of tried) {

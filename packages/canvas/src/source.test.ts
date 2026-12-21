@@ -36,6 +36,16 @@ test("text and classes change where the mark says", () => {
   );
 });
 
+test("null is no change", () => {
+  const out = change(file, "src/a.tsx:4:6", {
+    text: "Yours",
+    was: "Orders",
+    classes: null as unknown as undefined,
+  });
+  expect("text" in out && out.text).toContain("<h1>Yours</h1>");
+  expect("text" in out && out.text).not.toContain("null");
+});
+
 test("what code works out is refused, with why", () => {
   const refused = (at: string, c: Parameters<typeof change>[2]) => {
     const out = change(file, at, c);

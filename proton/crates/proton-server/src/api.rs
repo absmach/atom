@@ -62,6 +62,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/ui/canvas", get(ui::canvas))
         .route("/ui/source", get(ui::source))
         .route("/ui/notes", get(ui::notes).post(ui::note))
+        .route("/ui/edit", post(ui::edit))
+        .route("/ui/edit/undo", post(ui::undo_edit))
         .route(
             "/ui/notes/{id}",
             put(ui::change_note).delete(ui::remove_note),
