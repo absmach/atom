@@ -227,3 +227,7 @@ One line per commit, decision, or item left out.
 | 2026-12-21 | 2 | Left as found: password reset, invitation and OAuth links point at console pages that do not exist. |
 | 2026-12-21 | 2 | MCP goes on accepting only listed origins, not a page's own address, against DNS rebinding. |
 | 2026-12-21 | 2 | Checked: unit tests, integration tests on both databases, web and end-to-end tests. Failing: modules without their service (Redis, AMQP, EST) and `cancelled_requests` on SQLite, see phase 8. The Docker image was not built to its end. |
+| 2026-12-21 | 3 | Commits 1 and 2 are one: the shared module without its users would have been dead code. |
+| 2026-12-21 | 3 | `proton-server` is a program of its own and `proton serve` starts it: a crate the `proton` program is part of cannot depend on what depends on it. |
+| 2026-12-21 | 3 | One server serves one project. The window starts another to open another, so no call can point a server at a folder. |
+| 2026-12-21 | 3 | Exit test passed: `proton/conformance/explorer.mjs` asks both 139 questions, 700 rows of them as other callers, on PostgreSQL and SQLite, and every answer is the same. Calls without a token, from another origin or host, with `..` or through a link are refused. |
