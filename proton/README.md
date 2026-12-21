@@ -634,7 +634,8 @@ each record one of its items; `{ from, to }` is a range of numbers or of days
 hold `{n}` (the number of the record), `{i}` (its number within `each`),
 `{first}`, `{last}`, `{adjective}`, `{noun}`, `{sentence}`, `{paragraph}` and
 `{hex}`, with a capital for a capital. With `each`, a record with no room for
-another is passed over. The same file makes the same records each time, up to
+another is passed over, and `only_new = true` keeps to the records of the same
+file. The same file makes the same records each time, up to
 a million in a project; `proton seeds` says how many. `seeds = true` leaves
 them out of the tests.
 

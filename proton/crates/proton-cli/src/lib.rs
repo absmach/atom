@@ -14,6 +14,7 @@ pub mod generate;
 pub mod indexes;
 pub mod mcp;
 pub mod migrations;
+pub mod more;
 pub mod pg;
 pub mod report;
 pub mod reset;

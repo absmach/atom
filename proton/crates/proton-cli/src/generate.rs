@@ -120,6 +120,8 @@ pub struct Generator<'a> {
     tenants: HashMap<Ent, i64>,
     /// The values taken, for each rule that lets one record have them.
     taken: HashSet<String>,
+    /// The records of the file being read.
+    new: HashSet<Ent>,
     /// How many records of each model were generated.
     made: HashMap<String, usize>,
     last: i64,
@@ -134,6 +136,7 @@ impl<'a> Generator<'a> {
             homes: HashMap::new(),
             tenants: HashMap::new(),
             taken: HashSet::new(),
+            new: HashSet::new(),
             made: HashMap::new(),
             last: IDS,
         }
@@ -142,6 +145,7 @@ impl<'a> Generator<'a> {
     /// Take the fixtures and grants of a seed file, then add what its
     /// `[[generate]]` blocks make, or say what is wrong with them.
     pub fn file(&mut self, name: &str, text: &str, suite: &mut Suite) -> Result<(), Vec<String>> {
+        self.new.clear();
         for m in sql::table_order(self.schema) {
             for (id, rec) in suite.world.records.get(&m.name).into_iter().flatten() {
                 self.learn(m, *id, rec);
@@ -180,6 +184,7 @@ impl<'a> Generator<'a> {
     fn learn(&mut self, m: &Model, id: i64, rec: &Record) {
         let me = ent(&m.name, id);
         self.last = self.last.max(id);
+        self.new.insert(me.clone());
         let mut inside = vec![None];
         if let Some(t) = self.tenant(m, rec) {
             self.tenants.insert(me.clone(), t);
@@ -258,7 +263,7 @@ impl<'a> Generator<'a> {
     }
 
     fn records(&mut self, b: &Table, dice: &mut Dice, suite: &mut Suite) -> Result<(), String> {
-        only(b, &["model", "count", "each", "fields"])?;
+        only(b, &["model", "count", "each", "only_new", "fields"])?;
         let name = word(b, "model")?.ok_or("say which `model`")?;
         let schema = self.schema;
         let m = model(schema, name)?;
@@ -315,7 +320,9 @@ impl<'a> Generator<'a> {
                 if of.is_empty() {
                     return Err(format!("no seed so far holds a record for `{}`", f.name));
                 }
-                of.into_iter().map(Some).collect()
+                let new = b.get("only_new").and_then(Value::as_bool) == Some(true);
+                let of = of.into_iter().filter(|e| !new || self.new.contains(e));
+                of.map(Some).collect()
             }
         };
         let mut any = false;
@@ -501,6 +508,8 @@ impl<'a> Generator<'a> {
     ) -> Result<Option<Val>, String> {
         let m = plan.m;
         let form = plan.forms.get(f.name.as_str()).map_or(&[][..], |v| v);
+        // Whom a membership brings in is not one of the members yet.
+        let members = tenant.filter(|_| !m.membership);
         let number = matches!(&f.ty, FieldType::Scalar { scalar } if scalar.is_numeric());
         let v = match fill {
             Fill::Fixed(v) => v.clone(),
@@ -532,7 +541,7 @@ impl<'a> Generator<'a> {
                 )
             }
             Fill::Text(t) => fits(f, form, write(t, draw, dice))?,
-            Fill::Caller(model) => match self.caller(tenant, model, "", dice) {
+            Fill::Caller(model) => match self.caller(members, model, "", dice) {
                 Some(e) => Val::Ent(e),
                 None => return Err(nobody(f, model, "", tenant)),
             },
@@ -546,7 +555,7 @@ impl<'a> Generator<'a> {
                             None => return Err(nobody(f, target, role, tenant)),
                         }
                     }
-                    FieldType::PrincipalRef => match self.caller(tenant, "", role, dice) {
+                    FieldType::PrincipalRef => match self.caller(members, "", role, dice) {
                         Some(e) => Val::Ent(e),
                         None => return Err(nobody(f, "caller", role, tenant)),
                     },
