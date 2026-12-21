@@ -421,7 +421,9 @@ It has five tabs, and the agent beside them:
   agent writes, explain the list queries, apply row-level security, build
   access tables), the migration and seed files (opened in your editor, with
   what the database has applied), drift from Cedar (each difference with its
-  migration), pending table changes and index advice. One query box serves
+  migration), pending table changes, and the indexes: why there
+  is each, the migration that builds it and whether the database has it, those
+  the rules lack, and adding or removing one, which edits `@indexes`. One query box serves
   the test fixtures and the database, with completion and Ctrl+Enter. Row
   filters and list queries (click one to put it in the query box) and the
   generated scripts fold below it. A sidebar lists the tables as generated

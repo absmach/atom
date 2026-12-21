@@ -12,6 +12,7 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use proton_cli::indexes::Found;
 use proton_cli::reset;
 use proton_cli::run::database::give_passwords;
 use proton_cli::seeds;
@@ -58,6 +59,8 @@ struct State {
     /// Seed files changed, or went, since they were loaded.
     old_seeds: bool,
     counts: Vec<(String, Option<i64>)>,
+    /// `None` when they could not be read.
+    indexes: Option<Vec<Found>>,
 }
 
 pub struct DatabaseView {
@@ -259,6 +262,11 @@ impl DatabaseView {
         crate::docker_pg::database(&self.workspace.read(cx).dir)
     }
 
+    /// The indexes of the open database.
+    pub fn indexes(&self) -> Option<&Vec<Found>> {
+        self.conn.as_ref().and(self.state.indexes.as_ref())
+    }
+
     pub fn busy(&self) -> bool {
         self.busy
     }
@@ -374,11 +382,13 @@ impl DatabaseView {
                     (t, n)
                 })
                 .collect();
+            let indexes = c.indexes().ok();
             Some(State {
                 pending,
                 seeds,
                 old_seeds,
                 counts,
+                indexes,
             })
         });
         cx.spawn(async move |this, cx| {

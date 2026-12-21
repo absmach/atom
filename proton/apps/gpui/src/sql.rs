@@ -16,11 +16,13 @@ use gpui_kit::component::{
     Disableable as _, IndexPath, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use proton_cli::indexes::{self, Row};
 use proton_cli::migrations::{self, Migrations};
 use proton_cli::seeds::{self, Seed};
 use proton_core::migrate::Change;
 use proton_core::policy::{Action, Target};
-use proton_core::sql::{self, Dialect};
+use proton_core::schema::{FieldType, Schema};
+use proton_core::sql::{self, Dialect, Origin};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -38,6 +40,9 @@ struct Data {
     /// The access tables of the `@materialize` models, when there are any.
     materialize: Option<String>,
     advice: Vec<proton_core::advise::Advice>,
+    indexes: Vec<Row>,
+    /// The models that the project's own sources declare.
+    declared: HashSet<String>,
     filters: Vec<Filter>,
     migrations: Migrations,
     seeds: Vec<Seed>,
@@ -86,6 +91,11 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
             .then(|| proton_core::rls::script(s)),
         materialize: Some(proton_core::materialize::script(s, d)).filter(|m| !m.is_empty()),
         advice: proton_core::advise::advise(s),
+        indexes: indexes::list(s, &migrations),
+        declared: (s.models.keys())
+            .filter(|m| crate::model_edit::declaring(ws, m).is_some())
+            .cloned()
+            .collect(),
         filters,
         migrations,
         seeds: seeds::list(&ws.dir),
@@ -163,6 +173,8 @@ pub struct SqlView {
     roles: Entity<SelectState<Vec<SharedString>>>,
     data: Result<Data, String>,
     name: Entity<InputState>,
+    /// An index to add.
+    index: Entity<InputState>,
     note: SharedString,
     schema: Entity<SchemaView>,
     show_schema: bool,
@@ -187,6 +199,7 @@ impl SqlView {
             )
         });
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("what it does"));
+        let index = cx.new(|cx| InputState::new(window, cx).placeholder("Model (field, field)"));
         let database = cx.new(|cx| DatabaseView::new(workspace.clone(), window, cx));
         let schema = cx.new(|cx| SchemaView::new(workspace.clone(), cx));
         let query = cx.new(|cx| QueryView::new(workspace.clone(), database.clone(), window, cx));
@@ -227,6 +240,7 @@ impl SqlView {
             roles,
             data: Err(String::new()),
             name,
+            index,
             note: "".into(),
             squash_asked: false,
             schema,
@@ -234,7 +248,7 @@ impl SqlView {
             scroll: ScrollHandle::new(),
             query,
             database,
-            open: HashSet::new(),
+            open: HashSet::from(["indexes"]),
             _subs: subs,
         };
         v.refresh(window, cx);
@@ -285,24 +299,47 @@ impl SqlView {
         }
     }
 
-    /// Declare an advised index in the schema, as `@indexes` on its model.
-    fn add_index(&mut self, model: &str, fields: &[String], cx: &mut Context<Self>) {
+    /// Change the `@indexes` of a model in its source with `edit`.
+    fn edit_indexes(
+        &mut self,
+        model: &str,
+        fields: &[String],
+        edit: fn(&str, &str, &[String]) -> Result<String, String>,
+        done: &str,
+        cx: &mut Context<Self>,
+    ) {
         let ws = self.workspace.read(cx);
-        let Some((file, text)) = crate::model_edit::declaring(ws, model) else {
-            self.note = format!("{model} is not declared in the sources").into();
-            cx.notify();
-            return;
-        };
-        self.note = match crate::schema_edit::add_index(&text, model, fields)
-            .and_then(|t| ws.save(&file, &t).map_err(|e| e.to_string()))
-        {
+        let edited = crate::model_edit::declaring(ws, model)
+            .ok_or_else(|| format!("{model} is not declared in the sources"))
+            .and_then(|(file, text)| Ok((file, edit(&text, model, fields)?)))
+            .and_then(|(file, text)| ws.save(&file, &text).map_err(|e| e.to_string()));
+        self.note = match edited {
             Ok(()) => format!(
-                "added @indexes(\"{}\") to {model}; generate a migration for it",
+                "{done} the index on {model} ({}); generate a migration for it",
                 fields.join(", ")
             )
             .into(),
             Err(e) => e.into(),
         };
+        cx.notify();
+    }
+
+    /// Declare the index in the box, written as the list shows one.
+    fn add_typed_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.index.read(cx).value().to_string();
+        let p = self.workspace.read(cx).project.as_ref();
+        let wanted = match p.and_then(|p| p.schema.as_ref()) {
+            Some(s) => typed_index(&text, s),
+            None => Err("the sources do not compile; see Design".into()),
+        };
+        match wanted {
+            Ok((model, fields)) => {
+                let add = crate::schema_edit::add_index;
+                self.edit_indexes(&model, &fields, add, "added", cx);
+                self.index.update(cx, |n, cx| n.set_value("", window, cx));
+            }
+            Err(e) => self.note = e.into(),
+        }
         cx.notify();
     }
 
@@ -609,7 +646,7 @@ impl SqlView {
         )
     }
 
-    /// Table changes not in a migration yet, and the index advice.
+    /// Table changes not in a migration yet.
     fn pending(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let mono = theme.mono_font_family.clone();
@@ -671,26 +708,153 @@ impl SqlView {
                         }),
                 )
             })
-            .when(!d.advice.is_empty(), |el| {
-                el.child(div().text_sm().font_weight(FontWeight::BOLD).child("Index advice"))
-                    .children(d.advice.iter().enumerate().map(|(i, a)| {
-                        let (model, fields) = (a.model.clone(), a.fields.clone());
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_xs()
-                            .child(div().font_family(mono.clone()).child(format!("{} ({})", a.model, a.fields.join(", "))))
-                            .child(div().flex_1().min_w_0().text_color(theme.muted_foreground).child(a.reason.clone()))
-                            .map(|el| {
-                                if a.declarable {
-                                    el.child(Button::new(("index", i)).tooltip("Add this index to the model's @indexes in the schema").small().label("Add to schema").on_click(cx.listener(move |this, _, _, cx| this.add_index(&model, &fields, cx))))
-                                } else {
-                                    el.child(div().text_color(theme.muted_foreground).child("generated: declare it with @through"))
-                                }
-                            })
-                    }))
+    }
+
+    /// The indexes: why there is each, the migration that builds it, and
+    /// whether the database has it; those the rules lack; and a box to add one.
+    fn indexes(&self, rows: &[Row], d: &Data, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mono = theme.mono_font_family.clone();
+        let muted = theme.muted_foreground;
+        // The built-in models last: their indexes are not the project's to change.
+        let (own, builtin): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|r| {
+            let model = r.model.as_ref();
+            r.origin.is_none() || model.is_some_and(|m| d.declared.contains(m))
+        });
+        let line = |i: usize, r: &Row, cx: &mut Context<Self>| {
+            let (kind, color, why) = match &r.origin {
+                Some(Origin::Declared(_)) => (
+                    "@indexes",
+                    theme.primary,
+                    match r.used.as_slice() {
+                        [] => "the access rules do without it".to_string(),
+                        used => used.join("; "),
+                    },
+                ),
+                Some(Origin::Unique(f)) => (
+                    "@unique",
+                    theme.link,
+                    format!("no two share {}", f.join(", ")),
+                ),
+                Some(Origin::Search(f)) => ("@search", theme.link, format!("searches {f}")),
+                Some(Origin::Automatic(what)) => ("automatic", muted, what.to_string()),
+                None if r.leaves => (
+                    "removed",
+                    theme.warning,
+                    "the next migration drops it".into(),
+                ),
+                None => ("by hand", theme.warning, "not from the model".into()),
+            };
+            let file = match (&r.file, &r.origin) {
+                (Some(f), _) => (f.clone(), muted),
+                (None, Some(_)) => ("in the next migration".into(), theme.warning),
+                (None, None) => ("in no migration".into(), theme.warning),
+            };
+            let found = r.found.map(|f| match f {
+                true => ("✓ database", theme.success),
+                false => ("not in database", theme.warning),
+            });
+            let what = match r.unique {
+                true => format!("{} unique {}", r.table, r.on),
+                false => format!("{} {}", r.table, r.on),
+            };
+            let declared = match (&r.origin, &r.model) {
+                (Some(Origin::Declared(f)), Some(m)) => Some((m.clone(), f.clone())),
+                _ => None,
+            };
+            let name = r.name.clone().unwrap_or("a constraint of the table".into());
+            div()
+                .id(("index-row", i))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_3()
+                .gap_y_1()
+                .py_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .text_sm()
+                .child(
+                    div()
+                        .id(("index-name", i))
+                        .w(px(260.))
+                        .font_family(mono.clone())
+                        .tooltip(crate::ui::tip(name))
+                        .child(what),
+                )
+                .child(div().w(px(80.)).flex().child(crate::ui::pill(kind, color)))
+                .child(div().flex_1().min_w(px(160.)).text_color(muted).child(why))
+                .child(div().w(px(170.)).text_color(file.1).child(file.0))
+                .child(
+                    div()
+                        .w(px(110.))
+                        .when_some(found, |el, (text, color)| el.text_color(color).child(text)),
+                )
+                .child(div().w(px(80.)).when_some(declared, |el, (model, fields)| {
+                    el.child(
+                        Button::new(("index-remove", i))
+                            .tooltip(
+                                "Take it out of the model's @indexes; the next migration drops it",
+                            )
+                            .small()
+                            .ghost()
+                            .label("Remove")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let remove = crate::schema_edit::remove_index;
+                                this.edit_indexes(&model, &fields, remove, "removed", cx)
+                            })),
+                    )
+                }))
+        };
+        let shown = |rows: &[&Row], from: usize, cx: &mut Context<Self>| {
+            let rows = rows.iter().enumerate();
+            rows.map(|(i, r)| line(from + i, r, cx)).collect::<Vec<_>>()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().text_color(muted).child(
+                "Proton makes these from the model. Add or remove one of yours here: that edits @indexes in the schema, and the next migration builds or drops it.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(330.)).child(Input::new(&self.index).small()))
+                    .child(
+                        Button::new("index-new")
+                            .small()
+                            .label("Add index")
+                            .tooltip("Written as Model (field, field), in the order to search by")
+                            .on_click(cx.listener(|this, _, window, cx| this.add_typed_index(window, cx))),
+                    ),
+            )
+            .children(d.advice.iter().enumerate().map(|(i, a)| {
+                let (model, fields) = (a.model.clone(), a.fields.clone());
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_sm()
+                    .child(crate::ui::pill("advised", theme.warning))
+                    .child(div().font_family(mono.clone()).child(format!("{} ({})", a.model, a.fields.join(", "))))
+                    .child(div().flex_1().min_w_0().text_color(muted).child(a.reason.clone()))
+                    .map(|el| match a.declarable {
+                        true => el.child(Button::new(("index", i)).tooltip("Add this index to the model's @indexes in the schema").small().label("Add to schema").on_click(cx.listener(move |this, _, _, cx| {
+                            this.edit_indexes(&model, &fields, crate::schema_edit::add_index, "added", cx)
+                        }))),
+                        false => el.child(div().text_color(muted).child("generated: declare it with @through")),
+                    })
+            }))
+            .children(shown(&own, 0, cx))
+            .when(!builtin.is_empty(), |el| {
+                let body = shown(&builtin, own.len(), cx);
+                let title = format!("On the built-in models ({})", builtin.len());
+                el.child(self.fold("builtin-indexes", title, || div().children(body).into_any_element(), cx))
             })
+            .into_any_element()
     }
 
     /// A section that folds, open when its name is in `open`.
@@ -777,6 +941,54 @@ impl SqlView {
     }
 }
 
+/// The section's name, with what wants a look in it.
+fn index_title(rows: &[Row], d: &Data) -> String {
+    let count = |of: fn(&Row) -> bool| rows.iter().filter(|r| of(r)).count();
+    let notes = [
+        (count(|r| r.origin.is_some() && r.file.is_none()), "new"),
+        (count(|r| r.leaves), "removed"),
+        (count(|r| r.found == Some(false)), "not in the database"),
+        (d.advice.len(), "advised"),
+    ];
+    let mut title = format!("Indexes ({}", rows.len());
+    for (n, what) in notes.into_iter().filter(|(n, _)| *n > 0) {
+        title.push_str(&format!(", {n} {what}"));
+    }
+    title + ")"
+}
+
+/// `Order (shop, status)` as a model and its fields, when they are there and
+/// have no such index yet.
+fn typed_index(text: &str, s: &Schema) -> Result<(String, Vec<String>), String> {
+    let (model, fields) = text
+        .split_once('(')
+        .ok_or("write an index as Model (field, field)")?;
+    let name = model.trim();
+    let m = s
+        .models
+        .get(name)
+        .ok_or_else(|| format!("there is no model {name}"))?;
+    let fields: Vec<String> = fields
+        .trim()
+        .trim_end_matches(')')
+        .split(',')
+        .map(|f| f.trim().to_string())
+        .collect();
+    for f in &fields {
+        match m.fields.get(f).map(|f| &f.ty) {
+            None => return Err(format!("{name} has no field {f}")),
+            Some(FieldType::Many { .. }) => {
+                return Err(format!("{name}.{f} is a list, kept in a table of its own"))
+            }
+            Some(_) => {}
+        }
+    }
+    if m.indexes.contains(&fields) {
+        return Err(format!("{name} has that index already"));
+    }
+    Ok((name.to_string(), fields))
+}
+
 /// A part of the view: its name, and what it is for.
 fn section(name: &'static str, note: &'static str, cx: &App) -> Div {
     div()
@@ -848,12 +1060,22 @@ impl Render for SqlView {
                 let half = || div().flex_1().min_w(px(400.)).flex().flex_col().gap_5();
                 let tables = half().child(self.database.clone()).child(self.files(d, cx));
                 // Long, and wide as SQL is: below both, over the whole width.
-                let mut below = div().flex().flex_col().gap_5().child(self.fold(
-                    "filters",
-                    format!("Row filters and list queries ({})", d.filters.len()),
-                    || filters,
-                    cx,
-                ));
+                let mut rows = d.indexes.clone();
+                if let Some(found) = self.database.read(cx).indexes() {
+                    indexes::compare(&mut rows, found);
+                }
+                let listed = self.indexes(&rows, d, cx);
+                let mut below = div()
+                    .flex()
+                    .flex_col()
+                    .gap_5()
+                    .child(self.fold("indexes", index_title(&rows, d), || listed, cx))
+                    .child(self.fold(
+                        "filters",
+                        format!("Row filters and list queries ({})", d.filters.len()),
+                        || filters,
+                        cx,
+                    ));
                 if let Some(rls) = d.rls.clone() {
                     let body = script(rls, "The same rules enforced by Postgres on every query: the application sets proton.caller, proton.caller_kind and proton.tenant; membership and roles come from the membership table. Apply it as the tables' owner.", cx);
                     below = below.child(self.fold("rls", "Row-level security".into(), || body, cx));
@@ -910,5 +1132,24 @@ impl Render for SqlView {
                 })
                 .child(main),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::typed_index;
+
+    #[test]
+    fn an_index_is_typed_as_the_list_shows_it() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        let s = proton_core::project::load(&dir).unwrap().schema.unwrap();
+        let (model, fields) = typed_index(" Task ( project,title )", &s).unwrap();
+        assert_eq!(
+            (model.as_str(), &fields[..]),
+            ("Task", &["project".to_string(), "title".into()][..])
+        );
+        for wrong in ["Task", "Tusk (title)", "Task (tytle)", "Task ()"] {
+            assert!(typed_index(wrong, &s).is_err(), "{wrong}");
+        }
     }
 }

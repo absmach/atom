@@ -337,28 +337,39 @@ pub fn update_attr(
     Ok(out)
 }
 
+/// Where the `entity` keyword of a declaration is, and the text of its
+/// `@indexes("…")` when it has one.
+fn indexes_of(src: &str, entity: &str) -> Result<(usize, Option<Range<usize>>), String> {
+    let e = find_entity(src, entity)
+        .ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
+    let toks = lex(&src[e.span.clone()]);
+    let kw = toks
+        .iter()
+        .position(|(t, _)| is_ident(t, "entity"))
+        .ok_or("no `entity` keyword")?;
+    let at = (1..kw).find(|&i| is_ident(&toks[i].0, "indexes") && toks[i - 1].0 == Tok::Punct('@'));
+    let text = match at {
+        Some(i) => match toks.get(i + 2) {
+            Some((Tok::Str, r)) => Some(e.span.start + r.start + 1..e.span.start + r.end - 1),
+            _ => return Err("@indexes takes a string".into()),
+        },
+        None => None,
+    };
+    Ok((e.span.start + toks[kw].1.start, text))
+}
+
 /// Add an index (field names, in order) to an entity's `@indexes`, or give
 /// it the annotation when it has none.
 pub fn add_index(src: &str, entity: &str, fields: &[String]) -> Result<String, String> {
-    let e = find_entity(src, entity)
-        .ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
-    let kw = lex(&src[e.span.clone()])
-        .into_iter()
-        .find(|(t, _)| is_ident(t, "entity"))
-        .map(|(_, r)| r.start + e.span.start)
-        .ok_or("no `entity` keyword")?;
+    let (kw, text) = indexes_of(src, entity)?;
     let list = fields.join(", ");
-    let anns = &src[e.span.start..kw];
-    if let Some(at) = anns.find("@indexes(") {
-        let open = e.span.start + at + "@indexes(".len();
-        let q1 = open + src[open..].find('"').ok_or("@indexes takes a string")? + 1;
-        let q2 = q1 + src[q1..].find('"').ok_or("@indexes takes a string")?;
-        let sep = if src[q1..q2].trim().is_empty() {
+    if let Some(r) = text {
+        let sep = if src[r.clone()].trim().is_empty() {
             ""
         } else {
             "; "
         };
-        return Ok(splice(src, q2..q2, &format!("{sep}{list}")));
+        return Ok(splice(src, r.end..r.end, &format!("{sep}{list}")));
     }
     let line = src[..kw].rfind('\n').map_or(0, |i| i + 1);
     let indent = indent_at(src, kw).to_string();
@@ -367,6 +378,31 @@ pub fn add_index(src: &str, entity: &str, fields: &[String]) -> Result<String, S
         line..line,
         &format!("{indent}@indexes(\"{list}\")\n"),
     ))
+}
+
+/// Take an index (field names, in order) out of an entity's `@indexes`, and
+/// the annotation with its last one.
+pub fn remove_index(src: &str, entity: &str, fields: &[String]) -> Result<String, String> {
+    let (kw, text) = indexes_of(src, entity)?;
+    let r = text.ok_or_else(|| format!("`{entity}` has no @indexes"))?;
+    let all: Vec<&str> = src[r.clone()].split(';').map(str::trim).collect();
+    let is = |ix: &str| ix.split(',').map(str::trim).eq(fields.iter());
+    let kept: Vec<&str> = all.iter().copied().filter(|ix| !is(ix)).collect();
+    if kept.len() == all.len() {
+        return Err(format!(
+            "`{entity}` does not declare an index on {}",
+            fields.join(", ")
+        ));
+    }
+    if kept.iter().any(|ix| !ix.is_empty()) {
+        return Ok(splice(src, r, &kept.join("; ")));
+    }
+    // From the `@` through the `)`, and the space up to what follows.
+    let start = src[..r.start].rfind('@').unwrap_or(r.start);
+    let close = src[r.end..kw].find(')').map_or(r.end, |i| r.end + i + 1);
+    let rest = &src[close..kw];
+    let space = rest.len() - rest.trim_start().len();
+    Ok(splice(src, start..close + space, ""))
 }
 
 /// Append an entity declaration at the end of the file.
@@ -502,6 +538,27 @@ entity Task {
             s.contains("@tenant\n@indexes(\"name\")\nentity Workspace {"),
             "{s}"
         );
+    }
+
+    #[test]
+    fn removes_indexes() {
+        let f = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let one = add_index(SRC, "Task", &f(&["title", "due"])).unwrap();
+        let two = add_index(&one, "Task", &f(&["due"])).unwrap();
+        assert_eq!(remove_index(&two, "Task", &f(&["due"])).unwrap(), one);
+        // The annotation goes with its last index.
+        assert_eq!(
+            remove_index(&one, "Task", &f(&["title", "due"])).unwrap(),
+            SRC
+        );
+        let beside = "@tenant @indexes(\"name\") @doc(\"x\") entity A { name: String };";
+        assert_eq!(
+            remove_index(beside, "A", &f(&["name"])).unwrap(),
+            "@tenant @doc(\"x\") entity A { name: String };"
+        );
+        // The order of the fields tells two indexes apart.
+        assert!(remove_index(&one, "Task", &f(&["due", "title"])).is_err());
+        assert!(remove_index(SRC, "Task", &f(&["due"])).is_err());
     }
 
     #[test]
