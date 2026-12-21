@@ -767,6 +767,7 @@ type QueryRoot {
 	appHolders(input: JSON!): JSON!
 	appCheck(input: JSON!): JSON!
 	appExplain(input: JSON!): JSON!
+	appAccess(input: JSON!): JSON!
 }
 
 type RateLimitPolicyStatus {

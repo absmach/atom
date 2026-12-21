@@ -605,6 +605,24 @@ const TOOLS: &[Tool] = &[
         field: "appExplain",
         wrap_input: true,
     },
+    Tool {
+        name: "app_access",
+        title: "App access",
+        description: "All that you may do with a record and with each of its fields, and why.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "id": uuid("Record id.")
+                }),
+                &["model", "id"],
+            )
+        },
+        access: Access::Read,
+        query: "query McpAppAccess($input: JSON!) { appAccess(input: $input) }",
+        field: "appAccess",
+        wrap_input: true,
+    },
     // --- Authorization -----------------------------------------------------
     Tool {
         name: "authz_check",

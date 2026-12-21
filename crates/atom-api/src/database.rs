@@ -120,16 +120,9 @@ pub async fn access(state: &AppState, auth: &AuthContext, ask: Ask) -> Result<Ac
     let ran = async {
         admit(state, auth).await?;
         let (who, tenant) = whom(&ask.of)?;
-        let survey = app()?.survey(state.pool(), who, tenant, &ask.model, &ask.id);
-        let survey = survey.await.map_err(refused)?;
-        let db = state.pool();
-        match explore::run(db, &survey.sql, false, (0, 1), &[], None).await {
-            Ok(page) => survey.answer(&page.rows).map_err(AppError::bad_request),
-            Err(Refused::Database(e)) => Err(AppError::Database(e)),
-            Err(e) => Err(AppError::Internal(anyhow::anyhow!(
-                "asking the rules: {e:?}"
-            ))),
-        }
+        let id = target_id.ok_or_else(|| AppError::bad_request("the record's id is not an id"))?;
+        let access = app()?.access(state.pool(), who, tenant, &ask.model, id);
+        access.await.map_err(refused)
     }
     .await;
     let access = audited(state, meta, details.clone(), ran).await?;

@@ -430,7 +430,9 @@ pub fn access(c: &mut Conn, schema: &Schema, ask: &Ask) -> Result<Access, Refuse
     let ctx = whom(c, schema, &ask.of, &relations)?;
     let survey = access::survey(schema, &ask.model, &ask.id, &ctx, c.dialect()).map_err(no)?;
     let rows = all(c, &survey.sql)?;
-    survey.answer(&rows).map_err(no)
+    let row = rows.first().map_or(&[][..], |r| r);
+    let held = row.iter().map(|c| c.as_deref() == Some("1")).collect();
+    Ok(survey.answer(held))
 }
 
 /// What stands before the tables for `of`.

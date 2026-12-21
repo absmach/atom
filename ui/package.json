@@ -12,6 +12,7 @@
   "dependencies": {
     "@atom/access": "workspace:*",
     "@atom/database": "workspace:*",
+    "@atom/records": "workspace:*",
     "@atom/ui": "workspace:*",
     "@hookform/resolvers": "^5.2.0",
     "@peculiar/x509": "^2.0.0",

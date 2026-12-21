@@ -1,3 +1,4 @@
+import type { AppField, AppModel } from "@atom/records/model";
 import { TestNavigation } from "@atom/ui/testing";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -5,7 +6,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppDataPage } from "@/components/app-data/app-data-page";
 import { TenantContext } from "@/components/app-shell/tenant-provider";
-import type { AppField, AppModel } from "@/lib/app-data";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -13,7 +13,15 @@ const mocks = vi.hoisted(() => ({
 }));
 
 function field(name: string, type = "text", more: Partial<AppField> = {}) {
-  return { name, type, optional: false, tenant: false, ...more };
+  return {
+    name,
+    type,
+    optional: false,
+    tenant: false,
+    required: true,
+    kept: false,
+    ...more,
+  };
 }
 
 function model(name: string, fields: AppField[], built_in = false): AppModel {

@@ -40,7 +40,12 @@ type TenantsData = {
   tenants: { items: { id: string; name: string; alias: string | null }[] };
 };
 
-export function TenantSwitcher() {
+export function TenantSwitcher({
+  own,
+}: {
+  /** The tenant the caller belongs to, if to one. */
+  own: string | null;
+}) {
   const { isMobile } = useSidebar();
   const { selection, setTenant } = useTenant();
   const { pathname, navigate } = useNavigation();
@@ -52,10 +57,14 @@ export function TenantSwitcher() {
     staleTime: 60_000,
   });
 
-  const tenantOptions = React.useMemo<TenantSelection[]>(
-    () => (data?.tenants.items ?? []).map((t) => ({ id: t.id, name: t.name })),
-    [data?.tenants.items],
-  );
+  const tenantOptions = React.useMemo<TenantSelection[]>(() => {
+    const all = data?.tenants.items ?? [];
+    const listed = all.map((t) => ({ id: t.id, name: t.name }));
+    // The app's rules may not let its members read the tenant itself.
+    return data && own && !listed.some((t) => t.id === own)
+      ? [...listed, { id: own, name: "Your tenant" }]
+      : listed;
+  }, [data, own]);
   const options = React.useMemo(
     () => [GLOBAL_OPTION, ...tenantOptions],
     [tenantOptions],

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::contract::{self, AccessContext, Step};
-use crate::explore::{self, Cells, SeenAs};
+use crate::explore::{self, SeenAs};
 use crate::list::Value;
 use crate::policy::{Action, FieldAction, Target};
 use crate::schema::Schema;
@@ -119,10 +119,18 @@ pub fn survey(
 }
 
 impl Survey {
-    /// The answer, from the one row that the statement gave.
-    pub fn answer(self, rows: &[Cells]) -> Result<Access, String> {
-        let row = rows.first().ok_or("the database gave no answer")?;
-        let mut held = row.iter().map(|c| c.as_deref() == Some("1"));
+    /// How many columns the statement's one row has, each 1 or 0.
+    pub fn columns(&self) -> usize {
+        self.asked
+            .iter()
+            .map(|(_, steps)| steps.len())
+            .sum::<usize>()
+            + 1
+    }
+
+    /// The answer, from whether each column of that row is 1.
+    pub fn answer(self, held: Vec<bool>) -> Access {
+        let mut held = held.into_iter();
         let mut actions = Vec::new();
         let mut own = Vec::new();
         for (target, steps) in self.asked {
@@ -166,10 +174,10 @@ impl Survey {
             ruled,
         });
         let fields = fields.collect();
-        Ok(Access {
+        Access {
             found,
             actions,
             fields,
-        })
+        }
     }
 }

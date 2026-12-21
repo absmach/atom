@@ -45,7 +45,11 @@ export function AppShell({
         <SessionRefresh expiresAt={caller.session.expiresAt} />
       ) : null}
       <SidebarProvider>
-        <AppSidebar entityName={caller.name} entityKind={caller.kind} />
+        <AppSidebar
+          entityName={caller.name}
+          entityKind={caller.kind}
+          tenantId={caller.session.tenantId}
+        />
         <SidebarInset className="wash min-w-0">
           <header className="flex h-12 shrink-0 items-center gap-2 px-3 lg:px-5">
             <SidebarTrigger />
@@ -94,9 +98,11 @@ function Breadcrumb() {
 function AppSidebar({
   entityName,
   entityKind,
+  tenantId,
 }: {
   entityName: string;
   entityKind?: string;
+  tenantId: string | null;
 }) {
   const { pathname } = useNavigation();
   const { selection } = useTenant();
@@ -130,7 +136,7 @@ function AppSidebar({
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-        <TenantSwitcher />
+        <TenantSwitcher own={tenantId} />
       </SidebarHeader>
 
       <SidebarContent>

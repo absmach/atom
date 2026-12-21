@@ -1,6 +1,6 @@
+import type { AppField, AppRecord } from "@atom/records/model";
 import { StatusBadge } from "@/components/crud/status-badge";
 import { DisplayTimeCell } from "@/components/display-time";
-import type { AppField, AppRecord } from "@/lib/app-data";
 
 export function FieldValue({
   field,

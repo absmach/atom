@@ -636,6 +636,34 @@ pub async fn explain(
     Ok(why)
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccessRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
+}
+
+/// `POST /app/access`: all that the caller may do with a record, and with
+/// each of its fields: for a page that offers no more than that. A record it
+/// may not read is not found.
+pub async fn access(
+    state: &AppState,
+    auth: &AuthContext,
+    req: AccessRequest,
+) -> Result<Value, AppError> {
+    callout(state, auth, "appAccess", || json!({"input": &req})).await?;
+    let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
+    let mut access = app()?
+        .access(state.pool(), who(auth)?, tenant, &req.model, req.id)
+        .await
+        .map_err(list_error)?;
+    let read = access.actions.iter().find(|a| a.action == "read");
+    access.found = read.is_some_and(|a| a.allowed);
+    Ok(json!(access))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -153,3 +153,11 @@ pub async fn explain(
 ) -> Result<axum::Json<Value>, AppError> {
     Ok(axum::Json(app::explain(&state, &auth, req).await?))
 }
+
+pub async fn access(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::AccessRequest>,
+) -> Result<axum::Json<Value>, AppError> {
+    Ok(axum::Json(app::access(&state, &auth, req).await?))
+}

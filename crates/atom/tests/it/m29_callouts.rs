@@ -1305,6 +1305,13 @@ async fn shared_operations_ask_their_callout_once() {
             json!({"tenant_id":id,"model":"Project","id":id,"action":"read","context":{}}),
         ),
         (
+            "appAccess",
+            "app_access",
+            Method::POST,
+            "/app/access".into(),
+            json!({"tenant_id":id,"model":"Project","id":id}),
+        ),
+        (
             "appCreate",
             "app_create",
             Method::POST,
@@ -1440,7 +1447,8 @@ async fn shared_operations_ask_their_callout_once() {
         };
         let document = match name {
             "appModels" => "{ appModels }".into(),
-            "appList" | "appCheck" | "appExplain" | "appListGrants" | "appHolders" => {
+            "appList" | "appCheck" | "appExplain" | "appAccess" | "appListGrants"
+            | "appHolders" => {
                 format!("query($input: JSON!) {{ {name}(input: $input) }}")
             }
             _ => format!("mutation($input: JSON!) {{ {name}(input: $input) }}"),

@@ -1,5 +1,26 @@
 "use client";
 
+import { DeleteRecord, EditRecord, NewRecord } from "@atom/records";
+import {
+  accessQuery,
+  type Caller,
+  listQuery,
+  RecordsProvider,
+  recordQuery,
+  recordsOver,
+  useRecords,
+} from "@atom/records/client";
+import {
+  type AppModel,
+  type AppModels,
+  type AppRecord,
+  type Cursor,
+  cursorAfter,
+  defaultSort,
+  fieldLabel,
+  namedReferences,
+  tableFields,
+} from "@atom/records/model";
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Button } from "@atom/ui/button";
 import { useNavigation } from "@atom/ui/navigation";
@@ -26,38 +47,36 @@ import {
   TableRow,
 } from "@atom/ui/table";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import * as React from "react";
 import { FieldValue } from "@/components/app-data/field-value";
 import { useTenant } from "@/components/app-shell/tenant-provider";
-import {
-  type AppModel,
-  type AppModels,
-  type AppRecord,
-  appDataClient,
-  appRequest,
-  type Cursor,
-  cursorAfter,
-  defaultSort,
-  fieldLabel,
-  namedReferences,
-  tableFields,
-} from "@/lib/app-data";
+import { atomFetch } from "@/lib/auth/session";
 import { tenantQueryValue } from "@/lib/tenant/context";
 
 const PAGE_SIZE = 20;
 const REFRESH_MS = 5_000;
 const ANY = "__any__";
 
-export function AppDataPage() {
+export function AppDataPage({ caller }: { caller?: Caller }) {
   const { selection } = useTenant();
   const tenantId = tenantQueryValue(selection);
   const { pathname, search, navigate } = useNavigation();
   const wanted = search.get("model");
+  const client = React.useMemo(
+    () =>
+      recordsOver(
+        "atom",
+        tenantId,
+        (path, init) => atomFetch(`/app/${path}`, init),
+        caller,
+      ),
+    [tenantId, caller],
+  );
 
   const { data, error } = useQuery({
     queryKey: ["app-models"],
-    queryFn: ({ signal }) => appRequest<AppModels>("models", { signal }),
+    queryFn: ({ signal }) => client.request<AppModels>("models", { signal }),
     staleTime: 60_000,
   });
 
@@ -78,7 +97,7 @@ export function AppDataPage() {
     );
 
   return (
-    <>
+    <RecordsProvider value={client}>
       <nav aria-label="Models" className="flex flex-wrap gap-2">
         {models.map((m) => (
           <Button
@@ -107,29 +126,28 @@ export function AppDataPage() {
           key={`${model.name}:${tenantId}`}
           model={model}
           models={data.items}
-          tenantId={tenantId}
         />
       )}
-    </>
+    </RecordsProvider>
   );
 }
 
 function ModelRecords({
   model,
   models,
-  tenantId,
 }: {
   model: AppModel;
   models: AppModel[];
-  tenantId: string | null;
 }) {
+  const client = useRecords();
+  const [adding, setAdding] = React.useState(false);
   const [filters, setFilters] = React.useState<Record<string, string>>({});
   // Where each page after the first starts.
   const [cursors, setCursors] = React.useState<Cursor[]>([]);
   const [inspected, setInspected] = React.useState<AppRecord | null>(null);
 
   const sort = defaultSort(model);
-  const records = appDataClient(tenantId).list(model.name, {
+  const records = listQuery(client, model.name, {
     joins: namedReferences(model, models),
     filters: Object.entries(filters).map(([field, value]) => ({
       field,
@@ -184,6 +202,16 @@ function ModelRecords({
               </SelectContent>
             </Select>
           ))}
+        {/* People, devices and services are made with their credentials. */}
+        {model.principal ? null : (
+          <Button
+            variant="outline"
+            className="ml-auto"
+            onClick={() => setAdding(true)}
+          >
+            <Plus /> New {fieldLabel(model.name).toLowerCase()}
+          </Button>
+        )}
       </div>
 
       <div className="overflow-x-auto rounded-md border bg-card">
@@ -275,21 +303,111 @@ function ModelRecords({
             </SheetDescription>
           </SheetHeader>
           {inspected ? (
-            <dl className="grid gap-3 px-4 pb-4">
-              {model.fields.map((f) => (
-                <div key={f.name} className="rounded-md border p-3">
-                  <dt className="mb-1 text-xs text-muted-foreground">
-                    {fieldLabel(f.name)}
-                  </dt>
-                  <dd className="text-sm">
-                    <FieldValue field={f} record={inspected} full />
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            <Inspected
+              key={inspected.id}
+              model={model}
+              models={models}
+              listed={inspected}
+              onGone={() => setInspected(null)}
+            />
           ) : null}
         </SheetContent>
       </Sheet>
+      <Sheet open={adding} onOpenChange={setAdding}>
+        <SheetContent className="w-full overflow-y-auto sm:w-[min(90vw,48rem)]! sm:max-w-lg!">
+          <SheetHeader>
+            <SheetTitle>New {fieldLabel(model.name).toLowerCase()}</SheetTitle>
+            <SheetDescription>
+              The app's rules decide on it once you create it.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="px-4 pb-4">
+            <NewRecord
+              model={model}
+              models={models}
+              onDone={(record) => {
+                setAdding(false);
+                setInspected(record);
+              }}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
+    </div>
+  );
+}
+
+/** A record in full, and what the caller may do with it. */
+function Inspected({
+  model,
+  models,
+  listed,
+  onGone,
+}: {
+  model: AppModel;
+  models: AppModel[];
+  listed: AppRecord;
+  onGone: () => void;
+}) {
+  const client = useRecords();
+  const one = useQuery({
+    ...recordQuery(
+      client,
+      model.name,
+      listed.id,
+      namedReferences(model, models),
+    ),
+    initialData: listed,
+  });
+  const record = one.data;
+  const [editing, setEditing] = React.useState(false);
+  const { data: access } = useQuery(accessQuery(client, model.name, listed.id));
+  const may = (action: string) =>
+    access?.actions.some((a) => a.action === action && a.allowed);
+  if (!record)
+    return (
+      <p className="px-4 text-sm">
+        This record is gone, or you may no longer read it.
+      </p>
+    );
+  if (editing && access)
+    return (
+      <div className="px-4 pb-4">
+        <EditRecord
+          model={model}
+          models={models}
+          record={record}
+          access={access}
+          onDone={() => setEditing(false)}
+        />
+      </div>
+    );
+  return (
+    <div className="grid gap-3 px-4 pb-4">
+      {may("update") || may("delete") ? (
+        <div className="flex gap-2">
+          {may("update") ? (
+            <Button size="sm" onClick={() => setEditing(true)}>
+              Edit
+            </Button>
+          ) : null}
+          {may("delete") ? (
+            <DeleteRecord model={model} record={record} onDone={onGone} />
+          ) : null}
+        </div>
+      ) : null}
+      <dl className="grid gap-3">
+        {model.fields.map((f) => (
+          <div key={f.name} className="rounded-md border p-3">
+            <dt className="mb-1 text-xs text-muted-foreground">
+              {fieldLabel(f.name)}
+            </dt>
+            <dd className="text-sm">
+              <FieldValue field={f} record={record} full />
+            </dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

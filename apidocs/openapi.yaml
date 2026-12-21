@@ -197,6 +197,7 @@ paths:
                         name: { type: string }
                         built_in: { type: boolean, description: "One of Atom's own models, with no field of the app's on it" }
                         principal: { type: boolean, description: "Its records are callers" }
+                        kind: { type: string, description: "The kind of caller they are, as a `principal` field names it: `human`" }
                         in_tenant: { type: boolean }
                         fields:
                           type: array
@@ -209,6 +210,8 @@ paths:
                               target: { type: string, description: "The model a `ref` names" }
                               values: { type: array, items: { type: string } }
                               tenant: { type: boolean, description: "Holds the record's tenant" }
+                              required: { type: boolean, description: "A new record needs a value for it" }
+                              kept: { type: boolean, description: "The runtime sets it; a write may not" }
         "401":
           description: No caller
         "408":
@@ -325,6 +328,46 @@ paths:
               schema: { type: object, properties: { allowed: { type: boolean } } }
         "400": { description: "An unknown model, field or action, or a value of the wrong kind" }
         "403": { description: "The caller's rules do not allow it, or there is no such record" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/access:
+    post:
+      tags: [Apps]
+      operationId: appAccess
+      summary: All that the caller may do with a record
+      description: >
+        Every action the app's rules know, with each step of its rule and
+        whether it holds, and every field. Each is what `/app/explain` answers
+        for it, at one moment, so that a page can offer no more than the
+        caller may do. A record the caller may not read is not found.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [model, id]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The answer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordAccess"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
@@ -3969,37 +4012,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [found, actions, fields]
-                properties:
-                  found: { type: boolean, description: "Whether there is such a record" }
-                  actions:
-                    type: array
-                    items:
-                      type: object
-                      required: [action, allowed, steps]
-                      properties:
-                        action: { type: string }
-                        allowed: { type: boolean }
-                        steps:
-                          type: array
-                          items:
-                            type: object
-                            required: [kind, rule, holds]
-                            properties:
-                              kind: { type: string, enum: [guard, allow, deny] }
-                              rule: { type: string }
-                              holds: { type: boolean }
-                  fields:
-                    type: array
-                    items:
-                      type: object
-                      required: [name, read, update, ruled]
-                      properties:
-                        name: { type: string }
-                        read: { type: boolean }
-                        update: { type: boolean }
-                        ruled: { type: boolean, description: "It has a rule of its own, on top of the record's" }
+                $ref: "#/components/schemas/RecordAccess"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -4008,6 +4021,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
 
   /database/query:
     post:
@@ -5861,6 +5876,39 @@ components:
             format: byte
 
   schemas:
+    RecordAccess:
+      type: object
+      required: [found, actions, fields]
+      properties:
+        found: { type: boolean, description: "Whether there is such a record" }
+        actions:
+          type: array
+          items:
+            type: object
+            required: [action, allowed, steps]
+            properties:
+              action: { type: string }
+              allowed: { type: boolean }
+              steps:
+                type: array
+                items:
+                  type: object
+                  required: [kind, rule, holds]
+                  properties:
+                    kind: { type: string, enum: [guard, allow, deny] }
+                    rule: { type: string }
+                    holds: { type: boolean }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [name, read, update, ruled]
+            properties:
+              name: { type: string }
+              read: { type: boolean }
+              update: { type: boolean }
+              ruled: { type: boolean, description: "It has a rule of its own, on top of the record's" }
+
     AppRecordRef:
       type: object
       additionalProperties: false

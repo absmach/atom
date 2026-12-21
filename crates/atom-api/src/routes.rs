@@ -109,6 +109,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/app/list", post(crate::rest::app::list))
         .route("/app/check", post(crate::rest::app::check))
         .route("/app/explain", post(crate::rest::app::explain))
+        .route("/app/access", post(crate::rest::app::access))
         .route("/app/create", post(crate::rest::app::create))
         .route("/app/update", post(crate::rest::app::update))
         .route("/app/delete", post(crate::rest::app::delete))

@@ -14,6 +14,9 @@ pub struct ModelInfo {
     pub built_in: bool,
     /// Its records are callers: people, devices, services.
     pub principal: bool,
+    /// The kind of caller they are, as a `principal` field names it: `human`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// Its records belong to a tenant, or are the tenants.
     pub in_tenant: bool,
     /// The fields a list returns, in its order.
@@ -35,6 +38,10 @@ pub struct FieldInfo {
     pub values: Vec<String>,
     /// The field that holds the record's tenant.
     pub tenant: bool,
+    /// A new record needs a value for it: it has no default.
+    pub required: bool,
+    /// The runtime sets it; a write may not.
+    pub kept: bool,
     /// A list's `search` looks through it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub searched: bool,
@@ -59,6 +66,7 @@ impl App {
                 built_in: m.origin == Origin::Prelude
                     || (m.origin == Origin::Extended && m.fields.values().all(|f| f.implicit)),
                 principal: m.principal.is_some(),
+                kind: m.principal.as_ref().map(|k| k.as_str().to_string()),
                 in_tenant: m.scope != Scope::Global,
                 fields: m
                     .fields
@@ -84,6 +92,11 @@ impl App {
                             target,
                             values,
                             tenant: matches!(&m.scope, Scope::Tenant { field } if *field == f.name),
+                            required: !f.optional
+                                && !f.implicit
+                                && f.default.is_none()
+                                && f.stamp.is_none(),
+                            kept: f.stamp.is_some(),
                             searched: m.searched().any(|s| s.name == f.name),
                         })
                     })
@@ -121,7 +134,9 @@ mod tests {
             (group.kind.as_str(), group.target.as_deref(), group.tenant),
             ("ref", Some("Group"), false)
         );
-        assert_eq!(field("name").expect("a text").kind, "text");
+        let name = field("name").expect("a text");
+        assert_eq!(name.kind, "text");
+        assert!(name.required && !name.kept && !group.required);
         assert!(field("publishers").is_none(), "a list leaves sets out");
 
         let device = model("Device").expect("a caller with fields of the app's");

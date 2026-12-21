@@ -80,6 +80,19 @@ impl AppQuery {
             .map(Json)
             .map_err(gql_error)
     }
+
+    async fn app_access(
+        &self,
+        ctx: &Context<'_>,
+        input: Json<app::AccessRequest>,
+    ) -> Result<Json<Value>> {
+        let auth = require_auth(ctx)?;
+        let state = ctx.data::<AppState>()?;
+        app::access(state, &auth, input.0)
+            .await
+            .map(Json)
+            .map_err(gql_error)
+    }
 }
 
 #[derive(Default)]
