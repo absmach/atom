@@ -75,3 +75,50 @@ board.addEventListener("zoom", (e) => {
   (document.querySelector(".zoom") as HTMLElement).textContent =
     `${Math.round((e as CustomEvent).detail.zoom * 100)}%`;
 });
+
+// `?bench=<address>`: pan and zoom by itself once the screens are live, and
+// send how smooth it was there, for browsers that cannot be driven.
+const bench = q.get("bench");
+if (bench) {
+  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  const live = () => board.shadowRoot?.querySelectorAll("iframe").length ?? 0;
+  (async () => {
+    for (let i = 0; i < 600 && live() < Math.min(6, board.tiles.length); i++)
+      await frame();
+    await new Promise((r) => setTimeout(r, 3000));
+    const box = board.getBoundingClientRect();
+    const wheel = (dx: number, dy: number, ctrlKey = false) =>
+      board.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaX: dx,
+          deltaY: dy,
+          ctrlKey,
+          clientX: box.left + box.width / 2,
+          clientY: box.top + box.height / 2,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    board.smooth();
+    for (let i = 0; i < 240; i++) {
+      wheel(i % 60 < 30 ? 30 : -30, i % 40 < 20 ? 12 : -12);
+      await frame();
+    }
+    const pan = board.smooth();
+    for (let i = 0; i < 120; i++) {
+      wheel(0, i % 60 < 30 ? -20 : 20, true);
+      await frame();
+    }
+    const zoom = board.smooth();
+    await fetch(bench, {
+      method: "POST",
+      mode: "no-cors",
+      body: JSON.stringify({
+        agent: navigator.userAgent,
+        live: live(),
+        pan,
+        zoom,
+      }),
+    });
+  })();
+}

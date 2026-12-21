@@ -39,11 +39,11 @@ const STYLE = `
 :host { display: block; position: relative; overflow: hidden; contain: strict; background: var(--canvas-background, #f1f1ee); color: var(--canvas-foreground, #1d1d1b); font: 13px/1.4 system-ui, sans-serif; touch-action: none; user-select: none; }
 .board { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 .tile { position: absolute; }
-.head { position: absolute; left: 0; right: 0; bottom: 100%; height: ${HEAD}px; display: flex; align-items: flex-end; gap: 8px; padding-bottom: 8px; transform-origin: 0 100%; font-size: 20px; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.head { position: absolute; left: 0; right: 0; bottom: 100%; height: ${HEAD}px; display: flex; align-items: flex-end; gap: 8px; padding-bottom: 8px; transform-origin: 0 100%; transform: scale(var(--head, 1)); font-size: 20px; white-space: nowrap; overflow: hidden; cursor: pointer; }
 .head small { color: var(--canvas-muted, #6b6b66); }
-.screen { position: absolute; inset: 0; border-radius: 10px; overflow: hidden; background: var(--canvas-card, #fff); box-shadow: 0 1px 3px #0002, 0 12px 32px #0001; }
+.screen { position: absolute; inset: 0; contain: strict; border-radius: 10px; overflow: hidden; background: var(--canvas-card, #fff); box-shadow: 0 1px 3px #0002, 0 12px 32px #0001; }
 .tile[aria-selected="true"] .screen { outline: 4px solid var(--canvas-accent, #6d5dfc); }
-iframe { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; background: #fff; }
+iframe { position: absolute; z-index: 1; inset: 0; will-change: transform; width: 100%; height: 100%; border: 0; pointer-events: none; background: #fff; }
 .tile[aria-selected="true"][data-mode="use"] iframe, .tile[aria-selected="true"][data-mode="point"] iframe { pointer-events: auto; }
 .tile[data-live] .picture, .tile[data-live] .none { display: none; }
 .picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
@@ -54,7 +54,7 @@ iframe { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; bo
 :host([data-panning]) .shield { display: block; }
 :host([data-panning]) .shield:active { cursor: grabbing; }
 .pins { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
-.pin { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50% 50% 50% 4px; background: var(--canvas-accent, #6d5dfc); color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 12px; pointer-events: auto; cursor: pointer; transform-origin: 13px 13px; box-shadow: 0 1px 4px #0004; }
+.pin { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50% 50% 50% 4px; background: var(--canvas-accent, #6d5dfc); color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 12px; pointer-events: auto; cursor: pointer; transform-origin: 13px 13px; scale: var(--pin, 1); box-shadow: 0 1px 4px #0004; }
 .pin[data-done] { background: var(--canvas-muted, #6b6b66); }
 `;
 
@@ -372,14 +372,9 @@ export class AtomCanvas extends HTMLElement {
         this.#told = zoom;
         this.#emit("zoom", { zoom });
       }
-      // Titles stay the size to read.
-      this.style.setProperty("--unzoom", String(1 / zoom));
-      for (const node of this.#nodes.values()) {
-        (node.firstElementChild as HTMLElement).style.transform =
-          `scale(${Math.min(4, 0.6 / zoom)})`;
-      }
-      for (const pin of this.#board.querySelectorAll<HTMLElement>(".pin"))
-        pin.style.scale = String(Math.min(6, 1 / zoom));
+      // One property, which titles and pins read: no style per screen.
+      this.#board.style.setProperty("--head", String(Math.min(4, 0.6 / zoom)));
+      this.#board.style.setProperty("--pin", String(Math.min(6, 1 / zoom)));
       this.#choose(now);
     });
   }
@@ -519,7 +514,7 @@ export class AtomCanvas extends HTMLElement {
             if (p.done) pin.dataset.done = "";
             pin.style.left = `${r.x + r.width}px`;
             pin.style.top = `${r.y}px`;
-            pin.style.scale = String(Math.min(6, 1 / this.#view.zoom));
+
             pin.addEventListener("click", () =>
               this.#emit("pin", { key: p.key }),
             );
