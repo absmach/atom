@@ -202,3 +202,6 @@ One line per commit, decision, or item left out.
 | 2026-12-21 | 1 | GPUI Studio stays as a backup. Deleting it is left for later. |
 | 2026-12-21 | 1 | Full test suites run once per phase, before its push, not before each commit. |
 | 2026-12-21 | 1 | The workspace and the move of the base components are one commit: neither builds without the other. |
+| 2026-12-21 | 1 | Outside the plan: a request cancelled during `BEGIN` left its transaction open on a pooled PostgreSQL connection, and the next request on it failed. Fixed, with a test. |
+| 2026-12-21 | 1 | Outside the plan: the deployment contract lacked `ATOM_SQL_CONSOLE_ENABLED`, so its test failed. Added. |
+| 2026-12-21 | 1 | Exit test passed: 14 console pages in both themes as before, "View as" works, integration tests pass on both databases. Not run here: the two AMQP modules and EST, which need a broker and an EST client; the cache module ran on PostgreSQL only. |
