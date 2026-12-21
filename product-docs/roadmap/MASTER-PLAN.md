@@ -15,6 +15,10 @@ The [Supabase comparison](research/atom-vs-supabase-v2.md) explains where
 developers still need more flexibility and proposes ways to test the design.
 Its experiments are separate from the agreed milestones.
 
+The [shared core plan](SHARED-CORE-PLAN.md) runs beside these milestones: one
+policy engine, database explorer, access playground and set of UI parts for
+Atom and Proton Studio.
+
 ## Priorities
 
 | Priority | Milestone | What a developer can do when it ships |

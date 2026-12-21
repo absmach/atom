@@ -1,0 +1,201 @@
+# Shared core: Atom, Studio, and later Atomic
+
+21 December 2026 · starts from `ac63060` on `v2`
+
+**Goal.** Atom and Studio use the same policy engine, database explorer,
+access playground and UI parts. Studio moves from GPUI to Tauri. An agent
+harness runs OpenCode, Pi, Claude Code and Codex the same way, and works
+without a window, so that Atomic can run it later.
+
+**Decided.** React for Studio, no Svelte. Atomic stays on Phoenix. Atom serves
+its own UI, without a Next.js server. Current Atomic apps need no migration.
+
+**Not in this plan.** Canvas and annotations, templates, any change to Atomic,
+Clara or Airlock, conditional writes (M72). Atomic's repository is private and
+this one is public, so no Atomic source is copied here. The harness is written
+new.
+
+## Shape
+
+```text
+atom/
+├── packages/                 pnpm workspace, React, no framework inside
+│   ├── ui/                   tokens, fonts, base components, code editor theme
+│   ├── database/             explorer, SQL editor, record panel
+│   ├── access/               playground, matrix, decision trace
+│   ├── records/              list, view, create, edit, delete from model metadata
+│   └── agent/                conversation, tool steps, check results
+├── ui/                       Atom console: Vite + React Router, served at /console/
+├── crates/                   Atom
+└── proton/
+    ├── crates/proton-core    + explore: shared types, SQL and statement rules
+    ├── crates/proton-studio  what Studio does (exists)
+    ├── crates/proton-server  local HTTP API over proton-studio
+    ├── crates/proton-harness agents, turns, checks
+    └── apps/studio           React + Tauri shell
+```
+
+Rules that keep it shareable:
+
+- A package takes its data through an interface it declares. It never calls
+  `fetch`, reads a cookie or imports Tauri. The app supplies the client.
+- Atom and `proton-server` answer the database and access calls with the same
+  JSON. One conformance test runs against both.
+- Whatever Studio can do goes through `proton-server` or the `proton` program.
+  The window adds only native dialogs and window handling.
+
+## Working rules while unattended
+
+1. **Work order.** Phases run in order. Every commit builds and passes its
+   checks alone.
+2. **Checks before each commit**, for what it touches: `cargo fmt`, clippy with
+   warnings denied, unit and integration tests, `check-db-boundary.sh`, API
+   contracts; `pnpm lint`, type check, tests, build. PostgreSQL and SQLite both.
+3. **Checks before each push**: the phase's exit test, run on the real program,
+   with screenshots in light and dark for anything visible.
+4. **Push** to `upstream/v2` after each phase whose exit test passes. If the
+   remote moved, rebase my commits when it is clean; otherwise stop pushing and
+   keep commits local.
+5. **When stuck.** After three different attempts, leave the item out, write it
+   in the log below and go on with work that does not depend on it. Never weaken
+   or skip a test to pass.
+6. **Choices I meet.** Take the simplest option that keeps the rules above, and
+   log it with the reason.
+7. **Never**: force push, touch `main`, open a pull request, tag or release,
+   publish a package, change another repository, make a paid model call, use
+   `sudo`, or delete files or databases I did not create.
+8. **Disk.** Before a large build, at least 6 GB must be free. Only Cargo's
+   `incremental` folders and build output under `target/` and `proton/target/`
+   may be cleared.
+
+## Phase 1 · Shared web packages
+
+| # | Commit | Contents |
+|---|---|---|
+| 1 | Plan the shared core | This file. |
+| 2 | Put the web projects in one workspace | `pnpm-workspace.yaml` and one lockfile at the root for `ui`, `packages/*`, `proton/apps/studio`. Docker, CI and Makefile paths. `docs` keeps its own. |
+| 3 | Move the base components to a package | `@atom/ui`: tokens, fonts, components, code theme, brand, page header. Link and navigation go through a small adapter, so that no component imports Next.js. |
+| 4 | Move the database explorer to a package | `@atom/database` behind `DatabaseClient { tables(), query() }`. SQL helpers and tests move with it. |
+
+**Exit test.** Every console page looks the same as before in light and dark.
+View as, insert, edit and paging work. The packages import neither Next.js nor
+the console.
+
+## Phase 2 · Atom serves its console
+
+The console calls Atom directly. Atom already sets its own session cookies and
+checks the origin of writes, so the ten Next.js API routes go away.
+
+| # | Commit | Contents |
+|---|---|---|
+| 1 | Load console data in the browser | The four pages and components that fetch on the server do it in the browser. Loading, empty, denied and failed stay distinct. |
+| 2 | Run the console on Vite | React Router in place of Next.js; same paths under `/console/`. Sign-in, refresh, sign-out and registration use Atom's `/auth/*`. Dev server proxies to Atom. |
+| 3 | Serve the console from Atom | `ATOM_UI_DIR` turns it on at `/console/`, because `/tenants` and `/entities` are already API paths. Fallback to `index.html` only there. Content security policy, `nosniff`, long caching for hashed files, none for `index.html`. Same-origin writes are accepted without listing the origin. |
+| 4 | Ship one image | The Atom image holds the console. Compose, `proton run`, CI and `images.yml` drop the second server. |
+| 5 | Document and test the console on Atom | Deployment docs, `ui/AGENTS.md`, end-to-end tests against a real Atom. |
+
+**Breaks.** The separate UI image, `ATOM_GRAPHQL_URL`, and console addresses
+without `/console/`.
+
+**Exit test.** One Atom process serves the console on both databases. Sign-in,
+expiry, refresh, sign-out and a deep link work. A write from another origin is
+refused. API paths answer as before, including unknown ones with 404.
+
+## Phase 3 · One explorer, one local server
+
+| # | Commit | Contents |
+|---|---|---|
+| 1 | Share what the two explorers know | `proton_core::explore`: table, column, page and naming types, catalog SQL, literals, statement rules. No I/O. |
+| 2 | Run both explorers on it | `atom-core` keeps its async driver and `proton-cli` its own. Duplicates go. Studio reads as someone else with the same rules Atom uses. |
+| 3 | Serve a project over HTTP | `proton-server` and `proton serve <dir>`: project, files, model, checks, matrix, tests, explain, migrations, seeds, run, database, and change events. |
+| 4 | Drop the old Studio server and Svelte app | `proton-cli/src/studio.rs`, `apps/studio`, `apps/desktop`. |
+
+`proton-server` listens on `127.0.0.1` only. Each start makes a new token, and
+every call needs it. Requests with another `Host` or `Origin` are refused, and
+files outside the project cannot be read or written, links included.
+
+**Exit test.** The conformance suite gives the same answers from Atom and
+`proton serve`, on PostgreSQL and SQLite. Calls without a token, from another
+origin, or with `../` are refused.
+
+## Phase 4 · Studio on Tauri, first half
+
+| # | Commit | Contents |
+|---|---|---|
+| 1 | Open a project in the new Studio | React app and Tauri shell. Recent projects, new project, window state, tabs. The shell starts `proton-server` in its own process. |
+| 2 | Add the Data tab | `@atom/database`, plus migrations, seeds, drift, reset, SQLite or PostgreSQL. |
+| 3 | Add the Run tab | Start, stop, log, sign in as a person. |
+| 4 | Add agents in a terminal | xterm over a WebSocket: several sessions, resize, stop, restart. Claude Code, Codex, OpenCode and Pi, each with Proton's tools where the agent supports them. |
+
+GPUI Studio stays and still builds. The new one is `proton-studio-next` until
+phase 6.
+
+**Exit test and gate.** Open a sample app, look through its tables, add rows,
+apply a migration, run it, sign in, and start a terminal agent. Tested as the
+real Tauri window on a virtual display, and as a page in Chrome. Closing the
+window leaves no process behind. **If the window does not work on Linux, phases 5
+to 7 still run in the browser through `proton serve`, and GPUI stays.**
+
+## Phase 5 · Access playground and admin panel
+
+| # | Commit | Contents |
+|---|---|---|
+| 1 | Answer access questions for any caller | An administrator may ask Atom about another caller and tenant. The answer names the rule. Ordinary callers can still only ask about themselves. Audited. |
+| 2 | Add the access playground to Atom | `@atom/access`: caller, tenant, action, record; allow or deny, the deciding rule, readable fields. |
+| 3 | Add the Access tab to Studio | The same playground, plus the role matrix, proofs with counterexamples, and tests. Save an answer as a test. |
+| 4 | Edit app records in the console | `@atom/records`: forms from model metadata, references as search, only what the caller may change. |
+| 5 | Show who can reach a record | Grants and holders on the record's page. |
+
+The edit form sends only changed fields and reloads the record before saving.
+It warns if someone changed it meanwhile. M72 is what makes that a guarantee.
+
+**Exit test.** The playground agrees with `/app/list` and with an actual write
+for each sample caller, model and action. Records can be created, edited and
+deleted in three different sample apps without code for any of them.
+
+## Phase 6 · The rest of Studio
+
+| # | Commit | Contents |
+|---|---|---|
+| 1 | Add the model graph | Layout from `proton-studio::layout`. Pan, zoom, search, field details. |
+| 2 | Edit models and rules | Source editor with Cedar colours and errors in place, model editing, generated SQL. |
+| 3 | Add the UI tab | Screens, look, build and browser check, as today. Can be skipped, as today. |
+| 4 | Add the next-step guide and docs | New app questions, next step, built-in docs. |
+| 5 | Make the new Studio the default | Only when a written list of everything GPUI Studio does is fully covered. The new one takes the name `proton-studio`; GPUI Studio stays in the repository and builds as `proton-studio-gpui`, as a backup. Installer, release workflow and docs follow. |
+
+**Exit test.** The list of features is complete, checked one by one on a sample
+app. If anything is missing, commit 5 waits and GPUI stays the default. Deleting
+GPUI is a separate decision, made after the new Studio has been used for a while.
+
+## Phase 7 · Agent harness
+
+| # | Commit | Contents |
+|---|---|---|
+| 1 | Speak to agents in one language | `proton-harness`: one set of events (text, tool call, file change, question, usage, end, failure). OpenCode first. |
+| 2 | Add Pi, Claude Code and Codex | Each in its own adapter. A missing capability is stated, not guessed. |
+| 3 | Run a turn and check it | Prompt, agent, Proton's checks, failures sent back, at most three repairs. Limits on time and rounds. A snapshot before each turn, so it can be undone. Access that widened waits for a person. |
+| 4 | Run turns without a window | `proton agent run --json`: one event per line, resumable, documented exit codes. Same over `proton-server`. This is what Atomic would call. |
+| 5 | Add the conversation to Studio | `@atom/agent`: messages, steps, changed files, check results, stop, undo. The terminal stays. |
+
+**Testing without cost.** The real OpenCode and Pi programs talk to a small fake
+model server on this machine. Claude Code and Codex adapters are tested on
+recorded or hand-made output, and marked as not tried with a real model. Pi is
+installed into a scratch folder, not system-wide.
+
+**Exit test.** From the command line and from Studio, a scripted agent breaks a
+rule, the checks catch it, the repair passes, and undo restores every file. Stop
+leaves no process behind.
+
+## After this plan
+
+1. Canvas and annotations. Needs a decision on publishing Atomic's editor code.
+2. One Atomic template end to end on Atom v2, through `proton agent run`.
+3. M72 conditional writes, then M73.
+
+## Log
+
+One line per commit, decision, or item left out.
+
+| When | Phase | What |
+|---|---|---|
+| 2026-12-21 | 1 | GPUI Studio stays as a backup. Deleting it is left for later. |
