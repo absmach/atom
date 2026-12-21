@@ -138,6 +138,12 @@ enum Cmd {
         #[arg(long, short)]
         verbose: bool,
     },
+    /// Have a coding agent work on the project without a window, check what it
+    /// did, and undo it.
+    Agent {
+        #[command(subcommand)]
+        cmd: AgentCmd,
+    },
     /// Serve the project to Proton Studio in a browser on this machine.
     Serve {
         #[arg(default_value = ".")]
@@ -361,6 +367,171 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("error: {e:#}");
             ExitCode::from(2)
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum AgentCmd {
+    /// Run one turn: the agent works, Proton checks, and what fails goes back
+    /// to the agent a few times. Exits with 0 when it is done, 1 when checks
+    /// still fail, 2 when it could not begin, 3 when the agent failed, 4 when
+    /// it took too long, 5 when a person has to accept or undo it, and 130
+    /// when it was stopped.
+    Run {
+        /// What it is asked. May be left out with --continue.
+        prompt: Option<String>,
+        #[arg(long, short = 'C', default_value = ".")]
+        dir: PathBuf,
+        /// opencode, pi, claude or codex.
+        #[arg(long, default_value = "opencode")]
+        agent: String,
+        /// As the agent names it; else the one it is set to.
+        #[arg(long)]
+        model: Option<String>,
+        /// Go on with the conversation of this turn, or of the last one.
+        #[arg(long = "continue", value_name = "TURN", num_args = 0..=1)]
+        after: Option<Option<u64>>,
+        /// How often what fails goes back.
+        #[arg(long, default_value_t = 3)]
+        repairs: u32,
+        /// For all of it, the checks too.
+        #[arg(long, default_value_t = 30)]
+        minutes: u64,
+        /// Print each event as a line of JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The turns taken, the newest first.
+    Turns {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Put every file back as it was before the last turn.
+    Undo {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Files changed since, too.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Agree to what the last turn did, when it waits for that.
+    Accept {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+}
+
+fn agent(cmd: AgentCmd) -> Result<bool> {
+    use proton_harness::event::{Event, Outcome};
+    use proton_harness::store::{Status, Store};
+    use proton_harness::turn::{self, Request};
+    let store = |dir: PathBuf| -> Result<Store> {
+        let dir = dir
+            .canonicalize()
+            .with_context(|| format!("reading {}", dir.display()))?;
+        Ok(Store::of(&dir))
+    };
+    let last = |store: &Store| {
+        let done = |t: &proton_harness::store::Turn| t.status != Status::Undone;
+        store
+            .turns()
+            .into_iter()
+            .find(done)
+            .context("no turn was taken here")
+    };
+    match cmd {
+        AgentCmd::Run {
+            prompt,
+            dir,
+            agent,
+            model,
+            after,
+            repairs,
+            minutes,
+            json,
+        } => {
+            let store = store(dir)?;
+            let after = match after {
+                Some(Some(id)) => Some(id),
+                Some(None) => Some(last(&store)?.id),
+                None => None,
+            };
+            let prompt = match (prompt, after) {
+                (Some(p), _) => p,
+                (None, Some(_)) => "Go on with what you were doing.".into(),
+                (None, None) => bail!("say what the agent has to do"),
+            };
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let runtime = tokio::runtime::Runtime::new()?;
+            runtime.spawn({
+                let stop = stop.clone();
+                async move {
+                    if stop_signal().await.is_ok() {
+                        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            });
+            let checks = proton_cli::agent::Checks::new(store.dir());
+            let request = Request {
+                model: model.as_deref(),
+                after,
+                repairs,
+                within: std::time::Duration::from_secs(minutes * 60),
+                ..Request::new(&agent, &prompt)
+            };
+            let mut outcome = Outcome::Failed;
+            let tools = proton_cli::agent::tools()?;
+            turn::run(&store, &tools, &checks, &request, &stop, &mut |e| {
+                if let Event::End { outcome: o } = e {
+                    outcome = *o;
+                }
+                if json {
+                    println!("{}", serde_json::to_string(e).unwrap_or_default());
+                } else {
+                    report::agent(e);
+                }
+            })?;
+            let code = match outcome {
+                Outcome::Done => return Ok(true),
+                Outcome::Failing => return Ok(false),
+                Outcome::Failed => 3,
+                Outcome::OutOfTime => 4,
+                Outcome::Waiting => 5,
+                Outcome::Stopped => 130,
+            };
+            // The agent has ended, and the turn is kept.
+            std::process::exit(code)
+        }
+        AgentCmd::Turns { dir, json } => {
+            let turns = store(dir)?.turns();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&turns)?);
+                return Ok(true);
+            }
+            for t in turns {
+                let status = serde_json::to_value(t.status)?;
+                let status = status["ended"].as_str().or(status.as_str());
+                let status = status.unwrap_or_default().replace('_', " ");
+                let asked = t.prompt.lines().next().unwrap_or_default();
+                println!("{:>4}  {:<11}  {:<8}  {asked}", t.id, status, t.agent);
+            }
+            Ok(true)
+        }
+        AgentCmd::Undo { dir, force } => {
+            let store = store(dir)?;
+            for (path, _) in store.undo(last(&store)?.id, force)? {
+                println!("put back {path}");
+            }
+            Ok(true)
+        }
+        AgentCmd::Accept { dir } => {
+            let store = store(dir)?;
+            let turn = store.accept(last(&store)?.id)?;
+            println!("accepted turn {}", turn.id);
+            Ok(true)
         }
     }
 }
@@ -759,6 +930,7 @@ fn run(cli: Cli) -> Result<bool> {
             }
             Ok(true)
         }
+        Cmd::Agent { cmd } => agent(cmd),
         Cmd::Serve { dir, port } => {
             // A program of its own, built on what this one is made of.
             let name = format!("proton-server{}", std::env::consts::EXE_SUFFIX);

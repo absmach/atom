@@ -332,3 +332,58 @@ pub fn lists(rs: &[ListResult]) {
     let failed = rs.iter().filter(|r| !r.passed).count();
     println!("{} lists, {failed} failed", rs.len());
 }
+
+/// What an agent does, as it does it.
+pub fn agent(e: &proton_harness::event::Event) {
+    use proton_harness::event::{Change, Event, Outcome};
+    match e {
+        Event::Started { turn, agent } => println!("turn {turn}, {agent}"),
+        Event::Text { text } | Event::Question { text } => println!("{text}"),
+        Event::Tool { name, about, .. } => println!("\x1b[2m· {name} {about}\x1b[0m"),
+        Event::ToolEnd {
+            ok: false, output, ..
+        } => {
+            let last = output.lines().last().unwrap_or_default();
+            println!("\x1b[33m  failed: {last}\x1b[0m");
+        }
+        Event::Conversation { .. } | Event::ToolEnd { .. } | Event::Usage { .. } => {}
+        Event::Failure { message } => println!("\x1b[31m✗ {message}\x1b[0m"),
+        Event::File { path, change } => {
+            let sign = match change {
+                Change::Added => '+',
+                Change::Changed => '~',
+                Change::Removed => '-',
+            };
+            println!("{sign} {path}");
+        }
+        Event::Checking => println!("checking"),
+        Event::Checked {
+            problems,
+            before,
+            held,
+        } => {
+            for p in problems {
+                println!("\x1b[31m✗ {p}\x1b[0m");
+            }
+            for h in held {
+                println!("\x1b[33m! {h}\x1b[0m");
+            }
+            if *before > 0 {
+                println!("{before} failed before this turn already");
+            }
+        }
+        Event::Repair { round } => println!("sent back, for the {round}. time"),
+        Event::End { outcome } => println!(
+            "{}",
+            match outcome {
+                Outcome::Done => "\x1b[32mdone\x1b[0m",
+                Outcome::Failing => "\x1b[31mchecks still fail\x1b[0m",
+                Outcome::Failed => "\x1b[31mthe agent failed\x1b[0m",
+                Outcome::OutOfTime => "\x1b[31mit took too long\x1b[0m",
+                Outcome::Waiting =>
+                    "\x1b[33mwaits for you\x1b[0m: `proton agent accept` or `proton agent undo`",
+                Outcome::Stopped => "stopped",
+            }
+        ),
+    }
+}
