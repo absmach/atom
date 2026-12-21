@@ -36,32 +36,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
     }
 }
 
-macro_rules! pages {
-    ($($slug:literal),+ $(,)?) => {
-        &[$(($slug, include_str!(concat!("../../../../docs/content/docs/", $slug, ".mdx")))),+]
-    }
-}
-
-const PAGES: &[(&str, &str)] = pages![
-    "guide/overview",
-    "guide/walkthrough",
-    "quickstart",
-    "guide/studio",
-    "guide/models",
-    "guide/annotations",
-    "guide/cedar",
-    "guide/policies",
-    "guide/tenants",
-    "guide/queries",
-    "guide/writes",
-    "guide/migrations",
-    "guide/verification",
-    "guide/checks",
-    "guide/exercise",
-    "guide/agents",
-    "guide/integrations",
-    "guide/deployment",
-];
+const PAGES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/guide.rs"));
 
 struct Page {
     title: &'static str,
@@ -242,7 +217,28 @@ mod tests {
             "../../../../docs/content/docs/guide/meta.json"
         ))
         .unwrap();
-        assert_eq!(PAGES[0].0, "guide/overview");
+        let root: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../docs/content/docs/meta.json")).unwrap();
+        let sections: Vec<_> = root["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s.as_str())
+            .filter(|s| matches!(*s, "quickstart" | "guide"))
+            .collect();
+        let mut embedded: Vec<_> = PAGES
+            .iter()
+            .map(|(slug, _)| slug.split('/').next().unwrap())
+            .collect();
+        embedded.dedup();
+        assert_eq!(embedded, sections);
+        assert_eq!(
+            PAGES
+                .iter()
+                .filter(|(slug, _)| *slug == "quickstart")
+                .count(),
+            1
+        );
         let pages: Vec<_> = PAGES
             .iter()
             .filter_map(|(slug, _)| slug.strip_prefix("guide/"))
