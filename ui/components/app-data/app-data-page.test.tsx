@@ -25,7 +25,14 @@ function field(name: string, type = "text", more: Partial<AppField> = {}) {
 }
 
 function model(name: string, fields: AppField[], built_in = false): AppModel {
-  return { name, built_in, principal: false, in_tenant: true, fields };
+  return {
+    name,
+    built_in,
+    principal: false,
+    atoms_own: false,
+    in_tenant: true,
+    fields,
+  };
 }
 
 const tenant = field("workspace", "ref", { target: "Workspace", tenant: true });

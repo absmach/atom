@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/record-form.tsx",
+    "./reach": "./src/reach.tsx",
     "./model": "./src/model.ts",
     "./client": "./src/client.tsx",
     "./styles.css": "./src/styles.css"

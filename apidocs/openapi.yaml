@@ -198,6 +198,7 @@ paths:
                         built_in: { type: boolean, description: "One of Atom's own models, with no field of the app's on it" }
                         principal: { type: boolean, description: "Its records are callers" }
                         kind: { type: string, description: "The kind of caller they are, as a `principal` field names it: `human`" }
+                        atoms_own: { type: boolean, description: "Its records are Atom's callers or tenants, made and deleted through Atom's own API" }
                         in_tenant: { type: boolean }
                         fields:
                           type: array
@@ -211,7 +212,7 @@ paths:
                               values: { type: array, items: { type: string } }
                               tenant: { type: boolean, description: "Holds the record's tenant" }
                               required: { type: boolean, description: "A new record needs a value for it" }
-                              kept: { type: boolean, description: "The runtime sets it; a write may not" }
+                              kept: { type: boolean, description: "Atom sets it; a write may not" }
         "401":
           description: No caller
         "408":
@@ -509,6 +510,7 @@ paths:
         "204": { description: Deleted }
         "400": { description: "An unknown model, or one of Atom's callers or tenants: deleteEntity and deleteTenant delete those" }
         "403": { description: "The caller's rules do not allow it, or there is no such record" }
+        "409": { description: "Other records still refer to it" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "503":
@@ -559,7 +561,7 @@ paths:
         - { name: resource_id, in: query, required: true, schema: { type: string, format: uuid } }
       responses:
         "200":
-          description: The grants
+          description: The grants, each with the name of the caller it is for as `principal_name`
           content:
             application/json:
               schema:

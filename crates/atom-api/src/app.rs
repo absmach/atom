@@ -548,7 +548,12 @@ pub async fn delete(
     let written = app()?
         .delete(state.pool(), who(auth)?, tenant, &req.model, id)
         .await
-        .map_err(list_error)?;
+        .map_err(|e| match e {
+            ListError::Database(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => {
+                AppError::Conflict("other records still refer to this one".into())
+            }
+            e => list_error(e),
+        })?;
     let details = json!({ "model": req.model });
     wrote(
         state,

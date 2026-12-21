@@ -25,6 +25,7 @@ const model: AppModel = {
   name: "Note",
   built_in: false,
   principal: false,
+  atoms_own: false,
   in_tenant: true,
   fields: [
     field("title"),

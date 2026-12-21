@@ -197,13 +197,24 @@ impl App {
         let grants = table(self, GRANT)?;
         let mut tx = db.read_snapshot().await?;
         self.manages(&mut tx, caller, tenant, r).await?;
-        Ok(match &mut tx {
+        let mut found = match &mut tx {
             DbTransaction::Postgres(conn) => postgres::on_record(conn, &grants, tenant, r).await?,
             DbTransaction::Sqlite(conn) => {
                 let grant = &self.schema().models[GRANT];
                 sqlite::on_record(conn, grant, tenant, r).await?
             }
-        })
+        };
+        let to = |g: &serde_json::Value| g["principal_id"].as_str()?.parse::<Uuid>().ok();
+        let ids: Vec<Uuid> = found.iter().filter_map(to).collect();
+        let names = match &mut tx {
+            DbTransaction::Postgres(conn) => postgres::names(conn, &ids).await?,
+            DbTransaction::Sqlite(conn) => sqlite::names(conn, &ids).await?,
+        };
+        for g in &mut found {
+            let name = to(g).and_then(|id| names.get(&id));
+            g["principal_name"] = serde_json::json!(name);
+        }
+        Ok(found)
     }
 
     /// Who may do `action` on a record: the tenant's members whose rules

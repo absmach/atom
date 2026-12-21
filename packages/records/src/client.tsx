@@ -21,7 +21,7 @@ export type RecordsClient = {
   caller?: Caller;
   request<T>(
     path: string,
-    init?: { body?: unknown; signal?: AbortSignal },
+    init?: { method?: string; body?: unknown; signal?: AbortSignal },
   ): Promise<T>;
 };
 
@@ -37,10 +37,10 @@ export function recordsOver(
     caller,
     async request<T>(
       path: string,
-      init: { body?: unknown; signal?: AbortSignal } = {},
+      init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
     ) {
       const response = await send(path, {
-        method: init.body ? "POST" : "GET",
+        method: init.method ?? (init.body ? "POST" : "GET"),
         headers: { "content-type": "application/json" },
         body: init.body ? JSON.stringify(init.body) : undefined,
         signal: init.signal,

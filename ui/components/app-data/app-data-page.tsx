@@ -21,6 +21,7 @@ import {
   namedReferences,
   tableFields,
 } from "@atom/records/model";
+import { Reach } from "@atom/records/reach";
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Button } from "@atom/ui/button";
 import { useNavigation } from "@atom/ui/navigation";
@@ -202,8 +203,7 @@ function ModelRecords({
               </SelectContent>
             </Select>
           ))}
-        {/* People, devices and services are made with their credentials. */}
-        {model.principal ? null : (
+        {model.atoms_own ? null : (
           <Button
             variant="outline"
             className="ml-auto"
@@ -364,6 +364,7 @@ function Inspected({
   const { data: access } = useQuery(accessQuery(client, model.name, listed.id));
   const may = (action: string) =>
     access?.actions.some((a) => a.action === action && a.allowed);
+  const deletable = !model.atoms_own && may("delete");
   if (!record)
     return (
       <p className="px-4 text-sm">
@@ -384,14 +385,14 @@ function Inspected({
     );
   return (
     <div className="grid gap-3 px-4 pb-4">
-      {may("update") || may("delete") ? (
+      {may("update") || deletable ? (
         <div className="flex gap-2">
           {may("update") ? (
             <Button size="sm" onClick={() => setEditing(true)}>
               Edit
             </Button>
           ) : null}
-          {may("delete") ? (
+          {deletable ? (
             <DeleteRecord model={model} record={record} onDone={onGone} />
           ) : null}
         </div>
@@ -408,6 +409,9 @@ function Inspected({
           </div>
         ))}
       </dl>
+      {access ? (
+        <Reach model={model.name} id={record.id} access={access} />
+      ) : null}
     </div>
   );
 }

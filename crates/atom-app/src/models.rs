@@ -17,6 +17,9 @@ pub struct ModelInfo {
     /// The kind of caller they are, as a `principal` field names it: `human`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Its records are Atom's callers or tenants: made and deleted through
+    /// Atom's own API.
+    pub atoms_own: bool,
     /// Its records belong to a tenant, or are the tenants.
     pub in_tenant: bool,
     /// The fields a list returns, in its order.
@@ -40,7 +43,7 @@ pub struct FieldInfo {
     pub tenant: bool,
     /// A new record needs a value for it: it has no default.
     pub required: bool,
-    /// The runtime sets it; a write may not.
+    /// Atom sets it; a write may not.
     pub kept: bool,
     /// A list's `search` looks through it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -67,6 +70,7 @@ impl App {
                     || (m.origin == Origin::Extended && m.fields.values().all(|f| f.implicit)),
                 principal: m.principal.is_some(),
                 kind: m.principal.as_ref().map(|k| k.as_str().to_string()),
+                atoms_own: proton_core::write::atoms_own(self.schema(), m),
                 in_tenant: m.scope != Scope::Global,
                 fields: m
                     .fields
@@ -96,7 +100,8 @@ impl App {
                                 && !f.implicit
                                 && f.default.is_none()
                                 && f.stamp.is_none(),
-                            kept: f.stamp.is_some(),
+                            kept: f.stamp.is_some()
+                                || proton_core::write::kept(self.schema(), m, f),
                             searched: m.searched().any(|s| s.name == f.name),
                         })
                     })
@@ -141,6 +146,9 @@ mod tests {
 
         let device = model("Device").expect("a caller with fields of the app's");
         assert!(device.principal && !device.built_in);
+        let status = device.fields.iter().find(|f| f.name == "status");
+        assert!(device.atoms_own && !channel.atoms_own);
+        assert!(status.expect("a caller's status").kept);
         assert!(model("Agent").expect("a caller with rules only").built_in);
         for hidden in ["Grant", "GrantRole", "Membership", PLATFORM_MODEL] {
             assert!(model(hidden).is_none(), "{hidden}");

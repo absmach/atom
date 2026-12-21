@@ -19,6 +19,8 @@ export type AppModel = {
   principal: boolean;
   /** The kind of caller its records are: `human`. */
   kind?: string;
+  /** Atom's callers or tenants, made and deleted through its own API. */
+  atoms_own: boolean;
   in_tenant: boolean;
   fields: AppField[];
 };

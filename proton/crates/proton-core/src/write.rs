@@ -61,23 +61,27 @@ fn filter(
     }
 }
 
-/// Whether `m` holds Atom's own objects: its callers, or its tenants.
-fn atoms_own(schema: &Schema, m: &Model) -> bool {
+/// Whether `m` holds Atom's own objects: its callers, or its tenants. They
+/// are made and deleted through Atom's own API.
+pub fn atoms_own(schema: &Schema, m: &Model) -> bool {
     schema.runtime == Runtime::Atom
         && (m.principal.is_some() || schema.tenant.as_ref() == Some(&m.name))
 }
 
-/// Refused when `values` name a field Atom keeps of its callers and tenants:
-/// changing one takes more than writing it (sessions, caches, who may).
+/// Whether Atom keeps field `f` of its callers and tenants: changing one
+/// takes more than writing it (sessions, caches, who may).
+pub fn kept(schema: &Schema, m: &Model, f: &Field) -> bool {
+    atoms_own(schema, m)
+        && match f.column.as_str() {
+            "status" | "managed_by" => true,
+            "revision" => m.principal.is_some(),
+            _ => false,
+        }
+}
+
+/// Refused when `values` name a field Atom keeps.
 fn refuse_kept(schema: &Schema, m: &Model, values: &Values) -> Result<(), String> {
-    if !atoms_own(schema, m) {
-        return Ok(());
-    }
-    let kept = |f: &&String| match m.fields.get(*f).map(|f| f.column.as_str()) {
-        Some("status" | "managed_by") => true,
-        Some("revision") => m.principal.is_some(),
-        _ => false,
-    };
+    let kept = |f: &&String| m.fields.get(*f).is_some_and(|f| kept(schema, m, f));
     match values.keys().find(kept) {
         Some(f) => Err(format!(
             "{}.{f} is kept by Atom: change it through Atom's own API",
