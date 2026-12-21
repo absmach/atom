@@ -17,6 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::migrations::{self, Migrations};
+use proton_cli::seeds::{self, Seed};
 use proton_core::migrate::Change;
 use proton_core::policy::{Action, Target};
 use proton_core::sql::{self, Dialect};
@@ -39,7 +40,9 @@ struct Data {
     advice: Vec<proton_core::advise::Advice>,
     filters: Vec<Filter>,
     migrations: Migrations,
-    seeds: Vec<String>,
+    seeds: Vec<Seed>,
+    /// What is wrong with the seeds in the fixture format.
+    seed_errors: Vec<String>,
 }
 
 fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, String> {
@@ -76,10 +79,6 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
         }
     }
     let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
-    let seeds = db::sql_files(&ws.dir.join("seeds").join(db::dialect_dir(d)))
-        .into_iter()
-        .map(|f| f.0)
-        .collect();
     Ok(Data {
         // Atom applies the rules in the SQL it runs; Postgres's row-level
         // security is for Proton's own runtime.
@@ -89,7 +88,8 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
         advice: proton_core::advise::advise(s),
         filters,
         migrations,
-        seeds,
+        seeds: seeds::list(&ws.dir),
+        seed_errors: seeds::read(&ws.dir, s).err().unwrap_or_default(),
     })
 }
 
@@ -345,103 +345,113 @@ impl SqlView {
         let theme = cx.theme().clone();
         let mono = theme.mono_font_family.clone();
         let dir = self.workspace.read(cx).dir.clone();
-        let dialect_dir = db::dialect_dir(self.dialect);
         let db = self.database.read(cx);
         let pending: Option<Vec<String>> = (db.dialect() == Some(self.dialect))
             .then(|| db.pending().map(|p| p.to_vec()))
             .flatten();
-        let folder = |kind: &'static str,
-                      files: Vec<(String, bool, Option<bool>)>,
-                      cx: &mut Context<Self>| {
-            let base = dir.join(kind).join(dialect_dir);
-            let open_dir = base.clone();
+        let open_folder = |path: PathBuf, shown: String, cx: &mut Context<Self>| {
+            let id = SharedString::from(format!("dir-{shown}"));
             div()
                 .flex()
-                .flex_col()
+                .items_center()
+                .gap_2()
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .font_family(mono.clone())
-                                .text_sm()
-                                .text_color(theme.muted_foreground)
-                                .child(format!("{kind}/{dialect_dir}")),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("dir-{kind}")))
-                                .tooltip("Open the folder in your file manager")
-                                .small()
-                                .ghost()
-                                .label("Open folder")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_path(open_dir.clone(), cx)
-                                })),
+                        .font_family(mono.clone())
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(shown),
+                )
+                .child(
+                    Button::new(id)
+                        .tooltip("Open the folder in your file manager")
+                        .small()
+                        .ghost()
+                        .label("Open folder")
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx)),
                         ),
                 )
-                .when(files.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .pl_3()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child("none yet"),
-                    )
-                })
-                .children(files.into_iter().map(|(name, edited, applied)| {
-                    let path = base.join(&name);
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .pl_3()
-                        .text_sm()
-                        .child(div().flex_1().min_w_0().font_family(mono.clone()).child(
-                            if edited {
-                                format!("{name} ✎")
-                            } else {
-                                name.clone()
-                            },
-                        ))
-                        .when_some(applied, |el, a| {
-                            el.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(if a { theme.success } else { theme.warning })
-                                    .child(if a { "✓ applied" } else { "pending" }),
-                            )
-                        })
-                        .child(
-                            Button::new(SharedString::from(format!("open-{kind}-{name}")))
-                                .tooltip("Open in your default editor")
-                                .small()
-                                .ghost()
-                                .label("Open")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_path(path.clone(), cx)
-                                })),
-                        )
-                }))
         };
-        let migration_files = d
-            .migrations
-            .files
-            .iter()
-            .map(|f| {
-                (
-                    f.name.clone(),
-                    f.edited,
-                    pending.as_ref().map(|p| !p.contains(&f.name)),
+        // A file: its name, what to say of it, and a button to open it.
+        let row = |path: PathBuf,
+                   shown: String,
+                   says: Option<(&'static str, Hsla)>,
+                   cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl_3()
+                .text_sm()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(mono.clone())
+                        .child(shown),
                 )
-            })
-            .collect();
-        let seed_files = d.seeds.iter().map(|s| (s.clone(), false, None)).collect();
+                .when_some(says, |el, (text, color)| {
+                    el.child(div().text_color(color).child(text))
+                })
+                .child(
+                    Button::new(SharedString::from(format!("open-{}", path.display())))
+                        .tooltip("Open in your default editor")
+                        .small()
+                        .ghost()
+                        .label("Open")
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.open_path(path.clone(), cx)),
+                        ),
+                )
+        };
+        let none = || {
+            div()
+                .pl_3()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child("none yet")
+        };
+        let kept = format!("migrations/{}", db::dialect_dir(self.dialect));
+        let base = dir.join(&kept);
+        let mut migrations = vec![open_folder(base.clone(), kept, cx)];
+        for f in &d.migrations.files {
+            let shown = match f.edited {
+                true => format!("{} ✎", f.name),
+                false => f.name.clone(),
+            };
+            let says = pending.as_ref().map(|p| match p.contains(&f.name) {
+                true => ("pending", theme.warning),
+                false => ("✓ applied", theme.success),
+            });
+            migrations.push(row(base.join(&f.name), shown, says, cx));
+        }
+        if d.migrations.files.is_empty() {
+            migrations.push(none());
+        }
+        let mut seeds = vec![open_folder(dir.join("seeds"), "seeds".into(), cx)];
+        for f in &d.seeds {
+            // Fixtures load into any database, and need no word about it.
+            let says = f.only.map(|d| match d {
+                Dialect::Postgres => ("SQL, for Postgres only", theme.muted_foreground),
+                Dialect::Sqlite => ("SQL, for SQLite only", theme.muted_foreground),
+            });
+            let shown = f.file.trim_start_matches("seeds/").to_string();
+            seeds.push(row(dir.join(&f.file), shown, says, cx));
+        }
+        if d.seeds.is_empty() {
+            seeds.push(none());
+        }
+        let wrong = d.seed_errors.iter().map(|e| {
+            div()
+                .pl_3()
+                .text_sm()
+                .text_color(theme.danger)
+                .child(e.clone())
+        });
         div()
             .flex()
             .flex_col()
-            .gap_2()
             .gap_5()
             .child(
                 section(
@@ -449,7 +459,7 @@ impl SqlView {
                     "They make and change the tables. ✎ marks one changed by hand.",
                     cx,
                 )
-                .child(folder("migrations", migration_files, cx))
+                .children(migrations)
                 .when(d.migrations.files.len() > 1, |el| {
                     el.child(self.squash_row(d, cx))
                 })
@@ -457,8 +467,14 @@ impl SqlView {
                 .child(self.pending(d, cx)),
             )
             .child(
-                section("Seeds", "Sample people and records, loaded on a reset.", cx)
-                    .child(folder("seeds", seed_files, cx)),
+                section(
+                    "Seeds",
+                    "Sample people and records, loaded on a reset. The same .toml files fill \
+                     Postgres and SQLite.",
+                    cx,
+                )
+                .children(seeds)
+                .children(wrong),
             )
     }
 

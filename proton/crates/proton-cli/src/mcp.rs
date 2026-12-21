@@ -3,7 +3,7 @@
 //! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
 //! is called, so it always sees the agent's latest edits.
 
-use crate::{drift, explain, migrations, ui};
+use crate::{drift, explain, migrations, seeds, ui};
 use anyhow::{bail, Context, Result};
 use proton_core::project::{self, Project};
 use proton_core::verify::{Status, Verifier};
@@ -21,7 +21,8 @@ policies (schema/*.cedar), and proves what the policies allow. After editing eit
 for self-grants the write that keeps access); fix the policies and prove again. Use `diff` \
 against the previous version to list access gained or lost, `explain` to see why one request \
 is allowed or denied, `test` to run access.tests.toml, and `migrate` for the SQL migrations \
-in migrations/<dialect>/ (you may edit those files; row filters stay generated). When you build \
+in migrations/<dialect>/ (you may edit those files; row filters stay generated). Sample data goes in seeds/NNNN_name.toml, \
+as fixtures: call `seeds` after writing one, and never fill a database with a script. When you build \
 the app's own UI in ui/, follow ui/AGENTS.md and call `ui_test` for each screen you finish. Properties live in \
 access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\").";
 
@@ -116,6 +117,7 @@ fn tools() -> Value {
               "squash": { "type": "boolean" },
               "concurrent_indexes": { "type": "boolean", "description": "With write: build indexes on existing tables without blocking writes (PostgreSQL only)" },
               "force": { "type": "boolean", "description": "With squash: squash files edited by hand too, losing their edits" } } } },
+        { "name": "seeds", "description": "Sample data, in seeds/NNNN_name.toml: [fixtures] and [[grant]] as access.tests.toml has them, for any database. Lists the seed files, checks each against the schema (unknown fields, references to records no seed holds, required fields left out) and writes the SQL that loads them in seeds/<dialect>/, which is not to be edited. The person loads them with Reset and reseed in Studio.", "inputSchema": only_dir },
         { "name": "list", "description": "The SQL of a list query: the records of a model a caller may read, with filters, a sort, keyset paging and joined references. Fields with read rules of their own come back NULL where the caller may not read them, and filters and sorts on them only see readable values. Returns the SQL, its own parameters and the columns (masked ones flagged); the caller's parameters (:caller, :caller_kind, :tenant, :now, :role_<name>) are bound by the application.",
           "inputSchema": { "type": "object", "properties": {
               "dir": dir,
@@ -283,6 +285,12 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                 Ok(serde_json::to_value(&m)?)
             }
         }
+        "seeds" => {
+            let p = load(root, args, "dir")?;
+            let wrote = seeds::build(&p.root, schema(&p)?, false)
+                .map_err(|errors| anyhow::anyhow!(errors.join("\n")))?;
+            Ok(json!({ "seeds": seeds::list(&p.root), "wrote": wrote }))
+        }
         "list" => {
             let p = load(root, args, "dir")?;
             let s = schema(&p)?;
@@ -381,7 +389,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 15);
+        assert_eq!(tools.as_array().unwrap().len(), 16);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }

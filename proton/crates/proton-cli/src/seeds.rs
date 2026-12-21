@@ -29,6 +29,44 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// A seed file as the person keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Seed {
+    /// Relative to the project: `seeds/0001_demo.toml`.
+    pub file: String,
+    /// The one database SQL written by hand is for; fixtures are for any.
+    pub only: Option<Dialect>,
+}
+
+/// The seed files to edit: the fixtures, then the SQL written by hand. The
+/// SQL `proton seeds` writes is left out.
+pub fn list(dir: &Path) -> Vec<Seed> {
+    let name = |p: &Path| {
+        p.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let mut out: Vec<Seed> = files(dir)
+        .iter()
+        .map(|p| Seed {
+            file: format!("seeds/{}", name(p)),
+            only: None,
+        })
+        .collect();
+    for d in [Dialect::Postgres, Dialect::Sqlite] {
+        for (file, text) in crate::db::sql_files(&dir.join("seeds").join(folder(d))) {
+            if !text.starts_with(MARK) {
+                out.push(Seed {
+                    file: format!("seeds/{}/{file}", folder(d)),
+                    only: Some(d),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// The folder of `d`'s migrations and seeds.
 fn folder(d: Dialect) -> &'static str {
     match d {
@@ -513,6 +551,28 @@ mod tests {
         );
         assert_eq!(left, ["0003_mine.sql"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_files_to_edit_are_listed_without_what_is_generated() {
+        let (dir, schema) = project("listed");
+        std::fs::write(dir.join("seeds/0001_demo.toml"), "[fixtures]\n").unwrap();
+        build(&dir, &schema, false).unwrap();
+        std::fs::create_dir_all(dir.join("seeds/postgres")).unwrap();
+        std::fs::write(dir.join("seeds/postgres/0002_mine.sql"), "SELECT 1;").unwrap();
+        let listed = list(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let seed = |file: &str, only| Seed {
+            file: file.into(),
+            only,
+        };
+        assert_eq!(
+            listed,
+            [
+                seed("seeds/0001_demo.toml", None),
+                seed("seeds/postgres/0002_mine.sql", Some(Dialect::Postgres)),
+            ]
+        );
     }
 
     #[test]

@@ -148,10 +148,15 @@ assumptions. Ask whether to build it or what to change.
 8. Mark the text people will look records up by with `@search`: only that is
    searched. Run `advise` and add the indexes that serve real lists. Then `migrate` with
    `write` for `postgres` and for `sqlite`, and `check` with `migrations`.
-9. Report: the records and roles; each sentence from step 2 with the expected
-   and the actual answer; the proofs; what was not run, and why; your
-   assumptions. Report only results a tool gave you. End with how to start it
-   (`ATOM_APP_DIR=<folder>` for Atom) and one or two useful next steps.
+9. Write `seeds/0001_demo.toml`: sample data to sign in to and look at, in
+   the fixture format of `access.tests.toml`. At least two tenants, someone in
+   each role, a member without one, and records of every model in the states
+   the rules tell apart. Run `seeds` until it passes. Never fill a database
+   with a script or with SQL of your own.
+10. Report: the records and roles; each sentence from step 2 with the expected
+    and the actual answer; the proofs; what was not run, and why; your
+    assumptions. Report only results a tool gave you. End with how to start it
+    (`ATOM_APP_DIR=<folder>` for Atom) and one or two useful next steps.
 
 ## On Atom
 

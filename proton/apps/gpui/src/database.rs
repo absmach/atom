@@ -13,9 +13,21 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::reset::{self, Target};
+use proton_cli::seeds;
 use proton_core::sql::{self, Dialect};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+/// What the agent is asked when the project needs sample data.
+const SEED_TASK: &str = "Write sample data for this project in seeds/0001_demo.toml, or the next numbered \
+     file when there are seeds already: [fixtures] and [[grant]], as access.tests.toml has them. It is for any \
+     database, so write no SQL, and no script that fills a database. Cover at least two tenants; in each, people \
+     holding every role, one member with no role, and someone who belongs only to the other tenant; records of \
+     every model, owned by and shared with different people, including the cases the policies single out \
+     (statuses, owners, members, optional fields set and unset). Use names and texts a person would recognise. \
+     Then call the seeds tool (or run `proton seeds`) and fix what it reports. Do not change the schema, \
+     policies, properties or migrations. When it passes, say what the data holds and that Reset and reseed \
+     loads it.";
 
 pub enum DatabaseEvent {
     /// Hand the agent this task.
@@ -38,7 +50,8 @@ struct Plan {
 #[derive(Default, Clone)]
 struct State {
     pending: Vec<String>,
-    seeds: Vec<String>,
+    /// How many seed files are for this database.
+    seeds: usize,
     counts: Vec<(String, Option<i64>)>,
 }
 
@@ -286,10 +299,10 @@ impl DatabaseView {
 
     /// Pending migrations, seed files and row counts, read off the UI thread.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (Some(conn), Some(mig), Some(seeds)) = (
+        let (Some(conn), Some(mig), Some(dialect)) = (
             self.conn.clone(),
             self.folder("migrations", cx),
-            self.folder("seeds", cx),
+            self.dialect(),
         ) else {
             return;
         };
@@ -304,6 +317,7 @@ impl DatabaseView {
             (Some(s), Some(d)) => sql::tables(s, d).into_iter().map(|t| t.name).collect(),
             _ => Vec::new(),
         };
+        let dir = self.workspace.read(cx).dir.clone();
         let job = cx.background_spawn(async move {
             let mut c = conn.lock().ok()?;
             let applied = c.applied().unwrap_or_default();
@@ -312,7 +326,10 @@ impl DatabaseView {
                 .map(|f| f.0)
                 .filter(|n| !applied.contains(n))
                 .collect();
-            let seeds = db::sql_files(&seeds).into_iter().map(|f| f.0).collect();
+            let seeds = seeds::list(&dir)
+                .into_iter()
+                .filter(|s| s.only.is_none_or(|d| d == dialect))
+                .count();
             let counts = tables
                 .into_iter()
                 .map(|t| {
@@ -360,18 +377,20 @@ impl DatabaseView {
         );
     }
 
-    /// How many seed files the dialect's folder holds.
+    /// How many seed files are for the open database.
     pub fn seed_count(&self) -> usize {
-        self.state.seeds.len()
+        self.state.seeds
     }
 
     pub fn seed(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.folder("seeds", cx) else {
             return;
         };
+        let project = self.workspace.read(cx).dir.clone();
         self.run(
             "Load seeds",
             move |c| {
+                seeds::refresh(&project)?;
                 for (name, text) in db::sql_files(&dir) {
                     c.batch(&text)
                         .map_err(|e| e.context(format!("in {name}")))?;
@@ -583,22 +602,7 @@ impl DatabaseView {
     }
 
     pub fn ask_seed(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.dialect() else { return };
-        let dir = db::dialect_dir(d);
-        let task = format!(
-            "Write seed data to exercise this project's access rules on the {dir} database ({}). Put it in \
-             seeds/{dir}/0001_seed.sql (or the next numbered file there), for the tables the migrations in \
-             migrations/{dir}/ create: read them first and use only their tables and columns. Cover at least two \
-             tenants; in each, users holding every role through the membership table, one member with no role, \
-             and a user from the other tenant; records of every model, owned by and shared with different users, \
-             including the cases the policies single out (statuses, owners, members, optional fields set and \
-             unset). Respect NOT NULL, CHECK, UNIQUE and foreign keys; give explicit ids and insert parents before \
-             children. Make the file re-runnable: delete the rows of these tables first, children before parents. \
-             Do not change the schema, policies, properties or migrations. When it is written, say so: it is \
-             loaded from Studio's Data tab with Load seeds, and the row filters can then be tried against it.",
-            self.described
-        );
-        cx.emit(DatabaseEvent::Ask(task));
+        cx.emit(DatabaseEvent::Ask(SEED_TASK.into()));
     }
 }
 
@@ -640,8 +644,8 @@ impl Render for DatabaseView {
                                 .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
                         )
                         .child(
-                            Button::new("seed").tooltip("Run the files in seeds/<dialect> on this database").small().disabled(self.busy || s.seeds.is_empty())
-                                .label(if s.seeds.is_empty() { "No seeds yet".to_string() } else { format!("Load {} seed file(s)", s.seeds.len()) })
+                            Button::new("seed").tooltip("Load the seed files into this database as it is; Reset and reseed starts from an empty one").small().disabled(self.busy || s.seeds == 0)
+                                .label(if s.seeds == 0 { "No seeds yet".to_string() } else { format!("Load {} seed file(s)", s.seeds) })
                                 .on_click(cx.listener(|this, _, _, cx| this.seed(cx))),
                         )
                         .when_some(self.open_target(), |d, target| {
