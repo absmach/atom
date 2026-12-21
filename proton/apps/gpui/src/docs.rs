@@ -43,15 +43,21 @@ macro_rules! pages {
 }
 
 const PAGES: &[(&str, &str)] = pages![
+    "guide/overview",
+    "guide/walkthrough",
     "quickstart",
     "guide/studio",
     "guide/models",
+    "guide/annotations",
+    "guide/cedar",
     "guide/policies",
     "guide/tenants",
     "guide/queries",
     "guide/writes",
     "guide/migrations",
     "guide/verification",
+    "guide/checks",
+    "guide/exercise",
     "guide/agents",
     "guide/integrations",
     "guide/deployment",
@@ -236,10 +242,10 @@ mod tests {
             "../../../../docs/content/docs/guide/meta.json"
         ))
         .unwrap();
-        assert_eq!(PAGES[0].0, "quickstart");
-        let pages: Vec<_> = PAGES[1..]
+        assert_eq!(PAGES[0].0, "guide/overview");
+        let pages: Vec<_> = PAGES
             .iter()
-            .map(|(slug, _)| slug.trim_start_matches("guide/"))
+            .filter_map(|(slug, _)| slug.strip_prefix("guide/"))
             .collect();
         assert_eq!(nav["pages"], serde_json::json!(pages));
         for (i, page) in GUIDE.iter().enumerate() {
@@ -258,6 +264,14 @@ mod tests {
         assert!(matches("app_list")
             .iter()
             .any(|&i| PAGES[i].0 == "guide/queries"));
+        for (term, expected) in [
+            ("@on_delete", "guide/annotations"),
+            ("no_hidden_read", "guide/checks"),
+            ("--caller contactEmail", "guide/walkthrough"),
+            ("Cedar rules", "guide/cedar"),
+        ] {
+            assert_eq!(PAGES[matches(term)[0]].0, expected);
+        }
         assert!(matches("unlisted-topic-xyz").is_empty());
     }
 }

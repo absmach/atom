@@ -1,0 +1,68 @@
+---
+title: Read Cedar rules
+description: Learn the syntax of a schema, an action and a policy condition.
+---
+
+Cedar describes the vocabulary of a request and the policies that decide
+it. Proton uses that vocabulary to describe stored records as well.
+A schema says what can exist. A policy says what a caller may do.
+
+## Read the schema
+
+```cedar
+entity Business in [Marketplace] {
+  marketplace: Marketplace,
+  owner: Human,
+  name: String,
+  description?: String,
+  active: Bool,
+};
+```
+
+`Business` is an entity type. Each business refers to a marketplace and
+an owner. `name` is required. The question mark lets the description be
+absent. `in [Marketplace]` declares a parent type. The `marketplace`
+reference identifies the particular parent. Neither declaration grants
+access. The example project also defines `Marketplace` and uses Atom's
+built-in `Human`.
+
+## Read a policy from left to right
+
+```cedar
+permit (principal, action == Action::"read", resource is Business)
+when {
+  principal in resource.marketplace.member &&
+  (resource.active || resource.owner == principal)
+};
+```
+
+- `principal` is whoever is acting. Use `principal is Human` to narrow
+  a rule to a caller kind.
+- `action` is the requested operation. `Action::"read"` names an action.
+  `action in [Action::"read", Action::"update"]` matches either.
+- `resource is Business` limits the rule to business records.
+- `when` adds a condition. Here `in` checks a tenant role, `==` compares
+  identity, `&&` requires both sides and `||` accepts either side.
+- `context` carries request facts. For a time limit compare Unix seconds,
+  for example `context.now < resource.createdAt + 1800` on a model with
+  that timestamp.
+
+For an inactive business the owner must still belong to the marketplace.
+A separate admin permit in the booking project also allows admins to read
+inactive businesses. Always check the other applicable policies.
+
+## Combine rules deliberately
+
+Any applicable permit can allow an action. A matching `forbid` overrides
+all of them. Without a permit the answer is deny. `unless` excludes a
+case from its own rule. Another permit can still cover that case.
+
+Guard an optional value before reading it, for example
+`resource has description && resource.description == "Open"`.
+Use `!resource.active` to negate a Boolean. An enum such as
+`BookingStatus::"confirmed"` is a typed value.
+
+Proton generates CRUD actions and recognizes field actions such as
+`read.contactEmail`. A custom action like `manage_access` needs a declaration
+and a policy. Declaring an action does not create an endpoint or implement
+the business operation.

@@ -1,0 +1,81 @@
+---
+title: What each check proves
+description: Interpret compiler errors, fixture results, built-in properties and proof annotations.
+---
+
+Start with the question you need answered. Each check uses different evidence.
+
+## Does the project make sense?
+
+`proton check` resolves names, types, references, roles and policies.
+Fix the first diagnostic and recompile. A field typo is a schema problem.
+A valid rule that gives too many people access can compile successfully.
+`proton check --migrations` also compares migrated tables with the model.
+
+## Does this caller get the intended answer?
+
+In `access.tests.toml` the fixtures supply people, memberships and records.
+A case states the expected answer independently of the policy. This is the
+email boundary in the booking example.
+
+```toml
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Booking"
+id = 300
+action = "read"
+field = "contactEmail"
+expect = false
+```
+
+Use **Tests** to compare decisions and **Why?** to locate the failing
+condition. A wrong expected result calls for checking the requirement and
+the fixture. If Cedar, the evaluator and SQL disagree, preserve the smallest
+reproducing project and investigate before changing the policy.
+
+## Could another caller break the rule?
+
+**Proofs** uses a solver to look for a counterexample within the model.
+Read the property literally before deciding how to fix it.
+
+- `tenant_isolation` asks whether a caller can cross the tenant boundary
+  or act without membership.
+- `writes_imply_reads` asks whether a caller can update or delete a
+  record they cannot read.
+- `no_self_grant` checks whether editing a relationship such as owner
+  can give the writer access that survives loss of their roles.
+- `no_hidden_read` checks whether a hidden field influences record
+  visibility. For example, listing only patients with a private flag can
+  reveal that flag even when its value is masked.
+- `no_dead_rules` looks for permits that never grant anything and
+  forbids that never remove access.
+
+## State your own requirement
+
+This property from the example belongs in `access.props.cedar`. It asks
+whether an unrelated caller could ever read the email without a grant.
+
+```cedar
+@never("Only customer or owner reads email without a grant")
+@without_grants
+permit (principal, action == Action::"read.contactEmail",
+        resource is Booking)
+when { resource.customer != principal &&
+       resource.business.owner != principal };
+```
+
+Here `permit` describes the request to examine. It gives nobody access.
+`@never` requires denial for every matching request. `@always` requires
+allow. `@as("member")` restricts the role scenario. `@without_grants`
+excludes grant-based authority, so test actual grants separately.
+
+In the policy file, `@grant("staff")` names a template with slots
+`?principal` and `?resource`. Granting it binds those slots to real
+participants. A grant can intentionally widen access beyond a proof
+that assumed no grants.
+
+A `@skip_no_self_grant("reason")` annotation on a model omits that
+check. Review the reason and record what covers the risk. Unknown,
+skipped and failed replay results need investigation. Use **Try a policy
+change** to see a confirmed counterexample.

@@ -1,0 +1,65 @@
+---
+title: Schema annotations
+description: Choose annotations for storage, validation, relationships and role inheritance.
+---
+
+An annotation starts with `@` and applies to the declaration immediately
+after it. Several can apply together. The value inside parentheses is a
+string even when it describes a number or Boolean. These examples are
+fragments for an existing project.
+
+## On a model or role
+
+- `@tenant` marks the app's tenant model. Define its roles as fields of
+  type `Role`. On `admin: Role`, `@includes("member")` makes admins
+  members too. Inheritance runs from admin to member.
+- `@table("orders")` selects a physical table name. `@external` tells
+  Proton another component owns creation of that table. Atom's File model
+  is an example.
+- `@indexes("customer; shop, customer")` requests two indexes. A semicolon
+  separates indexes and a comma orders fields within one index.
+  `@unique("shop, slug")` enforces uniqueness of the pair. Two shops
+  can then use the same slug.
+- `@soft_delete` keeps a tombstone and hides it from ordinary reads.
+  Decide who can delete the record separately in policy.
+- `@principal` marks a caller kind. `@login("password, oauth")` declares
+  its login methods. Prefer Atom's built-in caller kinds when they fit.
+  Configuring an identity provider is a separate deployment step.
+
+## On a stored field
+
+```cedar
+@unique @length("3,60") slug: String,
+@search @length("1,120") name: String,
+@default("true") active: Bool,
+@type("money") price: Long,
+@created createdAt: Long,
+@updated changedAt: Long,
+```
+
+- `@unique` on a field applies to that field alone. `@length` bounds
+  text length. `@pattern("^[a-z0-9-]+$")` limits the characters here.
+  Proton validates the pattern on writes. PostgreSQL also enforces it
+  in the table. SQLite relies on the application write path for regex.
+- `@default` supplies an omitted value. `@created` and `@updated` are
+  assigned by the runtime in Unix seconds. Leave them out of client input.
+- `@type` gives a Cedar scalar storage meaning. Use `money` for integer
+  minor units, `timestamp` for Unix seconds and `duration` for seconds.
+  `uuid` and `json` apply to strings. `@column("unit_price")` changes
+  the database column while keeping the Cedar field name.
+- `@search` makes text eligible for word search when visible.
+  `@search("unless sealed")` excludes rows where the Boolean `sealed` is true.
+  An index alone does not include a field in search.
+
+## On relationships
+
+- `@through("ProjectMember") members: Set<Human>` represents a many-to-many
+  relationship using a join model with references to both sides.
+- `@reverse("note") tags: Set<NoteTag>` follows the `note` reference back
+  from NoteTag rows. Use it when the child already stores the relationship.
+- `@on_delete("cascade")` on a child reference deletes dependent records
+  when their parent is deleted. Review the whole chain before applying it.
+
+After an edit, compile in **Design** and inspect migration changes in
+**Data**. Check the actual SQL before assuming a condition is enforced
+on direct database writes.

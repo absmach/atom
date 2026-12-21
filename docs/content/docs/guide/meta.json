@@ -1,14 +1,20 @@
 {
   "title": "Product guide",
   "pages": [
+    "overview",
+    "walkthrough",
     "studio",
     "models",
+    "annotations",
+    "cedar",
     "policies",
     "tenants",
     "queries",
     "writes",
     "migrations",
     "verification",
+    "checks",
+    "exercise",
     "agents",
     "integrations",
     "deployment"

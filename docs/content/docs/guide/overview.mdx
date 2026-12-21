@@ -1,0 +1,41 @@
+---
+title: What Atom does
+description: Understand the product, the tools and how an application reaches its users.
+---
+
+Imagine a shared calendar. Ben needs to know that 10 AM is taken. Ana booked
+the slot and needs to check her contact details. Mia runs the business and
+needs to call Ana. All three open the same booking. Only two of them should
+see the phone number.
+
+Atom is an application backend. It keeps the booking, signs callers in and
+returns the part each may see. The app author defines the records and their
+access rules together. The same approach works for private order lines in a
+shop or a draft shared with a reviewer.
+
+## Which tool do I use?
+
+- **Proton Studio** is where you design and check a project. Edit files
+  yourself or work with a coding agent. The project belongs in version control.
+- **Proton CLI** runs the same compiler outside the editor. Use it to generate
+  migrations, test examples and compare two versions in review.
+- **Atom** is the running server. It loads a project, applies migrations,
+  authenticates requests and runs authorized SQL on PostgreSQL or SQLite.
+  Closing Studio has no effect on a separately deployed server.
+- **Atom console** administers a running deployment. Here an operator manages
+  people, credentials and memberships. Your customers use the frontend you
+  build against Atom's APIs.
+
+## What do I still have to build?
+
+You decide what a booking means, who may cancel it, how to show available
+times and how to handle a payment. A permit to create a booking establishes
+authority. Preventing two simultaneous reservations for the same time also
+needs a concurrency guarantee. Separate API calls commit independently.
+
+## Where to start
+
+To see how an app fits together, open **Follow a booking** next. For a local
+server from source, choose **Run your first app**. That exercise uses the
+built-in identity app. To work with bookings, open the separate project
+`examples/proton-app` in the Atom checkout.

@@ -1,0 +1,65 @@
+---
+title: Follow a booking
+description: Trace a guest's request from the Studio project to an authorized result.
+---
+
+Open `examples/proton-app` from the Atom repository. Work in a copy if
+you want to edit it. The fixture IDs below identify test data. They are
+independent of UUIDs in a running deployment.
+
+## 1. Design the records
+
+In **Design**, open `schema/app.cedarschema`. Find `Booking`. Follow
+`customer` to `Human` and `business` to `Business`. Follow `Business.owner`
+back to `Human`. These paths let a rule distinguish a customer from an
+owner without giving either a permanent role on every booking.
+
+In `access.tests.toml` find booking 300. Ana (12) is the customer.
+Mia (10) owns business 1. Ben (13) belongs to the same marketplace
+but has no relationship to that booking.
+
+## 2. Predict the result before running it
+
+In `schema/access.cedar` find the record permit for `Booking`, then the
+permit containing `read.contactEmail`. Membership lets Ben see the booked
+slot. Ana and Mia pass the additional field condition. Ben fails it.
+A separate staff grant can change this outcome.
+
+## 3. Check a concrete decision
+
+In **Access → Tests**, find the case about another guest's contact.
+Inspect it in **Why?**. Expand the record check first, then the field
+check. Try Ana instead of Ben. Only the customer comparison needs to
+change for the email to become visible.
+
+From the Atom checkout, reproduce Ben's decision with
+
+```bash
+proton explain examples/proton-app \
+  --caller human:13 --tenant 1 \
+  --model Booking --id 300 --field contactEmail
+```
+
+Expect a passing record check and a failing field check. Repeat with
+`human:12` to see both pass.
+
+## 4. Follow the live request
+
+When a client asks Atom to list bookings, Atom authenticates the token
+and resolves the tenant. Within the operation snapshot it reads the
+caller's roles and scope. Proton produces a parameterized query. The
+database filters records before pagination and masks unreadable fields.
+Ben can receive the slot with a null email. Hiding the email in a frontend
+alone would still send the private value to his device.
+
+Use **Data** to inspect generated SQL. Use **Run** for a separate local
+instance with its own database. Tests do not automatically provision
+login credentials there. Prepare seed data for the people you want to
+sign in as.
+
+## 5. Change the app
+
+A new stored field needs a migration. A new permit usually changes only
+the authorization plan. A new employee may need only a runtime grant.
+Choose **Try a policy change** to see why a passing test suite can still
+miss a change in access.
