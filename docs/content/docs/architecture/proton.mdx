@@ -26,12 +26,43 @@ by path. A change to the compiler and the runtime that uses it is one commit.
 |---|---|---|
 | Role | Authoring: compile, check, prove, generate | Runtime: sign-in, tenants, memberships, serving the app |
 | Core | `proton/crates/proton-core`: the compiler, pure, no I/O | depends on it by path |
-| Tools | `proton` CLI, `proton-z3` prover, Proton Studio (`proton/apps/gpui`) | none of them: Atom never links Z3 or Studio |
+| Tools | `proton` CLI, `proton-z3` prover, `proton-server`, `proton-harness`, Proton Studio (`proton/apps/gpui`, and its successor in `proton/apps/studio` and `proton/apps/desktop`) | none of them: Atom never links Z3 or Studio |
 | App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
 | Application operations | none | REST, GraphQL and MCP share `crates/atom-api/src/app.rs` |
 
 Build and test Proton from `proton/` (`cargo test`, `make run` for Studio);
 Atom's own commands are unchanged.
+
+### What Atom and Studio share
+
+Atom's console and the new Studio are the same kind of page, React, and share
+their parts as packages of one pnpm workspace at the repository's root:
+
+| Package | What it is | Used by |
+|---|---|---|
+| `@atom/ui` | components, theme, Markdown, code editor | both |
+| `@atom/database` | the explorer: tables, rows as someone, SQL | both |
+| `@atom/access` | the playground: may this caller do this, and by which rule | both |
+| `@atom/records` | forms from the models, references as search | console |
+| `@atom/agent` | a coding agent's turn as a conversation | Studio |
+| `@atom/canvas` | the screens of an app's UI on one board, with notes, changes in place and comments | Studio |
+
+Each package asks its host for data through an interface of its own, so it
+knows nothing of Atom's API or Proton's. The explorer's rules are shared lower
+down too: `proton_core::explore` holds the catalog SQL and statement rules that
+Atom and Proton both run.
+
+Studio reads a project through `proton-server`, the same in its window and in
+a browser (`proton serve`): on `127.0.0.1` only, with a new token at each
+start, refusing other hosts, origins, and files outside the project.
+
+`proton-harness` runs a coding agent's turn and knows nothing of Proton: one
+set of events for OpenCode, Pi, Claude Code and Codex, a snapshot of the files
+before each turn, checks given by its caller, repairs, and undo. Proton gives
+it its checks; Atomic can give its own. `@atom/canvas` is the same: the board,
+the half that runs in the app's page, the editor of source and the comment
+layer are plain TypeScript and DOM, with a thin React wrapper for Studio, so a
+LiveView hook can host them as well.
 
 ## The whole picture
 

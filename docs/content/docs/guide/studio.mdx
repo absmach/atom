@@ -28,6 +28,34 @@ the copy. The CLI and editor use the same files.
 5. **Run** starts the app locally. A failed recompilation can leave the
    last working version running. Check its status before testing a change.
 
+## Work with a coding agent
+
+**Agents** opens a pane beside the project. **Conversation** shows what you
+asked and what the agent does: its text, the tools it calls, the files it
+changes, and what Proton's checks found afterwards. What fails now and did not
+before goes back to the agent, up to three times. **Undo** puts back every file
+the turn changed. A turn that widens access, or removes or changes a test or
+property, waits until you **Accept** or undo it. **Stop** ends it.
+**Terminals** has the agents' own programs instead, several at once.
+
+Buttons elsewhere, such as **Build it** in the UI tab or writing sample data in
+Data, ask the agent in the view you chose. The same turns run from the command
+line with `proton agent run`.
+
+## Look at the UI on a canvas
+
+With the app running, **UI → Canvas** shows every screen of a role at once,
+each signed in as a seeded person with that role. Move the board with the
+wheel or a drag, zoom with a pinch or Ctrl and the wheel, hold space to drag
+in any mode, and double-click a screen to fit it.
+
+- **Use** works the chosen screen as its person would.
+- **Point** shows where the element you click is written. Leave a note for the
+  agent there, or change its text and classes: they show at once, **Save**
+  writes them into the source, and **Undo** puts it back.
+- **Notes** lists the notes of the role; **Send to the agent** asks for all of
+  them in one turn, which marks them done.
+
 ## Start the runtime
 
 The Studio archive ships the tools and solver. Running an app also needs

@@ -12,13 +12,15 @@ The [v2 roadmap](../product-docs/roadmap/MASTER-PLAN.md) tracks planned work.
 ## Getting started
 
 You need Rust (`rust-toolchain.toml` pins the version; rustup installs it),
-a C compiler and [Z3](#z3). Studio also needs desktop libraries. On
+a C compiler and [Z3](#z3). Studio also needs desktop libraries, and the
+new Studio WebKitGTK and pnpm, for its pages. On
 Ubuntu, install the build dependencies with
 
 ```sh
 sudo apt install build-essential clang mold pkg-config libz3-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
-  libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libssl-dev
+  libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libssl-dev \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev
 ```
 
 The local PostgreSQL sandbox uses Docker. Claude Code or Codex is optional.
@@ -32,9 +34,10 @@ make install
 proton-studio examples/projects
 ```
 
-`make install` builds in release mode and puts `proton` (the CLI) and
-`proton-studio` (the desktop app) in `~/.local/bin`, and the Claude Code
-plugin in `~/.local/share/proton`, with Studio's icon and an entry in the
+`make install` builds in release mode and puts `proton` (the CLI),
+`proton-studio` (the desktop app) and `proton-studio-next` (the new Studio,
+on Tauri) in `~/.local/bin`, and the Claude Code plugin and the new Studio's
+pages in `~/.local/share/proton`, with Studio's icon and an entry in the
 desktop's menu that opens the project you had open last; it says so if
 `~/.local/bin` is not on your PATH. `proton prove examples/projects` runs
 the same proofs from the command line.
@@ -359,6 +362,62 @@ location /      { root /srv/ui; try_files $uri /index.html; }
 
 The UI only hides what Atom would refuse anyway: Atom checks every request.
 
+### The canvas
+
+While `proton run` serves the UI, Studio's **UI → Canvas** shows every screen
+of a role on one board, signed in as a seeded person with that role, each on a
+record of their own. The board pans and zooms like a drawing tool: the wheel or
+a drag moves it, a pinch or Ctrl and the wheel zooms, space and a drag moves it
+in any mode, a double click fits one screen. **Use** works the chosen screen as
+its person would.
+
+**Point** shows where an element is written: the file, the line and the code
+around it. From there, leave a note for the agent, or change the element's text
+and classes in place: they show at once, and **Save** writes them into the
+source, with **Undo** after. Text and classes that code works out are refused,
+with why. Notes are kept in `.proton/canvas/notes.json`; **Send to the agent**
+asks for all of them in one turn, and the turn marks them done.
+
+The canvas finds elements by marks React's development build gives each one,
+so the app needs no change for it. Its frames come from a second address on
+`127.0.0.1` with Atom's cookies renamed, so that signing in there signs nobody
+out of the console. At most a dozen screens are live at once; the others show
+what the last `proton ui test` saw of them.
+
+## Agent turns
+
+`proton agent` has a coding agent work on the project without a window, checks
+what it did and can undo it. It drives OpenCode, Pi, Claude Code or Codex,
+each with Proton's tools where the agent takes them.
+
+```sh
+proton agent run "Let support staff see every order" --agent opencode --json
+proton agent run --continue "And close coupons again"    # the same conversation
+proton agent turns                                       # the newest first
+proton agent undo                                        # the last turn, every file
+proton agent accept                                      # agree to a turn that waits
+```
+
+A turn first checks the project as it is. When the agent is done, Proton checks
+again: compiler diagnostics, refuted proofs, failing access tests and lists, and
+migrations that no longer match the model. Only what fails now and did not before
+goes back to the agent, at most `--repairs` times (3), all within `--minutes`
+(30). A turn that widens access, or removes or changes a test or property, waits
+for a person: `accept` or `undo`, and no other turn starts until then.
+
+Before the agent starts, every file of the project is kept, apart from `.git`,
+`.proton`, `node_modules`, `target` and other folders that tools fill. `undo`
+puts them back, newest turn first, and refuses when a file changed since
+(`--force` does it all the same). Rows in a database are not undone. The turns
+are in `.proton/turns/`, the last 50 of them.
+
+With `--json` each event is a line: `started`, `conversation`, `text`, `tool`,
+`tool_end`, `question`, `usage`, `failure`, `file`, `checking`, `checked`,
+`repair` and `end`, by its `event` field. The exit code says how it ended: 0
+done, 1 checks still fail, 2 it could not begin, 3 the agent failed, 4 out of
+time, 5 waits for a person, 130 stopped. `proton serve` offers the same turns
+over HTTP, which is what Studio uses.
+
 ## Agents (MCP)
 
 `proton mcp [dir]` serves the project to a coding agent over the Model
@@ -393,6 +452,13 @@ The plugin runs `proton` from PATH (`PROTON_BIN` overrides it). For
 Codex, copy the skills: `cp -r plugin/skills/* ~/.codex/skills/`.
 
 ## Desktop app
+
+A new Studio is being built on Tauri and the same React pages that Atom's
+console uses: `proton-studio-next [dir]`, or `proton serve [dir]` to open it in
+a browser on this machine. `proton serve` listens on `127.0.0.1` only, makes a
+new token at each start, and refuses calls without it, from another host or
+origin, or for files outside the project. Until it takes over, the native
+Studio below keeps its name and build commands.
 
 Proton Studio is a native desktop app built with
 [GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com):

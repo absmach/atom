@@ -35,17 +35,24 @@ Install the [Proton build dependencies](https://github.com/absmach/atom/blob/v2/
 including Z3 and the Linux desktop libraries for Studio. From `proton/` run
 
 ```bash
-cargo fmt --check
-cargo test -p proton-core
-cargo test -p proton-gpui
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo test --locked --workspace -- --ignored   # needs Docker: Postgres and a browser
 cargo run -p proton-gpui -- ../examples/proton-app
 ```
+
+The new Studio is a page served by `proton-server`. Build the page with
+`pnpm --filter proton-studio build` at the root, then run it in a window with
+`cargo run -p proton-desktop -- ../examples/proton-app` (`proton-studio-next`),
+or in a browser with `cargo run -p proton-cli -- serve ../examples/proton-app`.
+`pnpm --filter @atom/canvas sample` serves a host of the canvas without React.
 
 ## Web applications
 
 At the root of the repository run `pnpm install --frozen-lockfile`, `pnpm lint`,
 `pnpm typecheck`, `pnpm test` and `pnpm build`: they cover the console in `ui/`
-and the components it shares with Proton Studio in `packages/`. `pnpm build` puts
+Proton Studio in `proton/apps/studio`, and the packages they share in `packages/`. `pnpm build` puts
 the console in `ui/dist`, which Atom serves at `/console/` with
 `ATOM_UI_DIR=ui/dist`. `pnpm e2e` in `ui/` tests it in a browser, against a
 running Atom.
