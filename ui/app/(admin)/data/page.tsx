@@ -1,4 +1,4 @@
-import { Database } from "lucide-react";
+import { Boxes } from "lucide-react";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AppDataPage } from "@/components/app-data/app-data-page";
@@ -10,7 +10,7 @@ export default function DataPage() {
     <section className="grid gap-4">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <Database className="size-5 text-primary" />
+          <Boxes className="size-5 text-primary" />
           <h1 className="text-2xl font-semibold tracking-tight">App data</h1>
         </div>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">

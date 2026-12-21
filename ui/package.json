@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/lint": "^6.9.6",
     "@hookform/resolvers": "^5.2.0",
     "@peculiar/x509": "^2.0.0",

@@ -2,6 +2,7 @@
 
 import {
   Activity,
+  Boxes,
   Building2,
   Code2,
   Database,
@@ -60,7 +61,8 @@ const navSections: NavSection[] = [
     items: [
       { title: "Dashboard", href: "/dashboard", icon: Home },
       { title: "Tenants", href: "/tenants", icon: Building2 },
-      { title: "App data", href: "/data", icon: Database },
+      { title: "App data", href: "/data", icon: Boxes },
+      { title: "Database", href: "/database", icon: Database },
     ],
   },
   {
@@ -114,7 +116,7 @@ export function AppShell({
       <SessionRefresh expiresAt={sessionExpiresAt} />
       <SidebarProvider>
         <AppSidebar entityName={entityName} entityKind={entityKind} />
-        <SidebarInset>
+        <SidebarInset className="min-w-0">
           <header className="flex h-12 shrink-0 items-center gap-2 px-3">
             <SidebarTrigger />
           </header>

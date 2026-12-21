@@ -1,0 +1,106 @@
+"use client";
+
+import { ChevronRight, Search, Table2 } from "lucide-react";
+import Link from "next/link";
+import * as React from "react";
+import { Input } from "@/components/ui/input";
+import type { DbTable } from "@/lib/database";
+import { cn } from "@/lib/utils";
+
+export function rowCount(table: DbTable) {
+  if (table.rows === null) return "";
+  return `${table.estimated ? "~" : ""}${table.rows.toLocaleString("en")}`;
+}
+
+/** The app's tables first; the others, Atom's own among them, folded away
+ * until looked for. */
+export function TableList({
+  tables,
+  current,
+}: {
+  tables: DbTable[];
+  current: DbTable;
+}) {
+  const [find, setFind] = React.useState("");
+  const [open, setOpen] = React.useState(!current.app);
+  const wanted = find.trim().toLowerCase();
+  const found = tables.filter((t) => t.name.toLowerCase().includes(wanted));
+  const own = found.filter((t) => t.app);
+  const other = found.filter((t) => !t.app);
+  const unfolded = open || wanted !== "";
+
+  return (
+    <aside className="hidden w-60 shrink-0 flex-col gap-3 overflow-y-auto border-r p-3 md:flex">
+      <div className="relative">
+        <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+        <Input
+          aria-label="Find a table"
+          placeholder="Find a table"
+          className="pl-8"
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+        />
+      </div>
+      <nav aria-label="Tables" className="grid gap-3">
+        <div>
+          <Heading>Tables · {own.length}</Heading>
+          <Links tables={own} current={current} />
+        </div>
+        {other.length > 0 ? (
+          <div className="border-t pt-3">
+            <button
+              type="button"
+              aria-expanded={unfolded}
+              onClick={() => setOpen(!unfolded)}
+              className="flex w-full items-center gap-1 text-left"
+            >
+              <ChevronRight
+                className={cn(
+                  "size-3 text-muted-foreground transition-transform",
+                  unfolded && "rotate-90",
+                )}
+              />
+              <Heading>Other · {other.length}</Heading>
+            </button>
+            {unfolded ? <Links tables={other} current={current} /> : null}
+          </div>
+        ) : null}
+        {found.length === 0 ? (
+          <p className="px-2 text-sm text-muted-foreground">No such table.</p>
+        ) : null}
+      </nav>
+    </aside>
+  );
+}
+
+function Heading({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="px-2 py-1 text-xs font-medium text-muted-foreground uppercase">
+      {children}
+    </span>
+  );
+}
+
+function Links({ tables, current }: { tables: DbTable[]; current: DbTable }) {
+  return (
+    <ul className="mt-1 grid gap-0.5">
+      {tables.map((t) => (
+        <li key={t.name}>
+          <Link
+            href={`/database?table=${encodeURIComponent(t.name)}`}
+            aria-current={t === current ? "page" : undefined}
+            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-primary/10 aria-[current=page]:font-medium aria-[current=page]:text-primary dark:aria-[current=page]:bg-primary/25 dark:aria-[current=page]:text-foreground"
+          >
+            <Table2 className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate" title={t.name}>
+              {t.name}
+            </span>
+            <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+              {rowCount(t)}
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}

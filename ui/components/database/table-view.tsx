@@ -1,0 +1,352 @@
+"use client";
+
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { ChevronLeft, ChevronRight, Play, Plus, X } from "lucide-react";
+import * as React from "react";
+import { toast } from "sonner";
+import { RecordPanel } from "@/components/database/record-panel";
+import { ResultGrid } from "@/components/database/result-grid";
+import { SqlEditor } from "@/components/database/sql-editor";
+import { ColumnList, IndexList } from "@/components/database/table-facts";
+import { rowCount } from "@/components/database/table-list";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  type Answer,
+  type Catalog,
+  type DbTable,
+  databaseRequest,
+  givesRowsOf,
+  insertSql,
+  namings,
+  type Page,
+  type Row,
+  selectSql,
+  shortId,
+  type View,
+} from "@/lib/database";
+
+const PAGE_SIZE = 100;
+
+/** SQL that was run: the `at`th time, from row `offset`. */
+type Ran = { at: number; sql: string; offset: number };
+
+export function TableView({
+  catalog,
+  table,
+  only,
+}: {
+  catalog: Catalog;
+  table: DbTable;
+  only: View["only"];
+}) {
+  const { dialect, items } = catalog;
+  const queryClient = useQueryClient();
+  const [tab, setTab] = React.useState("rows");
+  const [view, setView] = React.useState<View>({ only });
+  const [find, setFind] = React.useState("");
+  const [draft, setDraft] = React.useState(() =>
+    selectSql(table, { only }, dialect),
+  );
+  const [ran, setRan] = React.useState<Ran>({ at: 0, sql: draft, offset: 0 });
+  const [selected, setSelected] = React.useState<Row | null>(null);
+  const [declined, setDeclined] = React.useState(-1);
+
+  const names = React.useMemo(() => namings(items, table), [items, table]);
+  const query = useQuery({
+    queryKey: ["database-query", ran],
+    queryFn: ({ signal }) =>
+      databaseRequest<Answer>("/query", {
+        body: { sql: ran.sql, offset: ran.offset, limit: PAGE_SIZE, names },
+        signal,
+      }),
+    placeholderData: keepPreviousData,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+  });
+  const write = useMutation({
+    mutationFn: ({ sql }: Ran) =>
+      databaseRequest<Page>("/query", {
+        body: { sql, write: true, limit: PAGE_SIZE },
+      }),
+    onSuccess: ({ changed }) => {
+      toast.success(
+        changed === null
+          ? "Done"
+          : `Done: ${changed.toLocaleString("en")} ${changed === 1 ? "row" : "rows"} changed`,
+      );
+    },
+    // It may have made or dropped tables, or changed any count.
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["database"] });
+      queryClient.invalidateQueries({ queryKey: ["database-incoming"] });
+    },
+  });
+
+  const wrote = write.variables?.at === ran.at;
+  const answer = wrote ? write.data : query.data;
+  const error = wrote ? write.error : query.error;
+  const page = answer && "rows" in answer ? answer : undefined;
+  const asks =
+    !query.isPlaceholderData &&
+    query.data !== undefined &&
+    "writes" in query.data &&
+    !wrote &&
+    declined !== ran.at;
+  const busy = query.isFetching || write.isPending;
+  const ofTable = !wrote && givesRowsOf(table, ran.sql);
+
+  function run(sql: string, offset = 0) {
+    setSelected(null);
+    setRan({ at: ran.at + 1, sql, offset });
+  }
+  function show(next: View) {
+    const sql = selectSql(table, next, dialect);
+    setView(next);
+    setDraft(sql);
+    run(sql);
+  }
+  function edit(sql: string) {
+    setTab("rows");
+    setDraft(sql);
+  }
+
+  return (
+    <Tabs
+      value={tab}
+      onValueChange={setTab}
+      className="min-h-0 grow gap-0 overflow-hidden"
+    >
+      <header className="flex flex-wrap items-end gap-x-3 gap-y-2 px-4 pt-4">
+        <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight">
+          {table.name}
+        </h1>
+        <span className="pb-0.5 text-sm text-muted-foreground">
+          {rowCount(table)} rows ·{" "}
+          {dialect === "sqlite" ? "SQLite" : "PostgreSQL"}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          className="ml-auto"
+          onClick={() => edit(insertSql(table))}
+        >
+          <Plus /> Insert row
+        </Button>
+      </header>
+      <div className="border-b px-4 pt-2">
+        <TabsList variant="line">
+          <TabsTrigger value="rows">Rows</TabsTrigger>
+          <TabsTrigger value="columns">Columns</TabsTrigger>
+          <TabsTrigger value="indexes">Indexes</TabsTrigger>
+        </TabsList>
+      </div>
+
+      <TabsContent value="columns" className="overflow-y-auto p-4">
+        <ColumnList table={table} />
+      </TabsContent>
+      <TabsContent value="indexes" className="overflow-y-auto p-4">
+        <IndexList table={table} />
+      </TabsContent>
+      <TabsContent value="rows" className="relative flex min-h-0">
+        <div className="flex min-w-0 grow flex-col">
+          <div className="grid gap-2 border-b p-3">
+            <SqlEditor
+              value={draft}
+              onChange={setDraft}
+              onRun={() => run(draft)}
+              catalog={catalog}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" disabled={busy} onClick={() => run(draft)}>
+                <Play /> Run
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                Ctrl / ⌘ + Enter
+              </span>
+              {view.only ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => show({ ...view, only: undefined })}
+                >
+                  {view.only.column} = {shortId(view.only.value)} <X />
+                </Button>
+              ) : null}
+              <form
+                className="ml-auto"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  show({ ...view, find });
+                }}
+              >
+                <Input
+                  type="search"
+                  aria-label={`Find in ${table.name}`}
+                  placeholder="Find text, an id or #12"
+                  className="h-8 w-52"
+                  value={find}
+                  onChange={(e) => setFind(e.target.value)}
+                />
+              </form>
+            </div>
+          </div>
+
+          {error ? (
+            <p
+              role="alert"
+              className="p-4 font-mono text-sm whitespace-pre-wrap text-destructive"
+            >
+              {error.message}
+            </p>
+          ) : (
+            <Result page={page} busy={busy} wrote={wrote}>
+              {page ? (
+                <ResultGrid
+                  page={page}
+                  tables={items}
+                  table={table}
+                  sort={ofTable ? view.sort : undefined}
+                  onSort={
+                    ofTable
+                      ? (column) =>
+                          show({
+                            ...view,
+                            sort: {
+                              column,
+                              desc:
+                                view.sort?.column === column && !view.sort.desc,
+                            },
+                          })
+                      : undefined
+                  }
+                  selected={selected}
+                  onSelect={setSelected}
+                />
+              ) : null}
+            </Result>
+          )}
+
+          {page && !error && page.rows.length > 0 ? (
+            <footer className="flex items-center gap-2 border-t px-4 py-1.5 text-xs text-muted-foreground">
+              <span>
+                Rows {(ran.offset + 1).toLocaleString("en")}–
+                {(ran.offset + page.rows.length).toLocaleString("en")}
+              </span>
+              {wrote ? null : (
+                <span className="ml-auto flex gap-1">
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Previous page"
+                    disabled={ran.offset === 0 || busy}
+                    onClick={() =>
+                      run(ran.sql, Math.max(0, ran.offset - PAGE_SIZE))
+                    }
+                  >
+                    <ChevronLeft />
+                  </Button>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Next page"
+                    disabled={!page.more || busy}
+                    onClick={() => run(ran.sql, ran.offset + PAGE_SIZE)}
+                  >
+                    <ChevronRight />
+                  </Button>
+                </span>
+              )}
+            </footer>
+          ) : null}
+        </div>
+        {page && selected ? (
+          <RecordPanel
+            catalog={catalog}
+            table={table}
+            page={page}
+            row={selected}
+            editable={ofTable}
+            onSql={edit}
+            onClose={() => setSelected(null)}
+          />
+        ) : null}
+      </TabsContent>
+
+      <AlertDialog
+        open={asks}
+        onOpenChange={(open) => !open && setDeclined(ran.at)}
+      >
+        <AlertDialogContent className="sm:max-w-lg!">
+          <AlertDialogHeader>
+            <AlertDialogTitle>This changes the database</AlertDialogTitle>
+            <AlertDialogDescription>
+              SQL goes past the app's access rules and sends no events, and
+              there is no undo. It is recorded in the audit trail as yours.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <pre className="max-h-60 min-w-0 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
+            {ran.sql}
+          </pre>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => write.mutate(ran)}
+            >
+              Run it
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Tabs>
+  );
+}
+
+function Result({
+  page,
+  busy,
+  wrote,
+  children,
+}: {
+  page: Page | undefined;
+  busy: boolean;
+  wrote: boolean;
+  children: React.ReactNode;
+}) {
+  const empty = busy
+    ? "Running…"
+    : wrote
+      ? "Done. It returned no rows."
+      : page
+        ? "No rows."
+        : "It did not run.";
+  return (
+    <div
+      aria-busy={busy}
+      className="min-h-0 grow overflow-auto aria-busy:opacity-70"
+    >
+      {page && page.columns.length > 0 ? children : null}
+      {page?.rows.length ? null : (
+        <p className="p-4 text-sm text-muted-foreground">{empty}</p>
+      )}
+    </div>
+  );
+}

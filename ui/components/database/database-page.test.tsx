@@ -1,0 +1,150 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DatabasePage } from "@/components/database/database-page";
+
+const mocks = vi.hoisted(() => ({ searchParams: new URLSearchParams() }));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => mocks.searchParams,
+}));
+vi.mock("@/components/database/sql-editor", () => ({
+  SqlEditor: (p: { value: string; onChange: (v: string) => void }) => (
+    <textarea
+      aria-label="SQL"
+      value={p.value}
+      onChange={(e) => p.onChange(e.target.value)}
+    />
+  ),
+}));
+
+const column = (name: string, primary = false) => ({
+  name,
+  type: "text",
+  nullable: false,
+  default: null,
+  primary,
+  references: null,
+});
+const tables = ["audit_logs", "shop"].map((name) => ({
+  name,
+  app: name === "shop",
+  rows: 1,
+  estimated: false,
+  columns: [column("id", true), column("name")],
+  checks: [],
+  indexes: [],
+}));
+
+describe("DatabasePage", () => {
+  let asked: { sql: string; write?: boolean }[];
+  let refused: Response | undefined;
+
+  beforeEach(() => {
+    asked = [];
+    refused = undefined;
+    mocks.searchParams = new URLSearchParams();
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url === "/api/database")
+        return refused ?? Response.json({ dialect: "postgres", items: tables });
+      const q = JSON.parse(String(init.body));
+      asked.push(q);
+      if (/^delete/i.test(q.sql) && !q.write)
+        return Response.json({ writes: true });
+      if (/nope/.test(q.sql))
+        return Response.json({ error: "no column nope" }, { status: 400 });
+      const rows = q.write ? [] : [["s1", "Acme"]];
+      return Response.json({
+        columns: q.write ? [] : ["id", "name"],
+        rows,
+        more: false,
+        changed: q.write ? 1 : null,
+        names: {},
+      });
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function show() {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DatabasePage />
+      </QueryClientProvider>,
+    );
+  }
+  async function run(sql: string) {
+    const editor = await screen.findByLabelText("SQL");
+    await userEvent.clear(editor);
+    await userEvent.type(editor, sql);
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  }
+
+  it("opens the app's first table, and the others only when asked", async () => {
+    show();
+    expect(await screen.findByText("Acme")).toBeTruthy();
+    expect(asked[0].sql).toBe('SELECT * FROM "shop" ORDER BY "id"');
+    expect(screen.queryByRole("link", { name: /audit_logs/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /Other/ }));
+    expect(screen.getByRole("link", { name: /audit_logs/ })).toBeTruthy();
+  });
+
+  it("asks before it changes anything", async () => {
+    show();
+    await screen.findByText("Acme");
+    await run("DELETE FROM shop");
+    await screen.findByText("This changes the database");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(asked.some((q) => q.write)).toBe(false);
+
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Run it" }),
+    );
+    expect(await screen.findByText("Done. It returned no rows.")).toBeTruthy();
+    expect(asked.filter((q) => q.write).map((q) => q.sql)).toEqual([
+      "DELETE FROM shop",
+    ]);
+  });
+
+  it("runs no SQL from its address", async () => {
+    mocks.searchParams = new URLSearchParams(
+      "table=shop&column=name&value=' OR 1=1&sql=DELETE FROM shop",
+    );
+    show();
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0].sql).toContain(`"name" = ''' OR 1=1'`);
+  });
+
+  it("says what the database finds wrong", async () => {
+    show();
+    await screen.findByText("Acme");
+    await run("SELECT nope");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "no column nope",
+    );
+  });
+
+  it("writes the change of a value, and leaves running it to a person", async () => {
+    show();
+    await userEvent.click(await screen.findByText("Acme"));
+    await userEvent.click(screen.getByRole("button", { name: "Change name" }));
+    const editor = screen.getByLabelText("SQL") as HTMLTextAreaElement;
+    expect(editor.value).toContain(`UPDATE "shop"\nSET "name" = 'Acme'`);
+    expect(asked.every((q) => q.sql.startsWith("SELECT"))).toBe(true);
+  });
+
+  it("tells who may not from where it is off", async () => {
+    refused = Response.json({ error: "forbidden" }, { status: 403 });
+    show();
+    expect(await screen.findByText("For platform administrators")).toBeTruthy();
+    cleanup();
+    refused = Response.json({ error: "it is off" }, { status: 404 });
+    show();
+    expect(await screen.findByText("it is off")).toBeTruthy();
+  });
+});

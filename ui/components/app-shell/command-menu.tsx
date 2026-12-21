@@ -62,6 +62,7 @@ export function CommandMenu() {
                 route: resource.route,
               })),
               { title: "App data", route: "/data" },
+              { title: "Database", route: "/database" },
               { title: "Audit logs", route: "/audit" },
               { title: "API endpoints", route: "/endpoints" },
               { title: "Playground", route: "/playground" },
