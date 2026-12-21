@@ -1,4 +1,6 @@
 import { Badge } from "@atom/ui/badge";
+import { Button } from "@atom/ui/button";
+import { Checkbox } from "@atom/ui/checkbox";
 import {
   Table,
   TableBody,
@@ -8,9 +10,10 @@ import {
   TableRow,
 } from "@atom/ui/table";
 import { useQuery } from "@tanstack/react-query";
-import { Check, X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import * as React from "react";
 import { AskAgent } from "./ask-agent";
+import { copy } from "./copy";
 import { ask } from "./server";
 
 export function useRules<T>(name: string) {
@@ -30,61 +33,85 @@ export function Failure({ error }: { error: Error }) {
   );
 }
 
-type Matrix = {
-  roles: string[];
-  cells: {
-    model: string;
-    target: string;
-    role: string;
-    kind: "always" | "never" | "conditional" | "unknown";
-    condition: string | null;
-  }[];
+type Cell = {
+  model: string;
+  target: string;
+  role: string;
+  kind: "always" | "never" | "conditional" | "unknown";
+  condition: string | null;
 };
+type Matrix = { roles: string[]; cells: Cell[] };
 
 /** What each role may do with each model, in every case there can be. */
 export function Roles() {
   const { data, error } = useRules<Matrix>("matrix");
+  const [all, setAll] = React.useState(false);
   if (error) return <Failure error={error} />;
   if (!data) return null;
+  /** A field that says nothing its record does not, for any role. */
+  const repeats = (of: Cell[], cells: Cell[]) => {
+    const [action, field] = of[0].target.split(" .");
+    return (
+      !!field &&
+      of.every((c) => {
+        const record = cells.find(
+          (r) => r.target === action && r.role === c.role,
+        );
+        return c.kind === record?.kind && c.condition === record.condition;
+      })
+    );
+  };
   const models = Map.groupBy(data.cells, (c) => c.model);
   return (
-    <div className="overflow-x-auto rounded-lg border bg-card">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>May</TableHead>
-            {data.roles.map((r) => (
-              <TableHead key={r}>{r}</TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {[...models].map(([model, cells]) => (
-            <React.Fragment key={model}>
-              <TableRow className="bg-muted/50 hover:bg-muted/50">
-                <TableCell colSpan={data.roles.length + 1}>
-                  <span className="font-semibold">{model}</span>
-                </TableCell>
-              </TableRow>
-              {[...Map.groupBy(cells, (c) => c.target)].map(([target, of]) => (
-                <TableRow key={target}>
-                  <TableCell>{target}</TableCell>
-                  {data.roles.map((r) => (
-                    <TableCell key={r} className="align-top">
-                      <MatrixCell cell={of.find((c) => c.role === r)} />
-                    </TableCell>
-                  ))}
-                </TableRow>
+    <div className="grid gap-3">
+      <label htmlFor="all-fields" className="flex items-center gap-2 text-sm">
+        <Checkbox
+          id="all-fields"
+          checked={all}
+          onCheckedChange={(on) => setAll(on === true)}
+        />
+        Also the fields with the same answers as their record
+      </label>
+      <div className="overflow-x-auto rounded-lg border bg-card">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>May</TableHead>
+              {data.roles.map((r) => (
+                <TableHead key={r}>{r}</TableHead>
               ))}
-            </React.Fragment>
-          ))}
-        </TableBody>
-      </Table>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {[...models].map(([model, cells]) => (
+              <React.Fragment key={model}>
+                <TableRow className="bg-muted/50 hover:bg-muted/50">
+                  <TableCell colSpan={data.roles.length + 1}>
+                    <span className="font-semibold">{model}</span>
+                  </TableCell>
+                </TableRow>
+                {[...Map.groupBy(cells, (c) => c.target)]
+                  .filter(([, of]) => all || !repeats(of, cells))
+                  .map(([target, of]) => (
+                    <TableRow key={target}>
+                      <TableCell>{target}</TableCell>
+                      {data.roles.map((r) => (
+                        <TableCell key={r} className="align-top">
+                          <MatrixCell cell={of.find((c) => c.role === r)} />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))}
+              </React.Fragment>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
     </div>
   );
 }
 
-function MatrixCell({ cell }: { cell?: Matrix["cells"][number] }) {
+function MatrixCell({ cell }: { cell?: Cell }) {
   if (!cell || cell.kind === "never")
     return <span className="text-muted-foreground">No</span>;
   if (cell.kind === "always") return <span className="font-medium">Yes</span>;
@@ -112,6 +139,8 @@ type Finding = {
   id: string;
   title: string;
   message: string;
+  /** What the solver was asked. */
+  smt: string;
   status: "proved" | "refuted" | "unknown" | "skipped";
   counterexample: {
     decoded: { world: World; after: World | null; req: Asked };
@@ -215,7 +244,16 @@ function FindingRow({ finding: f }: { finding: Finding }) {
             The solver and Cedar do not agree on this example.
           </p>
         )}
-        {fix ? <div>{fix}</div> : null}
+        <div className="flex gap-2">
+          {fix}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => copy(f.smt, "Copied, for Z3 or another solver")}
+          >
+            <Copy /> Copy the solver's question
+          </Button>
+        </div>
       </div>
     </details>
   );

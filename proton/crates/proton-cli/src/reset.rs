@@ -24,6 +24,18 @@ pub fn describe(dir: &Path, d: Dialect) -> String {
     }
 }
 
+/// Where another program finds the project's database, when it is there: a
+/// connection URL, or a file.
+pub fn address(dir: &Path, d: Dialect) -> Result<Option<String>> {
+    match d {
+        Dialect::Postgres => docker_pg::find(&docker_pg::database(dir)),
+        Dialect::Sqlite => {
+            let file = dir.join(SQLITE);
+            Ok(file.exists().then(|| file.display().to_string()))
+        }
+    }
+}
+
 /// Open the project's database, making an empty one when there is none.
 /// Starts the Postgres container when needed.
 pub fn connect(dir: &Path, d: Dialect) -> Result<Conn> {

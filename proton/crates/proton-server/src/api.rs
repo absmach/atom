@@ -466,6 +466,7 @@ async fn state(State(app): Shared) -> Answer {
         Ok(json!({
             "dialect": d,
             "about": reset::describe(&app.dir, d),
+            "address": reset::address(&app.dir, d).ok().flatten(),
             "state": of.map(|c| database::state(c, &app.dir)),
         }))
     })

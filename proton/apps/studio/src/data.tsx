@@ -35,6 +35,7 @@ import {
 } from "@atom/ui/select";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
+  Copy,
   Database,
   FileStack,
   Gauge,
@@ -45,6 +46,7 @@ import {
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "./agent-context";
+import { copy } from "./copy";
 import { IndexAdvice, Migrations, Seeds } from "./data-pages";
 import type { Project } from "./project";
 import { ask, send } from "./server";
@@ -53,6 +55,8 @@ export type State = {
   dialect: Project["database"];
   /** Where the database is, in a few words. */
   about: string;
+  /** A connection URL, or a file. */
+  address: string | null;
   /** None while there is no database. */
   state: {
     pending: string[];
@@ -183,7 +187,11 @@ function Data({ state: data }: { state: State }) {
 }
 
 /** What the database lacks, and the one click that brings it up to date. */
-function StateBar({ state: { about, state, dialect } }: { state: State }) {
+function StateBar({
+  state: { about, address, state, dialect },
+}: {
+  state: State;
+}) {
   const apply = useWork(
     () => ask("/database/apply", { method: "POST" }),
     () => "The database has every migration",
@@ -206,6 +214,17 @@ function StateBar({ state: { about, state, dialect } }: { state: State }) {
     <div className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-1.5 text-sm">
       <DatabaseKind dialect={dialect} />
       <span className="text-muted-foreground">{about}</span>
+      {address ? (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Copy the address, for another program"
+          title="Copy the address, for another program"
+          onClick={() => copy(address)}
+        >
+          <Copy />
+        </Button>
+      ) : null}
       <span className={state.stuck ? "text-destructive" : undefined}>
         · {say}
       </span>

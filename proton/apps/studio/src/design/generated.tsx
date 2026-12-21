@@ -9,7 +9,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Copy } from "lucide-react";
 import * as React from "react";
-import { toast } from "sonner";
+import { copy } from "../copy";
 import type { Project } from "../project";
 import { ask } from "../server";
 import { CodeView } from "./code";
@@ -91,12 +91,7 @@ export function GeneratedSql({ project }: { project: Project }) {
                 size="sm"
                 variant="ghost"
                 title="With a caller and tenant of the seeds, to run and change in the Data tab"
-                onClick={() =>
-                  navigator.clipboard.writeText(f.sample).then(
-                    () => toast.success("Copied as a statement to run"),
-                    () => toast.error("The clipboard is not available"),
-                  )
-                }
+                onClick={() => copy(f.sample, "Copied as a statement to run")}
               >
                 <Copy /> Copy to run
               </Button>

@@ -19,7 +19,7 @@ import {
   Sun,
 } from "lucide-react";
 import { useTheme } from "next-themes";
-import type * as React from "react";
+import * as React from "react";
 import { toast } from "sonner";
 import { AccessTab } from "./access";
 import { useAgents } from "./agent-context";
@@ -52,10 +52,21 @@ export function Shell() {
   const connected = useNews();
   useKeepDrafts();
   const { data: project, error } = useProject();
-  const { pathname } = useNavigation();
+  const { pathname, navigate } = useNavigation();
   const { pane, setPane } = useAgents();
   const { data: next } = useNext();
   const guide = pathname === GUIDE;
+  const help = React.useEffectEvent((e: KeyboardEvent) => {
+    if (e.key !== "F1") return;
+    e.preventDefault();
+    navigate(GUIDE);
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an effect event is never one
+  React.useEffect(() => {
+    const hear = (e: KeyboardEvent) => help(e);
+    addEventListener("keydown", hear);
+    return () => removeEventListener("keydown", hear);
+  }, []);
   const { tab, Page } = TABS.find((t) => PATHS[t.tab] === pathname) ?? TABS[0];
 
   if (!project) {
@@ -102,7 +113,7 @@ export function Shell() {
             <SquareTerminal /> Agents
           </Button>
           <Button size="icon" variant="ghost" asChild>
-            <Link href={GUIDE} aria-label="Guide" title="Guide">
+            <Link href={GUIDE} aria-label="Guide" title="Guide (F1)">
               <BookOpen />
             </Link>
           </Button>

@@ -78,6 +78,10 @@ export function Tests() {
   const { run, ok, failing } = data;
   const lists = run.lists.filter((l) => !l.passed);
   const listed = run.listed.filter((l) => !l.passed);
+  // Those that fail come first.
+  const cases = run.results
+    .map((r, i) => ({ ...r, ok: ok[i] }))
+    .toSorted((a, b) => Number(a.ok) - Number(b.ok));
   return (
     <div className="grid gap-6">
       <section className="grid gap-2">
@@ -93,12 +97,12 @@ export function Tests() {
           </p>
         ) : null}
         <ul className="divide-y rounded-lg border bg-card">
-          {run.results.map(({ case: c, decision }, i) => (
+          {cases.map(({ case: c, decision, ok }, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: two cases may be the same
             <li key={i}>
               <details>
                 <summary className="cursor-pointer px-4 py-2 text-sm">
-                  <Mark ok={ok[i]} /> {c.caller} {c.expect ? "may" : "may not"}{" "}
+                  <Mark ok={ok} /> {c.caller} {c.expect ? "may" : "may not"}{" "}
                   {c.custom ?? c.action} {c.model}#{c.id}
                   {c.field ? `.${c.field}` : ""}
                   <span className="text-muted-foreground">
