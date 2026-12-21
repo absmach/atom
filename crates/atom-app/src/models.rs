@@ -3,6 +3,7 @@
 
 use proton_core::schema::{FieldType, Origin, Scope};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 use crate::{App, PLATFORM_MODEL};
 
@@ -41,6 +42,18 @@ pub struct FieldInfo {
 }
 
 impl App {
+    /// The tables that hold the app's own records: its models, those of
+    /// Atom's it extends, its sets and the memberships.
+    pub fn tables(&self) -> BTreeSet<&str> {
+        let models = self.schema().models.values();
+        models
+            .filter(|m| {
+                matches!(m.origin, Origin::Project | Origin::Extended) || m.join || m.membership
+            })
+            .map(|m| m.table.as_str())
+            .collect()
+    }
+
     /// The app's models, without the tables Proton generates, the
     /// memberships, and the platform, whose one record holds no data.
     pub fn models(&self) -> Vec<ModelInfo> {

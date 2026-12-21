@@ -330,6 +330,8 @@ impl Run {
             )
             .env("ADMIN_SECRET", database::PASSWORD)
             .env("ATOM_RATE_LIMIT_ENABLED", "false")
+            // Its database is there to be looked around in.
+            .env("ATOM_SQL_CONSOLE_ENABLED", "true")
             // The UI renews a session that ran out by its cookie.
             .env("ATOM_REFRESH_TOKENS_ENABLED", "true")
             .env("ATOM_STORAGE_BACKEND", "local")

@@ -11,6 +11,7 @@ use crate::config::DbPoolConfig;
 
 mod codecs;
 mod connection;
+pub mod explore;
 pub mod native;
 pub mod sqlite;
 mod sqlite_functions;

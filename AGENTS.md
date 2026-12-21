@@ -148,6 +148,7 @@ crates/
   │  routes.rs         live router: GraphQL, gRPC, auth/session REST, custom endpoints,
   │                     JWKS, health/live, health/ready, cert artifacts (rate limit + CORS)
   │  app.rs            /app/* operations and tenant resolution
+  │  database.rs       the SQL console (/database, off unless ATOM_SQL_CONSOLE_ENABLED)
   │  graphql/          schema + per-domain resolvers (the live admin/API surface)
   │  rest/             REST routes for tenants, members, invitations, entities, credentials,
   │                     certificates, authorities, API endpoints, platform, checks; like their

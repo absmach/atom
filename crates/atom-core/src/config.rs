@@ -50,6 +50,10 @@ pub struct Config {
     /// (`ATOM_APP_STRICT`). Enabled by default. Explicit false permits
     /// development with incomplete declarations, which still deny access.
     pub app_strict: bool,
+    /// Let who runs the platform read and change the database with SQL
+    /// (`ATOM_SQL_CONSOLE_ENABLED`). Off by default: SQL sees every tenant's
+    /// rows and Atom's own secrets, whatever the app's rules say.
+    pub sql_console_enabled: bool,
     /// What the app leaves out on purpose (`ATOM_APP_WITHOUT`, comma-separated:
     /// `files`, `pki`, `endpoints`, `check`): neither warned of nor refused.
     pub app_without: Vec<String>,
@@ -1169,6 +1173,7 @@ impl Config {
             jwt_audience: std::env::var("ATOM_JWT_AUDIENCE").unwrap_or_else(|_| jwt_issuer.clone()),
             jwt_issuer,
             app_strict: env_bool_default("ATOM_APP_STRICT", true)?,
+            sql_console_enabled: env_bool("ATOM_SQL_CONSOLE_ENABLED")?,
             app_without: comma_list("ATOM_APP_WITHOUT"),
             refresh_tokens,
             admin_entity_id: env_parse("ADMIN_ENTITY_ID", ADMIN_ENTITY_ID)?,
@@ -1285,6 +1290,7 @@ impl Config {
             jwt_issuer: "http://localhost:8080".to_string(),
             jwt_audience: "http://localhost:8080".to_string(),
             app_strict: true,
+            sql_console_enabled: false,
             app_without: Vec::new(),
             refresh_tokens: RefreshTokenConfig::default_with(3600),
             admin_entity_id: ADMIN_ENTITY_ID,

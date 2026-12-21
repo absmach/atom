@@ -1,0 +1,55 @@
+---
+title: SQL console
+description: Look around in the database and change it with SQL from Atom's console.
+---
+
+The **Database** page of Atom's console lists the tables of the database, shows
+their rows, columns and indexes, and runs SQL. It works on PostgreSQL and
+SQLite.
+
+SQL does not ask the app's Cedar rules. It sees the rows of every tenant and
+Atom's own tables, password hashes and signing keys among them, and it changes
+them without validation, events or cache invalidation. For records under the
+app's rules use **App data**, or the app API.
+
+## Turn it on
+
+```bash
+ATOM_SQL_CONSOLE_ENABLED=true
+```
+
+It is off by default, and `/database` then answers `404`. `proton run` turns it
+on for the app it runs, and so does the `.env.example` for local development.
+
+Only a caller the app allows `manage_platform` may use it. A scoped access
+token never may. Started with `ATOM_APP_STRICT=false`, an app may leave that
+action out: the `atom-admin` platform role decides then.
+
+## What a statement may do
+
+- **Reading:** one statement at a time, and the database itself refuses it any
+  change.
+- **Changing:** the console asks first, then runs all of the statements in one
+  transaction, or none of them. Statements that cannot run in a transaction,
+  such as `VACUUM`, are refused.
+- **Limits:** 10 seconds, and 1000 rows an answer. Values longer than 20,000
+  characters are cut.
+
+Each statement is in the audit trail as `database.query`, with its caller, its
+text and how many rows it changed.
+
+The rights of Atom's own database user are the outer limit. Do not connect Atom
+as a PostgreSQL superuser where the console is on: a superuser can read files
+and start programs on the database server.
+
+## Over HTTP
+
+`GET /database` describes the tables. `POST /database/query` runs SQL:
+
+```json
+{ "sql": "SELECT id, name FROM tenants ORDER BY name", "limit": 50 }
+```
+
+Every value comes as text, and `NULL` as `null`. A statement that would change
+the database answers `{"writes": true}` and does nothing until the request says
+`"write": true`.

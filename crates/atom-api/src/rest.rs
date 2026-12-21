@@ -6,6 +6,7 @@ pub mod api_endpoints;
 pub mod app;
 pub mod certificates;
 pub mod credentials;
+pub mod database;
 pub mod entities;
 pub mod invitations;
 pub mod members;

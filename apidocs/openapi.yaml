@@ -37,6 +37,8 @@ servers:
     description: The Atom deployment origin
 
 tags:
+  - name: Database
+    description: The database under the app, for who runs the platform
   - name: Health
     description: Process liveness, dependency readiness, and metrics
   - name: Authentication
@@ -3877,6 +3879,140 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /database:
+    get:
+      tags: [Database]
+      operationId: databaseTables
+      summary: The tables under the app, with their columns, references and indexes
+      description: >
+        For who runs the platform, where `ATOM_SQL_CONSOLE_ENABLED` is true
+        (404 otherwise). Not for a scoped access token.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The tables, by name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dialect, items]
+                properties:
+                  dialect: { type: string, enum: [postgres, sqlite] }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        app: { type: boolean, description: "A model of the app is kept in it or names it" }
+                        rows: { type: integer, nullable: true }
+                        estimated: { type: boolean, description: "`rows` is an estimate: the table is large" }
+                        columns:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              name: { type: string }
+                              type: { type: string }
+                              nullable: { type: boolean }
+                              default: { type: string, nullable: true }
+                              primary: { type: boolean }
+                              references: { type: string, nullable: true, description: "The table whose record it names" }
+                        checks: { type: array, items: { type: string } }
+                        indexes:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              name: { type: string }
+                              definition: { type: string }
+                              unique: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /database/query:
+    post:
+      tags: [Database]
+      operationId: databaseQuery
+      summary: Run SQL on the database
+      description: >
+        For who runs the platform, where `ATOM_SQL_CONSOLE_ENABLED` is true
+        (404 otherwise). Not for a scoped access token. SQL sees and changes
+        every tenant's rows and Atom's own tables, whatever the app's rules
+        say, and no event tells of its changes. Every statement is audited as
+        `database.query` and stops after 10 seconds. Without `write`, one
+        statement runs and the database refuses it any change; one that would
+        make some does not run, and the answer is `{"writes": true}`. With
+        `write`, all of the statements happen or none.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sql]
+              properties:
+                sql: { type: string }
+                write: { type: boolean, default: false }
+                offset: { type: integer, minimum: 0, default: 0, description: "Rows to skip; for a statement that only reads" }
+                limit: { type: integer, minimum: 0, maximum: 1000, default: 100 }
+                names:
+                  type: array
+                  description: What to call the records that columns of the answer name
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [column, table, label]
+                    properties:
+                      column: { type: string }
+                      table: { type: string }
+                      label: { type: string, description: "The column of `table` that holds the name" }
+      responses:
+        "200":
+          description: The rows, or that it would write
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  writes: { type: boolean, description: "It did not run: it changes the database" }
+                  columns: { type: array, items: { type: string } }
+                  rows:
+                    type: array
+                    items: { type: array, items: { type: string, nullable: true } }
+                  more: { type: boolean, description: "There are more rows after these" }
+                  changed: { type: integer, nullable: true, description: "How many rows it changed" }
+                  names:
+                    type: object
+                    description: By column, then by id
+                    additionalProperties:
+                      type: object
+                      additionalProperties:
+                        type: object
+                        properties:
+                          table: { type: string }
+                          label: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
   /auth/public-config:
     get:
       tags: [Authentication]

@@ -66,6 +66,7 @@ mod m69_rest;
 mod m70_app_updates;
 mod m70_search;
 mod m71_tenant_context;
+mod m72_sql_console;
 mod m7_audit;
 mod sqlite_operations;
 mod stateless_runtime;
