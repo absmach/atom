@@ -16,7 +16,6 @@ chrono = { workspace = true }
 deadpool-redis = { workspace = true }
 hyper-util = { workspace = true }
 ipnet = { workspace = true }
-jsonschema = { workspace = true }
 lapin = { workspace = true }
 lettre = { workspace = true }
 minijinja = { workspace = true }
@@ -35,3 +34,6 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true }
+
+[dev-dependencies]
+jsonschema = { workspace = true }

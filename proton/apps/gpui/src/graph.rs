@@ -17,6 +17,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+type Links = Vec<(String, String)>;
+
 /// How wide a model's card is.
 const CARD: f32 = 380.;
 
@@ -350,7 +352,7 @@ impl GraphView {
         });
     }
 
-    fn links(&self, m: &Model, cx: &App) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    fn links(&self, m: &Model, cx: &App) -> (Links, Links) {
         match self
             .workspace
             .read(cx)
@@ -727,10 +729,7 @@ fn found(schema: &Schema, text: &str) -> Vec<String> {
     all.into_iter().map(|(_, n)| n.to_string()).collect()
 }
 
-fn links(
-    schema: &proton_core::Schema,
-    m: &Model,
-) -> (Vec<(String, String)>, Vec<(String, String)>) {
+fn links(schema: &proton_core::Schema, m: &Model) -> (Links, Links) {
     let tenant = |f: &proton_core::schema::Field| if f.implicit { " (tenant)" } else { "" };
     let out = m
         .fields
@@ -828,13 +827,17 @@ struct Palette {
     mono: SharedString,
 }
 
+enum TextAnchor {
+    Left(Point<Pixels>),
+    Right(Point<Pixels>),
+}
+
 fn paint_text(
     s: &str,
-    at: Point<Pixels>,
+    anchor: TextAnchor,
     size: Pixels,
     color: Hsla,
     font: Font,
-    right: Option<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -852,9 +855,9 @@ fn paint_text(
     let line = window
         .text_system()
         .shape_line(s.to_string().into(), size, &[run], None);
-    let at = match right {
-        Some(r) => point(r - line.width, at.y),
-        None => at,
+    let at = match anchor {
+        TextAnchor::Right(at) => point(at.x - line.width, at.y),
+        TextAnchor::Left(at) => at,
     };
     let _ = line.paint(at, size * 1.25, TextAlign::Left, None, window, cx);
 }
@@ -932,11 +935,10 @@ fn paint_graph(
             };
             paint_text(
                 &e.label,
-                mid,
+                TextAnchor::Left(mid),
                 px(11. * z),
                 label,
                 font(p.mono.clone()),
-                None,
                 window,
                 cx,
             );
@@ -1002,11 +1004,10 @@ fn paint_graph(
         let right = o.x + px((WIDTH - 10.) * z);
         paint_text(
             &n.name,
-            o + point(px(10. * z), px(8. * z)),
+            TextAnchor::Left(o + point(px(10. * z), px(8. * z))),
             px(13. * z),
             p.text.opacity(dim),
             bold,
-            None,
             window,
             cx,
         );
@@ -1020,11 +1021,10 @@ fn paint_graph(
         tags.push(n.origin.to_string());
         paint_text(
             &tags.join(" · "),
-            o + point(px(0.), px(10. * z)),
+            TextAnchor::Right(point(right, o.y + px(10. * z))),
             px(10.5 * z),
             p.muted,
             font(p.font.clone()),
-            Some(right),
             window,
             cx,
         );
@@ -1034,21 +1034,19 @@ fn paint_graph(
             let row = o + point(px(10. * z), px(y * z));
             paint_text(
                 &f.name,
-                row,
+                TextAnchor::Left(row),
                 px(11.5 * z),
                 p.text.opacity(c),
                 font(p.mono.clone()),
-                None,
                 window,
                 cx,
             );
             paint_text(
                 &clip(&f.ty, 22),
-                row,
+                TextAnchor::Right(point(right, row.y)),
                 px(11.5 * z),
                 p.muted.opacity(c),
                 font(p.mono.clone()),
-                Some(right),
                 window,
                 cx,
             );

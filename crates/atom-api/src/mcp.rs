@@ -73,7 +73,7 @@ pub async fn mcp_handler(
     }
     let auth = match authenticate(&state, &headers).await {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(err) => return unauthorized(err),
     };
 
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
@@ -112,17 +112,16 @@ pub async fn mcp_handler(
     }
 }
 
-async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthContext, Response> {
-    let token = match token_from_headers(headers) {
-        Ok(Some((token, AuthTokenSource::Authorization))) => token,
-        Ok(Some((_, AuthTokenSource::Cookie)) | None) => {
-            return Err(unauthorized(AppError::unauthorized(
+async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthContext, AppError> {
+    let token = match token_from_headers(headers)? {
+        Some((token, AuthTokenSource::Authorization)) => token,
+        Some((_, AuthTokenSource::Cookie)) | None => {
+            return Err(AppError::unauthorized(
                 "MCP requires an Authorization: Bearer token",
-            )))
+            ))
         }
-        Err(err) => return Err(unauthorized(err)),
     };
-    authenticate_token(state, token).await.map_err(unauthorized)
+    authenticate_token(state, token).await
 }
 
 /// MCP clients start their auth flow from `WWW-Authenticate` on a 401.

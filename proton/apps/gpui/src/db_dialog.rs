@@ -84,8 +84,7 @@ impl DatabaseDialog {
     fn twice(
         &self,
         id: &'static str,
-        label: &'static str,
-        sure: &'static str,
+        (label, sure): (&'static str, &'static str),
         tip: &'static str,
         disabled: bool,
         run: fn(&mut DatabaseView, &mut Context<DatabaseView>),
@@ -142,9 +141,9 @@ impl DatabaseDialog {
                     .flex()
                     .gap_2()
                     .child(Button::new("docker-start").small().primary().label(if on_docker { "Connected" } else { "Start and connect" }).tooltip("Start the server (create it the first time), create this project's database, and connect").disabled(busy || !docker_ok || on_docker).on_click(cx.listener(|this, _, _, cx| this.database.update(cx, |d, cx| d.start_docker(cx)))))
-                    .child(self.twice("docker-reset", "Reset and reseed", "Wipe every row? Click again", "Wipe this project's database, apply every migration and load every seed file; other projects keep theirs", busy || !exists, DatabaseView::reset_docker, cx))
+                    .child(self.twice("docker-reset", ("Reset and reseed", "Wipe every row? Click again"), "Wipe this project's database, apply every migration and load every seed file; other projects keep theirs", busy || !exists, DatabaseView::reset_docker, cx))
                     .child(div().flex_1())
-                    .child(self.twice("docker-remove", "Remove the server", "Delete every project's data? Click again", "Remove the container and its volume: every project's database in it", busy || !exists, DatabaseView::remove_docker, cx)),
+                    .child(self.twice("docker-remove", ("Remove the server", "Delete every project's data? Click again"), "Remove the container and its volume: every project's database in it", busy || !exists, DatabaseView::remove_docker, cx)),
             )
             .when_some(running, |d, url| {
                 let copy = url.clone();
@@ -202,8 +201,7 @@ impl DatabaseDialog {
                     )
                     .child(self.twice(
                         "sqlite-reset",
-                        "Reset and reseed",
-                        "Wipe every row? Click again",
+                        ("Reset and reseed", "Wipe every row? Click again"),
                         "Wipe this file, apply every migration and load every seed file",
                         busy,
                         DatabaseView::reset_sqlite,

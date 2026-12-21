@@ -14,9 +14,12 @@ use proton_core::sql::{self, Dialect};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+type SchemaInputs = (Dialect, String, Vec<(String, String)>);
+type ShapeResult = Result<Shape, String>;
+
 struct Version {
     label: String,
-    shape: Result<Shape, String>,
+    shape: ShapeResult,
     /// What this version is compared with: the previous migration, or for
     /// the Cedar and database versions, the last migration.
     base: Option<usize>,
@@ -29,7 +32,7 @@ pub struct SchemaView {
     selected: usize,
     open: HashSet<String>,
     /// What the versions were built from, to rebuild only on change.
-    built: Option<(Dialect, String, Vec<(String, String)>)>,
+    built: Option<SchemaInputs>,
     loading: bool,
     database: Option<Arc<Mutex<Conn>>>,
     _task: Option<Task<()>>,
@@ -42,7 +45,7 @@ fn replay(
     d: Dialect,
     ddl: &str,
     files: &[(String, String)],
-) -> (Result<Shape, String>, Vec<(String, Result<Shape, String>)>) {
+) -> (ShapeResult, Vec<(String, ShapeResult)>) {
     let scratch = || match d {
         Dialect::Sqlite => db::memory(),
         Dialect::Postgres => db::scratch_pg(),
@@ -182,7 +185,7 @@ impl SchemaView {
         self._task = Some(cx.spawn(async move |this, cx| {
             let (cedar, steps, live) = job.await;
             let _ = this.update(cx, |v, cx| {
-                let last = (!steps.is_empty()).then(|| steps.len());
+                let last = (!steps.is_empty()).then_some(steps.len());
                 let mut versions = vec![Version {
                     label: "Generated from Cedar".into(),
                     shape: cedar,

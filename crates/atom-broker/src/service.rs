@@ -209,6 +209,7 @@ impl AuthService for BrokerAuth {
         };
         self.authorize_in_app(subject_id, action, &matched, model, &req.topic)
             .await
+            .map_err(|status| *status)
     }
 }
 
@@ -223,12 +224,12 @@ impl BrokerAuth {
         matched: &TopicMatch,
         model: &crate::config::BrokerTopicModel,
         topic: &str,
-    ) -> Result<Response<AuthzRes>, Status> {
+    ) -> Result<Response<AuthzRes>, Box<Status>> {
         let pool = self.state.pool();
         let app = self.app().map_err(Status::from)?;
         let failed = |e: String| {
             tracing::error!(subject_id = %subject_id, topic = %topic, error = %e, "broker authorize: failed");
-            Status::internal("broker authorization failed")
+            Box::new(Status::internal("broker authorization failed"))
         };
         let tenant = match matched.tenant.as_deref() {
             None => None,

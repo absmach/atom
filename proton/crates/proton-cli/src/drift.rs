@@ -229,7 +229,7 @@ pub fn findings(expected: &Shape, steps: &[(String, Shape)]) -> Vec<Finding> {
 /// A scratch database to replay SQL into.
 enum Scratch {
     Sqlite(rusqlite::Connection),
-    Pg(postgres::Client, String),
+    Pg(Box<postgres::Client>, String),
 }
 
 impl Scratch {
@@ -249,7 +249,7 @@ impl Scratch {
                 c.batch_execute(&format!(
                     "CREATE SCHEMA {schema}; SET search_path TO {schema};"
                 ))?;
-                Scratch::Pg(c, schema)
+                Scratch::Pg(Box::new(c), schema)
             }
         })
     }

@@ -8,7 +8,6 @@ license.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 argon2 = { workspace = true }
-async-graphql = { workspace = true }
 atom-app = { workspace = true }
 atom-callout = { workspace = true }
 atom-core = { workspace = true }

@@ -159,7 +159,8 @@ impl Workspace {
             .collect();
         all.push(("access.props.cedar".into(), read("access.props.cedar")));
         all.push(("access.tests.toml".into(), read("access.tests.toml")));
-        let kinds: [(&str, fn(&str) -> bool); 4] = [
+        type InputKind = (&'static str, fn(&str) -> bool);
+        let kinds: [InputKind; 4] = [
             ("Schema", |n| n.ends_with(".cedarschema")),
             ("Access policies", |n| {
                 n.ends_with(".cedar") && !n.ends_with("access.props.cedar")

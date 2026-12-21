@@ -373,7 +373,7 @@ mod tests {
         let shape = c.shape().unwrap();
         c.drop_scratch();
         let doc = shape.iter().find(|t| t.name == "doc").unwrap();
-        assert_eq!(doc.columns[2].nullable, true);
+        assert!(doc.columns[2].nullable);
         assert_eq!(doc.columns[2].default.as_deref(), Some("'x'::text"));
         assert_eq!(doc.keys, ["(org_id) → org(id)"]);
         assert_eq!(doc.indexes, ["(org_id, title)"]);

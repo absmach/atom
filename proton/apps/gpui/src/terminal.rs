@@ -185,12 +185,10 @@ impl TerminalView {
                 self.write(answer(rgb).into_bytes());
             }
             TermEvent::ResetTitle => cx.emit(TerminalEvent::Title(String::new())),
-            TermEvent::ChildExit(_) | TermEvent::Exit => {
-                if !self.exited {
-                    self.exited = true;
-                    cx.emit(TerminalEvent::Exited);
-                    cx.notify();
-                }
+            TermEvent::ChildExit(_) | TermEvent::Exit if !self.exited => {
+                self.exited = true;
+                cx.emit(TerminalEvent::Exited);
+                cx.notify();
             }
             _ => {}
         }
