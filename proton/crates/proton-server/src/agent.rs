@@ -94,6 +94,7 @@ pub async fn run(State(app): Shared, Json(run): Json<Run>) -> Answer {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let (begun, begins) = mpsc::channel::<Result<u64, String>>();
+        let task = run.task.clone();
         let thread = std::thread::spawn({
             let (app, stop) = (app.clone(), stop.clone());
             move || {
@@ -105,7 +106,13 @@ pub async fn run(State(app): Shared, Json(run): Json<Run>) -> Answer {
         *now = Some((stop, thread));
         drop(now);
         match begins.recv() {
-            Ok(Ok(turn)) => Ok(json!({ "turn": turn })),
+            Ok(Ok(turn)) => {
+                if let Task::Notes { ids } = &task {
+                    proton_cli::ui::notes::taken(&app.dir, ids, turn)?;
+                    app.tell("notes", Value::Null);
+                }
+                Ok(json!({ "turn": turn }))
+            }
             Ok(Err(e)) => bail!(e),
             Err(_) => bail!("the turn did not begin"),
         }

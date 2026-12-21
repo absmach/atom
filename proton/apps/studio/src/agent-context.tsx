@@ -18,7 +18,8 @@ export type Task =
   | { task: "more_rows"; model: string }
   | { task: "about_table"; table: string; question: number }
   | { task: "review"; what: string }
-  | { task: "fix_check"; id: string };
+  | { task: "fix_check"; id: string }
+  | { task: "notes"; ids: number[] };
 
 export function useTerminals() {
   return useQuery({
@@ -51,6 +52,7 @@ const ASKED: Record<Exclude<Task["task"], "said">, string> = {
   about_table: "Look at a table",
   review: "Review a migration",
   fix_check: "Fix a check that fails",
+  notes: "Do what my notes on the screens say",
 };
 
 function useAgentsState() {

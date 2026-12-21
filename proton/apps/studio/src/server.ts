@@ -60,6 +60,7 @@ export type News = {
     | "run"
     | "terminals"
     | "agent"
+    | "notes"
     | "all";
   more: unknown;
 };

@@ -54,6 +54,7 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
     "next",
   ],
   screens: ["project", "ui", "next"],
+  notes: ["notes"],
   database: [
     "database",
     "database-query",
@@ -93,6 +94,10 @@ export function useNews() {
         }
         if (news.what === "agent") {
           hear(client, news.more as Parameters<typeof hear>[1]);
+          // A turn that ends, is undone or accepted may have done notes.
+          const said = news.more as { event?: { event?: string } } | null;
+          if (!said || said.event?.event === "end")
+            client.invalidateQueries({ queryKey: ["notes"] });
           return;
         }
         for (const key of OLD[news.what])

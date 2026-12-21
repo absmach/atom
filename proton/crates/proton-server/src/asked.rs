@@ -17,7 +17,7 @@ use proton_studio::{answers, asks, brief, database, drift, next};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "task", rename_all = "snake_case")]
 pub enum Task {
     /// Words of the person's own.
@@ -44,6 +44,10 @@ pub enum Task {
     },
     BuildUi,
     FixUi,
+    /// Notes left on the canvas.
+    Notes {
+        ids: Vec<u64>,
+    },
     NewApp,
     FromSpec {
         files: Vec<String>,
@@ -98,6 +102,7 @@ impl Task {
                 proton_cli::ui::prepare(&app.dir, schema, &*app.matrix(&open)?)?;
                 asks::build_ui(!Settings::load(&app.dir)?.dev.trim().is_empty())
             }
+            Self::Notes { ids } => proton_cli::ui::notes::ask(&app.dir, ids)?,
             Self::FixUi => {
                 let report = Report::load(&app.dir);
                 let wrong: Vec<&Visit> = (report.visits.iter())

@@ -3,20 +3,23 @@ import {
   Canvas as Board,
   type Element,
   type Mode,
+  type Pin,
   type Tile,
 } from "@atom/canvas/react";
 import { Button } from "@atom/ui/button";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Crosshair,
   Hand,
   Maximize,
+  MessageSquare,
   MousePointer2,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import * as React from "react";
+import { useAgents } from "../agent-context";
 import { ask, send } from "../server";
 import type { Ui } from "./ui";
 
@@ -33,6 +36,25 @@ type Screens = {
 };
 
 const ROLE = "proton-canvas-role";
+
+export type Note = {
+  id: number;
+  screen: string;
+  role: string;
+  at: string | null;
+  selector: string;
+  shows: string;
+  text: string;
+  turn: number | null;
+  state: "open" | "taken" | "done";
+};
+
+export function useNotes() {
+  return useQuery({
+    queryKey: ["notes"],
+    queryFn: ({ signal }) => ask<Note[]>("/ui/notes", { signal }),
+  });
+}
 
 /** Every screen of a role at once, live where it is in view. */
 export function Canvas({ ui }: { ui: Ui }) {
@@ -61,6 +83,24 @@ export function Canvas({ ui }: { ui: Ui }) {
     retryDelay: 2000,
   });
   const pictures = usePictures(ui, chosen);
+  const all = useNotes().data;
+  const notes = React.useMemo(
+    () => (all ?? []).filter((n) => n.role === chosen),
+    [all, chosen],
+  );
+  const [listing, setListing] = React.useState(false);
+  const pins = React.useMemo<Pin[]>(
+    () =>
+      notes.map((n, i) => ({
+        key: String(n.id),
+        tile: n.screen,
+        at: n.at,
+        selector: n.selector,
+        label: String(i + 1),
+        done: n.state === "done",
+      })),
+    [notes],
+  );
   const tiles = React.useMemo<Tile[]>(
     () =>
       (data?.screens ?? []).map((s) => ({
@@ -128,6 +168,20 @@ export function Canvas({ ui }: { ui: Ui }) {
             <Crosshair /> Point
           </Button>
           <Button
+            size="sm"
+            variant={listing ? "secondary" : "ghost"}
+            aria-pressed={listing}
+            onClick={() => {
+              setListing(!listing);
+              setPicked(null);
+            }}
+          >
+            <MessageSquare /> Notes
+            {notes.some((n) => n.state !== "done")
+              ? ` · ${notes.filter((n) => n.state !== "done").length}`
+              : ""}
+          </Button>
+          <Button
             size="icon"
             variant="ghost"
             aria-label="Zoom out"
@@ -176,18 +230,37 @@ export function Canvas({ ui }: { ui: Ui }) {
             token={data.token}
             size={data.size}
             mode={mode}
-            pins={[]}
+            pins={pins}
             selected={selected}
             onSelect={(key) => {
               setSelected(key);
               if (!key && mode !== "move") setMode("move");
             }}
             onZoom={setZoom}
-            onPick={(tile, element) => setPicked({ tile, element })}
+            onPick={(tile, element) => {
+              setPicked({ tile, element });
+              setListing(false);
+            }}
+            onPin={() => {
+              setPicked(null);
+              setListing(true);
+            }}
           />
+          {listing && !picked ? (
+            <Notes
+              notes={notes}
+              titles={Object.fromEntries(tiles.map((t) => [t.key, t.title]))}
+              onClose={() => setListing(false)}
+              onShow={(n) => {
+                setSelected(n.screen);
+                board.current?.fit(n.screen);
+              }}
+            />
+          ) : null}
           {picked ? (
             <Picked
               {...picked}
+              role={chosen}
               title={tiles.find((t) => t.key === picked.tile)?.title ?? ""}
               onClose={() => setPicked(null)}
             />
@@ -249,15 +322,38 @@ function usePictures(ui: Ui, role: string) {
 
 /** What was pointed at: where it is written, and what it is. */
 function Picked({
+  tile,
+  role,
   title,
   element: e,
   onClose,
 }: {
   tile: string;
+  role: string;
   title: string;
   element: Element;
   onClose: () => void;
 }) {
+  const [text, setText] = React.useState("");
+  const client = useQueryClient();
+  const add = useMutation({
+    mutationFn: () =>
+      ask("/ui/notes", {
+        body: {
+          id: 0,
+          screen: tile,
+          role,
+          at: e.at,
+          selector: e.selector,
+          shows: e.text,
+          text,
+        },
+      }),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["notes"] });
+      onClose();
+    },
+  });
   const { data, error } = useQuery({
     queryKey: ["ui", "source", e.at],
     queryFn: ({ signal }) =>
@@ -319,6 +415,132 @@ function Picked({
           <code className="break-all font-mono text-xs">{e.selector}</code>.
         </p>
       )}
+      <form
+        className="grid gap-2"
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          if (text.trim()) add.mutate();
+        }}
+      >
+        <label className="grid gap-1">
+          <span className="font-medium">A note for the agent</span>
+          <textarea
+            className="min-h-20 rounded-md border bg-background p-2"
+            placeholder="What should change here?"
+            value={text}
+            onChange={(ev) => setText(ev.target.value)}
+            onKeyDown={(ev) => {
+              if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+                ev.preventDefault();
+                if (text.trim()) add.mutate();
+              }
+            }}
+          />
+        </label>
+        {add.error ? (
+          <p className="text-destructive">{add.error.message}</p>
+        ) : null}
+        <Button
+          size="sm"
+          type="submit"
+          disabled={!text.trim() || add.isPending}
+        >
+          Add the note
+        </Button>
+      </form>
+    </aside>
+  );
+}
+
+const STATE = { open: "", taken: "The agent is on it", done: "Done" };
+
+/** The notes of a role, to send to the agent together. */
+function Notes({
+  notes,
+  titles,
+  onClose,
+  onShow,
+}: {
+  notes: Note[];
+  titles: Record<string, string>;
+  onClose: () => void;
+  onShow: (n: Note) => void;
+}) {
+  const agents = useAgents();
+  const client = useQueryClient();
+  const open = notes.filter((n) => n.state === "open");
+  const remove = useMutation({
+    mutationFn: (id: number) => ask(`/ui/notes/${id}`, { method: "DELETE" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["notes"] }),
+  });
+  return (
+    <aside
+      aria-label="Notes"
+      className="grid w-80 shrink-0 content-start gap-3 overflow-y-auto border-l bg-card p-4 text-sm"
+    >
+      <header className="flex items-center gap-2">
+        <h2 className="grow font-semibold">Notes</h2>
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="Close"
+          onClick={onClose}
+        >
+          <X />
+        </Button>
+      </header>
+      {notes.length === 0 ? (
+        <p className="text-muted-foreground">
+          Choose a screen, then Point at what should change.
+        </p>
+      ) : (
+        <ol className="grid gap-2">
+          {notes.map((n, i) => (
+            <li
+              key={n.id}
+              className={`grid gap-1 rounded-md border p-2 ${n.state === "done" ? "opacity-60" : ""}`}
+            >
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">{i + 1}</span>
+                <button
+                  type="button"
+                  className="grow text-left underline-offset-2 hover:underline"
+                  onClick={() => onShow(n)}
+                >
+                  {titles[n.screen] ?? n.screen}
+                </button>
+                {STATE[n.state] ? <span>{STATE[n.state]}</span> : null}
+              </div>
+              <p className="whitespace-pre-wrap">{n.text}</p>
+              <div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={n.state === "taken"}
+                  onClick={() => remove.mutate(n.id)}
+                >
+                  Remove
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {open.length ? (
+        <Button
+          size="sm"
+          onClick={() =>
+            agents.request(
+              { task: "notes", ids: open.map((n) => n.id) },
+              open.length === 1
+                ? `Do what my note on ${titles[open[0].screen] ?? open[0].screen} says`
+                : `Do what my ${open.length} notes on the screens say`,
+            )
+          }
+        >
+          Send {open.length === 1 ? "it" : `${open.length}`} to the agent
+        </Button>
+      ) : null}
     </aside>
   );
 }

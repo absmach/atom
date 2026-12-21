@@ -6,6 +6,7 @@ pub mod browser;
 pub mod canvas;
 pub mod contract;
 pub mod guide;
+pub mod notes;
 pub mod plan;
 pub mod settings;
 mod tab;

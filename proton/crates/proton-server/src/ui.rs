@@ -3,11 +3,12 @@
 
 use crate::api::{compiled, work, Answer, Error, Shared};
 use anyhow::{anyhow, ensure, Context as _, Result};
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use proton_cli::run::gateway;
+use proton_cli::ui::notes;
 use proton_cli::ui::settings::{Settings, COLORS, DEVICES, STYLES, TECHNOLOGIES};
 use proton_cli::ui::test::{self, Report, SIGN_IN};
 use proton_core::screens::{choices, fix_all, suggest, Level, Rules, Screen, Screens, FILE};
@@ -359,4 +360,45 @@ fn mark(at: &str) -> Option<(&str, usize)> {
     let (rest, _column) = at.rsplit_once(':')?;
     let (file, line) = rest.rsplit_once(':')?;
     Some((file, line.parse().ok()?))
+}
+
+/// The notes on the canvas, and how far each is.
+pub async fn notes(State(app): Shared) -> Answer {
+    work(app, |app| Ok(json!(notes::seen(&app.dir)?))).await
+}
+
+pub async fn note(State(app): Shared, Json(note): Json<notes::Note>) -> Answer {
+    work(app, move |app| {
+        let note = notes::add(&app.dir, note)?;
+        app.tell("notes", Value::Null);
+        Ok(json!(note))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Said {
+    text: String,
+}
+
+pub async fn change_note(
+    State(app): Shared,
+    Path(id): Path<u64>,
+    Json(said): Json<Said>,
+) -> Answer {
+    work(app, move |app| {
+        notes::change(&app.dir, id, &said.text)?;
+        app.tell("notes", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+pub async fn remove_note(State(app): Shared, Path(id): Path<u64>) -> Answer {
+    work(app, move |app| {
+        notes::remove(&app.dir, id)?;
+        app.tell("notes", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
 }
