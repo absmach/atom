@@ -1,9 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, KeyRound, RotateCw } from "lucide-react";
-import { toast } from "sonner";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,17 +11,17 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+} from "@atom/ui/alert-dialog";
+import { Badge } from "@atom/ui/badge";
+import { Button } from "@atom/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+} from "@atom/ui/card";
+import { Skeleton } from "@atom/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -32,7 +29,10 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@atom/ui/table";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, KeyRound, RotateCw } from "lucide-react";
+import { toast } from "sonner";
 import { graphqlClient } from "@/lib/graphql/client";
 
 type SigningKey = {

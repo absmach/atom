@@ -21,11 +21,16 @@ Open <http://localhost:3000>.
 
 ## Validation
 
+From the root of the repository:
+
 ```bash
 pnpm lint
+pnpm typecheck
 pnpm test
 pnpm build
 ```
 
-The production container is built from [`Dockerfile`](Dockerfile). The root
+Its components and styles are in [`packages/`](../packages), shared with Proton
+Studio. The production container is built from [`Dockerfile`](Dockerfile), with
+the repository as its context. The root
 Compose stack starts the published UI profile with `make up`.

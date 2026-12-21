@@ -1,6 +1,6 @@
+import { PageHeader } from "@atom/ui/page-header";
 import type { Metadata } from "next";
 import { AuditLogPage } from "@/components/audit/audit-log-page";
-import { PageHeader } from "@/components/page-header";
 
 export const metadata: Metadata = { title: "Audit Logs" };
 

@@ -1,5 +1,5 @@
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { Badge } from "@atom/ui/badge";
+import { cn } from "@atom/ui/cn";
 
 export function DisplayTags({
   tags,

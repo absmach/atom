@@ -1,11 +1,41 @@
 "use client";
 
+import { Badge } from "@atom/ui/badge";
+import { Button } from "@atom/ui/button";
+import { CodeEditor } from "@atom/ui/code-editor";
+import { codeTheme } from "@atom/ui/code-theme";
+import { DataTable } from "@atom/ui/data-table";
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from "@atom/ui/form";
+import { Input } from "@atom/ui/input";
+import { JsonEditor } from "@atom/ui/json-editor";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@atom/ui/select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@atom/ui/sheet";
+import { Textarea } from "@atom/ui/textarea";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { EditorView, type ReactCodeMirrorProps } from "@uiw/react-codemirror";
+import { EditorView } from "@uiw/react-codemirror";
 import { Plus } from "lucide-react";
-import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { type Control, useForm } from "react-hook-form";
@@ -15,36 +45,6 @@ import { StatusBadge } from "@/components/crud/status-badge";
 import { DisplayTimeCell } from "@/components/display-time";
 import type { ApiEndpointRow } from "@/components/endpoints/api-endpoints-workspace";
 import { RequiredFormLabel } from "@/components/forms/required-form-label";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { codeTheme } from "@/components/ui/code-theme";
-import { DataTable } from "@/components/ui/data-table";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { JsonEditor } from "@/components/ui/json-editor";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
-import { Textarea } from "@/components/ui/textarea";
 import { graphqlClient } from "@/lib/graphql/client";
 import { Action } from "@/lib/utils";
 
@@ -82,10 +82,6 @@ const ENTITY_NAME_QUERY = `
   }
 `;
 
-const CodeMirror = dynamic<ReactCodeMirrorProps>(
-  () => import("@uiw/react-codemirror").then((m) => m.default),
-  { ssr: false },
-);
 const CODE_EXTENSIONS = [codeTheme, EditorView.lineWrapping];
 
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -958,9 +954,8 @@ function ActorLabel({ id, name }: { id: string | null; name: string | null }) {
 
 function GraphqlCodeEditor({ value }: { value: string }) {
   return (
-    <CodeMirror
+    <CodeEditor
       value={value}
-      theme="none"
       editable={false}
       readOnly
       extensions={CODE_EXTENSIONS}

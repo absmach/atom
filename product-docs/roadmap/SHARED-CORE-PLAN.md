@@ -48,11 +48,12 @@ Rules that keep it shareable:
 
 1. **Work order.** Phases run in order. Every commit builds and passes its
    checks alone.
-2. **Checks before each commit**, for what it touches: `cargo fmt`, clippy with
-   warnings denied, unit and integration tests, `check-db-boundary.sh`, API
-   contracts; `pnpm lint`, type check, tests, build. PostgreSQL and SQLite both.
-3. **Checks before each push**: the phase's exit test, run on the real program,
-   with screenshots in light and dark for anything visible.
+2. **Checks before each commit** stay small while the refactoring moves: format,
+   lint, types or a build, and the tests of what was changed.
+3. **Checks before each push**, once per phase when it has settled: clippy with
+   warnings denied, all unit and integration tests, `check-db-boundary.sh`, API
+   contracts and builds, on PostgreSQL and SQLite. Then the phase's exit test on
+   the real program, with screenshots in light and dark for anything visible.
 4. **Push** to `upstream/v2` after each phase whose exit test passes. If the
    remote moved, rebase my commits when it is clean; otherwise stop pushing and
    keep commits local.
@@ -199,3 +200,5 @@ One line per commit, decision, or item left out.
 | When | Phase | What |
 |---|---|---|
 | 2026-12-21 | 1 | GPUI Studio stays as a backup. Deleting it is left for later. |
+| 2026-12-21 | 1 | Full test suites run once per phase, before its push, not before each commit. |
+| 2026-12-21 | 1 | The workspace and the move of the base components are one commit: neither builds without the other. |

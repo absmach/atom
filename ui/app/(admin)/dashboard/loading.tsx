@@ -1,5 +1,5 @@
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Card, CardContent, CardHeader } from "@atom/ui/card";
+import { Skeleton } from "@atom/ui/skeleton";
 
 const SUMMARY_IDS = ["tenants", "entities", "audit", "credentials"];
 const CHART_PAIR_1 = ["entity-mix", "status"];

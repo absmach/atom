@@ -2,15 +2,13 @@
 .codex
 target
 proton/target
-proton/apps/studio/node_modules
-docs/node_modules
+**/node_modules
 docs/.next
 docs/out
 docs/dist
-ui/node_modules
 ui/.next
 ui/test-results
-ui/tsconfig.tsbuildinfo
+**/*.tsbuildinfo
 *.log
 .env
 .env.*

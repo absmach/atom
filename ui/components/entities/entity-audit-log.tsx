@@ -1,10 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import * as React from "react";
-import { StatusBadge } from "@/components/crud/status-badge";
-import { DisplayTimeCell } from "@/components/display-time";
-import { Button } from "@/components/ui/button";
+import { Button } from "@atom/ui/button";
 import {
   Table,
   TableBody,
@@ -12,7 +8,11 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@atom/ui/table";
+import { useQuery } from "@tanstack/react-query";
+import * as React from "react";
+import { StatusBadge } from "@/components/crud/status-badge";
+import { DisplayTimeCell } from "@/components/display-time";
 import { graphqlClient } from "@/lib/graphql/client";
 
 const OBJECT_AUDIT_QUERY = `

@@ -1,11 +1,11 @@
 "use client";
 
+import { cn } from "@atom/ui/cn";
+import { Input } from "@atom/ui/input";
 import { ChevronRight, Search, Table2 } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
-import { Input } from "@/components/ui/input";
 import type { DbTable } from "@/lib/database";
-import { cn } from "@/lib/utils";
 
 export function rowCount(table: DbTable) {
   if (table.rows === null) return "";

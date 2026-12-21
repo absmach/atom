@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils";
+import { cn } from "@atom/ui/cn";
 
 const BASE =
   "inline-flex h-5 w-fit shrink-0 items-center justify-center rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap";

@@ -1,26 +1,16 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, KeyRound, Loader2, Trash2 } from "lucide-react";
-import * as React from "react";
-import { useForm } from "react-hook-form";
-import { toast } from "sonner";
-import * as z from "zod";
-
-import { DisplayTimeCell } from "@/components/display-time";
-import { PageHeader } from "@/components/page-header";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Alert, AlertDescription } from "@atom/ui/alert";
+import { Badge } from "@atom/ui/badge";
+import { Button } from "@atom/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card";
-import { DateTimePicker } from "@/components/ui/date-time-picker";
+} from "@atom/ui/card";
+import { DateTimePicker } from "@atom/ui/date-time-picker";
 import {
   Form,
   FormControl,
@@ -28,18 +18,27 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { PasswordInput } from "@/components/ui/password-input";
+} from "@atom/ui/form";
+import { Input } from "@atom/ui/input";
+import { Label } from "@atom/ui/label";
+import { PageHeader } from "@atom/ui/page-header";
+import { PasswordInput } from "@atom/ui/password-input";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+} from "@atom/ui/select";
+import { Textarea } from "@atom/ui/textarea";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy, KeyRound, Loader2, Trash2 } from "lucide-react";
+import * as React from "react";
+import { useForm } from "react-hook-form";
+import { toast } from "sonner";
+import * as z from "zod";
+import { DisplayTimeCell } from "@/components/display-time";
 import { graphqlClient } from "@/lib/graphql/client";
 import { Action } from "@/lib/utils";
 

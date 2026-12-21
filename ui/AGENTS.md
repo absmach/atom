@@ -36,8 +36,11 @@ This console operates on the running Atom app. Proton Studio in
 - Use server-authorized rows, fields and totals. Preserve the server's sort
   and cursor semantics.
   Keep access denied, missing tenant, empty result and request failure distinct.
-- Add focused tests for features and edge cases. From `ui/`, run
-  `pnpm test` and `pnpm lint` for affected code. For changes
+- Components and styles shared with Proton Studio are in `packages/`. They do
+  not import Next.js or anything of the console: navigation comes from
+  `@atom/ui/navigation`, data from what the console hands them.
+- Add focused tests for features and edge cases. From the root of the
+  repository, run `pnpm test`, `pnpm typecheck` and `pnpm lint`. For changes
   to tenant or record interactions, verify the rendered flow with scoped and
   global callers, including switching back to a previously selected tenant.
   Make end-to-end flows and performance checks routine after major changes.

@@ -1,21 +1,11 @@
 "use client";
 
+import { CodeEditor } from "@atom/ui/code-editor";
+import { codeTheme } from "@atom/ui/code-theme";
 import { PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
-import {
-  EditorView,
-  keymap,
-  Prec,
-  type ReactCodeMirrorProps,
-} from "@uiw/react-codemirror";
-import dynamic from "next/dynamic";
+import { EditorView, keymap, Prec } from "@uiw/react-codemirror";
 import * as React from "react";
-import { codeTheme } from "@/components/ui/code-theme";
 import type { Catalog } from "@/lib/database";
-
-const CodeMirror = dynamic<ReactCodeMirrorProps>(
-  () => import("@uiw/react-codemirror").then((m) => m.default),
-  { ssr: false },
-);
 
 /** SQL with the names of the catalog to complete; Ctrl or ⌘ + Enter runs it. */
 export function SqlEditor({
@@ -64,10 +54,9 @@ export function SqlEditor({
 
   return (
     <div className="min-h-[41px]">
-      <CodeMirror
+      <CodeEditor
         value={value}
         onChange={onChange}
-        theme="none"
         extensions={extensions}
         basicSetup={{
           lineNumbers: false,

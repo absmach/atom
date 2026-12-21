@@ -1,5 +1,5 @@
+import { FormLabel } from "@atom/ui/form";
 import type * as React from "react";
-import { FormLabel } from "@/components/ui/form";
 
 export function RequiredFormLabel({
   children,

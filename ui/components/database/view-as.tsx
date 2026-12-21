@@ -1,27 +1,20 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { Eye, X } from "lucide-react";
-import * as React from "react";
-import { useTenant } from "@/components/app-shell/tenant-provider";
-import {
-  AsyncCombobox,
-  type ComboOption,
-} from "@/components/ui/async-combobox";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { AsyncCombobox, type ComboOption } from "@atom/ui/async-combobox";
+import { Button } from "@atom/ui/button";
+import { Label } from "@atom/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@atom/ui/popover";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@atom/ui/select";
+import { useQuery } from "@tanstack/react-query";
+import { Eye, X } from "lucide-react";
+import * as React from "react";
+import { useTenant } from "@/components/app-shell/tenant-provider";
 import {
   asCaller,
   type Catalog,

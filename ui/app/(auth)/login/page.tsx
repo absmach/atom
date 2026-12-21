@@ -1,7 +1,7 @@
+import { BrandMark } from "@atom/ui/brand";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LoginForm } from "@/components/auth/login-form";
-import { BrandMark } from "@/components/brand";
 import { getDevLogin } from "@/lib/auth/dev-login";
 import { getRegistrationAvailability } from "@/lib/auth/registration";
 

@@ -1,12 +1,12 @@
 "use client";
 
+import { Button } from "@atom/ui/button";
+import { JsonEditor } from "@atom/ui/json-editor";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy } from "lucide-react";
 import * as React from "react";
 import { StatusBadge } from "@/components/crud/status-badge";
 import { DisplayTimeCell } from "@/components/display-time";
-import { Button } from "@/components/ui/button";
-import { JsonEditor } from "@/components/ui/json-editor";
 import { graphqlClient } from "@/lib/graphql/client";
 import { Action } from "@/lib/utils";
 

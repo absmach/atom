@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@atom/ui/cn";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { Value } from "@/components/database/value";
 import {
@@ -10,7 +11,6 @@ import {
   shortId,
   type View,
 } from "@/lib/database";
-import { cn } from "@/lib/utils";
 
 const NUMERIC = /^(small|big)?int|^integer|^numeric|^real|^double|^decimal/;
 

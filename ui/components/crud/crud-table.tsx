@@ -1,5 +1,8 @@
 "use client";
 
+import { Badge } from "@atom/ui/badge";
+import { Button } from "@atom/ui/button";
+import { DataTable } from "@atom/ui/data-table";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ExternalLink, Plus } from "lucide-react";
@@ -31,9 +34,6 @@ import {
   singularize,
   tenantActionPastTense,
 } from "@/components/crud/table/utils";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { DataTable } from "@/components/ui/data-table";
 import { requireResource } from "@/lib/crud/resources";
 import {
   PERMANENT_DELETE_WARNING,

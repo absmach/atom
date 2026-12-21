@@ -1,12 +1,12 @@
 "use client";
 
+import { Button } from "@atom/ui/button";
+import { Input } from "@atom/ui/input";
+import { Label } from "@atom/ui/label";
+import { Textarea } from "@atom/ui/textarea";
 import { useQuery } from "@tanstack/react-query";
 import * as React from "react";
 import { TENANTS_QUERY } from "@/components/crud/table/constants";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { graphqlClient } from "@/lib/graphql/client";
 
 type TenantOption = { id: string; name: string };

@@ -1,10 +1,5 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { Building2, Check, ChevronsUpDown, Globe2 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
-import * as React from "react";
-import { useTenant } from "@/components/app-shell/tenant-provider";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,13 +7,18 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from "@atom/ui/dropdown-menu";
 import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
-} from "@/components/ui/sidebar";
+} from "@atom/ui/sidebar";
+import { useQuery } from "@tanstack/react-query";
+import { Building2, Check, ChevronsUpDown, Globe2 } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import * as React from "react";
+import { useTenant } from "@/components/app-shell/tenant-provider";
 import { graphqlClient } from "@/lib/graphql/client";
 import {
   GLOBAL_TENANT,

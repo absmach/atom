@@ -1,5 +1,18 @@
 "use client";
 
+import { Badge } from "@atom/ui/badge";
+import { Button } from "@atom/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@atom/ui/card";
+import { JsonEditor } from "@atom/ui/json-editor";
+import { Label } from "@atom/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@atom/ui/tabs";
+import { Textarea } from "@atom/ui/textarea";
 import {
   AlertCircle,
   Copy,
@@ -10,19 +23,6 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { JsonEditor } from "@/components/ui/json-editor";
-import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 
 const DEFAULT_QUERY = `query HealthCheck {
   health

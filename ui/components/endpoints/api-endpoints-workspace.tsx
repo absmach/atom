@@ -1,8 +1,7 @@
+import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
+import { PageHeader } from "@atom/ui/page-header";
 import { Database } from "lucide-react";
-
 import { ApiEndpointsTable } from "@/components/endpoints/api-endpoints-table";
-import { PageHeader } from "@/components/page-header";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { graphqlServer } from "@/lib/graphql/server";
 
 const LIMIT = 50;

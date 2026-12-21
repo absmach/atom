@@ -1,6 +1,12 @@
 "use client";
 
 import {
+  type ChartConfig,
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+} from "@atom/ui/chart";
+import {
   Bar,
   BarChart,
   CartesianGrid,
@@ -11,12 +17,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  type ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "@/components/ui/chart";
 
 export type ChartDatum = {
   label: string;

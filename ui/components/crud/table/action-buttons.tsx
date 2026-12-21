@@ -1,9 +1,9 @@
+import { Button } from "@atom/ui/button";
 import type {
   ENTITY_STATUS_MUTATIONS,
   TENANT_STATUS_MUTATIONS,
 } from "@/components/crud/table/constants";
 import type { Row } from "@/components/crud/table/types";
-import { Button } from "@/components/ui/button";
 
 export function TenantActionButtons({
   isDestroyPending,

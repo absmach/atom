@@ -1,9 +1,6 @@
 "use client";
 
-import { Search } from "lucide-react";
-import { useRouter } from "next/navigation";
-import * as React from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@atom/ui/button";
 import {
   CommandDialog,
   CommandEmpty,
@@ -11,7 +8,10 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-} from "@/components/ui/command";
+} from "@atom/ui/command";
+import { Search } from "lucide-react";
+import { useRouter } from "next/navigation";
+import * as React from "react";
 import { crudResources } from "@/lib/crud/resources";
 
 export function CommandMenu() {

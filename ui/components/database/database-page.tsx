@@ -1,18 +1,18 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { useRouter, useSearchParams } from "next/navigation";
-import * as React from "react";
-import { TableList } from "@/components/database/table-list";
-import { TableView } from "@/components/database/table-view";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@atom/ui/select";
+import { useQuery } from "@tanstack/react-query";
+import { useRouter, useSearchParams } from "next/navigation";
+import * as React from "react";
+import { TableList } from "@/components/database/table-list";
+import { TableView } from "@/components/database/table-view";
 import {
   type Catalog,
   DatabaseError,

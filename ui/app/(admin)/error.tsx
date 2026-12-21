@@ -1,8 +1,8 @@
 "use client";
 
+import { Button } from "@atom/ui/button";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { Button } from "@/components/ui/button";
 
 export default function AdminError({
   error,

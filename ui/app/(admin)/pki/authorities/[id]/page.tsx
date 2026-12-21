@@ -1,20 +1,20 @@
-import Link from "next/link";
-import { notFound } from "next/navigation";
-import { PageHeader } from "@/components/page-header";
-import {
-  AuthorityKindBadge,
-  AuthorityStatusBadge,
-} from "@/components/pki/badges";
-import { PemViewer } from "@/components/pki/pem-viewer";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Badge } from "@atom/ui/badge";
+import { Button } from "@atom/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card";
+} from "@atom/ui/card";
+import { PageHeader } from "@atom/ui/page-header";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import {
+  AuthorityKindBadge,
+  AuthorityStatusBadge,
+} from "@/components/pki/badges";
+import { PemViewer } from "@/components/pki/pem-viewer";
 import { graphqlServer } from "@/lib/graphql/server";
 
 type Authority = {

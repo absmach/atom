@@ -1,15 +1,15 @@
-import type { FormEvent } from "react";
-import { FallbackCreateForm } from "@/components/crud/table/quick-create-form";
-import { singularize } from "@/components/crud/table/utils";
-import { EntityCreateForm } from "@/components/entities/entity-create-form";
-import { TenantCreateForm } from "@/components/tenants/tenant-create-form";
 import {
   Sheet,
   SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
-} from "@/components/ui/sheet";
+} from "@atom/ui/sheet";
+import type { FormEvent } from "react";
+import { FallbackCreateForm } from "@/components/crud/table/quick-create-form";
+import { singularize } from "@/components/crud/table/utils";
+import { EntityCreateForm } from "@/components/entities/entity-create-form";
+import { TenantCreateForm } from "@/components/tenants/tenant-create-form";
 import type { CrudResource } from "@/lib/crud/resources";
 
 export function CrudCreateSheet({

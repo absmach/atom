@@ -1,11 +1,6 @@
 "use client";
 
-import { Laptop, LogOut, Moon, Sun, User } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
-
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@atom/ui/avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,13 +12,17 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from "@atom/ui/dropdown-menu";
 import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
-} from "@/components/ui/sidebar";
+} from "@atom/ui/sidebar";
+import { Laptop, LogOut, Moon, Sun, User } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useTheme } from "next-themes";
 
 function initials(name: string): string {
   const parts = name.split(/[-_\s]+/).filter(Boolean);

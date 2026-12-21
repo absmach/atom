@@ -1,10 +1,10 @@
 "use client";
 
+import { Toaster } from "@atom/ui/sonner";
+import { TooltipProvider } from "@atom/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import * as React from "react";
-import { Toaster } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = React.useState(

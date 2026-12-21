@@ -1,5 +1,5 @@
+import { PageHeader } from "@atom/ui/page-header";
 import type { Metadata } from "next";
-import { PageHeader } from "@/components/page-header";
 import { PkiActionsPanel } from "@/components/pki/pki-actions-panel";
 
 export const metadata: Metadata = { title: "PKI Actions" };

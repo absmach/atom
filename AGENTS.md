@@ -170,6 +170,7 @@ crates/
 migrations/          — Atom kernel migrations for PostgreSQL and migrations/sqlite/
 proton/              — crates/proton-core, crates/proton-cli, crates/proton-z3, crates/proton-studio (what Studio does, no UI code), apps/gpui (its windows)
 ui/                  — Atom web console (also read ui/AGENTS.md)
+packages/            — React components the console and Proton Studio share; one pnpm workspace with ui/
 ```
 
 ## Architecture Patterns

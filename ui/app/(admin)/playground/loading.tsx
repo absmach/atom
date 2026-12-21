@@ -1,6 +1,6 @@
-import { PageHeader } from "@/components/page-header";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Card, CardContent, CardHeader } from "@atom/ui/card";
+import { PageHeader } from "@atom/ui/page-header";
+import { Skeleton } from "@atom/ui/skeleton";
 
 const STARTER_ITEMS = ["s1", "s2", "s3", "s4"];
 

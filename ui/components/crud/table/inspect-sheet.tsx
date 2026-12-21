@@ -1,18 +1,18 @@
-import { DetailFields } from "@/components/crud/table/detail-fields";
-import type { Row } from "@/components/crud/table/types";
-import { EntityAuditLog } from "@/components/entities/entity-audit-log";
-import { EntityCredentials } from "@/components/entities/entity-credentials";
-import { EntityInspectDetails } from "@/components/entities/entity-inspect-details";
-import { TenantMembersPanel } from "@/components/tenants/tenant-members-panel";
-import { Button } from "@/components/ui/button";
+import { Button } from "@atom/ui/button";
 import {
   Sheet,
   SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
-} from "@/components/ui/sheet";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+} from "@atom/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@atom/ui/tabs";
+import { DetailFields } from "@/components/crud/table/detail-fields";
+import type { Row } from "@/components/crud/table/types";
+import { EntityAuditLog } from "@/components/entities/entity-audit-log";
+import { EntityCredentials } from "@/components/entities/entity-credentials";
+import { EntityInspectDetails } from "@/components/entities/entity-inspect-details";
+import { TenantMembersPanel } from "@/components/tenants/tenant-members-panel";
 import type { CrudResource } from "@/lib/crud/resources";
 
 export function CrudInspectSheet({

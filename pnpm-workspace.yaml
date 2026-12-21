@@ -1,0 +1,44 @@
+# The web projects of this repository: Atom's console and the packages it
+# shares with Proton Studio. `docs` is on its own, with its own lockfile.
+packages:
+  - ui
+  - packages/*
+
+ignoredBuiltDependencies:
+  - sharp
+  - unrs-resolver
+
+overrides:
+  "@babel/core": 7.29.6
+  browserslist: ^4.28.7
+  nanoid: ^3.3.17
+  postcss: 8.5.28
+  sharp: 0.35.5
+  source-map-js: ^1.2.2
+
+# It imports zod without saying so, and got another version than the console.
+packageExtensions:
+  "@hookform/resolvers":
+    peerDependencies:
+      zod: "*"
+
+# Versions more than one project uses, so that a page never gets two of one.
+catalog:
+  "@codemirror/language": ^6.13.1
+  "@lezer/highlight": ^1.2.5
+  "@tanstack/react-query": ^5.100.9
+  "@tanstack/react-table": ^8.21.3
+  "@testing-library/jest-dom": ^6.9.1
+  "@testing-library/react": ^16.3.2
+  "@testing-library/user-event": ^14.6.1
+  "@types/react": ^19
+  "@types/react-dom": ^19
+  "@uiw/react-codemirror": ^4.25.9
+  lucide-react: ^1.14.0
+  react: 19.2.4
+  react-dom: 19.2.4
+  react-hook-form: ^7.75.0
+  sonner: ^2.0.7
+  tailwindcss: ^4
+  typescript: ^5
+  vitest: ^4.1.5

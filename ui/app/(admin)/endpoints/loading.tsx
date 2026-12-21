@@ -1,5 +1,5 @@
-import { PageHeader } from "@/components/page-header";
-import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@atom/ui/page-header";
+import { Skeleton } from "@atom/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -7,7 +7,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@atom/ui/table";
 
 const SKELETON_ROWS = ["r1", "r2", "r3", "r4", "r5"];
 

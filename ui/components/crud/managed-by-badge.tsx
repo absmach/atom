@@ -1,6 +1,5 @@
+import { cn } from "@atom/ui/cn";
 import { Lock } from "lucide-react";
-
-import { cn } from "@/lib/utils";
 
 /**
  * Renders "Config" when a row was provisioned from the Atom bootstrap YAML.

@@ -1,19 +1,6 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import type * as React from "react";
-import { isAt, navSections, placeOf } from "@/components/app-shell/navigation";
-import { SessionRefresh } from "@/components/app-shell/session-refresh";
-import {
-  TenantProvider,
-  useTenant,
-} from "@/components/app-shell/tenant-provider";
-import { TenantSwitcher } from "@/components/app-shell/tenant-switcher";
-import { ThemeToggle } from "@/components/app-shell/theme-toggle";
-import { UserNav } from "@/components/app-shell/user-nav";
-import { BrandMark } from "@/components/brand";
+import { BrandMark } from "@atom/ui/brand";
 import {
   Sidebar,
   SidebarContent,
@@ -29,7 +16,21 @@ import {
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
-} from "@/components/ui/sidebar";
+} from "@atom/ui/sidebar";
+import { ChevronRight } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import type * as React from "react";
+import { isAt, navSections, placeOf } from "@/components/app-shell/navigation";
+import { NextNavigation } from "@/components/app-shell/next-navigation";
+import { SessionRefresh } from "@/components/app-shell/session-refresh";
+import {
+  TenantProvider,
+  useTenant,
+} from "@/components/app-shell/tenant-provider";
+import { TenantSwitcher } from "@/components/app-shell/tenant-switcher";
+import { ThemeToggle } from "@/components/app-shell/theme-toggle";
+import { UserNav } from "@/components/app-shell/user-nav";
 import { GLOBAL_TENANT, tenantLabel } from "@/lib/tenant/context";
 
 export function AppShell({
@@ -44,24 +45,26 @@ export function AppShell({
   sessionExpiresAt: string;
 }) {
   return (
-    <TenantProvider>
-      <SessionRefresh expiresAt={sessionExpiresAt} />
-      <SidebarProvider>
-        <AppSidebar entityName={entityName} entityKind={entityKind} />
-        <SidebarInset className="wash min-w-0">
-          <header className="flex h-12 shrink-0 items-center gap-2 px-3 lg:px-5">
-            <SidebarTrigger />
-            <Breadcrumb />
-            <ThemeToggle />
-          </header>
-          <main>
-            <div className="mx-auto flex w-full flex-col gap-6 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
-              {children}
-            </div>
-          </main>
-        </SidebarInset>
-      </SidebarProvider>
-    </TenantProvider>
+    <NextNavigation>
+      <TenantProvider>
+        <SessionRefresh expiresAt={sessionExpiresAt} />
+        <SidebarProvider>
+          <AppSidebar entityName={entityName} entityKind={entityKind} />
+          <SidebarInset className="wash min-w-0">
+            <header className="flex h-12 shrink-0 items-center gap-2 px-3 lg:px-5">
+              <SidebarTrigger />
+              <Breadcrumb />
+              <ThemeToggle />
+            </header>
+            <main>
+              <div className="mx-auto flex w-full flex-col gap-6 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
+                {children}
+              </div>
+            </main>
+          </SidebarInset>
+        </SidebarProvider>
+      </TenantProvider>
+    </NextNavigation>
   );
 }
 

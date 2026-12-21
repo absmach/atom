@@ -1,13 +1,7 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useForm } from "react-hook-form";
-import * as z from "zod";
-
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
+import { Button } from "@atom/ui/button";
 import {
   Form,
   FormControl,
@@ -15,9 +9,14 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { PasswordInput } from "@/components/ui/password-input";
+} from "@atom/ui/form";
+import { Input } from "@atom/ui/input";
+import { PasswordInput } from "@atom/ui/password-input";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { Loader2 } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useForm } from "react-hook-form";
+import * as z from "zod";
 import type { DevLogin } from "@/lib/auth/dev-login";
 
 const loginSchema = z.object({

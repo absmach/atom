@@ -1,8 +1,8 @@
+import { BrandMark } from "@atom/ui/brand";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SignupForm } from "@/components/auth/signup-form";
-import { BrandMark } from "@/components/brand";
 import { getRegistrationAvailability } from "@/lib/auth/registration";
 
 export const metadata: Metadata = { title: "Create Account" };

@@ -1,5 +1,15 @@
 "use client";
 
+import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
+import { Badge } from "@atom/ui/badge";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@atom/ui/card";
+import { Skeleton } from "@atom/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
@@ -13,16 +23,6 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { graphqlClient } from "@/lib/graphql/client";
 
 type ComponentStatus = "ok" | "disabled" | "degraded" | "error";

@@ -1,3 +1,4 @@
+import { JsonEditor } from "@atom/ui/json-editor";
 import * as React from "react";
 import {
   formatDetailValue,
@@ -7,7 +8,6 @@ import {
 } from "@/components/crud/table/cell-rendering";
 import type { Row } from "@/components/crud/table/types";
 import { DisplayTimeCell } from "@/components/display-time";
-import { JsonEditor } from "@/components/ui/json-editor";
 import { DisplayTags } from "@/components/view-tags";
 
 export function DetailFields({ row }: { row: Row | null }) {

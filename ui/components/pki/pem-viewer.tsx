@@ -1,8 +1,8 @@
 "use client";
 
+import { Button } from "@atom/ui/button";
 import { Copy, Download } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 
 // Copyable + downloadable read-only view for PEM blobs (cert, chain, CSR).
 // Kept dumb on purpose: no parsing, no highlighting — the payload is

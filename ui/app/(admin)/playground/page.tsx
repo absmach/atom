@@ -1,5 +1,5 @@
+import { PageHeader } from "@atom/ui/page-header";
 import type { Metadata } from "next";
-import { PageHeader } from "@/components/page-header";
 import { GraphqlPlayground } from "@/components/playground/graphql-playground";
 
 export const metadata: Metadata = { title: "Playground" };

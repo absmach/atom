@@ -1,20 +1,20 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type UseFormReturn, useForm } from "react-hook-form";
-import { toast } from "sonner";
-import { z } from "zod";
-import { RequiredFormLabel } from "@/components/forms/required-form-label";
-import { Button } from "@/components/ui/button";
+import { Button } from "@atom/ui/button";
 import {
   Form,
   FormControl,
   FormField,
   FormItem,
   FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
+} from "@atom/ui/form";
+import { Input } from "@atom/ui/input";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type UseFormReturn, useForm } from "react-hook-form";
+import { toast } from "sonner";
+import { z } from "zod";
+import { RequiredFormLabel } from "@/components/forms/required-form-label";
 import { graphqlClient } from "@/lib/graphql/client";
 
 const CREATE_TENANT_MUTATION = `

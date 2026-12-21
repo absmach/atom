@@ -1,9 +1,5 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { toast } from "sonner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,9 +10,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
+} from "@atom/ui/alert-dialog";
+import { Button } from "@atom/ui/button";
+import { Label } from "@atom/ui/label";
+import { Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { toast } from "sonner";
 import { AtomGraphqlError, graphqlClient } from "@/lib/graphql/client";
 
 // RFC 5280 revocation reason codes accepted by revokeCertificateV2. The

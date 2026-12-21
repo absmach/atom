@@ -356,7 +356,8 @@ services:
   atom-ui:
     image: ${ATOM_UI_IMAGE:-ghcr.io/absmach/atom-ui:latest}
     build:
-      context: ./ui
+      context: .
+      dockerfile: ui/Dockerfile
     depends_on:
       - atom
     environment:

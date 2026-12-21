@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { Badge } from "@/components/ui/badge";
+import { Badge } from "@atom/ui/badge";
 import {
   Table,
   TableBody,
@@ -7,7 +6,8 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@atom/ui/table";
+import Link from "next/link";
 import type { DbTable } from "@/lib/database";
 
 export function ColumnList({ table }: { table: DbTable }) {

@@ -1,6 +1,6 @@
+import { cn } from "@atom/ui/cn";
 import type { Metadata } from "next";
 import { Providers } from "@/components/providers";
-import { cn } from "@/lib/utils";
 import "./globals.css";
 
 export const metadata: Metadata = {

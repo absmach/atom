@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
+} from "@atom/ui/tooltip";
+import { useEffect, useState } from "react";
 import { Action, getTimeDisplayString } from "@/lib/utils";
 
 type Props = {

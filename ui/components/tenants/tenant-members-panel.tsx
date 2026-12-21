@@ -1,11 +1,11 @@
 "use client";
 
+import { Badge } from "@atom/ui/badge";
+import { Input } from "@atom/ui/input";
 import { useQuery } from "@tanstack/react-query";
 import { Search, UsersRound } from "lucide-react";
 import * as React from "react";
 import { StatusBadge } from "@/components/crud/status-badge";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import { graphqlClient } from "@/lib/graphql/client";
 
 const TENANT_MEMBERS_QUERY = `

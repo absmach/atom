@@ -1,4 +1,4 @@
-import { Badge } from "@/components/ui/badge";
+import { Badge } from "@atom/ui/badge";
 
 // Shared badges for the PKI section. Colours mirror the domain semantics
 // (active/valid → success, retiring/pending → warning, revoked/failed →

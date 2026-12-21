@@ -248,7 +248,7 @@ ui-build:
 		$(DOCKER_BUILD_ARGS) \
 		-t "$(ATOM_UI_IMAGE)" \
 		$(ATOM_UI_EXTRA_TAG) \
-		ui
+		.
 
 ui-build-prod:
 	$(MAKE) ui-build DOCKER_NO_CACHE=1
