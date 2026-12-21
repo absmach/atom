@@ -401,9 +401,12 @@ project with Proton's own crates, in process, and reloads whenever a file in
 the folder changes, whoever changed it.
 
 The line under the header says what to do next, and takes you there: fix the
-source, then the access rules, then write or apply a migration, then run the
-app, plan its screens and have its UI built. The dots on the tabs show where something is wrong
-or waits.
+source, then the access rules, then write or apply a migration, then plan the
+app's screens and have its UI built, then run the app. **Skip the UI** leaves
+the UI out, for an app that needs none of its own or not yet; the project
+remembers it in `.proton/ui-skipped`, and **Stop skipping the UI**, on the UI
+tab, takes it in again. The dots on the tabs show where something is wrong or
+waits.
 
 It has five tabs, and the agent beside them:
 
@@ -434,8 +437,6 @@ It has five tabs, and the agent beside them:
   shows every record and action they may touch, and explains any one decision
   (which rules held, what Cedar matched, what each field allows), saving it
   as a test case if you like.
-- **Run** starts the app and lets you sign in to it as anyone in its database
-  ([Run the app](#run-the-app)).
 - **UI** takes the app to [a UI of its own](#build-the-ui) in three steps.
   **Screens** plans the [screens](#screens). It starts from what the rules
   call for; choose who uses the app, which screens to keep, and what each
@@ -446,6 +447,8 @@ It has five tabs, and the agent beside them:
   style, the accent colour, the device it is designed for and the technology.
   **Build** hands all of it to the agent, opens the result in a browser as
   each role, shows what is wrong and the pictures, and has the agent fix it.
+- **Run** starts the app and lets you sign in to it as anyone in its database
+  ([Run the app](#run-the-app)).
 
 The **Database** dialog, from the Data tab, gets a database: pick Postgres or
 SQLite. Postgres is a server Studio runs in Docker for you (one

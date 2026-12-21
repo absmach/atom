@@ -62,6 +62,8 @@ pub struct Facts {
     pub runs: bool,
     pub running: Running,
     pub screens: Screens,
+    /// The person wants no UI of the app's own, or not now.
+    pub skip_ui: bool,
 }
 
 /// Where a step is done.
@@ -78,6 +80,13 @@ pub struct Step {
     pub tone: Tone,
     /// Where to go, and what the button says.
     pub go: Option<(&'static str, Place)>,
+}
+
+impl Step {
+    /// Whether it is about the app's own UI, which an app can do without.
+    pub fn skippable(&self) -> bool {
+        self.go.is_some_and(|(_, place)| place.tab == Tab::Ui)
+    }
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -164,23 +173,24 @@ impl Facts {
                 Some(("Go to Data", at(Tab::Data))),
             );
         }
-        if let Screens::Broken(n) = self.screens {
-            let n = count(n, "problem", "problems");
-            return step(
-                Tone::Bad,
-                format!("The rules do not allow the screens as planned: {n}."),
-                Some(("Show me", ui(UiView::Screens))),
-            );
+        if !self.skip_ui {
+            if let Screens::Broken(n) = self.screens {
+                let n = count(n, "problem", "problems");
+                return step(
+                    Tone::Bad,
+                    format!("The rules do not allow the screens as planned: {n}."),
+                    Some(("Show me", ui(UiView::Screens))),
+                );
+            }
+            if let Screens::Wrong(n) = self.screens {
+                let n = count(n, "problem", "problems");
+                return step(
+                    Tone::Wait,
+                    format!("The last check of the app's UI found {n}."),
+                    Some(("Show me", ui(UiView::Build))),
+                );
+            }
         }
-        if let Screens::Wrong(n) = self.screens {
-            let n = count(n, "problem", "problems");
-            return step(
-                Tone::Wait,
-                format!("The last check of the app's UI found {n}."),
-                Some(("Show me", ui(UiView::Build))),
-            );
-        }
-        let run = |label| Some((label, at(Tab::Run)));
         if !self.runs {
             return step(
                 Tone::Good,
@@ -188,37 +198,48 @@ impl Facts {
                 None,
             );
         }
+        // A run that was started and has trouble comes before a UI that is
+        // still to be made.
+        let run = |label| Some((label, at(Tab::Run)));
         match &self.running {
-            Running::No => step(
+            Running::Starting => return step(Tone::Wait, "The app is starting…".into(), None),
+            Running::Behind => {
+                return step(
+                    Tone::Wait,
+                    "The app runs an earlier version: the last change would not work.".into(),
+                    run("Show me"),
+                )
+            }
+            Running::Failed(why) => {
+                return step(
+                    Tone::Bad,
+                    format!("The app does not run: {}", why.lines().next().unwrap_or("")),
+                    run("Show me"),
+                )
+            }
+            Running::No | Running::Yes => {}
+        }
+        match self.screens {
+            Screens::None if !self.skip_ui => step(
                 Tone::Good,
-                "The rules hold and the tables match. Run the app and sign in to try it.".into(),
-                run("Go to Run"),
-            ),
-            Running::Starting => step(Tone::Wait, "The app is starting…".into(), None),
-            Running::Yes if self.screens == Screens::None => step(
-                Tone::Good,
-                "The app runs. Try it as someone, then plan its own screens.".into(),
+                "The rules hold and the tables match. Plan the app's own screens, or skip them."
+                    .into(),
                 Some(("Plan the UI", ui(UiView::Screens))),
             ),
-            Running::Yes if self.screens == Screens::Planned => step(
+            Screens::Planned if !self.skip_ui => step(
                 Tone::Good,
                 "The screens are planned. Choose the look, and have the agent build them.".into(),
                 Some(("Choose the look", ui(UiView::Look))),
             ),
-            Running::Yes => step(
+            _ if self.running == Running::Yes => step(
                 Tone::Good,
                 "The app runs. Sign in as someone to try it; it follows your changes.".into(),
                 run("Go to Run"),
             ),
-            Running::Behind => step(
-                Tone::Wait,
-                "The app runs an earlier version: the last change would not work.".into(),
-                run("Show me"),
-            ),
-            Running::Failed(why) => step(
-                Tone::Bad,
-                format!("The app does not run: {}", why.lines().next().unwrap_or("")),
-                run("Show me"),
+            _ => step(
+                Tone::Good,
+                "The rules hold and the tables match. Run the app and sign in to try it.".into(),
+                run("Go to Run"),
             ),
         }
     }
@@ -234,6 +255,7 @@ impl Facts {
             Tab::Access if self.refuted + self.failing_tests > 0 => Tone::Bad,
             Tab::Access if self.checking || self.undecided > 0 => Tone::Wait,
             Tab::Access => Tone::Good,
+            Tab::Ui if self.skip_ui => Tone::Quiet,
             Tab::Ui => match self.screens {
                 Screens::None => Tone::Quiet,
                 Screens::Planned | Screens::Built => Tone::Good,
@@ -258,6 +280,7 @@ mod tests {
         Facts {
             migrations: true,
             runs: true,
+            screens: Screens::Built,
             ..Facts::default()
         }
     }
@@ -300,19 +323,52 @@ mod tests {
     }
 
     #[test]
-    fn the_screens_come_after_the_app_runs() {
+    fn the_screens_come_before_the_run() {
         let mut f = fine();
-        assert_eq!(goes(&f), Some(Tab::Run));
-        f.running = Running::Yes;
-        assert_eq!(goes(&f), Some(Tab::Ui));
-        f.screens = Screens::Planned;
-        assert_eq!(goes(&f), Some(Tab::Ui));
+        for (screens, view) in [
+            (Screens::None, UiView::Screens),
+            (Screens::Planned, UiView::Look),
+            (Screens::Wrong(2), UiView::Build),
+            (Screens::Broken(1), UiView::Screens),
+        ] {
+            f.screens = screens;
+            for running in [Running::No, Running::Yes] {
+                f.running = running;
+                let place = f.next().go.map(|g| g.1);
+                assert_eq!(place.and_then(|p| p.ui), Some(view), "{:?}", f.screens);
+                assert!(f.next().skippable());
+            }
+        }
+        assert_eq!(f.tone(Tab::Ui), Tone::Bad);
         f.screens = Screens::Built;
         assert_eq!(goes(&f), Some(Tab::Run));
-        f.screens = Screens::Wrong(2);
-        assert_eq!(goes(&f), Some(Tab::Ui));
-        f.screens = Screens::Broken(1);
-        assert_eq!(goes(&f), Some(Tab::Ui));
-        assert_eq!(f.tone(Tab::Ui), Tone::Bad);
+        assert!(!f.next().skippable());
+    }
+
+    #[test]
+    fn a_skipped_ui_is_never_next() {
+        let mut f = fine();
+        f.skip_ui = true;
+        for screens in [
+            Screens::None,
+            Screens::Planned,
+            Screens::Built,
+            Screens::Wrong(2),
+            Screens::Broken(1),
+        ] {
+            f.screens = screens;
+            assert_eq!(goes(&f), Some(Tab::Run), "{:?}", f.screens);
+            assert_eq!(f.tone(Tab::Ui), Tone::Quiet);
+        }
+    }
+
+    #[test]
+    fn a_run_in_trouble_comes_before_a_ui_to_be_made() {
+        let mut f = fine();
+        f.screens = Screens::None;
+        for running in [Running::Behind, Running::Failed("no port".into())] {
+            f.running = running;
+            assert_eq!(goes(&f), Some(Tab::Run));
+        }
     }
 }

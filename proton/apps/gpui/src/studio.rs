@@ -1,4 +1,4 @@
-//! The window: a header with the five tabs (Design, Data, Access, Run, UI),
+//! The window: a header with the five tabs (Design, Data, Access, UI, Run),
 //! the views inside Design and Access, and the agent beside them.
 
 use crate::agent::{AgentEvent, AgentPane};
@@ -35,8 +35,8 @@ pub enum Tab {
     Design,
     Data,
     Access,
-    Run,
     Ui,
+    Run,
 }
 
 /// The steps to the app's own UI.
@@ -78,8 +78,8 @@ const TABS: [(Tab, &str, &str); 5] = [
         "Access",
         "Who may do what, and the checks on it",
     ),
-    (Tab::Run, "Run", "Start the app and sign in to it"),
     (Tab::Ui, "UI", "Plan the app's own UI, and have it built"),
+    (Tab::Run, "Run", "Start the app and sign in to it"),
 ];
 
 const DESIGN_VIEWS: [(DesignView, &str, &str); 2] = [
@@ -128,6 +128,9 @@ const UI_VIEWS: [(UiView, &str, &str); 3] = [
     ),
 ];
 
+/// There when the person skipped the app's own UI in this project.
+const UI_SKIPPED: &str = ".proton/ui-skipped";
+
 pub struct Studio {
     focus: FocusHandle,
     workspace: Entity<Workspace>,
@@ -155,6 +158,8 @@ pub struct Studio {
     split: Split,
     /// The project is among the recent ones.
     remembered: bool,
+    /// What to do next leaves the UI out.
+    skip_ui: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -241,6 +246,7 @@ impl Studio {
             let db = sql.read(cx).database.clone();
             cx.new(|cx| DatabaseDialog::new(db, window, cx))
         };
+        let skip_ui = workspace.read(cx).dir.join(UI_SKIPPED).exists();
         let mut s = Self {
             focus: cx.focus_handle(),
             database,
@@ -265,6 +271,7 @@ impl Studio {
             home: window.window_handle(),
             split: Split::default(),
             remembered: false,
+            skip_ui,
             _subs: subs,
         };
         s.update_cedar(window, cx);
@@ -401,7 +408,28 @@ impl Studio {
                 .is_some_and(|p| p.runtime == Runtime::Atom),
             running: self.run.read(cx).running(),
             screens: self.build.read(cx).state(self.screens.read(cx).state()),
+            skip_ui: self.skip_ui,
         }
+    }
+
+    /// Leave the app's own UI out of what to do next, or take it in again.
+    /// The project remembers it; a plan or a UI already there stays.
+    fn set_skip_ui(&mut self, skip: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.workspace.read(cx);
+        let saved = if skip {
+            ws.save(UI_SKIPPED, "")
+        } else {
+            std::fs::remove_file(ws.dir.join(UI_SKIPPED))
+        };
+        match saved {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                use gpui_kit::component::{notification::Notification, WindowExt as _};
+                let note = format!("cannot save {UI_SKIPPED}: {e}");
+                window.push_notification(Notification::error(note), cx);
+            }
+            _ => self.skip_ui = skip,
+        }
+        cx.notify();
     }
 
     fn go(&mut self, to: Place) {
@@ -418,6 +446,22 @@ impl Studio {
     fn next_line(&self, facts: &Facts, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let step = facts.next();
+        // Skip the UI where it is next; take it in again from its own tab.
+        let skip = if step.skippable() {
+            Some((
+                "Skip the UI",
+                "The app can run without a UI of its own",
+                true,
+            ))
+        } else if self.skip_ui && self.tab == Tab::Ui {
+            Some((
+                "Stop skipping the UI",
+                "Show the steps to the app's own UI in this line again",
+                false,
+            ))
+        } else {
+            None
+        };
         // No button to where we are.
         let go = step.go.filter(|(_, p)| {
             self.tab != p.tab
@@ -441,6 +485,18 @@ impl Studio {
                     .child("Next"),
             )
             .child(div().flex_1().min_w_0().truncate().child(step.text))
+            .when_some(skip, |d, (label, tip, skip)| {
+                d.child(
+                    Button::new("skip-ui")
+                        .ghost()
+                        .small()
+                        .label(label)
+                        .tooltip(tip)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_skip_ui(skip, window, cx)
+                        })),
+                )
+            })
             .when_some(go, |d, (label, place)| {
                 d.child(
                     Button::new("next")
