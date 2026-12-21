@@ -53,6 +53,7 @@
     {"name":"credential.reveal","targetKinds":["entity"],"outcomeProfile":"allow_only","publicationProfile":"audit"},
     {"name":"credential.revoke","targetKinds":["credential","entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"credential.update","targetKinds":["credential"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"database.query","targetKinds":["database"],"outcomeProfile":"operation","publicationProfile":"audit"},
     {"name":"entity.create","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"entity.delete","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"entity.disable","targetKinds":["entity"],"outcomeProfile":"operation","publicationProfile":"mutation"},
@@ -116,6 +117,7 @@
     "certificate.authority_expiring": {"allow":["issuer_id","credential_id","entity_id","tenant_id","authority_kind","window","window_at","expires_at","rotation_procedure"]},
     "certificate.expiring": {"allow":["issuer_id","credential_id","entity_id","tenant_id","window","window_at","expires_at"]},
     "certificate.revoke_entity": {"allow":["count","credential_ids","issuer_ids","reason"]},
+    "database.query": {"allow":["sql","write","changed"],"deny":["sql","write"],"error":["sql","write"]},
     "entity.update": {"allow":["external_id"]},
     "purge.cleanup": {"allow":["deleted_rows","cutoff","retention_days","batch_size"]}
   },
