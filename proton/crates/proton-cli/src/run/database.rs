@@ -116,7 +116,11 @@ pub fn give_passwords(c: &mut Conn) -> Result<bool> {
     Ok(true)
 }
 
-/// The people who can sign in, the administrator first.
+/// The most people to offer to sign in as.
+pub const PEOPLE: usize = 30;
+
+/// The people who can sign in, up to [`PEOPLE`]: the administrator first and
+/// those a seed generates last.
 pub fn people(c: &mut Conn) -> Result<Vec<Person>> {
     let (id, tenant, roles) = match c.dialect() {
         Dialect::Postgres => ("e.id::text", "t.id::text", "array_to_string(m.roles, ', ')"),
@@ -126,16 +130,25 @@ pub fn people(c: &mut Conn) -> Result<Vec<Person>> {
             "(SELECT group_concat(value, ', ') FROM json_each(m.roles))",
         ),
     };
+    let generated = "'00000000000040008000";
+    let generated = format!(
+        "{generated}{:012x}' AND {generated}ffffffffffff'",
+        crate::generate::IDS + 1
+    );
+    let hex = format!("replace({id}, '-', '')");
     let rows = c.query(&format!(
         "SELECT {id}, e.name, coalesce(t.name, ''), coalesce({roles}, ''),
                 (SELECT count(*) FROM entities o WHERE o.name = e.name AND o.deleted_at IS NULL),
                 coalesce({tenant}, '')
-         FROM entities e
+         FROM (SELECT e.id, e.name,
+                      CASE WHEN {hex} = '00000000000000000000000000000001' THEN 0
+                           WHEN {hex} BETWEEN {generated} THEN 2 ELSE 1 END AS place
+               FROM entities e
+               WHERE e.kind = 'human' AND e.status = 'active' AND e.deleted_at IS NULL
+               ORDER BY place, e.name, e.id LIMIT {PEOPLE}) e
          LEFT JOIN tenant_memberships m ON m.principal_id = e.id AND m.status = 'active'
          LEFT JOIN tenants t ON t.id = m.tenant_id
-         WHERE e.kind = 'human' AND e.status = 'active' AND e.deleted_at IS NULL
-         ORDER BY CASE WHEN replace({id}, '-', '') = '00000000000000000000000000000001'
-                       THEN 0 ELSE 1 END, e.name, e.id, t.name"
+         ORDER BY e.place, e.name, e.id, t.name"
     ))?;
     let mut people: Vec<(String, Person)> = Vec::new();
     for row in rows.1 {

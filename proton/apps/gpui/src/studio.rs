@@ -221,7 +221,7 @@ impl Studio {
                 |this, _, ev: &DatabaseEvent, window, cx| match ev {
                     DatabaseEvent::Ask(task) => this.ask_agent(task, window, cx),
                     DatabaseEvent::Setup => DatabaseDialog::open(this.database.clone(), window, cx),
-                    DatabaseEvent::Reset => this.run.read(cx).reset(),
+                    DatabaseEvent::Reset => this.run.update(cx, |v, _| v.reset()),
                 },
             ),
             cx.subscribe(&run, |this, _, ev: &RunEvent, cx| {

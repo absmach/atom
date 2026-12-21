@@ -398,6 +398,15 @@ fn print_run(e: app::Event, verbose: bool) {
                 println!("  {}  {}", p.identifier, p.summary("; "));
             }
         }
+        Event::Seen(seen) => {
+            println!("through the app's API");
+            for line in seen.lines() {
+                println!("  {line}");
+            }
+            for problem in seen.problems() {
+                println!("  \x1b[33m{problem}\x1b[0m");
+            }
+        }
         Event::Log(line) if verbose => println!("  {line}"),
         Event::Log(_) => {}
     }

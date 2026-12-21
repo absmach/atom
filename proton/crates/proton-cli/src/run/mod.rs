@@ -6,6 +6,7 @@ pub mod console;
 pub mod database;
 pub mod gateway;
 pub mod http;
+pub mod look;
 pub mod process;
 mod web;
 
@@ -38,8 +39,10 @@ pub enum Event {
     Failed(String),
     /// The database was built with other seeds than the project has now.
     OldSeeds,
-    /// Who can sign in.
+    /// Who can sign in, the first of them.
     People(Vec<Person>),
+    /// What seeded people see in a new database, through the app's API.
+    Seen(look::Seen),
     /// The console is ready at this address.
     Console(String),
     /// There is no console, why.
@@ -232,7 +235,13 @@ impl Run {
     fn launch(&mut self, fresh: bool) {
         self.tell(Event::Starting);
         match self.try_launch(fresh) {
-            Ok(()) => self.tell(Event::Running(self.address())),
+            Ok(new) => {
+                self.tell(Event::Running(self.address()));
+                if let Some((people, models)) = new {
+                    let seen = look::look(self.ports[0], &people, &models);
+                    self.tell(Event::Seen(seen));
+                }
+            }
             Err(e) => {
                 self.server = None;
                 self.tell(Event::Failed(format!("{e:#}")));
@@ -240,7 +249,8 @@ impl Run {
         }
     }
 
-    fn try_launch(&mut self, fresh: bool) -> Result<()> {
+    /// Start Atom. The people and the models with records, of a new database.
+    fn try_launch(&mut self, fresh: bool) -> Result<Option<(Vec<Person>, Vec<String>)>> {
         let d = check(&self.dir)?;
         self.tell(Event::Database(reset::describe(&self.dir, d)));
         // Atom holds the database: stop it before touching that.
@@ -248,6 +258,11 @@ impl Run {
         let (mut c, filled) = match fresh {
             true => reset::reset(&self.dir, d).map(|(c, filled)| (c, Some(filled)))?,
             false => reset::open(&self.dir, d)?,
+        };
+        // Before Atom starts, the records are those of the seeds alone.
+        let models = match project::load(&self.dir)?.schema {
+            Some(schema) if filled.is_some() => Some(look::filled(&schema, &mut c)?),
+            _ => None,
         };
         if let Some(filled) = filled {
             self.tell(Event::Log(format!("New database: {}", filled.summary())));
@@ -266,11 +281,12 @@ impl Run {
             drop(self.serve(d)?);
             database::give_passwords(&mut c)?;
         }
-        self.tell(Event::People(database::people(&mut c)?));
+        let people = database::people(&mut c)?;
+        self.tell(Event::People(people.clone()));
         drop(c);
         self.server = Some(self.serve(d)?);
         self.ran = Some((d, db::checksums(&files)));
-        Ok(())
+        Ok(models.filter(|m| !m.is_empty()).map(|m| (people, m)))
     }
 
     /// Where Atom finds the database.

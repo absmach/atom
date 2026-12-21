@@ -14,6 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::run::database::{Person, PASSWORD};
 use proton_cli::run::gateway;
+use proton_cli::run::look::Seen;
 use proton_cli::run::{sign_in_url, Event, Options, Runner};
 use proton_cli::ui::{settings::Settings, GUIDE};
 use std::collections::VecDeque;
@@ -49,6 +50,8 @@ pub struct RunView {
     console: Console,
     web: Web,
     people: Vec<Person>,
+    /// What some of them see of the seeds, once a database was filled.
+    seen: Option<Seen>,
     /// What it runs on, in a few words.
     database: String,
     /// The project has other seeds than the database was built with.
@@ -80,6 +83,7 @@ impl RunView {
             console: Console::Starting,
             web: Web::None,
             people: Vec::new(),
+            seen: None,
             database: String::new(),
             old_seeds: false,
             log: VecDeque::new(),
@@ -107,6 +111,7 @@ impl RunView {
         self.console = Console::Starting;
         self.web = Web::None;
         self.people.clear();
+        self.seen = None;
         self.log.clear();
         match Runner::start(&dir, Options::default(), move |e| {
             let _ = tx.unbounded_send(e);
@@ -138,6 +143,7 @@ impl RunView {
     fn hear(&mut self, e: Event, cx: &mut Context<Self>) {
         match e {
             Event::People(p) => self.people = p,
+            Event::Seen(seen) => self.seen = Some(seen),
             Event::Database(d) => self.database = d,
             Event::OldSeeds => self.old_seeds = true,
             Event::Console(url) => self.console = Console::Ready(url),
@@ -176,8 +182,9 @@ impl RunView {
     }
 
     /// Build the database of the running app anew, and run on that.
-    pub fn reset(&self) {
+    pub fn reset(&mut self) {
         if let Some(r) = &self.runner {
+            self.seen = None;
             r.reset();
         }
     }
@@ -488,10 +495,28 @@ impl Render for RunView {
                 .child(self.status(cx))
                 .child(self.controls(cx))
                 .children(self.runner.as_ref().and_then(|_| self.app(cx)))
+                .children(self.seen.as_ref().map(|s| looked(s, cx)))
                 .when(people, |d| d.child(self.sign_in(cx)))
                 .when(!self.log.is_empty(), |d| d.child(self.log(cx))),
         )
     }
+}
+
+/// What people of each role see of the seeds, through the app's own API.
+fn looked(seen: &Seen, cx: &App) -> Div {
+    let theme = cx.theme();
+    let line = |color: Hsla| move |text: String| div().text_sm().text_color(color).child(text);
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .child("The seeds through the app's API"),
+        )
+        .children(seen.lines().into_iter().map(line(theme.muted_foreground)))
+        .children(seen.problems().into_iter().map(line(theme.warning)))
 }
 
 /// Text shown as Markdown says what it says, whatever its punctuation.

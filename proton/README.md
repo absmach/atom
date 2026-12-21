@@ -638,6 +638,12 @@ another is passed over. The same file makes the same records each time, up to
 a million in a project; `proton seeds` says how many. `seeds = true` leaves
 them out of the tests.
 
+Seeds go into the tables directly, past the API: `created_at` may lie in the
+past, and thousands of rows take seconds. So when `proton run` or Studio has
+filled a new database, one person of each role signs in and lists every model
+through Atom's API. The Run tab and the terminal say what each sees, what
+failed, and which models none of them sees any record of.
+
 A project has one development database, which the app runs on, Studio shows
 and a reset starts over. `proton.toml` names its kind:
 
