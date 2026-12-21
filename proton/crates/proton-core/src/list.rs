@@ -441,6 +441,50 @@ fn columns(
     }
 }
 
+/// The columns of `m` as its table names them, from alias `t`, hidden where
+/// unreadable: a SELECT list, and the names.
+pub(crate) fn table_columns(
+    schema: &Schema,
+    m: &Model,
+    roles: &BTreeSet<String>,
+    d: Dialect,
+) -> (String, Vec<Column>) {
+    let mut out = vec![(
+        "t.id AS \"id\"".to_string(),
+        Column {
+            name: "id".into(),
+            model: m.name.clone(),
+            field: "id".into(),
+            masked: false,
+        },
+    )];
+    for f in m.fields.values() {
+        let mut names = match f.ty {
+            FieldType::Many { .. } => continue,
+            _ => vec![f.column.clone()],
+        };
+        if matches!(f.ty, FieldType::PrincipalRef) {
+            names.push(kind_column(&f.column));
+        }
+        for name in names {
+            let col = ident(&name);
+            let of = format!("t.{col}");
+            let (expr, masked) = guarded(schema, m, &f.name, Some(roles), d, "t", &of);
+            out.push((
+                format!("{expr} AS {col}"),
+                Column {
+                    name,
+                    model: m.name.clone(),
+                    field: f.name.clone(),
+                    masked,
+                },
+            ));
+        }
+    }
+    let (sql, columns): (Vec<String>, _) = out.into_iter().unzip();
+    (sql.join(", "), columns)
+}
+
 /// The SQL of a list query for a caller (with `roles` folded in, or read
 /// from `:role_*` parameters). Tenant membership is left to the caller.
 pub fn list(

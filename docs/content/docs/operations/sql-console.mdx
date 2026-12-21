@@ -35,8 +35,29 @@ action out: the `atom-admin` platform role decides then.
 - **Limits:** 10 seconds, and 1000 rows an answer. Values longer than 20,000
   characters are cut.
 
+## See what someone else sees
+
+Pick a person, device or service under **View as**, and the tenant it works in.
+SQL then runs on what the app's rules let that caller read there:
+
+- A record it may not read is not there, in joins and counts too.
+- A field it may not read is `null`. So is a column the app's model does not
+  have, such as one of Atom's own.
+- A table the rules say nothing of is empty: Atom's own, and those behind sets.
+  The page names it.
+
+It is what the app API gives that caller, planned by the same rules. It only
+reads. Name tables without their schema: `public.orders` is refused, since it
+would go past the rules. This shows an administrator what the rules do. It is
+not a way to give someone else access to SQL.
+
+On SQLite every table a statement names is read whole first, so it suits
+development databases.
+
+## The audit trail
+
 Each statement is in the audit trail as `database.query`, with its caller, its
-text and how many rows it changed.
+text, who it was run as and how many rows it changed.
 
 The rights of Atom's own database user are the outer limit. Do not connect Atom
 as a PostgreSQL superuser where the console is on: a superuser can read files
@@ -52,4 +73,5 @@ and start programs on the database server.
 
 Every value comes as text, and `NULL` as `null`. A statement that would change
 the database answers `{"writes": true}` and does nothing until the request says
-`"write": true`.
+`"write": true`. To run it as a caller, add
+`"as": { "caller": "…", "tenant": "…" }`.

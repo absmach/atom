@@ -14,6 +14,7 @@ mod models;
 mod postgres;
 mod readable;
 mod scopes;
+mod sight;
 mod sqlite;
 mod writes;
 

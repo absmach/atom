@@ -3977,6 +3977,18 @@ paths:
                       column: { type: string }
                       table: { type: string }
                       label: { type: string, description: "The column of `table` that holds the name" }
+                as:
+                  type: object
+                  description: >
+                    Run it on what this caller may read: the records and fields
+                    the app API gives it in the tenant, anything else missing
+                    or null. It only reads, and names tables without their
+                    schema.
+                  additionalProperties: false
+                  required: [caller]
+                  properties:
+                    caller: { type: string, format: uuid }
+                    tenant: { type: string, format: uuid, nullable: true, description: "The tenant the caller works in; none is outside any" }
       responses:
         "200":
           description: The rows, or that it would write
@@ -4002,6 +4014,7 @@ paths:
                         properties:
                           table: { type: string }
                           label: { type: string }
+                  unruled: { type: array, items: { type: string }, description: "With `as`: tables it names that no rule of the app is about, which it saw empty" }
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

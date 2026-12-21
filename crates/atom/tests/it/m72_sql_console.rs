@@ -1,7 +1,7 @@
 //! The SQL console: who may use it, what it runs, and what it records, on
 //! PostgreSQL and SQLite.
 
-use crate::common;
+use crate::common::{self, app::World};
 
 use atom::{
     auth::AuthContext,
@@ -166,6 +166,115 @@ async fn the_console_shows_tables_reads_pages_and_writes_when_told() {
         !trail["rows"].as_array().expect("rows").is_empty(),
         "{trail}"
     );
+}
+
+/// SQL run as someone sees, of every model of the app, the records and fields
+/// the app API lists for them.
+#[tokio::test]
+#[ignore]
+async fn as_someone_else_sql_sees_what_the_app_lists_for_them() {
+    let db = common::pool().await;
+    let world = World::start_with(db.clone(), |c| c.sql_console_enabled = true).await;
+    let (state, admin) = (&world.state, admin());
+    let (home, away) = (world.tenant("home").await, world.tenant("away").await);
+    let (ada, _) = world.person("ada").await;
+    let (bo, _) = world.person("bo").await;
+    world.join(home, ada, "admin").await;
+    world.join(home, bo, "member").await;
+    let lamp = world.device(home, "lamp").await;
+    let far = world.device(away, "far").await;
+
+    let app = atom_app::atom_project().expect("Atom's app");
+    let mut seen = 0;
+    for (caller, tenant) in [
+        (ada, Some(home)),
+        (bo, Some(home)),
+        (bo, Some(away)),
+        (bo, None),
+        (lamp, Some(home)),
+        (common::admin_id(), Some(away)),
+    ] {
+        for model in app.models() {
+            let q = atom_app::ListQuery {
+                model: model.name.clone(),
+                limit: Some(100),
+                ..Default::default()
+            };
+            let mut listed: Vec<_> = match app.list(&db, caller, tenant, &q).await {
+                Ok(rows) => rows.iter().map(|r| r["id"].clone()).collect(),
+                // Refused as a whole: there is nothing to see.
+                Err(atom_app::ListError::Outsider) => vec![],
+                Err(e) => panic!("{}: {e}", model.name),
+            };
+            let table = &app.schema().models[&model.name].table;
+            let sql = format!("SELECT * FROM \"{table}\" ORDER BY id LIMIT 100");
+            let who = json!({"caller": caller, "tenant": tenant});
+            let page = ask(state, &admin, json!({"sql": sql, "as": who})).await;
+            let page = page.unwrap_or_else(|e| panic!("{}: {e:?}", model.name));
+            let columns = page["columns"].as_array().expect("columns");
+            let id = columns.iter().position(|c| c == "id").expect("id");
+            let rows = page["rows"].as_array().expect("rows");
+            let mut ran: Vec<_> = rows.iter().map(|r| r[id].clone()).collect();
+            for ids in [&mut listed, &mut ran] {
+                ids.sort_by_key(Value::to_string);
+            }
+            assert_eq!(ran, listed, "{caller} in {tenant:?}: {}", model.name);
+            seen += ran.len();
+        }
+    }
+    assert!(seen > 0);
+
+    // A join sees each table so, and the names of records come so too.
+    let who = json!({"caller": bo, "tenant": home});
+    let sql = "SELECT t.id, d.id AS device FROM tenants t LEFT JOIN device d ON d.tenant_id = t.id";
+    let names = json!([{"column": "id", "table": "tenants", "label": "name"}]);
+    let page = ask(
+        state,
+        &admin,
+        json!({"sql": sql, "names": names, "as": who}),
+    );
+    let page = page.await.expect("a join");
+    let rows = page["rows"].as_array().expect("rows");
+    assert!(rows.iter().all(|r| r[1] != json!(far)), "{page}");
+    assert!(page.get("unruled").is_none(), "{page}");
+
+    // Atom's own tables have no rule, and nothing goes around or writes.
+    let run = |sql: &str, write: bool| {
+        let q = json!({"sql": sql, "write": write, "as": who});
+        ask(state, &admin, q)
+    };
+    let own = run("SELECT count(*) FROM credentials", false).await;
+    let own = own.expect("empty");
+    assert_eq!(
+        (&own["rows"], &own["unruled"]),
+        (&json!([["0"]]), &json!(["credentials"]))
+    );
+    let schema = match db.kind().as_str() {
+        "sqlite" => "main",
+        _ => "public",
+    };
+    let around = run(&format!("SELECT * FROM {schema}.device"), false).await;
+    assert!(matches!(around, Err(AppError::BadRequest(_))), "{around:?}");
+    for (sql, write) in [
+        ("DELETE FROM device", false),
+        ("DELETE FROM device", true),
+        ("DROP TABLE device", false),
+    ] {
+        let r = run(sql, write).await;
+        assert!(
+            matches!(&r, Err(AppError::BadRequest(m)) if m.contains("only reads")),
+            "{r:?}"
+        );
+    }
+    let nobody = json!({"sql": "SELECT 1", "as": {"caller": Uuid::new_v4(), "tenant": null}});
+    let nobody = ask(state, &admin, nobody).await;
+    assert!(matches!(nobody, Err(AppError::BadRequest(_))), "{nobody:?}");
+
+    let trail = format!(
+        "SELECT count(*) FROM audit_logs WHERE event = 'database.query' AND CAST(details AS TEXT) LIKE '%\"caller\"%{bo}%'"
+    );
+    let trail = ask(state, &admin, json!({"sql": trail})).await;
+    assert_ne!(trail.expect("audit")["rows"], json!([["0"]]));
 }
 
 #[tokio::test]

@@ -4,11 +4,16 @@
 //! A statement runs on a connection that is closed after it, since it may
 //! leave settings behind, and for at most [`LONGEST`]. Unless it may write,
 //! the database itself refuses to change anything for it.
+//!
+//! With [`Sight`]s it sees what they say of the tables, not the tables: on
+//! its connection, a temporary view stands before each table it names.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     ffi::CStr,
+    iter::Peekable,
     ptr,
+    str::Chars,
     time::{Duration, Instant},
 };
 
@@ -75,6 +80,18 @@ pub struct Page {
     pub changed: Option<u64>,
     /// What the records are called that a column names: by column, then id.
     pub names: HashMap<String, HashMap<String, Name>>,
+    /// Tables the statement names that no [`Sight`] is about: it saw them empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unruled: Vec<String>,
+}
+
+/// What there is to see of `table`: what `sql` gives, with the `columns` it
+/// says of it, and NULL in any other.
+#[derive(Clone, Debug)]
+pub struct Sight {
+    pub table: String,
+    pub columns: Vec<String>,
+    pub sql: String,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -208,22 +225,57 @@ pub async fn tables(db: &Database) -> Result<Vec<Table>, sqlx::Error> {
 
 /// Run `sql`. Without `write` it is one statement that changes nothing, and
 /// the answer starts after `skip` rows; with it, it may be several, and all
-/// of them happen or none.
+/// of them happen or none. With `sights` it only reads, and only those.
 pub async fn run(
     db: &Database,
     sql: &str,
     write: bool,
     (skip, limit): (usize, usize),
     names: &[Naming],
+    sights: Option<&[Sight]>,
 ) -> Result<Page, Refused> {
     let limit = limit.min(MOST_ROWS);
     if verb(sql).is_empty() {
         return Err(Refused::Statement("there is no statement to run".into()));
     }
+    let rows = (skip, limit);
+    let Some(sights) = sights else {
+        return run_past(db, sql, write, rows, names, None).await;
+    };
+    let only = || {
+        let why = "as someone else, SQL only reads: a write would go past their rules";
+        Refused::Statement(why.into())
+    };
+    // PostgreSQL would speak of the view it finds before the table.
+    if write || ["insert", "update", "delete", "merge"].contains(&verb(sql).as_str()) {
+        return Err(only());
+    }
+    let veil = veil(db, sights, sql, names).await?;
+    match run_past(db, sql, false, rows, names, Some(&veil)).await {
+        Err(Refused::Writes) => Err(only()),
+        page => page.map(|page| Page {
+            unruled: veil.unruled,
+            ..page
+        }),
+    }
+}
+
+async fn run_past(
+    db: &Database,
+    sql: &str,
+    write: bool,
+    (skip, limit): (usize, usize),
+    names: &[Naming],
+    veil: Option<&Veil>,
+) -> Result<Page, Refused> {
     match db.acquire().await? {
         DbConn::Postgres(mut c) => {
             c.close_on_drop();
-            let access = if write { "READ WRITE" } else { "READ ONLY" };
+            // The views come first; from then on nothing may change.
+            let access = match write || veil.is_some() {
+                true => "READ WRITE",
+                false => "READ ONLY",
+            };
             let limits = LONGEST.as_millis();
             (&mut *c)
                 .execute(&*format!(
@@ -234,6 +286,10 @@ pub async fn run(
                 let page = take((&mut *c).fetch_many(sql), pg, (0, limit), false).await?;
                 (&mut *c).execute("COMMIT").await?;
                 return Ok(page);
+            }
+            if let Some(veil) = veil {
+                let put = format!("{}; SET TRANSACTION READ ONLY", veil.put);
+                (&mut *c).execute(&*put).await?;
             }
             let mut page = read_pg(&mut c, sql, skip, limit).await?;
             for n in names {
@@ -261,17 +317,167 @@ pub async fn run(
             c.lock_handle()
                 .await?
                 .set_progress_handler(10_000, move || started.elapsed() < LONGEST);
-            let page = match write {
-                true => write_lite(&mut c, sql, limit).await,
-                false => read_lite(&mut c, sql, (skip, limit), names).await,
-            };
+            let page = async {
+                if let Some(veil) = veil {
+                    (&mut *c).execute(&*veil.put).await?;
+                }
+                match write {
+                    true => write_lite(&mut c, sql, limit).await,
+                    false => read_lite(&mut c, sql, (skip, limit), names).await,
+                }
+            }
+            .await;
             if memory {
                 c.lock_handle().await?.remove_progress_handler();
                 (&mut *c).execute("PRAGMA query_only = OFF").await?;
+                if let Some(veil) = veil {
+                    (&mut *c).execute(&*veil.lift).await?;
+                }
             }
             page
         }
     }
+}
+
+/// The views that stand before the tables a statement names.
+struct Veil {
+    put: String,
+    /// Takes them away again, where the connection stays.
+    lift: String,
+    unruled: Vec<String>,
+}
+
+async fn veil(
+    db: &Database,
+    sights: &[Sight],
+    sql: &str,
+    names: &[Naming],
+) -> Result<Veil, Refused> {
+    let mut conn = db.acquire().await?;
+    let (relations, temp) = match db {
+        // What a table gives is worked out as it is read, or, on SQLite,
+        // once: a view there would read the views and not the tables.
+        Database::Postgres(_) => (PG_RELATIONS, "VIEW"),
+        Database::Sqlite(_) => (LITE_RELATIONS, "TABLE"),
+    };
+    let mut there: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    let mut home = String::new();
+    for r in all(&mut conn, relations).await? {
+        if let [Some(schema), Some(table), Some(column), Some(ty)] = &r[..] {
+            home.clone_from(schema);
+            let columns = there.entry(table.clone()).or_default();
+            columns.push((column.clone(), ty.clone()));
+        }
+    }
+    let said = words(sql);
+    if said
+        .iter()
+        .any(|(w, of)| *of && w.eq_ignore_ascii_case(&home))
+    {
+        return Err(Refused::Statement(format!(
+            "as someone else, name a table without `{home}.`: with it, the statement would go past their rules"
+        )));
+    }
+    let stated = |t: &str| said.iter().any(|(w, _)| w.eq_ignore_ascii_case(t));
+    let named = |t: &str| stated(t) || names.iter().any(|n| n.table == t);
+    let (mut first, mut then, mut lift, mut unruled) = (vec![], vec![], vec![], vec![]);
+    for (i, (table, columns)) in there.iter().enumerate().filter(|(_, (t, _))| named(t)) {
+        let sight = sights.iter().find(|s| s.table == *table);
+        let select: Vec<String> = (columns.iter())
+            .map(|(name, ty)| {
+                let column = ident(name);
+                match sight.is_some_and(|s| s.columns.contains(name)) {
+                    true => format!("r.{column}"),
+                    false if ty.is_empty() => format!("NULL AS {column}"),
+                    false => format!("CAST(NULL AS {ty}) AS {column}"),
+                }
+            })
+            .collect();
+        let select = select.join(", ");
+        let rows = match sight {
+            Some(s) => format!("SELECT {select} FROM ({}) r", s.sql),
+            None => format!("SELECT {select} WHERE 1 = 0"),
+        };
+        if sight.is_none() && stated(table) {
+            unruled.push(table.clone());
+        }
+        // All of them read the tables before any takes a table's name.
+        first.push(format!("CREATE TEMP {temp} veil_{i} AS {rows}"));
+        let table = ident(table);
+        then.push(format!(
+            "CREATE TEMP VIEW {table} AS SELECT * FROM veil_{i}"
+        ));
+        lift.push(format!(
+            "DROP VIEW IF EXISTS temp.{table}; DROP TABLE IF EXISTS temp.veil_{i}"
+        ));
+    }
+    first.append(&mut then);
+    // Never nothing, which a database may not take for a statement.
+    first.push("SELECT 1".into());
+    lift.push("SELECT 1".into());
+    Ok(Veil {
+        put: first.join("; "),
+        lift: lift.join("; "),
+        unruled,
+    })
+}
+
+/// The words of `sql` outside its strings and comments, names in quotes
+/// among them, and whether a dot follows each.
+fn words(sql: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut chars = sql.chars().peekable();
+    // Past the closing `end`, which doubled stands for itself.
+    fn quoted(chars: &mut Peekable<Chars>, end: char) -> String {
+        let mut text = String::new();
+        while let Some(c) = chars.next() {
+            if c == end && chars.next_if_eq(&end).is_none() {
+                break;
+            }
+            text.push(c);
+        }
+        text
+    }
+    // Whether a word was the last thing, but for blanks and comments.
+    let mut after = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                quoted(&mut chars, c);
+            }
+            '-' if chars.next_if_eq(&'-').is_some() => {
+                chars.by_ref().take_while(|c| *c != '\n').for_each(drop);
+                continue;
+            }
+            '/' if chars.next_if_eq(&'*').is_some() => {
+                while let Some(c) = chars.next() {
+                    if c == '*' && chars.next_if_eq(&'/').is_some() {
+                        break;
+                    }
+                }
+                continue;
+            }
+            '.' if after => {
+                if let Some(last) = out.last_mut() {
+                    last.1 = true;
+                }
+            }
+            // SQLite takes the marks of others too.
+            '"' | '`' => out.push((quoted(&mut chars, c), false)),
+            '[' => out.push((quoted(&mut chars, ']'), false)),
+            c if c.is_alphanumeric() || c == '_' => {
+                let mut word = c.to_string();
+                while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || "_$".contains(*c)) {
+                    word.push(c);
+                }
+                out.push((word, false));
+            }
+            c if c.is_whitespace() => continue,
+            _ => {}
+        }
+        after = !matches!(c, '\'' | '.') && (c.is_alphanumeric() || "_\"`[".contains(c));
+    }
+    out
 }
 
 async fn read_pg(
@@ -623,6 +829,20 @@ SELECT t.relname, a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotn
  WHERE t.relnamespace = current_schema()::regnamespace AND t.relkind IN ('r', 'p') AND NOT t.relispartition
  ORDER BY t.relname, a.attnum";
 
+/// What a statement can read by name: tables and views, with their columns.
+const PG_RELATIONS: &str = "
+SELECT current_schema(), t.relname, a.attname, format_type(a.atttypid, a.atttypmod)
+  FROM pg_class t
+  JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped
+ WHERE t.relnamespace = current_schema()::regnamespace AND t.relkind IN ('r', 'p', 'v', 'm')
+ ORDER BY t.relname, a.attnum";
+
+const LITE_RELATIONS: &str = "
+SELECT 'main', t.name, c.name, lower(c.type)
+  FROM sqlite_master t JOIN pragma_table_info(t.name) c
+ WHERE t.type IN ('table', 'view') AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+ ORDER BY t.name, c.cid";
+
 const PG_INDEXES: &str = "
 SELECT t.relname, i.relname, pg_get_indexdef(i.oid), x.indisunique
   FROM pg_index x
@@ -675,7 +895,9 @@ mod tests {
             CREATE INDEX item_price ON item (price);
             INSERT INTO shop VALUES (x'00000000000040008000000000000001', 'Acme'), (x'00000000000040008000000000000002', 'Bolt');
             INSERT INTO item (shop_id, price) SELECT id, 1.5 FROM shop;";
-        run(&db, sql, true, (0, 10), &[]).await.expect("the shop");
+        run(&db, sql, true, (0, 10), &[], None)
+            .await
+            .expect("the shop");
         db
     }
 
@@ -699,7 +921,7 @@ mod tests {
             label: "name".into(),
         };
         let sql = "SELECT * FROM item ORDER BY id; -- all";
-        let page = run(&shop().await, sql, false, (1, 1), &[of]).await;
+        let page = run(&shop().await, sql, false, (1, 1), &[of], None).await;
         let page = page.expect("a page");
         assert_eq!(page.columns, ["id", "shop_id", "price", "open"]);
         let bolt = "00000000-0000-4000-8000-000000000002";
@@ -719,19 +941,87 @@ mod tests {
             "PRAGMA query_only = OFF",
             "/* SELECT */ DROP TABLE item",
         ] {
-            let r = run(&db, sql, false, (0, 10), &[]).await;
+            let r = run(&db, sql, false, (0, 10), &[], None).await;
             assert!(matches!(r, Err(Refused::Writes)), "{sql}: {r:?}");
         }
-        let r = run(&db, "DELETE FROM item; SELECT nope", true, (0, 10), &[]).await;
+        let r = run(
+            &db,
+            "DELETE FROM item; SELECT nope",
+            true,
+            (0, 10),
+            &[],
+            None,
+        )
+        .await;
         assert!(matches!(r, Err(Refused::Statement(_))), "{r:?}");
         let count = "SELECT count(*) FROM item";
-        let page = run(&db, count, false, (0, 10), &[]).await.expect("a count");
+        let page = run(&db, count, false, (0, 10), &[], None)
+            .await
+            .expect("a count");
         assert_eq!(page.rows, [[Some("2".to_string())]]);
-        let page = run(&db, "DELETE FROM item", true, (0, 10), &[]).await;
+        let page = run(&db, "DELETE FROM item", true, (0, 10), &[], None).await;
         assert_eq!(page.expect("deleted").changed, Some(2));
-        let page = run(&db, "SELECT * FROM item", false, (0, 10), &[]).await;
+        let page = run(&db, "SELECT * FROM item", false, (0, 10), &[], None).await;
         let page = page.expect("an empty page");
         assert_eq!((page.rows.len(), page.columns.len()), (0, 4));
+    }
+
+    #[tokio::test]
+    async fn with_sights_it_sees_what_they_say_and_only_reads() {
+        let db = shop().await;
+        let sights = [Sight {
+            table: "shop".into(),
+            columns: vec!["id".into(), "name".into()],
+            // It reads a table that is itself veiled.
+            sql: "SELECT id, CASE WHEN EXISTS (SELECT 1 FROM item) THEN 'seen' END AS name FROM shop WHERE name = 'Acme'".into(),
+        }];
+        let ask = |sql: &'static str| run(&db, sql, false, (0, 10), &[], Some(&sights));
+        let page = ask("SELECT s.name, i.id FROM Shop s LEFT JOIN \"item\" i ON i.shop_id = s.id");
+        let page = page.await.expect("a page");
+        assert_eq!(page.rows, [[Some("seen".to_string()), None]]);
+        assert_eq!(page.unruled, ["item"]);
+        let page = ask("SELECT 'item' -- item\n FROM shop").await;
+        assert!(page.expect("no table but shop").unruled.is_empty());
+        for around in ["SELECT * FROM main.shop", "SELECT * FROM \"main\" . shop"] {
+            let r = ask(around).await;
+            assert!(
+                matches!(&r, Err(Refused::Statement(m)) if m.contains("main.")),
+                "{r:?}"
+            );
+        }
+        for (sql, write) in [
+            ("DELETE FROM shop", false),
+            ("DELETE FROM shop", true),
+            ("DROP TABLE shop", false),
+        ] {
+            let r = run(&db, sql, write, (0, 10), &[], Some(&sights)).await;
+            assert!(
+                matches!(&r, Err(Refused::Statement(m)) if m.contains("only reads")),
+                "{r:?}"
+            );
+        }
+        // The connection, which is the database here, is as it was.
+        let all = run(&db, "SELECT name FROM shop", false, (0, 10), &[], None).await;
+        assert_eq!(all.expect("all").rows.len(), 2);
+    }
+
+    #[test]
+    fn words_are_what_is_not_text() {
+        let sql = "SELECT a.b, 'c''d.' FROM \"e\"\"f\" . g -- h\n/* i. */ , [j]";
+        let said = words(sql);
+        let said: Vec<_> = said.iter().map(|(w, of)| (w.as_str(), *of)).collect();
+        assert_eq!(
+            said,
+            [
+                ("SELECT", false),
+                ("a", true),
+                ("b", false),
+                ("FROM", false),
+                ("e\"f", true),
+                ("g", false),
+                ("j", false)
+            ]
+        );
     }
 
     #[test]

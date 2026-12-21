@@ -467,19 +467,23 @@ enum Shape {
 /// `sql` with each placeholder (`$n` or `?n`, outside quoted strings) moved
 /// up by `by`, so a plan's binds can follow `by` binds of a query it goes in.
 pub fn shift(sql: &str, d: Dialect, by: usize) -> String {
-    let mark = match d {
-        Dialect::Sqlite => '?',
-        Dialect::Postgres => '$',
-    };
+    let mark = mark(d);
+    placeholders(sql, d, |n| format!("{mark}{}", n + by))
+}
+
+/// `sql` with each placeholder (outside quoted strings) replaced by what
+/// `with` says for its number, from 1.
+pub fn placeholders(sql: &str, d: Dialect, with: impl Fn(usize) -> String) -> String {
+    let mark = mark(d);
     let mut out = String::with_capacity(sql.len());
     let mut chars = sql.chars().peekable();
     let mut quoted = false;
     while let Some(c) = chars.next() {
-        out.push(c);
         if c == '\'' {
             quoted = !quoted;
         }
         if c != mark || quoted || !chars.peek().is_some_and(char::is_ascii_digit) {
+            out.push(c);
             continue;
         }
         let mut n = 0usize;
@@ -487,9 +491,16 @@ pub fn shift(sql: &str, d: Dialect, by: usize) -> String {
             n = n * 10 + digit as usize;
             chars.next();
         }
-        out.push_str(&(n + by).to_string());
+        out.push_str(&with(n));
     }
     out
+}
+
+fn mark(d: Dialect) -> char {
+    match d {
+        Dialect::Sqlite => '?',
+        Dialect::Postgres => '$',
+    }
 }
 
 fn list_or_count(
@@ -720,6 +731,45 @@ pub fn allowed_plan(
             ty: ColumnType::Id,
             masked: false,
         }],
+    })
+}
+
+/// Every record of `model` the caller in `ctx` may read, as a plan that
+/// stands for its table: the table's own column names, a field the caller may
+/// not read as NULL, in no order.
+pub fn table_plan(
+    schema: &Schema,
+    model: &str,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let m = schema
+        .models
+        .get(model)
+        .ok_or_else(|| format!("unknown model `{model}`"))?;
+    let (select, columns) = list::table_columns(schema, m, &ctx.plan_roles(schema), d);
+    let text = format!(
+        "SELECT {select} FROM {} t WHERE {}",
+        sql::ident(&m.table),
+        allowed(schema, m, &Target::Action(Action::Read), ctx, d)
+    );
+    // It has no id of its own.
+    let (sql, binds) = bind(&text, d, |name| request_bind(ctx, "", &Value::Int(0), name))?;
+    let columns = columns.into_iter().map(|c| {
+        let ty = column_type(schema, &c)?;
+        Ok(PlanColumn {
+            name: c.name,
+            model: c.model,
+            field: c.field,
+            ty,
+            masked: c.masked,
+        })
+    });
+    Ok(Plan {
+        dialect: d,
+        sql,
+        binds,
+        columns: columns.collect::<Result<_, String>>()?,
     })
 }
 
@@ -1219,6 +1269,38 @@ mod tests {
 
     fn q(json: &str) -> ListQuery {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_table_as_a_caller_reads_it_keeps_its_rules_and_masks() {
+        let s = schema();
+        let plan = |member| table_plan(&s, "Project", &ctx(member), Dialect::Postgres).unwrap();
+        let p = plan(true);
+        let l = list_plan(
+            &s,
+            &q(r#"{"model":"Project"}"#),
+            &ctx(true),
+            Dialect::Postgres,
+        )
+        .unwrap();
+        let masked = |p: &Plan| {
+            let masked = p.columns.iter().filter(|c| c.masked);
+            masked.map(|c| c.field.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(masked(&p), masked(&l));
+        assert!(masked(&p).contains(&"budget".to_string()));
+        let fields = &s.models["Project"].fields;
+        for c in p.columns.iter().filter(|c| c.field != "id") {
+            assert!(c
+                .name
+                .starts_with(fields[&c.field].column.trim_end_matches("_id")));
+        }
+        assert!(!p.sql.contains("LIMIT") && !p.sql.contains("ORDER BY t.id"));
+        assert!(plan(false).sql.ends_with("WHERE 1 = 0"), "a stranger");
+        let text = placeholders("a = $1 AND b = '$1' AND c = $12", Dialect::Postgres, |n| {
+            format!("<{n}>")
+        });
+        assert_eq!(text, "a = <1> AND b = '$1' AND c = <12>");
     }
 
     /// An action of the app's own declares request attributes, which rules

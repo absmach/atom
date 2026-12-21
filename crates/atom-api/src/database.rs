@@ -6,15 +6,16 @@
 
 use std::collections::BTreeSet;
 
-use atom_app::{App, PLATFORM_MODEL};
+use atom_app::{App, ListError, Who, PLATFORM_MODEL};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::{
     audit::{self, AuditEvent, AuditMeta},
     auth::AuthContext,
     authz::proton::{self, Check},
-    db::explore::{self, Naming, Page, Refused, Table},
+    db::explore::{self, Naming, Page, Refused, Sight, Table},
     error::AppError,
     models::enums::AuditOutcome,
     operation::audited,
@@ -57,6 +58,17 @@ pub struct Query {
     /// What to call the records that columns of the answer name.
     #[serde(default)]
     names: Vec<Naming>,
+    /// See the app's tables as this caller reads them.
+    #[serde(default, rename = "as")]
+    seen_as: Option<SeenAs>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SeenAs {
+    caller: Uuid,
+    /// The tenant it works in; none is outside any.
+    tenant: Option<Uuid>,
 }
 
 fn page() -> usize {
@@ -125,6 +137,20 @@ pub async fn tables(state: &AppState, auth: &AuthContext) -> Result<Tables, AppE
     })
 }
 
+/// The app's tables as a caller reads them: with all it may do itself, not
+/// what a token of its would leave it.
+async fn sights(state: &AppState, of: &SeenAs) -> Result<Vec<Sight>, AppError> {
+    let who = Who {
+        caller: of.caller,
+        token: None,
+    };
+    let sights = app()?.sight(state.pool(), who, of.tenant).await;
+    sights.map_err(|e| match e {
+        ListError::Database(e) => AppError::Database(e),
+        e => AppError::bad_request(e.to_string()),
+    })
+}
+
 /// `POST /database/query`: run SQL. What would change the database runs only
 /// when the request says it may.
 pub async fn query(state: &AppState, auth: &AuthContext, q: Query) -> Result<Answer, AppError> {
@@ -139,10 +165,18 @@ pub async fn query(state: &AppState, auth: &AuthContext, q: Query) -> Result<Ans
         "sql": q.sql.chars().take(RECORDED).collect::<String>(),
         "write": q.write,
     });
+    if let Some(of) = &q.seen_as {
+        details["as"] = json!(of);
+    }
     let ran = async {
         admit(state, auth).await?;
         let rows = (q.offset, q.limit);
-        match explore::run(state.pool(), &q.sql, q.write, rows, &q.names).await {
+        let sights = match &q.seen_as {
+            Some(of) => Some(sights(state, of).await?),
+            None => None,
+        };
+        let (db, sights) = (state.pool(), sights.as_deref());
+        match explore::run(db, &q.sql, q.write, rows, &q.names, sights).await {
             Ok(page) => Ok(Some(page)),
             Err(Refused::Writes) => Ok(None),
             Err(Refused::Statement(why)) => Err(AppError::bad_request(why)),
