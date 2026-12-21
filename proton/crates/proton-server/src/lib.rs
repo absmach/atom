@@ -6,6 +6,7 @@
 //! does, so one explorer shows both.
 
 mod api;
+mod design;
 mod files;
 mod guard;
 mod terminal;

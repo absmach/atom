@@ -1,6 +1,6 @@
 //! The calls. Those that work do so on a thread that may block.
 
-use crate::{files, terminal, App};
+use crate::{design, files, terminal, App};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -53,6 +53,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/project", get(project))
         .route("/projects", get(projects).post(open_project))
         .route("/files", get(read_file).put(write_file))
+        .route("/design", get(design::design).post(design::change))
         .route("/checks", get(proofs))
         .route("/matrix", get(matrix))
         .route("/tests", get(tests))
@@ -90,7 +91,7 @@ pub async fn work<T: Serialize + Send + 'static>(
     Ok(Json(done.await??))
 }
 
-fn compiled(open: &Open) -> Result<(&Project, &Schema)> {
+pub fn compiled(open: &Open) -> Result<(&Project, &Schema)> {
     let p = open.project.as_ref();
     let p = p.with_context(|| open.error.clone().unwrap_or("no project".into()))?;
     let s = p.schema.as_ref().context("the sources do not compile")?;

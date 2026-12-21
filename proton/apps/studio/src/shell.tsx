@@ -23,13 +23,13 @@ import { toast } from "sonner";
 import { AccessTab } from "./access";
 import { AgentPane } from "./agents";
 import { DataTab } from "./data";
-import { Overview } from "./overview";
+import { DesignTab } from "./design/design";
 import { type Project, useNews, useProject } from "./project";
 import { RunTab } from "./run";
 import { ask } from "./server";
 
 const TABS = [
-  { path: "/", label: "Project", Page: Overview },
+  { path: "/", label: "Design", Page: DesignTab },
   { path: "/data", label: "Data", Page: DataTab },
   { path: "/access", label: "Access", Page: AccessTab },
   { path: "/run", label: "Run", Page: RunTab },

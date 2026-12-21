@@ -38,7 +38,15 @@ export function useProject() {
 
 /** What of the page each piece of news makes old. */
 const OLD: Record<News["what"], string[]> = {
-  project: ["project", "database", "database-query", "state", "data", "rules"],
+  project: [
+    "project",
+    "design",
+    "database",
+    "database-query",
+    "state",
+    "data",
+    "rules",
+  ],
   screens: ["project"],
   database: [
     "database",
@@ -51,6 +59,7 @@ const OLD: Record<News["what"], string[]> = {
   terminals: ["terminals"],
   all: [
     "project",
+    "design",
     "projects",
     "database",
     "database-query",
