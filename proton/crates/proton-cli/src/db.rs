@@ -261,6 +261,11 @@ impl Conn {
         crate::catalog::shape(d, &mut |q| self.query(q))
     }
 
+    pub fn indexes(&mut self) -> Result<Vec<crate::indexes::Found>> {
+        let d = self.dialect();
+        crate::catalog::indexes(d, &mut |q| self.query(q))
+    }
+
     /// Drop a Postgres scratch schema; nothing for SQLite in memory.
     pub fn drop_scratch(&mut self) {
         if let Conn::Pg(..) = self {

@@ -3,6 +3,7 @@
 //! constraints. Read the same way from the generated tables and from the
 //! migrated ones, so the two can be compared (see `drift`).
 
+use crate::indexes::Found;
 use anyhow::Result;
 use proton_core::sql::Dialect;
 
@@ -79,6 +80,38 @@ fn checks_in(create: &str) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+/// The indexes as they stand, but for the primary keys.
+pub fn indexes(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<Vec<Found>> {
+    let rows = query(match d {
+        Dialect::Sqlite => {
+            "SELECT t.name, i.name, i.\"unique\", i.origin = 'u',
+                    coalesce((SELECT sql FROM sqlite_master WHERE type = 'index' AND name = i.name),
+                      (SELECT 'UNIQUE (' || group_concat(name, ', ') || ')' FROM (SELECT name FROM pragma_index_info(i.name) ORDER BY seqno)))
+             FROM sqlite_master t JOIN pragma_index_list(t.name) i
+             WHERE t.type = 'table' AND i.origin <> 'pk' ORDER BY 1, 2"
+        }
+        Dialect::Postgres => {
+            "SELECT t.relname, i.relname, x.indisunique::int::text, (c.oid IS NOT NULL)::int::text,
+                    coalesce(pg_get_constraintdef(c.oid), pg_get_indexdef(i.oid))
+             FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid JOIN pg_class i ON i.oid = x.indexrelid
+             JOIN pg_namespace n ON n.oid = t.relnamespace
+             LEFT JOIN pg_constraint c ON c.conindid = i.oid AND c.contype = 'u'
+             WHERE n.nspname = current_schema() AND NOT x.indisprimary ORDER BY 1, 2"
+        }
+    })?;
+    Ok(rows
+        .1
+        .into_iter()
+        .map(|r| Found {
+            on: crate::indexes::on(&r[4]),
+            table: r[0].clone(),
+            name: r[1].clone(),
+            unique: r[2] == "1",
+            constraint: r[3] == "1",
+        })
+        .collect())
 }
 
 /// The tables as they stand, through `query`, which runs one statement.
@@ -192,9 +225,7 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
                     let unique = if d.starts_with("CREATE UNIQUE") { "unique " } else { "" };
                     // Without the table's schema, which differs between a
                     // scratch database and the project's.
-                    let how = d.split_once(" USING ").map_or(d.as_str(), |(_, how)| how);
-                    let how = how.strip_prefix("btree ").unwrap_or(how);
-                    format!("{unique}{}", how.replace(" public.", " "))
+                    format!("{unique}{}", crate::indexes::on(&d))
                 })
                 .collect();
                 indexes.sort();
