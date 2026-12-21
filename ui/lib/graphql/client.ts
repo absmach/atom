@@ -54,6 +54,17 @@ export function isForbiddenError(error: unknown) {
   );
 }
 
+/** Whether asking again would only give the same answer. */
+export function isDecided(error: unknown) {
+  const code = graphqlErrorCode(error);
+  return (
+    code === "FORBIDDEN" ||
+    code === "NOT_FOUND" ||
+    code === "BAD_REQUEST" ||
+    code === "UNAUTHENTICATED"
+  );
+}
+
 /** The `extensions.code` of the first error, if `error` is an Atom GraphQL error. */
 export function graphqlErrorCode(error: unknown): GraphqlErrorCode | undefined {
   if (!(error instanceof AtomGraphqlError)) return undefined;

@@ -3,11 +3,6 @@ import { ApiEndpointsWorkspace } from "@/components/endpoints/api-endpoints-work
 
 export const metadata: Metadata = { title: "Endpoints" };
 
-export default async function EndpointsPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  const sp = await searchParams;
-  return <ApiEndpointsWorkspace searchParams={sp} />;
+export default function EndpointsPage() {
+  return <ApiEndpointsWorkspace />;
 }

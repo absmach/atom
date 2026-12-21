@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@atom/ui/card";
+import { Link } from "@atom/ui/navigation";
 import { Skeleton } from "@atom/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -23,7 +24,6 @@ import {
   ShieldAlert,
   ShieldX,
 } from "lucide-react";
-import Link from "next/link";
 import { useTenant } from "@/components/app-shell/tenant-provider";
 import {
   type ChartDatum,

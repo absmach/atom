@@ -11,10 +11,11 @@ import {
   FormMessage,
 } from "@atom/ui/form";
 import { Input } from "@atom/ui/input";
+import { useNavigation } from "@atom/ui/navigation";
 import { PasswordInput } from "@atom/ui/password-input";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
 import type { DevLogin } from "@/lib/auth/dev-login";
@@ -27,8 +28,8 @@ const loginSchema = z.object({
 type LoginValues = z.infer<typeof loginSchema>;
 
 export function LoginForm({ devLogin }: { devLogin?: DevLogin }) {
-  const router = useRouter();
-  const search = useSearchParams();
+  const { search, navigate } = useNavigation();
+  const queryClient = useQueryClient();
 
   const form = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
@@ -56,8 +57,8 @@ export function LoginForm({ devLogin }: { devLogin?: DevLogin }) {
       return;
     }
 
-    router.replace(search.get("next") ?? "/dashboard");
-    router.refresh();
+    queryClient.clear();
+    navigate(search.get("next") ?? "/dashboard", { replace: true });
   }
 
   return (

@@ -13,8 +13,8 @@ import {
 } from "@atom/ui/alert-dialog";
 import { Button } from "@atom/ui/button";
 import { Label } from "@atom/ui/label";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { AtomGraphqlError, graphqlClient } from "@/lib/graphql/client";
@@ -45,7 +45,7 @@ export function RevokeCertificateButton({
 }: {
   credentialId: string;
 }) {
-  const router = useRouter();
+  const queryClient = useQueryClient();
   const [reason, setReason] = useState<string>("unspecified");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -59,7 +59,7 @@ export function RevokeCertificateButton({
       });
       toast.success("Certificate revoked");
       setOpen(false);
-      router.refresh();
+      void queryClient.invalidateQueries();
     } catch (caught) {
       const message =
         caught instanceof AtomGraphqlError

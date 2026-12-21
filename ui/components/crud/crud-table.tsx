@@ -1,13 +1,11 @@
 "use client";
 
-import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
 import { DataTable } from "@atom/ui/data-table";
+import { Link } from "@atom/ui/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ExternalLink, Plus } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import * as React from "react";
 import { toast } from "sonner";
 import {
@@ -51,14 +49,12 @@ export function CrudTable({
   total,
   page,
   limit,
-  source,
   serverFilters,
   showDeletedColumns = false,
   sortOptions,
 }: CrudTableProps) {
   const resource = requireResource(resourceKey);
-  const router = useRouter();
-  const _queryClient = useQueryClient();
+  const queryClient = useQueryClient();
   const [open, setOpen] = React.useState(false);
   const [inspected, setInspected] = React.useState<Row | null>(null);
   const [editingTenant, setEditingTenant] = React.useState<Row | null>(null);
@@ -66,10 +62,9 @@ export function CrudTable({
 
   const nameMap = useNameMap(extractIds(resourceKey, rows));
 
-  const refresh = React.useCallback(() => {
-    setOpen(false);
-    router.refresh();
-  }, [router]);
+  // A change here may show anywhere: in this list, in a filter's options, in
+  // the tenant switcher.
+  const refresh = () => void queryClient.invalidateQueries();
 
   const create = useMutation({
     mutationFn: async (input: Record<string, unknown>) => {
@@ -87,7 +82,7 @@ export function CrudTable({
     onSuccess: () => {
       toast.success(`${resource.title} item created`);
       setOpen(false);
-      router.refresh();
+      refresh();
     },
     onError: (error) => toast.error(error.message),
   });
@@ -120,7 +115,7 @@ export function CrudTable({
     },
     onSuccess: () => {
       toast.success(`${singularize(resource.title)} deleted`);
-      router.refresh();
+      refresh();
     },
     onError: (error) => toast.error(error.message),
   });
@@ -137,7 +132,7 @@ export function CrudTable({
     },
     onSuccess: () => {
       toast.success(`${singularize(resource.title)} restored`);
-      router.refresh();
+      refresh();
     },
     onError: (error) => toast.error(error.message),
   });
@@ -154,7 +149,7 @@ export function CrudTable({
     },
     onSuccess: () => {
       toast.success(`${singularize(resource.title)} permanently deleted`);
-      router.refresh();
+      refresh();
     },
     onError: (error) => toast.error(error.message),
   });
@@ -173,7 +168,7 @@ export function CrudTable({
       }),
     onSuccess: (_data, variables) => {
       toast.success(`Tenant ${tenantActionPastTense(variables.action)}`);
-      router.refresh();
+      refresh();
     },
     onError: (error) => toast.error(error.message),
   });
@@ -194,7 +189,7 @@ export function CrudTable({
       toast.success(
         `Entity ${variables.action === "enable" ? "enabled" : "disabled"}`,
       );
-      router.refresh();
+      refresh();
     },
     onError: (error) => toast.error(error.message),
   });
@@ -308,11 +303,6 @@ export function CrudTable({
         }}
         toolbar={
           <div className="flex items-center gap-2">
-            {source === "scaffold" ? (
-              <Badge variant="outline" className="text-muted-foreground">
-                Sample data
-              </Badge>
-            ) : null}
             {resource.createHref ? (
               // Resource owns a dedicated multi-step Create flow (e.g. PKI
               // authorities and certificates). Send the operator there instead
@@ -345,14 +335,17 @@ export function CrudTable({
       <CrudCreateSheet
         createIsPending={create.isPending}
         onOpenChange={setOpen}
-        onRefresh={refresh}
+        onRefresh={() => {
+          setOpen(false);
+          refresh();
+        }}
         onSubmitFallback={submit}
         open={open}
         resource={resource}
       />
       <CrudEditSheets
         editing={editingRows}
-        onRefresh={() => router.refresh()}
+        onRefresh={refresh}
         setters={editingSetters}
       />
       <CrudInspectSheet

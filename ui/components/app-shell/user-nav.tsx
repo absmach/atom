@@ -13,15 +13,15 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@atom/ui/dropdown-menu";
+import { Link, useNavigation } from "@atom/ui/navigation";
 import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
 } from "@atom/ui/sidebar";
+import { useQueryClient } from "@tanstack/react-query";
 import { Laptop, LogOut, Moon, Sun, User } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 
 function initials(name: string): string {
@@ -41,14 +41,16 @@ export function UserNav({
 }) {
   const { isMobile } = useSidebar();
   const { setTheme } = useTheme();
-  const router = useRouter();
+  const { navigate } = useNavigation();
+  const queryClient = useQueryClient();
 
   const abbr = initials(entityName);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
-    router.replace("/login");
-    router.refresh();
+    navigate("/login", { replace: true });
+    // What this caller could read is not the next one's.
+    queryClient.clear();
   }
 
   const avatarBlock = (

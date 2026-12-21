@@ -32,11 +32,10 @@ import {
 } from "@atom/ui/sheet";
 import { Textarea } from "@atom/ui/textarea";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { EditorView } from "@uiw/react-codemirror";
 import { Plus } from "lucide-react";
-import { useRouter } from "next/navigation";
 import * as React from "react";
 import { type Control, useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -368,7 +367,9 @@ export function ApiEndpointsTable({
   page: number;
   limit: number;
 }) {
-  const router = useRouter();
+  const queryClient = useQueryClient();
+  const refresh = () =>
+    void queryClient.invalidateQueries({ queryKey: ["api-endpoints"] });
   const [panel, setPanel] = React.useState<PanelState>(null);
 
   const create = useMutation({
@@ -377,7 +378,7 @@ export function ApiEndpointsTable({
     onSuccess: () => {
       toast.success("Endpoint created");
       setPanel(null);
-      router.refresh();
+      refresh();
     },
     onError: (err) => toast.error(err.message),
   });
@@ -388,7 +389,7 @@ export function ApiEndpointsTable({
     onSuccess: () => {
       toast.success("Endpoint updated");
       setPanel(null);
-      router.refresh();
+      refresh();
     },
     onError: (err) => toast.error(err.message),
   });
@@ -401,7 +402,7 @@ export function ApiEndpointsTable({
       }),
     onSuccess: (_, { enable }) => {
       toast.success(enable ? "Endpoint enabled" : "Endpoint disabled");
-      router.refresh();
+      refresh();
     },
     onError: (err) => toast.error(err.message),
   });

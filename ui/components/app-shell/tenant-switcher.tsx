@@ -8,6 +8,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@atom/ui/dropdown-menu";
+import { useNavigation } from "@atom/ui/navigation";
 import {
   SidebarMenu,
   SidebarMenuButton,
@@ -16,7 +17,6 @@ import {
 } from "@atom/ui/sidebar";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Check, ChevronsUpDown, Globe2 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import * as React from "react";
 import { useTenant } from "@/components/app-shell/tenant-provider";
 import { graphqlClient } from "@/lib/graphql/client";
@@ -43,8 +43,7 @@ type TenantsData = {
 export function TenantSwitcher() {
   const { isMobile } = useSidebar();
   const { selection, setTenant } = useTenant();
-  const router = useRouter();
-  const pathname = usePathname();
+  const { pathname, navigate } = useNavigation();
 
   const { data } = useQuery({
     queryKey: ["tenant-switcher"],
@@ -109,7 +108,7 @@ export function TenantSwitcher() {
                 onClick={() => {
                   setTenant(option);
                   // App data asks for a tenant: stay there once it has one.
-                  if (pathname !== "/data") router.push("/dashboard");
+                  if (pathname !== "/data") navigate("/dashboard");
                 }}
               >
                 <span className="flex-1">{option.name}</span>

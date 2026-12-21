@@ -1,6 +1,7 @@
 "use client";
 
 import { BrandMark } from "@atom/ui/brand";
+import { Link, useNavigation } from "@atom/ui/navigation";
 import {
   Sidebar,
   SidebarContent,
@@ -18,11 +19,8 @@ import {
   SidebarTrigger,
 } from "@atom/ui/sidebar";
 import { ChevronRight } from "lucide-react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import type * as React from "react";
 import { isAt, navSections, placeOf } from "@/components/app-shell/navigation";
-import { NextNavigation } from "@/components/app-shell/next-navigation";
 import { SessionRefresh } from "@/components/app-shell/session-refresh";
 import {
   TenantProvider,
@@ -45,32 +43,30 @@ export function AppShell({
   sessionExpiresAt: string;
 }) {
   return (
-    <NextNavigation>
-      <TenantProvider>
-        <SessionRefresh expiresAt={sessionExpiresAt} />
-        <SidebarProvider>
-          <AppSidebar entityName={entityName} entityKind={entityKind} />
-          <SidebarInset className="wash min-w-0">
-            <header className="flex h-12 shrink-0 items-center gap-2 px-3 lg:px-5">
-              <SidebarTrigger />
-              <Breadcrumb />
-              <ThemeToggle />
-            </header>
-            <main>
-              <div className="mx-auto flex w-full flex-col gap-6 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
-                {children}
-              </div>
-            </main>
-          </SidebarInset>
-        </SidebarProvider>
-      </TenantProvider>
-    </NextNavigation>
+    <TenantProvider>
+      <SessionRefresh expiresAt={sessionExpiresAt} />
+      <SidebarProvider>
+        <AppSidebar entityName={entityName} entityKind={entityKind} />
+        <SidebarInset className="wash min-w-0">
+          <header className="flex h-12 shrink-0 items-center gap-2 px-3 lg:px-5">
+            <SidebarTrigger />
+            <Breadcrumb />
+            <ThemeToggle />
+          </header>
+          <main>
+            <div className="mx-auto flex w-full flex-col gap-6 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
+              {children}
+            </div>
+          </main>
+        </SidebarInset>
+      </SidebarProvider>
+    </TenantProvider>
   );
 }
 
 function Breadcrumb() {
   const { selection } = useTenant();
-  const { item, title, below } = placeOf(usePathname());
+  const { item, title, below } = placeOf(useNavigation().pathname);
   return (
     <nav
       aria-label="Breadcrumb"
@@ -103,7 +99,7 @@ function AppSidebar({
   entityName: string;
   entityKind?: string;
 }) {
-  const pathname = usePathname();
+  const { pathname } = useNavigation();
   const { selection } = useTenant();
   const isTenantScoped = selection.id !== GLOBAL_TENANT;
   const visibleSections = navSections

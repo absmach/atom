@@ -1,8 +1,12 @@
-import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
+"use client";
+
+import { useNavigation } from "@atom/ui/navigation";
 import { PageHeader } from "@atom/ui/page-header";
-import { Database } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ApiEndpointsLoading } from "@/components/endpoints/api-endpoints-loading";
 import { ApiEndpointsTable } from "@/components/endpoints/api-endpoints-table";
-import { graphqlServer } from "@/lib/graphql/server";
+import { LoadProblem } from "@/components/load-problem";
+import { graphqlClient } from "@/lib/graphql/client";
 
 const LIMIT = 50;
 
@@ -41,34 +45,23 @@ const ENDPOINTS_QUERY = `
   }
 `;
 
-export async function ApiEndpointsWorkspace({
-  searchParams,
-}: {
-  searchParams: Record<string, string | string[] | undefined>;
-}) {
-  const rawPage = searchParams["endpoints.page"];
-  const page = Math.max(
-    1,
-    Number(Array.isArray(rawPage) ? rawPage[0] : (rawPage ?? "1")) || 1,
-  );
-  const offset = (page - 1) * LIMIT;
-
-  let rows: ApiEndpointRow[] = [];
-  let total = 0;
-  let fetchError: Error | null = null;
-
-  try {
-    const endpointsData = await graphqlServer<{
-      apiEndpoints: { items: ApiEndpointRow[]; total: number };
-    }>({
-      query: ENDPOINTS_QUERY,
-      variables: { limit: LIMIT, offset },
-    });
-    rows = endpointsData.apiEndpoints.items;
-    total = endpointsData.apiEndpoints.total;
-  } catch (err) {
-    fetchError = err instanceof Error ? err : new Error("Data request failed");
-  }
+export function ApiEndpointsWorkspace() {
+  const { search } = useNavigation();
+  const page = Math.max(1, Number(search.get("endpoints.page")) || 1);
+  const { data, error, refetch } = useQuery({
+    queryKey: ["api-endpoints", page],
+    queryFn: async ({ signal }) => {
+      const { apiEndpoints } = await graphqlClient<{
+        apiEndpoints: { items: ApiEndpointRow[]; total: number };
+      }>({
+        query: ENDPOINTS_QUERY,
+        variables: { limit: LIMIT, offset: (page - 1) * LIMIT },
+        signal,
+      });
+      return apiEndpoints;
+    },
+    placeholderData: (previous) => previous,
+  });
 
   return (
     <section className="grid gap-4">
@@ -77,16 +70,23 @@ export async function ApiEndpointsWorkspace({
         title="API Endpoints"
         description="Custom HTTP routes backed by Atom GraphQL operations, request validation, response mapping, and execution auth controls."
       />
-
-      {fetchError ? (
-        <Alert variant="destructive">
-          <Database className="size-4" />
-          <AlertTitle>Failed to load endpoints</AlertTitle>
-          <AlertDescription>{fetchError.message}</AlertDescription>
-        </Alert>
+      {error ? (
+        <LoadProblem
+          what="API endpoints"
+          error={error}
+          retry={() => void refetch()}
+        />
       ) : null}
-
-      <ApiEndpointsTable limit={LIMIT} page={page} rows={rows} total={total} />
+      {data ? (
+        <ApiEndpointsTable
+          limit={LIMIT}
+          page={page}
+          rows={data.items}
+          total={data.total}
+        />
+      ) : error ? null : (
+        <ApiEndpointsLoading />
+      )}
     </section>
   );
 }

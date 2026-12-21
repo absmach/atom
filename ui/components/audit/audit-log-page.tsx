@@ -15,6 +15,7 @@ import {
 import { Input } from "@atom/ui/input";
 import { JsonEditor } from "@atom/ui/json-editor";
 import { Label } from "@atom/ui/label";
+import { Link, useNavigation } from "@atom/ui/navigation";
 import {
   Select,
   SelectContent,
@@ -51,8 +52,6 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
 import { useTenant } from "@/components/app-shell/tenant-provider";
 import { AuditExportDialog } from "@/components/audit/audit-export-dialog";
@@ -153,9 +152,7 @@ type AuditRetentionResponse = {
 // ─── URL param hook ───────────────────────────────────────────────────────────
 
 function useAuditParams() {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
+  const { pathname, search: searchParams, navigate } = useNavigation();
 
   const page = Math.max(1, Number(searchParams.get("audit.page") ?? "1") || 1);
   const rawLimit = Number(
@@ -181,11 +178,11 @@ function useAuditParams() {
 
   function setParams(updates: Record<string, string | null>, resetPage = true) {
     const merged = resetPage ? { ...updates, "audit.page": null } : updates;
-    router.push(buildUrl(merged));
+    navigate(buildUrl(merged));
   }
 
   function clearFilters() {
-    router.push(pathname);
+    navigate(pathname);
   }
 
   return {

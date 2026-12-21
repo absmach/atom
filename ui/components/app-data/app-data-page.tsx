@@ -2,6 +2,7 @@
 
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Button } from "@atom/ui/button";
+import { useNavigation } from "@atom/ui/navigation";
 import {
   Select,
   SelectContent,
@@ -26,7 +27,6 @@ import {
 } from "@atom/ui/table";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
 import { FieldValue } from "@/components/app-data/field-value";
 import { useTenant } from "@/components/app-shell/tenant-provider";
@@ -52,9 +52,8 @@ const ANY = "__any__";
 export function AppDataPage() {
   const { selection } = useTenant();
   const tenantId = tenantQueryValue(selection);
-  const router = useRouter();
-  const pathname = usePathname();
-  const wanted = useSearchParams().get("model");
+  const { pathname, search, navigate } = useNavigation();
+  const wanted = search.get("model");
 
   const { data, error } = useQuery({
     queryKey: ["app-models"],
@@ -88,7 +87,7 @@ export function AppDataPage() {
             variant={m.name === model.name ? "default" : "outline"}
             aria-current={m.name === model.name ? "page" : undefined}
             onClick={() =>
-              router.push(`${pathname}?model=${encodeURIComponent(m.name)}`)
+              navigate(`${pathname}?model=${encodeURIComponent(m.name)}`)
             }
           >
             {fieldLabel(m.name)}

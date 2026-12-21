@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useNavigation } from "@atom/ui/navigation";
 import * as React from "react";
 
 const MAX_REFRESH_LEEWAY_MS = 5 * 60 * 1000;
@@ -10,7 +10,7 @@ const RETRY_DELAY_MS = 30 * 1000;
 const REAUTH_PATH = "/login?reauth=1";
 
 export function SessionRefresh({ expiresAt }: { expiresAt: string }) {
-  const router = useRouter();
+  const { navigate } = useNavigation();
   const [nextExpiresAt, setNextExpiresAt] = React.useState(expiresAt);
 
   React.useEffect(() => {
@@ -23,8 +23,7 @@ export function SessionRefresh({ expiresAt }: { expiresAt: string }) {
     let cancelled = false;
 
     function reauthenticate() {
-      router.replace(REAUTH_PATH);
-      router.refresh();
+      navigate(REAUTH_PATH, { replace: true });
     }
 
     function clearTimer() {
@@ -131,7 +130,7 @@ export function SessionRefresh({ expiresAt }: { expiresAt: string }) {
       window.removeEventListener("focus", refreshIfNearExpiry);
       document.removeEventListener("visibilitychange", refreshIfNearExpiry);
     };
-  }, [nextExpiresAt, router]);
+  }, [nextExpiresAt, navigate]);
 
   return null;
 }

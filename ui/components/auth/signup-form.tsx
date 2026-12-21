@@ -11,10 +11,10 @@ import {
   FormMessage,
 } from "@atom/ui/form";
 import { Input } from "@atom/ui/input";
+import { Link } from "@atom/ui/navigation";
 import { PasswordInput } from "@atom/ui/password-input";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, UserPlus } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import * as z from "zod";

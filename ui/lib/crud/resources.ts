@@ -1,11 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import {
-  Building2,
-  FileKey,
-  Fingerprint,
-  Landmark,
-  ScrollText,
-} from "lucide-react";
+import { Building2, FileKey, Fingerprint, Landmark } from "lucide-react";
 
 export type CrudAction = "create" | "read" | "update" | "delete";
 
@@ -36,7 +30,7 @@ export type CrudResource = {
   description: string;
   icon: LucideIcon;
   queryName: string;
-  listQuery?: string;
+  listQuery: string;
   createMutation?: string;
   deleteMutation?: string;
   /**
@@ -72,7 +66,6 @@ export type CrudResource = {
     label: string;
     priority?: "high" | "medium" | "low";
   }>;
-  sampleRows: Array<Record<string, unknown>>;
   missing: Partial<Record<CrudAction, string>>;
 };
 
@@ -136,9 +129,6 @@ export const crudResources: CrudResource[] = [
       { key: "createdAt", label: "Created", priority: "low" },
       { key: "updatedAt", label: "Updated", priority: "low" },
     ],
-    sampleRows: [
-      { id: "global", name: "Global", alias: "-", status: "active" },
-    ],
     missing: {},
   },
   {
@@ -196,47 +186,11 @@ export const crudResources: CrudResource[] = [
       { key: "createdAt", label: "Created", priority: "low" },
       { key: "updatedAt", label: "Updated", priority: "low" },
     ],
-    sampleRows: [
-      {
-        id: "demo-entity",
-        name: "sensor-gateway-01",
-        externalId: "SN-001",
-        kind: "device",
-        status: "active",
-        tenantId: "factory-a",
-      },
-    ],
     missing: {},
   },
 ];
 
 export const secondaryResources: CrudResource[] = [
-  {
-    key: "audit",
-    title: "Audit Logs",
-    route: "/audit",
-    description: "Immutable identity and authorization activity.",
-    icon: ScrollText,
-    queryName: "auditLogs",
-    columns: [
-      { key: "event", label: "Event", priority: "high" },
-      { key: "outcome", label: "Outcome", priority: "high" },
-      { key: "createdAt", label: "Time", priority: "medium" },
-    ],
-    sampleRows: [
-      {
-        id: "audit-demo",
-        event: "authz.check",
-        outcome: "allow",
-        createdAt: "recently",
-      },
-    ],
-    missing: {
-      create: "Audit logs are system-written.",
-      update: "Audit logs are immutable.",
-      delete: "Audit logs are immutable.",
-    },
-  },
   {
     key: "pki-authorities",
     title: "PKI Authorities",
@@ -256,15 +210,6 @@ export const secondaryResources: CrudResource[] = [
       { key: "tenantId", label: "Tenant", priority: "medium" },
       { key: "notAfter", label: "Not after", priority: "medium" },
       { key: "createdAt", label: "Created", priority: "low" },
-    ],
-    sampleRows: [
-      {
-        id: "authority-demo",
-        kind: "tenant_intermediate",
-        subject: "CN=demo-tenant intermediate",
-        status: "active",
-        version: 1,
-      },
     ],
     missing: {
       create:
@@ -297,14 +242,6 @@ export const secondaryResources: CrudResource[] = [
       { key: "expiresAt", label: "Expires", priority: "medium" },
       { key: "fingerprintSha256", label: "Fingerprint", priority: "low" },
       { key: "createdAt", label: "Issued", priority: "low" },
-    ],
-    sampleRows: [
-      {
-        credentialId: "cert-demo",
-        serialNumber: "01",
-        entityId: "device-01",
-        status: "active",
-      },
     ],
     missing: {
       create:

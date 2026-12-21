@@ -1,3 +1,4 @@
+import { TestNavigation } from "@atom/ui/testing";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,13 +9,7 @@ import type { AppField, AppModel } from "@/lib/app-data";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
-  searchParams: new URLSearchParams(),
-}));
-
-vi.mock("next/navigation", () => ({
-  usePathname: () => "/data",
-  useRouter: () => ({ push: mocks.push }),
-  useSearchParams: () => mocks.searchParams,
+  search: "",
 }));
 
 function field(name: string, type = "text", more: Partial<AppField> = {}) {
@@ -48,7 +43,7 @@ describe("AppDataPage", () => {
     records = [];
     total = 0;
     mocks.push.mockReset();
-    mocks.searchParams = new URLSearchParams();
+    mocks.search = "";
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       if (url === "/api/app/models")
         return Response.json({ tenant_model: "Workspace", items: models });
@@ -70,7 +65,13 @@ describe("AppDataPage", () => {
             setTenant: () => {},
           }}
         >
-          <AppDataPage />
+          <TestNavigation
+            pathname="/data"
+            search={mocks.search}
+            navigate={mocks.push}
+          >
+            <AppDataPage />
+          </TestNavigation>
         </TenantContext.Provider>
       </QueryClientProvider>,
     );
@@ -90,7 +91,7 @@ describe("AppDataPage", () => {
   });
 
   it("shows the name of a reference, or its id when the name is hidden", async () => {
-    mocks.searchParams = new URLSearchParams("model=Alarm");
+    mocks.search = "model=Alarm";
     records = [
       { id: "a1", channel: "11111111-aaaa", "channel.name": "telemetry" },
       { id: "a2", channel: "22222222-bbbb", "channel.name": null },
