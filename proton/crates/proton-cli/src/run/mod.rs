@@ -218,9 +218,7 @@ impl Run {
     /// Run the project as it is now, if it would work.
     fn reload(&mut self) {
         let ok = check(&self.dir).and_then(|d| match &self.ran {
-            Some((on, ran)) if *on == d => {
-                database::check_history(ran, &database::migrations(&self.dir, d))
-            }
+            Some((on, ran)) if *on == d => draft::step(&self.dir, d, ran).map(|_| ()),
             // Another database than it ran on.
             _ => Ok(()),
         });
@@ -257,8 +255,11 @@ impl Run {
             self.tell(Event::OldSeeds);
         }
         let files = database::migrations(&self.dir, d);
+        if let Some(step) = draft::step(&self.dir, d, &c.applied()?)? {
+            c.follow(&step)?;
+            self.tell(Event::Log(format!("The database follows {}", step.name)));
+        }
         let ran = c.applied()?;
-        database::check_history(&ran, &files)?;
         self.ran = Some((d, ran));
         if !database::give_passwords(&mut c)? {
             // Atom's first start makes its own tables.

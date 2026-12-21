@@ -33,7 +33,9 @@ proton migrate --finish
 ```
 
 Finish the draft before you deploy it. `--discard` deletes it, and its
-changes wait for a migration again.
+changes wait for a migration again. Your development database keeps its rows
+and applies what changed between two versions. If that would lose data, it
+asks for a reset.
 
 ## Check for drift
 

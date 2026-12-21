@@ -210,6 +210,27 @@ impl Conn {
     /// a transaction builds its indexes the plain way here.
     pub fn apply(&mut self, name: &str, sql: &str) -> Result<()> {
         let record = self.record("app_migrations", name, sql);
+        self.change(sql, &record)
+            .with_context(|| format!("applying {name}"))
+    }
+
+    /// Follow a draft this database has to its version of now.
+    pub fn follow(&mut self, step: &crate::draft::Step) -> Result<()> {
+        let name = step.name.replace('\'', "''");
+        let record = format!(
+            "DELETE FROM app_migrations WHERE name = '{name}';\n{}",
+            self.record("app_migrations", &step.name, &step.text)
+        );
+        self.change(&step.sql, &record).with_context(|| {
+            format!(
+                "the database cannot follow the draft {}: reset it",
+                step.name
+            )
+        })
+    }
+
+    /// Run a migration's `sql` and the statement that records it, together.
+    fn change(&mut self, sql: &str, record: &str) -> Result<()> {
         let sql = proton_core::migrate::script(sql);
         // SQLite rebuilds tables to change columns; foreign keys must be off
         // meanwhile, which only takes effect outside a transaction.
@@ -219,7 +240,6 @@ impl Conn {
         }
         let r = self
             .batch(&format!("BEGIN;\n{sql}\n;\n{record}\nCOMMIT;"))
-            .with_context(|| format!("applying {name}"))
             .inspect_err(|_| {
                 let _ = self.batch("ROLLBACK;");
             });

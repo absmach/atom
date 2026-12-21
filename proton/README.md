@@ -518,7 +518,10 @@ deletes the file, and its changes wait for a migration again. `schema.json`
 names the open draft. Finish it before you deploy: a database refuses a
 migration that changed after it ran.
 
-SQL you add to a draft stays when
+The development database follows a draft with the difference between the
+version it has and the new one, so its rows stay. Where that would lose data,
+such as a field that is gone, it asks for a reset instead. What each version
+gives is kept in `.proton/drafts/` for this. SQL you add to a draft stays when
 it stands between `-- proton: keep` and `-- proton: end`; after any other edit
 the draft no longer follows the model, and waits to be finished.
 

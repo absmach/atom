@@ -66,7 +66,7 @@ pub fn check_history(applied: &[(String, String)], files: &[(String, String)]) -
     for (i, old) in applied.iter().enumerate() {
         ensure!(
             now.get(i) == Some(old),
-            "migration {} changed after it ran: reset the database",
+            "migration {} changed or went after it ran: reset the database",
             old.0
         );
     }

@@ -2,14 +2,19 @@
 //! like any other, written anew from the tables before it at each change of
 //! the model, until someone finishes or discards it. The snapshot
 //! (`schema.json`) says which file it is.
+//!
+//! A database that applied a draft follows it to its next version with the
+//! difference between the two, where that is safe. For that the tables of
+//! each version are kept in `.proton/drafts/`, by the checksum of its file.
 
+use crate::db;
 use crate::migrations::{folder, kept, load, script, snapshot_path, Migrations};
 use anyhow::{bail, ensure, Context, Result};
 use proton_core::migrate::{self, Before, Change};
-use proton_core::sql::{self, Dialect};
+use proton_core::sql::{self, Dialect, Table};
 use proton_core::Schema;
-use serde::Serialize;
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 #[derive(Clone, Serialize)]
@@ -20,6 +25,24 @@ pub struct Draft {
     /// Changed by hand outside a `-- proton: keep` block, so it no longer
     /// follows the model: writing it anew would lose that.
     pub by_hand: bool,
+}
+
+/// What a version of a draft gives.
+#[derive(Serialize, Deserialize)]
+struct Version {
+    tables: Vec<Table>,
+    principal_view: Option<String>,
+    /// Its SQL written by hand.
+    kept: String,
+}
+
+fn versions(root: &Path, d: Dialect) -> PathBuf {
+    root.join(".proton/drafts").join(db::dialect_dir(d))
+}
+
+fn version(root: &Path, d: Dialect, sum: &str) -> Option<Version> {
+    let text = std::fs::read_to_string(versions(root, d).join(format!("{sum}.json"))).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 impl Migrations {
@@ -57,6 +80,9 @@ impl Migrations {
         let written = self.write(root, schema, name)?;
         let mut m = load(root, schema, d)?;
         let last = m.files.last().context("the draft was not written")?;
+        // Of the draft before this one, no database is behind any more.
+        let _ = std::fs::remove_dir_all(versions(root, d));
+        m.remember(root, &last.text, "")?;
         m.snapshot.draft = Some(Before {
             file: last.name.clone(),
             tables,
@@ -95,10 +121,24 @@ impl Migrations {
             .files
             .insert(file.clone(), migrate::checksum(&text));
         let text = text + &blocks;
+        self.remember(root, &text, &blocks)?;
         let file = format!("{}/{file}", folder(self.dialect));
         std::fs::write(root.join(&file), text)?;
         self.save(root)?;
         Ok(Some(file))
+    }
+
+    /// Keep what this version of the draft gives.
+    fn remember(&self, root: &Path, text: &str, kept: &str) -> Result<()> {
+        let dir = versions(root, self.dialect);
+        std::fs::create_dir_all(&dir)?;
+        let version = Version {
+            tables: self.snapshot.tables.clone(),
+            principal_view: self.snapshot.principal_view.clone(),
+            kept: kept.into(),
+        };
+        let file = dir.join(format!("{}.json", db::checksum(text)));
+        Ok(std::fs::write(file, serde_json::to_string(&version)?)?)
     }
 }
 
@@ -158,10 +198,54 @@ pub fn discard(root: &Path, schema: &Schema, d: Dialect, force: bool) -> Result<
     Ok(format!("{}/{}", folder(d), draft.file))
 }
 
+/// What brings a database from the version of a draft it has to this one.
+pub struct Step {
+    pub name: String,
+    pub sql: String,
+    /// The file as it is now, which the database is to have on record.
+    pub text: String,
+}
+
+/// Whether a database that `applied` these migrations can go on with the
+/// files as they are, after a [`Step`] when its last one is a draft that
+/// changed since. An error when it has to be made anew.
+pub fn step(root: &Path, d: Dialect, applied: &[(String, String)]) -> Result<Option<Step>> {
+    let files = db::sql_files(&root.join(folder(d)));
+    let Err(changed) = crate::run::database::check_history(applied, &files) else {
+        return Ok(None);
+    };
+    let Some(((name, had), earlier)) = applied.split_last() else {
+        return Err(changed);
+    };
+    let Some((_, text)) = files.get(earlier.len()).filter(|f| f.0 == *name) else {
+        return Err(changed);
+    };
+    if crate::run::database::check_history(earlier, &files).is_err() {
+        return Err(changed);
+    }
+    let versions = version(root, d, had).zip(version(root, d, &db::checksum(text)));
+    let Some((old, new)) = versions.filter(|(old, new)| old.kept == new.kept) else {
+        return Err(changed);
+    };
+    let changes = migrate::diff(&old.tables, &new.tables, d);
+    if let Some(c) = changes.iter().find(|c| c.commented) {
+        bail!(
+            "the draft {name} changed, and the database cannot follow without losing data ({}): reset the database",
+            c.note.as_deref().unwrap_or("a change left to you")
+        );
+    }
+    let view = (old.principal_view != new.principal_view).then_some(new.principal_view.as_deref());
+    Ok(Some(Step {
+        name: name.clone(),
+        sql: script(name, &changes, view),
+        text: text.clone(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::db::Conn;
 
     /// A project with `item`'s fields as `fields` has them.
     fn project(dir: &Path, fields: &str) -> Schema {
@@ -266,5 +350,78 @@ mod tests {
         load(&dir, &s, d).unwrap().write(&dir, &s, "size").unwrap();
         assert_eq!(load(&dir, &s, d).unwrap().files.len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn a_database_follows(d: Dialect, mut c: Conn) {
+        let dir = folder_for("database", d);
+        let files = || db::sql_files(&dir.join(folder(d)));
+        let s = project(&dir, ", note?: String");
+        load(&dir, &s, d).unwrap().draft(&dir, &s, "").unwrap();
+        c.applied().unwrap();
+        for (name, text) in files() {
+            c.apply(&name, &text).unwrap();
+        }
+        c.batch(match d {
+            Dialect::Sqlite => {
+                "INSERT INTO tenants (id, name) VALUES (x'01', 'Acme');
+                 INSERT INTO item (id, shop_id, note) VALUES (x'02', x'01', 'kept');"
+            }
+            Dialect::Postgres => {
+                "INSERT INTO tenants (id, name) VALUES ('00000000-0000-0000-0000-000000000001', 'Acme');
+                 INSERT INTO item (id, shop_id, note) VALUES ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'kept');"
+            }
+        })
+        .unwrap();
+        assert!(step(&dir, d, &c.applied().unwrap()).unwrap().is_none());
+
+        // Two versions later, with its rows.
+        for fields in [
+            ", note?: String, size?: Long",
+            ", note?: String, size?: Long, color?: String",
+        ] {
+            let s = project(&dir, fields);
+            follow(&dir, &s, d).unwrap().unwrap();
+        }
+        let next = step(&dir, d, &c.applied().unwrap()).unwrap().unwrap();
+        c.follow(&next).unwrap();
+        assert_eq!(c.applied().unwrap(), db::checksums(&files()));
+        let rows = c.query("SELECT note, size, color FROM item").unwrap().1;
+        assert_eq!(rows, [["kept", "NULL", "NULL"]]);
+
+        // What would lose data, or fails on the rows, is left to a reset.
+        let had = c.applied().unwrap();
+        let s = project(&dir, ", size?: Long, color?: String");
+        follow(&dir, &s, d).unwrap().unwrap();
+        let e = step(&dir, d, &had).err().unwrap().to_string();
+        assert!(e.contains("reset the database"), "{e}");
+        let s = project(
+            &dir,
+            ", note?: String, size?: Long, color?: String, code: String",
+        );
+        follow(&dir, &s, d).unwrap().unwrap();
+        let next = step(&dir, d, &had).unwrap().unwrap();
+        assert!(c
+            .follow(&next)
+            .unwrap_err()
+            .to_string()
+            .contains("reset it"));
+        assert_eq!(c.applied().unwrap(), had);
+        // A version nobody kept is no draft to follow.
+        std::fs::remove_dir_all(versions(&dir, d)).unwrap();
+        assert!(step(&dir, d, &had).is_err());
+        c.drop_scratch();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sqlite_database_follows_a_draft() {
+        a_database_follows(Dialect::Sqlite, db::memory().unwrap());
+    }
+
+    /// Needs Docker: `cargo test -p proton-cli -- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_postgres_database_follows_a_draft() {
+        a_database_follows(Dialect::Postgres, db::scratch_pg().unwrap());
     }
 }
