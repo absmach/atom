@@ -10,7 +10,7 @@ pub mod process;
 mod web;
 
 use crate::db;
-use crate::{docker_pg, migrations, reset};
+use crate::{docker_pg, draft, migrations, reset};
 use anyhow::{bail, ensure, Result};
 use database::Person;
 use proton_core::project;
@@ -178,6 +178,7 @@ fn check(dir: &Path) -> Result<Dialect> {
         "this project is not for Atom: put `runtime = \"atom\"` in proton.toml"
     );
     let (d, folder) = (p.database, db::dialect_dir(p.database));
+    draft::follow(dir, schema, d)?;
     for (name, text) in database::migrations(dir, d) {
         if let Some(note) = proton_core::migrate::unhandled(&text).first() {
             bail!("migrations/{folder}/{name} has a change left for you to make: {note}");

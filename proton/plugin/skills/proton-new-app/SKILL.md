@@ -148,7 +148,7 @@ assumptions. Ask whether to build it or what to change.
    or weaken a property on your own.
 8. Mark the text people will look records up by with `@search`: only that is
    searched. Run `advise` and add the indexes that serve real lists. Then `migrate` with
-   `write` for the project's database (`postgres`, unless `proton.toml` names
+   `write` and `draft` for the project's database (`postgres`, unless `proton.toml` names
    `sqlite`), and `check` with `migrations`.
 9. Write `seeds/0001_demo.toml`: sample data to sign in to and look at, in
    the fixture format of `access.tests.toml`. At least two tenants, someone in

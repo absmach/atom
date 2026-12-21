@@ -2,6 +2,7 @@
 //! SQL files and `schema.json`, the snapshot of what Proton generated last
 //! (see `proton_core::migrate`).
 
+use crate::draft::Draft;
 use anyhow::{Context, Result};
 use proton_core::migrate::{self, Change, Snapshot};
 use proton_core::sql::{self, Dialect};
@@ -29,18 +30,20 @@ pub struct Migrations {
     /// migration (`Some(None)`: it is gone).
     #[serde(skip)]
     view_change: Option<Option<String>>,
+    /// The last file, while it still follows the model.
+    pub draft: Option<Draft>,
     #[serde(skip)]
-    snapshot: Snapshot,
+    pub(crate) snapshot: Snapshot,
 }
 
-fn folder(d: Dialect) -> &'static str {
+pub(crate) fn folder(d: Dialect) -> &'static str {
     match d {
         Dialect::Postgres => "migrations/postgres",
         Dialect::Sqlite => "migrations/sqlite",
     }
 }
 
-fn snapshot_path(root: &Path, d: Dialect) -> PathBuf {
+pub(crate) fn snapshot_path(root: &Path, d: Dialect) -> PathBuf {
     root.join(folder(d)).join("schema.json")
 }
 
@@ -66,14 +69,38 @@ pub fn load(root: &Path, schema: &Schema, d: Dialect) -> Result<Migrations> {
     let pending = migrate::diff(&snapshot.tables, &sql::tables(schema, d), d);
     let view = sql::principal_view(schema, d);
     let view_change = (view != snapshot.principal_view).then_some(view);
-    Ok(Migrations {
+    let mut m = Migrations {
         dialect: d,
         dir: folder(d).into(),
         files,
         pending,
         view_change,
+        draft: None,
         snapshot,
-    })
+    };
+    m.draft = m.read_draft();
+    Ok(m)
+}
+
+/// `changes` as SQL, with the `principal_info` view when that changes too: it
+/// is dropped first and made again last, so that table changes never trip
+/// over it.
+pub(crate) fn script(title: &str, changes: &[Change], view: Option<Option<&str>>) -> String {
+    let mut text = migrate::render(title, changes);
+    if let Some(view) = view {
+        let drop = "DROP VIEW IF EXISTS \"principal_info\";\n\n";
+        match text.find("\n\n") {
+            Some(i) => text.insert_str(i + 2, drop),
+            None => text.push_str(drop),
+        }
+        if let Some(v) = view {
+            if !text.ends_with("\n\n") {
+                text.push('\n');
+            }
+            text.push_str(v);
+        }
+    }
+    text
 }
 
 impl Migrations {
@@ -88,24 +115,9 @@ impl Migrations {
         self.pending.is_empty() && self.view_change.is_none()
     }
 
-    /// The pending changes as SQL, the view included: it is dropped first and
-    /// made again last, so that table changes never trip over it.
+    /// The pending changes as SQL, the view included.
     pub fn render(&self, title: &str) -> String {
-        let mut text = migrate::render(title, &self.pending);
-        if let Some(view) = &self.view_change {
-            let drop = "DROP VIEW IF EXISTS \"principal_info\";\n\n";
-            match text.find("\n\n") {
-                Some(i) => text.insert_str(i + 2, drop),
-                None => text.push_str(drop),
-            }
-            if let Some(v) = view {
-                if !text.ends_with("\n\n") {
-                    text.push('\n');
-                }
-                text.push_str(v);
-            }
-        }
-        text
+        script(title, &self.pending, self.view_change())
     }
 
     /// The tables as the migration files create them, if there are any.
@@ -128,7 +140,7 @@ impl Migrations {
         Ok(self.write_files(root, schema, name, false)?.pop())
     }
 
-    /// [`write`](Self::write), and with `concurrently` the indexes on tables
+    /// [`write`](Self::write), which brings an open draft up to date, and with `concurrently` the indexes on tables
     /// that exist already in a file of their own after it, built while the
     /// tables are written to (PostgreSQL only). The files written.
     pub fn write_files(
@@ -143,6 +155,12 @@ impl Migrations {
         }
         if self.up_to_date() {
             return Ok(Vec::new());
+        }
+        if self.draft.is_some() {
+            if concurrently {
+                anyhow::bail!("finish the draft first: it builds its indexes with the rest");
+            }
+            return Ok(self.rewrite(root, schema)?.into_iter().collect());
         }
         let mut builds = Vec::new();
         if concurrently {
@@ -197,7 +215,7 @@ const KEEP: &str = "-- proton: keep";
 const END: &str = "-- proton: end";
 
 /// `text` without its kept blocks, and the blocks (each with its markers).
-fn kept(name: &str, text: &str) -> Result<(String, Vec<String>)> {
+pub(crate) fn kept(name: &str, text: &str) -> Result<(String, Vec<String>)> {
     let (mut outside, mut blocks) = (String::new(), Vec::new());
     let mut block: Option<String> = None;
     for line in text.split_inclusive('\n') {

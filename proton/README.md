@@ -242,7 +242,7 @@ caller's role (`"member"` for a member with none).
 | `proton explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
 | `proton cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
 | `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
-| `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
+| `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--draft` writes one that follows the model until `--finish` or `--discard`; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
 | `proton run [dir]` | run the app: Atom on a database of its own, and Atom's console; starts again when the project changes |
 | `proton ui plan [dir]` | suggest the screens of the app's UI from the models and the access rules, and write them to `ui/screens.toml` for you to change |
 | `proton ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
@@ -493,7 +493,7 @@ started from the app needs nothing else installed.
 ## Migrations
 
 The tables are yours to adjust; the row filters are not. `proton migrate`
-(or **Generate migration** in Studio's Data tab) writes the table changes
+(or **Generate migration** in Studio's Data tab, as a draft) writes the table changes
 since the last migration as a numbered file in `migrations/postgres/` or
 `migrations/sqlite/`, beside `schema.json`, a snapshot of what it generated.
 New tables, columns and indexes are written as SQL; anything that can lose
@@ -507,6 +507,20 @@ only what the schema changed, and `proton test --sql` / `--pg` build their
 tables from these files, so your edits run against the test cases. Row
 filters are generated from the policies on every query and never written to
 a migration: they are what the proofs are about.
+
+**Drafts.** One change to the model often takes several edits. A draft is a
+last migration that follows them: `proton migrate --draft` (what **Generate
+migration** in Studio does, and the `migrate` MCP tool with `draft`) writes
+it, and from then on Studio, `proton run` and `proton migrate` write it anew
+at each change of the model. **Finish** (`--finish`) makes it a migration like
+the others, and the next change starts another; **Discard** (`--discard`)
+deletes the file, and its changes wait for a migration again. `schema.json`
+names the open draft. Finish it before you deploy: a database refuses a
+migration that changed after it ran.
+
+SQL you add to a draft stays when
+it stands between `-- proton: keep` and `-- proton: end`; after any other edit
+the draft no longer follows the model, and waits to be finished.
 
 **Indexes.** A declared index is named after its table and columns
 (`task_workspace_id_status_ix`), so the order in `@indexes` does not matter.
@@ -617,8 +631,9 @@ proton run --no-console   # Atom alone
 When the schema, the policies, `proton.toml` or a migration changes,
 Atom starts again on it. A change that would not work, such as a policy that
 does not compile or a model change with no migration yet, leaves the last
-version running and says why. A changed seed file, or an edited migration that
-was already applied, needs **Reset and reseed** (`--fresh`).
+version running and says why. An open [draft](#migrations) follows
+the model by itself. A changed seed file, or an edited migration that was
+already applied, needs **Reset and reseed** (`--fresh`).
 
 When `ui/ui.toml` says how to start [the app's own UI](#build-the-ui), the run
 installs and serves it too, with Atom under `/atom/`, and follows its changes.

@@ -257,15 +257,18 @@ why = "members find their projects by name"
 ## Migrations
 
 Tables reach the database through `migrations/<dialect>/NNNN_*.sql`. After a
-schema change, call `migrate` with `write: true` (or `proton migrate .
---name "..."`) to write the next file, then read it: `-- review:` lines are
+schema change, call `migrate` with `write: true` and `draft: true` (or
+`proton migrate . --draft --name "..."`). An open draft is brought up to date
+instead of adding a file, so do this after each change; leave `finish` to the
+person, or ask them when the change is done. Then read the file: `-- review:` lines are
 changes Proton will not make on its own (dropping data, rebuilding a table);
 decide them with the user. Remove each marker or rename it to `-- reviewed:`
 after resolving it. You may edit migration files (indexes, column
 types, data backfills); `proton test . --sql` (or `--pg`) runs the cases on the
 tables they create. Put SQL that must outlive a squash (triggers, partial or
 expression indexes) between `-- proton: keep` and `-- proton: end` lines; a
-squash carries those blocks and refuses other edits. After editing migrations, call `check` with
+squash and a draft carry those blocks; a squash refuses other edits, and a
+draft with others stops following the model. After editing migrations, call `check` with
 `migrations: true` (or `proton check . --migrations`): the files must still
 give the tables Cedar describes (columns, types, NULL, defaults, foreign keys,
 unique and check constraints; indexes and extra nullable columns are free).

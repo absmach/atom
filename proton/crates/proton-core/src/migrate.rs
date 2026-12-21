@@ -26,6 +26,19 @@ pub struct Snapshot {
     /// On Atom, the `principal_info` view as of the last migration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub principal_view: Option<String>,
+    /// The last migration is a draft, which still follows the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Before>,
+}
+
+/// What there was before a draft.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Before {
+    /// The draft.
+    pub file: String,
+    pub tables: Vec<Table>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal_view: Option<String>,
 }
 
 impl Snapshot {
@@ -35,6 +48,7 @@ impl Snapshot {
             tables: Vec::new(),
             files: BTreeMap::new(),
             principal_view: None,
+            draft: None,
         }
     }
 

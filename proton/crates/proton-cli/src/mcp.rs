@@ -108,15 +108,18 @@ fn tools() -> Value {
               "field": { "type": "string", "description": "For a field decision: read or update this field" } },
             "required": ["caller", "model", "id"] } },
         { "name": "test", "description": "Run access.tests.toml through Cedar and the evaluator: its cases, and its [[list]] cases (what a caller finds listing a model, with search words). Returns failed cases and counts.", "inputSchema": only_dir },
-        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. Destructive changes are written as `-- review:` comments for a person. With squash: replace every file with one 0001_init.sql that creates the tables as they stand (refused when a file was edited by hand, unless force; then carry the hand edits over yourself). With concurrent_indexes (PostgreSQL): indexes on tables that exist already go in a migration of their own that builds them while the tables are written to.",
+        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. With write and draft: write them as a draft, a last migration that each later write, Studio and the running app bring up to date with the model, so one change to the model does not become many files; `draft` in the answer shows the open one. finish makes it a migration like the others, once the person is happy with it; discard removes it. Destructive changes are written as `-- review:` comments for a person. With squash: replace every file with one 0001_init.sql that creates the tables as they stand (refused when a file was edited by hand, unless force; then carry the hand edits over yourself). With concurrent_indexes (PostgreSQL): indexes on tables that exist already go in a migration of their own that builds them while the tables are written to.",
           "inputSchema": { "type": "object", "properties": {
               "dir": dir,
               "dialect": { "type": "string", "enum": ["postgres", "sqlite"] },
               "write": { "type": "boolean" },
               "name": { "type": "string", "description": "What the migration does, for its file name" },
+              "draft": { "type": "boolean", "description": "With write: a draft, that follows the model until it is finished" },
+              "finish": { "type": "boolean" },
+              "discard": { "type": "boolean" },
               "squash": { "type": "boolean" },
               "concurrent_indexes": { "type": "boolean", "description": "With write: build indexes on existing tables without blocking writes (PostgreSQL only)" },
-              "force": { "type": "boolean", "description": "With squash: squash files edited by hand too, losing their edits" } } } },
+              "force": { "type": "boolean", "description": "With squash or discard: files edited by hand too, losing their edits" } } } },
         { "name": "seeds", "description": "Sample data, in seeds/NNNN_name.toml: [fixtures] and [[grant]] as access.tests.toml has them, for any database. Lists the seed files, checks each against the schema: unknown fields, references to records no seed holds, required fields left out. The person loads them with Reset and reseed in Studio.", "inputSchema": only_dir },
         { "name": "list", "description": "The SQL of a list query: the records of a model a caller may read, with filters, a sort, keyset paging and joined references. Fields with read rules of their own come back NULL where the caller may not read them, and filters and sorts on them only see readable values. Returns the SQL, its own parameters and the columns (masked ones flagged); the caller's parameters (:caller, :caller_kind, :tenant, :now, :role_<name>) are bound by the application.",
           "inputSchema": { "type": "object", "properties": {
@@ -268,16 +271,26 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let d =
                 proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
                     .context("dialect is postgres or sqlite")?;
-            if args["squash"].as_bool().unwrap_or(false) {
-                let force = args["force"].as_bool().unwrap_or(false);
+            let is = |k: &str| args[k].as_bool().unwrap_or(false);
+            let force = is("force");
+            if is("finish") {
+                return Ok(json!({ "finished": crate::draft::finish(&p.root, s, d)? }));
+            }
+            if is("discard") {
+                return Ok(json!({ "discarded": crate::draft::discard(&p.root, s, d, force)? }));
+            }
+            if is("squash") {
                 return Ok(json!({ "wrote": migrations::squash(&p.root, s, d, force)? }));
             }
             let m = migrations::load(&p.root, s, d)?;
-            if args["write"].as_bool().unwrap_or(false) {
+            if is("write") {
                 let name = args["name"].as_str().unwrap_or_default();
                 // One file, as before, or a list when the indexes may have
                 // a file of their own.
-                if args["concurrent_indexes"].as_bool().unwrap_or(false) {
+                if is("draft") {
+                    return Ok(json!({ "wrote": m.draft(&p.root, s, name)? }));
+                }
+                if is("concurrent_indexes") {
                     return Ok(json!({ "wrote": m.write_files(&p.root, s, name, true)? }));
                 }
                 Ok(json!({ "wrote": m.write(&p.root, s, name)? }))

@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod db;
 pub mod docker_pg;
+pub mod draft;
 pub mod drift;
 pub mod equivalence;
 pub mod explain;

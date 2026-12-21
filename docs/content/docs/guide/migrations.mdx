@@ -20,6 +20,21 @@ Keep both snapshots and migration histories with the app. A deployment
 records applied migrations and rejects changes to their contents. Add a
 forward migration for the next change.
 
+## Draft while the model changes
+
+`proton migrate --draft` writes a last migration that follows the model:
+Studio, `proton run` and the next `proton migrate` rewrite it after each
+change, so one feature becomes one file. In Studio's Data tab, **Generate
+migration** starts a draft.
+
+```bash
+proton migrate --draft --name add_notes
+proton migrate --finish
+```
+
+Finish the draft before you deploy it. `--discard` deletes it, and its
+changes wait for a migration again.
+
 ## Check for drift
 
 `proton check --migrations` compares the migrated tables with the schema.

@@ -1,5 +1,5 @@
 use proton_cli::{
-    drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, seeds, ui,
+    draft, drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, seeds, ui,
 };
 use proton_core::sql::Dialect;
 
@@ -90,11 +90,22 @@ enum Cmd {
         /// they stand, once the model has settled.
         #[arg(long)]
         squash: bool,
+        /// Write a draft: a last migration that follows the model at each
+        /// `migrate` (and in Studio and `proton run`) until --finish.
+        #[arg(long, conflicts_with_all = ["squash", "check", "concurrent_indexes"])]
+        draft: bool,
+        /// Make the draft a migration like the others.
+        #[arg(long, conflicts_with_all = ["squash", "check", "draft", "concurrent_indexes"])]
+        finish: bool,
+        /// Remove the draft; its changes wait for a migration again.
+        #[arg(long, conflicts_with_all = ["squash", "check", "draft", "finish", "concurrent_indexes"])]
+        discard: bool,
         /// Build indexes on tables that exist already while they are written
         /// to, in a migration of their own (PostgreSQL only).
         #[arg(long, conflicts_with_all = ["squash", "check"])]
         concurrent_indexes: bool,
-        /// With --squash: squash files changed by hand too, losing the edits.
+        /// With --squash or --discard: files changed by hand too, losing the
+        /// edits.
         #[arg(long)]
         force: bool,
         #[arg(long)]
@@ -867,6 +878,9 @@ fn run(cli: Cli) -> Result<bool> {
             name,
             check,
             squash,
+            draft,
+            finish,
+            discard,
             concurrent_indexes,
             force,
             json,
@@ -883,6 +897,16 @@ fn run(cli: Cli) -> Result<bool> {
                 }
                 return Ok(true);
             }
+            if finish {
+                let file = draft::finish(&dir, schema, d)?;
+                println!("finished {file}: later changes go in the next migration");
+                return Ok(true);
+            }
+            if discard {
+                let file = draft::discard(&dir, schema, d, force)?;
+                println!("discarded {file}; a database that applied it needs to start fresh");
+                return Ok(true);
+            }
             let m = migrations::load(&dir, schema, d)?;
             if check && json {
                 println!("{}", serde_json::to_string_pretty(&m)?);
@@ -890,6 +914,9 @@ fn run(cli: Cli) -> Result<bool> {
             }
             for f in m.files.iter().filter(|f| f.edited) {
                 println!("changed by hand: {}/{}", m.dir, f.name);
+            }
+            if let Some(f) = m.draft.as_ref().filter(|_| check) {
+                println!("a draft: {}/{}; finish it before you deploy", m.dir, f.file);
             }
             if check {
                 if m.up_to_date() {
@@ -900,7 +927,10 @@ fn run(cli: Cli) -> Result<bool> {
                 return Ok(m.up_to_date());
             }
             let dir_name = m.dir.clone();
-            let written = m.write_files(&dir, schema, &name, concurrent_indexes)?;
+            let written = match draft {
+                true => m.draft(&dir, schema, &name)?.into_iter().collect(),
+                false => m.write_files(&dir, schema, &name, concurrent_indexes)?,
+            };
             if written.is_empty() {
                 println!("{dir_name}: up to date");
             }
