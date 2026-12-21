@@ -23,6 +23,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::broadcast;
 use tower_http::services::{ServeDir, ServeFile};
 
+/// The program that shows Studio in windows of its own. A page can ask it for
+/// another project, but never names a folder it was not told of.
+pub trait Windows: Send + Sync {
+    /// Show one of the projects opened lately.
+    fn open(&self, dir: PathBuf);
+    /// Let the person choose a folder with the system's dialog.
+    fn choose(&self);
+}
+
 /// What one project's Studio shares: every call takes what it needs.
 struct App {
     dir: PathBuf,
@@ -34,6 +43,7 @@ struct App {
     heard: Mutex<Heard>,
     /// What changed, for every window: see [`App::tell`].
     news: broadcast::Sender<Value>,
+    windows: Option<Arc<dyn Windows>>,
 }
 
 impl App {
@@ -111,6 +121,15 @@ fn pages() -> PathBuf {
 impl Server {
     /// Bind the project in `dir` to 127.0.0.1:`port` (0 takes any free port).
     pub async fn bind(dir: PathBuf, port: u16) -> Result<Self> {
+        Self::within(dir, port, None).await
+    }
+
+    /// As [`Server::bind`], for a program with windows.
+    pub async fn within(
+        dir: PathBuf,
+        port: u16,
+        windows: Option<Arc<dyn Windows>>,
+    ) -> Result<Self> {
         let dir = dir
             .canonicalize()
             .with_context(|| format!("opening {}", dir.display()))?;
@@ -122,6 +141,7 @@ impl Server {
             runner: Mutex::new(None),
             heard: Mutex::new(Heard::default()),
             news,
+            windows,
             dir: dir.clone(),
         });
         let told = Arc::downgrade(&app);

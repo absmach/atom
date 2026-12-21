@@ -1,0 +1,28 @@
+[package]
+name = "proton-desktop"
+description = "Proton Studio in windows of its own (Tauri)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Until it does all that the GPUI Studio does, that one is `proton-studio`.
+[[bin]]
+name = "proton-studio-next"
+path = "src/main.rs"
+
+[features]
+bundled = ["proton-cli/bundled"]
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+proton-cli.workspace = true
+proton-server.workspace = true
+proton-studio.workspace = true
+anyhow.workspace = true
+open = "5"
+tauri = "2"
+tauri-plugin-dialog = "2"
+tokio.workspace = true

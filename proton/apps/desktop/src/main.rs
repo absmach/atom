@@ -1,0 +1,252 @@
+//! Proton Studio in windows of its own: `proton-studio-next [project]`.
+//!
+//! Each project has a window, and a server in this process that the window
+//! shows. The pages reach nothing but that server: they are given none of
+//! Tauri's commands.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use anyhow::{Context as _, Result};
+use proton_server::{Server, Windows};
+use proton_studio::recent;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use tauri::async_runtime::{block_on, spawn, JoinHandle};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager as _, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
+use tokio::sync::oneshot;
+
+/// The server of a window, by the window's label.
+struct Shown {
+    dir: PathBuf,
+    stop: oneshot::Sender<()>,
+    ended: JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct Projects {
+    shown: Mutex<HashMap<String, Shown>>,
+    /// Those whose window is closed, until what they ran has ended.
+    ending: Mutex<Vec<JoinHandle<()>>>,
+    opened: std::sync::atomic::AtomicUsize,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a page may ask of this program.
+struct Host(AppHandle);
+
+impl Windows for Host {
+    fn open(&self, dir: PathBuf) {
+        let app = self.0.clone();
+        // Not on the thread of the page's own server.
+        std::thread::spawn(move || say(&app, open(&app, &dir)));
+    }
+
+    fn choose(&self) {
+        choose(&self.0);
+    }
+}
+
+fn say(app: &AppHandle, done: Result<()>) {
+    if let Err(e) = done {
+        app.dialog()
+            .message(format!("{e:#}"))
+            .title("Proton Studio")
+            .kind(MessageDialogKind::Error)
+            .show(|_| {});
+    }
+}
+
+/// Ask for a folder and open it. Without any window, there is nothing left
+/// to do when none is chosen.
+fn choose(app: &AppHandle) {
+    let of = app.clone();
+    app.dialog()
+        .file()
+        .set_title("Open a project, or an empty folder for a new app")
+        .pick_folder(move |chosen| {
+            std::thread::spawn(move || {
+                if let Some(dir) = chosen.and_then(|c| c.into_path().ok()) {
+                    say(&of, open(&of, &dir));
+                }
+                if of.webview_windows().is_empty() {
+                    of.exit(0);
+                }
+            });
+        });
+}
+
+/// Show the project in `dir`: the window it is open in, else a new one.
+fn open(app: &AppHandle, dir: &Path) -> Result<()> {
+    // A folder that is not there yet is where a new app goes.
+    std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
+    let dir = dir.canonicalize()?;
+    let projects = app.state::<Projects>();
+    let label = lock(&projects.shown)
+        .iter()
+        .find(|(_, s)| s.dir == dir)
+        .map(|(label, _)| label.clone());
+    if let Some(window) = label.and_then(|l| app.get_webview_window(&l)) {
+        window.unminimize()?;
+        return Ok(window.set_focus()?);
+    }
+    let host: Arc<dyn Windows> = Arc::new(Host(app.clone()));
+    let server = block_on(Server::within(dir.clone(), 0, Some(host)))?;
+    let (url, own) = (server.url(), format!("http://{}/", server.addr()));
+    let (stop, stopped) = oneshot::channel();
+    let ended = spawn(async move {
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        if let Err(e) = server.run(stopped).await {
+            eprintln!("error: {e:#}");
+        }
+    });
+    let next = &projects.opened;
+    let label = format!(
+        "project-{}",
+        next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let shown = Shown {
+        dir: dir.clone(),
+        stop,
+        ended,
+    };
+    lock(&projects.shown).insert(label.clone(), shown);
+    let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
+    let (width, height, maximized) = size();
+    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.parse()?))
+        .title(format!("{name} · Proton Studio"))
+        .inner_size(width, height)
+        .min_inner_size(720., 480.)
+        .maximized(maximized)
+        // The window shows its own server and nothing else; any other
+        // address is for the person's browser.
+        .on_navigation(move |to| {
+            let ours = to.as_str().starts_with(&own);
+            if !ours {
+                browse(to.as_str());
+            }
+            ours
+        })
+        .on_new_window(|to, _| {
+            browse(to.as_str());
+            NewWindowResponse::Deny
+        })
+        .build();
+    if let Err(e) = built {
+        close(app, &label);
+        return Err(e.into());
+    }
+    recent::remember(&dir);
+    Ok(())
+}
+
+fn browse(url: &str) {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let _ = open::that_detached(url);
+    }
+}
+
+/// End the server of a window, and what it ran.
+fn close(app: &AppHandle, label: &str) {
+    let projects = app.state::<Projects>();
+    let shown = lock(&projects.shown).remove(label);
+    if let Some(shown) = shown {
+        let _ = shown.stop.send(());
+        lock(&projects.ending).push(shown.ended);
+    }
+}
+
+const SIZE: &str = "studio-window";
+
+/// The size the last window had, and whether it filled the screen.
+fn size() -> (f64, f64, bool) {
+    let text = recent::setting(SIZE).and_then(|f| std::fs::read_to_string(f).ok());
+    let text = text.unwrap_or_default();
+    let mut each = text.split_whitespace();
+    let mut number = |or: f64| {
+        let n = each.next().and_then(|n| n.parse().ok());
+        n.filter(|n| (400. ..=10_000.).contains(n)).unwrap_or(or)
+    };
+    let (width, height) = (number(1480.), number(920.));
+    (width, height, each.next() == Some("maximized"))
+}
+
+fn keep_size(window: &tauri::Window) -> Option<()> {
+    let file = recent::setting(SIZE)?;
+    let maximized = window.is_maximized().ok()?;
+    let (mut width, mut height, _) = size();
+    // What it goes back to when it no longer fills the screen.
+    if !maximized {
+        let now = window.inner_size().ok()?;
+        let now = now.to_logical::<f64>(window.scale_factor().ok()?);
+        (width, height) = (now.width, now.height);
+    }
+    let how = if maximized { " maximized" } else { "" };
+    std::fs::create_dir_all(file.parent()?).ok()?;
+    std::fs::write(file, format!("{width:.0} {height:.0}{how}\n")).ok()
+}
+
+/// Told to end, as when the person logs out: as if every window were closed.
+#[cfg(unix)]
+async fn ended(app: AppHandle) {
+    use tokio::signal::unix::{signal, SignalKind};
+    if let Ok(mut told) = signal(SignalKind::terminate()) {
+        told.recv().await;
+        app.exit(0);
+    }
+}
+
+fn main() {
+    let first = std::env::args_os().nth(1).map(PathBuf::from);
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Projects::default())
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { .. } => {
+                keep_size(window);
+            }
+            WindowEvent::Destroyed => close(window.app_handle(), window.label()),
+            _ => {}
+        })
+        .setup(move |app| {
+            #[cfg(unix)]
+            spawn(ended(app.handle().clone()));
+            match first.or_else(recent::last) {
+                Some(dir) => open(app.handle(), &dir)?,
+                None => choose(app.handle()),
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::exit(2);
+        }
+    };
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            let labels: Vec<String> = {
+                let projects = app.state::<Projects>();
+                let shown = lock(&projects.shown);
+                shown.keys().cloned().collect()
+            };
+            for label in labels {
+                close(app, &label);
+            }
+            // A run stops its Atom, which must not outlive the window.
+            let ending = std::mem::take(&mut *lock(&app.state::<Projects>().ending));
+            for ended in ending {
+                let _ = block_on(ended);
+            }
+        }
+    });
+}

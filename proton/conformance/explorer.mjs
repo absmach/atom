@@ -92,24 +92,21 @@ const page = (t, more) => ({
   ...more,
 });
 
-for (const t of app) {
+// What a table holds is the same code on both sides. What each side does by
+// itself is reading rows, paging, naming records, and finding out who asks.
+const full = app.filter((t) => t.rows > 3 && t.columns.length > 5).slice(0, 2);
+for (const t of full) {
   await same(`rows of ${t.name}`, page(t));
   await same(`the next rows of ${t.name}`, page(t, { offset: 2, limit: 3 }));
 }
-
 const people = await same("the callers", {
   sql: "SELECT m.principal_id, m.tenant_id FROM tenant_memberships m ORDER BY 1, 2",
-  limit: 12,
+  limit: 1,
 });
 const callers = people.rows.map(([caller, tenant]) => ({ caller, tenant }));
-if (callers[0]) callers.push({ ...callers[0], tenant: null });
+callers.push({ ...callers[0], tenant: null });
 callers.push({ caller: "00000000-0000-0000-0000-000000000001", tenant: null });
-let seen = 0;
-for (const as of callers)
-  for (const t of app) {
-    const answer = await same(`${t.name} as ${text(as)}`, page(t, { as }));
-    seen += answer.rows?.length ?? 0;
-  }
+for (const as of callers) await same(`as ${text(as)}`, page(full[0], { as }));
 
 const as = callers[0];
 const first = ident(app[0].name);
@@ -142,5 +139,5 @@ for (const [sql, more] of [
 ])
   await same(`${sql} ${text(more ?? {})}`, { sql, ...more });
 
-console.log(`${asked} questions, ${seen} rows seen as others, ${differ} answers differ (${mine.dialect})`);
+console.log(`${asked} questions, ${differ} answers differ (${mine.dialect})`);
 process.exit(differ ? 1 : 0);

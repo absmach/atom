@@ -1,8 +1,9 @@
-# The web projects of this repository: Atom's console and the packages it
-# shares with Proton Studio. `docs` is on its own, with its own lockfile.
+# The web projects of this repository: Atom's console, Proton Studio, and the
+# packages they share. `docs` is on its own, with its own lockfile.
 packages:
   - ui
   - packages/*
+  - proton/apps/studio
 
 overrides:
   "@babel/core": 7.29.6

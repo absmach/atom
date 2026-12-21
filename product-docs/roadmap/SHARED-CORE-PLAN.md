@@ -132,8 +132,8 @@ origin, or with `../` are refused.
 | 3 | Add the Run tab | Start, stop, log, sign in as a person. |
 | 4 | Add agents in a terminal | xterm over a WebSocket: several sessions, resize, stop, restart. Claude Code, Codex, OpenCode and Pi, each with Proton's tools where the agent supports them. |
 
-GPUI Studio stays and still builds. The new one is `proton-studio-next` until
-phase 6.
+GPUI Studio stays as it is, with its name and build commands, until the last
+commit of phase 8. The new one is `proton-studio-next` until then.
 
 **Exit test and gate.** Open a sample app, look through its tables, add rows,
 apply a migration, run it, sign in, and start a terminal agent. Tested as the
@@ -166,11 +166,9 @@ deleted in three different sample apps without code for any of them.
 | 2 | Edit models and rules | Source editor with Cedar colours and errors in place, model editing, generated SQL. |
 | 3 | Add the UI tab | Screens, look, build and browser check, as today. Can be skipped, as today. |
 | 4 | Add the next-step guide and docs | New app questions, next step, built-in docs. |
-| 5 | Make the new Studio the default | Only when a written list of everything GPUI Studio does is fully covered. The new one takes the name `proton-studio`; GPUI Studio stays in the repository and builds as `proton-studio-gpui`, as a backup. Installer, release workflow and docs follow. |
 
-**Exit test.** The list of features is complete, checked one by one on a sample
-app. If anything is missing, commit 5 waits and GPUI stays the default. Deleting
-GPUI is a separate decision, made after the new Studio has been used for a while.
+**Exit test.** A written list of everything GPUI Studio does is complete, checked
+one by one on a sample app. What is missing is named in the log.
 
 ## Phase 7 · Agent harness
 
@@ -201,6 +199,11 @@ leaves no process behind.
 - The Docker image with the console in it, built and run; `make docker_atom_dev`.
 - CI workflows, release and installer scripts.
 - Documentation of everything phases 3 to 7 changed.
+- **Last commit of all: replace the GPUI Studio.** One commit deletes `apps/gpui`,
+  gives the new Studio the name `proton-studio`, and switches the build, install,
+  release and CI commands and the docs to it. Only when the feature list of
+  phase 6 has nothing missing; until then no earlier commit touches those
+  commands.
 
 ## After this plan
 
@@ -231,3 +234,4 @@ One line per commit, decision, or item left out.
 | 2026-12-21 | 3 | `proton-server` is a program of its own and `proton serve` starts it: a crate the `proton` program is part of cannot depend on what depends on it. |
 | 2026-12-21 | 3 | One server serves one project. The window starts another to open another, so no call can point a server at a folder. |
 | 2026-12-21 | 3 | Exit test passed: `proton/conformance/explorer.mjs` asks both 139 questions, 700 rows of them as other callers, on PostgreSQL and SQLite, and every answer is the same. Calls without a token, from another origin or host, with `..` or through a link are refused. |
+| 2026-12-21 | 4 | GPUI Studio and its build commands stay untouched to the very end; one commit then removes it and switches the commands, for a cleaner history. Phase 6 has no such commit any more. |

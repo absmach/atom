@@ -1,0 +1,6 @@
+{
+  "extends": "../../../packages/tsconfig.json",
+  "compilerOptions": { "types": ["vite/client"] },
+  "files": [],
+  "include": ["src", "vite.config.ts", "../../../packages/testing"]
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server", "apps/gpui"]
+members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server", "apps/gpui", "apps/desktop"]
 default-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server"]
 
 [workspace.package]
@@ -14,6 +14,7 @@ proton-core = { path = "crates/proton-core" }
 proton-z3 = { path = "crates/proton-z3" }
 proton-cli = { path = "crates/proton-cli" }
 proton-studio = { path = "crates/proton-studio" }
+proton-server = { path = "crates/proton-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = { version = "0.8", features = ["preserve_order"] }

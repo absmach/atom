@@ -17,7 +17,7 @@ use proton_core::project::Project;
 use proton_core::sql::Dialect;
 use proton_core::Schema;
 use proton_studio::project::Open;
-use proton_studio::{checks, data, database};
+use proton_studio::{checks, data, database, recent};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::convert::Infallible;
@@ -47,6 +47,7 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/events", get(events))
         .route("/project", get(project))
+        .route("/projects", get(projects).post(open_project))
         .route("/files", get(read_file).put(write_file))
         .route("/checks", get(proofs))
         .route("/matrix", get(matrix))
@@ -115,6 +116,39 @@ async fn project(State(app): Shared) -> Answer {
         }))
     })
     .await
+}
+
+/// The projects opened lately, where there are windows to open them in.
+async fn projects(State(app): Shared) -> Answer {
+    let recent = match app.windows {
+        Some(_) => recent::recent(),
+        None => Vec::new(),
+    };
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let recent: Vec<Value> = recent
+        .iter()
+        .filter(|dir| **dir != app.dir)
+        .map(|dir| json!({ "dir": dir, "label": recent::label(dir, home.as_deref()) }))
+        .collect();
+    Ok(Json(
+        json!({ "windows": app.windows.is_some(), "recent": recent }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Other {
+    /// One of the projects opened lately; without it, the person chooses.
+    dir: Option<std::path::PathBuf>,
+}
+
+async fn open_project(State(app): Shared, Json(other): Json<Other>) -> Answer {
+    let windows = app.windows.as_ref().context("there are no windows here")?;
+    match other.dir {
+        None => windows.choose(),
+        Some(dir) if recent::recent().contains(&dir) => windows.open(dir),
+        Some(_) => return Err(anyhow!("only a project opened lately").into()),
+    }
+    Ok(Json(Value::Null))
 }
 
 #[derive(Deserialize)]
