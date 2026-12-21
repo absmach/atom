@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/database-page.tsx",
     "./client": "./src/client.tsx",
+    "./caller-picker": "./src/view-as.tsx",
     "./sql": "./src/sql.ts",
     "./styles.css": "./src/styles.css"
   },

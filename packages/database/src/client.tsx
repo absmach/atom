@@ -3,14 +3,18 @@
 import * as React from "react";
 import type { View } from "./sql";
 
-/** How the explorer reaches a database: Atom's `/database` and
- * `/database/query`, however the app that shows it gets there. */
+/** A call about the database: its tables, SQL, or what someone may do with a
+ * record. */
+export type Call = "" | "/query" | "/access";
+
+/** How the explorer reaches a database: Atom's `/database` and the calls
+ * under it, however the app that shows it gets there. */
 export type DatabaseClient = {
   /** Names the database, so that nothing kept of one is shown of another. */
   id: string;
   /** Throws a `DatabaseError` when it is refused. */
   request<T>(
-    path: "" | "/query",
+    path: Call,
     init?: { body?: unknown; signal?: AbortSignal },
   ): Promise<T>;
 };
@@ -28,12 +32,12 @@ export class DatabaseError extends Error {
  * says who is asking. */
 export function databaseOver(
   id: string,
-  send: (path: "" | "/query", init: RequestInit) => Promise<Response>,
+  send: (path: Call, init: RequestInit) => Promise<Response>,
 ): DatabaseClient {
   return {
     id,
     async request<T>(
-      path: "" | "/query",
+      path: Call,
       init: { body?: unknown; signal?: AbortSignal } = {},
     ) {
       const response = await send(path, {
@@ -64,6 +68,8 @@ export type DatabaseContextValue = {
   tenant: { id: string; name: string } | null;
   /** Said to who is about to change rows, after what is so everywhere. */
   onChange?: string;
+  /** The page that says who may do what with a record. */
+  accessPath?: string;
 };
 
 const DatabaseContext = React.createContext<DatabaseContextValue | null>(null);
@@ -86,6 +92,11 @@ export function useDatabase() {
   const database = React.useContext(DatabaseContext);
   if (!database) throw new Error("wrap the explorer in a DatabaseProvider");
   return database;
+}
+
+/** The address that asks about a record. */
+export function accessHref(path: string, model: string, id: string) {
+  return `${path}?${new URLSearchParams({ model, id })}`;
 }
 
 /** The address that shows a table, or only its rows with a value. */

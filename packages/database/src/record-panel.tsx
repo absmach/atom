@@ -3,8 +3,8 @@
 import { Button } from "@atom/ui/button";
 import { Link } from "@atom/ui/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Pencil, Trash2, X } from "lucide-react";
-import { tableHref, useDatabase } from "./client";
+import { Pencil, ShieldQuestion, Trash2, X } from "lucide-react";
+import { accessHref, tableHref, useDatabase } from "./client";
 import {
   asCaller,
   type Catalog,
@@ -44,6 +44,7 @@ export function RecordPanel({
   onClose: () => void;
 }) {
   const { dialect, items } = catalog;
+  const { accessPath } = useDatabase();
   const editable = whole && !seen;
   const remove = editable && deleteSql(table, page, row, dialect);
   const id = whole ? row[page.columns.indexOf("id")] : null;
@@ -57,6 +58,17 @@ export function RecordPanel({
         <h2 className="grow font-semibold">
           {whole ? "Record" : "Row of the result"}
         </h2>
+        {accessPath && id && table.model ? (
+          <Button size="icon-sm" variant="ghost" asChild>
+            <Link
+              href={accessHref(accessPath, table.model, id)}
+              title="Who may do what with it"
+              aria-label="Access to the record"
+            >
+              <ShieldQuestion />
+            </Link>
+          </Button>
+        ) : null}
         {remove ? (
           <Button
             size="icon-sm"

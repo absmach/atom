@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@atom/access": "workspace:*",
     "@atom/database": "workspace:*",
     "@atom/ui": "workspace:*",
     "@tanstack/react-query": "catalog:",

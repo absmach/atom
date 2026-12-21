@@ -13,6 +13,8 @@ export type DbColumn = {
 export type DbTable = {
   name: string;
   app: boolean;
+  /** The model whose records it holds. */
+  model: string | null;
   rows: number | null;
   estimated: boolean;
   columns: DbColumn[];
@@ -104,6 +106,17 @@ export function callersSql(tables: DbTable[], find: string, dialect: Dialect) {
   return each.length
     ? `SELECT * FROM (\n${each.join("\nUNION ALL ")}\n) callers\nORDER BY name, id`
     : null;
+}
+
+/** The query for one caller, whatever their state. */
+export function callerSql(tables: DbTable[], id: string, dialect: Dialect) {
+  const each = callers(tables).flatMap((t) => {
+    const key = column(t, "id");
+    return key && column(t, "name")
+      ? `SELECT id, name, kind FROM ${ident(t.name)} WHERE ${equals(key, id, dialect)}`
+      : [];
+  });
+  return each.join("\nUNION ALL ") || null;
 }
 
 /** The query for the tenants a caller belongs to: its own, and those it is an
@@ -307,4 +320,31 @@ export function shortId(value: string) {
     return `#${Number.parseInt(value.slice(SEEDED.length), 16)}`;
   }
   return UUID.test(value) ? `${value.slice(0, 8)}…` : value;
+}
+
+/** The query for the records of `table` by what they are called, and one of
+ * them by its id: its id, then its name. */
+export function recordsSql(
+  table: DbTable,
+  find: string,
+  dialect: Dialect,
+  id?: string,
+) {
+  const name = column(table, label(table) ?? "id");
+  const key = column(table, "id");
+  if (!name || !key) return null;
+  const where = id
+    ? equals(key, id, dialect)
+    : UUID.test(find)
+      ? equals(key, find, dialect)
+      : find && name !== key
+        ? contains(name, find, dialect)
+        : null;
+  return [
+    `SELECT id, ${ident(name.name)} FROM ${ident(table.name)}`,
+    where ? `WHERE ${where}` : null,
+    `ORDER BY 2, 1`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

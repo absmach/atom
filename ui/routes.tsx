@@ -42,6 +42,7 @@ export const routes: RouteObject[] = [
               ),
               page("data", "App data", () => import("@/pages/app-data")),
               page("database", "Database", () => import("@/pages/database")),
+              page("access", "Access", () => import("@/pages/access")),
               page("entities", "Entities", () => import("@/pages/entities")),
               page("audit", "Audit Logs", () => import("@/pages/audit")),
               page(

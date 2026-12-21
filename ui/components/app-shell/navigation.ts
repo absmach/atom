@@ -12,6 +12,7 @@ import {
   Link2,
   type LucideIcon,
   ScrollText,
+  ShieldQuestion,
   Wrench,
 } from "lucide-react";
 
@@ -36,6 +37,7 @@ export const navSections: NavSection[] = [
     title: "Identity & access",
     items: [
       { title: "Entities", href: "/entities", icon: Fingerprint },
+      { title: "Access", href: "/access", icon: ShieldQuestion },
       { title: "Audit", href: "/audit", icon: ScrollText },
     ],
   },

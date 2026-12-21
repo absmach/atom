@@ -10,21 +10,30 @@ import { useTenant } from "@/components/app-shell/tenant-provider";
 import { atomDatabase } from "@/lib/database";
 import { GLOBAL_TENANT } from "@/lib/tenant/context";
 
-/** The explorer on Atom's own database. */
-export function ConsoleDatabase() {
+/** Atom's own database, for the pages about it. */
+export function ConsoleDatabaseProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const { selection } = useTenant();
   const value = React.useMemo<DatabaseContextValue>(
     () => ({
       client: atomDatabase,
       path: "/database",
+      accessPath: "/access",
       tenant: selection.id === GLOBAL_TENANT ? null : selection,
       onChange: "It is recorded in the audit trail as yours.",
     }),
     [selection],
   );
+  return <DatabaseProvider value={value}>{children}</DatabaseProvider>;
+}
+
+export function ConsoleDatabase() {
   return (
-    <DatabaseProvider value={value}>
+    <ConsoleDatabaseProvider>
       <DatabasePage className="-mx-4 -mt-2 -mb-8 h-[calc(100svh-3rem)] border-t sm:-mx-6 lg:-mx-8" />
-    </DatabaseProvider>
+    </ConsoleDatabaseProvider>
   );
 }

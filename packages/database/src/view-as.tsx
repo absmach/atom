@@ -18,30 +18,37 @@ import { useDatabase } from "./client";
 import {
   asCaller,
   type Catalog,
+  callerSql,
   callersSql,
   type DbTable,
   ident,
   type Page,
+  type Row,
   type SeenAs,
   tenantsSql,
 } from "./sql";
 
 const OUTSIDE = "outside";
 const CALLERS = 20;
-/** Picks whom to see the database as, and in which of their tenants. */
-export function ViewAs({
+/** Picks a caller, and which of their tenants they work in. */
+export function CallerPicker({
   catalog,
-  onView,
+  onChange,
+  initial,
 }: {
   catalog: Catalog;
-  onView: (seen: SeenAs) => void;
+  /** Nobody until there is a caller and their tenants are known. */
+  onChange: (seen: SeenAs | null) => void;
+  initial?: { caller: string; tenant: string | null };
 }) {
   const { dialect, items } = catalog;
   const { client, tenant: current } = useDatabase();
-  const [open, setOpen] = React.useState(false);
   const [caller, setCaller] = React.useState<ComboOption | null>(null);
-  const [callerId, setCallerId] = React.useState("");
-  const [picked, setPicked] = React.useState<string | null>(null);
+  const [callerId, setCallerId] = React.useState(initial?.caller ?? "");
+  const [picked, setPicked] = React.useState<string | null>(
+    initial ? (initial.tenant ?? OUTSIDE) : null,
+  );
+  const id = React.useId();
 
   async function callers(at: {
     search: string;
@@ -55,13 +62,18 @@ export function ViewAs({
       signal: at.signal,
     });
     return {
-      items: page.rows.map(([id, name, kind]) => ({
-        value: id ?? "",
-        label: name ?? id ?? "",
-        detail: kind?.replaceAll("_", " "),
-      })),
+      items: page.rows.map(callerOption),
       nextOffset: page.more ? at.offset + CALLERS : null,
     };
+  }
+  async function named(at: { value: string; signal?: AbortSignal }) {
+    const sql = callerSql(items, at.value, dialect);
+    if (!sql) return null;
+    const page = await client.request<Page>("/query", {
+      body: { sql, limit: 1 },
+      signal: at.signal,
+    });
+    return page.rows[0] ? callerOption(page.rows[0]) : null;
   }
 
   const { data, error, isFetching } = useQuery({
@@ -74,18 +86,98 @@ export function ViewAs({
       }),
     retry: false,
   });
-  const tenants = (data?.rows ?? []).map(([id, name]) => ({
-    id: id ?? "",
-    name: name ?? id ?? "",
-  }));
-  // Who runs the platform may work in a tenant without being its member.
-  if (data && current && !tenants.some((t) => t.id === current.id)) {
-    tenants.push(current);
-  }
+  const tenants = React.useMemo(() => {
+    const own = (data?.rows ?? []).map(([id, name]) => ({
+      id: id ?? "",
+      name: name ?? id ?? "",
+    }));
+    // Who runs the platform may work in a tenant without being its member.
+    const more = data && current && !own.some((t) => t.id === current.id);
+    return more ? [...own, current] : own;
+  }, [data, current]);
   const suggested =
     tenants.find((t) => t.id === current?.id)?.id ?? tenants[0]?.id ?? OUTSIDE;
   const tenant = picked ?? suggested;
 
+  const change = React.useEffectEvent(onChange);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an effect event is not a dependency.
+  React.useEffect(() => {
+    change(
+      data && caller?.value === callerId
+        ? {
+            caller: { id: caller.value, name: caller.label },
+            tenant: tenants.find((t) => t.id === tenant) ?? null,
+          }
+        : null,
+    );
+  }, [data, caller, callerId, tenants, tenant]);
+
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-1.5">
+        <Label htmlFor={`${id}-who`}>Who</Label>
+        <AsyncCombobox
+          id={`${id}-who`}
+          value={callerId}
+          onChange={(id) => {
+            setCallerId(id);
+            setPicked(null);
+          }}
+          onSelectedChange={setCaller}
+          queryKey={["database-callers", client.id]}
+          fetchPage={callers}
+          fetchSelected={named}
+          placeholder="A person, device or service"
+          searchPlaceholder="Find by name"
+        />
+      </div>
+      <div className="grid grid-cols-1 gap-1.5">
+        <Label htmlFor={`${id}-in`}>Working in</Label>
+        <Select
+          value={data ? tenant : ""}
+          onValueChange={setPicked}
+          disabled={!data}
+        >
+          <SelectTrigger id={`${id}-in`} className="w-full">
+            <SelectValue placeholder={isFetching ? "Loading…" : "A tenant"} />
+          </SelectTrigger>
+          <SelectContent>
+            {tenants.map((t) => (
+              <SelectItem key={t.id} value={t.id}>
+                {t.name}
+              </SelectItem>
+            ))}
+            <SelectItem value={OUTSIDE}>Outside any tenant</SelectItem>
+          </SelectContent>
+        </Select>
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error.message}
+          </p>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+function callerOption([id, name, kind]: Row): ComboOption {
+  return {
+    value: id ?? "",
+    label: name ?? id ?? "",
+    detail: kind?.replaceAll("_", " "),
+  };
+}
+
+/** Picks whom to see the database as. */
+export function ViewAs({
+  catalog,
+  onView,
+}: {
+  catalog: Catalog;
+  onView: (seen: SeenAs) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [seen, setSeen] = React.useState<SeenAs | null>(null);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -97,59 +189,16 @@ export function ViewAs({
         <p className="text-sm text-muted-foreground">
           See only what the app's rules let someone read.
         </p>
-        <div className="grid gap-1.5">
-          <Label htmlFor="view-as-caller">Who</Label>
-          <AsyncCombobox
-            id="view-as-caller"
-            value={callerId}
-            onChange={(id) => {
-              setCallerId(id);
-              setPicked(null);
-            }}
-            onSelectedChange={setCaller}
-            queryKey={["database-callers", client.id]}
-            fetchPage={callers}
-            placeholder="A person, device or service"
-            searchPlaceholder="Find by name"
-          />
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="view-as-tenant">Working in</Label>
-          <Select
-            value={data ? tenant : ""}
-            onValueChange={setPicked}
-            disabled={!data}
-          >
-            <SelectTrigger id="view-as-tenant" className="w-full">
-              <SelectValue placeholder={isFetching ? "Loading…" : "A tenant"} />
-            </SelectTrigger>
-            <SelectContent>
-              {tenants.map((t) => (
-                <SelectItem key={t.id} value={t.id}>
-                  {t.name}
-                </SelectItem>
-              ))}
-              <SelectItem value={OUTSIDE}>Outside any tenant</SelectItem>
-            </SelectContent>
-          </Select>
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error.message}
-            </p>
-          ) : null}
-        </div>
+        <CallerPicker catalog={catalog} onChange={setSeen} />
         <Button
-          disabled={!data || !caller}
+          disabled={!seen}
           onClick={() => {
-            if (!caller) return;
+            if (!seen) return;
             setOpen(false);
-            onView({
-              caller: { id: caller.value, name: caller.label },
-              tenant: tenants.find((t) => t.id === tenant) ?? null,
-            });
+            onView(seen);
           }}
         >
-          {caller ? `View as ${caller.label}` : "View"}
+          {seen ? `View as ${seen.caller.name}` : "View"}
         </Button>
       </PopoverContent>
     </Popover>
