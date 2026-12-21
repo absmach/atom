@@ -936,12 +936,23 @@ fn run(cli: Cli) -> Result<bool> {
             // A program of its own, built on what this one is made of.
             let name = format!("proton-server{}", std::env::consts::EXE_SUFFIX);
             let server = std::env::current_exe()?.with_file_name(name);
-            let ran = std::process::Command::new(&server)
-                .arg(dir)
-                .arg(port.to_string())
-                .status()
-                .with_context(|| format!("starting {}", server.display()))?;
-            Ok(ran.success())
+            let mut run = std::process::Command::new(&server);
+            run.arg(dir).arg(port.to_string());
+            // Become it, so that a signal to stop reaches the server itself,
+            // and none is left behind.
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt as _;
+                let e = run.exec();
+                Err(e).with_context(|| format!("starting {}", server.display()))
+            }
+            #[cfg(not(unix))]
+            {
+                let ran = run
+                    .status()
+                    .with_context(|| format!("starting {}", server.display()))?;
+                Ok(ran.success())
+            }
         }
         Cmd::Mcp { dir } => {
             mcp::serve(dir)?;
