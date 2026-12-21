@@ -4,6 +4,7 @@
 use gpui_kit::*;
 use notify::{RecursiveMode, Watcher};
 use proton_core::project::{self, Project};
+use proton_core::sql::Dialect;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -146,6 +147,22 @@ impl Workspace {
             .is_some_and(|p| !p.sources.iter().any(|s| s.name.ends_with(".cedarschema")))
     }
 
+    /// The kind of database the project runs on (`proton.toml`).
+    pub fn database(&self) -> Dialect {
+        self.project
+            .as_ref()
+            .map_or(Dialect::Postgres, |p| p.database)
+    }
+
+    /// Name another kind of database in `proton.toml`.
+    pub fn set_database(&self, d: Dialect) -> std::io::Result<()> {
+        let text = match std::fs::read_to_string(self.dir.join("proton.toml")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            text => text.unwrap_or_default(),
+        };
+        self.save("proton.toml", &with_database(&text, d))
+    }
+
     /// The input files, by role: schema, access policies, properties, tests.
     pub fn inputs(&self) -> Vec<InputFile> {
         let Some(p) = &self.project else {
@@ -196,5 +213,45 @@ impl Workspace {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(path, text)
+    }
+}
+
+/// `text`, a `proton.toml`, with `database` set to `d` and the rest as it is.
+fn with_database(text: &str, d: Dialect) -> String {
+    let setting = format!("database = \"{}\"", proton_cli::db::dialect_dir(d));
+    let mut lines: Vec<&str> = text.lines().collect();
+    // Only what stands before the first table is a setting of its own.
+    let top = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with('['))
+        .unwrap_or(lines.len());
+    let at = |key: &str| {
+        lines[..top]
+            .iter()
+            .position(|l| l.split('=').next().is_some_and(|k| k.trim() == key))
+    };
+    match (at("database"), at("runtime")) {
+        (Some(i), _) => lines[i] = &setting,
+        (None, Some(i)) => lines.insert(i + 1, &setting),
+        (None, None) => lines.insert(0, &setting),
+    }
+    lines.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{with_database, Dialect};
+
+    #[test]
+    fn naming_a_database_leaves_the_other_settings() {
+        let set = |text| with_database(text, Dialect::Sqlite);
+        let one = "runtime = \"atom\"\ndatabase = \"sqlite\"\n";
+        assert_eq!(set(""), "database = \"sqlite\"\n");
+        assert_eq!(set("runtime = \"atom\"\n"), one);
+        assert_eq!(set("runtime = \"atom\"\ndatabase = \"postgres\"\n"), one);
+        assert_eq!(
+            set("# mine\n[x]\ndatabase = \"y\"\n"),
+            "database = \"sqlite\"\n# mine\n[x]\ndatabase = \"y\"\n"
+        );
     }
 }

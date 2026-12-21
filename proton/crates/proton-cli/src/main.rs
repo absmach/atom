@@ -110,9 +110,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: UiCmd,
     },
-    /// Run the app: Atom on this folder with a database of its own
-    /// (.proton/atom.sqlite, from the migrations and seeds), and Atom's
-    /// console. Atom starts again when the schema, policies or migrations
+    /// Run the app: Atom on this folder and the project's database (made
+    /// from the migrations and seeds when there is none), and Atom's console. Atom starts again when the schema, policies or migrations
     /// change. For development: everyone signs in with the same password.
     Run {
         #[arg(default_value = ".")]
@@ -323,17 +322,13 @@ enum UiCmd {
 
 #[derive(Subcommand)]
 enum DbCmd {
-    /// Wipe the development database, apply every migration and load every
-    /// seed file. Only the database Studio uses for this project: the one in
-    /// its Docker container, or .proton/dev.sqlite. When a file fails, the
-    /// old database stays.
+    /// Wipe the project's development database, apply every migration and load
+    /// every seed file: the one `proton run` and Studio use, in Studio's
+    /// Postgres container, or .proton/atom.sqlite when proton.toml has
+    /// `database = "sqlite"`. When a file fails, the old database stays.
     Reset {
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// sqlite: .proton/dev.sqlite (`proton run` keeps its own,
-        /// .proton/atom.sqlite); postgres: the one in Studio's container.
-        #[arg(long, default_value = "sqlite")]
-        dialect: String,
         #[arg(long)]
         json: bool,
     },
@@ -370,6 +365,7 @@ fn print_run(e: app::Event, verbose: bool) {
     use app::{database::PASSWORD, Event};
     match e {
         Event::Starting => println!("starting Atom"),
+        Event::Database(what) => println!("database: {what}"),
         Event::Running(url) => println!("\x1b[32mrunning\x1b[0m at {url}"),
         Event::Kept(why) => {
             println!("\x1b[33mthe last version still runs\x1b[0m; the change does not: {why}");
@@ -381,7 +377,7 @@ fn print_run(e: app::Event, verbose: bool) {
         Event::Ui(url) => println!("\x1b[32mthe app's UI\x1b[0m at {url}"),
         Event::NoUi(why) => println!("no UI of the app's own: {why}"),
         Event::OldSeeds => println!(
-            "\x1b[33mthe seeds changed\x1b[0m since the run database was built, or were never loaded: \
+            "\x1b[33mthe seeds changed\x1b[0m since the database was built, or were never loaded: \
              `--fresh` builds it anew with them, without what was done in it since"
         ),
         Event::People(people) => {
@@ -508,17 +504,13 @@ fn run(cli: Cli) -> Result<bool> {
             Ok(!drifted)
         }
         Cmd::Db {
-            cmd: DbCmd::Reset { dir, dialect, json },
+            cmd: DbCmd::Reset { dir, json },
         } => {
-            let target = match Dialect::parse(&dialect).context("dialect is postgres or sqlite")? {
-                Dialect::Postgres => reset::Target::Docker,
-                Dialect::Sqlite => reset::Target::Sqlite(reset::SQLITE.into()),
-            };
             // Its name says which project's database it is: `.` has none.
             let dir = dir
                 .canonicalize()
                 .with_context(|| format!("reading {}", dir.display()))?;
-            let (_, filled) = reset::reset(&dir, &target)?;
+            let (_, filled) = reset::reset(&dir, load(&dir)?.database)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&filled)?);
             } else {

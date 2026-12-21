@@ -165,6 +165,7 @@ impl SchemaView {
             return;
         };
         let d = self.dialect;
+        let atom = schema.runtime == proton_core::Runtime::Atom;
         let ddl = sql::ddl(schema, d);
         let files = db::sql_files(&ws.dir.join("migrations").join(db::dialect_dir(d)));
         let key = (d, ddl.clone(), files.clone());
@@ -179,6 +180,18 @@ impl SchemaView {
             let live = database.and_then(|c| {
                 let mut c = c.lock().ok()?;
                 (c.dialect() == d).then(|| (c.describe(), c.shape().map_err(|e| format!("{e:#}"))))
+            });
+            // Once the app ran, Atom keeps tables of its own there.
+            let live = live.map(|(name, shape)| {
+                let ours = |t: &TableShape| {
+                    let mut known = std::iter::once(&cedar).chain(steps.iter().map(|s| &s.1));
+                    known.any(|v| v.as_ref().is_ok_and(|v| v.iter().any(|k| k.name == t.name)))
+                };
+                let shape = match atom {
+                    true => shape.map(|s: Shape| s.into_iter().filter(ours).collect()),
+                    false => shape,
+                };
+                (name, shape)
             });
             (cedar, steps, live)
         });

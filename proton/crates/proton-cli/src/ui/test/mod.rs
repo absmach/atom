@@ -88,7 +88,7 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
     let mut check = Check {
         rules: Rules::new(schema, &matrix),
         schema,
-        people: database::people(dir)?,
+        people: database::people(&mut crate::reset::connect(dir, p.database)?)?,
         plan: &plan,
         phone: Settings::load(dir)?.device == "phone",
         browser: Browser::start(&dir.join(".proton/browser"))?,
@@ -119,10 +119,10 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
             }
         }
         if why.is_empty() {
-            why.push("no one in the run's database can open a screen");
+            why.push("no one in the database can open a screen");
         }
         bail!(
-            "no page was opened, so nothing was checked: {}. Seeds load only into a new run \
+            "no page was opened, so nothing was checked: {}. Seeds load only into a new \
              database: `proton run --fresh`, or Reset and reseed in Studio's Run tab",
             why.join("; ")
         );
@@ -224,7 +224,7 @@ mod tests {
         // No one could open `d`: nothing was checked, so it is not fine.
         let unopened = Visit {
             screen: "d".into(),
-            notes: vec!["no one in the run's database has the role admin".into()],
+            notes: vec!["no one in the database has the role admin".into()],
             ..Visit::default()
         };
         let r = Report {

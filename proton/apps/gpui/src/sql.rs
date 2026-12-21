@@ -218,16 +218,7 @@ impl SqlView {
                 this.query.update(cx, |q, _| q.set_names(names));
             }),
         ];
-        // The dialect the project has migrations for; Postgres when both or none.
-        let has = |d| {
-            let dir = workspace.read(cx).dir.join("migrations");
-            dir.join(db::dialect_dir(d)).is_dir()
-        };
-        let dialect = if has(Dialect::Sqlite) && !has(Dialect::Postgres) {
-            Dialect::Sqlite
-        } else {
-            Dialect::Postgres
-        };
+        let dialect = workspace.read(cx).database();
         schema.update(cx, |s, cx| s.set_dialect(dialect, cx));
         let mut v = Self {
             workspace,
@@ -259,6 +250,7 @@ impl SqlView {
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
+        self.dialect = ws.database();
         self.data = compute(ws, self.dialect, self.role.as_deref());
         let roles: Vec<SharedString> = std::iter::once(NO_ROLE.to_string())
             .chain(
@@ -278,13 +270,9 @@ impl SqlView {
             s.set_items(roles, window, cx);
             s.set_selected_index(Some(IndexPath::new(at)), window, cx);
         });
-        cx.notify();
-    }
-
-    fn set_dialect(&mut self, d: Dialect, window: &mut Window, cx: &mut Context<Self>) {
-        self.dialect = d;
+        let d = self.dialect;
         self.schema.update(cx, |s, cx| s.set_dialect(d, cx));
-        self.refresh(window, cx);
+        cx.notify();
     }
 
     /// Open a file or folder of the project with the system's default app.
@@ -823,7 +811,6 @@ fn script(text: String, note: &'static str, cx: &App) -> AnyElement {
 impl Render for SqlView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let dialect = self.dialect;
         let bar = div()
             .flex()
             .items_center()
@@ -841,19 +828,6 @@ impl Render for SqlView {
                         this.show_schema = !this.show_schema;
                         cx.notify();
                     })),
-            )
-            .child(div().ml_2().text_sm().child("For"))
-            .children(
-                [(Dialect::Postgres, "Postgres"), (Dialect::Sqlite, "SQLite")].map(|(d, label)| {
-                    Button::new(label)
-                        .small()
-                        .label(label)
-                        .map(|b| crate::ui::chosen(b, dialect == d, cx))
-                        .tooltip(format!("Show the SQL, migrations and schema for {label}"))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.set_dialect(d, window, cx)),
-                        )
-                }),
             )
             .child(
                 div()

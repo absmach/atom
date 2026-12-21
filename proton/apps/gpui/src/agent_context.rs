@@ -167,7 +167,7 @@ mod tests {
     fn briefs_the_model_and_the_rules() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
         let p = proton_core::project::load(&dir).unwrap();
-        let b = brief(&dir, Some(&p), Some("SQLite .proton/dev.sqlite"));
+        let b = brief(&dir, Some(&p), Some("SQLite, .proton/atom.sqlite"));
         assert!(
             b.contains("Tenant: Workspace; roles admin, editor, viewer"),
             "{b}"
@@ -178,7 +178,7 @@ mod tests {
         );
         assert!(b.contains("never weaken them"), "{b}");
         assert!(
-            b.ends_with("Database in use from Studio: SQLite .proton/dev.sqlite.\n"),
+            b.ends_with("Database in use from Studio: SQLite, .proton/atom.sqlite.\n"),
             "{b}"
         );
     }

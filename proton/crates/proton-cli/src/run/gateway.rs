@@ -1,7 +1,7 @@
 //! One address for the app's UI and Atom, as a web server gives them in
 //! production: Atom under `/atom/`, everything else from the UI's own server.
 //! Sign-in is Atom's cookie, so the UI never holds a token. For development
-//! it also signs in anyone in the run's database, at `/__proton/as/<who>`.
+//! it also signs in anyone in the project's database, at `/__proton/as/<who>`.
 
 use super::database::PASSWORD;
 use super::http;

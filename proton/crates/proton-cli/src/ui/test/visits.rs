@@ -74,7 +74,7 @@ impl Check<'_> {
             if with.is_empty() {
                 visit
                     .notes
-                    .push(format!("no one in the run's database has the role {role}"));
+                    .push(format!("no one in the database has the role {role}"));
                 out.push(visit);
                 continue;
             }

@@ -249,7 +249,7 @@ caller's role (`"member"` for a member with none).
 | `proton ui prepare [dir]` | write what an agent needs to build the UI: `ui/AGENTS.md` and `ui/app.openapi.json` ([Build the UI](#build-the-ui)) |
 | `proton ui test [dir]` | open each screen in a browser as a seeded person of each role and compare it with the plan and the rules; `--screen <id>` for one |
 | `proton seeds [dir]` | check the sample data in `seeds/NNNN_name.toml` (fixtures, as a tests file has them) against the schema; `--sql <dialect>` prints the SQL that loads it |
-| `proton db reset [dir]` | wipe the project's development database (SQLite; `--dialect postgres` for Studio's container), apply every migration and load every seed file; the old one stays when a file fails |
+| `proton db reset [dir]` | wipe the project's development database, which the app runs on, apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references and sets, `--filter "workspace.plan = 'team'"`, `--filter "members = 12"`, through records the caller may read), keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
 | `proton rls [dir]` | the Postgres row-level security script |
@@ -450,12 +450,12 @@ It has five tabs, and the agent beside them:
 - **Run** starts the app and lets you sign in to it as anyone in its database
   ([Run the app](#run-the-app)).
 
-The **Database** dialog, from the Data tab, gets a database: pick Postgres or
-SQLite. Postgres is a server Studio runs in Docker for you (one
+The header names the database the project runs on, Postgres or SQLite; click it
+for the **Database** dialog, which chooses the kind and writes it to
+`proton.toml`. Postgres is a server Studio runs in Docker for you (one
 `proton-studio-postgres` container, its data in the `proton-studio-pgdata`
-volume, a database per project named after its folder; a server of your own
-is under Advanced); SQLite is a file in the project. **Reset and reseed**
-there, or beside the open database, starts either over (see
+volume); the Data tab can look at another server too, under Advanced. **Reset
+and reseed** there, or beside the open database, starts it over (see
 [Development database](#development-database)).
 
 The **Agent** pane runs your own Claude Code or Codex in a terminal in the
@@ -574,26 +574,37 @@ the order of their names. `seeds = true` at the top of `access.tests.toml`
 makes the fixtures' records fixtures of the tests too, so cases check the
 demo data against the rules.
 
+A project has one development database, which the app runs on, Studio shows
+and a reset starts over. `proton.toml` names its kind:
+
+```toml
+runtime = "atom"
+database = "postgres"   # as without it; or "sqlite"
+```
+
+Postgres is a server Studio runs in Docker, with a database per project, named
+after its folder and a checksum of where that is. SQLite is a file in the
+project, `.proton/atom.sqlite`, and needs no Docker.
+
 ```sh
-proton db reset                     # SQLite: .proton/dev.sqlite
-proton db reset --dialect postgres  # Postgres, in Studio's Docker container
+proton db reset
 ```
 
 The new database is built beside the old one and takes its place only when
 every file worked, so a mistake in one leaves the old database as it was. An
-open `-- review:` marker in a migration stops the reset. Only the project's
-own databases can be reset, never a Postgres server of your own. In the
-container a database is named after the project's folder, so two projects
-whose folders have the same name share one. Row-level security and access
-tables applied by hand need applying again, and a program that has the SQLite
-file open must open it again.
+open `-- review:` marker in a migration stops the reset, and so does an app
+that runs on the database, unless its own **Reset and reseed** asks. Only the
+project's own database can be reset, never a server of your own. The database
+records its migrations as Atom does, in `app_migrations`, and its seeds in
+`proton_seeds`. Row-level security and access tables applied by hand need
+applying again.
 
 ## Run the app
 
 **Run the app** in Studio's Run tab, or `proton run [dir]`, starts Atom on a
-project with `runtime = "atom"`, and Atom's console beside it. It makes a
-database of its own, `.proton/atom.sqlite`, from `migrations/sqlite/` and
-`seeds/sqlite/`.
+project with `runtime = "atom"`, and Atom's console beside it. It runs on the
+project's [development database](#development-database), made from the
+migrations and seeds when there is none yet.
 
 ```sh
 proton run                # Ctrl-C stops everything it started
@@ -601,7 +612,7 @@ proton run --fresh        # with the database built anew
 proton run --no-console   # Atom alone
 ```
 
-When the schema, the policies, `proton.toml` or a SQLite migration changes,
+When the schema, the policies, `proton.toml` or a migration changes,
 Atom starts again on it. A change that would not work, such as a policy that
 does not compile or a model change with no migration yet, leaves the last
 version running and says why. A changed seed file, or an edited migration that
@@ -614,7 +625,7 @@ your browser, signed in as the first of the app's users.
 
 Studio lists the people in the database. **App** opens the app's own UI signed
 in as one of them, **Console** Atom's console with the form filled in. Everyone has the same
-password, `atom-development`, which is written to the run's database only. The
+password, `atom-development`, which is written to the development database only. The
 console fills the form in only on a development server, never in a production
 build.
 

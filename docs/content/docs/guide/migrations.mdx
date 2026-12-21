@@ -34,7 +34,8 @@ The same file fills PostgreSQL and SQLite. Run `proton seeds` to check
 them against the schema. Use separate identities with different roles and at least one
 tenant that should be inaccessible.
 
-**Reset and reseed** replaces the development data. Studio's Data database
-and the copy used by Run are separate. Check the selected database first.
-For the Run copy, `proton run --fresh` rebuilds `.proton/atom.sqlite`.
+**Reset and reseed** replaces the development data. A project has one
+development database: Run uses it and Studio's Data tab shows it. It is
+PostgreSQL in Docker unless `proton.toml` has `database = "sqlite"`. From
+the command line, `proton db reset` and `proton run --fresh` rebuild it.
 Never use a reset to repair a deployed database.

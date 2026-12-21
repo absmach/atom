@@ -1,7 +1,7 @@
-//! The Database dialog: pick Postgres or SQLite, get the database, start it
-//! fresh when needed, then fill it with the migrations and seed data.
-//! Postgres is a server Studio runs in Docker; a server of your own is under
-//! Advanced.
+//! The Database dialog: whether the project runs on Postgres or SQLite,
+//! which `proton.toml` keeps, and its database: where it is, and starting it
+//! over. Postgres is a server Studio runs in Docker; a look at a server of
+//! your own is under Advanced.
 
 use crate::database::DatabaseView;
 use crate::docker_pg::{self, State};
@@ -45,6 +45,11 @@ impl DatabaseDialog {
             cx.observe(&database, |_, _, cx| cx.notify()),
             cx.subscribe(&kind, |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
                 this.confirm = None;
+                let kind = match this.sqlite(cx) {
+                    true => Dialect::Sqlite,
+                    false => Dialect::Postgres,
+                };
+                this.database.update(cx, |d, cx| d.choose(kind, cx));
                 cx.notify();
             }),
         ];
@@ -57,12 +62,12 @@ impl DatabaseDialog {
         }
     }
 
-    /// Open the dialog over `window`, on the kind of database in use, looking
+    /// Open the dialog over `window`, on the project's kind of database, looking
     /// at the container afresh.
     pub fn open(this: Entity<Self>, window: &mut Window, cx: &mut App) {
         this.update(cx, |d, cx| {
             d.confirm = None;
-            let sqlite = d.database.read(cx).dialect() == Some(Dialect::Sqlite);
+            let sqlite = d.database.read(cx).kind() == Dialect::Sqlite;
             d.kind.update(cx, |k, cx| {
                 k.set_selected_index(Some(IndexPath::new(usize::from(sqlite))), window, cx)
             });
@@ -111,11 +116,11 @@ impl DatabaseDialog {
     fn postgres(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let db = self.database.read(cx);
-        let (busy, name, state, on_docker, url_input) = (
-            db.busy(),
+        let (busy, name, state, own, url_input) = (
+            db.busy() || db.running(),
             db.docker_database(cx),
             db.docker.clone(),
-            db.on_docker(),
+            db.own(),
             db.url.clone(),
         );
         let running = match &state {
@@ -140,8 +145,7 @@ impl DatabaseDialog {
                 div()
                     .flex()
                     .gap_2()
-                    .child(Button::new("docker-start").small().primary().label(if on_docker { "Connected" } else { "Start and connect" }).tooltip("Start the server (create it the first time), create this project's database, and connect").disabled(busy || !docker_ok || on_docker).on_click(cx.listener(|this, _, _, cx| this.database.update(cx, |d, cx| d.start_docker(cx)))))
-                    .child(self.twice("docker-reset", ("Reset and reseed", "Wipe every row? Click again"), "Wipe this project's database, apply every migration and load every seed file; other projects keep theirs", busy || !exists, DatabaseView::reset_docker, cx))
+                    .child(Button::new("docker-start").small().primary().label(if own { "Connected" } else { "Start and connect" }).tooltip("Start the server (create it the first time), create this project's database, and connect").disabled(busy || !docker_ok || own).on_click(cx.listener(|this, _, _, cx| this.database.update(cx, |d, cx| d.start(cx)))))
                     .child(div().flex_1())
                     .child(self.twice("docker-remove", ("Remove the server", "Delete every project's data? Click again"), "Remove the container and its volume: every project's database in it", busy || !exists, DatabaseView::remove_docker, cx)),
             )
@@ -152,7 +156,7 @@ impl DatabaseDialog {
             .child(div().p_2().rounded_md().bg(theme.secondary).text_xs().text_color(theme.muted_foreground).flex().flex_col().gap_1()
                 .child("How it works: the first time, Studio runs")
                 .child(div().font_family(theme.mono_font_family.clone()).text_color(theme.foreground).child(docker_pg::run_command()))
-                .child(format!("and `docker start {}` after that. One server holds every project's database, each named after its folder, its data in the volume {} between runs.", docker_pg::CONTAINER, docker_pg::VOLUME)))
+                .child(format!("and `docker start {}` after that. One server holds every project's database, each named after its folder and where that is, its data in the volume {} between runs.", docker_pg::CONTAINER, docker_pg::VOLUME)))
             .child(
                 div()
                     .id("advanced")
@@ -164,49 +168,35 @@ impl DatabaseDialog {
                         this.advanced = !this.advanced;
                         cx.notify();
                     }))
-                    .child(if self.advanced { "▾ Advanced: a Postgres server of your own" } else { "▸ Advanced: a Postgres server of your own" }),
+                    .child(if self.advanced { "▾ Advanced: look at another Postgres server" } else { "▸ Advanced: look at another Postgres server" }),
             )
             .when(self.advanced, |d| {
-                d.child(div().flex().gap_2().child(div().flex_1().child(Input::new(&url_input).small())).child(Button::new("connect-pg").small().label("Connect").tooltip("Connect to this Postgres database; the password is never shown").on_click(cx.listener(|this, _, _, cx| this.database.update(cx, |d, cx| d.connect_pg(cx))))))
+                d.child(div().flex().gap_2().child(div().flex_1().child(Input::new(&url_input).small())).child(Button::new("connect-pg").small().label("Connect").tooltip("Show this database on the Data tab instead; the app keeps running on the project's").on_click(cx.listener(|this, _, _, cx| this.database.update(cx, |d, cx| d.connect_pg(cx))))))
             })
     }
 
     fn sqlite_panel(&self, cx: &mut Context<Self>) -> Div {
         let db = self.database.read(cx);
-        let (busy, path) = (db.busy(), db.path.clone());
+        let (busy, own) = (db.busy(), db.own());
         div()
             .flex()
             .flex_col()
             .gap_2()
+            .child(div().text_sm().child(format!(
+                "A file in the project, {}, made when missing. Needs no Docker.",
+                proton_cli::reset::SQLITE
+            )))
             .child(
-                div()
-                    .text_sm()
-                    .child("A file in the project, created when missing."),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(div().w(px(280.)).child(Input::new(&path).small()))
-                    .child(
-                        Button::new("open-sqlite")
-                            .small()
-                            .primary()
-                            .label("Open")
-                            .tooltip("Open this SQLite file, relative to the project")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.database.update(cx, |d, cx| d.open_sqlite(cx))
-                            })),
-                    )
-                    .child(self.twice(
-                        "sqlite-reset",
-                        ("Reset and reseed", "Wipe every row? Click again"),
-                        "Wipe this file, apply every migration and load every seed file",
-                        busy,
-                        DatabaseView::reset_sqlite,
-                        cx,
-                    )),
+                div().flex().child(
+                    Button::new("open-sqlite")
+                        .small()
+                        .primary()
+                        .label(if own { "Connected" } else { "Open" })
+                        .disabled(busy || own)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.database.update(cx, |d, cx| d.start(cx))
+                        })),
+                ),
             )
     }
 }
@@ -216,12 +206,6 @@ impl Render for DatabaseDialog {
         let theme = cx.theme().clone();
         let db = self.database.read(cx);
         let (busy, message) = (db.busy(), db.message());
-        let (connected, described, pending, seeds) = (
-            db.conn().is_some(),
-            db.described().unwrap_or_default(),
-            db.pending().map_or(0, |p| p.len()),
-            db.seed_count(),
-        );
         let panel = if self.sqlite(cx) {
             self.sqlite_panel(cx)
         } else {
@@ -231,25 +215,18 @@ impl Render for DatabaseDialog {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().flex().items_baseline().gap_2().child(div().font_weight(FontWeight::BOLD).child("Then fill it")).child(div().text_sm().text_color(theme.muted_foreground).child("the migrations make the tables; seed data gives them rows to try the rules on")))
-            .child(div().text_sm().child(if connected { format!("Connected: {described}") } else { "Not connected yet.".into() }))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(Button::new("apply").small().primary().label(if pending == 0 { "Migrations applied".to_string() } else { format!("Apply {pending} migration(s)") }).disabled(busy || !connected || pending == 0).on_click(cx.listener(|this, _, _, cx| this.database.update(cx, |d, cx| d.apply(cx)))))
-                    .child(Button::new("seed").small().label(if seeds == 0 { "No seed files yet".to_string() } else { format!("Load {seeds} seed file(s)") }).tooltip("Run the files in seeds/<dialect> on this database").disabled(busy || !connected || seeds == 0).on_click(cx.listener(|this, _, _, cx| this.database.update(cx, |d, cx| d.seed(cx)))))
-                    .child(Button::new("ask-seed").small().ghost().label("Ask the agent for seed data").disabled(!connected).on_click(cx.listener(|this, _, window, cx| {
-                        window.close_dialog(cx);
-                        this.database.update(cx, |d, cx| d.ask_seed(cx));
-                    }))),
-            )
             .child(div().text_sm().text_color(theme.muted_foreground).child(
-                "Tip: no seed data yet? Ask the agent. It reads your migrations and writes seeds/<dialect>/0001_seed.sql: \
-                 two tenants, a user for every role, and the records your policies single out. When it is done, Load seeds \
-                 fills the database; run it again whenever you want the same rows back.",
-            ));
+                "The app runs on this database, and the Data tab shows it. Start it over to get the tables of the \
+                 migrations and the rows of the seeds.",
+            ))
+            .child(div().flex().child(self.twice(
+                "reset",
+                ("Reset and reseed", "Wipe every row? Click again"),
+                "Wipe this project's database, apply every migration and load every seed file; other projects keep theirs",
+                busy,
+                DatabaseView::reset,
+                cx,
+            )));
         div()
             .flex()
             .flex_col()
@@ -259,7 +236,11 @@ impl Render for DatabaseDialog {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().font_weight(FontWeight::BOLD).child("Use"))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .child("The project runs on"),
+                    )
                     .child(div().w(px(160.)).child(Select::new(&self.kind).small())),
             )
             .child(panel)

@@ -1,9 +1,10 @@
 //! A real database to exercise the project on: a SQLite file or a Postgres
-//! server. Migrations are applied once each (recorded in
-//! `proton_migrations`); seed files run whenever asked.
+//! server. Migrations are applied once each and recorded as Atom does, in
+//! `app_migrations`; seed files too, in `proton_seeds`.
 
 use anyhow::{Context as _, Result};
 use proton_core::sql::Dialect;
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -140,22 +141,76 @@ impl Conn {
         }
     }
 
-    /// The migrations already applied.
-    pub fn applied(&mut self) -> Result<Vec<String>> {
-        self.batch("CREATE TABLE IF NOT EXISTS proton_migrations (name TEXT PRIMARY KEY)")?;
-        Ok(self
-            .query("SELECT name FROM proton_migrations ORDER BY name")?
+    /// The migrations already applied, with their checksums, as Atom records
+    /// them: it goes on from here when it starts.
+    pub fn applied(&mut self) -> Result<Vec<(String, String)>> {
+        let (bytes, time) = match self.dialect() {
+            Dialect::Postgres => ("BYTEA", "TIMESTAMPTZ NOT NULL DEFAULT now()"),
+            Dialect::Sqlite => (
+                "BLOB",
+                "TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')",
+            ),
+        };
+        self.ledger("app_migrations", bytes, time)
+    }
+
+    /// The seed files already loaded, with their checksums.
+    pub fn seeded(&mut self) -> Result<Vec<(String, String)>> {
+        match self.dialect() {
+            Dialect::Postgres => self.ledger("proton_seeds", "BYTEA", "TIMESTAMPTZ DEFAULT now()"),
+            Dialect::Sqlite => {
+                self.ledger("proton_seeds", "BLOB", "TEXT DEFAULT CURRENT_TIMESTAMP")
+            }
+        }
+    }
+
+    fn ledger(&mut self, table: &str, bytes: &str, time: &str) -> Result<Vec<(String, String)>> {
+        self.batch(&format!(
+            "CREATE TABLE IF NOT EXISTS {table} (
+               name TEXT PRIMARY KEY,
+               checksum {bytes} NOT NULL,
+               applied_at {time}
+             )"
+        ))?;
+        let hex = match self.dialect() {
+            Dialect::Postgres => "upper(encode(checksum, 'hex'))",
+            Dialect::Sqlite => "hex(checksum)",
+        };
+        let rows = self.query(&format!("SELECT name, {hex} FROM {table} ORDER BY name"))?;
+        Ok(rows
             .1
             .into_iter()
-            .filter_map(|r| r.into_iter().next())
+            .filter_map(|r| <[String; 2]>::try_from(r).ok())
+            .map(|[name, sum]| (name, sum))
             .collect())
+    }
+
+    /// The statement that records `text`, a file called `name`, in `table`.
+    fn record(&self, table: &str, name: &str, text: &str) -> String {
+        let sum = checksum(text);
+        let sum = match self.dialect() {
+            Dialect::Postgres => format!("'\\x{sum}'"),
+            Dialect::Sqlite => format!("x'{sum}'"),
+        };
+        let name = name.replace('\'', "''");
+        format!("INSERT INTO {table} (name, checksum) VALUES ('{name}', {sum});")
+    }
+
+    /// Load one seed file and record it, together.
+    pub fn seed(&mut self, name: &str, sql: &str) -> Result<()> {
+        let record = self.record("proton_seeds", name, sql);
+        self.batch(&format!("BEGIN;\n{sql}\n;\n{record}\nCOMMIT;"))
+            .with_context(|| format!("loading {name}"))
+            .inspect_err(|_| {
+                let _ = self.batch("ROLLBACK;");
+            })
     }
 
     /// Apply one migration and record it, together. One meant to run outside
     /// a transaction builds its indexes the plain way here.
     pub fn apply(&mut self, name: &str, sql: &str) -> Result<()> {
+        let record = self.record("app_migrations", name, sql);
         let sql = proton_core::migrate::script(sql);
-        let name = name.replace('\'', "''");
         // SQLite rebuilds tables to change columns; foreign keys must be off
         // meanwhile, which only takes effect outside a transaction.
         let sqlite = matches!(self, Conn::Sqlite(..));
@@ -163,9 +218,7 @@ impl Conn {
             self.batch("PRAGMA foreign_keys = OFF;")?;
         }
         let r = self
-            .batch(&format!(
-                "BEGIN;\n{sql}\n;\nINSERT INTO proton_migrations (name) VALUES ('{name}');\nCOMMIT;"
-            ))
+            .batch(&format!("BEGIN;\n{sql}\n;\n{record}\nCOMMIT;"))
             .with_context(|| format!("applying {name}"))
             .inspect_err(|_| {
                 let _ = self.batch("ROLLBACK;");
@@ -234,6 +287,19 @@ pub fn sql_files(dir: &Path) -> Vec<(String, String)> {
     out
 }
 
+/// SHA-256 as Atom keeps it, in upper-case hex.
+pub fn checksum(text: &str) -> String {
+    format!("{:X}", Sha256::digest(text.as_bytes()))
+}
+
+/// Each file's name and checksum, as a ledger has them.
+pub fn checksums(files: &[(String, String)]) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|(n, t)| (n.clone(), checksum(t)))
+        .collect()
+}
+
 pub fn dialect_dir(d: Dialect) -> &'static str {
     match d {
         Dialect::Sqlite => "sqlite",
@@ -254,18 +320,26 @@ mod tests {
         let ddl = "CREATE TABLE note (id INTEGER PRIMARY KEY, body TEXT NOT NULL);";
         assert!(c.applied().unwrap().is_empty());
         c.apply("0001_init.sql", ddl).unwrap();
-        assert_eq!(c.applied().unwrap(), ["0001_init.sql"]);
+        let ran = [("0001_init.sql".to_string(), checksum(ddl))];
+        assert_eq!(c.applied().unwrap(), ran);
         // A failing migration leaves nothing behind.
         assert!(c
             .apply("0002_bad.sql", "CREATE TABLE note (id INTEGER);")
             .is_err());
-        assert_eq!(c.applied().unwrap(), ["0001_init.sql"]);
-        c.batch("DELETE FROM note; INSERT INTO note VALUES (1, 'hi'), (2, NULL);")
+        assert_eq!(c.applied().unwrap(), ran);
+        // Nor does a failing seed file.
+        assert!(c.seeded().unwrap().is_empty());
+        c.seed("1.toml", "INSERT INTO note VALUES (1, 'hi'), (2, NULL);")
             .unwrap_err();
-        c.batch("DELETE FROM note; INSERT INTO note VALUES (1, 'hi'), (2, 'there');")
-            .unwrap();
+        assert!(c.seeded().unwrap().is_empty());
+        let rows = "INSERT INTO note VALUES (1, 'hi'), (2, 'there');";
+        c.seed("1.toml", rows).unwrap();
+        assert_eq!(
+            c.seeded().unwrap(),
+            [("1.toml".to_string(), checksum(rows))]
+        );
         let shape = c.shape().unwrap();
-        assert_eq!(shape.len(), 1, "proton_migrations is left out");
+        assert_eq!(shape.len(), 1, "the ledger is left out");
         assert_eq!(
             shape[0]
                 .columns
@@ -369,13 +443,14 @@ mod tests {
         let mut c = scratch_pg().unwrap();
         c.batch("CREATE TABLE org (id BIGINT PRIMARY KEY, name TEXT NOT NULL);\n\
                  CREATE TABLE doc (id BIGINT PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES org (id), title TEXT DEFAULT 'x');\n\
-                 CREATE INDEX doc_org ON doc (org_id, title);").unwrap();
+                 CREATE INDEX doc_org ON doc (org_id, title);\n\
+                 CREATE INDEX doc_title ON doc USING hash (title);").unwrap();
         let shape = c.shape().unwrap();
         c.drop_scratch();
         let doc = shape.iter().find(|t| t.name == "doc").unwrap();
         assert!(doc.columns[2].nullable);
         assert_eq!(doc.columns[2].default.as_deref(), Some("'x'::text"));
         assert_eq!(doc.keys, ["(org_id) → org(id)"]);
-        assert_eq!(doc.indexes, ["(org_id, title)"]);
+        assert_eq!(doc.indexes, ["(org_id, title)", "hash (title)"]);
     }
 }

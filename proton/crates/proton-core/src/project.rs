@@ -5,12 +5,14 @@
 //! schema/*.cedar        access policies (Cedar)
 //! access.props.cedar    properties to prove, as tagged Cedar policies (optional)
 //! access.tests.toml     fixtures and expected decisions (optional)
-//! proton.toml          settings: `runtime = "atom"` compiles for Atom (optional)
+//! proton.toml          settings: `runtime = "atom"` compiles for Atom, `database`
+//!                      is what it runs on, "postgres" (as without it) or "sqlite"
 //! ```
 
 use crate::cases::{self, Suite};
 use crate::diag::Diagnostic;
 use crate::schema::{compile_for, Runtime, Schema, Source};
+use crate::sql::Dialect;
 use crate::verify::{parse_props, Props};
 use std::path::{Path, PathBuf};
 
@@ -18,6 +20,8 @@ pub struct Project {
     pub root: PathBuf,
     /// What the project is compiled for (`proton.toml`).
     pub runtime: Runtime,
+    /// What it runs on, while it is made too (`proton.toml`).
+    pub database: Dialect,
     pub sources: Vec<Source>,
     pub schema: Option<Schema>,
     pub props: Props,
@@ -60,30 +64,38 @@ pub fn read_sources(dir: &Path) -> std::io::Result<Vec<Source>> {
         .collect()
 }
 
-/// The runtime `proton.toml` names (`runtime = "atom"`); Proton's own when
-/// there is no such file or it names none.
-pub fn runtime(dir: &Path) -> Result<Runtime, Diagnostic> {
+/// The runtime and the database `proton.toml` names (`runtime = "atom"`,
+/// `database = "sqlite"`); Proton's own runtime and PostgreSQL when there is
+/// no such file or it names none.
+pub fn settings(dir: &Path) -> Result<(Runtime, Dialect), Diagnostic> {
     let Ok(text) = std::fs::read_to_string(dir.join("proton.toml")) else {
-        return Ok(Runtime::Proton);
+        return Ok((Runtime::Proton, Dialect::Postgres));
     };
     let bad = |msg: String| Diagnostic::new("P0004", msg).in_file("proton.toml");
     let settings: toml::Table = text.parse().map_err(|e| bad(format!("proton.toml: {e}")))?;
-    match settings.get("runtime").map(|v| v.as_str()) {
-        None | Some(Some("proton")) => Ok(Runtime::Proton),
-        Some(Some("atom")) => Ok(Runtime::Atom),
-        _ => Err(bad("runtime is \"proton\" or \"atom\"".into()).at("runtime")),
-    }
+    let runtime = match settings.get("runtime").map(|v| v.as_str()) {
+        None | Some(Some("proton")) => Runtime::Proton,
+        Some(Some("atom")) => Runtime::Atom,
+        _ => return Err(bad("runtime is \"proton\" or \"atom\"".into()).at("runtime")),
+    };
+    let database = match settings.get("database").map(|v| v.as_str()) {
+        None | Some(Some("postgres")) => Dialect::Postgres,
+        Some(Some("sqlite")) => Dialect::Sqlite,
+        _ => return Err(bad("database is \"postgres\" or \"sqlite\"".into()).at("database")),
+    };
+    Ok((runtime, database))
 }
 
 pub fn load(dir: &Path) -> std::io::Result<Project> {
     let sources = read_sources(dir)?;
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
-    let runtime = match runtime(dir) {
+    let (runtime, database) = match settings(dir) {
         Ok(r) => r,
         Err(d) => {
             return Ok(Project {
                 root: dir.to_path_buf(),
                 runtime: Runtime::Proton,
+                database: Dialect::Postgres,
                 sources,
                 schema: None,
                 props: Props::default(),
@@ -92,13 +104,15 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
             })
         }
     };
-    Ok(load_for(
+    let mut p = load_for(
         dir.to_path_buf(),
         sources,
         read("access.props.cedar"),
         read("access.tests.toml"),
         runtime,
-    ))
+    );
+    p.database = database;
+    Ok(p)
 }
 
 /// The project's seeds written as fixtures, by name, in the order they load.
@@ -143,6 +157,7 @@ pub fn load_for(
         return Project {
             root,
             runtime,
+            database: Dialect::Postgres,
             sources,
             schema: None,
             props: Props::default(),
@@ -155,6 +170,7 @@ pub fn load_for(
     let mut p = Project {
         root,
         runtime,
+        database: Dialect::Postgres,
         sources,
         schema: None,
         props: Props::default(),

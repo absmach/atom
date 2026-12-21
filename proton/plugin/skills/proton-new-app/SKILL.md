@@ -128,7 +128,8 @@ assumptions. Ask whether to build it or what to change.
 ## Building
 
 6. Write, in the project folder:
-   - `proton.toml` with `runtime = "atom"`
+   - `proton.toml` with `runtime = "atom"`. The app runs on Postgres; add
+     `database = "sqlite"` only when the person asks for SQLite
    - `schema/core.cedarschema` and `schema/core.cedar`: copy both files from
      `core/` next to this file, and put the app's tenant model in place of the
      word `Tenant` (only the capitalised word: the field `tenant` stays). They
@@ -147,7 +148,8 @@ assumptions. Ask whether to build it or what to change.
    or weaken a property on your own.
 8. Mark the text people will look records up by with `@search`: only that is
    searched. Run `advise` and add the indexes that serve real lists. Then `migrate` with
-   `write` for `postgres` and for `sqlite`, and `check` with `migrations`.
+   `write` for the project's database (`postgres`, unless `proton.toml` names
+   `sqlite`), and `check` with `migrations`.
 9. Write `seeds/0001_demo.toml`: sample data to sign in to and look at, in
    the fixture format of `access.tests.toml`. At least two tenants, someone in
    each role, a member without one, and records of every model in the states

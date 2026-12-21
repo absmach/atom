@@ -1,5 +1,4 @@
-//! Run the app: Atom on the project's folder, with a database of its own,
-//! Atom's console beside it, and the app's own UI when it has one. When the
+//! Run the app: Atom on the project's folder and its database, Atom's console beside it, and the app's own UI when it has one. When the
 //! schema, policies or migrations change, Atom starts again on them, but only
 //! once they would work: until then the last version that did keeps running.
 
@@ -10,7 +9,8 @@ pub mod http;
 pub mod process;
 mod web;
 
-use crate::migrations;
+use crate::db;
+use crate::{docker_pg, migrations, reset};
 use anyhow::{bail, ensure, Result};
 use database::Person;
 use proton_core::project;
@@ -28,6 +28,8 @@ pub use web::ADDRESS as UI_ADDRESS;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Starting,
+    /// The database it runs on, in a few words.
+    Database(String),
     /// Atom runs the project as it is now, at this address.
     Running(String),
     /// The project changed but would not run, why: the last version still does.
@@ -90,7 +92,7 @@ impl Runner {
             ports,
             dir,
             server: None,
-            ran: Vec::new(),
+            ran: None,
             tell: Arc::new(tell),
         };
         let (orders, inbox) = mpsc::channel();
@@ -148,15 +150,17 @@ impl Drop for Runner {
 fn inputs(dir: &Path) -> Vec<(String, String)> {
     let sources = project::read_sources(dir).unwrap_or_default();
     let mut all: Vec<_> = sources.into_iter().map(|s| (s.name, s.text)).collect();
-    all.extend(database::migrations(dir));
+    if let Ok((_, d)) = project::settings(dir) {
+        all.extend(database::migrations(dir, d));
+    }
     let config = std::fs::read_to_string(dir.join("proton.toml")).unwrap_or_default();
     all.push(("proton.toml".into(), config));
     all
 }
 
 /// Whether Atom would run the project: it compiles for Atom, and its
-/// migrations give its tables.
-fn check(dir: &Path) -> Result<()> {
+/// migrations give its tables. The database it runs on.
+fn check(dir: &Path) -> Result<Dialect> {
     let p = project::load(dir)?;
     if let Some(d) = p.diagnostics.iter().find(|d| {
         !matches!(
@@ -173,16 +177,17 @@ fn check(dir: &Path) -> Result<()> {
         p.runtime == proton_core::schema::Runtime::Atom,
         "this project is not for Atom: put `runtime = \"atom\"` in proton.toml"
     );
-    for (name, text) in database::migrations(dir) {
+    let (d, folder) = (p.database, db::dialect_dir(p.database));
+    for (name, text) in database::migrations(dir, d) {
         if let Some(note) = proton_core::migrate::unhandled(&text).first() {
-            bail!("migrations/sqlite/{name} has a change left for you to make: {note}");
+            bail!("migrations/{folder}/{name} has a change left for you to make: {note}");
         }
     }
     ensure!(
-        migrations::load(dir, schema, Dialect::Sqlite)?.up_to_date(),
-        "the model changed: write a migration for it (`proton migrate --dialect sqlite`)"
+        migrations::load(dir, schema, d)?.up_to_date(),
+        "the model changed: write a migration for it (`proton migrate --dialect {folder}`)"
     );
-    Ok(())
+    Ok(d)
 }
 
 struct Run {
@@ -193,8 +198,9 @@ struct Run {
     ports: [u16; 2],
     web: web::Web,
     server: Option<Process>,
-    /// The migrations the database has, with their checksums.
-    ran: Vec<(String, String)>,
+    /// The kind of database it ran on last, and the migrations that has,
+    /// with their checksums.
+    ran: Option<(Dialect, Vec<(String, String)>)>,
     tell: Arc<dyn Fn(Event) + Send + Sync>,
 }
 
@@ -210,8 +216,13 @@ impl Run {
 
     /// Run the project as it is now, if it would work.
     fn reload(&mut self) {
-        let ok = check(&self.dir)
-            .and_then(|()| database::check_history(&self.ran, &database::migrations(&self.dir)));
+        let ok = check(&self.dir).and_then(|d| match &self.ran {
+            Some((on, ran)) if *on == d => {
+                database::check_history(ran, &database::migrations(&self.dir, d))
+            }
+            // Another database than it ran on.
+            _ => Ok(()),
+        });
         match ok {
             Ok(()) => self.launch(false),
             Err(e) if self.server.is_some() => self.tell(Event::Kept(format!("{e:#}"))),
@@ -231,30 +242,45 @@ impl Run {
     }
 
     fn try_launch(&mut self, fresh: bool) -> Result<()> {
-        check(&self.dir)?;
-        // Atom holds the database: stop it before touching the file.
+        let d = check(&self.dir)?;
+        self.tell(Event::Database(reset::describe(&self.dir, d)));
+        // Atom holds the database: stop it before touching that.
         self.server = None;
-        if fresh || !database::path(&self.dir).exists() {
-            let filled = database::build(&self.dir)?;
-            self.tell(Event::Log(format!(
-                "New run database: {}",
-                filled.summary()
-            )));
-        } else if database::seeds_changed(&self.dir) {
+        let (mut c, filled) = match fresh {
+            true => reset::reset(&self.dir, d).map(|(c, filled)| (c, Some(filled)))?,
+            false => reset::open(&self.dir, d)?,
+        };
+        if let Some(filled) = filled {
+            self.tell(Event::Log(format!("New database: {}", filled.summary())));
+        } else if database::seeds_changed(&mut c, &self.dir)? {
             self.tell(Event::OldSeeds);
         }
-        self.ran = database::applied(&self.dir)?;
-        let files = database::migrations(&self.dir);
-        database::check_history(&self.ran, &files)?;
-        if !database::give_passwords(&self.dir)? {
+        let files = database::migrations(&self.dir, d);
+        let ran = c.applied()?;
+        database::check_history(&ran, &files)?;
+        self.ran = Some((d, ran));
+        if !database::give_passwords(&mut c)? {
             // Atom's first start makes its own tables.
-            drop(self.serve()?);
-            database::give_passwords(&self.dir)?;
+            drop(self.serve(d)?);
+            database::give_passwords(&mut c)?;
         }
-        self.tell(Event::People(database::people(&self.dir)?));
-        self.server = Some(self.serve()?);
-        self.ran = database::checksums(&files);
+        self.tell(Event::People(database::people(&mut c)?));
+        drop(c);
+        self.server = Some(self.serve(d)?);
+        self.ran = Some((d, db::checksums(&files)));
         Ok(())
+    }
+
+    /// Where Atom finds the database.
+    fn database_url(&self, d: Dialect) -> Result<String> {
+        Ok(match d {
+            Dialect::Sqlite => format!("sqlite://{}", self.dir.join(reset::SQLITE).display()),
+            Dialect::Postgres => format!(
+                "{}?application_name={}",
+                docker_pg::start(&docker_pg::database(&self.dir))?,
+                docker_pg::ATOM
+            ),
+        })
     }
 
     fn address(&self) -> String {
@@ -262,7 +288,7 @@ impl Run {
     }
 
     /// Start Atom and wait until it answers.
-    fn serve(&self) -> Result<Process> {
+    fn serve(&self, d: Dialect) -> Result<Process> {
         let [http, grpc] = self.ports;
         let local = self.dir.join(".proton");
         let mut c = process::command(&self.atom);
@@ -276,10 +302,7 @@ impl Run {
             .current_dir(std::env::temp_dir())
             .env("ATOM_APP_DIR", &self.dir)
             .env("ATOM_APP_STRICT", "false")
-            .env(
-                "DATABASE_URL",
-                format!("sqlite://{}", database::path(&self.dir).display()),
-            )
+            .env("DATABASE_URL", self.database_url(d)?)
             .env("LISTEN_ADDR", format!("127.0.0.1:{http}"))
             .env("GRPC_ADDR", format!("127.0.0.1:{grpc}"))
             .env("ATOM_PUBLIC_BASE_URL", self.address())

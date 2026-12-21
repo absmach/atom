@@ -73,19 +73,41 @@ fn port() -> Result<u16> {
         .context("the container publishes no port")
 }
 
-/// The project's database name: its folder's, in lower case.
+/// The project's database name: its folder's, in lower case, and a checksum
+/// of where that is, since another project's folder may be called the same.
 pub fn database(dir: &Path) -> String {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let name: String = dir
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(40)
         .collect();
+    let sum = crate::db::checksum(&dir.display().to_string()).to_lowercase();
     match name.trim_matches('_') {
-        "" | "postgres" | "template0" | "template1" => "app".into(),
-        n => n.to_string(),
+        "" => format!("app_{}", &sum[..6]),
+        n => format!("{n}_{}", &sum[..6]),
     }
+}
+
+/// What a running Atom calls itself on its connections.
+pub const ATOM: &str = "atom";
+
+/// Fail when an Atom runs on `db`; one that is stopping is given a moment.
+fn not_in_use(c: &mut postgres::Client, db: &str) -> Result<()> {
+    for _ in 0..30 {
+        let on = c.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND application_name = $2 LIMIT 1",
+            &[&db, &ATOM],
+        )?;
+        if on.is_empty() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    bail!("{db} is in use by a running app: stop it first, or reset it from Studio's Run tab")
 }
 
 pub fn url(port: u16, db: &str) -> String {
@@ -109,9 +131,12 @@ fn admin(port: u16) -> Result<postgres::Client> {
 /// Start the container, creating it the first time; the port it listens on.
 fn serve() -> Result<u16> {
     match state() {
-        State::NoDocker(e) => bail!("{e}"),
+        State::NoDocker(e) => bail!(
+            "{e}. The project runs on Postgres in Docker; `database = \"sqlite\"` in proton.toml \
+             needs none"
+        ),
         State::Missing => {
-            docker(&[
+            let made = docker(&[
                 "run",
                 "-d",
                 "--name",
@@ -123,7 +148,11 @@ fn serve() -> Result<u16> {
                 "-p",
                 "127.0.0.1::5432",
                 &image(),
-            ])?;
+            ]);
+            // Another program may have made it meanwhile.
+            if made.is_err() && matches!(state(), State::Missing | State::NoDocker(_)) {
+                made?;
+            }
         }
         State::Stopped => {
             docker(&["start", CONTAINER])?;
@@ -138,13 +167,26 @@ fn serve() -> Result<u16> {
 pub fn start(db: &str) -> Result<String> {
     let port = serve()?;
     let mut c = admin(port)?;
-    let exists = !c
-        .query("SELECT 1 FROM pg_database WHERE datname = $1", &[&db])?
-        .is_empty();
-    if !exists {
-        c.batch_execute(&format!("CREATE DATABASE \"{db}\""))?;
+    if !exists(&mut c, db)? {
+        let made = c.batch_execute(&format!("CREATE DATABASE \"{db}\""));
+        if made.is_err() && !exists(&mut c, db)? {
+            made?;
+        }
     }
     Ok(url(port, db))
+}
+
+/// The URL of the project's database when the container runs and has it.
+pub fn find(db: &str) -> Result<Option<String>> {
+    let State::Running { port } = state() else {
+        return Ok(None);
+    };
+    Ok(exists(&mut admin(port)?, db)?.then(|| url(port, db)))
+}
+
+fn exists(c: &mut postgres::Client, db: &str) -> Result<bool> {
+    let found = c.query("SELECT 1 FROM pg_database WHERE datname = $1", &[&db])?;
+    Ok(!found.is_empty())
 }
 
 /// Put a new database in the place of the project's. `fill` gets the new
@@ -152,6 +194,7 @@ pub fn start(db: &str) -> Result<String> {
 pub fn replace<T>(db: &str, fill: impl FnOnce(&str) -> Result<T>) -> Result<(String, T)> {
     let port = serve()?;
     let mut c = admin(port)?;
+    not_in_use(&mut c, db)?;
     // No project's database has a dot in its name.
     let new = format!("new.{db}");
     // Each on its own: these cannot run inside a transaction.
@@ -187,9 +230,11 @@ mod tests {
 
     #[test]
     fn a_database_is_named_after_the_project_folder() {
-        assert_eq!(database(Path::new("/x/examples/booking")), "booking");
-        assert_eq!(database(Path::new("/x/My App-2")), "my_app_2");
-        assert_eq!(database(Path::new("/x/postgres")), "app");
+        let name = |p| database(Path::new(p));
+        assert!(name("/x/examples/booking").starts_with("booking_"));
+        assert!(name("/x/My App-2").starts_with("my_app_2_"));
+        assert!(name("/x/-").starts_with("app_"));
+        assert_ne!(name("/x/shop"), name("/y/shop"));
         assert_eq!(
             url(5432, "booking"),
             "postgres://postgres:proton@127.0.0.1:5432/booking"

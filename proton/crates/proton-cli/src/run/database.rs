@@ -1,18 +1,11 @@
-//! The database a run uses: `.proton/atom.sqlite`, the app's migrations and
-//! seeds recorded the way Atom records them, apart from Studio's development
-//! database, which keeps its own record. Everyone in it signs in with the
-//! same development password. Change it only while Atom is stopped.
+//! The people in the project's database, to sign in as. Everyone has the
+//! same development password.
 
 use crate::db::{self, Conn};
-use crate::reset::{self, Filled, Scripts};
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_core::sql::Dialect;
-use sha2::{Digest as _, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-pub const FILE: &str = ".proton/atom.sqlite";
-/// The seeds the database was built with, by checksum.
-const SEEDED: &str = ".proton/atom.seeds";
 /// What everyone signs in with, the administrator included. Atom listens on
 /// this machine only.
 pub const PASSWORD: &str = "atom-development";
@@ -53,92 +46,27 @@ impl Person {
     }
 }
 
-pub fn path(dir: &Path) -> PathBuf {
-    dir.join(FILE)
+/// The migrations for `d`, by name.
+pub fn migrations(dir: &Path, d: Dialect) -> Vec<(String, String)> {
+    db::sql_files(&dir.join("migrations").join(db::dialect_dir(d)))
 }
 
-/// The SQLite migrations, by name.
-pub fn migrations(dir: &Path) -> Vec<(String, String)> {
-    db::sql_files(&dir.join("migrations/sqlite"))
-}
-
-/// Build the database anew from the migrations and seeds.
-pub fn build(dir: &Path) -> Result<Filled> {
-    let scripts = Scripts::read(dir, Dialect::Sqlite)?;
-    let path = reset::project_file(dir, Path::new(FILE))?;
-    let filled = reset::replace_sqlite(&path, &scripts, |c| record(c, &migrations(dir)))?;
-    std::fs::write(dir.join(SEEDED), seeds(dir))?;
-    Ok(filled)
-}
-
-fn seeds(dir: &Path) -> String {
+/// Whether the project's seeds are others than the database was filled with:
+/// only building it anew loads changed ones.
+pub fn seeds_changed(c: &mut Conn, dir: &Path) -> Result<bool> {
     // Seeds that are wrong count as others: building says what is wrong.
-    checksums(&crate::seeds::sql(dir, Dialect::Sqlite).unwrap_or_default())
-        .iter()
-        .map(|(name, sum)| format!("{sum} {name}\n"))
-        .collect()
-}
-
-/// Whether the project's seeds are others than the database was built with:
-/// only building it anew loads them.
-pub fn seeds_changed(dir: &Path) -> bool {
-    std::fs::read_to_string(dir.join(SEEDED)).unwrap_or_default() != seeds(dir)
-}
-
-/// Record the migrations as Atom does, in place of Studio's record.
-fn record(c: &mut Conn, files: &[(String, String)]) -> Result<()> {
-    c.batch(
-        "DROP TABLE proton_migrations;
-         CREATE TABLE app_migrations (
-           name TEXT PRIMARY KEY,
-           checksum BLOB NOT NULL,
-           applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')
-         );",
-    )?;
-    for (name, text) in files {
-        c.batch(&format!(
-            "INSERT INTO app_migrations (name, checksum) VALUES ('{}', x'{}');",
-            name.replace('\'', "''"),
-            checksum(text)
-        ))?;
-    }
-    Ok(())
-}
-
-fn checksum(text: &str) -> String {
-    format!("{:X}", Sha256::digest(text.as_bytes()))
-}
-
-/// The migrations the database has, with their checksums.
-pub fn applied(dir: &Path) -> Result<Vec<(String, String)>> {
-    let mut c = db::open_sqlite(&path(dir))?;
-    Ok(
-        c.query("SELECT name, hex(checksum) FROM app_migrations ORDER BY name")?
-            .1
-            .into_iter()
-            .filter_map(|r| {
-                r.try_into()
-                    .ok()
-                    .map(|[name, sum]: [String; 2]| (name, sum))
-            })
-            .collect(),
-    )
-}
-
-pub fn checksums(files: &[(String, String)]) -> Vec<(String, String)> {
-    files
-        .iter()
-        .map(|(n, t)| (n.clone(), checksum(t)))
-        .collect()
+    let now = crate::seeds::sql(dir, c.dialect()).map(|s| db::checksums(&s));
+    let loaded = c.seeded()?;
+    Ok(now.map_or(true, |now| now != loaded))
 }
 
 /// Atom only runs new migrations after the ones it has, unchanged.
 pub fn check_history(applied: &[(String, String)], files: &[(String, String)]) -> Result<()> {
-    let now = checksums(files);
+    let now = db::checksums(files);
     for (i, old) in applied.iter().enumerate() {
         ensure!(
             now.get(i) == Some(old),
-            "migration {} changed after it ran: reset the run database",
+            "migration {} changed after it ran: reset the database",
             old.0
         );
     }
@@ -147,14 +75,23 @@ pub fn check_history(applied: &[(String, String)], files: &[(String, String)]) -
 
 /// Give everyone without a password the development one, which Atom made for
 /// the administrator. False before Atom's first start, which makes its tables.
-pub fn give_passwords(dir: &Path) -> Result<bool> {
-    let mut c = db::open_sqlite(&path(dir))?;
-    if !has_table(&mut c, "credentials")? {
+pub fn give_passwords(c: &mut Conn) -> Result<bool> {
+    let (tables, admin) = match c.dialect() {
+        Dialect::Postgres => (
+            "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename",
+            "'00000000-0000-0000-0000-000000000001'",
+        ),
+        Dialect::Sqlite => (
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name",
+            "x'00000000000000000000000000000001'",
+        ),
+    };
+    if c.query(&format!("{tables} = 'credentials'"))?.1.is_empty() {
         return Ok(false);
     }
     // Atom's triggers for certificates name this function of its own. They
     // never run for a password, but SQLite wants every name to exist.
-    if let Conn::Sqlite(c, _) = &c {
+    if let Conn::Sqlite(c, _) = &*c {
         c.create_scalar_function(
             "atom_timestamp",
             1,
@@ -166,40 +103,40 @@ pub fn give_passwords(dir: &Path) -> Result<bool> {
             },
         )?;
     }
-    c.batch(
+    c.batch(&format!(
         "INSERT INTO credentials (entity_id, kind, secret_hash)
          SELECT e.id, 'password', a.secret_hash
          FROM entities e, credentials a
-         WHERE a.kind = 'password' AND a.entity_id = x'00000000000000000000000000000001'
+         WHERE a.kind = 'password' AND a.entity_id = {admin}
            AND e.kind = 'human' AND e.deleted_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM credentials c
-                           WHERE c.entity_id = e.id AND c.kind = 'password');",
-    )
+                           WHERE c.entity_id = e.id AND c.kind = 'password');"
+    ))
     .context("giving the seeded people a password")?;
     Ok(true)
 }
 
-fn has_table(c: &mut Conn, name: &str) -> Result<bool> {
-    let found = c.query(&format!(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '{name}'"
-    ))?;
-    Ok(!found.1.is_empty())
-}
-
 /// The people who can sign in, the administrator first.
-pub fn people(dir: &Path) -> Result<Vec<Person>> {
-    let mut c = db::open_sqlite(&path(dir))?;
-    let rows = c.query(
-        "SELECT lower(hex(e.id)), e.name, coalesce(t.name, ''),
-                coalesce((SELECT group_concat(value, ', ') FROM json_each(m.roles)), ''),
+pub fn people(c: &mut Conn) -> Result<Vec<Person>> {
+    let (id, tenant, roles) = match c.dialect() {
+        Dialect::Postgres => ("e.id::text", "t.id::text", "array_to_string(m.roles, ', ')"),
+        Dialect::Sqlite => (
+            "lower(hex(e.id))",
+            "lower(hex(t.id))",
+            "(SELECT group_concat(value, ', ') FROM json_each(m.roles))",
+        ),
+    };
+    let rows = c.query(&format!(
+        "SELECT {id}, e.name, coalesce(t.name, ''), coalesce({roles}, ''),
                 (SELECT count(*) FROM entities o WHERE o.name = e.name AND o.deleted_at IS NULL),
-                coalesce(lower(hex(t.id)), '')
+                coalesce({tenant}, '')
          FROM entities e
          LEFT JOIN tenant_memberships m ON m.principal_id = e.id AND m.status = 'active'
          LEFT JOIN tenants t ON t.id = m.tenant_id
          WHERE e.kind = 'human' AND e.status = 'active' AND e.deleted_at IS NULL
-         ORDER BY e.id <> x'00000000000000000000000000000001', e.name, e.id, t.name",
-    )?;
+         ORDER BY CASE WHEN replace({id}, '-', '') = '00000000000000000000000000000001'
+                       THEN 0 ELSE 1 END, e.name, e.id, t.name"
+    ))?;
     let mut people: Vec<(String, Person)> = Vec::new();
     for row in rows.1 {
         let Ok([id, name, tenant, roles, called, tenant_id]) = <[String; 6]>::try_from(row) else {
@@ -237,7 +174,11 @@ pub fn people(dir: &Path) -> Result<Vec<Person>> {
     Ok(people.into_iter().map(|p| p.1).collect())
 }
 
+/// An id as Atom writes it, from the hex SQLite gives.
 fn uuid(hex: &str) -> String {
+    if hex.contains('-') {
+        return hex.into();
+    }
     let part = |r| hex.get(r).unwrap_or_default();
     [
         part(0..8),
@@ -256,24 +197,23 @@ mod tests {
     #[test]
     fn seeds_that_were_not_loaded_are_noticed() {
         let dir = std::env::temp_dir().join(format!("proton_seeds_{}", std::process::id()));
-        for d in ["seeds/sqlite", "migrations/sqlite"] {
-            std::fs::create_dir_all(dir.join(d)).unwrap();
-        }
-        std::fs::write(dir.join("migrations/sqlite/1.sql"), "CREATE TABLE a (x);").unwrap();
-        assert!(!seeds_changed(&dir), "there are none");
-        build(&dir).unwrap();
-        std::fs::write(dir.join("seeds/sqlite/1.sql"), "INSERT INTO a VALUES (1);").unwrap();
-        let added = seeds_changed(&dir);
-        build(&dir).unwrap();
-        let built = seeds_changed(&dir);
+        std::fs::create_dir_all(dir.join("seeds/sqlite")).unwrap();
+        let mut c = db::memory().unwrap();
+        c.batch("CREATE TABLE a (x);").unwrap();
+        let none = seeds_changed(&mut c, &dir).unwrap();
+        let sql = "INSERT INTO a VALUES (1);";
+        std::fs::write(dir.join("seeds/sqlite/1.sql"), sql).unwrap();
+        let added = seeds_changed(&mut c, &dir).unwrap();
+        c.seed("1.sql", sql).unwrap();
+        let loaded = seeds_changed(&mut c, &dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!([added, built], [true, false]);
+        assert_eq!([none, added, loaded], [false, true, false]);
     }
 
     #[test]
     fn only_new_files_may_follow_what_ran() {
         let file = |n: &str, t: &str| (n.to_string(), t.to_string());
-        let ran = checksums(&[file("1.sql", "a")]);
+        let ran = db::checksums(&[file("1.sql", "a")]);
         check_history(&ran, &[file("1.sql", "a"), file("2.sql", "b")]).unwrap();
         for files in [
             vec![],
@@ -287,8 +227,7 @@ mod tests {
 
     #[test]
     fn people_are_named_so_that_one_signs_in() {
-        let dir = std::env::temp_dir().join(format!("proton_people_{}", std::process::id()));
-        let mut c = db::open_sqlite(&path(&dir)).unwrap();
+        let mut c = db::memory().unwrap();
         c.batch(
             "CREATE TABLE entities (id BLOB, kind TEXT, name TEXT, status TEXT, deleted_at TEXT);
              CREATE TABLE tenants (id BLOB, name TEXT);
@@ -307,10 +246,7 @@ mod tests {
                (x'01', x'00000000000000000000000000000012', '[]', 'left');",
         )
         .unwrap();
-        drop(c);
-        let people = people(&dir);
-        std::fs::remove_dir_all(&dir).unwrap();
-        let people = people.unwrap();
+        let people = people(&mut c).unwrap();
         assert_eq!(
             people
                 .iter()

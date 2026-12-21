@@ -1,4 +1,4 @@
-//! The Run view: the app on Atom, with a database of its own, started again
+//! The Run view: the app on Atom and the project's database, started again
 //! whenever the project changes and would work; and the people to sign in as,
 //! to the app's own UI or to Atom's console.
 
@@ -12,7 +12,7 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use proton_cli::run::database::{Person, FILE, PASSWORD};
+use proton_cli::run::database::{Person, PASSWORD};
 use proton_cli::run::gateway;
 use proton_cli::run::{sign_in_url, Event, Options, Runner};
 use proton_cli::ui::{settings::Settings, GUIDE};
@@ -34,6 +34,13 @@ enum Web {
     Missing(String),
 }
 
+pub enum RunEvent {
+    /// The app is up on the project's database, or went down.
+    Up(bool),
+}
+
+impl EventEmitter<RunEvent> for RunView {}
+
 pub struct RunView {
     workspace: Entity<Workspace>,
     runner: Option<Runner>,
@@ -42,6 +49,8 @@ pub struct RunView {
     console: Console,
     web: Web,
     people: Vec<Person>,
+    /// What it runs on, in a few words.
+    database: String,
     /// The project has other seeds than the database was built with.
     old_seeds: bool,
     log: VecDeque<String>,
@@ -71,6 +80,7 @@ impl RunView {
             console: Console::Starting,
             web: Web::None,
             people: Vec::new(),
+            database: String::new(),
             old_seeds: false,
             log: VecDeque::new(),
             show_log: false,
@@ -128,6 +138,7 @@ impl RunView {
     fn hear(&mut self, e: Event, cx: &mut Context<Self>) {
         match e {
             Event::People(p) => self.people = p,
+            Event::Database(d) => self.database = d,
             Event::OldSeeds => self.old_seeds = true,
             Event::Console(url) => self.console = Console::Ready(url),
             Event::NoConsole(why) => self.console = Console::Missing(why),
@@ -143,6 +154,10 @@ impl RunView {
             Event::Starting | Event::Running(_) | Event::Kept(_) | Event::Failed(_) => {
                 self.old_seeds &= e != Event::Starting;
                 self.state = Some(e);
+                // An earlier version that still runs is up too.
+                if !matches!(self.state, Some(Event::Starting)) {
+                    cx.emit(RunEvent::Up(self.up()));
+                }
             }
         }
         cx.notify();
@@ -156,7 +171,21 @@ impl RunView {
         self._events = None;
         self.confirm_reset = false;
         cx.background_spawn(async move { drop(runner) }).detach();
+        cx.emit(RunEvent::Up(false));
         cx.notify();
+    }
+
+    /// Build the database of the running app anew, and run on that.
+    pub fn reset(&self) {
+        if let Some(r) = &self.runner {
+            r.reset();
+        }
+    }
+
+    /// The project's database in a few words.
+    fn named(&self, cx: &App) -> String {
+        let ws = self.workspace.read(cx);
+        proton_cli::reset::describe(&ws.dir, ws.database())
     }
 
     fn controls(&self, cx: &mut Context<Self>) -> Div {
@@ -184,12 +213,12 @@ impl RunView {
                 } else {
                     "Reset and reseed"
                 })
-                .tooltip("Build the run's database anew from the migrations and seeds")
+                .tooltip("Build the database anew from the migrations and seeds")
                 .disabled(matches!(self.state, Some(Event::Starting)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_reset = !this.confirm_reset;
-                    if let Some(r) = this.runner.as_ref().filter(|_| !this.confirm_reset) {
-                        r.reset();
+                    if !this.confirm_reset {
+                        this.reset();
                     }
                     cx.notify();
                 })),
@@ -202,7 +231,10 @@ impl RunView {
             Some(Event::Running(url)) => (
                 theme.success,
                 "Running",
-                format!("Atom at {url}. Save a change and it starts again with it."),
+                format!(
+                    "Atom at {url} on {}. Save a change and it starts again with it.",
+                    self.database
+                ),
             ),
             Some(Event::Kept(why)) => (
                 theme.warning,
@@ -215,13 +247,13 @@ impl RunView {
                 theme.muted_foreground,
                 "Not running",
                 format!(
-                    "Run {} on this project, with the rows of seeds/sqlite in a database of \
-                     its own ({FILE}), and sign in as anyone there.",
+                    "Run {} on this project and its database ({}), and sign in as anyone there.",
                     if self.has_ui(cx) {
                         "the app's UI and Atom"
                     } else {
                         "Atom"
-                    }
+                    },
+                    self.named(cx),
                 ),
             ),
         };
@@ -402,8 +434,7 @@ impl RunView {
             .when(self.people.len() == 1 && !self.old_seeds, |d| {
                 d.child(muted().child(
                     "Only the administrator so far. To try the app as its users, put seed data \
-                     in seeds/sqlite (the agent can write it from the Data tab), then Reset and \
-                     reseed.",
+                     in seeds/ (the agent can write it from the Data tab), then Reset and reseed.",
                 ))
             })
     }

@@ -41,6 +41,7 @@ ATOM_BIN="$PWD/target/debug/atom" proton-studio examples/proton-app
 The optional administration console needs `pnpm install` in `ui/` and
 `ATOM_UI_DIR` pointing at that folder for an installed Studio. To run the
 server without the console, set `ATOM_BIN` and use
-`proton run examples/proton-app --no-console`. The Run database lives at
-`.proton/atom.sqlite`. Its sign-in shortcuts and development credentials
+`proton run examples/proton-app --no-console`. The app runs on the
+database the Data tab shows: PostgreSQL in Docker, or SQLite at
+`.proton/atom.sqlite` when `proton.toml` has `database = "sqlite"`. Its sign-in shortcuts and development credentials
 belong only on a local machine.

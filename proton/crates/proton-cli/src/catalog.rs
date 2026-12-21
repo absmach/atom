@@ -86,7 +86,7 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
     let mut out = Vec::new();
     match d {
         Dialect::Sqlite => {
-            let tables = query("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'proton_migrations' ORDER BY name")?.1;
+            let tables = query("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('app_migrations', 'proton_seeds') ORDER BY name")?.1;
             for t in tables {
                 let (name, create) = (t[0].clone(), t[1].clone());
                 let q = quote(&name);
@@ -163,7 +163,7 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
             }
         }
         Dialect::Postgres => {
-            let names = first(query("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'proton_migrations' ORDER BY 1")?);
+            let names = first(query("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name NOT IN ('app_migrations', 'proton_seeds') ORDER BY 1")?);
             for t in names {
                 let q = quote(&t);
                 let columns = query(&format!("SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '{q}' ORDER BY ordinal_position"))?
@@ -190,7 +190,11 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
                 .into_iter()
                 .map(|d| {
                     let unique = if d.starts_with("CREATE UNIQUE") { "unique " } else { "" };
-                    format!("{unique}{}", d.split(" USING btree ").nth(1).unwrap_or(&d))
+                    // Without the table's schema, which differs between a
+                    // scratch database and the project's.
+                    let how = d.split_once(" USING ").map_or(d.as_str(), |(_, how)| how);
+                    let how = how.strip_prefix("btree ").unwrap_or(how);
+                    format!("{unique}{}", how.replace(" public.", " "))
                 })
                 .collect();
                 indexes.sort();

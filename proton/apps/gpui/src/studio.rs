@@ -11,7 +11,7 @@ use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
 use crate::next::{Facts, Place, Tone};
 use crate::proofs::{ProofsEvent, ProofsView};
-use crate::run::RunView;
+use crate::run::{RunEvent, RunView};
 use crate::screens::ScreensView;
 use crate::source::SourceView;
 use crate::split::{HasSplit, PaneId, Split};
@@ -27,6 +27,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_core::schema::Runtime;
+use proton_core::sql::Dialect;
 use proton_core::verify::Status;
 use std::sync::{Arc, LazyLock};
 
@@ -220,8 +221,14 @@ impl Studio {
                 |this, _, ev: &DatabaseEvent, window, cx| match ev {
                     DatabaseEvent::Ask(task) => this.ask_agent(task, window, cx),
                     DatabaseEvent::Setup => DatabaseDialog::open(this.database.clone(), window, cx),
+                    DatabaseEvent::Reset => this.run.read(cx).reset(),
                 },
             ),
+            cx.subscribe(&run, |this, _, ev: &RunEvent, cx| {
+                let RunEvent::Up(up) = *ev;
+                let db = this.sql.read(cx).database.clone();
+                db.update(cx, |d, cx| d.set_running(up, cx));
+            }),
             cx.observe(&sql, |_, _, cx| cx.notify()),
             cx.observe(&proofs, |_, _, cx| cx.notify()),
             cx.observe(&tests, |_, _, cx| cx.notify()),
@@ -704,6 +711,19 @@ impl Studio {
                     .label("Docs")
                     .tooltip("Search the product guide (F1)")
                     .on_click(|_, window, cx| crate::docs::open(window, cx)),
+            )
+            .child(
+                Button::new("database")
+                    .ghost()
+                    .small()
+                    .label(match self.workspace.read(cx).database() {
+                        Dialect::Postgres => "Postgres",
+                        Dialect::Sqlite => "SQLite",
+                    })
+                    .tooltip("The database the project runs on")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        DatabaseDialog::open(this.database.clone(), window, cx)
+                    })),
             )
             .child(crate::projects::menu(&self.workspace.read(cx).dir))
             .child(

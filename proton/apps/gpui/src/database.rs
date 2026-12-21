@@ -1,6 +1,6 @@
-//! The database block of the Data tab: open or create a SQLite file or
-//! connect to Postgres, apply the migrations, load seed data (written by
-//! the agent on request), explain the list queries, and apply row-level
+//! The database block of the Data tab. It shows the project's one database,
+//! which the app runs on too: apply the migrations, load seed data (written
+//! by the agent on request), start it over, explain the list queries, and apply row-level
 //! security and the access tables. Queries go through the query box.
 
 use crate::db::{self, Conn, Rows};
@@ -12,7 +12,8 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use proton_cli::reset::{self, Target};
+use proton_cli::reset;
+use proton_cli::run::database::give_passwords;
 use proton_cli::seeds;
 use proton_core::sql::{self, Dialect};
 use std::path::PathBuf;
@@ -34,6 +35,8 @@ pub enum DatabaseEvent {
     Ask(String),
     /// Open the Database dialog.
     Setup,
+    /// The app runs on the database: have the run start it over.
+    Reset,
 }
 
 impl EventEmitter<DatabaseEvent> for DatabaseView {}
@@ -50,14 +53,15 @@ struct Plan {
 #[derive(Default, Clone)]
 struct State {
     pending: Vec<String>,
-    /// How many seed files are for this database.
-    seeds: usize,
+    /// The seed files for this database that it does not have yet.
+    seeds: Vec<String>,
+    /// Seed files changed, or went, since they were loaded.
+    old_seeds: bool,
     counts: Vec<(String, Option<i64>)>,
 }
 
 pub struct DatabaseView {
     workspace: Entity<Workspace>,
-    pub path: Entity<InputState>,
     pub url: Entity<InputState>,
     conn: Option<Arc<Mutex<Conn>>>,
     described: String,
@@ -69,26 +73,34 @@ pub struct DatabaseView {
     confirm_reset: bool,
     /// Studio's Postgres container, as last looked at.
     pub docker: Option<crate::docker_pg::State>,
-    /// The open database is the project's, in Studio's container.
-    on_docker: bool,
+    /// The kind of database the project names, as last looked at.
+    kind: Dialect,
+    /// The open database is the project's own.
+    own: bool,
+    /// The app runs, on the project's database: Atom applies migrations then.
+    running: bool,
     _task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
 impl DatabaseView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let path = cx.new(|cx| {
-            let mut s = InputState::new(window, cx);
-            s.set_value(reset::SQLITE, window, cx);
-            s
-        });
         let url = cx.new(|cx| {
             InputState::new(window, cx).placeholder("postgres://user:password@localhost/db")
         });
-        let subs = vec![cx.observe(&workspace, |this, _, cx| this.refresh(cx))];
-        Self {
+        let subs = vec![cx.observe(&workspace, |this, ws, cx| {
+            let kind = ws.read(cx).database();
+            if this.kind != kind {
+                this.kind = kind;
+                this.conn = None;
+                this.find(cx);
+            } else {
+                this.refresh(cx);
+            }
+        })];
+        let mut v = Self {
+            kind: workspace.read(cx).database(),
             workspace,
-            path,
             url,
             conn: None,
             described: String::new(),
@@ -98,10 +110,13 @@ impl DatabaseView {
             busy: false,
             confirm_reset: false,
             docker: None,
-            on_docker: false,
+            own: false,
+            running: false,
             _task: None,
             _subs: subs,
-        }
+        };
+        v.find(cx);
+        v
     }
 
     /// The open connection, for the query box and the schema sidebar.
@@ -168,7 +183,7 @@ impl DatabaseView {
     }
 
     fn open(&mut self, opened: anyhow::Result<Conn>, cx: &mut Context<Self>) {
-        self.on_docker = false;
+        self.own = false;
         self.confirm_reset = false;
         match opened {
             Ok(c) => {
@@ -185,25 +200,63 @@ impl DatabaseView {
         cx.notify();
     }
 
-    pub fn open_sqlite(&mut self, cx: &mut Context<Self>) {
-        let path = self.workspace.read(cx).dir.join(self.sqlite_file(cx));
-        self.open(db::open_sqlite(&path), cx);
+    /// Open the project's database when it is there; starts and makes nothing.
+    pub fn find(&mut self, cx: &mut Context<Self>) {
+        let (dir, kind) = (self.workspace.read(cx).dir.clone(), self.kind);
+        self.step("Look for the database", move || reset::find(&dir, kind), cx);
     }
 
-    /// The file in the path box, or the usual one.
-    fn sqlite_file(&self, cx: &App) -> PathBuf {
-        match self.path.read(cx).value().trim() {
-            "" => reset::SQLITE.into(),
-            p => p.into(),
+    /// Open the project's database, starting its server and filling a new one
+    /// when needed. One that has rows stays as it is.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        let (dir, kind) = (self.workspace.read(cx).dir.clone(), self.kind);
+        let open = move || reset::open(&dir, kind).map(|(c, _)| Some(c));
+        self.step("Open the database", open, cx);
+    }
+
+    /// Whether the project's own database is open.
+    pub fn own(&self) -> bool {
+        self.own && self.conn.is_some()
+    }
+
+    /// The kind of database the project names.
+    pub fn kind(&self) -> Dialect {
+        self.kind
+    }
+
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    /// The app started on the database, perhaps on a new one, or stopped.
+    pub fn set_running(&mut self, running: bool, cx: &mut Context<Self>) {
+        self.running = running;
+        // One of another server stays in view.
+        if running && (self.own || self.conn.is_none()) {
+            self.find(cx);
+        }
+        cx.notify();
+    }
+
+    /// The project's database in a few words.
+    pub fn named(&self, cx: &App) -> String {
+        reset::describe(&self.workspace.read(cx).dir, self.kind)
+    }
+
+    /// Name another kind of database in the project's settings; the project
+    /// loads again with it.
+    pub fn choose(&mut self, kind: Dialect, cx: &mut Context<Self>) {
+        if kind == self.kind {
+            return;
+        }
+        if let Err(e) = self.workspace.read(cx).set_database(kind) {
+            self.message = Some(format!("writing proton.toml: {e}").into());
+            cx.notify();
         }
     }
 
     pub fn docker_database(&self, cx: &App) -> String {
         crate::docker_pg::database(&self.workspace.read(cx).dir)
-    }
-
-    pub fn on_docker(&self) -> bool {
-        self.on_docker && self.conn.is_some()
     }
 
     pub fn busy(&self) -> bool {
@@ -227,59 +280,42 @@ impl DatabaseView {
         .detach();
     }
 
-    /// Run a Docker step off the UI thread; connect to the URL it returns.
-    fn docker_step(
+    /// Open the project's database with `work`, off the UI thread; `None`
+    /// leaves none open.
+    fn step(
         &mut self,
-        label: String,
-        work: impl FnOnce() -> anyhow::Result<Option<String>> + Send + 'static,
+        label: &'static str,
+        work: impl FnOnce() -> anyhow::Result<Option<Conn>> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         self.busy = true;
         self.message = Some(format!("{label}…").into());
-        let job = cx.background_spawn(async move {
-            work().and_then(|url| url.map(|u| db::connect_pg(&u)).transpose())
-        });
+        let job = cx.background_spawn(async move { work() });
         self._task = Some(cx.spawn(async move |this, cx| {
             let r = job.await;
             let _ = this.update(cx, |v, cx| {
                 v.busy = false;
+                v.message = None;
                 match r {
                     Ok(Some(c)) => {
                         v.open(Ok(c), cx);
-                        v.on_docker = true;
-                        v.message = Some(format!("{label}: done").into());
+                        v.own = true;
                     }
-                    Ok(None) => v.message = Some(format!("{label}: done").into()),
+                    Ok(None) => v.conn = None,
                     Err(e) => v.message = Some(format!("{label}: {e:#}").into()),
                 }
                 v.refresh_docker(cx);
+                cx.notify();
             });
         }));
         cx.notify();
     }
 
-    /// Start Studio's Postgres container (creating it the first time), make
-    /// the project's database there, and connect to it.
-    pub fn start_docker(&mut self, cx: &mut Context<Self>) {
-        let db = self.docker_database(cx);
-        self.docker_step(
-            format!("Start Postgres in Docker, database {db}"),
-            move || crate::docker_pg::start(&db).map(Some),
-            cx,
-        );
-    }
-
     /// Remove the container and its volume.
     pub fn remove_docker(&mut self, cx: &mut Context<Self>) {
-        if self.on_docker {
-            self.conn = None;
-            self.on_docker = false;
-        }
-        self.docker_step(
-            "Delete the Postgres container and its data".into(),
-            || crate::docker_pg::remove().map(|_| None),
-            cx,
-        );
+        self.conn = None;
+        let remove = || crate::docker_pg::remove().map(|_| None);
+        self.step("Delete the Postgres container and its data", remove, cx);
     }
 
     pub fn connect_pg(&mut self, cx: &mut Context<Self>) {
@@ -287,23 +323,16 @@ impl DatabaseView {
         self.open(db::connect_pg(&url), cx);
     }
 
-    fn folder(&self, kind: &str, cx: &App) -> Option<PathBuf> {
-        Some(
-            self.workspace
-                .read(cx)
-                .dir
-                .join(kind)
-                .join(db::dialect_dir(self.dialect()?)),
-        )
+    fn migrations(&self, cx: &App) -> Option<PathBuf> {
+        let folder = db::dialect_dir(self.dialect()?);
+        Some(self.workspace.read(cx).dir.join("migrations").join(folder))
     }
 
     /// Pending migrations, seed files and row counts, read off the UI thread.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (Some(conn), Some(mig), Some(dialect)) = (
-            self.conn.clone(),
-            self.folder("migrations", cx),
-            self.dialect(),
-        ) else {
+        let (Some(conn), Some(mig), Some(dialect)) =
+            (self.conn.clone(), self.migrations(cx), self.dialect())
+        else {
             return;
         };
         let tables: Vec<String> = match (
@@ -324,12 +353,17 @@ impl DatabaseView {
             let pending = db::sql_files(&mig)
                 .into_iter()
                 .map(|f| f.0)
-                .filter(|n| !applied.contains(n))
+                .filter(|n| !applied.iter().any(|a| a.0 == *n))
                 .collect();
-            let seeds = seeds::list(&dir)
+            // Seeds that are wrong are shown as such with the files.
+            let files = seeds::sql(&dir, dialect).unwrap_or_default();
+            let (files, loaded) = (db::checksums(&files), c.seeded().unwrap_or_default());
+            let old_seeds = loaded.iter().any(|l| !files.contains(l));
+            let seeds = files
                 .into_iter()
-                .filter(|s| s.only.is_none_or(|d| d == dialect))
-                .count();
+                .map(|f| f.0)
+                .filter(|n| !loaded.iter().any(|l| l.0 == *n))
+                .collect();
             let counts = tables
                 .into_iter()
                 .map(|t| {
@@ -343,6 +377,7 @@ impl DatabaseView {
             Some(State {
                 pending,
                 seeds,
+                old_seeds,
                 counts,
             })
         });
@@ -358,7 +393,7 @@ impl DatabaseView {
     }
 
     pub fn apply(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.folder("migrations", cx) else {
+        let Some(dir) = self.migrations(cx) else {
             return;
         };
         let pending = self.state.pending.clone();
@@ -377,77 +412,53 @@ impl DatabaseView {
         );
     }
 
-    /// How many seed files are for the open database.
-    pub fn seed_count(&self) -> usize {
-        self.state.seeds
-    }
-
+    /// Load the seed files that are new.
     pub fn seed(&mut self, cx: &mut Context<Self>) {
         let dir = self.workspace.read(cx).dir.clone();
+        let new = self.state.seeds.clone();
         self.run(
             "Load seeds",
             move |c| {
                 for (name, text) in seeds::sql(&dir, c.dialect())? {
-                    c.batch(&text)
-                        .map_err(|e| e.context(format!("in {name}")))?;
+                    if new.contains(&name) {
+                        c.seed(&name, &text)?;
+                    }
                 }
+                // They sign in like the people who were there.
+                give_passwords(c)?;
                 Ok(None)
             },
             cx,
         );
     }
 
-    /// Start the project's database in the container over.
-    pub fn reset_docker(&mut self, cx: &mut Context<Self>) {
-        self.reset(Target::Docker, cx);
-    }
-
-    /// Start the SQLite file in the path box over.
-    pub fn reset_sqlite(&mut self, cx: &mut Context<Self>) {
-        self.reset(Target::Sqlite(self.sqlite_file(cx)), cx);
-    }
-
-    /// The open database as one to reset; a server of your own is not.
-    fn open_target(&self) -> Option<Target> {
-        match &*self.conn.as_ref()?.lock().ok()? {
-            Conn::Sqlite(_, path) => Some(Target::Sqlite(path.clone())),
-            Conn::Pg(..) => self.on_docker.then_some(Target::Docker),
-        }
-    }
-
     /// Wipe, migrate and seed off the UI thread, then use the new database.
-    /// When a file fails, the old one stays in use.
-    fn reset(&mut self, target: Target, cx: &mut Context<Self>) {
-        let dir = self.workspace.read(cx).dir.clone();
-        let docker = matches!(target, Target::Docker);
+    /// When a file fails, the old one stays in use. A running app does it
+    /// itself: it has to stop meanwhile.
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        if self.running {
+            cx.emit(DatabaseEvent::Reset);
+            return;
+        }
+        let (dir, kind) = (self.workspace.read(cx).dir.clone(), self.kind);
         // Close the SQLite file before another takes its place.
-        let reopen = match self.open_target() {
-            Some(Target::Sqlite(p)) if !docker => {
-                self.conn = None;
-                Some(p)
-            }
-            _ => None,
-        };
+        self.conn = None;
         self.busy = true;
         self.message = Some("Reset and reseed…".into());
-        let job = cx.background_spawn(async move { reset::reset(&dir, &target) });
+        let job = cx.background_spawn(async move {
+            match reset::reset(&dir, kind) {
+                Ok((c, filled)) => (Ok(Some(c)), format!("Started over: {}", filled.summary())),
+                Err(e) => (reset::find(&dir, kind), format!("Not reset: {e:#}")),
+            }
+        });
         self._task = Some(cx.spawn(async move |this, cx| {
-            let r = job.await;
+            let (opened, message) = job.await;
             let _ = this.update(cx, |v, cx| {
                 v.busy = false;
-                let message = match r {
-                    Ok((c, filled)) => {
-                        v.open(Ok(c), cx);
-                        v.on_docker = docker;
-                        format!("Started over: {}", filled.summary())
-                    }
-                    Err(e) => {
-                        if let Some(p) = reopen.filter(|p| p.exists()) {
-                            v.open(db::open_sqlite(&p), cx);
-                        }
-                        format!("Not reset: {e:#}")
-                    }
-                };
+                if let Ok(Some(c)) = opened {
+                    v.open(Ok(c), cx);
+                    v.own = true;
+                }
                 v.message = Some(message.into());
                 v.refresh_docker(cx);
                 cx.notify();
@@ -607,6 +618,9 @@ impl Render for DatabaseView {
         let theme = cx.theme().clone();
         let connected = self.conn.is_some();
         let sqlite = self.dialect() == Some(Dialect::Sqlite);
+        // Row-level security is for Proton's own runtime: Atom applies the rules in the SQL it runs.
+        let atom = (self.workspace.read(cx).project.as_ref())
+            .is_some_and(|p| p.runtime == proton_core::Runtime::Atom);
         let s = self.state.clone();
         div()
             .flex()
@@ -618,13 +632,18 @@ impl Render for DatabaseView {
                     .items_center()
                     .gap_2()
                     .child(div().font_weight(FontWeight::BOLD).mr_2().child("Database"))
-                    .child(Button::new("setup").tooltip("Start Postgres in Docker, open a SQLite file or connect to a server; purge or delete it").small().map(|b| if connected { b.outline() } else { b.primary() }).label(if connected { "Database…" } else { "Set up a database…" }).on_click(cx.listener(|_, _, _, cx| cx.emit(DatabaseEvent::Setup)))),
+                    .child(Button::new("setup").tooltip("Choose Postgres or SQLite for the project, see its address, or look at another server").small().outline().label("Database…").on_click(cx.listener(|_, _, _, cx| cx.emit(DatabaseEvent::Setup)))),
             )
-            .when(!connected, |d| {
-                d.child(div().text_sm().text_color(theme.muted_foreground).child(
-                    "No database yet. Set up one to apply the migrations, load seed data and try the row filters on \
-                     real rows: Studio can run Postgres in Docker for you, or open a SQLite file.",
-                ))
+            .when(!connected && !self.busy, |d| {
+                let why = match self.kind {
+                    Dialect::Postgres => "Not open: its server is stopped, or there is none yet.",
+                    Dialect::Sqlite => "No database yet.",
+                };
+                d.child(div().text_sm().text_color(theme.muted_foreground).child(format!(
+                    "{why} Open it here, or run the app, which does the same: a new one gets its tables from the \
+                     migrations and its first rows from the seeds.",
+                )))
+                .child(div().flex().child(Button::new("make").small().primary().label("Open the database").tooltip("Start its server when needed; a new database gets the migrations and seeds, one that has rows stays as it is").on_click(cx.listener(|this, _, _, cx| this.start(cx)))))
             })
             .when(connected, |d| {
                 d.child(
@@ -633,27 +652,32 @@ impl Render for DatabaseView {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(self.described.clone()))
+                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(if self.own { self.named(cx) } else { format!("Another database: {}", self.described) }))
+                        .when(!self.own, |d| {
+                            d.child(Button::new("back").small().outline().label("Back to the project's").on_click(cx.listener(|this, _, _, cx| this.find(cx))))
+                        })
                         .child(
-                            Button::new("apply").tooltip("Run the migrations this database has not applied yet, each in a transaction").small().primary().disabled(self.busy || s.pending.is_empty())
+                            Button::new("apply").tooltip(if self.running { "The running app applies them itself" } else { "Run the migrations this database has not applied yet, each in a transaction" }).small().primary().disabled(self.busy || self.running || s.pending.is_empty())
                                 .label(if s.pending.is_empty() { "Migrations applied".to_string() } else { format!("Apply {} migration(s)", s.pending.len()) })
                                 .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
                         )
-                        .child(
-                            Button::new("seed").tooltip("Load the seed files into this database as it is; Reset and reseed starts from an empty one").small().disabled(self.busy || s.seeds == 0)
-                                .label(if s.seeds == 0 { "No seeds yet".to_string() } else { format!("Load {} seed file(s)", s.seeds) })
-                                .on_click(cx.listener(|this, _, _, cx| this.seed(cx))),
-                        )
-                        .when_some(self.open_target(), |d, target| {
+                        .when(!s.seeds.is_empty(), |d| {
+                            d.child(
+                                Button::new("seed").tooltip("Load the seed files this database does not have yet").small().disabled(self.busy || !s.pending.is_empty())
+                                    .label(format!("Load {} new seed file(s)", s.seeds.len()))
+                                    .on_click(cx.listener(|this, _, _, cx| this.seed(cx))),
+                            )
+                        })
+                        .when(self.own, |d| {
                             let asked = self.confirm_reset;
                             d.child(
                                 Button::new("reset").tooltip("Wipe this database, apply every migration and load every seed file; if one fails, the old database stays").small().disabled(self.busy)
                                     .map(|b| if asked { b.danger() } else { b.outline() })
                                     .label(if asked { "Wipe every row? Click again" } else { "Reset and reseed" })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         this.confirm_reset = !this.confirm_reset;
                                         if !this.confirm_reset {
-                                            this.reset(target.clone(), cx);
+                                            this.reset(cx);
                                         }
                                         cx.notify();
                                     })),
@@ -664,7 +688,7 @@ impl Render for DatabaseView {
                         .when(self.materialized(cx), |d| {
                             d.child(Button::new("build-access").tooltip("Create the access tables of the @materialize models, with their triggers").small().label("Build access tables").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.build_access(cx))))
                         })
-                        .when(!sqlite, |d| {
+                        .when(!sqlite && !atom, |d| {
                             d.child(Button::new("apply-rls").tooltip("Install row-level security: Postgres then enforces the access rules itself").small().label("Apply row-level security").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.apply_rls(cx))))
                         })
 ,
@@ -675,6 +699,11 @@ impl Render for DatabaseView {
                         None => format!("{t} –"),
                     })
                 })))
+            })
+            .when(connected && s.old_seeds, |d| {
+                d.child(div().text_sm().text_color(theme.warning).child(
+                    "Seed files changed since they were loaded: Reset and reseed loads them as they are now.",
+                ))
             })
             .when_some(self.message.clone(), |d, m| d.child(div().text_sm().text_color(theme.warning).child(m)))
             .map(|d| match &self.plans {
